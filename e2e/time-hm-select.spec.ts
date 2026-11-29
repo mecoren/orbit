@@ -2,9 +2,10 @@
  * TimeHMSelect 回归（时:分手输 + 下拉二合一）
  *
  * 背景：日期弹层/快捷新增提醒/抽屉弹层的时间行与自动备份时刻统一换成
- * 共享 TimeHMSelect。下拉列表刻意不用 Radix portal（PopoverContent 内
- * 嵌 portal 是仓库已知坑），本文件在真实浏览器里验证：
- * 下拉点选不关父弹层、手输提交/钳制/空回退。
+ * 共享 TimeHMSelect。下拉列表已 Portal 到 body（父级 overflow 不再裁切），
+ * 滚轮靠 window 捕获监听手动滚（Dialog/Sheet 的 RemoveScroll 会吞 wheel），
+ * 本文件在真实浏览器里验证：
+ * 下拉点选不关父弹层、滚轮、手输提交/钳制/空回退。
  */
 
 import { expect, test, type Page } from "@playwright/test";
@@ -35,7 +36,7 @@ test("快捷新增提醒：下拉点选 + 手输提交/钳制/空回退", async 
   await expect(hour).toHaveValue("09");
   await expect(minute).toHaveValue("00");
 
-  // 下拉点选小时：父弹层保持打开（列表是内联渲染，无 portal 嵌套）
+  // 下拉点选小时：父弹层保持打开（Portal 弹层，点选后自行关闭）
   await page.getByRole("button", { name: "小时下拉选择" }).click();
   await expect(page.getByRole("listbox", { name: "小时" })).toBeVisible();
   await page.getByRole("option", { name: "18", exact: true }).click();
@@ -212,6 +213,23 @@ test("抽屉截止时间：下拉改分 + 手输改时 + 确定落库", async ({
 
   await expect(hour).toHaveValue("10");
   await expect(minute).toHaveValue("00");
+
+  // 抽屉内时间下拉滚轮：Sheet 的 RemoveScroll 会在 document 级吞 wheel，
+  // 列表靠 window 捕获监听手动滚（2026-11-29 回归：listRef 在 open 的 effect
+  // 里还取不到节点，监听漏挂 → 抽屉内时间下拉完全不能滚）
+  await page.getByRole("button", { name: "小时下拉选择" }).click();
+  const hourList = page.getByRole("listbox", { name: "小时" });
+  await expect(hourList).toBeVisible();
+  const hourBefore = await hourList.evaluate((el) => el.scrollTop);
+  const hbox = await hourList.boundingBox();
+  await page.mouse.move((hbox?.x ?? 0) + 24, (hbox?.y ?? 0) + 40);
+  await page.mouse.wheel(0, 400);
+  await expect
+    .poll(() => hourList.evaluate((el) => el.scrollTop), { timeout: 3000 })
+    .toBeGreaterThan(hourBefore + 100);
+  // 点触发器收起，别挡住后面的分钟钮
+  await page.getByRole("button", { name: "小时下拉选择" }).click();
+  await expect(hourList).toHaveCount(0);
 
   // 下拉改分 + 手输改时
   await page.getByRole("button", { name: "分钟下拉选择" }).click();

@@ -14,7 +14,7 @@
  * 空间不足时向上展开。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
@@ -62,6 +62,8 @@ function TimeUnitBox({ value, max, onCommit, ariaLabel, disabled, inputId }: Tim
   const [draft, setDraft] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** 滚轮监听解绑函数（列表节点挂载时挂、卸载时解绑） */
+  const detachWheelRef = useRef<(() => void) | null>(null);
   /** Esc 取消标记：供随后的 onBlur 跳过提交（详见 onBlur 注释） */
   const skipCommitRef = useRef(false);
 
@@ -75,14 +77,17 @@ function TimeUnitBox({ value, max, onCommit, ariaLabel, disabled, inputId }: Tim
 
   // 外部点击与 Esc 交给 Popover（列表已 Portal 到 body，父级 overflow 不再裁切）
 
-  // 下拉打开期间：window 捕获手动滚轮（Dialog/Sheet 的 RemoveScroll 会在
-  // document 级吞掉 wheel，列表元素上的监听收不到——见 manual-wheel-scroll）
-  useEffect(() => {
-    if (!open) return;
-    const el = listRef.current;
-    if (!el) return;
-    return attachManualWheelScroll(el);
-  }, [open ]);
+  // 滚轮监听用 ref 回调挂载，不要放 effect：Radix Presence 让 Content 子树晚于
+  // open 提交一拍才挂载，`[open]` 的 effect 跑时 listRef 还是 null、之后也不会
+  // 重跑，结果是监听永远挂不上——抽屉（Sheet/Dialog 的 RemoveScroll 在 document
+  // 级吞 wheel）里的时间下拉滚轮全失灵，2026-11-29 实测 scrollTop 纹丝不动。
+  // ref 回调在节点真正挂载时接管，卸载时解绑（详见 manual-wheel-scroll）。
+  const attachListRef = useCallback((el: HTMLDivElement | null) => {
+    detachWheelRef.current?.();
+    detachWheelRef.current = null;
+    listRef.current = el;
+    if (el) detachWheelRef.current = attachManualWheelScroll(el);
+  }, []);
 
   useEffect(() => {
     if (disabled) setOpen(false);
@@ -163,7 +168,7 @@ function TimeUnitBox({ value, max, onCommit, ariaLabel, disabled, inputId }: Tim
         className="w-auto min-w-24 p-1"
       >
         <div
-          ref={listRef}
+          ref={attachListRef}
           role="listbox"
           aria-label={ariaLabel}
           className="max-h-48 overflow-auto"
