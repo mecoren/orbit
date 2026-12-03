@@ -65,6 +65,12 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [15_云端附件孤儿清理-2026-10-23.md](15_云端附件孤儿清理-2026-10-23.md) | 云端孤儿附件/分片清理的扫描与删除口径（诊断页手动触发，安全边界） |
 | [16_移动端flutter_miuix组件接入-2026-10-31.md](16_移动端flutter_miuix组件接入-2026-10-31.md) | flutter_miuix 组件映射与取舍全表、OS4 玻璃接线约束、Material 保留面清单 |
 | [17_同步端到端测试手册.md](17_同步端到端测试手册.md) | 真 WebDAV / S3 / OSS 端到端测试的操作手册与夹具配置 |
+| [18_GPUI全量复刻总计划.md](18-gpui-full-plan.md) | 桌面端 GPUI + GPUI Kit 全量复刻：判定标准、架构决策、M0–M9 里程碑、差异登记、验收证据与进度台账 |
+| [18a-1_UI功能面台账-应用壳.md](18a-1-ui-parity-inventory-shell.md) | 复刻功能面台账（应用壳 / 标题栏 / 全局浮层 / 系统集成），逐文件逐行为 |
+| [18a-2_UI功能面台账-待办内容.md](18a-2-ui-parity-inventory-content.md) | 复刻功能面台账（侧栏 / 列表 / 看板 / 日历 / 表格 / 矩阵 / 详情 / 快加 / 回收站 / 统计 / 回顾） |
+| [18a-3_UI功能面台账-设置与页面.md](18a-3-ui-parity-inventory-settings.md) | 复刻功能面台账（设置页 30 个 section / 关于 / 同步恢复 / 解锁） |
+| [18b_GPUI-Kit-API映射手册.md](18b-gpui-kit-api-map.md) | React/Tailwind → GPUI Kit 0.11 施工图：入口/标题栏/布局/组件/主题/状态/动画/测试/已知坑 |
+| [18c_后端命令与服务层映射.md](18c-backend-service-map.md) | Tauri 命令 / 应用状态 / 事件 / 持久化路径 → GPUI 服务层映射手册 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
