@@ -1,0 +1,406 @@
+//! 桌面 UI 选中态与视图偏好（对齐 React 壳的 localStorage 键语义）。
+//!
+//! M2 先落「选中态四选一、五种视图、六种排序、偏好持久化」；筛选器/标签/
+//! 保存筛选器在 M3/M4 扩展。所有键名与 `apps/desktop` 一致，双壳可读同一
+//! 份语义（但存储介质是 GPUI 自己的 settings.json，见差异 D2）。
+
+use crate::settings::Settings;
+
+/// 待办模块强调色（与 React `TODO_ACCENT` 同值；区别于全局 themeAccent）。
+pub const TODO_ACCENT: u32 = 0x3B82F6;
+/// 「我的一天」日出高亮色。
+pub const MY_DAY_COLOR: u32 = 0xF59E0B;
+/// 项目/标签共用的 10 色预设。
+pub const PRESET_10: [u32; 10] = [
+    0xEF4444, 0xF59E0B, 0x22C55E, 0x3B82F6, 0x8B5CF6, 0xEC4899, 0x14B8A6, 0xF97316, 0x6366F1,
+    0x6B7280,
+];
+
+/// 侧栏快捷视图（顺序即展示顺序；「我的一天」置顶）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickView {
+    MyDay,
+    All,
+    Undone,
+    Done,
+    Today,
+    Planned,
+    Week,
+    Favorite,
+}
+
+impl QuickView {
+    pub const ALL: [QuickView; 8] = [
+        QuickView::MyDay,
+        QuickView::All,
+        QuickView::Undone,
+        QuickView::Done,
+        QuickView::Today,
+        QuickView::Planned,
+        QuickView::Week,
+        QuickView::Favorite,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            QuickView::MyDay => "my_day",
+            QuickView::All => "all",
+            QuickView::Undone => "undone",
+            QuickView::Done => "done",
+            QuickView::Today => "today",
+            QuickView::Planned => "planned",
+            QuickView::Week => "week",
+            QuickView::Favorite => "favorite",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            QuickView::MyDay => "我的一天",
+            QuickView::All => "全部任务",
+            QuickView::Undone => "未完成",
+            QuickView::Done => "已完成",
+            QuickView::Today => "今天",
+            QuickView::Planned => "计划内",
+            QuickView::Week => "近7天",
+            QuickView::Favorite => "收藏",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            QuickView::MyDay => "icons/sunrise.svg",
+            QuickView::All => "icons/list-todo.svg",
+            QuickView::Undone => "icons/circle-dot.svg",
+            QuickView::Done => "icons/circle-check-big.svg",
+            QuickView::Today => "icons/calendar-days.svg",
+            QuickView::Planned => "icons/calendar-clock.svg",
+            QuickView::Week => "icons/calendar-range.svg",
+            QuickView::Favorite => "icons/star.svg",
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            QuickView::MyDay => MY_DAY_COLOR,
+            QuickView::All => TODO_ACCENT,
+            QuickView::Undone => 0xF59E0B,
+            QuickView::Done => 0x22C55E,
+            QuickView::Today => 0xEF4444,
+            QuickView::Planned => TODO_ACCENT,
+            QuickView::Week => 0xF59E0B,
+            QuickView::Favorite => 0x8B5CF6,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        QuickView::ALL.into_iter().find(|view| view.key() == key)
+    }
+}
+
+impl Default for QuickView {
+    fn default() -> Self {
+        QuickView::All
+    }
+}
+
+/// 选中态四选一互斥：快捷视图 / 项目 / 未分组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    QuickView(QuickView),
+    Project(i64),
+    Ungrouped,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Selection::QuickView(QuickView::All)
+    }
+}
+
+impl Selection {
+    pub fn quick_view(self) -> Option<QuickView> {
+        match self {
+            Selection::QuickView(view) => Some(view),
+            _ => None,
+        }
+    }
+}
+
+/// 五种内容视图（工具栏单钮循环；M2 只落列表，其余在 M4）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    List,
+    Kanban,
+    Calendar,
+    Table,
+    Matrix,
+}
+
+impl ViewMode {
+    pub const ALL: [ViewMode; 5] = [
+        ViewMode::List,
+        ViewMode::Kanban,
+        ViewMode::Calendar,
+        ViewMode::Table,
+        ViewMode::Matrix,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ViewMode::List => "list",
+            ViewMode::Kanban => "kanban",
+            ViewMode::Calendar => "calendar",
+            ViewMode::Table => "table",
+            ViewMode::Matrix => "matrix",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewMode::List => "列表",
+            ViewMode::Kanban => "看板",
+            ViewMode::Calendar => "日历",
+            ViewMode::Table => "表格",
+            ViewMode::Matrix => "矩阵",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            ViewMode::List => "icons/list.svg",
+            ViewMode::Kanban => "icons/columns-3.svg",
+            ViewMode::Calendar => "icons/calendar.svg",
+            ViewMode::Table => "icons/table.svg",
+            ViewMode::Matrix => "icons/layout-grid.svg",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        ViewMode::ALL
+            .into_iter()
+            .find(|mode| mode.key() == key)
+            .unwrap_or(ViewMode::List)
+    }
+
+    pub fn next(self) -> Self {
+        let index = ViewMode::ALL
+            .into_iter()
+            .position(|mode| mode == self)
+            .unwrap_or(0);
+        ViewMode::ALL[(index + 1) % ViewMode::ALL.len()]
+    }
+}
+
+impl Default for ViewMode {
+    fn default() -> Self {
+        ViewMode::List
+    }
+}
+
+/// 排序键（与 React `task-filters` 的 six 档一致）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Manual,
+    Due,
+    Start,
+    Priority,
+    Title,
+    Created,
+}
+
+impl SortKey {
+    pub const ALL: [SortKey; 6] = [
+        SortKey::Manual,
+        SortKey::Due,
+        SortKey::Start,
+        SortKey::Priority,
+        SortKey::Title,
+        SortKey::Created,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            SortKey::Manual => "manual",
+            SortKey::Due => "due",
+            SortKey::Start => "start",
+            SortKey::Priority => "priority",
+            SortKey::Title => "title",
+            SortKey::Created => "created",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortKey::Manual => "手动排序",
+            SortKey::Due => "按截止日期",
+            SortKey::Start => "按开始日期",
+            SortKey::Priority => "按优先级",
+            SortKey::Title => "按标题",
+            SortKey::Created => "按创建时间",
+        }
+    }
+
+    /// 各键的默认方向（React `BASE_SORT_DIR`）。
+    pub fn default_dir(self) -> SortDir {
+        match self {
+            SortKey::Priority | SortKey::Created => SortDir::Desc,
+            _ => SortDir::Asc,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        SortKey::ALL
+            .into_iter()
+            .find(|sort| sort.key() == key)
+            .unwrap_or(SortKey::Manual)
+    }
+}
+
+impl Default for SortKey {
+    fn default() -> Self {
+        SortKey::Manual
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDir {
+    Asc,
+    Desc,
+}
+
+impl SortDir {
+    pub fn key(self) -> &'static str {
+        match self {
+            SortDir::Asc => "asc",
+            SortDir::Desc => "desc",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "asc" => Some(SortDir::Asc),
+            "desc" => Some(SortDir::Desc),
+            _ => None,
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            SortDir::Asc => SortDir::Desc,
+            SortDir::Desc => SortDir::Asc,
+        }
+    }
+
+    pub fn sign(self) -> i32 {
+        match self {
+            SortDir::Asc => 1,
+            SortDir::Desc => -1,
+        }
+    }
+}
+
+/// UI 偏好（对应 `todo_view_mode` / `todo_sort_key` / `todo_sort_dir` /
+/// `todo_hide_done` / `orbit.sidebar.manualCollapsed` 五个键）。
+#[derive(Debug, Clone)]
+pub struct Prefs {
+    pub view_mode: ViewMode,
+    pub sort_key: SortKey,
+    pub sort_dir: Option<SortDir>,
+    pub hide_done: bool,
+    pub sidebar_collapsed: Option<bool>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            view_mode: ViewMode::List,
+            sort_key: SortKey::Manual,
+            sort_dir: None,
+            hide_done: true,
+            sidebar_collapsed: None,
+        }
+    }
+}
+
+impl Prefs {
+    pub fn from_settings(settings: &Settings) -> Self {
+        Self {
+            view_mode: ViewMode::from_key(&settings.view_mode),
+            sort_key: SortKey::from_key(&settings.sort_key),
+            sort_dir: settings.sort_dir.as_deref().and_then(SortDir::from_key),
+            hide_done: settings.hide_done,
+            sidebar_collapsed: settings.sidebar_collapsed,
+        }
+    }
+
+    pub fn write_to(&self, settings: &mut Settings) {
+        settings.view_mode = self.view_mode.key().to_string();
+        settings.sort_key = self.sort_key.key().to_string();
+        settings.sort_dir = self.sort_dir.map(|dir| dir.key().to_string());
+        settings.hide_done = self.hide_done;
+        settings.sidebar_collapsed = self.sidebar_collapsed;
+    }
+
+    /// 持久化：只改偏好字段，保留外观字段。
+    pub fn save(&self) {
+        let mut settings = crate::settings::load();
+        self.write_to(&mut settings);
+        if let Err(err) = crate::settings::save(&settings) {
+            log::warn!("保存待办偏好失败：{err}");
+        }
+    }
+
+    pub fn effective_sort_dir(&self) -> SortDir {
+        self.sort_dir.unwrap_or_else(|| self.sort_key.default_dir())
+    }
+
+    /// 侧栏是否折叠（未手动设置时默认展开）。
+    pub fn sidebar_is_collapsed(&self) -> bool {
+        self.sidebar_collapsed.unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quick_view_keys_roundtrip() {
+        for view in QuickView::ALL {
+            assert_eq!(QuickView::from_key(view.key()), Some(view));
+        }
+    }
+
+    #[test]
+    fn prefs_roundtrip_through_settings() {
+        let mut settings = Settings::default();
+        let prefs = Prefs {
+            view_mode: ViewMode::Kanban,
+            sort_key: SortKey::Due,
+            sort_dir: Some(SortDir::Desc),
+            hide_done: false,
+            sidebar_collapsed: Some(true),
+        };
+        prefs.write_to(&mut settings);
+        let parsed = Prefs::from_settings(&settings);
+        assert_eq!(parsed.view_mode, ViewMode::Kanban);
+        assert_eq!(parsed.sort_key, SortKey::Due);
+        assert_eq!(parsed.sort_dir, Some(SortDir::Desc));
+        assert!(!parsed.hide_done);
+        assert_eq!(parsed.sidebar_collapsed, Some(true));
+    }
+
+    #[test]
+    fn default_dirs_match_react() {
+        assert_eq!(SortKey::Due.default_dir(), SortDir::Asc);
+        assert_eq!(SortKey::Priority.default_dir(), SortDir::Desc);
+        assert_eq!(SortKey::Created.default_dir(), SortDir::Desc);
+    }
+
+    #[test]
+    fn view_mode_cycles() {
+        assert_eq!(ViewMode::List.next(), ViewMode::Kanban);
+        assert_eq!(ViewMode::Matrix.next(), ViewMode::List);
+    }
+}

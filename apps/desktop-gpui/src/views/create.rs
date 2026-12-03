@@ -1,0 +1,1234 @@
+//! 任务新建抽屉（M3）。
+//!
+//! 对齐 React 蓝本 `apps/desktop/src/features/todo/desktop/task-create-drawer.tsx`
+//! 与规格 `docs/18a-2-ui-parity-inventory-content.md` §12；本批落地：
+//! 标题（占位「准备做什么？」/autofocus/Enter 提交）、属性两行（优先级/状态/项目、
+//! 截止/开始/预计时长，均就地弹菜单且未填时给虚线「+ 项目」式空态）、描述
+//! （96px 多行）、标签 chip 多选、子任务/提醒占位、底部取消 + 创建。
+//!
+//! 隐藏约束（GPUI Kit 0.11 口径，与 `views/detail.rs` 同源）：
+//! - `InputEvent` 只有 Change / PressEnter / Focus / Blur，**没有 Escape**
+//!   （gpui-base 里 escape 被 Input 内部消费），因此 Esc 只能在根级 div 的
+//!   `on_key_down` 上兜底（焦点在输入框内时可能被吞，属已知差异）；
+//! - 抽屉是 app 根 flex-col 的最后一个 child，自己用 `absolute().inset_0()` 铺满
+//!   根级 overlay，右侧面板宽 560；
+//! - 草稿只写本地 state：取消/关闭不产生行，创建成功才 `business_api::create_todo_task`
+//!   并按选中顺序逐条 `create_todo_task_label`，最后 `app.request_reload` 收敛列表；
+//! - 每次 `open` 重算默认值（跨零点正确），`close` 清空草稿（下一次打开是全新草稿）。
+
+use crate::logic;
+use crate::theme::{self, Palette, PaletteId};
+use crate::ui::tokens::{
+    FONT_LG, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
+};
+use crate::ui::widgets;
+use gpui_kit::base::Disableable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use orbit_core::api::business_api;
+use orbit_core::models::business::{
+    TodoLabel, TodoProject, TodoTaskCreateInput, TodoTaskLabelCreateInput,
+};
+use sqlx::SqlitePool;
+use tokio::runtime::Handle;
+
+/// 抽屉宽度：规格 max-w-xl = 576px，取 560 留出圆角观感（与详情抽屉同档）。
+const DRAWER_WIDTH: f32 = 560.0;
+
+/// 优先级六档文案（React PRIORITY_LABELS 同序）。
+const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
+
+/// 状态三档（键 + 中文文案，React STATUS_LABELS 同序）。
+const STATUS_OPTIONS: [(&str, &str); 3] =
+    [("pending", "待办"), ("doing", "进行中"), ("done", "已完成")];
+
+fn mask_color() -> Hsla {
+    // 遮罩对齐 React `bg-black/32`，中性黑不属于主题 token，固定常量。
+    Hsla::from(rgb(0x000000)).opacity(0.32)
+}
+
+fn hsla(hex: u32) -> Hsla {
+    Hsla::from(rgb(hex))
+}
+
+/// 解析项目/标签的 `hex_color`（形如 `#3B82F6`），失败回落给定颜色。
+fn project_color(hex: &str, fallback: Hsla) -> Hsla {
+    hex.trim()
+        .trim_start_matches('#')
+        .parse::<u32>()
+        .ok()
+        .map(hsla)
+        .unwrap_or(fallback)
+}
+
+/// 本地时间 `MM-DD HH:mm`（截止/开始显示用）。
+fn format_short(ms: i64) -> String {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// 本地日期 + 时刻 -> 毫秒时间戳（越界回落 today_zero 偏移）。
+fn time_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
+    use chrono::TimeZone as _;
+    let date = chrono::Local::now().date_naive() + chrono::Duration::days(day_offset);
+    let Some(naive) = date.and_hms_opt(hour, minute, 0) else {
+        return logic::today_zero() + day_offset * 86_400_000;
+    };
+    chrono::Local
+        .from_local_datetime(&naive)
+        .single()
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| naive.and_utc().timestamp_millis())
+}
+
+/// 本周末（下一个周六，含当天）指定时刻的毫秒时间戳。
+fn weekend_at(hour: u32) -> i64 {
+    use chrono::Datelike as _;
+    let today = chrono::Local::now().date_naive();
+    let offset = (5i64 - today.weekday().num_days_from_monday() as i64 + 7) % 7;
+    time_at(offset, hour, 0)
+}
+
+/// 截止/开始快捷档（本批按规格简化为四项，完整日期选择器留后续批次）。
+fn quick_dates() -> Vec<(String, Option<i64>)> {
+    vec![
+        ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
+        ("明天 18:00".to_string(), Some(time_at(1, 18, 0))),
+        ("本周末 18:00".to_string(), Some(weekend_at(18))),
+        ("清除".to_string(), None),
+    ]
+}
+
+/// 预计时长输入解析：正整数分钟才有效（React `parseDurationMinutes` 简化口径）。
+fn parse_duration_minutes(value: &str) -> Option<i64> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let minutes: i64 = value.parse().ok()?;
+    (minutes > 0).then_some(minutes)
+}
+
+fn status_index(status: &str) -> usize {
+    match status {
+        "doing" => 1,
+        "done" => 2,
+        _ => 0,
+    }
+}
+
+fn status_label(status: &str) -> &'static str {
+    STATUS_OPTIONS
+        .iter()
+        .find(|(key, _)| *key == status)
+        .map(|(_, label)| *label)
+        .unwrap_or("待办")
+}
+
+fn status_colors(p: &Palette) -> [Hsla; 3] {
+    [p.muted, p.accent, p.success()]
+}
+
+/// 右侧任务新建抽屉（overlay 面板）。
+pub struct CreateDrawer {
+    handle: Handle,
+    app: WeakEntity<crate::app::OrbitApp>,
+    _palette: PaletteId,
+    open: bool,
+    pool: Option<SqlitePool>,
+    projects: Vec<TodoProject>,
+    labels: Vec<TodoLabel>,
+    title: Entity<InputState>,
+    description: Entity<TextareaState>,
+    duration: Entity<InputState>,
+    /// 选中的标签 id（提交时按此顺序逐条建 task_label）。
+    selected_labels: Vec<i64>,
+    project_id: Option<i64>,
+    priority: i32,
+    status: String,
+    due_date: Option<i64>,
+    start_date: Option<i64>,
+    submitting: bool,
+    error: Option<String>,
+    confirm_discard: bool,
+    subscriptions: Vec<Subscription>,
+}
+
+impl CreateDrawer {
+    pub fn new(
+        handle: Handle,
+        app: WeakEntity<crate::app::OrbitApp>,
+        palette: PaletteId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("准备做什么？"));
+        let description = cx.new(|cx| TextareaState::new(window, cx).placeholder("添加描述…"));
+        let duration = cx.new(|cx| InputState::new(window, cx).placeholder("未设置"));
+
+        let mut this = Self {
+            handle,
+            app,
+            _palette: palette,
+            open: false,
+            pool: None,
+            projects: Vec::new(),
+            labels: Vec::new(),
+            title,
+            description,
+            duration,
+            selected_labels: Vec::new(),
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            due_date: None,
+            start_date: None,
+            submitting: false,
+            error: None,
+            confirm_discard: false,
+            subscriptions: Vec::new(),
+        };
+        let subscription = cx.subscribe_in(
+            &this.title,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit(window, cx);
+                }
+            },
+        );
+        this.subscriptions.push(subscription);
+        this
+    }
+
+    /// 打开抽屉并按主壳传入的默认值重算草稿（跨零点时 start/due 默认值随打开时刻正确）。
+    pub fn open(
+        &mut self,
+        pool: SqlitePool,
+        projects: Vec<TodoProject>,
+        labels: Vec<TodoLabel>,
+        default_project: Option<i64>,
+        default_due: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open = true;
+        self.pool = Some(pool);
+        self.projects = projects;
+        self.labels = labels;
+        self.project_id = default_project;
+        self.due_date = default_due;
+        self.start_date = Some(logic::today_zero());
+        self.priority = 0;
+        self.status = "pending".to_string();
+        self.selected_labels.clear();
+        self.submitting = false;
+        self.error = None;
+        self.confirm_discard = false;
+        self.title
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.description
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.duration
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let handle = self.title.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 关闭并清空草稿（公共契约入口；提交成功与取消共用）。
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = false;
+        self.reset_draft(window, cx);
+        cx.notify();
+    }
+
+    #[allow(dead_code)] // 公共契约方法，主壳按需读取。
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// 尝试关闭：脏草稿先转内联确认（规格「放弃这份草稿？」），否则直接关。
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
+        if self.is_dirty(cx) {
+            self.confirm_discard = true;
+            cx.notify();
+            return;
+        }
+        self.close(window, cx);
+    }
+
+    /// 脏判定：只认用户输入（标题/描述/时长/标签），默认项目/日期不算脏（规格 §12）。
+    fn is_dirty(&self, cx: &Context<Self>) -> bool {
+        !self.title.read(cx).value().trim().is_empty()
+            || !self.description.read(cx).value().trim().is_empty()
+            || !self.duration.read(cx).value().trim().is_empty()
+            || !self.selected_labels.is_empty()
+    }
+
+    fn reset_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.title
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.description
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.duration
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.selected_labels.clear();
+        self.project_id = None;
+        self.priority = 0;
+        self.status = "pending".to_string();
+        self.due_date = None;
+        self.start_date = None;
+        self.submitting = false;
+        self.error = None;
+        self.confirm_discard = false;
+        self.pool = None;
+        self.projects.clear();
+        self.labels.clear();
+    }
+
+    /// 提交：组装 `TodoTaskCreateInput` -> tokio 建任务 -> 逐标签挂接 -> 通知主壳刷新。
+    ///
+    /// 失败只写 error、不清表单；成功后关闭抽屉（清草稿）。
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
+        let title = self.title.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            self.error = Some("请先填写标题，再创建任务".to_string());
+            let handle = self.title.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            cx.notify();
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let description = {
+            let text = self.description.read(cx).value().trim().to_string();
+            if text.is_empty() { None } else { Some(text) }
+        };
+        let input = TodoTaskCreateInput {
+            title,
+            description,
+            project_id: self.project_id,
+            priority: Some(self.priority),
+            status: Some(self.status.clone()),
+            due_date: self.due_date,
+            start_date: self.start_date,
+            duration_minutes: parse_duration_minutes(&self.duration.read(cx).value()),
+            ..Default::default()
+        };
+        let label_ids = self.selected_labels.clone();
+        let handle = self.handle.clone();
+        let app = self.app.clone();
+        self.submitting = true;
+        self.error = None;
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let task = business_api::create_todo_task(&pool, &input)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    for label_id in label_ids {
+                        business_api::create_todo_task_label(
+                            &pool,
+                            &TodoTaskLabelCreateInput {
+                                task_id: task.id,
+                                label_id,
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("JoinError: {error}")));
+            this.update_in(cx, |this, window, cx| {
+                this.submitting = false;
+                match result {
+                    Ok(()) => {
+                        this.close(window, cx);
+                        let _ = app.update(cx, |app, cx| app.request_reload(cx));
+                    }
+                    Err(error) => {
+                        this.error = Some(format!("创建失败：{error}"));
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_priority(&mut self, priority: i32, cx: &mut Context<Self>) {
+        self.priority = priority.clamp(0, 5);
+        cx.notify();
+    }
+
+    fn set_status(&mut self, status: &str, cx: &mut Context<Self>) {
+        self.status = status.to_string();
+        cx.notify();
+    }
+
+    fn set_project(&mut self, project_id: Option<i64>, cx: &mut Context<Self>) {
+        self.project_id = project_id;
+        cx.notify();
+    }
+
+    fn set_due_date(&mut self, due_date: Option<i64>, cx: &mut Context<Self>) {
+        self.due_date = due_date;
+        cx.notify();
+    }
+
+    fn set_start_date(&mut self, start_date: Option<i64>, cx: &mut Context<Self>) {
+        self.start_date = start_date;
+        cx.notify();
+    }
+
+    fn toggle_label(&mut self, label_id: i64, cx: &mut Context<Self>) {
+        if let Some(index) = self.selected_labels.iter().position(|id| *id == label_id) {
+            self.selected_labels.remove(index);
+        } else {
+            self.selected_labels.push(label_id);
+        }
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染辅助（纯样式，颜色/间距全取 Palette 与 tokens）
+    // ------------------------------------------------------------------
+
+    /// 属性网格单元格：图标 + 固定宽标签 + 右侧值。
+    fn info_cell(
+        p: &Palette,
+        icon: &'static str,
+        label: &'static str,
+        value: AnyElement,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .px(px(SPACE_SM))
+            .child(widgets::icon(icon, 12., p.muted))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(div().flex_1().min_w_0().flex().justify_end().child(value))
+            .into_any_element()
+    }
+
+    /// 有值时的值按钮（ghost 按钮 + dropdown_menu）。
+    fn value_button<F>(
+        _p: &Palette,
+        id: &'static str,
+        icon_path: Option<&'static str>,
+        icon_color: Hsla,
+        value: String,
+        text_color: Hsla,
+        builder: F,
+        cx: &mut Context<Self>,
+    ) -> AnyElement
+    where
+        F: Fn(Entity<CreateDrawer>, PopupMenu) -> PopupMenu + 'static,
+    {
+        let mut button = Button::new(id)
+            .ghost()
+            .h(px(26.))
+            .px(px(SPACE_SM))
+            .rounded(px(theme::RADIUS_SM))
+            .text_size(px(13.))
+            .text_color(text_color)
+            .label(value);
+        if let Some(icon_path) = icon_path {
+            button = button.icon(widgets::icon(icon_path, 10., icon_color));
+        }
+        button
+            .dropdown_menu({
+                let entity = cx.entity();
+                move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                    builder(entity.clone(), menu)
+                }
+            })
+            .into_any_element()
+    }
+
+    /// 未填时的虚线空态按钮（规格「+ 设置」样式，点击即触发对应菜单）。
+    fn empty_button<F>(
+        p: &Palette,
+        id: &'static str,
+        label: &'static str,
+        builder: F,
+        cx: &mut Context<Self>,
+    ) -> AnyElement
+    where
+        F: Fn(Entity<CreateDrawer>, PopupMenu) -> PopupMenu + 'static,
+    {
+        Button::new(id)
+            .ghost()
+            .h(px(24.))
+            .px(px(SPACE_SM))
+            .rounded(px(theme::RADIUS_SM))
+            .text_size(px(FONT_XS))
+            .text_color(p.muted)
+            .border_1()
+            .border_dashed()
+            .border_color(p.muted.opacity(0.5))
+            .label(label)
+            .dropdown_menu({
+                let entity = cx.entity();
+                move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                    builder(entity.clone(), menu)
+                }
+            })
+            .into_any_element()
+    }
+
+    fn section_header(p: &Palette, icon: &'static str, title: &'static str) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .mb(px(SPACE_SM))
+            .child(widgets::icon(icon, 14., p.muted))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.muted)
+                    .child(title),
+            )
+            .into_any_element()
+    }
+
+    fn muted_hint(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
+        div()
+            .text_size(px(FONT_XS))
+            .text_color(p.muted.opacity(0.8))
+            .child(text.into())
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：头部 / 错误条 / 属性 / 描述 / 标签 / 占位 / 底部
+    // ------------------------------------------------------------------
+
+    fn render_header(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let accent = p.hover;
+        let foreground = p.ink;
+        let close = div()
+            .id("create-close")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .flex_shrink_0()
+            .rounded(px(theme::RADIUS_SM))
+            .cursor_pointer()
+            .text_color(p.muted)
+            .hover(move |style| style.bg(accent).text_color(foreground))
+            .child(widgets::glyph("icons/x.svg", 16.))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.request_close(window, cx);
+            }));
+
+        div()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(p.stroke)
+            .px(px(SPACE_XXL))
+            .pt(px(20.))
+            .pb(px(SPACE_LG))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(SPACE_LG))
+                    .child(
+                        div()
+                            .mt(px(SPACE_XS))
+                            .size(px(20.))
+                            .flex_shrink_0()
+                            .rounded(px(4.))
+                            .border_2()
+                            .border_color(p.muted.opacity(0.3)),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.title)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(FONT_LG))
+                                .h(px(36.)),
+                        ),
+                    )
+                    .child(close),
+            )
+            .child(
+                div()
+                    .pl(px(32.))
+                    .pt(px(SPACE_MD))
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child("填写标题即可创建；日期、标签等其余字段可按需补充"),
+            )
+            .into_any_element()
+    }
+
+    fn render_error(&self, p: &Palette) -> Option<AnyElement> {
+        let error = self.error.clone()?;
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(px(SPACE_XXL))
+                .pt(px(SPACE_MD))
+                .child(
+                    div()
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(p.danger.opacity(0.12))
+                        .px(px(SPACE_MD))
+                        .py(px(SPACE_SM))
+                        .text_size(px(FONT_XS))
+                        .text_color(p.danger)
+                        .child(error),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_properties(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let priority = self.priority.clamp(0, 5);
+        let priority_cell = Self::info_cell(
+            p,
+            "icons/flag.svg",
+            "优先级",
+            Self::value_button(
+                p,
+                "create-priority",
+                Some("icons/circle.svg"),
+                theme::priority_color(priority),
+                PRIORITY_LABELS[priority as usize].to_string(),
+                p.ink,
+                move |entity, mut menu| {
+                    for index in 0..6i32 {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(PRIORITY_LABELS[index as usize])
+                                .icon(widgets::icon(
+                                    "icons/circle.svg",
+                                    10.,
+                                    theme::priority_color(index),
+                                ))
+                                .checked(priority == index)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_priority(index, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let current_status = status_index(&self.status);
+        let colors = status_colors(p);
+        let status_cell = Self::info_cell(
+            p,
+            "icons/circle-dot.svg",
+            "状态",
+            Self::value_button(
+                p,
+                "create-status",
+                Some("icons/circle.svg"),
+                colors[current_status],
+                status_label(&self.status).to_string(),
+                p.ink,
+                move |entity, mut menu| {
+                    for (index, (key, label)) in STATUS_OPTIONS.into_iter().enumerate() {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .icon(widgets::icon("icons/circle.svg", 10., colors[index]))
+                                .checked(current_status == index)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_status(key, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let project_entries: Vec<(Option<i64>, String, Hsla)> =
+            std::iter::once((None, "未分组".to_string(), p.muted))
+                .chain(self.projects.iter().map(|project| {
+                    (
+                        Some(project.id),
+                        project.title.clone(),
+                        project_color(&project.hex_color, p.muted),
+                    )
+                }))
+                .collect();
+        let current_project = self.project_id;
+        let project_found = project_entries
+            .iter()
+            .find(|(id, _, _)| *id == current_project)
+            .cloned();
+        let project_menu_entries = project_entries.clone();
+        let project_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+            for (id, title, color) in project_menu_entries.clone() {
+                let entity = entity.clone();
+                let is_current = current_project == id;
+                menu = menu.item(
+                    PopupMenuItem::new(title)
+                        .icon(widgets::icon("icons/circle.svg", 10., color))
+                        .checked(is_current)
+                        .on_click(move |_, _window, cx| {
+                            entity.update(cx, |this, cx| this.set_project(id, cx));
+                        }),
+                );
+            }
+            menu
+        };
+        let project_cell = match project_found {
+            Some((_, title, color)) => Self::info_cell(
+                p,
+                "icons/folder.svg",
+                "项目",
+                Self::value_button(
+                    p,
+                    "create-project",
+                    Some("icons/circle.svg"),
+                    color,
+                    title,
+                    p.ink,
+                    project_menu,
+                    cx,
+                ),
+            ),
+            None => Self::info_cell(
+                p,
+                "icons/folder.svg",
+                "项目",
+                Self::empty_button(p, "create-project", "+ 项目", project_menu, cx),
+            ),
+        };
+
+        let due_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+            for (label, value) in quick_dates() {
+                let entity = entity.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
+                    entity.update(cx, |this, cx| this.set_due_date(value, cx));
+                }));
+            }
+            menu
+        };
+        let due_cell = {
+            let cell = self.due_date.map(|due| {
+                Self::value_button(
+                    p,
+                    "create-due",
+                    Some("icons/calendar.svg"),
+                    p.muted,
+                    format_short(due),
+                    p.ink,
+                    due_menu,
+                    cx,
+                )
+            });
+            Self::info_cell(
+                p,
+                "icons/calendar.svg",
+                "截止",
+                cell.unwrap_or_else(|| {
+                    Self::empty_button(p, "create-due", "+ 截止日期", due_menu, cx)
+                }),
+            )
+        };
+
+        let start_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+            for (label, value) in quick_dates() {
+                let entity = entity.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
+                    entity.update(cx, |this, cx| this.set_start_date(value, cx));
+                }));
+            }
+            menu
+        };
+        let start_cell = {
+            let cell = self.start_date.map(|start| {
+                Self::value_button(
+                    p,
+                    "create-start",
+                    Some("icons/calendar.svg"),
+                    p.muted,
+                    format_short(start),
+                    p.ink,
+                    start_menu,
+                    cx,
+                )
+            });
+            Self::info_cell(
+                p,
+                "icons/clock.svg",
+                "开始",
+                cell.unwrap_or_else(|| {
+                    Self::empty_button(p, "create-start", "+ 开始日期", start_menu, cx)
+                }),
+            )
+        };
+
+        let duration_cell = Self::info_cell(
+            p,
+            "icons/timer.svg",
+            "时长",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .child(
+                    div().w(px(52.)).child(
+                        Input::new(&self.duration)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(px(13.))
+                            .h(px(24.)),
+                    ),
+                )
+                .child(div().text_size(px(11.)).text_color(p.muted).child("分钟"))
+                .into_any_element(),
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .rounded(px(theme::RADIUS_XL))
+            .bg(p.layer_strong)
+            .p(px(SPACE_MD))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .child(priority_cell)
+                    .child(status_cell)
+                    .child(project_cell),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .child(due_cell)
+                    .child(start_cell)
+                    .child(duration_cell),
+            )
+            .into_any_element()
+    }
+
+    fn render_description(&mut self, p: &Palette) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::section_header(p, "icons/square-pen.svg", "描述"))
+            .child(
+                div()
+                    .rounded(px(theme::RADIUS_MD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .p(px(SPACE_SM))
+                    .child(
+                        Textarea::new(&self.description)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(px(13.))
+                            .h(px(96.)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_labels(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let labels = self.labels.clone();
+        let selected = self.selected_labels.clone();
+        let mut chips = div().flex().flex_wrap().items_center().gap(px(SPACE_SM));
+        for label in labels {
+            let id = label.id;
+            let is_selected = selected.contains(&id);
+            let color = project_color(&label.hex_color, p.muted);
+            chips = chips.child(
+                div()
+                    .id(SharedString::from(format!("create-label-{id}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(if is_selected { color } else { p.stroke })
+                    .bg(if is_selected {
+                        color.opacity(0.12)
+                    } else {
+                        p.card()
+                    })
+                    .px(px(SPACE_SM))
+                    .py(px(1.))
+                    .child(widgets::icon("icons/circle.svg", 8., color))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(if is_selected { p.ink } else { p.muted })
+                            .child(label.title.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.toggle_label(id, cx);
+                    })),
+            );
+        }
+        if self.labels.is_empty() {
+            chips = chips.child(Self::muted_hint(p, "（暂无标签）"));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(Self::section_header(p, "icons/tag.svg", "标签"))
+            .child(chips)
+            .into_any_element()
+    }
+
+    fn render_pending_sections(p: &Palette) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(widgets::icon("icons/list-checks.svg", 14., p.muted))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted)
+                            .child("子任务"),
+                    )
+                    .child(Self::muted_hint(p, "（后续批次接入）")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(widgets::icon("icons/bell.svg", 14., p.muted))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted)
+                            .child("提醒"),
+                    )
+                    .child(Self::muted_hint(p, "（后续批次接入）")),
+            )
+            .into_any_element()
+    }
+
+    fn render_confirm(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let accent = p.hover;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_SM))
+            .rounded(px(theme::RADIUS_MD))
+            .border_1()
+            .border_color(p.danger.opacity(0.4))
+            .bg(p.danger.opacity(0.08))
+            .px(px(SPACE_LG))
+            .py(px(SPACE_MD))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.ink)
+                    .child("放弃这份草稿？"),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("标题、描述、标签等已填写的内容会全部丢失。"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        Button::new("create-keep-editing")
+                            .ghost()
+                            .h(px(28.))
+                            .px(px(SPACE_LG))
+                            .rounded(px(theme::RADIUS_SM))
+                            .text_size(px(FONT_XS))
+                            .label("继续编辑")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.confirm_discard = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("create-discard")
+                            .ghost()
+                            .h(px(28.))
+                            .px(px(SPACE_LG))
+                            .rounded(px(theme::RADIUS_SM))
+                            .text_size(px(FONT_XS))
+                            .text_color(p.danger)
+                            .hover(move |style| style.bg(accent))
+                            .label("放弃")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close(window, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_footer(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let accent = p.hover;
+        let title_empty = self.title.read(cx).value().trim().is_empty();
+        let disabled = self.submitting || title_empty;
+        let mut footer = div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(p.stroke)
+            .px(px(SPACE_XXL))
+            .py(px(SPACE_XL))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG));
+        if self.confirm_discard {
+            footer = footer.child(self.render_confirm(p, cx));
+        }
+        footer
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child("Esc 取消"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                Button::new("create-cancel")
+                                    .ghost()
+                                    .h(px(32.))
+                                    .px(px(SPACE_XL))
+                                    .rounded(px(theme::RADIUS_MD))
+                                    .text_size(px(13.))
+                                    .label("取消")
+                                    .hover(move |style| style.bg(accent))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.request_close(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("create-submit")
+                                    .primary()
+                                    .h(px(32.))
+                                    .px(px(SPACE_XL))
+                                    .rounded(px(theme::RADIUS_MD))
+                                    .text_size(px(13.))
+                                    .loading(self.submitting)
+                                    .label(if self.submitting {
+                                        "创建中…"
+                                    } else {
+                                        "创建"
+                                    })
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.submit(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for CreateDrawer {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+
+        let mask = div()
+            .id("create-mask")
+            .absolute()
+            .inset_0()
+            .bg(mask_color())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.request_close(window, cx);
+                }),
+            );
+
+        let header = self.render_header(&p, cx);
+        let error = self.render_error(&p);
+        let mut body = div()
+            .id("create-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XL))
+            .px(px(SPACE_XXL))
+            .py(px(SPACE_LG));
+        body = body.child(self.render_properties(&p, cx));
+        body = body.child(self.render_description(&p));
+        body = body.child(self.render_labels(&p, cx));
+        body = body.child(Self::render_pending_sections(&p));
+        let footer = self.render_footer(&p, cx);
+
+        let panel = div()
+            .relative()
+            .h_full()
+            .w(px(DRAWER_WIDTH))
+            .flex()
+            .flex_col()
+            .bg(p.card())
+            .text_color(p.ink)
+            .border_l_1()
+            .border_color(p.stroke)
+            .child(header);
+        let panel = match error {
+            Some(error) => panel.child(error),
+            None => panel,
+        };
+        let panel = panel.child(body).child(footer);
+
+        let mut root = div()
+            .id("create-drawer-root")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_end()
+            .child(mask)
+            .child(panel);
+        // Esc 兜底（Input 内部会消费 escape，焦点在输入框时可能不触发，属已知差异）。
+        root = root.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" {
+                if this.confirm_discard {
+                    this.confirm_discard = false;
+                    cx.notify();
+                } else {
+                    this.request_close(window, cx);
+                }
+            }
+        }));
+        root.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_duration_minutes() {
+        assert_eq!(parse_duration_minutes("90"), Some(90));
+        assert_eq!(parse_duration_minutes(" 45 "), Some(45));
+        assert_eq!(parse_duration_minutes(""), None);
+        assert_eq!(parse_duration_minutes("   "), None);
+        assert_eq!(parse_duration_minutes("abc"), None);
+        assert_eq!(parse_duration_minutes("0"), None);
+        assert_eq!(parse_duration_minutes("-5"), None);
+        assert_eq!(parse_duration_minutes("1.5"), None);
+    }
+
+    #[test]
+    fn formats_short_datetime() {
+        use chrono::TimeZone as _;
+        let ms = time_at(0, 18, 0);
+        let text = format_short(ms);
+        assert_eq!(text.len(), 11, "MM-DD HH:mm 应固定 11 字符：{text}");
+        let dt = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
+        assert_eq!(dt.format("%H:%M").to_string(), "18:00");
+    }
+
+    #[test]
+    fn weekend_quick_option_lands_on_saturday_evening() {
+        use chrono::{Datelike as _, TimeZone as _};
+        let ms = weekend_at(18);
+        let dt = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
+        assert_eq!(dt.weekday(), chrono::Weekday::Sat);
+        assert_eq!(dt.format("%H:%M").to_string(), "18:00");
+    }
+
+    #[test]
+    fn quick_dates_has_four_entries_with_clear() {
+        let items = quick_dates();
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0].0, "今天 18:00");
+        assert_eq!(items[1].0, "明天 18:00");
+        assert_eq!(items[2].0, "本周末 18:00");
+        assert_eq!(items[3].0, "清除");
+        assert_eq!(items[3].1, None);
+        assert!(items[..3].iter().all(|(_, value)| value.is_some()));
+    }
+
+    #[test]
+    fn status_helpers_roundtrip() {
+        assert_eq!(status_index("pending"), 0);
+        assert_eq!(status_index("doing"), 1);
+        assert_eq!(status_index("done"), 2);
+        assert_eq!(status_label("doing"), "进行中");
+        assert_eq!(status_label("unknown"), "待办");
+    }
+
+    #[test]
+    fn priority_color_stays_in_range() {
+        for priority in 0..=5 {
+            let _ = theme::priority_color(priority);
+        }
+    }
+}

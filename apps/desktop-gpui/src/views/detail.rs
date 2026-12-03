@@ -1,0 +1,1978 @@
+//! 任务详情抽屉（M3 阶段）。
+//!
+//! 对齐 React 蓝本 `apps/desktop/src/features/todo/desktop/task-detail-drawer.tsx`
+//! 与规格 `docs/18a-2-ui-parity-inventory-content.md` §11 的 10 区块；本批落地：
+//! 标题行（完成/标题内联编辑/收藏/我的一天/复制/删除内联二次确认/关闭）、属性网格
+//! （优先级/状态/项目/截止/开始/时长可写，进度/完成时间/重复只读）、描述、子任务、
+//! 标签，提醒/关联/评论/活动先给占位或只读列表。
+//!
+//! 隐藏约束（GPUI Kit 0.11 口径）：
+//! - `InputEvent` 只有 Change / PressEnter / Focus / Blur，**没有 Escape**
+//!   （gpui-base `input/base/state.rs` 里 escape 被 Input 内部消费），因此标题/描述
+//!   无法经事件实现「Esc 还原」：标题 Enter 保存、描述 Ctrl+Enter 保存，失焦一律保存。
+//! - `deferred` 输入框的 Entity 挂在本结构字段上，焦点由 `window.focus` 主动设置。
+//! - 抽屉是 app 根 flex-col 的最后一个 child，自己用 `absolute().inset_0()` 铺满根级 overlay。
+//! - 打开后异步加载（tokio Handle + cx.spawn），写库成功后 `reload_detail` + 通知 app
+//!   主壳 `request_reload` 刷新列表（db-change 链保持真值收敛）。
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::logic;
+use crate::theme::{self, Palette, PaletteId};
+use crate::ui::tokens::{
+    FONT_LG, FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
+};
+use crate::ui::widgets;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use orbit_core::api::todo_api::TodoTaskDetail;
+use orbit_core::api::{business_api, todo_api};
+use orbit_core::models::business::*;
+use sqlx::SqlitePool;
+
+/// 收藏星标色（React `features/todo/shared/constants.ts` FAVORITE_COLOR；
+/// 属品牌语义色，theme 里没有对应 token，故按常量引入）。
+const FAVORITE_COLOR: u32 = 0xFACC15;
+/// 「我的一天」高亮色，取 state 常量（与列表行日出图标同源）。
+const MY_DAY_COLOR: u32 = crate::state::MY_DAY_COLOR;
+
+/// 优先级六档文案（React PRIORITY_LABELS 同序）。
+const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
+
+/// 抽屉宽度：规格 max-w-xl = 576px，React 侧视觉内边距一致，取 560 留出圆角观感。
+const DRAWER_WIDTH: f32 = 560.0;
+
+/// 空更新（`TodoTaskUpdateInput` 没有 Default，只填要改的字段）。
+fn empty_update() -> TodoTaskUpdateInput {
+    TodoTaskUpdateInput {
+        title: None,
+        description: None,
+        project_id: None,
+        priority: None,
+        status: None,
+        done: None,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_after: None,
+        repeat_mode: None,
+        repeat_weekdays: None,
+        repeat_end_type: None,
+        repeat_end_param: None,
+        repeat_from_done: None,
+        repeat_month_mode: None,
+        repeat_nth_week: None,
+        percent_done: None,
+        position: None,
+        is_favorite: None,
+        my_day_date: None,
+        duration_minutes: None,
+    }
+}
+
+fn mask_color() -> Hsla {
+    // 遮罩对齐 React `bg-black/30~32`，中性黑不属于主题 token，固定常量。
+    Hsla::from(rgb(0x000000)).opacity(0.32)
+}
+
+fn hsla(hex: u32) -> Hsla {
+    Hsla::from(rgb(hex))
+}
+
+/// 解析项目/标签的 `hex_color`（形如 `#3B82F6`），失败回落主题 muted 色。
+fn project_color(hex: &str, fallback: Hsla) -> Hsla {
+    hex.trim()
+        .trim_start_matches('#')
+        .parse::<u32>()
+        .ok()
+        .map(hsla)
+        .unwrap_or(fallback)
+}
+
+/// 本地时间 `MM-DD HH:mm`（截止/开始显示用）。
+fn format_short(ms: i64) -> String {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// 本地时间 `yyyy-MM-dd HH:mm`（完整时间只读展示用）。
+fn format_full(ms: i64) -> String {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// 相对时间（评论只读列表用）。
+fn relative_time(ms: i64) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_millis() as i64)
+        .unwrap_or(ms);
+    let diff = now.saturating_sub(ms);
+    if diff < 60_000 {
+        "刚刚".to_string()
+    } else if diff < 3_600_000 {
+        format!("{} 分钟前", diff / 60_000)
+    } else if diff < 86_400_000 {
+        format!("{} 小时前", diff / 3_600_000)
+    } else if diff < 86_400_000 * 30 {
+        format!("{} 天前", diff / 86_400_000)
+    } else {
+        format_full(ms)
+    }
+}
+
+/// 预计时长展示（React `formatDuration` 同口径）。
+fn format_duration(minutes: Option<i64>) -> Option<String> {
+    let minutes = minutes?;
+    if minutes <= 0 {
+        return None;
+    }
+    if minutes < 60 {
+        Some(format!("{minutes}m"))
+    } else if minutes % 60 == 0 {
+        Some(format!("{}h", minutes / 60))
+    } else {
+        Some(format!("{}h{}m", minutes / 60, minutes % 60))
+    }
+}
+
+/// 重复规则摘要（完整编辑器后续批次接入）。
+fn repeat_summary(task: &TodoTask) -> Option<String> {
+    let names = ["一", "二", "三", "四", "五", "六", "日"];
+    let mut text = match task.repeat_mode {
+        1 => "每天".to_string(),
+        2 => {
+            let mut days = String::new();
+            for (bit, name) in names.iter().enumerate() {
+                if task.repeat_weekdays & (1 << bit) != 0 {
+                    if !days.is_empty() {
+                        days.push('、');
+                    }
+                    days.push_str(name);
+                }
+            }
+            if days.is_empty() {
+                "每周".to_string()
+            } else {
+                format!("每周{days}")
+            }
+        }
+        3 => "每月".to_string(),
+        4 => "每年".to_string(),
+        _ => return None,
+    };
+    if task.repeat_after > 0 {
+        text.push_str(&format!("（完成后 {} 天）", task.repeat_after));
+    }
+    Some(text)
+}
+
+/// 快捷日期档（完整日期选择器留后续批次）：今天/明天/下周 18:00 + 清除。
+fn quick_dates() -> Vec<(String, Option<i64>)> {
+    vec![
+        ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
+        ("明天 18:00".to_string(), Some(time_at(1, 18, 0))),
+        ("下周 18:00".to_string(), Some(time_at(7, 18, 0))),
+        ("清除".to_string(), None),
+    ]
+}
+
+/// 本地日期 + 时刻 -> 毫秒时间戳（越界回落 today_zero 偏移）。
+fn time_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
+    use chrono::TimeZone as _;
+    let date = chrono::Local::now().date_naive() + chrono::Duration::days(day_offset);
+    let Some(naive) = date.and_hms_opt(hour, minute, 0) else {
+        return logic::today_zero() + day_offset * 86_400_000;
+    };
+    chrono::Local
+        .from_local_datetime(&naive)
+        .single()
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| naive.and_utc().timestamp_millis())
+}
+
+fn status_label(status: &str) -> &'static str {
+    match status {
+        "pending" => "待办",
+        "doing" => "进行中",
+        "done" => "已完成",
+        _ => "待办",
+    }
+}
+
+fn status_colors(p: &Palette) -> [Hsla; 3] {
+    [p.muted, p.accent, p.success()]
+}
+
+fn status_index(status: &str) -> usize {
+    match status {
+        "doing" => 1,
+        "done" => 2,
+        _ => 0,
+    }
+}
+
+fn duration_options() -> Vec<(String, Option<i64>)> {
+    let mut items: Vec<(String, Option<i64>)> = [15i64, 30, 45, 60, 90, 120]
+        .into_iter()
+        .map(|minutes| {
+            (
+                format_duration(Some(minutes)).unwrap_or_else(|| format!("{minutes}m")),
+                Some(minutes),
+            )
+        })
+        .collect();
+    items.push(("清除".to_string(), None));
+    items
+}
+
+/// 异步取详情 + 项目/标签候选（详情页三个列表一次拿全，避免逐块请求）。
+async fn fetch_all(
+    pool: SqlitePool,
+    task_id: i64,
+) -> Result<(TodoTaskDetail, Vec<TodoProject>, Vec<TodoLabel>), String> {
+    let detail = todo_api::get_todo_task_detail(&pool, task_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let filter = ListFilter {
+        page: 1,
+        page_size: 1000,
+        ..Default::default()
+    };
+    let projects = business_api::list_todo_projects(&pool, &filter)
+        .await
+        .map_err(|error| error.to_string())?;
+    let labels = business_api::list_todo_labels(&pool, &filter)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((detail, projects, labels))
+}
+
+/// 右侧任务详情抽屉。
+pub struct DetailDrawer {
+    handle: tokio::runtime::Handle,
+    app: gpui::WeakEntity<crate::app::OrbitApp>,
+    _palette: PaletteId,
+    open: bool,
+    /// 内联面板模式：`true` 时 `Render` 只画面板本体（无遮罩、宽度交给宿主
+    /// 容器），供 app.rs 右侧 348px 详情面板嵌入；`false` 保留全屏遮罩抽屉。
+    inline: bool,
+    pool: Option<SqlitePool>,
+    task_id: i64,
+    detail: Option<TodoTaskDetail>,
+    projects: Vec<TodoProject>,
+    labels: Vec<TodoLabel>,
+    loading: bool,
+    error: Option<String>,
+    show_delete_confirm: bool,
+    title_draft: String,
+    desc_draft: String,
+    desc_editing: bool,
+    title_input: Option<Entity<InputState>>,
+    title_sub: Option<Subscription>,
+    desc_input: Option<Entity<TextareaState>>,
+    desc_sub: Option<Subscription>,
+    subtask_input: Entity<InputState>,
+    subscriptions: Vec<Subscription>,
+}
+
+impl DetailDrawer {
+    pub fn new(
+        handle: tokio::runtime::Handle,
+        app: gpui::WeakEntity<crate::app::OrbitApp>,
+        palette: PaletteId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subtask_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
+        let mut this = Self {
+            handle,
+            app,
+            _palette: palette,
+            open: false,
+            inline: false,
+            pool: None,
+            task_id: 0,
+            detail: None,
+            projects: Vec::new(),
+            labels: Vec::new(),
+            loading: false,
+            error: None,
+            show_delete_confirm: false,
+            title_draft: String::new(),
+            desc_draft: String::new(),
+            desc_editing: false,
+            title_input: None,
+            title_sub: None,
+            desc_input: None,
+            desc_sub: None,
+            subtask_input,
+            subscriptions: Vec::new(),
+        };
+        let subscription = cx.subscribe_in(
+            &this.subtask_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_subtask(window, cx);
+                }
+            },
+        );
+        this.subscriptions.push(subscription);
+        this
+    }
+
+    /// 打开抽屉并异步加载详情（契约入口；window 参数保留给后续焦点管理）。
+    pub fn open(
+        &mut self,
+        pool: SqlitePool,
+        task_id: i64,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_task(pool, task_id, cx);
+        cx.notify();
+    }
+
+    #[allow(dead_code)] // 公共契约方法，主壳当前未调用（按需读取）。
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// 切换内联面板模式：宿主把本组件当 `Entity` 嵌进右侧详情面板时置 `true`
+    /// （只画面板本体，无全屏遮罩）；独立浮层用法保持 `false`。
+    #[allow(dead_code)] // 主壳接线（B1）待并发 app.rs 工作停手后调用。
+    pub fn set_inline(&mut self, inline: bool, cx: &mut Context<Self>) {
+        if self.inline != inline {
+            self.inline = inline;
+            cx.notify();
+        }
+    }
+
+    fn load_task(&mut self, pool: SqlitePool, task_id: i64, cx: &mut Context<Self>) {
+        self.pool = Some(pool.clone());
+        self.task_id = task_id;
+        self.open = true;
+        self.loading = true;
+        self.error = None;
+        self.detail = None;
+        self.projects.clear();
+        self.labels.clear();
+        self.show_delete_confirm = false;
+        self.title_draft.clear();
+        self.desc_draft.clear();
+        self.desc_editing = false;
+        self.title_input = None;
+        self.title_sub = None;
+        self.desc_input = None;
+        self.desc_sub = None;
+
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move { fetch_all(pool, task_id).await })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                this.loading = false;
+                match loaded {
+                    Ok((detail, projects, labels)) => {
+                        this.title_draft = detail.task.title.clone();
+                        this.desc_draft = detail.task.description.clone().unwrap_or_default();
+                        this.detail = Some(detail);
+                        this.projects = projects;
+                        this.labels = labels;
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 写库成功后重拉详情（保草稿：正在编辑的标题/描述不覆盖）。
+    fn reload_detail(&mut self, cx: &mut Context<Self>) {
+        let Some(task_id) = self.detail.as_ref().map(|detail| detail.task.id) else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move { fetch_all(pool, task_id).await })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                match loaded {
+                    Ok((detail, projects, labels)) => {
+                        if this.title_input.is_none() {
+                            this.title_draft = detail.task.title.clone();
+                        }
+                        if !this.desc_editing {
+                            this.desc_draft = detail.task.description.clone().unwrap_or_default();
+                        }
+                        this.detail = Some(detail);
+                        this.projects = projects;
+                        this.labels = labels;
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 通知主壳刷新列表（db-change 语义的等价入口）。
+    fn reload_app(&self, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, cx| app.request_reload(cx));
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
+        self.pool = None;
+        self.detail = None;
+        self.loading = false;
+        self.error = None;
+        self.projects.clear();
+        self.labels.clear();
+        self.task_id = 0;
+        self.show_delete_confirm = false;
+        self.title_draft.clear();
+        self.desc_draft.clear();
+        self.desc_editing = false;
+        self.title_input = None;
+        self.title_sub = None;
+        self.desc_input = None;
+        self.desc_sub = None;
+        // 内联面板关闭即清掉宿主选中态（否则 348 容器留着空白）。
+        let _ = self
+            .app
+            .update(cx, |app, cx| app.clear_detail_selection(cx));
+        cx.notify();
+    }
+
+    /// 统一写路径：tokio 执行 -> 失败写 error -> 重拉详情 + 通知主壳。
+    fn spawn_write<F, Fut>(&self, cx: &mut Context<Self>, work: F)
+    where
+        F: FnOnce(SqlitePool) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { work(pool).await })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.error = Some(error);
+                } else {
+                    this.error = None;
+                }
+                this.reload_detail(cx);
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn update_task(&mut self, input: TodoTaskUpdateInput, cx: &mut Context<Self>) {
+        let task_id = self.task_id;
+        self.spawn_write(cx, move |pool| async move {
+            business_api::update_todo_task(&pool, task_id, &input)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    fn set_priority(&mut self, priority: i32, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.priority = Some(priority);
+        self.update_task(input, cx);
+    }
+
+    fn set_status(&mut self, status: &str, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.status = Some(status.to_string());
+        self.update_task(input, cx);
+    }
+
+    fn set_project(&mut self, project_id: Option<i64>, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.project_id = Some(project_id);
+        self.update_task(input, cx);
+    }
+
+    fn set_due_date(&mut self, due_date: Option<i64>, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.due_date = Some(due_date);
+        self.update_task(input, cx);
+    }
+
+    fn set_start_date(&mut self, start_date: Option<i64>, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.start_date = Some(start_date);
+        self.update_task(input, cx);
+    }
+
+    fn set_duration(&mut self, minutes: Option<i64>, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.duration_minutes = Some(minutes);
+        self.update_task(input, cx);
+    }
+
+    fn toggle_my_day(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.detail.as_ref().map(|detail| detail.task.clone()) else {
+            return;
+        };
+        let today = logic::today_zero();
+        let next = if task.my_day_date == Some(today) {
+            None
+        } else {
+            Some(today)
+        };
+        let mut input = empty_update();
+        input.my_day_date = Some(next);
+        self.update_task(input, cx);
+    }
+
+    fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.detail.as_ref().map(|detail| detail.task.clone()) else {
+            return;
+        };
+        let mut input = empty_update();
+        input.is_favorite = Some(if task.is_favorite != 0 { 0 } else { 1 });
+        self.update_task(input, cx);
+    }
+
+    fn toggle_done(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.detail.as_ref().map(|detail| detail.task.clone()) else {
+            return;
+        };
+        if task.done != 0 {
+            let mut input = empty_update();
+            input.status = Some("pending".to_string());
+            input.done = Some(0);
+            input.done_at = Some(None);
+            self.update_task(input, cx);
+        } else {
+            let task_id = task.id;
+            self.spawn_write(cx, move |pool| async move {
+                todo_api::complete_todo_task(&pool, task_id)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            });
+        }
+    }
+
+    fn begin_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.title_draft.clone();
+        let state = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("任务标题");
+            input.set_value(title, window, cx);
+            input
+        });
+        let subscription = cx.subscribe_in(
+            &state,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_title(cx);
+                }
+            },
+        );
+        let focus = state.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.title_input = Some(state);
+        self.title_sub = Some(subscription);
+        cx.notify();
+    }
+
+    fn commit_title(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.detail.as_ref().map(|detail| detail.task.clone()) else {
+            return;
+        };
+        let value = self
+            .title_input
+            .as_ref()
+            .map(|state| state.read(cx).value().trim().to_string())
+            .unwrap_or_else(|| self.title_draft.trim().to_string());
+        self.title_input = None;
+        self.title_sub = None;
+        if value.is_empty() || value == task.title {
+            self.title_draft = task.title;
+            cx.notify();
+            return;
+        }
+        let mut input = empty_update();
+        input.title = Some(value.clone());
+        self.title_draft = value;
+        self.update_task(input, cx);
+    }
+
+    fn begin_desc_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.desc_draft.clone();
+        let state = cx.new(|cx| {
+            let mut input = TextareaState::new(window, cx).placeholder("添加描述…");
+            input.set_value(text, window, cx);
+            input
+        });
+        let subscription = cx.subscribe_in(
+            &state,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { secondary, .. } => {
+                    if *secondary {
+                        this.commit_description(window, cx);
+                    }
+                }
+                InputEvent::Blur => this.commit_description(window, cx),
+                _ => {}
+            },
+        );
+        let focus = state.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.desc_editing = true;
+        self.desc_input = Some(state);
+        self.desc_sub = Some(subscription);
+        cx.notify();
+    }
+
+    fn commit_description(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.detail.as_ref().map(|detail| detail.task.clone()) else {
+            return;
+        };
+        let current = task.description.clone().unwrap_or_default();
+        let value = self
+            .desc_input
+            .as_ref()
+            .map(|state| state.read(cx).value().to_string())
+            .unwrap_or_else(|| self.desc_draft.clone());
+        let value = value.trim().to_string();
+        self.desc_editing = false;
+        self.desc_input = None;
+        self.desc_sub = None;
+        if value == current.trim() {
+            self.desc_draft = current;
+            cx.notify();
+            return;
+        }
+        self.desc_draft = value.clone();
+        let mut input = empty_update();
+        input.description = Some(if value.is_empty() { None } else { Some(value) });
+        self.update_task(input, cx);
+    }
+
+    fn submit_subtask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.subtask_input.read(cx).value().trim().to_string();
+        if value.is_empty() {
+            return;
+        }
+        let task_id = self.task_id;
+        self.subtask_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.spawn_write(cx, move |pool| async move {
+            business_api::create_todo_subtask(
+                &pool,
+                &TodoSubtaskCreateInput {
+                    task_id,
+                    title: value,
+                    position: None,
+                    parent_uuid: None,
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    fn set_subtask_done(&mut self, subtask_id: i64, done: bool, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            todo_api::toggle_todo_subtask_done(&pool, subtask_id, done)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    fn attach_label(&mut self, label_id: i64, cx: &mut Context<Self>) {
+        let task_id = self.task_id;
+        self.spawn_write(cx, move |pool| async move {
+            business_api::create_todo_task_label(
+                &pool,
+                &TodoTaskLabelCreateInput { task_id, label_id },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    fn detach_label(&mut self, task_label_id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_task_label(&pool, task_label_id)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    fn duplicate_task(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.detail.as_ref().map(|detail| detail.task.id) else {
+            return;
+        };
+        let handle = self.handle.clone();
+        let pool_for_open = pool.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    todo_api::duplicate_todo_task(&pool, task_id)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                match result {
+                    Ok(task) => this.load_task(pool_for_open, task.id, cx),
+                    Err(error) => this.error = Some(error),
+                }
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn delete_task(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let task_id = self.task_id;
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    business_api::delete_todo_task(&pool, task_id)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.close(cx),
+                    Err(error) => {
+                        this.error = Some(error);
+                        cx.notify();
+                    }
+                }
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        let (Some(pool), task_id) = (self.pool.clone(), self.task_id) else {
+            return;
+        };
+        self.load_task(pool, task_id, cx);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染辅助（纯样式，颜色/间距全取 Palette 与 tokens）
+    // ------------------------------------------------------------------
+
+    fn icon_action<F>(
+        &self,
+        p: &Palette,
+        id: &'static str,
+        icon: &'static str,
+        color: Hsla,
+        active_background: Option<Hsla>,
+        cx: &mut Context<Self>,
+        handler: F,
+    ) -> AnyElement
+    where
+        F: Fn(&mut Self, &mut Context<Self>) + 'static,
+    {
+        let accent = p.hover;
+        let foreground = p.ink;
+        let mut button = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(theme::RADIUS_SM))
+            .cursor_pointer()
+            .text_color(color)
+            .hover(move |style| style.bg(accent).text_color(foreground));
+        if let Some(background) = active_background {
+            button = button.bg(background);
+        }
+        button
+            .child(widgets::glyph(icon, 16.))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                handler(this, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn info_cell(
+        p: &Palette,
+        icon: &'static str,
+        label: &'static str,
+        value: AnyElement,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .min_w_0()
+            .child(widgets::icon(icon, 12., p.muted))
+            .child(
+                div()
+                    .w(px(52.))
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(value)
+            .into_any_element()
+    }
+
+    fn readonly_value(p: &Palette, text: String, muted: bool) -> AnyElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(13.))
+            .text_color(if muted { p.muted } else { p.ink })
+            .child(text)
+            .into_any_element()
+    }
+
+    /// 属性网格里可点开菜单的值按钮（ghost 按钮 + dropdown_menu）。
+    fn value_button<F>(
+        p: &Palette,
+        id: &'static str,
+        icon_path: &'static str,
+        icon_color: Hsla,
+        value: String,
+        text_color: Hsla,
+        builder: F,
+        cx: &mut Context<Self>,
+    ) -> AnyElement
+    where
+        F: Fn(Entity<DetailDrawer>, PopupMenu) -> PopupMenu + 'static,
+    {
+        let _ = p;
+        Button::new(id)
+            .ghost()
+            .h(px(26.))
+            .px(px(SPACE_SM))
+            .rounded(px(theme::RADIUS_SM))
+            .text_size(px(13.))
+            .text_color(text_color)
+            .icon(widgets::icon(icon_path, 10., icon_color))
+            .label(value)
+            .dropdown_menu({
+                let entity = cx.entity();
+                move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                    builder(entity.clone(), menu)
+                }
+            })
+            .into_any_element()
+    }
+
+    fn section_header(
+        p: &Palette,
+        icon: &'static str,
+        title: &'static str,
+        trailing: Option<AnyElement>,
+    ) -> AnyElement {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .mb(px(SPACE_MD))
+            .child(widgets::icon(icon, 14., p.muted))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.muted)
+                    .child(title),
+            );
+        if let Some(trailing) = trailing {
+            row = row.child(div().flex_1()).child(trailing);
+        }
+        row.into_any_element()
+    }
+
+    fn muted_hint(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
+        div()
+            .text_size(px(FONT_XS))
+            .text_color(p.muted)
+            .child(text.into())
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：标题行
+    // ------------------------------------------------------------------
+
+    fn render_header(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = self.detail.clone() else {
+            return div().into_any_element();
+        };
+        let task = detail.task;
+        let done = task.done != 0;
+        let priority_color = if task.priority > 0 {
+            theme::priority_color(task.priority)
+        } else {
+            p.stroke
+        };
+
+        let mut done_button = div()
+            .id("detail-done")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(20.))
+            .flex_shrink_0()
+            .rounded(px(4.))
+            .border_2()
+            .border_color(if done { p.muted } else { priority_color })
+            .bg(if done { p.muted } else { p.card() })
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.toggle_done(cx);
+            }));
+        if done {
+            done_button = done_button.child(widgets::icon("icons/check.svg", 12., p.card()));
+        }
+
+        let title_area = if let Some(state) = self.title_input.clone() {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    Input::new(&state)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(FONT_LG))
+                        .h(px(32.)),
+                )
+                .into_any_element()
+        } else {
+            let mut title = div()
+                .id("detail-title")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .cursor_pointer()
+                .text_size(px(FONT_LG))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if done { p.muted } else { p.ink })
+                .child(task.title.clone())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.begin_title_edit(window, cx);
+                }));
+            if done {
+                title = title.line_through();
+            }
+            title.into_any_element()
+        };
+
+        let in_my_day = task.my_day_date == Some(logic::today_zero());
+        let favorite = task.is_favorite != 0;
+        let star = self.icon_action(
+            p,
+            "detail-star",
+            "icons/star.svg",
+            if favorite {
+                hsla(FAVORITE_COLOR)
+            } else {
+                p.muted
+            },
+            None,
+            cx,
+            |this, cx| this.toggle_favorite(cx),
+        );
+        let sunrise = self.icon_action(
+            p,
+            "detail-my-day",
+            "icons/sunrise.svg",
+            if in_my_day {
+                hsla(MY_DAY_COLOR)
+            } else {
+                p.muted
+            },
+            None,
+            cx,
+            |this, cx| this.toggle_my_day(cx),
+        );
+        let copy = self.icon_action(
+            p,
+            "detail-copy",
+            "icons/copy.svg",
+            p.muted,
+            None,
+            cx,
+            |this, cx| this.duplicate_task(cx),
+        );
+        let trash = self.icon_action(
+            p,
+            "detail-trash",
+            "icons/trash.svg",
+            p.muted,
+            None,
+            cx,
+            |this, cx| {
+                this.show_delete_confirm = true;
+                cx.notify();
+            },
+        );
+        let close = self.icon_action(
+            p,
+            "detail-close",
+            "icons/x.svg",
+            p.muted,
+            None,
+            cx,
+            |this, cx| this.close(cx),
+        );
+
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(star)
+            .child(sunrise)
+            .child(copy)
+            .child(trash)
+            .child(close);
+
+        let title_row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .child(done_button)
+            .child(title_area)
+            .child(actions);
+
+        let mut header = div()
+            .flex_shrink_0()
+            .px(px(SPACE_XXL))
+            .pt(px(20.))
+            .pb(px(SPACE_LG))
+            .border_b_1()
+            .border_color(p.stroke)
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .child(title_row);
+
+        if self.show_delete_confirm {
+            let confirm = div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .px(px(SPACE_MD))
+                .py(px(SPACE_XS))
+                .rounded(px(theme::RADIUS_SM))
+                .bg(p.danger.opacity(0.12))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.danger)
+                        .child("确认删除该任务？删除后进入回收站，5 秒内可撤销。"),
+                )
+                .child(
+                    Button::new("detail-delete-confirm")
+                        .danger()
+                        .h(px(24.))
+                        .px(px(SPACE_MD))
+                        .text_size(px(FONT_XS))
+                        .label("删除")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.delete_task(cx);
+                        })),
+                )
+                .child(
+                    Button::new("detail-delete-cancel")
+                        .ghost()
+                        .h(px(24.))
+                        .px(px(SPACE_MD))
+                        .text_size(px(FONT_XS))
+                        .label("取消")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.show_delete_confirm = false;
+                            cx.notify();
+                        })),
+                );
+            header = header.child(confirm);
+        }
+
+        header.into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：属性网格
+    // ------------------------------------------------------------------
+
+    fn render_properties(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = self.detail.clone() else {
+            return div().into_any_element();
+        };
+        let task = detail.task.clone();
+        let projects = self.projects.clone();
+
+        let priority = task.priority.clamp(0, 5);
+        let priority_cell = Self::info_cell(
+            p,
+            "icons/flag.svg",
+            "优先级",
+            Self::value_button(
+                p,
+                "detail-priority",
+                "icons/circle.svg",
+                theme::priority_color(priority),
+                PRIORITY_LABELS[priority as usize].to_string(),
+                p.ink,
+                move |entity, mut menu| {
+                    for index in 0..6i32 {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(PRIORITY_LABELS[index as usize])
+                                .icon(widgets::icon(
+                                    "icons/circle.svg",
+                                    10.,
+                                    theme::priority_color(index),
+                                ))
+                                .checked(priority == index)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_priority(index, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let status = task.status.clone();
+        let colors = status_colors(p);
+        let current_status = status_index(&status);
+        let status_cell = Self::info_cell(
+            p,
+            "icons/list-todo.svg",
+            "状态",
+            Self::value_button(
+                p,
+                "detail-status",
+                "icons/circle.svg",
+                colors[current_status],
+                status_label(&status).to_string(),
+                p.ink,
+                move |entity, mut menu| {
+                    for (index, (key, label)) in
+                        [("pending", "待办"), ("doing", "进行中"), ("done", "已完成")]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .icon(widgets::icon("icons/circle.svg", 10., colors[index]))
+                                .checked(current_status == index)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_status(key, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let project_entries: Vec<(Option<i64>, String, Hsla)> =
+            std::iter::once((None, "未分组".to_string(), p.muted))
+                .chain(projects.iter().map(|project| {
+                    (
+                        Some(project.id),
+                        project.title.clone(),
+                        project_color(&project.hex_color, p.muted),
+                    )
+                }))
+                .collect();
+        let current_project = task.project_id;
+        let (project_title, project_dot) = project_entries
+            .iter()
+            .find(|(id, _, _)| *id == current_project)
+            .map(|(_, title, color)| (title.clone(), *color))
+            .unwrap_or_else(|| ("未分组".to_string(), p.muted));
+        let project_cell = Self::info_cell(
+            p,
+            "icons/folder.svg",
+            "项目",
+            Self::value_button(
+                p,
+                "detail-project",
+                "icons/circle.svg",
+                project_dot,
+                project_title,
+                p.ink,
+                move |entity, mut menu| {
+                    for (id, title, color) in project_entries.clone() {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(title)
+                                .icon(widgets::icon("icons/circle.svg", 10., color))
+                                .checked(current_project == id)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_project(id, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let due = task.due_date;
+        let due_cell = Self::info_cell(
+            p,
+            "icons/calendar.svg",
+            "截止",
+            Self::value_button(
+                p,
+                "detail-due",
+                "icons/calendar.svg",
+                p.muted,
+                due.map(format_short)
+                    .unwrap_or_else(|| "未设置".to_string()),
+                if due.is_some() { p.ink } else { p.muted },
+                move |entity, mut menu| {
+                    for (label, value) in quick_dates() {
+                        let entity = entity.clone();
+                        menu = menu.item(PopupMenuItem::new(label).checked(due == value).on_click(
+                            move |_, _window, cx| {
+                                entity.update(cx, |this, cx| this.set_due_date(value, cx));
+                            },
+                        ));
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let start = task.start_date;
+        let start_cell = Self::info_cell(
+            p,
+            "icons/clock.svg",
+            "开始",
+            Self::value_button(
+                p,
+                "detail-start",
+                "icons/clock.svg",
+                p.muted,
+                start
+                    .map(format_short)
+                    .unwrap_or_else(|| "未设置".to_string()),
+                if start.is_some() { p.ink } else { p.muted },
+                move |entity, mut menu| {
+                    for (label, value) in quick_dates() {
+                        let entity = entity.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(label).checked(start == value).on_click(
+                                move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_start_date(value, cx));
+                                },
+                            ));
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let duration = task.duration_minutes;
+        let duration_text = format_duration(duration).unwrap_or_else(|| "未设置".to_string());
+        let duration_cell = Self::info_cell(
+            p,
+            "icons/timer.svg",
+            "时长",
+            Self::value_button(
+                p,
+                "detail-duration",
+                "icons/timer.svg",
+                p.muted,
+                duration_text,
+                if duration.is_some() { p.ink } else { p.muted },
+                move |entity, mut menu| {
+                    for (label, value) in duration_options() {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(duration == value)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_duration(value, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
+
+        let progress = task.percent_done;
+        let progress_text = if progress > 0.0 {
+            format!("{}%", progress.round() as i32)
+        } else {
+            "—".to_string()
+        };
+        let progress_cell = Self::info_cell(
+            p,
+            "icons/percent.svg",
+            "进度",
+            Self::readonly_value(p, progress_text, progress <= 0.0),
+        );
+
+        let done_at = task.done_at;
+        let done_text = done_at.map(format_full).unwrap_or_else(|| "—".to_string());
+        let finished_cell = Self::info_cell(
+            p,
+            "icons/check.svg",
+            "完成时间",
+            Self::readonly_value(p, done_text, done_at.is_none()),
+        );
+
+        let repeat_text = repeat_summary(&task).unwrap_or_else(|| "—".to_string());
+        let repeat_cell = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .min_w_0()
+            .child(widgets::icon("icons/repeat.svg", 12., p.muted))
+            .child(
+                div()
+                    .w(px(52.))
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("重复"),
+            )
+            .child(Self::readonly_value(
+                p,
+                repeat_text,
+                repeat_summary(&task).is_none(),
+            ))
+            .into_any_element();
+
+        div()
+            .grid()
+            .grid_cols(2)
+            .gap(px(SPACE_LG))
+            .p(px(14.))
+            .rounded(px(theme::RADIUS_LG))
+            .bg(p.muted.opacity(0.4))
+            .child(priority_cell)
+            .child(status_cell)
+            .child(project_cell)
+            .child(duration_cell)
+            .child(due_cell)
+            .child(start_cell)
+            .child(progress_cell)
+            .child(finished_cell)
+            .child(repeat_cell)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：描述
+    // ------------------------------------------------------------------
+
+    fn render_description(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = self.detail.clone() else {
+            return div().into_any_element();
+        };
+        let description = detail.task.description.clone().unwrap_or_default();
+        let mut section = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/square-pen.svg",
+            "描述",
+            None,
+        ));
+
+        if self.desc_editing {
+            if let Some(state) = self.desc_input.clone() {
+                section = section
+                    .child(
+                        div()
+                            .rounded(px(theme::RADIUS_MD))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .p(px(SPACE_SM))
+                            .child(
+                                Textarea::new(&state)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .text_size(px(13.))
+                                    .h(px(96.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(SPACE_XS))
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(
+                                "Ctrl+Enter 保存 · 点击空白处自动保存（GPUI 输入框无法捕获 Esc）",
+                            ),
+                    );
+            }
+        } else if description.trim().is_empty() {
+            section = section.child(
+                div()
+                    .id("detail-desc-empty")
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS_SM))
+                    .px(px(SPACE_XS))
+                    .py(px(SPACE_XS))
+                    .text_size(px(13.))
+                    .text_color(p.muted.opacity(0.7))
+                    .hover(move |style| style.text_color(p.ink))
+                    .child("+ 添加描述")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.begin_desc_edit(window, cx);
+                    })),
+            );
+        } else {
+            section = section.child(
+                div()
+                    .id("detail-desc")
+                    .cursor_pointer()
+                    .rounded(px(theme::RADIUS_SM))
+                    .px(px(SPACE_XS))
+                    .py(px(SPACE_XS))
+                    .hover(move |style| style.bg(p.hover))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.ink)
+                            .child(description),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.begin_desc_edit(window, cx);
+                    })),
+            );
+        }
+
+        section.into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：子任务
+    // ------------------------------------------------------------------
+
+    fn render_subtasks(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = self.detail.clone() else {
+            return div().into_any_element();
+        };
+        let done_count = detail.subtasks.iter().filter(|item| item.done != 0).count();
+        let total = detail.subtasks.len();
+        let badge = div()
+            .rounded_full()
+            .bg(p.muted)
+            .px(px(SPACE_SM))
+            .py(px(1.))
+            .text_size(px(11.))
+            .text_color(p.muted)
+            .child(format!("{done_count}/{total}"))
+            .into_any_element();
+        let mut section = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/list-todo.svg",
+            "子任务",
+            Some(badge),
+        ));
+
+        let mut list = div().flex().flex_col().gap(px(2.));
+        for subtask in &detail.subtasks {
+            let done = subtask.done != 0;
+            let depth = if subtask.parent_uuid.is_some() { 1 } else { 0 };
+            let subtask_id = subtask.id;
+            let checkbox = div()
+                .id(SharedString::from(format!("subtask-check-{subtask_id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(16.))
+                .flex_shrink_0()
+                .rounded(px(3.))
+                .border_2()
+                .border_color(if done { p.muted } else { p.stroke })
+                .bg(if done { p.muted } else { p.card() })
+                .cursor_pointer()
+                .when(done, |style| {
+                    style.child(widgets::icon("icons/check.svg", 10., p.card()))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_subtask_done(subtask_id, !done, cx);
+                }));
+            let mut label = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(FONT_SM))
+                .text_color(if done { p.muted } else { p.ink })
+                .child(subtask.title.clone());
+            if done {
+                label = label.line_through();
+            }
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .pl(px(depth as f32 * 14.0 + 4.0))
+                    .pr(px(SPACE_XS))
+                    .py(px(3.))
+                    .rounded(px(theme::RADIUS_SM))
+                    .hover(move |style| style.bg(p.hover))
+                    .child(checkbox)
+                    .child(label),
+            );
+        }
+        section = section.child(list);
+
+        section = section.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .px(px(SPACE_SM))
+                .py(px(2.))
+                .rounded(px(theme::RADIUS_SM))
+                .border_1()
+                .border_color(p.stroke)
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child(widgets::glyph("icons/plus.svg", 13.)),
+                )
+                .child(
+                    Input::new(&self.subtask_input)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(13.))
+                        .h(px(26.)),
+                ),
+        );
+
+        section.into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：标签
+    // ------------------------------------------------------------------
+
+    fn render_labels(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = self.detail.clone() else {
+            return div().into_any_element();
+        };
+        let all_labels = self.labels.clone();
+        let attached: Vec<(i64, String, Hsla)> = detail
+            .labels
+            .iter()
+            .map(|item| {
+                (
+                    item.task_label_id,
+                    item.label.title.clone(),
+                    project_color(&item.label.hex_color, p.muted),
+                )
+            })
+            .collect();
+        let attached_label_ids: Vec<i64> = detail.labels.iter().map(|item| item.label.id).collect();
+
+        let mut section =
+            div()
+                .flex()
+                .flex_col()
+                .child(Self::section_header(p, "icons/tag.svg", "标签", None));
+
+        let mut chips = div().flex().flex_wrap().items_center().gap(px(SPACE_SM));
+        for (task_label_id, title, color) in attached.clone() {
+            chips = chips.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .px(px(SPACE_SM))
+                    .py(px(1.))
+                    .child(widgets::icon("icons/circle.svg", 8., color))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child(title.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("chip-remove-{task_label_id}")))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                            .child(widgets::glyph("icons/x.svg", 10.))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.detach_label(task_label_id, cx);
+                            })),
+                    ),
+            );
+        }
+        chips = chips.child(
+            Button::new("detail-add-label")
+                .outline()
+                .h(px(24.))
+                .px(px(SPACE_SM))
+                .text_size(px(FONT_XS))
+                .label("+ 标签")
+                .dropdown_menu({
+                    let entity = cx.entity();
+                    move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                        let mut menu = menu;
+                        for label in all_labels.clone() {
+                            let entity = entity.clone();
+                            let attached = attached_label_ids.iter().any(|id| *id == label.id);
+                            let task_label_id = detail
+                                .labels
+                                .iter()
+                                .find(|item| item.label.id == label.id)
+                                .map(|item| item.task_label_id);
+                            menu = menu.item(
+                                PopupMenuItem::new(label.title.clone())
+                                    .icon(widgets::icon(
+                                        "icons/circle.svg",
+                                        10.,
+                                        project_color(
+                                            &label.hex_color,
+                                            hsla(0x000000).opacity(0.4),
+                                        ),
+                                    ))
+                                    .checked(attached)
+                                    .on_click(move |_, _window, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            if let Some(task_label_id) = task_label_id {
+                                                this.detach_label(task_label_id, cx);
+                                            } else {
+                                                this.attach_label(label.id, cx);
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }
+                }),
+        );
+        section = section.child(chips);
+        section.into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：提醒 / 关联 / 评论 / 活动（本批占位或只读）
+    // ------------------------------------------------------------------
+
+    fn render_meta_sections(&self, p: &Palette) -> AnyElement {
+        let Some(detail) = self.detail.clone() else {
+            return div().into_any_element();
+        };
+
+        let mut reminders =
+            div()
+                .flex()
+                .flex_col()
+                .child(Self::section_header(p, "icons/bell.svg", "提醒", None));
+        if detail.reminders.is_empty() {
+            reminders = reminders.child(Self::muted_hint(p, "（后续批次接入）"));
+        } else {
+            for reminder in &detail.reminders {
+                reminders = reminders.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .text_size(px(12.))
+                        .text_color(p.ink)
+                        .child(widgets::icon("icons/bell.svg", 12., p.muted))
+                        .child(format_full(reminder.remind_at)),
+                );
+            }
+        }
+
+        let mut relations =
+            div()
+                .flex()
+                .flex_col()
+                .child(Self::section_header(p, "icons/link.svg", "关联", None));
+        if detail.relations.is_empty() {
+            relations = relations.child(Self::muted_hint(p, "（后续批次接入）"));
+        } else {
+            relations = relations.child(Self::muted_hint(
+                p,
+                format!(
+                    "已有关联任务 {} 项；关联搜索与编辑留后续批次",
+                    detail.relations.len()
+                ),
+            ));
+        }
+
+        let mut comments = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/message-square.svg",
+            "评论",
+            None,
+        ));
+        if detail.comments.is_empty() {
+            comments = comments.child(Self::muted_hint(p, "（后续批次接入）"));
+        } else {
+            for comment in &detail.comments {
+                comments = comments.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .py(px(SPACE_XS))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(p.ink)
+                                .child(comment.content.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.muted)
+                                .child(relative_time(comment.created_at)),
+                        ),
+                );
+            }
+        }
+
+        let activity = div()
+            .flex()
+            .flex_col()
+            .child(Self::section_header(p, "icons/activity.svg", "活动", None))
+            .child(Self::muted_hint(p, "（后续批次接入）"));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .child(reminders)
+            .child(relations)
+            .child(comments)
+            .child(activity)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------------
+    // 渲染：内容主体（loading / error / 完整详情）
+    // ------------------------------------------------------------------
+
+    fn render_content(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.loading {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child("正在加载任务…")
+                .into_any_element();
+        }
+
+        if self.detail.is_none() {
+            let error = self
+                .error
+                .clone()
+                .unwrap_or_else(|| "加载任务详情失败".to_string());
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(SPACE_LG))
+                .px(px(SPACE_XXL))
+                .child(div().text_size(px(13.)).text_color(p.danger).child(error))
+                .child(
+                    Button::new("detail-retry")
+                        .primary()
+                        .h(px(32.))
+                        .px(px(14.))
+                        .rounded(px(theme::RADIUS_MD))
+                        .text_size(px(13.))
+                        .label("重试")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.retry(cx);
+                        })),
+                )
+                .into_any_element();
+        }
+
+        let mut body = div()
+            .id("detail-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .px(px(SPACE_XXL))
+            .pt(px(SPACE_LG))
+            .pb(px(SPACE_XXL));
+
+        if let Some(error) = self.error.clone() {
+            body = body.child(
+                div()
+                    .rounded(px(theme::RADIUS_SM))
+                    .bg(p.danger.opacity(0.12))
+                    .px(px(SPACE_MD))
+                    .py(px(SPACE_SM))
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(error),
+            );
+        }
+
+        body = body.child(self.render_properties(p, cx));
+        body = body.child(self.render_description(p, cx));
+        body = body.child(self.render_subtasks(p, cx));
+        body = body.child(self.render_labels(p, cx));
+        body = body.child(self.render_meta_sections(p));
+        body.into_any_element()
+    }
+
+    /// 只渲染面板本体（标题行 + 内容），不铺遮罩。
+    ///
+    /// 内联模式铺满宿主容器（宽度由 app.rs 的 348px 详情面板决定）；
+    /// 独立模式按 `DRAWER_WIDTH` 固定在抽屉右侧。`Render` 与宿主共用本方法。
+    pub fn render_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let header = self.render_header(&p, cx);
+        let content = self.render_content(&p, cx);
+        let panel = div()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(p.card())
+            .text_color(p.ink)
+            .child(header)
+            .child(content);
+        if self.inline {
+            panel.w_full().into_any_element()
+        } else {
+            panel
+                .relative()
+                .w(px(DRAWER_WIDTH))
+                .border_l_1()
+                .border_color(p.stroke)
+                .into_any_element()
+        }
+    }
+}
+
+impl Render for DetailDrawer {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+
+        let panel = self.render_panel(cx);
+        if self.inline {
+            return panel;
+        }
+
+        // 独立浮层模式：左侧半透明遮罩（点击关闭）+ 右侧固定宽抽屉。
+        let mask = div()
+            .id("detail-mask")
+            .absolute()
+            .inset_0()
+            .bg(mask_color())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| this.close(cx)),
+            );
+
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_end()
+            .child(mask)
+            .child(panel)
+            .into_any_element()
+    }
+}

@@ -1,0 +1,452 @@
+//! 控件工厂：页面只从这里取按钮、图标钮、胶囊、勾选框、卡片、空态。
+//!
+//! 视觉规格来自 Argus：控件高 32（按钮/输入框）、24（小图标钮/标签）、
+//! 圆角 4（控件）与 8（卡片）、无阴影、无描边按钮底为 ink 遮罩。
+//! 页面不直接拼 GPUI Kit 原生控件的皮肤，也不写控件级尺寸/颜色字面量。
+
+#![allow(dead_code)] // 原语成套保留，按页面接线逐项消费。
+
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
+
+use super::tokens::{
+    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_LG, ICON_MD,
+    ICON_SM, RADIUS_MENU, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, WEIGHT_MEDIUM,
+    WEIGHT_SEMIBOLD,
+};
+
+/// 固定色图标（lucide 路径 + 尺寸 + 颜色）。
+pub fn icon(path: impl Into<SharedString>, size: f32, color: Hsla) -> Icon {
+    Icon::empty().path(path).size(px(size)).text_color(color)
+}
+
+/// 继承文字色的图标，用于按钮/行内。
+pub fn glyph(path: impl Into<SharedString>, size: f32) -> Icon {
+    Icon::empty().path(path).size(px(size))
+}
+
+/// 按钮外观档。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// 强调色实心（确定、添加）。
+    Primary,
+    /// 控件面（取消、次要动作）。
+    Secondary,
+    /// 透明底（工具栏、行内动作）。
+    Ghost,
+    /// 危险实心（删除确认）。
+    Danger,
+    /// 危险文字（行内删除，悬停才出底）。
+    DangerGhost,
+}
+
+/// 按钮：32 高、水平内边距 12、圆角 4、13px/500。
+pub fn button(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    let (bg, fg, hover, active) = match kind {
+        ButtonKind::Primary => (
+            palette.accent,
+            palette.on_accent,
+            crate::theme::mix(palette.accent, palette.on_accent, 0.08),
+            crate::theme::mix(palette.accent, palette.on_accent, 0.16),
+        ),
+        ButtonKind::Secondary => (
+            palette.control,
+            palette.ink,
+            palette.control_hover,
+            palette.press,
+        ),
+        ButtonKind::Ghost => (
+            palette.control.opacity(0.),
+            palette.ink,
+            palette.hover,
+            palette.press,
+        ),
+        ButtonKind::Danger => (
+            palette.danger,
+            palette.on_danger,
+            crate::theme::mix(palette.danger, palette.on_danger, 0.1),
+            crate::theme::mix(palette.danger, palette.on_danger, 0.18),
+        ),
+        ButtonKind::DangerGhost => (
+            palette.control.opacity(0.),
+            palette.danger,
+            palette.danger.opacity(0.1),
+            palette.danger.opacity(0.16),
+        ),
+    };
+
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(SPACE_SM))
+        .h(px(CONTROL_HEIGHT))
+        .px(px(SPACE_LG))
+        .rounded(px(RADIUS))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(px(FONT_SM))
+        .font_weight(FontWeight(WEIGHT_MEDIUM))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(active))
+        .child(label)
+}
+
+/// 带图标的按钮（图标 14px）。
+pub fn button_with_icon(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_path: &'static str,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    button(palette, id, label, kind).child(glyph(icon_path, ICON_SM))
+}
+
+/// 图标按钮：24 或 28 方形命中区、圆角 4、悬停出 ink 遮罩。
+pub fn icon_button(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    size: f32,
+    active: bool,
+) -> Stateful<Div> {
+    let (bg, fg) = if active {
+        (palette.accent_soft(), palette.accent)
+    } else {
+        (palette.hover.opacity(0.), palette.muted)
+    };
+    let hover = if active {
+        palette.accent_soft()
+    } else {
+        palette.hover
+    };
+    let hover_fg = if active { palette.accent } else { palette.ink };
+
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(RADIUS))
+        .bg(bg)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover).text_color(hover_fg))
+        .active(move |style| style.bg(palette.press).text_color(hover_fg))
+        .child(glyph(icon_path, ICON_MD))
+}
+
+/// 标题栏/页签栏的动作图标钮（32×32，hover 出 control 面）。
+pub fn toolbar_icon_button(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(32.))
+        .rounded(px(RADIUS))
+        .text_color(palette.muted)
+        .cursor_pointer()
+        .hover(|style| style.bg(palette.hover).text_color(palette.ink))
+        .active(|style| style.bg(palette.press))
+        .child(glyph(icon_path, ICON_LG))
+}
+
+/// 胶囊标签：11px/500、水平 6、高 18、圆角 999。
+pub fn pill(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
+    let label: SharedString = label.into();
+    div()
+        .flex()
+        .items_center()
+        .h(px(18.))
+        .px(px(SPACE_SM))
+        .rounded(px(RADIUS_PILL))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(px(FONT_TINY))
+        .font_weight(FontWeight(WEIGHT_MEDIUM))
+        .child(label)
+}
+
+/// 计数胶囊（列表页头「N 个任务」）。
+pub fn count_pill(palette: &Palette, label: impl Into<SharedString>) -> Div {
+    pill(label, palette.hover, palette.muted)
+}
+
+/// 键帽（搜索框 Ctrl+F、快捷键提示）。
+pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
+    let label: SharedString = label.into();
+    div()
+        .flex()
+        .items_center()
+        .h(px(18.))
+        .px(px(5.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(palette.stroke_strong)
+        .bg(palette.control)
+        .text_color(palette.faint)
+        .text_size(px(FONT_TINY))
+        .child(label)
+}
+
+/// 圆形勾选框：未完成 = 优先级色描边圆环；完成 = 强调色实心 + 白勾。
+pub fn checkbox(palette: &Palette, done: bool, ring: Hsla) -> Div {
+    let size = 18.;
+    let mut base = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(RADIUS_PILL));
+
+    if done {
+        base = base
+            .bg(palette.accent)
+            .text_color(palette.on_accent)
+            .child(glyph("icons/check.svg", 12.));
+    } else {
+        base = base
+            .border_1()
+            .border_color(ring)
+            .bg(palette.card())
+            .hover(move |style| style.border_color(palette.accent));
+    }
+    base
+}
+
+/// 优先级小圆点（6px）。
+pub fn priority_dot(color: Hsla) -> Div {
+    div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color)
+}
+
+/// 进度线：高 3、圆角 999、底为 stroke，前景为强调色。
+pub fn progress(palette: &Palette, ratio: f32) -> Div {
+    let ratio = ratio.clamp(0., 1.);
+    div()
+        .h(px(3.))
+        .w_full()
+        .rounded(px(RADIUS_PILL))
+        .bg(palette.stroke)
+        .child(
+            div()
+                .h(px(3.))
+                .w(relative(ratio))
+                .rounded(px(RADIUS_PILL))
+                .bg(palette.accent),
+        )
+}
+
+/// 卡片容器：圆角 8、1px stroke、layer 底（不透明等效色）。
+pub fn card(palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_CARD))
+        .border_1()
+        .border_color(palette.stroke)
+        .bg(palette.card())
+        .overflow_hidden()
+}
+
+/// 1px 分隔线。
+pub fn divider(palette: &Palette) -> Div {
+    div().h(px(1.)).w_full().bg(palette.stroke)
+}
+
+/// 竖分隔线（页签栏控件之间，20 高）。
+pub fn v_divider(palette: &Palette) -> Div {
+    div()
+        .w(px(1.))
+        .h(px(20.))
+        .mx(px(SPACE_SM))
+        .bg(palette.stroke)
+}
+
+/// 分节标题：10px、大写感、faint、字距略宽。
+pub fn section_label(palette: &Palette, label: impl Into<SharedString>) -> Div {
+    let label: SharedString = label.into();
+    div()
+        .flex()
+        .items_center()
+        .h(px(24.))
+        .px(px(SPACE_MD))
+        .text_color(palette.eyebrow())
+        .text_size(px(FONT_CAPTION))
+        .font_weight(FontWeight(WEIGHT_SEMIBOLD))
+        .child(label)
+}
+
+/// 空态：图标 36 + 标题 14 + 说明 12 居中。
+pub fn empty_state(
+    palette: &Palette,
+    icon_path: &'static str,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+) -> Div {
+    let title: SharedString = title.into();
+    let hint: SharedString = hint.into();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(SPACE_MD))
+        .py(px(48.))
+        .text_center()
+        .child(icon(icon_path, 36., palette.faint))
+        .child(
+            div()
+                .text_size(px(FONT_SM))
+                .font_weight(FontWeight(WEIGHT_SEMIBOLD))
+                .text_color(palette.ink)
+                .child(title),
+        )
+        .child(
+            div()
+                .max_w(px(320.))
+                .text_size(px(FONT_XS))
+                .text_color(palette.muted)
+                .child(hint),
+        )
+}
+
+/// 行内动作文字钮（详情面板「复制」「展开」这类）。
+pub fn link_button(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(CONTROL_SMALL))
+        .px(px(SPACE_SM))
+        .rounded(px(RADIUS))
+        .text_color(palette.accent)
+        .text_size(px(FONT_XS))
+        .cursor_pointer()
+        .hover(|style| style.bg(palette.hover))
+        .child(label)
+}
+
+/// 详情面板的字段标签（10px CAPTION）。
+pub fn field_label(palette: &Palette, label: impl Into<SharedString>) -> Div {
+    let label: SharedString = label.into();
+    div()
+        .text_color(palette.faint)
+        .text_size(px(FONT_CAPTION))
+        .font_weight(FontWeight(WEIGHT_MEDIUM))
+        .child(label)
+}
+
+/// 详情面板的值（12px，tabular）。
+pub fn field_value(palette: &Palette, value: impl Into<SharedString>) -> Div {
+    let value: SharedString = value.into();
+    div()
+        .text_color(palette.ink)
+        .text_size(px(FONT_XS))
+        .font_family(crate::theme::fonts::sans())
+        .child(value)
+}
+
+/// 带 hover 的行容器基础：行高由调用方指定。
+pub fn row(palette: &Palette, id: impl Into<ElementId>, height: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(height))
+        .hover(|style| style.bg(palette.hover))
+}
+
+/// 圆角 4 的浅底块（vitals 卡里的图标底、详情里的元信息块）。
+pub fn chip_block(palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_SM))
+        .h(px(CONTROL_SMALL))
+        .px(px(SPACE_MD))
+        .rounded(px(RADIUS_MENU))
+        .bg(palette.hover)
+        .text_color(palette.muted)
+        .text_size(px(FONT_XS))
+}
+
+/// 页面内容外边距：左右 12、顶部 8、底部 12（Argus 卡片行口径）。
+pub fn page_padding(page: Div) -> Div {
+    page.px(px(SPACE_LG)).pt(px(SPACE_MD)).pb(px(SPACE_LG))
+}
+
+/// 常用图标路径（与 GPUI Kit 内置 lucide 集对齐）。
+pub mod icons {
+    pub const PLUS: &str = "icons/plus.svg";
+    pub const SEARCH: &str = "icons/search.svg";
+    pub const CHECK: &str = "icons/check.svg";
+    pub const X: &str = "icons/x.svg";
+    pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
+    pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
+    pub const CHEVRONS_UP_DOWN: &str = "icons/chevrons-up-down.svg";
+    pub const MORE: &str = "icons/ellipsis.svg";
+    pub const STAR: &str = "icons/star.svg";
+    pub const TRASH: &str = "icons/trash.svg";
+    pub const CALENDAR: &str = "icons/calendar.svg";
+    pub const CLOCK: &str = "icons/clock.svg";
+    pub const TAG: &str = "icons/tag.svg";
+    pub const FOLDER: &str = "icons/folder.svg";
+    pub const LIST: &str = "icons/list.svg";
+    pub const KANBAN: &str = "icons/columns-3.svg";
+    pub const TABLE: &str = "icons/table.svg";
+    pub const MATRIX: &str = "icons/layout-grid.svg";
+    pub const SETTINGS: &str = "icons/settings.svg";
+    pub const INFO: &str = "icons/info.svg";
+    pub const SUN: &str = "icons/sun.svg";
+    pub const MOON: &str = "icons/moon.svg";
+    pub const COPY: &str = "icons/copy.svg";
+    pub const LIGHTBULB: &str = "icons/lightbulb.svg";
+    pub const FILTER: &str = "icons/funnel.svg";
+    pub const SORT: &str = "icons/arrow-up-down.svg";
+    pub const REFRESH: &str = "icons/refresh-cw.svg";
+    pub const MINUS: &str = "icons/minus.svg";
+    pub const WRAP: &str = "icons/text-wrap.svg";
+    pub const PANEL: &str = "icons/panel-left.svg";
+    pub const INBOX: &str = "icons/inbox.svg";
+    pub const CIRCLE_CHECK: &str = "icons/circle-check-big.svg";
+    pub const CIRCLE_DOT: &str = "icons/circle-dot.svg";
+    pub const SUNRISE: &str = "icons/sunrise.svg";
+    pub const CALENDAR_DAYS: &str = "icons/calendar-days.svg";
+    pub const CALENDAR_CLOCK: &str = "icons/calendar-clock.svg";
+    pub const CALENDAR_RANGE: &str = "icons/calendar-range.svg";
+}
+
+/// 兼容包装：标题栏图标钮（active 时强调底 + 强调图标）。
+pub fn titlebar_icon_button(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    active: bool,
+) -> Stateful<Div> {
+    toolbar_icon_button(palette, id, icon_path).when(active, |style| {
+        style.bg(palette.accent_soft()).text_color(palette.accent)
+    })
+}

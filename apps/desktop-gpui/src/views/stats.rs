@@ -1,0 +1,817 @@
+//! 统计页：完成趋势与分布。
+//!
+//! Argus 视觉语言：页头 + 5 张 vitals 卡 + 完成热力图 + 项目分布，内容区 1200×800 可滚动。
+//! 数据来自 core 只读聚合 [`orbit_core::api::stats_api::aggregate`]，SQL 投递到进程内唯一的
+//! tokio runtime（`service::CoreService::handle`），UI 线程不做 block_on。
+//! 热力图铺格/色阶/分布条宽等纯函数在 `crate::stats_data`，本文件只负责编排与绘制。
+
+#![allow(dead_code)] // 视图接线由并发会话推进，公共入口先按契约保留。
+
+use std::collections::HashMap;
+
+use chrono::{Datelike, Local, NaiveDate};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use orbit_core::api::stats_api::{self, ProjectDistRow, StatsAggregate, StatsOverview, StreakData};
+use sqlx::SqlitePool;
+
+use crate::stats_data::{HeatmapLayout, dist_bar_segments, done_percent, layout_heatmap};
+use crate::theme::{self, Palette};
+use crate::ui::tokens::{
+    FONT_MD, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, RADIUS, RADIUS_CARD, RADIUS_PILL, SPACE_LG,
+    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXXL,
+};
+use crate::ui::widgets::{self, ButtonKind};
+
+/// 热力图单格边长（px）。
+const HEATMAP_CELL: f32 = 11.;
+/// 热力图格间距（px）。
+const HEATMAP_GAP: f32 = 2.;
+/// 热力图格圆角（px）。
+const HEATMAP_RADIUS: f32 = 2.;
+/// 热力图列距 = 格边 + 格间距（月份标签按列对齐用）。
+const HEATMAP_PITCH: f32 = HEATMAP_CELL + HEATMAP_GAP;
+/// 热力图行数：周一至周日。
+const HEATMAP_ROWS: usize = 7;
+/// 项目名最大字符数（超出截断并补省略号）。
+const PROJECT_TITLE_MAX_CHARS: usize = 16;
+/// 项目分布双段条高度（px）。
+const DIST_BAR_HEIGHT: f32 = 6.;
+/// vitals 卡数字字号（px）。
+const METRIC_VALUE_SIZE: f32 = 28.;
+
+/// 「统计」页视图实体。
+pub struct StatsPage {
+    /// Argus 基线：true = 深色（实际绘制跟随全局 theme，见 [`StatsPage::render`]）。
+    palette: bool,
+    /// core 进程内 tokio runtime 句柄，用于把 SQL 聚合投递到后台线程。
+    handle: tokio::runtime::Handle,
+    /// 首屏/切年份时的加载态。
+    loading: bool,
+    /// 最近一次聚合失败的可读错误。
+    error: Option<SharedString>,
+    /// 当前渲染用的聚合结果；None = 尚未拉到数据。
+    data: Option<StatsAggregate>,
+    /// 用户选择的年份；None = core 按当前年返回。
+    year: Option<i64>,
+    /// 首次 [`StatsPage::refresh`] 缓存的连接池，供年份切换与「重试」复用。
+    pool: Option<SqlitePool>,
+}
+
+impl StatsPage {
+    /// 创建视图实体。首帧为空态，调用方拿到实体后立刻 `refresh(pool, cx)` 拉数据。
+    pub fn new(handle: tokio::runtime::Handle, palette: bool, _cx: &mut Context<Self>) -> Self {
+        Self {
+            palette,
+            handle,
+            loading: false,
+            error: None,
+            data: None,
+            year: None,
+            pool: None,
+        }
+    }
+
+    /// 同步 Argus 色板基线（true = 深色）。实际颜色取全局 theme，
+    /// 调用方在切换主题后需让本实体重绘（`cx.notify()` 或全局重绘）。
+    pub fn set_palette(&mut self, palette: bool) {
+        self.palette = palette;
+    }
+
+    /// 切换热力图年份；已缓存连接池时立即重拉，否则等调用方的下一次 `refresh`。
+    pub fn set_year(&mut self, year: Option<i64>, cx: &mut Context<Self>) {
+        if self.year == year {
+            return;
+        }
+        self.year = year;
+        match self.pool.clone() {
+            Some(pool) => self.fetch(pool, cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// 拉取一次聚合（页面打开/数据变更后的入口）。
+    ///
+    /// core 侧没有 `open_pool_for_read` 的读路径封装，连接池由调用方传入，
+    /// 本视图会缓存它供后续年份切换与重试使用。
+    pub fn refresh(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
+        self.pool = Some(pool.clone());
+        self.fetch(pool, cx);
+    }
+
+    /// 实际发起异步聚合：`cx.spawn` 回 UI 线程，SQL 走 core runtime。
+    fn fetch(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
+        let year = self.year;
+        self.loading = true;
+        self.error = None;
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move { stats_api::aggregate(&pool, year).await })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.to_string()));
+            this.update(cx, move |this, cx| {
+                // 用户已切到别的年份时丢弃过期响应，避免旧数据覆盖新选择。
+                if this.year != year {
+                    return;
+                }
+                this.loading = false;
+                match loaded {
+                    Ok(data) => {
+                        this.data = Some(data);
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(SharedString::from(error)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 当前热力图年份：优先用户选择，其次本次聚合回显年份，最后系统当前年。
+    fn heatmap_year(&self) -> i64 {
+        self.year
+            .or_else(|| self.data.as_ref().map(|data| data.heatmap.year))
+            .unwrap_or_else(|| Local::now().year() as i64)
+    }
+
+    /// 年份步进目标：只在 `available_years` 内移动，越界返回 None（按钮置灰）。
+    fn year_step(&self, delta: i64) -> Option<i64> {
+        let data = self.data.as_ref()?;
+        let current = self.heatmap_year();
+        let years = data.available_years.iter().copied();
+        if delta < 0 {
+            years.filter(|year| *year < current).max()
+        } else {
+            years.filter(|year| *year > current).min()
+        }
+    }
+
+    /// 完成热力图卡：标题行（年份切换）+ 7 行年历网格 + 月份标签 + 色阶图例。
+    fn heatmap_card(
+        &self,
+        p: &Palette,
+        data: &StatsAggregate,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let year = self.heatmap_year();
+        let prev = self.year_step(-1);
+        let next = self.year_step(1);
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .child(
+                div()
+                    .text_size(px(FONT_MD))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("完成热力图"),
+            )
+            .child(div().flex_1())
+            .child(year_button(p, "stats-year-prev", "◀", prev, cx))
+            .child(
+                div()
+                    .min_w(px(64.))
+                    .text_center()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.ink)
+                    .child(format_year_label(year)),
+            )
+            .child(year_button(p, "stats-year-next", "▶", next, cx));
+
+        let mut counts: HashMap<String, i64> = HashMap::with_capacity(data.heatmap.cells.len());
+        for cell in &data.heatmap.cells {
+            counts.insert(cell.date.clone(), cell.count);
+        }
+        let layout = parse_day(&data.heatmap.start_date)
+            .zip(parse_day(&data.heatmap.end_date))
+            .map(|(start, end)| layout_heatmap(start, end, &counts));
+        let body = match layout {
+            Some(layout) => heatmap_body(p, &layout),
+            None => div()
+                .py(px(SPACE_XXL))
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .child("热力图数据不可用")
+                .into_any_element(),
+        };
+
+        widgets::card(p)
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .p(px(SPACE_XL))
+            .w_full()
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// 错误态：红字 + 「重试」按钮（仅无数据时占满内容区）。
+    fn render_error(&self, p: &Palette, error: SharedString, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(SPACE_LG))
+            .w_full()
+            .py(px(96.))
+            .child(
+                div()
+                    .max_w(px(520.))
+                    .text_center()
+                    .text_size(px(FONT_SM))
+                    .text_color(p.danger)
+                    .child(error),
+            )
+            .child(retry_button(p, cx))
+            .into_any_element()
+    }
+
+    /// 有旧数据时的刷新失败横幅：不遮挡已渲染的统计内容。
+    fn render_error_banner(
+        &self,
+        p: &Palette,
+        error: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .w_full()
+            .p(px(SPACE_LG))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.danger.alpha(0.35))
+            .bg(p.danger.alpha(0.08))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(error),
+            )
+            .child(retry_button(p, cx))
+            .into_any_element()
+    }
+}
+
+impl Render for StatsPage {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current(cx);
+        // Argus 基线字段与全局主题对齐：真实配色始终跟随 theme。
+        self.palette = p.dark;
+
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .px(px(SPACE_XXXL))
+            .pt(px(SPACE_XXL))
+            .pb(px(SPACE_XL))
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .text_size(px(FONT_XXL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("统计"),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_SM))
+                    .text_color(p.muted)
+                    .child("完成趋势与分布"),
+            );
+
+        let content: AnyElement = match self.data.as_ref() {
+            Some(data) => {
+                let mut column = div().flex().flex_col().gap(px(SPACE_XXXL)).w_full();
+                if let Some(error) = self.error.clone() {
+                    column = column.child(self.render_error_banner(&p, error, cx));
+                }
+                if self.loading {
+                    column = column.child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("刷新中…"),
+                    );
+                }
+                column
+                    .child(metric_cards(&p, &data.overview, &data.streak))
+                    .child(self.heatmap_card(&p, data, cx))
+                    .child(projects_card(&p, data))
+                    .into_any_element()
+            }
+            None => {
+                if let Some(error) = self.error.clone() {
+                    self.render_error(&p, error, cx)
+                } else if self.loading {
+                    loading_view(&p)
+                } else {
+                    empty_view(&p)
+                }
+            }
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .overflow_hidden()
+            .bg(p.background)
+            .child(header)
+            .child(
+                div()
+                    .id("stats-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .px(px(SPACE_XXXL))
+                    .py(px(SPACE_XL))
+                    .child(content),
+            )
+    }
+}
+
+// ============================================================================
+// 纯逻辑辅助（无 I/O，单测覆盖）
+// ============================================================================
+
+/// 热力图单格尺寸（格边, 格间距），供绘制与单测共用。
+fn heatmap_cell_size() -> (f32, f32) {
+    (HEATMAP_CELL, HEATMAP_GAP)
+}
+
+/// 年份标题文案，如 `2026 年`。
+fn format_year_label(year: i64) -> String {
+    format!("{year} 年")
+}
+
+/// 解析 core 回传的 `YYYY-MM-DD` 日期；非法值返回 None（视图降级为占位文案）。
+fn parse_day(value: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()
+}
+
+/// 百分比（0-100）转 0-1 比例，越界夹取。
+fn pct_ratio(percent: f64) -> f32 {
+    (percent / 100.).clamp(0., 1.) as f32
+}
+
+/// 项目名截断：最多 16 字符，超出补省略号。
+fn truncate_project_title(title: &str) -> String {
+    let mut chars = title.chars();
+    let head: String = chars.by_ref().take(PROJECT_TITLE_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+// ============================================================================
+// 绘制辅助
+// ============================================================================
+
+/// 5 张 vitals 卡：总任务 / 已完成 / 完成率 / 连续完成 / 近 30 天完成。
+fn metric_cards(p: &Palette, overview: &StatsOverview, streak: &StreakData) -> AnyElement {
+    let rate = done_percent(overview.done, overview.total);
+    div()
+        .flex()
+        .flex_row()
+        .gap(px(SPACE_LG))
+        .w_full()
+        .child(metric_card(
+            p,
+            "总任务",
+            overview.total.to_string(),
+            format!("未完成 {}", overview.pending),
+            p.accent,
+        ))
+        .child(metric_card(
+            p,
+            "已完成",
+            overview.done.to_string(),
+            format!("近 7 天 {}", overview.done_last_7d),
+            p.success(),
+        ))
+        .child(metric_card(
+            p,
+            "完成率",
+            format!("{rate:.0}%"),
+            "已完成 / 总任务".to_string(),
+            p.warn,
+        ))
+        .child(metric_card(
+            p,
+            "连续完成",
+            format!("{} 天", streak.current),
+            format!("最长 {} 天", streak.best),
+            p.fav,
+        ))
+        .child(metric_card(
+            p,
+            "近 30 天完成",
+            overview.done_last_30d.to_string(),
+            format!("近 7 天 {}", overview.done_last_7d),
+            p.accent,
+        ))
+        .into_any_element()
+}
+
+/// 单张 vitals 卡：色点 + 名称（12px muted）+ display 数字 + 次行说明（11px faint）。
+fn metric_card(
+    p: &Palette,
+    label: &'static str,
+    value: String,
+    hint: String,
+    dot: Hsla,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(px(SPACE_XS))
+        .p(px(SPACE_XL))
+        .rounded(px(RADIUS_CARD))
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.card())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(dot))
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child(label),
+                ),
+        )
+        .child(
+            div()
+                .font_family(theme::fonts::display())
+                .text_size(px(METRIC_VALUE_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child(value),
+        )
+        .child(
+            div()
+                .text_size(px(FONT_TINY))
+                .text_color(p.faint)
+                .child(hint),
+        )
+        .into_any_element()
+}
+
+/// 热力图主体：7 行年历网格 + 月份标签行 + 「少 → 多」图例。
+fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
+    let columns = layout.total_columns.max(1);
+    let mut levels = vec![0u8; columns * HEATMAP_ROWS];
+    for cell in &layout.cells {
+        if cell.col == 0 || cell.row == 0 || cell.col > columns || cell.row > HEATMAP_ROWS {
+            continue;
+        }
+        levels[(cell.col - 1) * HEATMAP_ROWS + (cell.row - 1)] = cell.level;
+    }
+
+    let mut grid = div().flex().flex_row().gap(px(HEATMAP_GAP));
+    for column in 0..columns {
+        let mut cells = div().flex().flex_col().gap(px(HEATMAP_GAP));
+        for row in 0..HEATMAP_ROWS {
+            cells = cells.child(heatmap_cell(p, levels[column * HEATMAP_ROWS + row]));
+        }
+        grid = grid.child(cells);
+    }
+
+    let mut legend = div().flex().items_center().gap(px(SPACE_XS)).child(
+        div()
+            .text_size(px(FONT_TINY))
+            .text_color(p.faint)
+            .child("少"),
+    );
+    for level in 0..=4u8 {
+        legend = legend.child(heatmap_cell(p, level));
+    }
+    let legend = legend.child(
+        div()
+            .text_size(px(FONT_TINY))
+            .text_color(p.faint)
+            .child("多"),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_SM))
+        .w_full()
+        .child(grid)
+        .child(month_labels_row(p, layout))
+        .child(legend)
+        .into_any_element()
+}
+
+/// 单个热力图格：level 0 为描边半透明底（空），1..4 为 accent 逐级加深。
+fn heatmap_cell(p: &Palette, level: u8) -> Div {
+    let fill = match level {
+        0 => p.stroke,
+        1 => p.accent.alpha(0.22),
+        2 => p.accent.alpha(0.45),
+        3 => p.accent.alpha(0.68),
+        _ => p.accent.alpha(0.90),
+    };
+    div()
+        .size(px(HEATMAP_CELL))
+        .rounded(px(HEATMAP_RADIUS))
+        .bg(fill)
+}
+
+/// 月份标签行：按列号留白，标签起点对齐到对应列（列距 = 格边 + 格间距）。
+fn month_labels_row(p: &Palette, layout: &HeatmapLayout) -> Div {
+    let columns = layout.total_columns.max(1);
+    let mut row = div().flex().flex_row();
+    let mut cursor = 1usize;
+    for (index, label) in layout.month_labels.iter().enumerate() {
+        if label.col < cursor || label.col > columns {
+            continue;
+        }
+        if label.col > cursor {
+            let spacer_columns = (label.col - cursor) as f32;
+            row = row.child(div().w(px(HEATMAP_PITCH * spacer_columns)).flex_shrink_0());
+        }
+        let next_col = layout
+            .month_labels
+            .iter()
+            .skip(index + 1)
+            .map(|next| next.col)
+            .find(|col| *col > label.col)
+            .unwrap_or(columns + 1);
+        let slot_columns = next_col.saturating_sub(label.col).max(1) as f32;
+        row = row.child(
+            div()
+                .w(px(HEATMAP_PITCH * slot_columns))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(FONT_TINY))
+                .text_color(p.faint)
+                .child(label.text.clone()),
+        );
+        cursor = label.col + slot_columns as usize;
+    }
+    row
+}
+
+/// 项目分布卡：标题行 + 每项目一行（名称、完成/总数、双段条）。
+fn projects_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+    let rows = &data.by_project;
+    let max_total = rows
+        .iter()
+        .map(|row| row.done_count + row.pending_count)
+        .max()
+        .unwrap_or(0);
+
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_MD))
+        .child(
+            div()
+                .text_size(px(FONT_MD))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child("项目分布"),
+        )
+        .child(div().flex_1())
+        .child(widgets::count_pill(p, format!("{} 个项目", rows.len())));
+
+    let body = if rows.is_empty() || max_total <= 0 {
+        div()
+            .py(px(SPACE_XXL))
+            .text_size(px(FONT_XS))
+            .text_color(p.muted)
+            .child("暂无项目分布")
+            .into_any_element()
+    } else {
+        let mut list = div().flex().flex_col().gap(px(SPACE_LG)).w_full();
+        for row in rows {
+            if row.done_count + row.pending_count <= 0 {
+                continue;
+            }
+            list = list.child(project_row(p, row, max_total));
+        }
+        list.into_any_element()
+    };
+
+    widgets::card(p)
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .p(px(SPACE_XL))
+        .w_full()
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+/// 一行项目分布：名称（16 字符截断）+ 完成/总数 + 双段条。
+fn project_row(p: &Palette, row: &ProjectDistRow, max_total: i64) -> AnyElement {
+    let total = row.done_count + row.pending_count;
+    let (done_pct, pending_pct) = dist_bar_segments(row.done_count, row.pending_count, max_total);
+    let name = row
+        .project_title
+        .as_deref()
+        .map(truncate_project_title)
+        .unwrap_or_else(|| "未分组".to_string());
+
+    let bar = div()
+        .flex()
+        .flex_row()
+        .h(px(DIST_BAR_HEIGHT))
+        .w_full()
+        .rounded(px(RADIUS_PILL))
+        .overflow_hidden()
+        .child(
+            div()
+                .h(px(DIST_BAR_HEIGHT))
+                .w(relative(pct_ratio(done_pct)))
+                .bg(p.accent),
+        )
+        .child(
+            div()
+                .h(px(DIST_BAR_HEIGHT))
+                .w(relative(pct_ratio(pending_pct)))
+                .bg(p.stroke.alpha(0.3)),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_XS))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.ink)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(format!("{}/{total}", row.done_count)),
+                ),
+        )
+        .child(bar)
+        .into_any_element()
+}
+
+/// 年份步进钮（◀/▶）：无可切换年份时置灰且点击无效果。
+fn year_button(
+    p: &Palette,
+    id: &'static str,
+    glyph: &'static str,
+    target: Option<i64>,
+    cx: &mut Context<StatsPage>,
+) -> AnyElement {
+    let enabled = target.is_some();
+    let ink = p.ink;
+    let hover = p.hover;
+    let mut element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(24.))
+        .rounded(px(RADIUS))
+        .text_size(px(FONT_TINY))
+        .text_color(if enabled { p.muted } else { p.faint })
+        .child(glyph);
+    if enabled {
+        element = element
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(ink));
+    }
+    element
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            if let Some(target) = target {
+                this.set_year(Some(target), cx);
+            }
+        }))
+        .into_any_element()
+}
+
+/// 「重试」按钮：复用缓存的连接池重拉当前年份。
+fn retry_button(p: &Palette, cx: &mut Context<StatsPage>) -> AnyElement {
+    widgets::button(p, "stats-retry", "重试", ButtonKind::Secondary)
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            if let Some(pool) = this.pool.clone() {
+                this.refresh(pool, cx);
+            }
+        }))
+        .into_any_element()
+}
+
+/// 居中空态：还没有任何统计数据。
+fn empty_view(p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .py(px(96.))
+        .child(widgets::empty_state(
+            p,
+            widgets::icons::CALENDAR_DAYS,
+            "暂无统计数据",
+            "完成一些任务后，这里会出现完成趋势与分布",
+        ))
+        .into_any_element()
+}
+
+/// 加载中占位。
+fn loading_view(p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .py(px(96.))
+        .text_size(px(FONT_SM))
+        .text_color(p.muted)
+        .child("加载中…")
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn year_label_uses_chinese_suffix() {
+        assert_eq!(format_year_label(2026), "2026 年");
+        assert_eq!(format_year_label(1900), "1900 年");
+    }
+
+    #[test]
+    fn heatmap_cell_metrics_match_argus_grid() {
+        assert_eq!(heatmap_cell_size(), (11.0, 2.0));
+    }
+
+    #[test]
+    fn project_title_truncates_at_sixteen_chars() {
+        assert_eq!(truncate_project_title("短项目"), "短项目");
+        assert_eq!(
+            truncate_project_title("abcdefghijklmnop"),
+            "abcdefghijklmnop"
+        );
+        let long = "一二三四五六七八九十一二三四五六七";
+        let expected = format!("{}…", long.chars().take(16).collect::<String>());
+        assert_eq!(truncate_project_title(long), expected);
+    }
+
+    #[test]
+    fn parse_day_reads_iso_dates_only() {
+        assert_eq!(
+            parse_day("2026-09-10"),
+            NaiveDate::from_ymd_opt(2026, 9, 10)
+        );
+        assert_eq!(parse_day("2026/09/10"), None);
+    }
+
+    #[test]
+    fn percent_ratio_stays_within_unit_range() {
+        assert_eq!(pct_ratio(50.), 0.5);
+        assert_eq!(pct_ratio(-10.), 0.);
+        assert_eq!(pct_ratio(250.), 1.);
+    }
+}

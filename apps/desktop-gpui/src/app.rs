@@ -1,0 +1,5109 @@
+//! 主壳：Argus 视觉基线的 orbit 桌面壳。
+//!
+//! 结构照 Argus `layout.rs`：
+//! ```text
+//! ┌ 48 标题栏：品牌 184 | 居中搜索(≤480) | 动作钮 | 窗口按钮 46×32
+//! ├ 主体
+//! │  ├ 侧导航 184（30 行 / accent_soft 选中 / 左 3px 条）
+//! │  └ 右列
+//! │     ├ 32 页签行（选中 3px 底条）+ 6 间距
+//! │     ├ 页面内容（flex_1, min_h_0）
+//! │     └ 24 状态栏
+//! └ 浮层（确认对话框 / 新项目 / 解锁门控）
+//! ```
+//!
+//! 业务全部走 `service`（orbit-core 薄桥），本文件只管装配与交互。
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use gpui_kit::base::v_virtual_list;
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use orbit_core::models::business::{TodoProject, TodoTask, TodoTaskListItem};
+use sqlx::SqlitePool;
+
+use crate::assets::APP_ICON;
+use crate::date_utils;
+use crate::logic::{self, ListRow};
+use crate::quick_add::{self, QuickInputContext};
+use crate::service::{self, BootOutcome, CoreService, Snapshot};
+use crate::settings;
+use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode};
+use crate::theme::{self, Palette, mix};
+use crate::ui::shell;
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, ButtonKind, icons};
+use crate::views::create::CreateDrawer;
+use crate::views::detail::DetailDrawer;
+use crate::views::search::{SearchEvent, SearchOverlay};
+use crate::views::settings::{DataStats, SettingsEvent, SettingsPage};
+use crate::views::stats::StatsPage;
+use crate::views::table::TableView;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FAVORITE_COLOR: u32 = 0xFACC15;
+const DONE_COLOR: u32 = 0x22C55E;
+const DAY_MS: i64 = 86_400_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Todo,
+    Stats,
+    Trash,
+    Settings,
+    About,
+}
+
+impl Page {
+    const ALL: [Page; 5] = [
+        Page::Todo,
+        Page::Stats,
+        Page::Trash,
+        Page::Settings,
+        Page::About,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Page::Todo => "待办",
+            Page::Stats => "统计",
+            Page::Trash => "回收站",
+            Page::Settings => "设置",
+            Page::About => "关于",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Page::Todo => "page-todo",
+            Page::Stats => "page-stats",
+            Page::Trash => "page-trash",
+            Page::Settings => "page-settings",
+            Page::About => "page-about",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Checking,
+    Unlock,
+    Ready,
+    BootFailed,
+}
+
+/// 确认对话框的动作（删除任务 / 彻底删除回收站条目 / 清空回收站）。
+#[derive(Debug, Clone, Copy)]
+enum ConfirmKind {
+    DeleteTask(i64),
+    Purge(i64),
+    PurgeAll,
+    CreateProject,
+}
+
+#[derive(Debug, Clone)]
+struct Confirm {
+    title: &'static str,
+    message: String,
+    label: &'static str,
+    kind: ConfirmKind,
+}
+
+/// 当前选中任务的只读快照（避免渲染期借用 `self.snapshot` 的同时派发事件）。
+struct DetailData {
+    id: i64,
+    title: String,
+    description: Option<String>,
+    project: Option<(String, Hsla)>,
+    due: Option<(String, bool)>,
+    start: Option<String>,
+    priority: i32,
+    percent: f64,
+    done: bool,
+    favorite: bool,
+    created: String,
+    repeat: Option<String>,
+    duration: Option<i64>,
+    my_day: bool,
+}
+
+#[derive(Default)]
+struct StatsData {
+    total: i64,
+    undone: i64,
+    done: i64,
+    today: i64,
+    week: i64,
+    favorite: i64,
+    overdue: i64,
+    projects: i64,
+    daily_created: Vec<(String, i64)>,
+    daily_done: Vec<(String, i64)>,
+    project_rows: Vec<(String, Hsla, i64, i64)>,
+    priority_counts: [i64; 6],
+}
+
+/// 删除后的撤销条：5 秒内可把软删任务恢复到原处。
+#[derive(Clone)]
+struct UndoDelete {
+    id: i64,
+    title: String,
+    token: u64,
+}
+
+pub struct OrbitApp {
+    dark: bool,
+    theme_mode: String,
+    page: Page,
+    selection: Selection,
+    phase: Phase,
+    error: Option<SharedString>,
+    service: CoreService,
+    db: Option<SqlitePool>,
+    snapshot: Option<Snapshot>,
+    prefs: Prefs,
+    keyword: String,
+    search_focused: bool,
+    selected_task: Option<i64>,
+    details_open: bool,
+    show_new_project: bool,
+    collapsed: HashSet<String>,
+    trash: Vec<TodoTask>,
+    trash_retention: i64,
+    trash_loaded: bool,
+    confirm: Option<Confirm>,
+    notice: Option<SharedString>,
+    /// 键盘光标行（j/k 移动；与详情选中态分开，避免每移一格都拉详情）。
+    cursor: Option<i64>,
+    /// 删除撤销条（5 秒后自动清）。
+    undo_delete: Option<UndoDelete>,
+    undo_seq: u64,
+    calendar_month: i64,
+    calendar_day: Option<i64>,
+    focus: FocusHandle,
+    password: Entity<InputState>,
+    search: Entity<InputState>,
+    quick_add: Entity<InputState>,
+    new_project: Entity<InputState>,
+    detail_title: Entity<InputState>,
+    detail_desc: Entity<TextareaState>,
+    search_overlay: Entity<SearchOverlay>,
+    stats_view: Entity<StatsPage>,
+    settings_view: Entity<SettingsPage>,
+    /// 348 内联详情面板（启动成功后才创建：需要可用 pool 与宿主弱引用）。
+    detail_view: Option<Entity<DetailDrawer>>,
+    /// 完整字段新建抽屉（Ctrl+N / 页签「新建」）。
+    create_view: Option<Entity<CreateDrawer>>,
+    /// 表格视图（虚拟滚动；数据由宿主 push）。
+    table_view: Option<Entity<TableView>>,
+    stats_loaded: bool,
+    settings_loaded: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl OrbitApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = settings::load();
+        let dark = settings::initial_dark().unwrap_or_else(|| {
+            matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            )
+        });
+        theme::apply(dark, Some(window), cx);
+
+        let prefs = Prefs::from_settings(&settings);
+        let focus = cx.focus_handle();
+
+        let service = CoreService::new();
+        let password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("输入主密码…")
+                .masked(true)
+        });
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务名称、项目或标签"));
+        let quick_add = cx.new(|cx| InputState::new(window, cx).placeholder("添加任务，回车创建…"));
+        let new_project = cx.new(|cx| InputState::new(window, cx).placeholder("新项目名称…"));
+        let detail_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题…"));
+        let detail_desc = cx.new(|cx| TextareaState::new(window, cx).placeholder("补充描述…"));
+
+        let search_overlay = cx.new(|cx| SearchOverlay::new(service.handle(), dark, window, cx));
+        let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
+        let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
+
+        let mut this = Self {
+            dark,
+            theme_mode: settings.theme_mode.clone(),
+            page: std::env::var("ORBIT_START_PAGE")
+                .ok()
+                .and_then(|value| match value.as_str() {
+                    "stats" => Some(Page::Stats),
+                    "trash" => Some(Page::Trash),
+                    "settings" => Some(Page::Settings),
+                    "about" => Some(Page::About),
+                    "todo" => Some(Page::Todo),
+                    _ => None,
+                })
+                .unwrap_or(Page::Todo),
+            selection: Selection::QuickView(QuickView::All),
+            phase: Phase::Checking,
+            error: None,
+            service,
+            db: None,
+            snapshot: None,
+            prefs,
+            keyword: String::new(),
+            search_focused: false,
+            selected_task: None,
+            details_open: true,
+            show_new_project: false,
+            collapsed: HashSet::new(),
+            trash: Vec::new(),
+            trash_retention: 0,
+            trash_loaded: false,
+            confirm: None,
+            notice: None,
+            cursor: None,
+            undo_delete: None,
+            undo_seq: 0,
+            calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
+            calendar_day: Some(date_utils::start_of_day(Local::now().timestamp_millis())),
+            focus,
+            password,
+            search,
+            quick_add,
+            new_project,
+            detail_title,
+            detail_desc,
+            search_overlay,
+            stats_view,
+            settings_view,
+            detail_view: None,
+            create_view: None,
+            table_view: None,
+            stats_loaded: false,
+            settings_loaded: false,
+            _subs: Vec::new(),
+        };
+
+        this._subs.push(cx.subscribe_in(
+            &this.search,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
+                    this.keyword = this.search.read(cx).value().to_string();
+                    this.sync_views(cx);
+                    cx.notify();
+                }
+                InputEvent::Focus => {
+                    this.search_focused = true;
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    this.search_focused = false;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.quick_add,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift, .. } = event {
+                    if !shift {
+                        this.submit_quick_add(window, cx);
+                    }
+                }
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.password,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift, .. } = event {
+                    if !shift {
+                        this.attempt_unlock(window, cx);
+                    }
+                }
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.detail_title,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift, .. } = event {
+                    if !shift {
+                        this.save_detail(window, cx);
+                    }
+                }
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.new_project,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift, .. } = event {
+                    if !shift {
+                        this.create_project(window, cx);
+                    }
+                }
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.search_overlay,
+            window,
+            |this, _, event: &SearchEvent, window, cx| match event {
+                SearchEvent::OpenTask(id) => {
+                    eprintln!("[wire] search open task {id}");
+                    this.reveal_task(*id, window, cx);
+                }
+                SearchEvent::Closed => cx.notify(),
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.settings_view,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| match event {
+                SettingsEvent::ThemeModeChanged(mode) => {
+                    let mode = match mode.as_str() {
+                        "light" => "light",
+                        "dark" => "dark",
+                        _ => "system",
+                    };
+                    this.set_theme_mode(mode, window, cx);
+                }
+                SettingsEvent::FontSizeChanged(_) | SettingsEvent::FontWeightChanged(_) => {
+                    this.settings_view.update(cx, |page, cx| page.refresh(cx));
+                    cx.notify();
+                }
+                SettingsEvent::DataChanged => {
+                    this.reload(cx);
+                    this.trash_loaded = false;
+                }
+                SettingsEvent::Closed => cx.notify(),
+            },
+        ));
+
+        this
+    }
+
+    // ───────────────────────────── 启动 / 解锁 / 刷新 ─────────────────────────────
+
+    pub fn start_boot(&mut self, cx: &mut Context<Self>) {
+        self.phase = Phase::Checking;
+        self.error = None;
+        cx.notify();
+
+        let dir = self.service.data_dir.clone();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(service::boot_dir(dir))
+                .await
+                .unwrap_or_else(|error| Err(format!("启动任务失败：{error}")));
+            this.update_in(cx, |this, window, cx| this.apply_boot(result, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn apply_boot(
+        &mut self,
+        result: Result<BootOutcome, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(BootOutcome::UnlockRequired) => {
+                self.phase = Phase::Unlock;
+                let handle = self.password.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+            Ok(BootOutcome::Ready { pool, snapshot }) => {
+                self.db = Some(pool.clone());
+                self.service.pool = Some(pool.clone());
+                self.snapshot = Some(snapshot);
+                self.phase = Phase::Ready;
+                self.ensure_task_views(window, cx);
+                self.start_event_pump(pool, cx);
+            }
+            Err(error) => {
+                self.phase = Phase::BootFailed;
+                self.error = Some(error.into());
+            }
+        }
+        cx.notify();
+    }
+
+    fn attempt_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let password = self.password.read(cx).value().to_string();
+        if password.is_empty() {
+            self.error = Some("请输入主密码".into());
+            cx.notify();
+            return;
+        }
+
+        self.phase = Phase::Checking;
+        self.error = None;
+        cx.notify();
+
+        let dir = self.service.data_dir.clone();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(service::unlock_dir(dir, password))
+                .await
+                .unwrap_or_else(|error| Err(format!("解锁任务失败：{error}")));
+            this.update_in(cx, |this, window, cx| {
+                this.password
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                let result = result.map(|(pool, snapshot)| BootOutcome::Ready { pool, snapshot });
+                this.apply_boot(result, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 订阅 core 的 db-change 广播，合并 250ms 后重取快照。
+    fn start_event_pump(&mut self, _pool: SqlitePool, cx: &mut Context<Self>) {
+        let mut receiver = orbit_core::eventbus::EVENT_BUS.subscribe();
+        cx.spawn(async move |this, cx| {
+            loop {
+                if receiver.recv().await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                while receiver.try_recv().is_ok() {}
+                this.update(cx, |this, cx| {
+                    this.reload(cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    // === 视图层（views/*）接线入口 =====================================
+    // 独立视图实体通过 WeakEntity<OrbitApp> 回调这些入口；实现一律转调内部
+    // 私有方法，保持视图与壳层状态解耦（避免视图直接读写 app 字段）。
+
+    /// 数据写路径成功后刷新快照（等价于 db-change 触发的 reload）。
+    pub fn request_reload(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+    }
+
+    /// 勾选/取消勾选任务（表格、看板、矩阵视图共用）。
+    pub fn toggle_task_public(&mut self, id: i64, done: bool, cx: &mut Context<Self>) {
+        self.toggle_task(id, done, cx);
+    }
+
+    /// 星标收藏切换。
+    pub fn set_favorite_public(&mut self, id: i64, value: bool, cx: &mut Context<Self>) {
+        self.set_favorite(id, value, cx);
+    }
+
+    /// 打开右侧详情面板（Argus 348px 内联面板，与标题栏/行点击同一入口）。
+    pub fn open_detail(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_task(id, window, cx);
+    }
+
+    /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
+    /// （表格虚拟列表 / 看板）；快捷视图、搜索、排序变化后都需调用。
+    pub fn sync_views(&mut self, cx: &mut Context<Self>) {
+        let tasks = self.visible_tasks();
+        let projects = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.clone())
+            .unwrap_or_default();
+        if let Some(view) = self.table_view.clone() {
+            view.update(cx, |view, cx| view.set_data(tasks.clone(), projects, cx));
+        }
+    }
+
+    /// 统计页首次进入或数据变更后拉取聚合。
+    fn ensure_stats(&mut self, cx: &mut Context<Self>) {
+        if self.stats_loaded {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        self.stats_loaded = true;
+        self.stats_view
+            .update(cx, |page, cx| page.refresh(pool, cx));
+    }
+
+    /// 设置页首次进入时注入库统计并重新载入磁盘设置。
+    fn ensure_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings_loaded {
+            return;
+        }
+        self.settings_loaded = true;
+        let (tasks, projects, labels) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                (
+                    snapshot.tasks.len() as i64,
+                    snapshot.projects.len() as i64,
+                    snapshot.labels.len() as i64,
+                )
+            })
+            .unwrap_or((0, 0, 0));
+        self.settings_view.update(cx, |page, cx| {
+            page.set_stats(
+                DataStats {
+                    tasks,
+                    projects,
+                    labels,
+                },
+                cx,
+            );
+            page.refresh(cx);
+            if let Some(pool) = self.db.clone() {
+                page.set_pool(pool, cx);
+                let engine = self.service.sync_engine();
+                if let Ok(engine) = engine {
+                    page.set_sync_crypto(self.service.sync_crypto(), engine, cx);
+                }
+            }
+        });
+    }
+
+    /// 启动成功后创建详情 / 新建两个独立视图实体（都需要宿主弱引用）。
+    fn ensure_task_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let weak = cx.entity().downgrade();
+        let dark = self.dark;
+        if self.detail_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| DetailDrawer::new(handle, weak.clone(), dark, window, cx));
+            view.update(cx, |drawer, cx| drawer.set_inline(true, cx));
+            self.detail_view = Some(view);
+        }
+        if self.create_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| CreateDrawer::new(handle, weak.clone(), dark, window, cx));
+            self.create_view = Some(view);
+        }
+        if self.table_view.is_none() {
+            let view = cx.new(|cx| TableView::new(weak.clone(), dark, window, cx));
+            self.table_view = Some(view);
+        }
+    }
+
+    /// 详情面板关闭时由 DetailDrawer 回调，清掉宿主选中态。
+    pub fn clear_detail_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected_task = None;
+        cx.notify();
+    }
+
+    /// 打开完整字段新建抽屉（Ctrl+N 与页签「新建」共用）。
+    fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.create_view.clone() else {
+            return;
+        };
+        let (projects, labels) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| (snapshot.projects.clone(), snapshot.labels.clone()))
+            .unwrap_or_default();
+        let default_project = match self.selection {
+            Selection::Project(id) => Some(id),
+            _ => None,
+        };
+        view.update(cx, |drawer, cx| {
+            drawer.open(pool, projects, labels, default_project, None, window, cx)
+        });
+        cx.notify();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::load_snapshot(&pool).await })
+                .await;
+            let Ok(Ok(snapshot)) = result else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.snapshot = Some(snapshot);
+                this.stats_loaded = false;
+                this.settings_loaded = false;
+                this.sync_views(cx);
+                if this.page == Page::Stats {
+                    this.ensure_stats(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_trash(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let tasks = service::load_trash(&pool).await;
+                    let days = service::trash_retention_days(&pool).await;
+                    (tasks, days)
+                })
+                .await;
+            if let Ok((Ok(tasks), Ok(days))) = result {
+                this.update(cx, |this, cx| {
+                    this.trash = tasks;
+                    this.trash_retention = days;
+                    this.trash_loaded = true;
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    // ───────────────────────────── 写操作 ─────────────────────────────
+
+    fn toggle_task(&mut self, id: i64, done: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    if done {
+                        service::uncomplete_task(&pool, id).await
+                    } else {
+                        service::complete_task(&pool, id).await
+                    }
+                })
+                .await;
+            if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
+                this.update(cx, |this, cx| {
+                    this.notice = Some(format!("更新失败：{error}").into());
+                    cx.notify();
+                })
+                .ok();
+                return;
+            }
+            this.update(cx, |this, cx| this.reload(cx)).ok();
+        })
+        .detach();
+    }
+
+    fn set_favorite(&mut self, id: i64, value: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_favorite(&pool, id, value).await })
+                .await;
+            if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
+                this.update(cx, |this, cx| {
+                    this.notice = Some(format!("收藏失败：{error}").into());
+                    cx.notify();
+                })
+                .ok();
+                return;
+            }
+            this.update(cx, |this, cx| this.reload(cx)).ok();
+        })
+        .detach();
+    }
+
+    fn delete_task(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let title = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
+            .map(|task| task.title.clone())
+            .unwrap_or_else(|| "任务".to_string());
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::delete_task(&pool, id).await })
+                .await;
+            if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
+                this.update(cx, |this, cx| {
+                    this.notice = Some(format!("删除失败：{error}").into());
+                    cx.notify();
+                })
+                .ok();
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.selected_task = None;
+                this.cursor = None;
+                this.notice = Some("已移入回收站".into());
+                this.arm_undo(id, title, cx);
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 键盘导航是否可用：焦点在文本输入里时让位给输入法/编辑。
+    fn keyboard_nav_ok(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return true;
+        };
+        let inputs = [
+            &self.password,
+            &self.search,
+            &self.quick_add,
+            &self.new_project,
+            &self.detail_title,
+        ];
+        if inputs
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return false;
+        }
+        if self.detail_desc.read(cx).focus_handle(cx) == focused {
+            return false;
+        }
+        true
+    }
+
+    /// j/k 光标在当前可见任务间移动（分组头不占光标位）。
+    fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = self.visible_tasks().iter().map(|task| task.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let current = self
+            .cursor
+            .and_then(|cursor| ids.iter().position(|id| *id == cursor));
+        let next = match current {
+            Some(index) => (index as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
+            None if delta >= 0 => 0,
+            None => ids.len() - 1,
+        };
+        self.cursor = Some(ids[next]);
+        cx.notify();
+    }
+
+    /// 键盘动作：Enter 打开详情 / Space·x 勾选 / Delete 删除（带 5 秒撤销）。
+    fn keyboard_nav_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match key {
+            "j" | "down" => {
+                self.move_cursor(1, cx);
+                true
+            }
+            "k" | "up" => {
+                self.move_cursor(-1, cx);
+                true
+            }
+            _ => self.keyboard_act(key, window, cx),
+        }
+    }
+
+    fn keyboard_act(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.cursor else {
+            return false;
+        };
+        let task = self.visible_tasks().into_iter().find(|task| task.id == id);
+        match key {
+            "enter" => {
+                self.select_task(id, window, cx);
+                true
+            }
+            "space" | "x" => {
+                if let Some(task) = task {
+                    self.toggle_task(id, task.done != 0, cx);
+                }
+                true
+            }
+            "delete" | "backspace" => {
+                self.delete_task(id, cx);
+                true
+            }
+            "escape" => {
+                self.cursor = None;
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 挂 5 秒撤销条；token 防止旧计时器清掉新一条。
+    fn arm_undo(&mut self, id: i64, title: String, cx: &mut Context<Self>) {
+        self.undo_seq += 1;
+        let token = self.undo_seq;
+        self.undo_delete = Some(UndoDelete { id, title, token });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            this.update(cx, |this, cx| {
+                if this
+                    .undo_delete
+                    .as_ref()
+                    .is_some_and(|undo| undo.token == token)
+                {
+                    this.undo_delete = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 撤销删除：恢复软删任务并清掉撤销条。
+    fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(undo) = self.undo_delete.clone() else {
+            return;
+        };
+        self.undo_delete = None;
+        self.notice = Some(format!("已恢复「{}」", undo.title).into());
+        self.restore_trash(undo.id, cx);
+        cx.notify();
+    }
+
+    fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.quick_add.read(cx).value().to_string();
+        let raw = raw.trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let projects: Vec<quick_add::ProjectRef> = snapshot
+            .projects
+            .iter()
+            .map(|project| quick_add::ProjectRef {
+                id: project.id,
+                title: project.title.clone(),
+            })
+            .collect();
+        let labels: Vec<quick_add::LabelRef> = snapshot
+            .labels
+            .iter()
+            .map(|label| quick_add::LabelRef {
+                id: label.id,
+                title: label.title.clone(),
+            })
+            .collect();
+        let ctx_input = QuickInputContext {
+            projects: &projects,
+            labels: &labels,
+            now_ms: Local::now().timestamp_millis(),
+        };
+        let parsed = quick_add::parse_quick_input(&raw, &ctx_input);
+        if parsed.title.trim().is_empty() {
+            self.notice = Some("任务标题不能为空".into());
+            cx.notify();
+            return;
+        }
+        // 快速添加里的项目命中优先；未命中且当前选中项目时落回当前项目。
+        let project_id = parsed.project_id.or_else(|| match self.selection {
+            Selection::Project(id) => Some(id),
+            _ => None,
+        });
+        let repeat = parsed
+            .repeat
+            .map(|repeat| (repeat.mode, repeat.after, repeat.weekdays));
+        let label_ids = parsed.label_ids.clone();
+
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let task_id = service::create_task_full(
+                        &pool,
+                        parsed.title.clone(),
+                        project_id,
+                        parsed.due_date,
+                        None,
+                        if parsed.priority > 0 {
+                            Some(parsed.priority)
+                        } else {
+                            None
+                        },
+                        parsed.duration_minutes,
+                        repeat,
+                    )
+                    .await?;
+                    for label_id in label_ids {
+                        service::attach_label(&pool, task_id, label_id).await?;
+                    }
+                    Ok::<i64, String>(task_id)
+                })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(_) => {
+                    this.update_in(cx, |this, window, cx| {
+                        this.quick_add
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.notice = Some("已添加任务".into());
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("创建失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.new_project.read(cx).value().to_string();
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::create_project(&pool, title).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(()) => {
+                    this.update_in(cx, |this, window, cx| {
+                        this.new_project
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.show_new_project = false;
+                        this.notice = Some("已创建项目".into());
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("创建项目失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    fn restore_trash(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::restore_task(&pool, id).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(()) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some("已恢复任务".into());
+                        this.refresh_trash(cx);
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("恢复失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn purge_task(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::purge_task(&pool, id).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(()) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some("已彻底删除".into());
+                        this.refresh_trash(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("删除失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn purge_all(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::purge_all_tasks(&pool).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(count) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("已清空回收站（{count} 条）").into());
+                        this.refresh_trash(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("清空失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn set_my_day(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        let today = service::local_today_zero();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_my_day(&pool, id, today).await })
+                .await;
+            if let Ok(Ok(())) = result {
+                this.update(cx, |this, cx| {
+                    this.notice = Some("已加入我的一天".into());
+                    this.reload(cx);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn clear_due(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::clear_due_date(&pool, id).await })
+                .await;
+            if let Ok(Ok(())) = result {
+                this.update(cx, |this, cx| {
+                    this.notice = Some("已清除截止日期".into());
+                    this.reload(cx);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// 选中任务：打开 348 内联详情面板；再次点击同一行取消选中。
+    fn select_task(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_task == Some(id) {
+            self.selected_task = None;
+            cx.notify();
+            return;
+        }
+        self.selected_task = Some(id);
+        self.details_open = true;
+        if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
+            view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// 搜索命中：总是打开详情（不按 toggle 语义）。
+    pub fn reveal_task(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Todo;
+        self.selected_task = Some(id);
+        self.details_open = true;
+        if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
+            view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// 保存标题/描述（Enter 或「保存」按钮触发）。
+    fn save_detail(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_task else {
+            return;
+        };
+        let title = self.detail_title.read(cx).value().to_string();
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            self.notice = Some("任务标题不能为空".into());
+            cx.notify();
+            return;
+        }
+        let description = self.detail_desc.read(cx).value().to_string();
+        let description = if description.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(description)
+        };
+        let patch = serde_json::json!({ "title": title, "description": description });
+        self.patch_task(id, patch, "已保存修改", cx);
+    }
+
+    /// 通用字段更新：写库后重载首屏快照。
+    fn patch_task(
+        &mut self,
+        id: i64,
+        patch: serde_json::Value,
+        message: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::update_task_patch(&pool, id, patch).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(()) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(message.into());
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("更新失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 项目循环切换：无 → 第一个项目 → … → 末项 → 无。
+    fn cycle_project(&mut self, id: i64, cx: &mut Context<Self>) {
+        let current = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
+            .and_then(|task| task.project_id);
+        let projects: Vec<i64> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.iter().map(|project| project.id).collect())
+            .unwrap_or_default();
+        let next = match current {
+            None => projects.first().copied(),
+            Some(current) => projects
+                .iter()
+                .position(|project| *project == current)
+                .and_then(|index| projects.get(index + 1))
+                .copied(),
+        };
+        let patch = match next {
+            Some(project_id) => serde_json::json!({ "project_id": project_id }),
+            None => serde_json::json!({ "project_id": null }),
+        };
+        self.patch_task(id, patch, "已更新项目", cx);
+    }
+
+    /// 优先级循环：无 → 低 → 中 → 高 → 紧急 → 最高 → 无。
+    fn cycle_priority(&mut self, id: i64, current: i32, cx: &mut Context<Self>) {
+        let next = (current.clamp(0, 5) + 1) % 6;
+        self.patch_task(
+            id,
+            serde_json::json!({ "priority": next }),
+            "已更新优先级",
+            cx,
+        );
+    }
+
+    /// 截止日期：相对今天偏移 offset_days 天（0=今天，1=明天）。
+    fn set_due_offset(&mut self, id: i64, offset_days: i64, cx: &mut Context<Self>) {
+        let due = date_utils::start_of_day(Local::now().timestamp_millis()) + offset_days * DAY_MS;
+        self.patch_task(
+            id,
+            serde_json::json!({ "due_date": due }),
+            "已更新截止日期",
+            cx,
+        );
+    }
+
+    // ───────────────────────────── 偏好 ─────────────────────────────
+
+    fn set_theme_mode(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = match mode {
+            "dark" => true,
+            "light" => false,
+            _ => matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
+        self.theme_mode = mode.to_string();
+        self.dark = dark;
+        settings::save_theme_mode(mode);
+        theme::apply(dark, Some(window), cx);
+        self.stats_view.update(cx, |page, cx| {
+            page.set_palette(dark);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = if self.dark { "light" } else { "dark" };
+        self.set_theme_mode(mode, window, cx);
+    }
+
+    fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        self.prefs.view_mode = mode;
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    fn cycle_sort(&mut self, cx: &mut Context<Self>) {
+        let keys = SortKey::ALL;
+        let index = keys
+            .iter()
+            .position(|key| *key == self.prefs.sort_key)
+            .unwrap_or(0);
+        self.prefs.sort_key = keys[(index + 1) % keys.len()];
+        self.prefs.sort_dir = None;
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    fn toggle_hide_done(&mut self, cx: &mut Context<Self>) {
+        self.prefs.hide_done = !self.prefs.hide_done;
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let collapsed = self.prefs.sidebar_collapsed.unwrap_or(false);
+        self.prefs.sidebar_collapsed = Some(!collapsed);
+        self.prefs.save();
+        cx.notify();
+    }
+
+    fn open_project_feedback(&mut self) {
+        if let Some(dir) = dirs_data_dir() {
+            let _ = std::process::Command::new("explorer").arg(dir).spawn();
+        }
+    }
+
+    // ───────────────────────────── 派生数据 ─────────────────────────────
+
+    fn now_ms(&self) -> i64 {
+        Local::now().timestamp_millis()
+    }
+
+    fn project_map(&self) -> HashMap<i64, (String, Hsla)> {
+        let mut map = HashMap::new();
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                map.insert(
+                    project.id,
+                    (project.title.clone(), project_color(&project.hex_color)),
+                );
+            }
+        }
+        map
+    }
+
+    fn selection_label(&self) -> String {
+        match self.selection {
+            Selection::QuickView(view) => view.label().to_string(),
+            Selection::Project(id) => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .map(|project| project.title.clone())
+                })
+                .unwrap_or_else(|| "项目".into()),
+            Selection::Ungrouped => "未分组".into(),
+        }
+    }
+
+    fn selection_color(&self) -> Hsla {
+        match self.selection {
+            Selection::QuickView(view) => Hsla::from(rgb(view.color())),
+            Selection::Project(id) => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .map(|project| project_color(&project.hex_color))
+                })
+                .unwrap_or_else(|| Hsla::from(rgb(state::TODO_ACCENT))),
+            Selection::Ungrouped => Palette::of(false).muted,
+        }
+    }
+
+    fn quick_counts(&self) -> [i64; 8] {
+        let Some(snapshot) = &self.snapshot else {
+            return [0; 8];
+        };
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let mut counts = [0i64; 8];
+        for (index, view) in QuickView::ALL.iter().enumerate() {
+            counts[index] = snapshot
+                .tasks
+                .iter()
+                .filter(|task| logic::matches_quick_view(task, *view, today_zero))
+                .count() as i64;
+        }
+        counts
+    }
+
+    fn visible_rows(&self) -> Vec<ListRow> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        logic::build_list_rows(
+            &snapshot.tasks,
+            self.selection,
+            &self.prefs,
+            &self.keyword,
+            &self.collapsed,
+        )
+    }
+
+    fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
+        self.visible_rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                ListRow::Task(task) => Some(task),
+                ListRow::Header { .. } => None,
+            })
+            .collect()
+    }
+
+    fn stats(&self) -> StatsData {
+        let Some(snapshot) = &self.snapshot else {
+            return StatsData::default();
+        };
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let now = self.now_ms();
+        let mut stats = StatsData {
+            total: snapshot.all,
+            undone: snapshot.undone,
+            done: snapshot.done,
+            today: snapshot.today,
+            week: snapshot.week,
+            favorite: snapshot.favorite,
+            projects: snapshot.projects.len() as i64,
+            ..Default::default()
+        };
+        for task in &snapshot.tasks {
+            if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
+                stats.overdue += 1;
+            }
+            if task.priority >= 0 {
+                let index = task.priority.clamp(0, 5) as usize;
+                stats.priority_counts[index] += 1;
+            }
+        }
+        for offset in (0..7).rev() {
+            let day = today_zero - offset * DAY_MS;
+            let next = day + DAY_MS;
+            let label = date_utils::format_day_label_at(day, now);
+            let created = snapshot
+                .tasks
+                .iter()
+                .filter(|task| task.created_at >= day && task.created_at < next)
+                .count() as i64;
+            let done = snapshot
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.done != 0 && task.done_at.is_some_and(|at| at >= day && at < next)
+                })
+                .count() as i64;
+            stats
+                .daily_created
+                .push((format_weekday(label.as_str()), created));
+            stats
+                .daily_done
+                .push((format_weekday(label.as_str()), done));
+        }
+        let mut project_rows: Vec<(String, Hsla, i64, i64)> = Vec::new();
+        for project in &snapshot.projects {
+            let unfinished = snapshot
+                .tasks
+                .iter()
+                .filter(|task| task.project_id == Some(project.id) && task.done == 0)
+                .count() as i64;
+            if unfinished == 0 {
+                continue;
+            }
+            project_rows.push((
+                project.title.clone(),
+                project_color(&project.hex_color),
+                unfinished,
+                0,
+            ));
+        }
+        project_rows.sort_by(|a, b| b.2.cmp(&a.2));
+        stats.project_rows = project_rows.into_iter().take(6).collect();
+        stats
+    }
+
+    fn detail_data(&self) -> Option<DetailData> {
+        let id = self.selected_task?;
+        let snapshot = self.snapshot.as_ref()?;
+        let task = snapshot.tasks.iter().find(|task| task.id == id)?;
+        let now = self.now_ms();
+        let project = task.project_id.and_then(|pid| {
+            snapshot
+                .projects
+                .iter()
+                .find(|project| project.id == pid)
+                .map(|project| (project.title.clone(), project_color(&project.hex_color)))
+        });
+        let due = task.due_date.map(|due| {
+            (
+                date_utils::format_due_label(due, now),
+                task.done == 0 && due < now,
+            )
+        });
+        let repeat = repeat_label(task.repeat_mode);
+        Some(DetailData {
+            id: task.id,
+            title: task.title.clone(),
+            description: task.description.clone(),
+            project,
+            due,
+            start: task.start_date.map(date_utils::format_date_time),
+            priority: task.priority,
+            percent: task.percent_done,
+            done: task.done != 0,
+            favorite: task.is_favorite != 0,
+            created: date_utils::format_date_time(task.created_at),
+            repeat,
+            duration: task.duration_minutes,
+            my_day: task.my_day_date.is_some(),
+        })
+    }
+
+    // ───────────────────────────── 渲染：壳层 ─────────────────────────────
+
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current(cx);
+        let filled = !self.keyword.is_empty();
+        let border = if filled {
+            p.accent.opacity(0.55)
+        } else if self.search_focused {
+            p.accent
+        } else {
+            p.stroke
+        };
+        let bg = if filled {
+            mix(p.control, p.accent, 0.09)
+        } else if self.search_focused {
+            p.layer_strong
+        } else {
+            p.control
+        };
+
+        let mut field = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .max_w(px(480.))
+            .h(px(32.))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .pl(px(8.))
+            .pr(px(7.))
+            .gap(px(6.))
+            .child(widgets::icon(icons::SEARCH, 14., p.faint))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.search).appearance(false).bordered(false)),
+            );
+        if !filled {
+            field = field.child(widgets::kbd(&p, "Ctrl+F"));
+        }
+
+        let mut actions = div().flex().items_center().gap(px(2.)).pr(px(4.));
+        actions = actions.child(
+            widgets::toolbar_icon_button(&p, "tb-reload", icons::REFRESH)
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx))),
+        );
+        actions = actions.child(
+            widgets::toolbar_icon_button(
+                &p,
+                "tb-theme",
+                if self.dark { icons::SUN } else { icons::MOON },
+            )
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_theme(window, cx)),
+            ),
+        );
+        actions = actions.child(
+            widgets::toolbar_icon_button(&p, "tb-sidebar", icons::PANEL)
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx))),
+        );
+
+        div()
+            .id("toolbar")
+            .relative()
+            .flex()
+            .items_center()
+            .h(px(theme::TOOLBAR_HEIGHT))
+            .w_full()
+            .bg(p.background)
+            .border_b_1()
+            .border_color(p.stroke)
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pl(px(12.))
+                    .w(px(theme::NAV_WIDTH))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(img(APP_ICON).size(px(24.)).flex_shrink_0())
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("循迹"),
+                    )
+                    .child(widgets::pill("GPUI", p.accent.opacity(0.12), p.accent)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .justify_center()
+                    .px(px(12.))
+                    .child(field),
+            )
+            .child(actions)
+            .child(widgets::v_divider(&p))
+            .child(shell::caption_buttons(&p, window.is_maximized()))
+    }
+
+    fn page_bar(&self, cx: &mut Context<Self>) -> Div {
+        let p = Palette::current(cx);
+        let mut leading: Vec<AnyElement> = Vec::new();
+        for page in Page::ALL {
+            leading.push(
+                shell::tab(&p, page.id(), page.label(), self.page == page)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.page = page;
+                        if page == Page::Trash && !this.trash_loaded {
+                            this.refresh_trash(cx);
+                        }
+                        if page != Page::Todo {
+                            this.selected_task = None;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        let mut trailing: Vec<AnyElement> = Vec::new();
+        if self.page == Page::Todo {
+            trailing.push(
+                widgets::button_with_icon(&p, "new-task", "新建", icons::PLUS, ButtonKind::Primary)
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_create(window, cx)
+                        }),
+                    )
+                    .into_any_element(),
+            );
+            for (index, mode) in ViewMode::ALL.into_iter().enumerate() {
+                trailing.push(
+                    widgets::icon_button(
+                        &p,
+                        ("view-mode", index),
+                        mode.icon(),
+                        28.,
+                        self.prefs.view_mode == mode,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_view_mode(mode, cx)
+                    }))
+                    .into_any_element(),
+                );
+            }
+            trailing.push(widgets::v_divider(&p).into_any_element());
+            trailing.push(
+                widgets::button_with_icon(
+                    &p,
+                    "sort-button",
+                    self.prefs.sort_key.label(),
+                    icons::SORT,
+                    ButtonKind::Ghost,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cycle_sort(cx)))
+                .into_any_element(),
+            );
+            trailing.push(
+                widgets::icon_button(
+                    &p,
+                    "hide-done",
+                    icons::CIRCLE_CHECK,
+                    28.,
+                    self.prefs.hide_done,
+                )
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_hide_done(cx)),
+                )
+                .into_any_element(),
+            );
+            trailing.push(
+                widgets::icon_button(&p, "details-toggle", icons::PANEL, 28., self.details_open)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.details_open = !this.details_open;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .h(px(theme::TAB_BAR_HEIGHT))
+            .mb(px(theme::TAB_BAR_GAP))
+            .w_full()
+            .pl(px(12.))
+            .pr(px(12.))
+            .bg(p.background)
+            .child(div().flex().items_center().children(leading))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(16.))
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            );
+        if !trailing.is_empty() {
+            bar = bar.child(div().flex().items_center().gap(px(2.)).children(trailing));
+        }
+        bar
+    }
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let counts = self.quick_counts();
+        let mut children: Vec<AnyElement> = Vec::new();
+
+        let mut view_header = shell::nav_section(&p, "视图");
+        view_header = view_header.child(
+            widgets::icon_button(
+                &p,
+                "sidebar-collapse",
+                "icons/panel-left-close.svg",
+                22.,
+                false,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx))),
+        );
+        children.push(view_header.into_any_element());
+
+        for (index, view) in QuickView::ALL.iter().enumerate() {
+            let selected = self.selection == Selection::QuickView(*view);
+            children.push(
+                shell::nav_row(
+                    &p,
+                    ("quick-view", index),
+                    view.icon(),
+                    view.label(),
+                    Some(counts[index]),
+                    selected,
+                    None,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.selection = Selection::QuickView(*view);
+                    this.page = Page::Todo;
+                    this.selected_task = None;
+                    this.sync_views(cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+
+        let mut project_header = shell::nav_section(&p, "项目");
+        project_header = project_header.child(
+            widgets::icon_button(&p, "new-project", icons::PLUS, 22., self.show_new_project)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.show_new_project = !this.show_new_project;
+                    if this.show_new_project {
+                        let handle = this.new_project.read(cx).focus_handle(cx);
+                        window.focus(&handle, cx);
+                    }
+                    cx.notify();
+                })),
+        );
+        children.push(project_header.into_any_element());
+
+        if self.show_new_project {
+            children.push(
+                div()
+                    .mx(px(theme::NAV_INSET))
+                    .my(px(4.))
+                    .h(px(32.))
+                    .px(px(6.))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.accent)
+                    .bg(p.control)
+                    .flex()
+                    .items_center()
+                    .child(
+                        Input::new(&self.new_project)
+                            .appearance(false)
+                            .bordered(false),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        let projects: Vec<TodoProject> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.clone())
+            .unwrap_or_default();
+        for project in &projects {
+            let id = project.id;
+            let selected = self.selection == Selection::Project(id);
+            let color = project_color(&project.hex_color);
+            let title = project.title.clone();
+            children.push(
+                shell::nav_row(
+                    &p,
+                    ("project", id as usize),
+                    "icons/folder.svg",
+                    title,
+                    None,
+                    selected,
+                    Some(color),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.selection = Selection::Project(id);
+                    this.page = Page::Todo;
+                    this.selected_task = None;
+                    this.sync_views(cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+
+        let ungrouped = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.ungrouped_undone)
+            .unwrap_or(0);
+        children.push(
+            shell::nav_row(
+                &p,
+                "nav-ungrouped",
+                "icons/inbox.svg",
+                "未分组",
+                Some(ungrouped),
+                self.selection == Selection::Ungrouped,
+                None,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.selection = Selection::Ungrouped;
+                this.page = Page::Todo;
+                this.selected_task = None;
+                this.sync_views(cx);
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+
+        let footer = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(6.))
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(
+                shell::nav_row(
+                    &p,
+                    "nav-settings",
+                    icons::SETTINGS,
+                    "设置",
+                    None,
+                    self.page == Page::Settings,
+                    None,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.page = Page::Settings;
+                    cx.notify();
+                })),
+            )
+            .child(
+                shell::nav_row(
+                    &p,
+                    "nav-about",
+                    icons::INFO,
+                    "关于",
+                    None,
+                    self.page == Page::About,
+                    None,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.page = Page::About;
+                    cx.notify();
+                })),
+            );
+
+        div()
+            .w(px(theme::NAV_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(p.background)
+            .border_r_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .id("sidebar-scroll")
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .pt(px(8.))
+                    .pb(px(8.))
+                    .children(children),
+            )
+            .child(footer)
+            .into_any_element()
+    }
+
+    fn sidebar_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let counts = self.quick_counts();
+        let mut children: Vec<AnyElement> = Vec::new();
+        for (index, view) in QuickView::ALL.iter().enumerate() {
+            let selected = self.selection == Selection::QuickView(*view);
+            let mut button =
+                widgets::icon_button(&p, ("rail-view", index), view.icon(), 32., selected);
+            button = button.child(div());
+            children.push(
+                div()
+                    .my(px(2.))
+                    .child(button.on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.selection = Selection::QuickView(*view);
+                            this.page = Page::Todo;
+                            cx.notify();
+                        },
+                    )))
+                    .into_any_element(),
+            );
+            let _ = counts;
+        }
+        div()
+            .w(px(theme::NAV_RAIL))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(8.))
+            .gap(px(2.))
+            .bg(p.background)
+            .border_r_1()
+            .border_color(p.stroke)
+            .child(
+                widgets::icon_button(&p, "rail-expand", "icons/panel-left-open.svg", 32., false)
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx)),
+                    ),
+            )
+            .children(children)
+            .into_any_element()
+    }
+
+    fn status_bar(&self, cx: &mut Context<Self>) -> Div {
+        let p = Palette::current(cx);
+        let (total, undone, done) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| (snapshot.all, snapshot.undone, snapshot.done))
+            .unwrap_or((0, 0, 0));
+
+        let mut left = div().flex().items_center().gap(px(SPACE_XL));
+        left = left
+            .child(shell::status_item(&p, format!("v{VERSION}")))
+            .child(shell::status_item(&p, format!("{total} 个任务")))
+            .child(shell::status_item(&p, format!("未完成 {undone}")))
+            .child(shell::status_item(&p, format!("已完成 {done}")));
+        if let Some(notice) = &self.notice {
+            left = left.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.accent)
+                    .child(notice.clone()),
+            );
+        }
+
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XL))
+            .child(shell::status_item(&p, "本地优先 · 无遥测"))
+            .child(shell::status_item(
+                &p,
+                if self.dark { "深色" } else { "浅色" },
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(p.accent))
+                    .child("GPUI · Argus 视觉基线"),
+            );
+
+        div()
+            .h(px(theme::STATUS_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(12.))
+            .bg(p.background)
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(left)
+            .child(right)
+    }
+
+    // ───────────────────────────── 渲染：页面分发 ─────────────────────────────
+
+    fn todo_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let stats = self.stats();
+        let vitals = self.vitals_row(&p, &stats);
+        let body = div()
+            .flex()
+            .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(self.todo_card(&p, cx));
+        let mut body = body;
+        if self.details_open && self.prefs.view_mode != ViewMode::Calendar {
+            body = body.child(self.details_pane(&p, cx));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .px(px(12.))
+            .pt(px(12.))
+            .pb(px(12.))
+            .child(vitals)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn vitals_row(&self, p: &Palette, stats: &StatsData) -> Div {
+        let today = stats.today;
+        let done_today = stats
+            .daily_done
+            .last()
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        let rate = if stats.total > 0 {
+            stats.done as f32 / stats.total as f32
+        } else {
+            0.
+        };
+        let mut row = div()
+            .flex()
+            .gap(px(10.))
+            .h(px(theme::VITALS_HEIGHT))
+            .w_full();
+        row = row
+            .child(self.vital_card(
+                p,
+                "vital-today",
+                "今日",
+                Hsla::from(rgb(0x3b82f6)),
+                &today.to_string(),
+                "项",
+                &format!("已完成 {done_today} · 逾期 {}", stats.overdue),
+                &stats.daily_done,
+                false,
+            ))
+            .child(self.vital_card(
+                p,
+                "vital-all",
+                "全部任务",
+                Hsla::from(rgb(0x8b5cf6)),
+                &stats.total.to_string(),
+                "项",
+                &format!("未完成 {} · 项目 {}", stats.undone, stats.projects),
+                &stats.daily_created,
+                false,
+            ))
+            .child(self.vital_card(
+                p,
+                "vital-rate",
+                "完成率",
+                Hsla::from(rgb(0x22c55e)),
+                &format!("{}", (rate * 100.).round() as i64),
+                "%",
+                &format!("已完成 {} · 本周 {}", stats.done, stats.week),
+                &stats.daily_done,
+                false,
+            ))
+            .child(self.vital_card(
+                p,
+                "vital-overdue",
+                "逾期",
+                Hsla::from(rgb(0xef4444)),
+                &stats.overdue.to_string(),
+                "项",
+                "需要尽快处理",
+                &stats.daily_done,
+                true,
+            ))
+            .child(self.vital_card(
+                p,
+                "vital-favorite",
+                "收藏",
+                Hsla::from(rgb(0xfacc15)),
+                &stats.favorite.to_string(),
+                "项",
+                "标记为星标的关注任务",
+                &stats.daily_done,
+                false,
+            ));
+        row
+    }
+
+    fn vital_card(
+        &self,
+        p: &Palette,
+        id: &'static str,
+        label: &'static str,
+        color: Hsla,
+        value: &str,
+        unit: &'static str,
+        sub: &str,
+        series: &[(String, i64)],
+        danger: bool,
+    ) -> impl IntoElement {
+        let max = series
+            .iter()
+            .map(|(_, count)| *count)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let mut bars = div().flex().items_end().gap(px(3.)).h(px(26.)).w_full();
+        for (_, count) in series {
+            let ratio = *count as f32 / max as f32;
+            bars = bars.child(
+                div()
+                    .flex_1()
+                    .h(px(2. + ratio * 24.))
+                    .rounded(px(1.))
+                    .bg(color.opacity(0.25 + ratio * 0.75)),
+            );
+        }
+
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .p(px(12.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.layer)
+            .hover(|style| style.border_color(p.stroke_strong))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.muted)
+                            .child(label),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(4.))
+                    .mt(px(6.))
+                    .child(
+                        div()
+                            .font_family(theme::fonts::display())
+                            .text_size(px(FONT_METRIC))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if danger && value != "0" {
+                                p.danger
+                            } else {
+                                p.ink
+                            })
+                            .child(value.to_string()),
+                    )
+                    .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(unit)),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(sub.to_string()),
+            )
+            .child(div().flex_1().min_h(px(4.)))
+            .child(bars)
+    }
+
+    fn todo_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        match self.prefs.view_mode {
+            ViewMode::List => self.list_card(p, cx),
+            ViewMode::Table => {
+                if let Some(view) = self.table_view.clone() {
+                    widgets::card(p)
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.card_header(p, cx, Vec::new()))
+                        .child(view)
+                        .into_any_element()
+                } else {
+                    self.table_card(p, cx)
+                }
+            }
+            ViewMode::Kanban => self.kanban_card(p, cx),
+            ViewMode::Calendar => self.calendar_card(p, cx),
+            ViewMode::Matrix => self.matrix_card(p, cx),
+        }
+    }
+
+    // ───────────────────────────── 渲染：任务表 ─────────────────────────────
+
+    fn card_header(&self, p: &Palette, cx: &mut Context<Self>, extra: Vec<AnyElement>) -> Div {
+        let p = *p;
+        let rows = self.visible_rows();
+        let count = rows
+            .iter()
+            .filter(|row| matches!(row, ListRow::Task(_)))
+            .count();
+        let done = rows
+            .iter()
+            .filter(|row| matches!(row, ListRow::Task(task) if task.done != 0))
+            .count();
+
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .flex_shrink_0()
+            .child(
+                div()
+                    .size(px(8.))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(self.selection_color()),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(self.selection_label()),
+            )
+            .child(widgets::count_pill(&p, count.to_string()))
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!("已完成 {done}")),
+            );
+
+        if !self.keyword.is_empty() {
+            header = header.child(widgets::pill(
+                format!("搜索：{}", self.keyword),
+                p.accent.opacity(0.12),
+                p.accent,
+            ));
+        }
+
+        header = header.child(div().flex_1());
+
+        // 快速添加：Argus 搜索框同款 32 高 / 圆角 4 / 1px 描边。
+        let quick = div()
+            .flex()
+            .items_center()
+            .w(px(320.))
+            .h(px(32.))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.control)
+            .pl(px(8.))
+            .pr(px(6.))
+            .gap(px(6.))
+            .child(widgets::icon(icons::PLUS, 14., p.faint))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.quick_add)
+                        .appearance(false)
+                        .bordered(false),
+                ),
+            )
+            .child(widgets::kbd(&p, "Enter"));
+        header = header.child(quick);
+        header.children(extra)
+    }
+
+    fn list_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let rows = Rc::new(self.visible_rows());
+
+        // 虚拟列表：只渲染可见行（分组头 30 / 任务行 36），10k 行不建全量 Element。
+        let body: AnyElement = if rows.is_empty() {
+            widgets::empty_state(
+                &p,
+                icons::INBOX,
+                "没有符合条件的任务",
+                if self.keyword.is_empty() {
+                    "在右上角的输入框里输入任务标题，回车即可创建。"
+                } else {
+                    "换个关键词，或清空搜索后再看看。"
+                },
+            )
+            .into_any_element()
+        } else {
+            let sizes: Vec<Size<Pixels>> = rows
+                .iter()
+                .map(|row| {
+                    let height = match row {
+                        ListRow::Header { .. } => GROUP_HEADER_HEIGHT,
+                        ListRow::Task(_) => ROW_HEIGHT,
+                    };
+                    size(px(1280.), px(height))
+                })
+                .collect();
+            let rows_for_render = rows.clone();
+            let list = v_virtual_list(
+                cx.entity(),
+                "list-rows",
+                Rc::new(sizes),
+                move |this, range, _window, cx| {
+                    range
+                        .map(|index| this.render_list_row(&rows_for_render, index, cx))
+                        .collect::<Vec<_>>()
+                },
+            )
+            .flex_1()
+            .min_h_0()
+            .w_full();
+            div().flex_1().min_h_0().child(list).into_any_element()
+        };
+
+        widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(
+                &p,
+                cx,
+                vec![widgets::icon_button(&p, "todo-details", icons::PANEL, 28., self.details_open)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.details_open = !this.details_open;
+                            cx.notify();
+                        }))
+                        .into_any_element()],
+            ))
+            .child(self.column_header(&p, TableLayout::List))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// 虚拟列表按索引取行：分组头与任务行共用同一行模型。
+    fn render_list_row(
+        &self,
+        rows: &[ListRow],
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::current(cx);
+        match rows.get(index) {
+            Some(ListRow::Header {
+                key,
+                label,
+                count,
+                overdue,
+            }) => self.group_header(&p, key, label, *count, *overdue, cx),
+            Some(ListRow::Task(task)) => self.task_row(&p, TableLayout::List, task, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn table_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let tasks = self.visible_tasks();
+        let mut body: Vec<AnyElement> = Vec::new();
+        if tasks.is_empty() {
+            body.push(
+                widgets::empty_state(
+                    &p,
+                    icons::TABLE,
+                    "没有可显示的任务",
+                    "切换视图或创建一条任务。",
+                )
+                .into_any_element(),
+            );
+        } else {
+            for task in &tasks {
+                body.push(self.task_row(&p, TableLayout::Table, task, cx));
+            }
+        }
+
+        widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(&p, cx, Vec::new()))
+            .child(self.column_header(&p, TableLayout::Table))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .id("table-scroll")
+                    .overflow_y_scroll()
+                    .children(body),
+            )
+            .into_any_element()
+    }
+
+    fn column_header(&self, p: &Palette, layout: TableLayout) -> Div {
+        let cell = |label: &'static str, width: f32| {
+            div()
+                .w(px(width))
+                .text_size(px(FONT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted)
+                .child(label)
+        };
+        let mut row = div()
+            .flex()
+            .items_center()
+            .h(px(TABLE_HEADER_HEIGHT))
+            .px(px(10.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .bg(p.background)
+            .flex_shrink_0()
+            .child(div().w(px(26.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(FONT_CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.muted)
+                    .child("任务名称"),
+            )
+            .child(cell("截止", 120.))
+            .child(cell("优先级", 92.))
+            .child(cell("项目", 118.));
+        if layout == TableLayout::Table {
+            row = row.child(cell("创建", 108.)).child(cell("状态", 64.));
+        }
+        row.child(div().w(px(28.)))
+    }
+
+    fn group_header(
+        &self,
+        p: &Palette,
+        key: &str,
+        label: &str,
+        count: usize,
+        overdue: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = !self.collapsed.contains(key);
+        let color = if overdue { p.danger } else { p.accent };
+        let key_owned = key.to_string();
+        div()
+            .id(format!("group-{key}"))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(GROUP_HEADER_HEIGHT))
+            .px(px(10.))
+            .bg(p.hover)
+            .border_b_1()
+            .border_color(p.stroke)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                if this.collapsed.contains(&key_owned) {
+                    this.collapsed.remove(&key_owned);
+                } else {
+                    this.collapsed.insert(key_owned.clone());
+                }
+                cx.notify();
+            }))
+            .child(widgets::glyph(
+                if open {
+                    "icons/chevron-down.svg"
+                } else {
+                    "icons/chevron-right.svg"
+                },
+                12.,
+            ))
+            .child(div().size(px(7.)).rounded(px(RADIUS_PILL)).bg(color))
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(label.to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!("{count}")),
+            )
+            .into_any_element()
+    }
+
+    fn task_row(
+        &self,
+        p: &Palette,
+        layout: TableLayout,
+        task: &TodoTaskListItem,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *p;
+        let id = task.id;
+        let done = task.done != 0;
+        let favorite = task.is_favorite != 0;
+        let now = self.now_ms();
+        let overdue = !done && task.due_date.is_some_and(|due| due < now);
+        let has_due = task.due_date.is_some();
+        let selected = self.selected_task == Some(id) || self.cursor == Some(id);
+        let project = task
+            .project_id
+            .and_then(|pid| self.project_map().get(&pid).cloned());
+
+        let project_cell = match &project {
+            Some((title, color)) => div()
+                .w(px(118.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .child(widgets::icon(icons::FOLDER, 12., *color))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child(title.clone()),
+                ),
+            None => div()
+                .w(px(118.))
+                .text_size(px(FONT_XS))
+                .text_color(p.faint)
+                .child("—"),
+        };
+
+        let mut row =
+            div()
+                .id(("task-row", id as usize))
+                .flex()
+                .items_center()
+                .h(px(ROW_HEIGHT))
+                .px(px(10.))
+                .bg(if selected {
+                    p.accent_soft()
+                } else {
+                    p.hover.opacity(0.)
+                })
+                .cursor_pointer()
+                .hover(
+                    move |style| {
+                        if selected { style } else { style.bg(p.hover) }
+                    },
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select_task(id, window, cx)
+                }))
+                .child(
+                    div()
+                        .id(("check-cell", id as usize))
+                        .w(px(26.))
+                        .flex()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.toggle_task(id, done, cx)
+                        }))
+                        .child(widgets::checkbox(
+                            &p,
+                            done,
+                            if overdue { p.danger } else { p.accent },
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_SM))
+                                .when(done, |style| style.line_through().text_color(p.faint))
+                                .child(task.title.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(120.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(px(FONT_XS))
+                        .text_color(if overdue {
+                            p.danger
+                        } else if done {
+                            p.faint
+                        } else {
+                            p.muted
+                        })
+                        .child(
+                            task.due_date
+                                .map(|due| date_utils::format_due_label(due, now))
+                                .unwrap_or_else(|| "—".into()),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(92.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(widgets::priority_dot(theme::priority_color(task.priority)))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(priority_label(task.priority)),
+                        ),
+                )
+                .child(project_cell);
+
+        if layout == TableLayout::Table {
+            row = row
+                .child(
+                    div()
+                        .w(px(108.))
+                        .text_size(px(FONT_XS))
+                        .text_color(p.faint)
+                        .child(date_utils::format_ymd(task.created_at)),
+                )
+                .child(
+                    div()
+                        .w(px(64.))
+                        .text_size(px(FONT_XS))
+                        .text_color(if done {
+                            Hsla::from(rgb(DONE_COLOR))
+                        } else {
+                            p.muted
+                        })
+                        .child(if done { "已完成" } else { "进行中" }),
+                );
+        }
+
+        row.child(
+            widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
+                .when(favorite, |style| {
+                    style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_favorite(id, !favorite, cx)
+                })),
+        )
+        .context_menu({
+            let entity = cx.entity();
+            move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                let open = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("打开详情").on_click(move |_, window, cx| {
+                        let _ = open.update(cx, |app, cx| app.open_detail(id, window, cx));
+                    }),
+                );
+                menu = menu.item(PopupMenuItem::separator());
+                let toggle = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(if done { "取消完成" } else { "标记完成" }).on_click(
+                        move |_, _window, cx| {
+                            let _ =
+                                toggle.update(cx, |app, cx| app.toggle_task_public(id, done, cx));
+                        },
+                    ),
+                );
+                let favorite_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(if favorite { "取消收藏" } else { "收藏" }).on_click(
+                        move |_, _window, cx| {
+                            let _ = favorite_entity
+                                .update(cx, |app, cx| app.set_favorite_public(id, !favorite, cx));
+                        },
+                    ),
+                );
+                let my_day = entity.clone();
+                menu = menu.item(PopupMenuItem::new("加入我的一天").on_click(
+                    move |_, _window, cx| {
+                        let _ = my_day.update(cx, |app, cx| app.set_my_day(id, cx));
+                    },
+                ));
+                menu = menu.item(PopupMenuItem::separator());
+                for (label, offset) in [("今天到期", 0i64), ("明天到期", 1)] {
+                    let due_entity = entity.clone();
+                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
+                        let _ = due_entity.update(cx, |app, cx| app.set_due_offset(id, offset, cx));
+                    }));
+                }
+                if has_due {
+                    let clear = entity.clone();
+                    menu = menu.item(PopupMenuItem::new("清除截止日期").on_click(
+                        move |_, _window, cx| {
+                            let _ = clear.update(cx, |app, cx| app.clear_due(id, cx));
+                        },
+                    ));
+                }
+                menu = menu.item(PopupMenuItem::separator());
+                let remove = entity.clone();
+                menu.item(
+                    PopupMenuItem::new("删除任务").on_click(move |_, _window, cx| {
+                        let _ = remove.update(cx, |app, cx| {
+                            app.confirm = Some(Confirm {
+                                title: "删除任务",
+                                message: "任务会移入回收站，可在回收站恢复。确定删除？".into(),
+                                label: "删除",
+                                kind: ConfirmKind::DeleteTask(id),
+                            });
+                            cx.notify();
+                        });
+                    }),
+                )
+            }
+        })
+        .into_any_element()
+    }
+
+    // ───────────────────────────── 渲染：看板 / 日历 / 矩阵 ─────────────────────────────
+
+    fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let tasks = self.visible_tasks();
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let week_end = today_zero + 7 * DAY_MS;
+        let mut buckets: [Vec<TodoTaskListItem>; 5] = Default::default();
+        for task in tasks {
+            let index = match task.due_date {
+                None => 4,
+                Some(due) if due < today_zero => 0,
+                Some(due) if due < today_zero + DAY_MS => 1,
+                Some(due) if due < week_end => 2,
+                Some(_) => 3,
+            };
+            buckets[index].push(task);
+        }
+        let labels = [
+            ("逾期", 0xef4444),
+            ("今天", 0x3b82f6),
+            ("本周", 0xf59e0b),
+            ("以后", 0x8b5cf6),
+            ("无日期", 0x8e92a0),
+        ];
+        let mut columns: Vec<AnyElement> = Vec::new();
+        for (index, (label, color)) in labels.into_iter().enumerate() {
+            let items: Vec<AnyElement> = buckets[index]
+                .iter()
+                .map(|task| {
+                    let id = task.id;
+                    let done = task.done != 0;
+                    div()
+                        .id(("kanban-card", id as usize))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(10.))
+                        .rounded(px(RADIUS_CARD))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.card())
+                        .cursor_pointer()
+                        .hover(move |style| style.border_color(p.stroke_strong))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.selected_task = Some(id);
+                            this.details_open = true;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .id(("kanban-check", id as usize))
+                                        .child(widgets::checkbox(&p, done, p.accent))
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _window, cx| {
+                                                this.toggle_task(id, done, cx)
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .truncate()
+                                        .text_size(px(FONT_XS))
+                                        .when(done, |style| {
+                                            style.line_through().text_color(p.faint)
+                                        })
+                                        .child(task.title.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(px(FONT_CAPTION))
+                                .text_color(p.faint)
+                                .child(
+                                    task.due_date
+                                        .map(|due| date_utils::format_due_label(due, self.now_ms()))
+                                        .unwrap_or_else(|| "无截止日期".into()),
+                                ),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+
+            columns.push(
+                div()
+                    .w(px(248.))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .size(px(7.))
+                                    .rounded(px(RADIUS_PILL))
+                                    .bg(Hsla::from(rgb(color))),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.ink)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(buckets[index].len().to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .min_h_0()
+                            .children(items),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(&p, cx, Vec::new()))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .p(px(12.))
+                    .flex_1()
+                    .min_h_0()
+                    .id("kanban-scroll")
+                    .overflow_x_scroll()
+                    .children(columns),
+            )
+            .into_any_element()
+    }
+
+    fn calendar_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let month = self.calendar_month;
+        let today = date_utils::start_of_day(self.now_ms());
+        let tasks = self.visible_tasks();
+
+        let mut by_day: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
+        for task in &tasks {
+            if let Some(due) = task.due_date {
+                by_day
+                    .entry(date_utils::day_key(due))
+                    .or_default()
+                    .push(task);
+            }
+        }
+
+        let first = Local
+            .timestamp_millis_opt(month)
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive();
+        let offset = first.weekday().num_days_from_monday() as i64;
+        let grid_start = month - offset * DAY_MS;
+        let days_in_month = days_in_month(first.year(), first.month());
+        let mut cells: Vec<AnyElement> = Vec::new();
+        for index in 0..42 {
+            let day = grid_start + index as i64 * DAY_MS;
+            let dt = Local
+                .timestamp_millis_opt(day)
+                .single()
+                .unwrap_or_else(Local::now)
+                .date_naive();
+            let in_month = dt.month() == first.month() && dt.year() == first.year();
+            let key = date_utils::day_key(day);
+            let day_tasks = by_day.get(&key).cloned().unwrap_or_default();
+            let selected = self.calendar_day == Some(day);
+            let is_today = day == today;
+            let day_id = day;
+
+            let mut chips: Vec<AnyElement> = Vec::new();
+            for task in day_tasks.iter().take(3) {
+                chips.push(
+                    div()
+                        .truncate()
+                        .text_size(px(10.))
+                        .text_color(if task.done != 0 { p.faint } else { p.ink })
+                        .child(format!("· {}", task.title))
+                        .into_any_element(),
+                );
+            }
+            if day_tasks.len() > 3 {
+                chips.push(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(p.faint)
+                        .child(format!("+{}", day_tasks.len() - 3))
+                        .into_any_element(),
+                );
+            }
+
+            cells.push(
+                div()
+                    .id(("cal-day", index as usize))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .h(px(84.))
+                    .p(px(6.))
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.stroke })
+                    .bg(if selected { p.accent_soft() } else { p.card() })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.calendar_day = Some(day_id);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(FONT_TINY))
+                                    .font_weight(if is_today {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if is_today {
+                                        p.accent
+                                    } else if in_month {
+                                        p.ink
+                                    } else {
+                                        p.faint
+                                    })
+                                    .child(dt.day().to_string()),
+                            )
+                            .child(if day_tasks.is_empty() {
+                                div()
+                            } else {
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(p.faint)
+                                    .child(day_tasks.len().to_string())
+                            }),
+                    )
+                    .children(chips)
+                    .into_any_element(),
+            );
+        }
+
+        let month_label = format!("{} 年 {} 月", first.year(), first.month());
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .text_size(px(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(month_label),
+            )
+            .child(widgets::count_pill(&p, tasks.len().to_string()))
+            .child(div().flex_1())
+            .child(
+                widgets::icon_button(&p, "cal-prev", "icons/chevron-left.svg", 28., false)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.calendar_month = shift_month(this.calendar_month, -1);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                widgets::button(&p, "cal-today", "今天", ButtonKind::Ghost).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _window, cx| {
+                        this.calendar_month = month_start(today);
+                        this.calendar_day = Some(today);
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                widgets::icon_button(&p, "cal-next", "icons/chevron-right.svg", 28., false)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.calendar_month = shift_month(this.calendar_month, 1);
+                        cx.notify();
+                    })),
+            );
+
+        let mut weekdays = div().flex().h(px(24.)).px(px(2.));
+        for label in ["一", "二", "三", "四", "五", "六", "日"] {
+            weekdays = weekdays.child(
+                div()
+                    .flex_1()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(label),
+            );
+        }
+
+        let mut grid = div().flex().flex_col().gap(px(2.));
+        let mut cells = cells.into_iter();
+        for _ in 0..6 {
+            let mut week = div().flex().gap(px(2.));
+            for _ in 0..7 {
+                if let Some(cell) = cells.next() {
+                    week = week.child(div().flex_1().child(cell));
+                }
+            }
+            grid = grid.child(week);
+        }
+
+        widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(header)
+            .child(weekdays)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .id("calendar-scroll")
+                    .overflow_y_scroll()
+                    .p(px(12.))
+                    .child(grid),
+            )
+            .into_any_element()
+    }
+
+    fn matrix_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let tasks = self.visible_tasks();
+        let today_end = date_utils::start_of_day(self.now_ms()) + DAY_MS;
+        let mut quadrants: [Vec<TodoTaskListItem>; 4] = Default::default();
+        for task in tasks {
+            let urgent = task.due_date.is_some_and(|due| due < today_end);
+            let important = task.priority >= 3;
+            let index = match (urgent, important) {
+                (true, true) => 0,
+                (false, true) => 1,
+                (true, false) => 2,
+                (false, false) => 3,
+            };
+            quadrants[index].push(task);
+        }
+        let labels = [
+            ("紧急且重要", 0xef4444),
+            ("重要不紧急", 0x3b82f6),
+            ("紧急不重要", 0xf59e0b),
+            ("不紧急不重要", 0x8e92a0),
+        ];
+        let mut grid: Vec<AnyElement> = Vec::new();
+        for (index, (label, color)) in labels.into_iter().enumerate() {
+            let mut items: Vec<AnyElement> = Vec::new();
+            for task in quadrants[index].iter().take(40) {
+                let id = task.id;
+                let done = task.done != 0;
+                items.push(
+                    div()
+                        .id(("matrix-task", id as usize))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(28.))
+                        .px(px(6.))
+                        .rounded(px(RADIUS))
+                        .hover(move |style| style.bg(p.hover))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.selected_task = Some(id);
+                            this.details_open = true;
+                            cx.notify();
+                        }))
+                        .child(widgets::checkbox(&p, done, p.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(FONT_XS))
+                                .when(done, |style| style.line_through().text_color(p.faint))
+                                .child(task.title.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+            grid.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .p(px(12.))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.card())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .size(px(7.))
+                                    .rounded(px(RADIUS_PILL))
+                                    .bg(Hsla::from(rgb(color))),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.ink)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(quadrants[index].len().to_string()),
+                            ),
+                    )
+                    .child(div().flex().flex_col().children(items))
+                    .into_any_element(),
+            );
+        }
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut top = div().flex().gap(px(10.)).flex_1().min_h_0();
+        top = top.child(grid.remove(0)).child(grid.remove(0));
+        let mut bottom = div().flex().gap(px(10.)).flex_1().min_h_0();
+        bottom = bottom.child(grid.remove(0)).child(grid.remove(0));
+        rows.push(top.into_any_element());
+        rows.push(bottom.into_any_element());
+
+        widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(&p, cx, Vec::new()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .p(px(12.))
+                    .flex_1()
+                    .min_h_0()
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    // ───────────────────────────── 渲染：详情面板 ─────────────────────────────
+
+    fn details_pane(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        // 选中任务时交给独立 DetailDrawer（内联模式）：标题/属性/描述/子任务/
+        // 标签全部可编辑，写路径由抽屉自己经 service 调 core 并回调 reload。
+        if self.selected_task.is_some()
+            && let Some(view) = self.detail_view.clone()
+        {
+            return div()
+                .w(px(theme::DETAILS_WIDTH))
+                .flex_shrink_0()
+                .h_full()
+                .border_l_1()
+                .border_color(p.stroke)
+                .child(view)
+                .into_any_element();
+        }
+        let detail = self.detail_data();
+
+        let mut inner: Vec<AnyElement> = Vec::new();
+        match &detail {
+            Some(data) => {
+                inner.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(CONTROL_HEIGHT))
+                                .flex()
+                                .items_center()
+                                .px(px(6.))
+                                .rounded(px(RADIUS))
+                                .border_1()
+                                .border_color(p.stroke)
+                                .bg(p.control)
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new(&self.detail_title)
+                                            .appearance(false)
+                                            .bordered(false),
+                                    ),
+                                ),
+                        )
+                        .child(
+                            widgets::icon_button(
+                                &p,
+                                ("detail-star", data.id as usize),
+                                icons::STAR,
+                                24.,
+                                data.favorite,
+                            )
+                            .when(data.favorite, |style| {
+                                style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                            })
+                            .on_click(cx.listener({
+                                let id = data.id;
+                                let favorite = data.favorite;
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.set_favorite(id, !favorite, cx)
+                                }
+                            })),
+                        )
+                        .into_any_element(),
+                );
+
+                let meta = |label: &'static str, value: String, color: Hsla| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .py(px(4.))
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_shrink_0()
+                                .text_size(px(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(FONT_XS))
+                                .text_color(color)
+                                .child(value),
+                        )
+                        .into_any_element()
+                };
+
+                let project_name = data
+                    .project
+                    .as_ref()
+                    .map(|(title, _)| title.clone())
+                    .unwrap_or_else(|| "未归类".to_string());
+                let project_color = data
+                    .project
+                    .as_ref()
+                    .map(|(_, color)| *color)
+                    .unwrap_or(p.faint);
+                let project_id = data.id;
+                inner.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .py(px(2.))
+                        .child(widgets::icon(icons::FOLDER, 12., project_color))
+                        .child(
+                            div()
+                                .w(px(52.))
+                                .flex_shrink_0()
+                                .text_size(px(FONT_TINY))
+                                .text_color(p.faint)
+                                .child("项目"),
+                        )
+                        .child(
+                            widgets::button(&p, "detail-project", project_name, ButtonKind::Ghost)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.cycle_project(project_id, cx)
+                                })),
+                        )
+                        .into_any_element(),
+                );
+                if let Some((due, overdue)) = &data.due {
+                    inner.push(meta(
+                        "截止",
+                        due.clone(),
+                        if *overdue { p.danger } else { p.ink },
+                    ));
+                }
+                if let Some(start) = &data.start {
+                    inner.push(meta("开始", start.clone(), p.ink));
+                }
+                let priority_task = data.id;
+                let priority_value = data.priority;
+                inner.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .py(px(2.))
+                        .child(widgets::icon(
+                            icons::CIRCLE_DOT,
+                            12.,
+                            p.priority(priority_value),
+                        ))
+                        .child(
+                            div()
+                                .w(px(52.))
+                                .flex_shrink_0()
+                                .text_size(px(FONT_TINY))
+                                .text_color(p.faint)
+                                .child("优先级"),
+                        )
+                        .child(
+                            widgets::button(
+                                &p,
+                                "detail-priority",
+                                format!(
+                                    "{} · {}",
+                                    priority_label(priority_value),
+                                    priority_value.clamp(0, 5)
+                                ),
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.cycle_priority(priority_task, priority_value, cx)
+                                },
+                            )),
+                        )
+                        .into_any_element(),
+                );
+                if let Some(repeat) = &data.repeat {
+                    inner.push(meta("重复", repeat.clone(), p.ink));
+                }
+                if let Some(duration) = data.duration {
+                    inner.push(meta("预计", format!("{duration} 分钟"), p.ink));
+                }
+                inner.push(meta("创建", data.created.clone(), p.faint));
+                if data.my_day {
+                    inner.push(meta("我的一天", "已加入".into(), p.accent));
+                }
+                if data.percent > 0. {
+                    inner.push(
+                        div()
+                            .py(px(6.))
+                            .child(widgets::progress(&p, (data.percent / 100.) as f32))
+                            .into_any_element(),
+                    );
+                }
+                inner.push(
+                    div()
+                        .mt(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(widgets::section_label(&p, "描述"))
+                        .child(
+                            div()
+                                .h(px(92.))
+                                .p(px(6.))
+                                .rounded(px(RADIUS))
+                                .border_1()
+                                .border_color(p.stroke)
+                                .bg(p.control)
+                                .child(
+                                    Textarea::new(&self.detail_desc)
+                                        .h(px(78.))
+                                        .appearance(false)
+                                        .bordered(false),
+                                ),
+                        )
+                        .child(
+                            div().flex().justify_end().child(
+                                widgets::button(&p, "detail-save", "保存修改", ButtonKind::Primary)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.save_detail(window, cx)
+                                    })),
+                            ),
+                        )
+                        .into_any_element(),
+                );
+
+                let mut actions = div().flex().flex_wrap().gap(px(8.)).mt(px(12.));
+                actions = actions.child(
+                    widgets::button(
+                        &p,
+                        "detail-toggle-done",
+                        if data.done {
+                            "取消完成"
+                        } else {
+                            "标记完成"
+                        },
+                        if data.done {
+                            ButtonKind::Secondary
+                        } else {
+                            ButtonKind::Primary
+                        },
+                    )
+                    .on_click(cx.listener({
+                        let id = data.id;
+                        let done = data.done;
+                        move |this, _: &ClickEvent, _window, cx| this.toggle_task(id, done, cx)
+                    })),
+                );
+                if !data.done {
+                    actions = actions.child(
+                        widgets::button(&p, "detail-my-day", "我的一天", ButtonKind::Ghost)
+                            .on_click(cx.listener({
+                                let id = data.id;
+                                move |this, _: &ClickEvent, _window, cx| this.set_my_day(id, cx)
+                            })),
+                    );
+                }
+                actions = actions.child(
+                    widgets::button(&p, "detail-due-today", "今天", ButtonKind::Ghost).on_click(
+                        cx.listener({
+                            let id = data.id;
+                            move |this, _: &ClickEvent, _window, cx| this.set_due_offset(id, 0, cx)
+                        }),
+                    ),
+                );
+                actions = actions.child(
+                    widgets::button(&p, "detail-due-tomorrow", "明天", ButtonKind::Ghost).on_click(
+                        cx.listener({
+                            let id = data.id;
+                            move |this, _: &ClickEvent, _window, cx| this.set_due_offset(id, 1, cx)
+                        }),
+                    ),
+                );
+                if data.due.is_some() {
+                    actions = actions.child(
+                        widgets::button(&p, "detail-clear-due", "清除截止", ButtonKind::Ghost)
+                            .on_click(cx.listener({
+                                let id = data.id;
+                                move |this, _: &ClickEvent, _window, cx| this.clear_due(id, cx)
+                            })),
+                    );
+                }
+                actions = actions.child(
+                    widgets::button(&p, "detail-delete", "删除", ButtonKind::DangerGhost).on_click(
+                        cx.listener({
+                            let id = data.id;
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.confirm = Some(Confirm {
+                                    title: "删除任务",
+                                    message: "任务会移入回收站，可在回收站恢复。确定删除？".into(),
+                                    label: "删除",
+                                    kind: ConfirmKind::DeleteTask(id),
+                                });
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                );
+                inner.push(actions.into_any_element());
+            }
+            None => {
+                inner.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_size(px(FONT_SM))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.ink)
+                                .child("选择一条任务查看详情"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("单击行选中，再次单击取消；勾选框直接完成。"),
+                        )
+                        .into_any_element(),
+                );
+                let tips = [
+                    (
+                        "icons/lightbulb.svg",
+                        "单击任务查看详情，再次单击取消选中。",
+                    ),
+                    (
+                        "icons/circle-check-big.svg",
+                        "点击左侧圆圈即可完成任务，完成后进入已完成视图。",
+                    ),
+                    ("icons/search.svg", "Ctrl+F 聚焦搜索，Ctrl+N 聚焦快速添加。"),
+                    ("icons/star.svg", "星标任务会归入收藏视图，方便每天回看。"),
+                ];
+                for (icon, tip) in tips {
+                    inner.push(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
+                            .py(px(4.))
+                            .child(widgets::icon(icon, 14., p.accent))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(tip),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+
+        widgets::card(&p)
+            .w(px(theme::DETAILS_WIDTH))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(40.))
+                    .px(px(12.))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .child(widgets::icon("icons/monitor.svg", 16., p.muted))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("任务详情"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        widgets::icon_button(&p, "detail-close", icons::X, 24., false).on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.selected_task = None;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .id("details-scroll")
+                    .overflow_y_scroll()
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .children(inner),
+            )
+            .into_any_element()
+    }
+
+    // ───────────────────────────── 渲染：统计 ─────────────────────────────
+
+    fn stats_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let stats = self.stats();
+        let rate = if stats.total > 0 {
+            stats.done as f32 / stats.total as f32 * 100.
+        } else {
+            0.
+        };
+
+        let metric = |label: &'static str, value: String, sub: String, color: Hsla| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .p(px(12.))
+                .rounded(px(RADIUS_CARD))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.layer)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(label),
+                        ),
+                )
+                .child(
+                    div()
+                        .font_family(theme::fonts::display())
+                        .text_size(px(28.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(value),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(sub),
+                )
+        };
+
+        let metrics = div()
+            .flex()
+            .gap(px(10.))
+            .child(metric(
+                "任务总数",
+                stats.total.to_string(),
+                format!("未完成 {}", stats.undone),
+                Hsla::from(rgb(0x3b82f6)),
+            ))
+            .child(metric(
+                "已完成",
+                stats.done.to_string(),
+                format!("完成率 {rate:.0}%"),
+                Hsla::from(rgb(0x22c55e)),
+            ))
+            .child(metric(
+                "逾期",
+                stats.overdue.to_string(),
+                "需要尽快处理".into(),
+                Hsla::from(rgb(0xef4444)),
+            ))
+            .child(metric(
+                "收藏",
+                stats.favorite.to_string(),
+                format!("项目 {}", stats.projects),
+                Hsla::from(rgb(0xfacc15)),
+            ));
+
+        let max = stats
+            .daily_done
+            .iter()
+            .map(|(_, count)| *count)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let mut bars = div().flex().items_end().gap(px(8.)).h(px(132.)).w_full();
+        for (label, count) in &stats.daily_done {
+            let ratio = *count as f32 / max as f32;
+            bars = bars.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(count.to_string()),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(36.))
+                            .h(px(8. + ratio * 96.))
+                            .rounded_t(px(RADIUS))
+                            .bg(p.accent.opacity(0.35 + ratio * 0.65)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_CAPTION))
+                            .text_color(p.faint)
+                            .child(label.clone()),
+                    ),
+            );
+        }
+
+        let chart = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .p(px(12.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("近 7 天完成趋势"),
+                    )
+                    .child(widgets::count_pill(
+                        &p,
+                        format!(
+                            "{} 项",
+                            stats.daily_done.iter().map(|(_, c)| c).sum::<i64>()
+                        ),
+                    )),
+            )
+            .child(bars);
+
+        let mut project_rows: Vec<AnyElement> = Vec::new();
+        let project_max = stats
+            .project_rows
+            .iter()
+            .map(|(_, _, count, _)| *count)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        for (title, color, count, _) in &stats.project_rows {
+            let ratio = *count as f32 / project_max as f32;
+            project_rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .child(widgets::icon(icons::FOLDER, 12., *color))
+                    .child(
+                        div()
+                            .w(px(120.))
+                            .truncate()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child(title.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(6.))
+                            .rounded(px(RADIUS_PILL))
+                            .bg(p.hover)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(ratio.max(0.04)))
+                                    .rounded(px(RADIUS_PILL))
+                                    .bg(*color),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(36.))
+                            .text_right()
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(count.to_string()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if project_rows.is_empty() {
+            project_rows.push(
+                widgets::empty_state(
+                    &p,
+                    icons::FOLDER,
+                    "还没有未完成任务的项目",
+                    "在项目里加几条任务再看看。",
+                )
+                .into_any_element(),
+            );
+        }
+
+        let projects_card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .p(px(12.))
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("项目进度（未完成）"),
+            )
+            .children(project_rows);
+
+        let mut priority_rows: Vec<AnyElement> = Vec::new();
+        let priority_max = stats
+            .priority_counts
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        for level in (0..=5).rev() {
+            let count = stats.priority_counts[level as usize];
+            priority_rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(24.))
+                    .child(widgets::priority_dot(theme::priority_color(level)))
+                    .child(
+                        div()
+                            .w(px(52.))
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.muted)
+                            .child(priority_label(level)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(6.))
+                            .rounded(px(RADIUS_PILL))
+                            .bg(p.hover)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(count as f32 / priority_max as f32))
+                                    .rounded(px(RADIUS_PILL))
+                                    .bg(theme::priority_color(level)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .text_right()
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(count.to_string()),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        let priority_card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(280.))
+            .p(px(12.))
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("优先级分布"),
+            )
+            .children(priority_rows);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .id("stats-scroll")
+            .overflow_y_scroll()
+            .px(px(12.))
+            .py(px(12.))
+            .child(metrics)
+            .child(chart)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(projects_card)
+                    .child(priority_card),
+            )
+            .into_any_element()
+    }
+
+    // ───────────────────────────── 渲染：回收站 ─────────────────────────────
+
+    fn trash_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for task in &self.trash {
+            let id = task.id;
+            let deleted = task
+                .deleted_at
+                .map(date_utils::format_date_time)
+                .unwrap_or_else(|| "—".into());
+            let row = div()
+                .id(("trash-row", id as usize))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(44.))
+                .px(px(12.))
+                .border_b_1()
+                .border_color(p.stroke)
+                .hover(move |style| style.bg(p.hover))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(FONT_SM))
+                        .text_color(p.muted)
+                        .child(task.title.clone()),
+                )
+                .child(
+                    div()
+                        .w(px(150.))
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(deleted),
+                )
+                .child(
+                    widgets::button(
+                        &p,
+                        ("trash-restore", id as usize),
+                        "恢复",
+                        ButtonKind::Ghost,
+                    )
+                    .h(px(28.))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| this.restore_trash(id, cx),
+                    )),
+                )
+                .child(
+                    widgets::button(
+                        &p,
+                        ("trash-purge", id as usize),
+                        "彻底删除",
+                        ButtonKind::DangerGhost,
+                    )
+                    .h(px(28.))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.confirm = Some(Confirm {
+                                title: "彻底删除",
+                                message: "彻底删除后无法恢复，也不会再进入同步墓碑。确定继续？"
+                                    .into(),
+                                label: "彻底删除",
+                                kind: ConfirmKind::Purge(id),
+                            });
+                            cx.notify();
+                        },
+                    )),
+                );
+            rows.push(row.into_any_element());
+        }
+
+        let retention = match self.trash_retention {
+            0 => "永久保留（不自动清理）".to_string(),
+            days => format!("{days} 天后自动清理"),
+        };
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(widgets::icon(icons::TRASH, 16., p.danger))
+            .child(
+                div()
+                    .text_size(px(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("回收站"),
+            )
+            .child(widgets::count_pill(&p, self.trash.len().to_string()))
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(retention),
+            )
+            .child(div().flex_1())
+            .child(
+                widgets::button(&p, "trash-refresh", "刷新", ButtonKind::Ghost).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_trash(cx)),
+                ),
+            );
+        let mut header = header;
+        if !self.trash.is_empty() {
+            header = header.child(
+                widgets::button(&p, "trash-purge-all", "清空回收站", ButtonKind::DangerGhost)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.confirm = Some(Confirm {
+                            title: "清空回收站",
+                            message: "全部条目将被彻底删除，无法恢复。确定继续？".into(),
+                            label: "清空",
+                            kind: ConfirmKind::PurgeAll,
+                        });
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let body: AnyElement = if rows.is_empty() {
+            widgets::empty_state(
+                &p,
+                icons::TRASH,
+                "回收站是空的",
+                "删除的任务会先来到这里，保留期内可以随时恢复。",
+            )
+            .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .id("trash-scroll")
+                .overflow_y_scroll()
+                .children(rows)
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px(px(12.))
+            .py(px(12.))
+            .child(
+                widgets::card(&p)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(header)
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    // ───────────────────────────── 渲染：设置 / 关于 ─────────────────────────────
+
+    fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let settings = settings::load();
+        let font_level = settings.font_size_level;
+        let weight_level = settings.font_weight_level;
+
+        let mut theme_buttons: Vec<AnyElement> = Vec::new();
+        for (index, (mode, label)) in [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]
+            .into_iter()
+            .enumerate()
+        {
+            let active = self.theme_mode == mode;
+            theme_buttons.push(
+                widgets::button(
+                    &p,
+                    ("theme-mode", index),
+                    label,
+                    if active {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_theme_mode(mode, window, cx)
+                }))
+                .into_any_element(),
+            );
+        }
+        let mut size_buttons: Vec<AnyElement> = Vec::new();
+        for (level, label) in [
+            (0u32, "小"),
+            (1, "较小"),
+            (2, "标准"),
+            (3, "较大"),
+            (4, "大"),
+        ] {
+            let active = font_level == level;
+            size_buttons.push(
+                widgets::button(
+                    &p,
+                    ("font-level", level as usize),
+                    label,
+                    if active {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    let mut settings = settings::load();
+                    settings.font_size_level = level;
+                    let _ = settings::save(&settings);
+                    this.notice = Some(format!("字号档位：{}（下次启动生效）", label).into());
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+        let mut weight_buttons: Vec<AnyElement> = Vec::new();
+        for (level, label) in [(0u32, "细"), (2, "标准"), (4, "粗")] {
+            let active = weight_level == level;
+            weight_buttons.push(
+                widgets::button(
+                    &p,
+                    ("weight-level", level as usize),
+                    label,
+                    if active {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    let mut settings = settings::load();
+                    settings.font_weight_level = level;
+                    let _ = settings::save(&settings);
+                    this.notice = Some("字重档位已保存（下次启动生效）".into());
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+
+        let section = |title: &'static str, desc: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(FONT_SM))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(desc),
+                )
+        };
+
+        let row = |label: &'static str, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .min_h(px(40.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(p.stroke)
+                .child(div().text_size(px(FONT_XS)).text_color(p.ink).child(label))
+                .child(control)
+                .into_any_element()
+        };
+
+        let appearance = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .p(px(16.))
+            .gap(px(8.))
+            .child(section(
+                "外观",
+                "主题与排版档位（与 Tauri 桌面版共享 settings.json）",
+            ))
+            .child(row(
+                "主题模式",
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .children(theme_buttons)
+                    .into_any_element(),
+            ))
+            .child(row(
+                "字号",
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .children(size_buttons)
+                    .into_any_element(),
+            ))
+            .child(row(
+                "字重",
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .children(weight_buttons)
+                    .into_any_element(),
+            ));
+
+        let data_dir = self.service.data_dir.to_string_lossy().to_string();
+        let database = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                format!(
+                    "{} 个任务 · {} 个项目 · {} 个标签",
+                    snapshot.all,
+                    snapshot.projects.len(),
+                    snapshot.labels.len()
+                )
+            })
+            .unwrap_or_else(|| "尚未加载".into());
+        let data = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .p(px(16.))
+            .gap(px(8.))
+            .child(section("数据", "本地 SQLCipher 数据库，无账号、无遥测"))
+            .child(row(
+                "数据目录",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .max_w(px(420.))
+                            .truncate()
+                            .font_family(theme::fonts::mono())
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.muted)
+                            .child(data_dir),
+                    )
+                    .child(
+                        widgets::button(&p, "open-data-dir", "打开", ButtonKind::Ghost)
+                            .h(px(28.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.notice = Some("已在资源管理器中打开数据目录".into());
+                                this.open_project_feedback();
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            ))
+            .child(row(
+                "数据库",
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child(database)
+                    .into_any_element(),
+            ))
+            .child(row(
+                "回收站",
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child(if self.trash_retention == 0 {
+                        "永久保留".to_string()
+                    } else {
+                        format!("{} 天", self.trash_retention)
+                    })
+                    .into_any_element(),
+            ));
+
+        let about = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .p(px(16.))
+            .gap(px(8.))
+            .child(section("关于这个壳", "GPUI + GPUI Kit，Argus 视觉基线"))
+            .child(row(
+                "版本",
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child(format!("v{VERSION}"))
+                    .into_any_element(),
+            ))
+            .child(row(
+                "渲染引擎",
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child("GPUI 0.11 · GPUI Kit 0.11")
+                    .into_any_element(),
+            ))
+            .child(row(
+                "云同步 / 备份",
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child("在 Tauri 桌面版可用（GPUI 壳暂未接入）")
+                    .into_any_element(),
+            ))
+            .child(row(
+                "快捷键",
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.muted)
+                    .child("Ctrl+F 搜索 · Ctrl+N 快速添加 · Ctrl+R 刷新")
+                    .into_any_element(),
+            ));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .flex_1()
+            .min_h_0()
+            .id("settings-scroll")
+            .overflow_y_scroll()
+            .px(px(12.))
+            .py(px(12.))
+            .child(appearance)
+            .child(data)
+            .child(about)
+            .into_any_element()
+    }
+
+    fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let mut features: Vec<AnyElement> = Vec::new();
+        for (icon, title, desc) in [
+            (
+                icons::LIST,
+                "本地优先",
+                "待办数据存在本机 SQLCipher 数据库里，不注册账号。",
+            ),
+            (
+                icons::CALENDAR_CLOCK,
+                "日期与重复",
+                "快速添加支持「明天下午 3 点」「每天」「每周一」等口语。",
+            ),
+            (
+                icons::TAG,
+                "项目与标签",
+                "按项目清单组织任务，星标进入收藏，回收站保留删除记录。",
+            ),
+            (
+                icons::SETTINGS,
+                "双壳并存",
+                "Tauri 版功能完整，GPUI 壳逐页对齐同一套业务核心。",
+            ),
+        ] {
+            features.push(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .py(px(8.))
+                    .child(widgets::icon(icon, 16., p.accent))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.ink)
+                                    .child(title),
+                            )
+                            .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(desc)),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .flex_1()
+            .min_h_0()
+            .id("about-scroll").overflow_y_scroll()
+            .px(px(24.))
+            .py(px(32.))
+            .child(img(APP_ICON).size(px(64.)))
+            .child(
+                div()
+                    .font_family(theme::fonts::display())
+                    .text_size(px(FONT_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("循迹"),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("Orbit · 本地优先的任务管理"),
+            )
+            .child(widgets::pill(
+                format!("v{VERSION} · GPUI"),
+                p.accent.opacity(0.12),
+                p.accent,
+            ))
+            .child(
+                widgets::card(&p)
+                    .w_full()
+                    .max_w(px(560.))
+                    .mt(px(12.))
+                    .p(px(16.))
+                    .flex()
+                    .flex_col()
+                    .children(features),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("视觉基线：Argus（48 标题栏 / 184 侧导航 / 32 页签 / 348 详情 / 24 状态栏）"),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("Rust · GPUI 0.11 · GPUI Kit 0.11 · SQLite"),
+            )
+            .into_any_element()
+    }
+
+    // ───────────────────────────── 渲染：门控与浮层 ─────────────────────────────
+
+    fn center_card(&self, p: &Palette, children: Vec<AnyElement>) -> AnyElement {
+        div()
+            .flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .bg(p.background)
+            .child(
+                widgets::card(p)
+                    .w(px(380.))
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(children),
+            )
+            .into_any_element()
+    }
+
+    fn checking_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        self.center_card(
+            &p,
+            vec![
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(img(APP_ICON).size(px(28.)))
+                    .child(
+                        div()
+                            .text_size(px(FONT_SM))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink)
+                            .child("正在打开本地数据库…"),
+                    )
+                    .into_any_element(),
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("首次启动需要解密并加载 SQLCipher 数据库。")
+                    .into_any_element(),
+            ],
+        )
+    }
+
+    fn unlock_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        let mut children: Vec<AnyElement> = vec![
+            div()
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_CARD))
+                .bg(p.accent_soft())
+                .child(widgets::icon("icons/lock.svg", 20., p.accent))
+                .into_any_element(),
+            div()
+                .text_size(px(FONT_LG))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child("解锁循迹")
+                .into_any_element(),
+            div()
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .child("输入主密码以解密本地数据库。密码只在本机校验。")
+                .into_any_element(),
+            div()
+                .h(px(32.))
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.control)
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .child(Input::new(&self.password).appearance(false).bordered(false))
+                .into_any_element(),
+        ];
+        if let Some(error) = &self.error {
+            children.push(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            );
+        }
+        children.push(
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    widgets::button(&p, "unlock-button", "解锁", ButtonKind::Primary).on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.attempt_unlock(window, cx)
+                        }),
+                    ),
+                )
+                .into_any_element(),
+        );
+        self.center_card(&p, children)
+    }
+
+    fn boot_failed_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::current(cx);
+        self.center_card(
+            &p,
+            vec![
+                widgets::icon("icons/triangle-alert.svg", 24., p.danger).into_any_element(),
+                div()
+                    .text_size(px(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("启动失败")
+                    .into_any_element(),
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(self.error.clone().unwrap_or_else(|| "未知错误".into()))
+                    .into_any_element(),
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        widgets::button(&p, "boot-retry", "重试", ButtonKind::Primary).on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| this.start_boot(cx)),
+                        ),
+                    )
+                    .into_any_element(),
+            ],
+        )
+    }
+
+    fn confirm_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(confirm) = &self.confirm else {
+            return div().into_any_element();
+        };
+        let kind = confirm.kind;
+        let title = confirm.title;
+        let message = confirm.message.clone();
+        let label = confirm.label;
+
+        div()
+            .id("confirm-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.scrim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.confirm = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("confirm-card")
+                    .w(px(360.))
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke_strong)
+                    .bg(p.flyout)
+                    .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+                    .child(
+                        div()
+                            .text_size(px(FONT_SM))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child(message),
+                    )
+                    .child(
+                        div()
+                            .mt(px(8.))
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "confirm-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "confirm-ok",
+                                    label,
+                                    if matches!(kind, ConfirmKind::CreateProject) {
+                                        ButtonKind::Primary
+                                    } else {
+                                        ButtonKind::Danger
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, window, cx| {
+                                        this.confirm = None;
+                                        match kind {
+                                            ConfirmKind::DeleteTask(id) => this.delete_task(id, cx),
+                                            ConfirmKind::Purge(id) => this.purge_task(id, cx),
+                                            ConfirmKind::PurgeAll => this.purge_all(cx),
+                                            ConfirmKind::CreateProject => {
+                                                this.create_project(window, cx)
+                                            }
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableLayout {
+    List,
+    Table,
+}
+
+impl Render for OrbitApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current(cx);
+        let shell_body: AnyElement = match self.phase {
+            Phase::Checking => self.checking_view(cx),
+            Phase::Unlock => self.unlock_view(cx),
+            Phase::BootFailed => self.boot_failed_view(cx),
+            Phase::Ready => {
+                let collapsed = self.prefs.sidebar_collapsed.unwrap_or(false);
+                let sidebar = if collapsed {
+                    self.sidebar_rail(cx)
+                } else {
+                    self.sidebar(cx)
+                };
+                let content: AnyElement = match self.page {
+                    Page::Todo => self.todo_page(cx),
+                    Page::Stats => {
+                        self.ensure_stats(cx);
+                        self.stats_view.clone().into_any_element()
+                    }
+                    Page::Trash => self.trash_page(cx),
+                    Page::Settings => {
+                        self.ensure_settings(cx);
+                        self.settings_view.clone().into_any_element()
+                    }
+                    Page::About => self.about_page(cx),
+                };
+                let right = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.page_bar(cx))
+                    .child(content);
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(sidebar)
+                            .child(right),
+                    )
+                    .child(self.status_bar(cx))
+                    .into_any_element()
+            }
+        };
+
+        let confirm = if self.phase == Phase::Ready {
+            self.confirm_overlay(&p, cx)
+        } else {
+            div().into_any_element()
+        };
+
+        let mut root_children: Vec<AnyElement> = Vec::new();
+        if self.phase == Phase::Ready {
+            root_children.push(self.toolbar(window, cx).into_any_element());
+        }
+        root_children.push(shell_body);
+        root_children.push(confirm);
+        if self.phase == Phase::Ready {
+            root_children.push(self.search_overlay.clone().into_any_element());
+            if let Some(create) = self.create_view.clone() {
+                root_children.push(create.into_any_element());
+            }
+            if let Some(undo) = self.undo_delete.clone() {
+                root_children.push(
+                    div()
+                        .absolute()
+                        .right(px(16.))
+                        .bottom(px(theme::STATUS_HEIGHT + 10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(RADIUS_CARD))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.layer)
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.ink)
+                                .child(format!("已删除「{}」", undo.title)),
+                        )
+                        .child(
+                            widgets::button(&p, "undo-delete", "撤销", ButtonKind::Primary)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.undo_last_delete(cx)
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+
+        div()
+            .id("orbit-root")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.background)
+            .text_color(p.ink)
+            .font(theme::fonts::ui_font())
+            .text_size(px(FONT_SM))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                let modifiers = &event.keystroke.modifiers;
+                // 列表键盘导航（j/k/↑↓/Enter/Space/x/Delete）；焦点在文本输入时让位。
+                if this.phase == Phase::Ready
+                    && this.page == Page::Todo
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && this.keyboard_nav_ok(window, cx)
+                    && this.keyboard_nav_key(key, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if modifiers.control && key == "k" {
+                    if let Some(pool) = this.db.clone() {
+                        this.search_overlay.update(cx, |overlay, cx| {
+                            overlay.open(pool, window, cx);
+                        });
+                    }
+                    cx.stop_propagation();
+                } else if modifiers.control && key == "f" {
+                    let handle = this.search.read(cx).focus_handle(cx);
+                    window.focus(&handle, cx);
+                    cx.stop_propagation();
+                } else if modifiers.control && key == "n" {
+                    this.open_create(window, cx);
+                    cx.stop_propagation();
+                } else if modifiers.control && key == "r" {
+                    this.reload(cx);
+                    cx.stop_propagation();
+                } else if key == "escape" {
+                    if this.confirm.is_some() {
+                        this.confirm = None;
+                        cx.notify();
+                    } else if !this.keyword.is_empty() {
+                        this.keyword.clear();
+                        this.search
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        cx.notify();
+                    }
+                }
+            }))
+            .children(root_children)
+    }
+}
+
+// ───────────────────────────── 纯函数 ─────────────────────────────
+
+fn project_color(hex: &str) -> Hsla {
+    let value = hex.trim().trim_start_matches('#');
+    if value.len() != 6 {
+        return Hsla::from(rgb(state::TODO_ACCENT));
+    }
+    u32::from_str_radix(value, 16)
+        .map(|value| Hsla::from(rgb(value)))
+        .unwrap_or_else(|_| Hsla::from(rgb(state::TODO_ACCENT)))
+}
+
+fn priority_label(level: i32) -> &'static str {
+    match level.clamp(0, 5) {
+        0 => "无",
+        1 => "低",
+        2 => "中",
+        3 => "高",
+        4 => "紧急",
+        _ => "最高",
+    }
+}
+
+fn repeat_label(mode: i32) -> Option<String> {
+    match mode {
+        0 => None,
+        1 => Some("每天".into()),
+        2 => Some("每周".into()),
+        3 => Some("每月".into()),
+        4 => Some("每年".into()),
+        _ => Some("按规则重复".into()),
+    }
+}
+
+fn format_weekday(label: &str) -> String {
+    // 兼容 `date_utils::format_day_label_at` 的「M月D日」输出：图表只显示星期。
+    match label {
+        _ => label.to_string(),
+    }
+}
+
+fn month_start(ms: i64) -> i64 {
+    let dt = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_else(Local::now)
+        .date_naive();
+    let first = NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+    Local
+        .from_local_datetime(&first.and_hms_opt(0, 0, 0).unwrap())
+        .single()
+        .map(|value| value.timestamp_millis())
+        .unwrap_or(ms)
+}
+
+fn shift_month(ms: i64, delta: i32) -> i64 {
+    let dt = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_else(Local::now)
+        .date_naive();
+    let mut year = dt.year();
+    let mut month = dt.month() as i32 + delta;
+    while month > 12 {
+        month -= 12;
+        year += 1;
+    }
+    while month < 1 {
+        month += 12;
+        year -= 1;
+    }
+    let first = NaiveDate::from_ymd_opt(year, month as u32, 1)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+    Local
+        .from_local_datetime(&first.and_hms_opt(0, 0, 0).unwrap())
+        .single()
+        .map(|value| value.timestamp_millis())
+        .unwrap_or(ms)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let first_next = NaiveDate::from_ymd_opt(next_year, next_month, 1)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+    let first = NaiveDate::from_ymd_opt(year, month, 1)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+    (first_next - first).num_days() as u32
+}
+
+fn dirs_data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("ORBIT_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn priority_labels_cover_all_levels() {
+        assert_eq!(priority_label(0), "无");
+        assert_eq!(priority_label(3), "高");
+        assert_eq!(priority_label(5), "最高");
+        assert_eq!(priority_label(9), "最高");
+    }
+
+    #[test]
+    fn month_grid_helpers_are_monotonic() {
+        let ms = month_start(1_700_000_000_000);
+        let next = shift_month(ms, 1);
+        assert!(next > ms);
+        let back = shift_month(next, -1);
+        assert_eq!(month_start(back), month_start(ms));
+    }
+
+    #[test]
+    fn days_in_month_matches_leap_rules() {
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2023, 2), 28);
+        assert_eq!(days_in_month(2024, 12), 31);
+    }
+
+    #[test]
+    fn project_color_falls_back_to_accent() {
+        let color = project_color("#3B82F6");
+        let _ = color;
+        let fallback = project_color("bogus");
+        let accent = Hsla::from(rgb(state::TODO_ACCENT));
+        assert_eq!(fallback, accent);
+    }
+}
