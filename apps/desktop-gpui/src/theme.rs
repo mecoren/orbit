@@ -1,0 +1,559 @@
+//! Orbit 主题：Argus 设计令牌的 GPUI 移植。
+//!
+//! 口径（2026-12-03 视觉基线切换到 Argus，见 `docs/18d-argus-ui-plan.md`）：
+//! - 颜色只从 [`Palette`] 取；页面不写 `rgb(…)`/`rgba(…)`/`oklch(…)`。
+//! - 选中底只走 [`Palette::accent_soft`]，半透明面叠在卡片上的不透明等效色只走
+//!   [`Palette::on_card`]，控件底边只走 [`Palette::control_edge`]。
+//! - 圆角只用 4/6/8/999（`ui/tokens.rs`），控件高只用 24/28/30/32，行高 30/36。
+//! - 令牌值逐字取自 Argus `resources/theme.json`；强调色沿用 Argus 的
+//!   `#0067c0` / `#4cc2ff`（Windows 系统强调蓝），与 React 壳的 5 套 oklch 色板无关。
+
+#![allow(dead_code)] // 设计系统表面按页面接线逐项消费。
+
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_kit::*;
+
+use crate::ui::tokens::FONT_XS;
+
+/// 窗口尺寸基线：与 Tauri 版一致（1280×832 / min 900×600）。
+pub const WINDOW_WIDTH: f32 = 1280.;
+pub const WINDOW_HEIGHT: f32 = 832.;
+pub const WINDOW_MIN_WIDTH: f32 = 900.;
+pub const WINDOW_MIN_HEIGHT: f32 = 600.;
+
+/// 标题栏高度：Argus `toolbarHeight` = 48。
+pub const TOOLBAR_HEIGHT: f32 = 48.;
+/// 窗口控制按钮命中区：46×32（Argus `caption::width()` / 截图）。
+pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
+pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
+
+/// 页签栏：32 高 + 下方 6 间距（Argus `layout.rs:1928-1940`）。
+pub const TAB_BAR_HEIGHT: f32 = 32.;
+pub const TAB_BAR_GAP: f32 = 6.;
+/// 状态栏：Argus 规格 24。
+pub const STATUS_HEIGHT: f32 = 24.;
+
+/// 侧导航（可选模式）：默认 184 / 折叠 48 / 区间 150–320 / 内缩 4 / 键盘步进 16。
+pub const NAV_WIDTH: f32 = 184.;
+pub const NAV_RAIL: f32 = 48.;
+pub const NAV_MIN_WIDTH: f32 = 150.;
+pub const NAV_MAX_WIDTH: f32 = 320.;
+pub const NAV_INSET: f32 = 4.;
+pub const NAV_KEY_STEP: f32 = 16.;
+
+/// 详情面板宽度：默认 348，可拖 248–520（Argus `detailsWidth`）。
+pub const DETAILS_WIDTH: f32 = 348.;
+pub const DETAILS_MIN_WIDTH: f32 = 248.;
+pub const DETAILS_MAX_WIDTH: f32 = 520.;
+
+/// 内容区外边距（Argus 卡片两侧 12）。
+pub const CONTENT_INSET: f32 = 12.;
+/// 统计卡行高：Argus `vitalsHeight` = 128。
+pub const VITALS_HEIGHT: f32 = 128.;
+
+/// 字阶（px）。
+pub const FONT_BASE: f32 = 13.;
+pub const LINE_HEIGHT: f32 = 1.4;
+
+/// 圆角刻度：输入/按钮/菜单行 4，菜单/导航行 6，卡片/对话框 8，胶囊 999。
+pub const RADIUS: f32 = 4.;
+pub const RADIUS_MENU: f32 = 6.;
+pub const RADIUS_CARD: f32 = 8.;
+pub const RADIUS_PILL: f32 = 999.;
+
+/// 兼容别名：旧 GPUI 代码沿用 React 几何常量名，映射到 Argus 最近档。
+pub const RADIUS_SM: f32 = RADIUS;
+pub const RADIUS_MD: f32 = RADIUS_MENU;
+pub const RADIUS_LG: f32 = RADIUS_CARD;
+pub const RADIUS_XL: f32 = RADIUS_CARD;
+pub const TITLE_BAR_HEIGHT: f32 = TOOLBAR_HEIGHT;
+pub const SIDEBAR_EXPANDED: f32 = NAV_WIDTH;
+pub const SIDEBAR_COLLAPSED: f32 = NAV_RAIL;
+
+/// 兼容别名：色板选择（Argus 基线只有亮/暗两套，true = dark）。
+pub type PaletteId = bool;
+
+/// 优先级六档色（固定序列，供视图快速取色，不依赖当前 Palette）。
+pub fn priority_color(level: i32) -> Hsla {
+    match level {
+        1 => rgb(0x6b7280).into(),
+        2 => rgb(0x3b82f6).into(),
+        3 => rgb(0xf59e0b).into(),
+        4 => rgb(0xef4444).into(),
+        5 => rgb(0xdc2626).into(),
+        _ => rgb(0xd1d5db).into(),
+    }
+}
+
+/// 动效（Argus `--t-med/--t-slow`）。
+pub const MOTION_FAST: u64 = 167;
+pub const MOTION_SLOW: u64 = 250;
+/// 页面入场位移（px）。
+pub const PAGE_ENTER_SHIFT: f32 = 8.;
+
+/// 减少动效：可执行文件同目录放 `reduced-motion` 空文件即视为开启
+/// （截图/评测固定动效），Windows 下再读系统「显示动画」开关。
+pub fn reduced_motion() -> bool {
+    use std::sync::OnceLock;
+    static CACHED: OnceLock<bool> = OnceLock::new();
+    *CACHED.get_or_init(|| {
+        if let Ok(exe) = std::env::current_exe() {
+            if exe
+                .parent()
+                .is_some_and(|dir| dir.join("reduced-motion").exists())
+            {
+                return true;
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if !system_animations_enabled() {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn system_animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    // SAFETY: 传入 4 字节 BOOL 输出缓冲与正确 cbSize；失败按「开启动画」处理。
+    unsafe {
+        let mut enabled: i32 = 1;
+        let ok = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            &mut enabled as *mut _ as *mut core::ffi::c_void,
+            0,
+        );
+        ok != 0 && enabled != 0
+    }
+}
+
+/// 页面入场时长：减少动效时归零。
+pub fn page_enter_ms() -> u64 {
+    if reduced_motion() { 0 } else { MOTION_SLOW }
+}
+
+/// 字体栈：Argus 在 Windows 上的族序。
+///
+/// 中文族必须排在日文族之前，否则英文系统会把中文字形渲染成日文变体。
+pub mod fonts {
+    use std::sync::Arc;
+
+    use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, SharedString};
+
+    /// 界面正文。
+    pub const SANS: &str = "Segoe UI Variable Text";
+    /// 大号标题 / vitals 数字。
+    pub const DISPLAY: &str = "Segoe UI Variable Display";
+    /// 等宽：时间戳/哈希/快捷键占位。
+    pub const MONO: &str = "Cascadia Mono";
+    /// 系统提示浮层。
+    pub const TOOLTIP: &str = "Segoe UI";
+
+    /// 回退链（中文族在日文族之前）。
+    pub const FALLBACK: &[&str] = &[
+        "Segoe UI",
+        "Microsoft YaHei UI",
+        "Yu Gothic UI",
+        "Meiryo",
+        "Segoe UI Symbol",
+    ];
+    pub const MONO_FALLBACK: &[&str] = &["Cascadia Code", "Consolas", "Microsoft YaHei UI"];
+
+    pub fn sans() -> SharedString {
+        SANS.into()
+    }
+
+    pub fn display() -> SharedString {
+        DISPLAY.into()
+    }
+
+    pub fn mono() -> SharedString {
+        MONO.into()
+    }
+
+    /// 等宽数字特性：时间戳、大小、计数、序号在同一列里不横向抖动。
+    pub fn tabular() -> FontFeatures {
+        use std::sync::OnceLock;
+        static FEATURES: OnceLock<FontFeatures> = OnceLock::new();
+        FEATURES
+            .get_or_init(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .clone()
+    }
+
+    fn fallbacks(list: &[&str]) -> Option<FontFallbacks> {
+        Some(FontFallbacks::from_fonts(
+            list.iter().map(|name| (*name).to_string()).collect(),
+        ))
+    }
+
+    fn build(family: SharedString, mono: bool) -> Font {
+        Font {
+            family,
+            features: if mono {
+                FontFeatures::default()
+            } else {
+                tabular()
+            },
+            fallbacks: fallbacks(if mono { MONO_FALLBACK } else { FALLBACK }),
+            weight: FontWeight::NORMAL,
+            style: FontStyle::Normal,
+        }
+    }
+
+    /// 界面默认字体（根节点 `.font()` 一次）。
+    pub fn ui_font() -> Font {
+        build(sans(), false)
+    }
+
+    /// 大号标题字体。
+    pub fn display_font() -> Font {
+        build(display(), false)
+    }
+
+    /// 等宽字体。
+    pub fn mono_font() -> Font {
+        build(mono(), true)
+    }
+    /// 兼容旧名：界面正文字体。
+    pub fn font() -> Font {
+        ui_font()
+    }
+}
+
+/// 颜色令牌。light / dark 两套按 Argus `theme.json` 逐字取值。
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub ink: Hsla,
+    pub muted: Hsla,
+    pub faint: Hsla,
+    pub background: Hsla,
+    /// 卡片/表格/详情面板的半透明底（叠在 Mica 上）。
+    pub layer: Hsla,
+    pub layer_strong: Hsla,
+    /// 浮层面（菜单/对话框/命令面板），**不透明**。
+    pub flyout: Hsla,
+    pub stroke: Hsla,
+    pub stroke_strong: Hsla,
+    /// 控件底边：`stroke` 叠在 `stroke_strong` 上的不透明等效色。
+    pub control_edge: Hsla,
+    pub control: Hsla,
+    pub control_hover: Hsla,
+    pub control_checked: Hsla,
+    pub hover: Hsla,
+    pub hover_strong: Hsla,
+    pub press: Hsla,
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub danger: Hsla,
+    pub on_danger: Hsla,
+    pub ok: Hsla,
+    pub warn: Hsla,
+    /// 收藏星标（orbit 语义色，Argus 无）。
+    pub fav: Hsla,
+    pub scrim: Hsla,
+    pub scroll_thumb: Hsla,
+    pub scroll_thumb_hover: Hsla,
+    pub tip: Hsla,
+    pub dark: bool,
+}
+
+impl Palette {
+    pub fn current(cx: &App) -> Self {
+        Self::of(cx.theme().mode == ThemeMode::Dark)
+    }
+
+    pub fn of(dark: bool) -> Self {
+        if dark {
+            Self {
+                ink: rgb(0xf1f2f6).into(),
+                muted: rgb(0xa9adbb).into(),
+                faint: rgb(0x6f7384).into(),
+                background: rgb(0x202020).into(),
+                layer: rgba(0xffffff, 0.035),
+                layer_strong: rgba(0xffffff, 0.06),
+                flyout: blend(rgb(0x202020), rgb(0x282930), 0.92),
+                stroke: rgba(0xffffff, 0.07),
+                stroke_strong: rgba(0xffffff, 0.12),
+                control_edge: remainder(rgba(0xffffff, 0.07), rgba(0xffffff, 0.12)),
+                control: rgba(0xffffff, 0.06),
+                control_hover: rgba(0xffffff, 0.085),
+                control_checked: rgba(0xffffff, 0.12),
+                hover: rgba(0xffffff, 0.045),
+                hover_strong: rgba(0xffffff, 0.08),
+                press: rgba(0xffffff, 0.03),
+                accent: rgb(0x4cc2ff).into(),
+                on_accent: rgb(0x00213b).into(),
+                danger: rgb(0xff6a5c).into(),
+                on_danger: rgb(0x2a0400).into(),
+                ok: rgb(0x3fb950).into(),
+                warn: rgb(0xe3b341).into(),
+                fav: rgb(0xf5b83d).into(),
+                scrim: rgba(0x000000, 0.45),
+                scroll_thumb: rgba(0xffffff, 0.20),
+                scroll_thumb_hover: rgba(0xffffff, 0.34),
+                tip: rgba(0x2c2d34, 0.96),
+                dark,
+            }
+        } else {
+            Self {
+                ink: rgb(0x1b1c22).into(),
+                muted: rgb(0x5b5f6d).into(),
+                faint: rgb(0x8e92a0).into(),
+                background: rgb(0xf3f3f3).into(),
+                layer: rgba(0xffffff, 0.5),
+                layer_strong: rgba(0xffffff, 0.78),
+                flyout: blend(rgb(0xf3f3f3), rgb(0xfafafc), 0.9),
+                stroke: rgba(0x000000, 0.075),
+                stroke_strong: rgba(0x000000, 0.14),
+                control_edge: remainder(rgba(0x000000, 0.075), rgba(0x000000, 0.14)),
+                control: rgba(0xffffff, 0.72),
+                control_hover: rgba(0xfafafa, 0.55),
+                control_checked: rgb(0xffffff).into(),
+                hover: rgba(0x000000, 0.04),
+                hover_strong: rgba(0x000000, 0.06),
+                press: rgba(0x000000, 0.07),
+                accent: rgb(0x0067c0).into(),
+                on_accent: rgb(0xffffff).into(),
+                danger: rgb(0xc42b1c).into(),
+                on_danger: rgb(0xffffff).into(),
+                ok: rgb(0x1a7f37).into(),
+                warn: rgb(0x9a6700).into(),
+                fav: rgb(0xb07a2e).into(),
+                scrim: rgba(0x000000, 0.28),
+                scroll_thumb: rgba(0x000000, 0.22),
+                scroll_thumb_hover: rgba(0x000000, 0.38),
+                tip: rgba(0xfcfcfd, 0.96),
+                dark,
+            }
+        }
+    }
+
+    /// 强调色底：选中行、选中页签、激活标签的**唯一**口径。
+    pub fn accent_soft(&self) -> Hsla {
+        mix(self.layer, self.accent, 0.15)
+    }
+
+    /// 控件面上的强调选中底：`mix(control, accent, .15)`（分段控件选中档）。
+    pub fn accent_on_control(&self) -> Hsla {
+        mix(self.control, self.accent, 0.15)
+    }
+
+    /// 搜索命中块：强调色自身的不透明度（亮色更淡，暗色更亮）。
+    pub fn highlight(&self) -> Hsla {
+        self.accent
+            .opacity(if self.dark { 0.40 } else { 77. / 255. })
+    }
+
+    /// 半透明 token 叠在窗口底 + 卡片层上的不透明等效色。
+    ///
+    /// 大块卡片/表格/详情必须用它：半透明层叠在 Mica 上会随壁纸漂移。
+    pub fn on_card(&self, token: Hsla) -> Hsla {
+        let card = self.background.blend(self.layer);
+        let blended = card.blend(token);
+        Hsla { a: 1., ..blended }
+    }
+
+    /// 卡片面（不透明等效色）：`background` 叠 `layer`。
+    pub fn card(&self) -> Hsla {
+        Hsla {
+            a: 1.,
+            ..self.background.blend(self.layer)
+        }
+    }
+
+    /// 分节标题（组标题 / CAPTION）。
+    pub fn eyebrow(&self) -> Hsla {
+        self.faint
+    }
+
+    pub fn success(&self) -> Hsla {
+        self.ok
+    }
+
+    /// 状态色：优先级六档（与 `features/todo/shared/constants.ts` 同源）。
+    pub fn priority(&self, level: i32) -> Hsla {
+        match level {
+            1 => rgb(0x6b7280).into(),
+            2 => rgb(0x3b82f6).into(),
+            3 => rgb(0xf59e0b).into(),
+            4 => rgb(0xef4444).into(),
+            5 => rgb(0xdc2626).into(),
+            _ => {
+                if self.dark {
+                    rgb(0x4b5563).into()
+                } else {
+                    rgb(0xd1d5db).into()
+                }
+            }
+        }
+    }
+}
+
+/// `under` 上叠 `over` 得到 `over` 时，`over` 自身的等效 alpha。
+pub fn remainder(under: Hsla, over: Hsla) -> Hsla {
+    if under.a >= 1. {
+        return over;
+    }
+    Hsla {
+        a: (1. - (1. - over.a) / (1. - under.a)).clamp(0., 1.),
+        ..over
+    }
+}
+
+/// 两色按 `t` 线性混合（sRGB 直接插值，与 Argus `theme::mix` 同口径）。
+pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0., 1.);
+    let a = from.a + (to.a - from.a) * t;
+    Hsla {
+        h: from.h + (to.h - from.h) * t,
+        s: from.s + (to.s - from.s) * t,
+        l: from.l + (to.l - from.l) * t,
+        a,
+    }
+}
+
+/// 不透明色 `base` 与 `over` 按 `t` 混合（用于 Mica 上的浮层等效色）。
+pub fn blend(base: Rgba, over: Rgba, t: f32) -> Hsla {
+    let mixed = mix(Hsla::from(base), Hsla::from(over), t);
+    Hsla { a: 1., ..mixed }
+}
+
+fn rgba(hex: u32, alpha: f32) -> Hsla {
+    Hsla::from(rgb(hex)).opacity(alpha)
+}
+
+/// 侧导航宽度吸附：非有限值回落 184，其余夹到 150–320 并取整。
+pub fn clamp_nav_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.round().clamp(NAV_MIN_WIDTH, NAV_MAX_WIDTH)
+    } else {
+        NAV_WIDTH
+    }
+}
+
+/// 把 Argus 令牌写进 GPUI Kit 的全局主题；窗口建立前 `window = None`。
+pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        window,
+        cx,
+    );
+    let p = Palette::of(dark);
+    let theme = Theme::global_mut(cx);
+    theme.font_family = fonts::sans();
+    let mut tokens = theme.semantic_tokens();
+    tokens.colors.background = p.background;
+    tokens.colors.foreground = p.ink;
+    tokens.colors.surface = p.flyout;
+    tokens.colors.surface_foreground = p.ink;
+    tokens.colors.primary = p.accent;
+    tokens.colors.primary_foreground = p.on_accent;
+    tokens.colors.secondary = p.control;
+    tokens.colors.secondary_foreground = p.ink;
+    tokens.colors.muted = p.layer;
+    tokens.colors.muted_foreground = p.muted;
+    tokens.colors.accent = p.hover;
+    tokens.colors.accent_foreground = p.ink;
+    tokens.colors.destructive = p.danger;
+    tokens.colors.destructive_foreground = p.on_accent;
+    tokens.colors.border = p.stroke;
+    tokens.colors.input = p.control;
+    tokens.colors.ring = p.accent;
+    tokens.colors.selection = p.highlight();
+    tokens.typography.sans = fonts::sans();
+    tokens.typography.mono = fonts::mono();
+    tokens.typography.xs.size = px(11.);
+    tokens.typography.xs.line_height = px(11. * LINE_HEIGHT);
+    tokens.typography.sm.size = px(FONT_XS);
+    tokens.typography.sm.line_height = px(FONT_XS * LINE_HEIGHT);
+    tokens.typography.md.size = px(FONT_BASE);
+    tokens.typography.md.line_height = px(FONT_BASE * LINE_HEIGHT);
+    tokens.typography.lg.size = px(15.);
+    tokens.typography.lg.line_height = px(15. * LINE_HEIGHT);
+    tokens.typography.xl.size = px(20.);
+    tokens.typography.mono_md.size = px(FONT_XS);
+    theme.apply_semantic_tokens(&tokens);
+
+    theme.colors.group_box = p.layer;
+    theme.colors.group_box_foreground = p.ink;
+    theme.colors.list = p.layer.opacity(0.);
+    theme.colors.list_hover = p.hover;
+    theme.colors.list_active = p.accent_soft();
+    theme.colors.list_active_border = p.accent.opacity(0.);
+    theme.colors.list_head = p.layer.opacity(0.);
+    theme.colors.list_highlight_foreground = p.highlight();
+    theme.colors.table = p.layer.opacity(0.);
+    theme.colors.table_head = p.layer.opacity(0.);
+    theme.colors.table_head_foreground = p.faint;
+    theme.colors.table_hover = p.hover;
+    theme.colors.table_row_border = p.stroke.opacity(0.);
+    theme.colors.table_active = p.accent_soft();
+    theme.colors.table_active_border = p.accent.opacity(0.);
+    theme.colors.title_bar = p.background.opacity(0.);
+    theme.colors.title_bar_border = p.stroke.opacity(0.);
+    theme.colors.status_bar = p.background.opacity(0.);
+    theme.colors.status_bar_border = p.stroke.opacity(0.);
+    theme.colors.tab_foreground = p.muted;
+    theme.colors.tab_active_foreground = p.ink;
+    theme.colors.tab_active = p.control_checked;
+    theme.colors.tab_bar = p.control;
+    theme.colors.tab_bar_segmented = p.background.blend(p.control);
+    theme.colors.switch = p.faint;
+    theme.colors.switch_thumb = p.background;
+    theme.colors.danger = p.danger;
+    theme.colors.danger_hover = p.danger;
+    theme.colors.danger_active = p.danger.opacity(0.9);
+    theme.colors.danger_foreground = p.on_danger;
+    theme.colors.warning = p.warn;
+    theme.colors.success = p.ok;
+    theme.colors.overlay = p.tip.opacity(0.);
+    theme.colors.button = p.control;
+    theme.colors.button_foreground = p.ink;
+    theme.colors.button_hover = p.control_hover;
+    theme.colors.button_active = p.press;
+    theme.colors.button_secondary = p.control;
+    theme.colors.button_secondary_foreground = p.ink;
+    theme.colors.button_secondary_hover = p.control_hover;
+    theme.colors.button_secondary_active = p.press;
+    theme.colors.button_primary = p.accent;
+    theme.colors.button_primary_foreground = p.on_accent;
+    theme.colors.button_primary_hover = mix(p.accent, p.on_accent, 0.08);
+    theme.colors.button_primary_active = mix(p.accent, p.on_accent, 0.14);
+    theme.colors.chart_1 = p.accent;
+    theme.colors.chart_2 = rgb(0x9b8cff).into();
+    theme.colors.chart_3 = rgb(0xf4b446).into();
+    theme.colors.chart_4 = rgb(0x4fd18b).into();
+    theme.colors.chart_5 = rgb(0xff7aa8).into();
+    theme.colors.popover = p.flyout;
+    theme.colors.popover_foreground = p.ink;
+    theme.colors.primary_hover = mix(p.accent, p.on_accent, 0.08);
+    theme.colors.primary_active = mix(p.accent, p.on_accent, 0.14);
+    theme.colors.secondary = p.control;
+    theme.colors.secondary_foreground = p.ink;
+    theme.colors.secondary_hover = p.control_hover;
+    theme.colors.secondary_active = p.press;
+    theme.colors.scrollbar = p.background.opacity(0.);
+    theme.colors.scrollbar_thumb = p.scroll_thumb;
+    theme.colors.scrollbar_thumb_hover = p.scroll_thumb_hover;
+    theme.colors.caret = p.accent;
+    theme.font_size = px(FONT_BASE);
+    theme.mono_font_family = fonts::mono();
+    theme.mono_font_size = px(12.);
+    theme.radius = px(RADIUS);
+    theme.radius_lg = px(RADIUS_CARD);
+    theme.motion.duration_fast = std::time::Duration::from_millis(MOTION_FAST);
+    theme.motion.duration_normal = std::time::Duration::from_millis(MOTION_FAST);
+    theme.motion.duration_slow = std::time::Duration::from_millis(MOTION_SLOW);
+    theme.tokens = theme.colors.into();
+    Theme::sync_base(cx);
+}

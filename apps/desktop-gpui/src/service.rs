@@ -1,0 +1,832 @@
+//! 核心服务层：orbit-core 数据库生命周期 + 只读聚合。
+//!
+//! GPUI 的 UI 线程禁止 block_on：所有 SQL 调用都投递到进程内唯一的 tokio
+//! runtime，结果再经 `Entity::update` 回到 UI 线程。与 Tauri 壳的
+//! `commands/db_cmd.rs` + `business_cmd.rs` 口径一致：
+//! - 主密码是否设置决定「解锁页」还是「明文库直接启动」；
+//! - 数据库路径 = `<app_data_dir>/orbit.db`，主密码元数据 = `master_auth.json`；
+//! - debug 构建使用 `cn.wait.orbit.dev`，release 使用 `cn.wait.orbit`；
+//! - 支持默认目录下的 `data_dir_override.json` 覆盖（与桌面壳同语义）。
+
+use std::path::PathBuf;
+
+use chrono::{Local, TimeZone};
+use orbit_core::api::business_api;
+use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
+use orbit_core::db::lifecycle;
+use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
+use orbit_core::models::business::{
+    ListFilter, TodoLabel, TodoProject, TodoProjectCreateInput, TodoTaskCreateInput,
+    TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput,
+};
+use sqlx::SqlitePool;
+use tokio::runtime::Runtime;
+
+/// 应用数据目录标识（与 tauri.conf.json identifier 一致）
+pub const APP_IDENTIFIER: &str = "cn.wait.orbit";
+/// debug 构建隔离目录，避免开发数据污染正式库
+pub const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
+pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
+
+/// 生效数据目录（与 `apps/desktop/src-tauri/src/commands/data_dir.rs` 同口径）。
+///
+/// 截图/集成测试额外支持 `ORBIT_DATA_DIR=<绝对路径>` 直指夹具库；生产路径
+/// 仍走 identifier + `data_dir_override.json`，不改变双壳共用同一数据目录的约定。
+pub fn resolve_data_dir() -> PathBuf {
+    if let Some(custom) = std::env::var_os("ORBIT_DATA_DIR") {
+        let custom = PathBuf::from(custom);
+        if custom.is_absolute() {
+            let _ = std::fs::create_dir_all(&custom);
+            return custom;
+        }
+    }
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let identifier = if cfg!(debug_assertions) {
+        DEV_IDENTIFIER
+    } else {
+        APP_IDENTIFIER
+    };
+    let default_dir = base.join(identifier);
+    let _ = std::fs::create_dir_all(&default_dir);
+
+    // 覆盖文件：仅当目标存在且是目录时生效，否则静默回落默认目录。
+    let override_path = default_dir.join(OVERRIDE_FILE_NAME);
+    if override_path.exists()
+        && let Ok(content) = std::fs::read_to_string(&override_path)
+        && let Ok(config) = serde_json::from_str::<DataDirOverride>(&content)
+    {
+        let custom = PathBuf::from(&config.data_dir);
+        if custom.is_dir() {
+            return custom;
+        }
+    }
+    default_dir
+}
+
+#[derive(serde::Deserialize)]
+struct DataDirOverride {
+    data_dir: String,
+}
+
+/// 启动结果：已设置主密码则停在解锁页，否则直接打开明文库并装载首屏快照。
+pub enum BootOutcome {
+    UnlockRequired,
+    Ready {
+        pool: SqlitePool,
+        snapshot: Snapshot,
+    },
+}
+
+/// 首屏快照：侧栏角标 + 当前快捷视图的任务行。
+#[derive(Default, Clone)]
+pub struct Snapshot {
+    /// 全部（未完成）总数
+    pub all: i64,
+    pub undone: i64,
+    pub done: i64,
+    pub today: i64,
+    pub week: i64,
+    pub favorite: i64,
+    /// 项目树（M2 侧栏接线）。
+    pub projects: Vec<TodoProject>,
+    /// 标签全集（快速添加解析 `@标签`、详情标签挂卸用）。
+    pub labels: Vec<TodoLabel>,
+    /// 每个项目下的未完成计数（项目 id → 数量）。
+    pub project_undone: std::collections::HashMap<i64, i64>,
+    /// 未分组（project_id 为空）的未完成计数。
+    pub ungrouped_undone: i64,
+    pub tasks: Vec<TodoTaskListItem>,
+}
+
+/// 进程内核心服务：唯一 tokio runtime + 当前数据库连接池。
+pub struct CoreService {
+    pub runtime: Runtime,
+    pub data_dir: PathBuf,
+    pub pool: Option<SqlitePool>,
+    /// 同步加密服务单例（Data Key 内存态跨命令存活，禁止每次临时构造）。
+    sync_crypto: std::sync::OnceLock<orbit_core::sync_crypto::SyncCryptoService>,
+    /// 同步引擎单例（互斥锁/取消令牌/状态缓存必须跨调用持久）。
+    sync_engine: std::sync::OnceLock<orbit_core::cloud_sync::engine::SyncEngine>,
+}
+
+impl CoreService {
+    pub fn new() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("orbit-core")
+            .build()
+            .expect("创建 orbit-core tokio runtime 失败");
+        Self {
+            runtime,
+            data_dir: resolve_data_dir(),
+            pool: None,
+            sync_crypto: std::sync::OnceLock::new(),
+            sync_engine: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// 供 UI 侧投递 core 异步任务的句柄（UI 线程禁止 block_on）。
+    pub fn handle(&self) -> tokio::runtime::Handle {
+        self.runtime.handle().clone()
+    }
+
+    /// 同步加密服务（懒初始化；Data Key 内存态在此进程内共享）。
+    pub fn sync_crypto(&self) -> orbit_core::sync_crypto::SyncCryptoService {
+        self.sync_crypto
+            .get_or_init(|| orbit_core::sync_crypto::SyncCryptoService::new(&self.data_dir))
+            .clone()
+    }
+
+    /// 同步引擎（懒初始化；需要已打开的连接池）。
+    pub fn sync_engine(&self) -> Result<orbit_core::cloud_sync::engine::SyncEngine, String> {
+        if let Some(engine) = self.sync_engine.get() {
+            return Ok(engine.clone());
+        }
+        let pool = self
+            .pool
+            .clone()
+            .ok_or_else(|| "[database] 数据库未初始化".to_string())?;
+        let engine = orbit_core::api::cloud_sync_api::create_engine_noop(
+            pool,
+            self.sync_crypto(),
+            &self.data_dir,
+        );
+        Ok(self.sync_engine.get_or_init(|| engine).clone())
+    }
+}
+
+/// 装载首屏快照：7 路 overview 口径与桌面 `sidebar-counts.ts` 一致
+/// （全部/未完成共用未完成数，今天与近 7 天把逾期算入）。
+pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
+    let today_zero = local_today_zero();
+    let today_end = today_zero + 86_400_000;
+    let week_end = today_end + 6 * 86_400_000;
+
+    let base = |done: Option<bool>| ListFilter {
+        page: 1,
+        page_size: 0,
+        done,
+        ..Default::default()
+    };
+
+    let f_undone = base(Some(false));
+    let f_done = base(Some(true));
+    let f_today = ListFilter {
+        done: Some(false),
+        due_to: Some(today_end),
+        ..base(None)
+    };
+    let f_week = ListFilter {
+        done: Some(false),
+        due_to: Some(week_end),
+        ..base(None)
+    };
+    let f_favorite = ListFilter {
+        done: Some(false),
+        favorite_only: Some(true),
+        ..base(None)
+    };
+
+    let (undone, done, today, week, favorite) = tokio::join!(
+        business_api::todo_task_overview(pool, &f_undone),
+        business_api::todo_task_overview(pool, &f_done),
+        business_api::todo_task_overview(pool, &f_today),
+        business_api::todo_task_overview(pool, &f_week),
+        business_api::todo_task_overview(pool, &f_favorite),
+    );
+
+    let undone: TodoTaskOverview = undone.map_err(|e| e.to_string())?;
+    let done: TodoTaskOverview = done.map_err(|e| e.to_string())?;
+    let today: TodoTaskOverview = today.map_err(|e| e.to_string())?;
+    let week: TodoTaskOverview = week.map_err(|e| e.to_string())?;
+    let favorite: TodoTaskOverview = favorite.map_err(|e| e.to_string())?;
+
+    // M2：一次装载全部任务（当前真实库 1200 行量级），由 UI 侧按选中态/
+    // 关键词/隐藏已完成过滤并排序（React 的谓词下推在 M3 虚拟滚动窗口化时再切）。
+    let tasks = business_api::list_todo_tasks(
+        pool,
+        &ListFilter {
+            page: 1,
+            page_size: 10_000,
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let projects = business_api::list_todo_projects(
+        pool,
+        &ListFilter {
+            page: 1,
+            page_size: 500,
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let labels = business_api::list_todo_labels(
+        pool,
+        &ListFilter {
+            page: 1,
+            page_size: 500,
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    // 侧栏项目角标：取「未完成」overview 的按项目聚合（与 React 7 路
+    // overview 里的 undone 口径一致），None = 未分组。
+    let mut project_undone = std::collections::HashMap::new();
+    let mut ungrouped_undone = 0;
+    for bucket in &undone.undone_by_project {
+        match bucket.project_id {
+            Some(id) => {
+                project_undone.insert(id, bucket.count);
+            }
+            None => ungrouped_undone = bucket.count,
+        }
+    }
+
+    Ok(Snapshot {
+        all: undone.total,
+        undone: undone.total,
+        done: done.total,
+        today: today.total,
+        week: week.total,
+        favorite: favorite.total,
+        projects,
+        labels,
+        project_undone,
+        ungrouped_undone,
+        tasks,
+    })
+}
+
+/// 勾选/取消勾选任务后重载首屏。
+pub async fn complete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::todo_api::complete_todo_task(pool, id)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn uncomplete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    let input = TodoTaskUpdateInput {
+        status: Some("pending".to_string()),
+        done: Some(0),
+        done_at: Some(None),
+        ..empty_task_update()
+    };
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 更新输入的「全空」基底：`TodoTaskUpdateInput` 没有 Default 实现，
+/// 由这里集中维护字段清单（core 增字段时编译失败，强制同步）。
+fn empty_task_update() -> TodoTaskUpdateInput {
+    TodoTaskUpdateInput {
+        title: None,
+        description: None,
+        project_id: None,
+        priority: None,
+        status: None,
+        done: None,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_after: None,
+        repeat_mode: None,
+        repeat_weekdays: None,
+        repeat_end_type: None,
+        repeat_end_param: None,
+        repeat_from_done: None,
+        repeat_month_mode: None,
+        repeat_nth_week: None,
+        percent_done: None,
+        position: None,
+        is_favorite: None,
+        my_day_date: None,
+        duration_minutes: None,
+    }
+}
+
+/// 收藏/取消收藏（React 行尾星标）。
+pub async fn set_favorite(pool: &SqlitePool, id: i64, favorite: bool) -> Result<(), String> {
+    let input = TodoTaskUpdateInput {
+        is_favorite: Some(if favorite { 1 } else { 0 }),
+        ..empty_task_update()
+    };
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 快速添加：仅标题 + 可选项目/截止/优先级（自然语言解析在 M3 接）。
+pub async fn create_task(
+    pool: &SqlitePool,
+    title: String,
+    project_id: Option<i64>,
+    due_date: Option<i64>,
+    priority: Option<i32>,
+) -> Result<(), String> {
+    let input = TodoTaskCreateInput {
+        title,
+        project_id,
+        due_date,
+        priority,
+        ..Default::default()
+    };
+    business_api::create_todo_task(pool, &input)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 快速添加解析后的完整创建（支持开始时间/时长/重复规则）。
+pub async fn create_task_full(
+    pool: &SqlitePool,
+    title: String,
+    project_id: Option<i64>,
+    due_date: Option<i64>,
+    start_date: Option<i64>,
+    priority: Option<i32>,
+    duration_minutes: Option<i64>,
+    repeat: Option<(i32, i32, i32)>,
+) -> Result<i64, String> {
+    let input = TodoTaskCreateInput {
+        title,
+        project_id,
+        due_date,
+        start_date,
+        priority,
+        duration_minutes,
+        repeat_mode: repeat.map(|(mode, _, _)| mode),
+        repeat_after: repeat.map(|(_, after, _)| after as i64),
+        repeat_weekdays: repeat.map(|(_, _, weekdays)| weekdays),
+        ..Default::default()
+    };
+    let task = business_api::create_todo_task(pool, &input)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(task.id)
+}
+
+/// 新建任务后挂标签（快速添加 `@标签` 用）。
+pub async fn attach_label(pool: &SqlitePool, task_id: i64, label_id: i64) -> Result<(), String> {
+    business_api::create_todo_task_label(
+        pool,
+        &orbit_core::models::business::TodoTaskLabelCreateInput { task_id, label_id },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 软删任务（右键菜单「删除任务」；5 秒撤销留给后续批次）。
+pub async fn delete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_task(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 把任务放进「我的一天」（右键菜单）。
+pub async fn set_my_day(pool: &SqlitePool, id: i64, day_zero: i64) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            my_day_date: Some(Some(day_zero)),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 清除任务截止日期（右键菜单）。
+pub async fn clear_due_date(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            due_date: Some(None),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 侧栏内联新建项目（默认色 = 10 色预设的蓝色档）。
+pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), String> {
+    let input = TodoProjectCreateInput {
+        title,
+        description: None,
+        hex_color: Some("#3B82F6".to_string()),
+        sort_order: None,
+        parent_uuid: None,
+    };
+    business_api::create_todo_project(pool, &input)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 本地时区「今天零点」毫秒时间戳（与前端 `todayZero` 同口径）。
+pub fn local_today_zero() -> i64 {
+    let now = Local::now();
+    let midnight = now.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
+    Local
+        .from_local_datetime(&midnight)
+        .single()
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| now.timestamp_millis() - now.timestamp_millis() % 86_400_000)
+}
+
+/// 启动任务（独立函数：需要 `'static` 才能投递到 tokio runtime）。
+pub async fn boot_dir(dir: PathBuf) -> Result<BootOutcome, String> {
+    // 设备标识必须在任何写路径/云同步之前就绪（对齐 React 壳 db_set_device_id）。
+    let device_id = crate::settings::ensure_device_id();
+    let _ = orbit_core::context::set_device_id(device_id);
+    let db_path = lifecycle::db_path(&dir);
+    if lifecycle::has_master_auth(&dir) {
+        return Ok(BootOutcome::UnlockRequired);
+    }
+    let pool = init_pool_unencrypted(&db_path)
+        .await
+        .map_err(|e| format!("数据库初始化失败：{e}"))?;
+    let snapshot = load_snapshot(&pool)
+        .await
+        .map_err(|e| format!("首屏数据加载失败：{e}"))?;
+    Ok(BootOutcome::Ready { pool, snapshot })
+}
+
+/// 解锁任务（独立函数：需要 `'static` 才能投递到 tokio runtime）。
+pub async fn unlock_dir(dir: PathBuf, password: String) -> Result<(SqlitePool, Snapshot), String> {
+    let device_id = crate::settings::ensure_device_id();
+    let _ = orbit_core::context::set_device_id(device_id);
+    let meta = lifecycle::load_master_auth(&dir)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "主密码元数据不存在".to_string())?;
+    let (db_key, upgraded) = unlock_master_auth(&password, &meta).map_err(|e| e.to_string())?;
+    if let Some(meta) = upgraded {
+        lifecycle::save_master_auth(&dir, &meta).map_err(|e| e.to_string())?;
+    }
+    let pragma_key = format!("x'{}'", db_key_to_hex(&db_key));
+    let pool = init_pool(&lifecycle::db_path(&dir), Some(&pragma_key))
+        .await
+        .map_err(|e| format!("加密数据库初始化失败：{e}"))?;
+    let snapshot = load_snapshot(&pool)
+        .await
+        .map_err(|e| format!("首屏数据加载失败：{e}"))?;
+    Ok((pool, snapshot))
+}
+
+/// 回收站：读取已软删任务（deleted_at 降序）。
+pub async fn load_trash(
+    pool: &SqlitePool,
+) -> Result<Vec<orbit_core::models::business::TodoTask>, String> {
+    orbit_core::api::trash_api::list_trashed_tasks(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 回收站保留天数（0 = 永久）。
+pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {
+    orbit_core::api::trash_api::get_trash_retention_days(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 从回收站恢复一条任务。
+pub async fn restore_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::trash_api::restore_todo_task(pool, id)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// 彻底删除一条回收站任务（物理删除）。
+pub async fn purge_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::trash_api::purge_todo_task(pool, id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 清空回收站（受云同步墓碑守卫约束）。
+pub async fn purge_all_tasks(pool: &SqlitePool) -> Result<u64, String> {
+    orbit_core::api::trash_api::purge_all_trashed_tasks(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbit_core::api::business_api;
+    use orbit_core::crypto::master_auth::{db_key_to_hex, init_master_auth};
+    use orbit_core::db::lifecycle;
+    use orbit_core::models::business::TodoTaskCreateInput;
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("orbit-gpui-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp data dir");
+        dir
+    }
+
+    fn runtime() -> Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    }
+
+    fn sample_task() -> TodoTaskCreateInput {
+        TodoTaskCreateInput {
+            title: "GPUI M1 测试任务".to_string(),
+            priority: Some(2),
+            ..Default::default()
+        }
+    }
+
+    /// 明文库：启动直接 Ready，快照计数 = 库内未完成任务数。
+    #[test]
+    fn plaintext_boot_loads_snapshot() {
+        let dir = unique_dir("plain");
+        let rt = runtime();
+        let db = lifecycle::db_path(&dir);
+        let pool = rt
+            .block_on(init_pool_unencrypted(&db))
+            .expect("init plaintext pool");
+        rt.block_on(business_api::create_todo_task(&pool, &sample_task()))
+            .expect("seed task");
+        rt.block_on(pool.close());
+
+        match rt.block_on(boot_dir(dir.clone())).expect("boot") {
+            BootOutcome::Ready { pool, snapshot } => {
+                assert_eq!(snapshot.all, 1, "未完成任务数");
+                assert_eq!(snapshot.undone, 1);
+                assert_eq!(snapshot.tasks.len(), 1);
+                assert_eq!(snapshot.tasks[0].title, "GPUI M1 测试任务");
+                rt.block_on(pool.close());
+            }
+            BootOutcome::UnlockRequired => panic!("明文库不应要求解锁"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 加密库：设置主密码 → 启动停在解锁页 → 错误密码报错 → 正确密码可读。
+    #[test]
+    fn encrypted_boot_requires_unlock_then_unlocks() {
+        let dir = unique_dir("locked");
+        let rt = runtime();
+        let (meta, db_key) = init_master_auth("correct horse").expect("init master auth");
+        lifecycle::save_master_auth(&dir, &meta).expect("save meta");
+        let pragma = format!("x'{}'", db_key_to_hex(&db_key));
+        let db = lifecycle::db_path(&dir);
+        let pool = rt
+            .block_on(init_pool(&db, Some(&pragma)))
+            .expect("init encrypted pool");
+        rt.block_on(business_api::create_todo_task(&pool, &sample_task()))
+            .expect("seed task");
+        rt.block_on(pool.close());
+
+        match rt.block_on(boot_dir(dir.clone())).expect("boot") {
+            BootOutcome::UnlockRequired => {}
+            BootOutcome::Ready { pool, .. } => {
+                rt.block_on(pool.close());
+                panic!("加密库不应直接 Ready");
+            }
+        }
+        assert!(
+            rt.block_on(unlock_dir(dir.clone(), "wrong".to_string()))
+                .is_err(),
+            "错误密码必须失败"
+        );
+        let (pool, snapshot) = rt
+            .block_on(unlock_dir(dir.clone(), "correct horse".to_string()))
+            .expect("unlock");
+        assert_eq!(snapshot.all, 1);
+        assert_eq!(snapshot.tasks.len(), 1);
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 部分字段更新（JSON patch 语义）：只写传入的键，`null` 表示清空该字段。
+pub async fn update_task_patch(
+    pool: &SqlitePool,
+    id: i64,
+    patch: serde_json::Value,
+) -> Result<(), String> {
+    use orbit_core::models::business::TodoTaskUpdateInput;
+    let input: TodoTaskUpdateInput =
+        serde_json::from_value(patch).map_err(|error| format!("更新参数无效：{error}"))?;
+    orbit_core::api::business_api::update_todo_task(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+// ═════════════════════════ 同步 / 备份 / 安全（设置页数据面） ═════════════════════════
+//
+// 全部转调 orbit-core；GPUI 壳只负责把参数搬进搬出。与 Tauri 壳的差异：
+// 同步配置只落 DB（`sync_configs`），不写 CEK 加密文件（桌面钥匙串在本壳
+// 不作为必需依赖，DB 是双端同源真值）。
+
+use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
+use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
+
+/// 读取激活同步配置（未配置返回 None）。
+pub async fn sync_config_record(pool: &SqlitePool) -> Result<Option<SyncConfigRecord>, String> {
+    SyncConfigRepo::new(pool.clone())
+        .get_active_config()
+        .await
+        .map_err(|error| format!("[database] 读取同步配置失败：{error}"))
+}
+
+/// 保存同步配置（激活互斥由仓储层保证；密码留空沿用已存凭据）。
+pub async fn save_sync_config(
+    pool: &SqlitePool,
+    mut input: SyncConfigSaveInput,
+) -> Result<SyncConfigRecord, String> {
+    let existing = sync_config_record(pool).await?;
+    if input.id.is_none() {
+        input.id = existing.as_ref().map(|record| record.id);
+    }
+    if input.credential.is_empty() {
+        input.credential = existing
+            .as_ref()
+            .map(|record| record.credential.clone())
+            .unwrap_or_default();
+    }
+    if input.session_token.is_empty() {
+        input.session_token = existing
+            .as_ref()
+            .map(|record| record.session_token.clone())
+            .unwrap_or_default();
+    }
+    SyncConfigRepo::new(pool.clone())
+        .save_config(&input)
+        .await
+        .map_err(|error| format!("[database] 保存同步配置失败：{error}"))
+}
+
+/// 同步加密状态：(已设置密码, 已解锁)。
+pub fn sync_crypto_status(svc: &orbit_core::sync_crypto::SyncCryptoService) -> (bool, bool) {
+    (svc.has_sync_password(), svc.is_unlocked())
+}
+
+/// 首次设置同步密码（生成 Data Key 并持久化 meta；成功即解锁）。
+pub fn sync_crypto_init(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    password: &str,
+) -> Result<(), String> {
+    svc.init(password)
+        .map(|_| ())
+        .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 解锁同步加密（验证密码并把 Data Key 载入内存）。
+pub fn sync_crypto_unlock(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    password: &str,
+) -> Result<(), String> {
+    svc.unlock(password)
+        .map(|_| ())
+        .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 立即执行一次完整同步；返回可读摘要。
+pub async fn run_sync(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+    data_dir: &PathBuf,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+    else {
+        return Err("[config] 当前配置不支持云同步（local 引擎）".to_string());
+    };
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::sync_now(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[sync] {error}"))?;
+    if result.skipped {
+        return Ok("已有同步在进行，已跳过".to_string());
+    }
+    Ok(format!(
+        "同步完成：推送 {} 个模块 / 拉取 {} 个，附件 +{} / -{}，冲突 {}，耗时 {}ms",
+        result.pushed_modules,
+        result.pulled_modules,
+        result.uploaded_attachments,
+        result.downloaded_attachments,
+        result.conflicts,
+        result.duration_ms
+    ))
+}
+
+/// 导出全量备份到本地 `backups/`（可选上传云端副本）；返回 (路径, 字节数)。
+pub async fn backup_export(
+    pool: &SqlitePool,
+    data_dir: &PathBuf,
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    upload_cloud: bool,
+) -> Result<(String, u64), String> {
+    use orbit_core::api::full_sync_backup_api::{self, BackupOrigin};
+
+    let cloud_config = if upload_cloud {
+        Some(
+            full_sync_backup_api::get_active_cloud_config_from_db(pool)
+                .await
+                .map_err(|error| format!("[backup] {error}"))?
+                .ok_or_else(|| "[config] 尚未配置云同步，无法上传云端副本".to_string())?,
+        )
+    } else {
+        None
+    };
+    let result = full_sync_backup_api::export_full_sync_backup(
+        pool,
+        data_dir,
+        svc,
+        BackupOrigin::Manual,
+        cloud_config,
+        upload_cloud,
+    )
+    .await
+    .map_err(|error| format!("[backup] 导出失败：{error}"))?;
+    let path = result
+        .local_path
+        .clone()
+        .or_else(|| Some(result.file_path.clone()))
+        .unwrap_or_default();
+    Ok((path, result.file_size))
+}
+
+/// 本地备份列表（最新在前）。
+pub async fn backup_list(
+    data_dir: &PathBuf,
+) -> Result<Vec<orbit_core::full_sync_backup::backup_repository::BackupEntry>, String> {
+    orbit_core::api::full_sync_backup_api::list_backups(data_dir)
+        .await
+        .map_err(|error| format!("[backup] 列出备份失败：{error}"))
+}
+
+/// 从 `.orfullsync` 文件全量恢复；返回 (成功表数, 失败数)。
+pub async fn backup_import(
+    pool: &SqlitePool,
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    path: &std::path::Path,
+    ignore_schema_mismatch: bool,
+) -> Result<(i64, i64), String> {
+    use orbit_core::api::full_sync_backup_api;
+
+    let bytes = std::fs::read(path).map_err(|error| format!("[backup] 读取文件失败：{error}"))?;
+    let result =
+        full_sync_backup_api::import_full_sync_backup(pool, svc, &bytes, ignore_schema_mismatch)
+            .await
+            .map_err(|error| format!("[backup] 导入失败：{error}"))?;
+    Ok((result.success_count, result.error_count))
+}
+
+/// 是否已设置主密码（决定启动是否需要解锁页）。
+pub fn master_auth_has(dir: &PathBuf) -> bool {
+    orbit_core::db::lifecycle::has_master_auth(dir)
+}
+
+/// 修改主密码（DB Key 不变，仅重新包装）。
+pub fn change_master_password(
+    dir: &PathBuf,
+    old_password: &str,
+    new_password: &str,
+) -> Result<(), String> {
+    use orbit_core::crypto::master_auth::change_master_auth_password;
+
+    let meta = orbit_core::db::lifecycle::load_master_auth(dir)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "未设置主密码".to_string())?;
+    let (new_meta, _) = change_master_auth_password(old_password, new_password, &meta)
+        .map_err(|error| error.to_string())?;
+    orbit_core::db::lifecycle::save_master_auth(dir, &new_meta).map_err(|error| error.to_string())
+}

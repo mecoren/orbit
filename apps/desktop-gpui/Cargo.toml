@@ -1,0 +1,48 @@
+[package]
+name = "orbit-gpui"
+version = "0.1.4"
+edition = "2024"
+rust-version = "1.96"
+description = "Orbit desktop shell built with GPUI and GPUI Kit"
+
+# 独立 workspace：GPUI 工具链刻意排除在根 workspace 之外，
+# 保证根 `cargo test --workspace` / CI 依赖图与构建时长不变。
+[workspace]
+
+[dependencies]
+gpui-kit = "=0.11.0"
+anyhow = "1"
+chrono = "0.4"
+dirs = "6"
+env_logger = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tray-icon = "0.19"
+log = "0.4"
+orbit-core = { path = "../../crates/orbit-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui-pre = { version = "=0.3.14", default-features = false, features = ["windows-manifest"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui-pre = { version = "=0.3.14", default-features = false, features = ["font-kit"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-pre = { version = "=0.3.14", default-features = false, features = ["wayland", "x11"] }
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# rustc 在 1.96 + debuginfo=2 下编译超大嵌套 render（app.rs/detail.rs）会栈溢出，
+# 测试构建关掉调试信息即可稳定产测（release 不受影响）。
+[profile.test]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

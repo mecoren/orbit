@@ -1,0 +1,669 @@
+//! 全局搜索浮层（Ctrl+K 语义）。
+//!
+//! 只负责「输入 → 查询 → 选一条」，不自己打开任务详情：选中任务时发出
+//! [`SearchEvent::OpenTask`]，由壳层决定去哪个视图落地；关闭时发 [`SearchEvent::Closed`]。
+//!
+//! 三条口径：
+//! 1. **300ms 防抖 + 代际号**：每次 `InputEvent::Change` 递增 `query_generation`，延时任务醒来后
+//!    只有代际仍是最新的那次才允许查询/回填，避免旧请求（含已取消的抖动）覆盖新结果。
+//! 2. **一次扫三张表**：任务/项目/标签各取一页（每页 30）后按类别截断（12/6/6），
+//!    关键字过滤沿用 `ListFilter.keyword`（核心侧按 title/description LIKE），可避免把 id 之外
+//!    的过滤规则搬到 UI 层。
+//! 3. **键盘拦截器而不是 `on_key_down`**：Input 自带 escape/↑/↓/enter 键绑定，且
+//!    gpui 的派发顺序是「拦截器 → 键绑定 → 捕获/冒泡监听」，焦点在输入框里时根节点
+//!    `on_key_down` 收不到这些键。因此打开期间向 `App::intercept_keystrokes` 注册拦截器
+//!    （关闭即 drop 退订），拦截命中后 `cx.stop_propagation()` 阻止 Input 自己消费；卡片根节点
+//!    仍保留 `on_key_down` 作为兜底（焦点不在输入框时也走同一套 `handle_key`）。
+
+#![allow(dead_code)] // 尚未接进 OrbitApp：接口先成套落地，接线由壳层统一收口。
+
+use std::time::Duration;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Stateful, Subscription, Task,
+    Window, div, px, rgb,
+};
+use orbit_core::api::business_api;
+use orbit_core::models::business::ListFilter;
+use sqlx::SqlitePool;
+use tokio::runtime::Handle;
+
+use crate::theme::{self, Palette, PaletteId, RADIUS_CARD};
+use crate::ui::motion;
+use crate::ui::tokens::{
+    FONT_MD, FONT_SM, FONT_TINY, GROUP_HEADER_HEIGHT, ICON_MD, SPACE_MD, SPACE_XL,
+};
+use crate::ui::widgets;
+
+/// 卡片宽度（规格 560px）。
+const CARD_WIDTH: f32 = 560.;
+/// 卡片距窗口顶部的距离（浮在窗口上缘偏上，不压住标题栏）。
+const CARD_TOP: f32 = 84.;
+/// 输入行高度（规格 44px）。
+const INPUT_HEIGHT: f32 = 44.;
+/// 结果行高度。
+const RESULT_HEIGHT: f32 = 40.;
+/// 结果区最大高度，超出后滚动。
+const RESULTS_MAX_HEIGHT: f32 = 360.;
+/// 空态/加载/错误的占位高度。
+const STATUS_HEIGHT: f32 = 140.;
+/// 底部提示行高度（规格 32px）。
+const FOOTER_HEIGHT: f32 = 32.;
+/// 输入防抖 300ms。
+const DEBOUNCE_MS: u64 = 300;
+/// 每类查询的页大小（一次扫够三组候选）。
+const QUERY_PAGE_SIZE: u32 = 30;
+/// 任务组最多展示条数。
+const MAX_TASKS: usize = 12;
+/// 项目组最多展示条数。
+const MAX_PROJECTS: usize = 6;
+/// 标签组最多展示条数。
+const MAX_LABELS: usize = 6;
+
+/// 结果类别（决定分组标题、图标与点击语义）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKind {
+    Task,
+    Project,
+    Label,
+}
+
+impl SearchKind {
+    /// 分组标题文案。
+    fn group_label(self) -> &'static str {
+        match self {
+            Self::Task => "任务",
+            Self::Project => "项目",
+            Self::Label => "标签",
+        }
+    }
+
+    /// 行前置图标路径（gpui-kit-assets 内的 lucide）。
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Task => widgets::icons::CIRCLE_CHECK,
+            Self::Project => widgets::icons::FOLDER,
+            Self::Label => widgets::icons::TAG,
+        }
+    }
+}
+
+/// 一条搜索结果。
+#[derive(Debug, Clone)]
+pub struct SearchHit {
+    pub kind: SearchKind,
+    pub id: i64,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub color: Option<Hsla>,
+}
+
+/// 搜索浮层对壳层的事件。
+#[derive(Debug, Clone)]
+pub enum SearchEvent {
+    /// 用户选中一条任务（Enter 或点击），浮层已自行关闭。
+    OpenTask(i64),
+    /// 浮层已关闭（Esc / 点遮罩 / 选中非任务项）。
+    Closed,
+}
+
+/// 全局搜索浮层。
+///
+/// `open()` / `close()` 由壳层调用（Ctrl+K、Esc 之外的外部关闭）；
+/// `render()` 在未打开时返回空 div，可以长期挂在根视图里。
+pub struct SearchOverlay {
+    /// 核心服务运行时句柄：每次查询都 spawn 到 tokio 上，不阻塞 UI 线程。
+    service: Handle,
+    /// 当前配色（bool，true = dark）。
+    palette: PaletteId,
+    /// 输入框状态。
+    input: Entity<InputState>,
+    /// 浮层自身的焦点句柄（预留给壳层 focus 切换；输入框另有自己的句柄）。
+    focus: FocusHandle,
+    /// 打开时由壳层注入的数据库连接池。
+    pool: Option<SqlitePool>,
+    /// 是否处于打开态。
+    open: bool,
+    /// 当前结果（任务 → 项目 → 标签顺序）。
+    results: Vec<SearchHit>,
+    /// 键盘高亮下标（results 的索引）。
+    selected: usize,
+    /// 是否正在查询。
+    loading: bool,
+    /// 最近一次查询失败的原因。
+    error: Option<String>,
+    /// 查询代际号：防抖回调只在代际仍是最新时才回填。
+    query_generation: u64,
+    /// 打开期间注册的 App 级按键拦截器；drop 即退订。
+    interceptor: Option<Subscription>,
+    /// 待执行的防抖任务；重新输入或关闭时 drop（取消）。
+    debounce: Option<Task<()>>,
+    /// 输入框事件订阅（drop 即退订）。
+    subscriptions: Vec<Subscription>,
+}
+
+impl SearchOverlay {
+    /// 创建浮层。`palette` 与其它视图一致用 bool（true = dark）传入，接线前不读主题。
+    pub fn new(
+        service: Handle,
+        palette: PaletteId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务、项目或标签"));
+        let focus = cx.focus_handle();
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, _input, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => this.schedule_search(cx),
+                InputEvent::PressEnter { .. } => this.activate_selected(cx),
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        );
+
+        Self {
+            service,
+            palette,
+            input,
+            focus,
+            pool: None,
+            open: false,
+            results: Vec::new(),
+            selected: 0,
+            loading: false,
+            error: None,
+            query_generation: 0,
+            interceptor: None,
+            debounce: None,
+            subscriptions: vec![subscription],
+        }
+    }
+
+    /// 打开浮层：清空输入、聚焦、注册按键拦截，并按当前（空）关键字复位结果。
+    pub fn open(&mut self, pool: SqlitePool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pool = Some(pool);
+        self.open = true;
+        self.results.clear();
+        self.selected = 0;
+        self.loading = false;
+        self.error = None;
+        self.query_generation = self.query_generation.wrapping_add(1);
+        self.debounce = None;
+
+        self.input.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+        });
+        let handle = self.input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        self.install_interceptor(cx);
+        cx.notify();
+    }
+
+    /// 关闭浮层（不触发查询清理之外的副作用）。
+    pub fn close(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.close_impl(cx);
+    }
+
+    /// 是否处于打开态（壳层据此决定是否遮蔽全局快捷键）。
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// 焦点句柄（预留：壳层可据此把焦点拉回浮层）。
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// 关闭并复位：清结果、退订拦截器、取消防抖，向壳层发 [`SearchEvent::Closed`]。
+    fn close_impl(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.results.clear();
+        self.selected = 0;
+        self.loading = false;
+        self.error = None;
+        self.query_generation = self.query_generation.wrapping_add(1);
+        self.debounce = None;
+        self.interceptor = None;
+        cx.emit(SearchEvent::Closed);
+        cx.notify();
+    }
+
+    /// 打开期间注册 App 级按键拦截器（见模块头注释第 3 条）。
+    fn install_interceptor(&mut self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        self.interceptor = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+            let key = event.keystroke.key.as_str();
+            if !matches!(key, "escape" | "up" | "down" | "enter") {
+                return;
+            }
+            let handled = this
+                .update(&mut *cx, |this, cx| this.handle_key(key, cx))
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        }));
+    }
+
+    /// 输入变更：递增代际、复位结果，300ms 后若是代际最新者才真正查询。
+    fn schedule_search(&mut self, cx: &mut Context<Self>) {
+        let keyword = self.input.read(cx).value().trim().to_string();
+        self.query_generation = self.query_generation.wrapping_add(1);
+        let generation = self.query_generation;
+        self.debounce = None;
+        self.results.clear();
+        self.selected = 0;
+        self.error = None;
+
+        if keyword.is_empty() {
+            self.loading = false;
+            cx.notify();
+            return;
+        }
+
+        self.loading = true;
+        cx.notify();
+
+        let Some(pool) = self.pool.clone() else {
+            self.loading = false;
+            cx.notify();
+            return;
+        };
+        let service = self.service.clone();
+
+        self.debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(DEBOUNCE_MS))
+                .await;
+
+            // 醒来先看代际：期间又输入过就不再发请求。
+            let latest = this
+                .update(&mut *cx, |this, _| this.query_generation == generation)
+                .unwrap_or(false);
+            if !latest {
+                return;
+            }
+
+            let result = service
+                .spawn(async move { query(&pool, &keyword).await })
+                .await
+                .unwrap_or_else(|error| Err(format!("搜索失败：{error}")));
+
+            this.update(cx, |this, cx| {
+                if this.query_generation != generation {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(hits) => {
+                        this.results = hits;
+                        this.selected = 0;
+                        this.error = None;
+                    }
+                    Err(message) => {
+                        this.results.clear();
+                        this.selected = 0;
+                        this.error = Some(message);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// 键盘动作统一入口（拦截器与卡片兜底 on_key_down 共用）。
+    fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        match key {
+            "escape" => {
+                self.close_impl(cx);
+                true
+            }
+            "up" => {
+                self.move_selection(-1);
+                cx.notify();
+                true
+            }
+            "down" => {
+                self.move_selection(1);
+                cx.notify();
+                true
+            }
+            "enter" => {
+                self.activate_selected(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 上下移动高亮（越界夹紧）。
+    fn move_selection(&mut self, delta: isize) {
+        if self.results.is_empty() {
+            return;
+        }
+        let last = self.results.len() - 1;
+        self.selected = if delta < 0 {
+            self.selected.saturating_sub(1)
+        } else {
+            (self.selected + 1).min(last)
+        };
+    }
+
+    /// 激活当前高亮项：任务发 OpenTask 后关闭，项目/标签只关闭。
+    fn activate_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(hit) = self.results.get(self.selected).cloned() else {
+            return;
+        };
+        match hit.kind {
+            SearchKind::Task => {
+                self.close_impl(cx);
+                cx.emit(SearchEvent::OpenTask(hit.id));
+            }
+            SearchKind::Project | SearchKind::Label => self.close_impl(cx),
+        }
+    }
+
+    /// 结果区：加载 / 错误 / 空态 / 分组结果列表。
+    fn render_body(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.loading {
+            return status_row("搜索中…", palette);
+        }
+        if let Some(error) = &self.error {
+            return status_row(error.clone(), palette);
+        }
+        let keyword = self.input.read(cx).value().trim().to_string();
+        if self.results.is_empty() {
+            let message = if keyword.is_empty() {
+                "输入关键词开始搜索".to_string()
+            } else {
+                format!("未找到与「{keyword}」匹配的结果")
+            };
+            return status_row(message, palette);
+        }
+        self.render_hits(palette, cx)
+    }
+
+    /// 分组结果列表（任务 → 项目 → 标签，组间插分组头）。
+    ///
+    /// 返回 `AnyElement`：行带 `.id()` 后是 `Stateful<Div>`，与分组头 `Div` 不同型，
+    /// 统一擦除成 `AnyElement` 才能放进同一个滚动容器。
+    fn render_hits(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div()
+            .id("search-results")
+            .max_h(px(RESULTS_MAX_HEIGHT))
+            .overflow_y_scroll();
+        let mut current_kind: Option<SearchKind> = None;
+        for (index, hit) in self.results.iter().enumerate() {
+            if current_kind != Some(hit.kind) {
+                current_kind = Some(hit.kind);
+                list = list.child(self.render_group_header(hit.kind, palette));
+            }
+            list = list.child(self.render_hit(index, hit, palette, cx));
+        }
+        list.into_any_element()
+    }
+
+    /// 分组头（30px，小号弱化字）。
+    fn render_group_header(&self, kind: SearchKind, palette: &Palette) -> Div {
+        div()
+            .h(px(GROUP_HEADER_HEIGHT))
+            .flex()
+            .items_center()
+            .px(px(SPACE_XL))
+            .text_size(px(FONT_TINY))
+            .font_weight(FontWeight(600.))
+            .text_color(palette.muted)
+            .child(kind.group_label())
+    }
+
+    /// 单条结果行：图标 + 标题 + 可选副标题，悬停/高亮变色，点击即激活。
+    fn render_hit(
+        &self,
+        index: usize,
+        hit: &SearchHit,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = *palette;
+        let kind = hit.kind;
+        let title: SharedString = hit.title.clone().into();
+        let subtitle = hit.subtitle.clone();
+        let icon_color = match kind {
+            SearchKind::Task => p.muted,
+            SearchKind::Project | SearchKind::Label => hit.color.unwrap_or(p.faint),
+        };
+        let selected = self.selected == index;
+
+        div()
+            .id(("search-hit", index))
+            .h(px(RESULT_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .px(px(SPACE_XL))
+            .cursor_pointer()
+            .when(selected, |row| row.bg(p.hover_strong))
+            .hover(move |style| style.bg(p.hover))
+            .child(widgets::icon(kind.icon(), ICON_MD, icon_color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(FONT_SM))
+                    .text_color(p.ink)
+                    .child(title),
+            )
+            .when_some(subtitle, |row, subtitle| {
+                row.child(
+                    div()
+                        .max_w(px(180.))
+                        .truncate()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(SharedString::from(subtitle)),
+                )
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.selected = index;
+                this.activate_selected(cx);
+            }))
+    }
+
+    /// 遮罩：铺满窗口，点击关闭。
+    fn render_scrim(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("search-scrim")
+            .absolute()
+            .inset_0()
+            .bg(motion::scrim(palette))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| this.close_impl(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// 卡片：输入行 + 分隔线 + 结果区 + 分隔线 + 底部提示。
+    fn render_card(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let p = *palette;
+        let footer = div()
+            .h(px(FOOTER_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(SPACE_XL))
+            .border_t_1()
+            .border_color(p.stroke)
+            .text_size(px(FONT_TINY))
+            .text_color(p.muted)
+            .child(SharedString::from("↑↓ 选择 · Enter 打开 · Esc 关闭"))
+            .when(!self.results.is_empty(), |footer| {
+                footer.child(SharedString::from(format!("{} 个结果", self.results.len())))
+            });
+
+        div()
+            .w(px(CARD_WIDTH))
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.flyout)
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(INPUT_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_XL))
+                    .child(widgets::icon(widgets::icons::SEARCH, ICON_MD, p.faint))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.input)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(FONT_MD)),
+                        ),
+                    )
+                    .child(widgets::kbd(&p, "Esc")),
+            )
+            .child(widgets::divider(&p))
+            .child(self.render_body(&p, cx))
+            .child(widgets::divider(&p))
+            .child(footer)
+    }
+}
+
+impl EventEmitter<SearchEvent> for SearchOverlay {}
+
+impl Render for SearchOverlay {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+
+        let palette = Palette::current(cx);
+        let scrim = self.render_scrim(&palette, cx);
+        let card = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(CARD_TOP))
+            .child(self.render_card(&palette, cx));
+
+        div()
+            .id("search-overlay")
+            .absolute()
+            .inset_0()
+            .font(theme::fonts::ui_font())
+            .child(scrim)
+            .child(card)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.handle_key(event.keystroke.key.as_str(), cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .into_any_element()
+    }
+}
+
+/// 空态 / 加载 / 错误占位行。
+fn status_row(message: impl Into<SharedString>, palette: &Palette) -> AnyElement {
+    div()
+        .h(px(STATUS_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(SPACE_XL))
+        .text_center()
+        .text_size(px(FONT_SM))
+        .text_color(palette.muted)
+        .child(message.into())
+        .into_any_element()
+}
+
+/// 标题是否包含关键字（大小写不敏感；核心侧 keyword 走 SQL LIKE，项目/标签再按标题收敛）。
+fn matches_needle(title: &str, needle: &str) -> bool {
+    title.to_lowercase().contains(needle)
+}
+
+/// `#RRGGBB` → Hsla；非法值返回 None 走弱化兜底色。
+fn hex_color(hex: &str) -> Option<Hsla> {
+    u32::from_str_radix(hex.trim().trim_start_matches('#'), 16)
+        .ok()
+        .map(|value| Hsla::from(rgb(value)))
+}
+
+/// 三表并发查询并截断成统一结果序列（任务 → 项目 → 标签）。
+async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, String> {
+    let filter = ListFilter {
+        keyword: Some(keyword.to_string()),
+        page: 1,
+        page_size: QUERY_PAGE_SIZE,
+        ..Default::default()
+    };
+    let needle = keyword.to_lowercase();
+    let mut hits = Vec::new();
+
+    let tasks = business_api::list_todo_tasks(pool, &filter)
+        .await
+        .map_err(|error| error.to_string())?;
+    for task in tasks.into_iter().take(MAX_TASKS) {
+        let subtitle = (task.done != 0).then(|| "已完成".to_string());
+        hits.push(SearchHit {
+            kind: SearchKind::Task,
+            id: task.id,
+            title: task.title,
+            subtitle,
+            color: None,
+        });
+    }
+
+    let projects = business_api::list_todo_projects(pool, &filter)
+        .await
+        .map_err(|error| error.to_string())?;
+    for project in projects
+        .into_iter()
+        .filter(|project| matches_needle(&project.title, &needle))
+        .take(MAX_PROJECTS)
+    {
+        hits.push(SearchHit {
+            kind: SearchKind::Project,
+            id: project.id,
+            title: project.title,
+            subtitle: None,
+            color: hex_color(&project.hex_color),
+        });
+    }
+
+    let labels = business_api::list_todo_labels(pool, &filter)
+        .await
+        .map_err(|error| error.to_string())?;
+    for label in labels
+        .into_iter()
+        .filter(|label| matches_needle(&label.title, &needle))
+        .take(MAX_LABELS)
+    {
+        hits.push(SearchHit {
+            kind: SearchKind::Label,
+            id: label.id,
+            title: label.title,
+            subtitle: None,
+            color: hex_color(&label.hex_color),
+        });
+    }
+
+    Ok(hits)
+}
