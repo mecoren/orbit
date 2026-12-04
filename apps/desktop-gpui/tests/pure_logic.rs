@@ -416,3 +416,14 @@ fn midpoint_positions() {
     assert_eq!(midpoint(Some(10.0), None), 50_005.0);
     assert_eq!(midpoint(None, Some(10.0)), 5.0);
 }
+
+#[test]
+fn crypto_bundle_json_parses_for_import() {
+    // 恢复页导入密钥包只依赖 SyncCryptoMeta 的 serde 形状；损坏 JSON 必须被拒。
+    let json = r#"{"salt":"AAAA","encrypted_data_key":"AAAA","data_key_nonce":"AAAA","iterations":600000,"key_derivation":"v2"}"#;
+    let meta: orbit_core::sync_crypto::SyncCryptoMeta =
+        serde_json::from_str(json).expect("合法密钥包必须可解析");
+    assert_eq!(meta.iterations, 600_000);
+    assert_eq!(meta.key_derivation.as_deref(), Some("v2"));
+    assert!(serde_json::from_str::<orbit_core::sync_crypto::SyncCryptoMeta>("{}").is_err());
+}

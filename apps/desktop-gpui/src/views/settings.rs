@@ -238,6 +238,23 @@ pub struct SettingsPage {
     record: Option<SyncConfigRecord>,
     sync_status: (bool, bool),
     sync_message: Option<String>,
+    /// 当前同步密钥方案（None = 未设置；v1 存量设备可升级）。
+    crypto_version: Option<String>,
+    /// KeyMismatch 恢复浮层：打开状态、密码输入、结果文案与忙碌标记。
+    recovery_open: bool,
+    recovery_password: Entity<InputState>,
+    recovery_message: Option<String>,
+    recovery_busy: bool,
+    /// 恢复浮层打开后首次渲染时把焦点交给密码框（异步回调里拿不到 Window）。
+    recovery_focus_pending: bool,
+    /// 已选待导入的密钥包：(文件名, JSON 文本)。
+    pending_bundle: Option<(String, String)>,
+    /// 密钥包导入遇到本地元数据不一致时的「强制覆盖」待确认态。
+    confirm_bundle_force: bool,
+    /// 以本机为准重加密云端的破坏性确认态。
+    confirm_rekey: bool,
+    /// v1 → v2 升级的破坏性确认态。
+    confirm_upgrade: bool,
     /// 本地备份列表与恢复确认。
     backups: Vec<BackupEntry>,
     backups_loaded: bool,
@@ -333,6 +350,11 @@ impl SettingsPage {
                 .placeholder("再次输入新主密码")
                 .masked(true)
         });
+        let recovery_password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("加密云端的设备使用的同步密码")
+                .masked(true)
+        });
         Self {
             service: handle,
             palette,
@@ -364,6 +386,16 @@ impl SettingsPage {
             record: None,
             sync_status: (false, false),
             sync_message: None,
+            crypto_version: None,
+            recovery_open: false,
+            recovery_password,
+            recovery_message: None,
+            recovery_busy: false,
+            recovery_focus_pending: false,
+            pending_bundle: None,
+            confirm_bundle_force: false,
+            confirm_rekey: false,
+            confirm_upgrade: false,
             backups: Vec::new(),
             backups_loaded: false,
             confirm_restore: None,
@@ -418,6 +450,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.sync_status = service::sync_crypto_status(&crypto);
+        self.crypto_version = service::sync_crypto_meta_version(&crypto).ok().flatten();
         self.crypto = Some(crypto);
         self.engine = Some(engine);
         cx.notify();
@@ -704,6 +737,7 @@ impl SettingsPage {
     fn refresh_sync(&mut self, cx: &mut Context<Self>) {
         if let Some(crypto) = &self.crypto {
             self.sync_status = service::sync_crypto_status(crypto);
+            self.crypto_version = service::sync_crypto_meta_version(crypto).ok().flatten();
         }
         let Some(pool) = self.pool.clone() else {
             return;
@@ -878,7 +912,10 @@ impl SettingsPage {
     }
 
     /// 立即执行一次完整同步（需已解锁同步密码）。
-    fn run_sync_now(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// `[key_mismatch]` 是恢复流程的唯一入口：重输密码无效（密码本身正确，
+    /// 是 Data Key 与云端密文不匹配），必须自动展开恢复浮层给出三条出路。
+    fn run_sync_now(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let (Some(engine), Some(record)) = (self.engine.clone(), self.record.clone()) else {
             self.sync_message = Some("请先保存同步配置".into());
             cx.notify();
@@ -898,11 +935,319 @@ impl SettingsPage {
                 .spawn(async move { service::run_sync(&engine, &record, &data_dir).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| {
-                this.sync_message = Some(match result {
-                    Ok(message) => message,
-                    Err(error) => error,
-                });
+            this.update(cx, |this, cx| {
+                match &result {
+                    Ok(message) => {
+                        this.sync_message = Some(message.clone());
+                        this.recovery_open = false;
+                    }
+                    Err(error) => {
+                        this.sync_message = Some(error.clone());
+                        if error.contains("[key_mismatch]") {
+                            this.recovery_open = true;
+                            this.recovery_message = Some(error.clone());
+                            this.recovery_focus_pending = true;
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 打开 KeyMismatch 恢复浮层（同步失败后也可从同步卡手动进入）。
+    fn open_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.recovery_open = true;
+        self.recovery_message = None;
+        let handle = self.recovery_password.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 关闭恢复浮层。
+    fn close_recovery(&mut self, cx: &mut Context<Self>) {
+        self.recovery_open = false;
+        self.recovery_busy = false;
+        self.confirm_bundle_force = false;
+        cx.notify();
+    }
+
+    /// 恢复路径 1：输入「加密云端的那台设备使用的同步密码」解锁。
+    fn recovery_unlock(&mut self, cx: &mut Context<Self>) {
+        let Some(crypto) = self.crypto.clone() else {
+            self.recovery_message = Some("同步服务未就绪".into());
+            cx.notify();
+            return;
+        };
+        let password = self.recovery_password.read(cx).value().to_string();
+        if password.is_empty() {
+            self.recovery_message = Some("请输入同步密码".into());
+            cx.notify();
+            return;
+        }
+        self.recovery_busy = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::sync_crypto_unlock(&crypto, &password) })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.recovery_busy = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(crypto) = &this.crypto {
+                            this.sync_status = service::sync_crypto_status(crypto);
+                        }
+                        this.recovery_open = false;
+                        this.recovery_message = None;
+                        this.sync_message = Some(
+                            "已解锁。若此密码正是加密云端的密码，请点「立即同步」完成对账".into(),
+                        );
+                    }
+                    Err(error) => this.recovery_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 导出密钥包（JSON 另存为；不包含明文密码）。
+    fn export_crypto_bundle(&mut self, cx: &mut Context<Self>) {
+        let Some(crypto) = self.crypto.clone() else {
+            self.sync_message = Some("同步服务未就绪".into());
+            cx.notify();
+            return;
+        };
+        let json = match service::sync_export_bundle_json(&crypto) {
+            Ok(json) => json,
+            Err(error) => {
+                self.sync_message = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let default_name = format!(
+            "orbit-crypto-bundle-{}.json",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(default_name)
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        self.sync_message = Some(match std::fs::write(&path, json) {
+            Ok(()) => format!("密钥包已导出：{}", path.display()),
+            Err(error) => format!("写入密钥包失败：{error}"),
+        });
+        cx.notify();
+    }
+
+    /// 选择待导入的密钥包（两段式：先校验 JSON，再输入密码导入）。
+    fn pick_crypto_bundle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "密钥包".to_string());
+        match std::fs::read_to_string(&path) {
+            Ok(json) => {
+                if serde_json::from_str::<orbit_core::sync_crypto::SyncCryptoMeta>(&json).is_err() {
+                    self.recovery_message = Some("密钥包格式无效：不是 orbit 同步密钥包".into());
+                    self.recovery_open = true;
+                } else {
+                    self.pending_bundle = Some((name, json));
+                    self.confirm_bundle_force = false;
+                    self.recovery_open = true;
+                    self.recovery_focus_pending = true;
+                }
+            }
+            Err(error) => {
+                self.recovery_message = Some(format!("读取密钥包失败：{error}"));
+                self.recovery_open = true;
+            }
+        }
+        let handle = self.recovery_password.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 导入已选密钥包；本地元数据不一致时先弹「强制覆盖」确认。
+    fn import_crypto_bundle(&mut self, force: bool, cx: &mut Context<Self>) {
+        let (Some(crypto), Some((name, json))) = (self.crypto.clone(), self.pending_bundle.clone())
+        else {
+            self.recovery_message = Some("请先选择密钥包".into());
+            cx.notify();
+            return;
+        };
+        let password = self.recovery_password.read(cx).value().to_string();
+        if password.is_empty() {
+            self.recovery_message = Some("请输入同步密码".into());
+            cx.notify();
+            return;
+        }
+        self.recovery_busy = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result =
+                handle
+                    .spawn(async move {
+                        service::sync_import_bundle_json(&crypto, &json, &password, force)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.recovery_busy = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(crypto) = &this.crypto {
+                            this.sync_status = service::sync_crypto_status(crypto);
+                            this.crypto_version =
+                                service::sync_crypto_meta_version(crypto).ok().flatten();
+                        }
+                        this.pending_bundle = None;
+                        this.confirm_bundle_force = false;
+                        this.recovery_open = false;
+                        this.recovery_message = None;
+                        this.sync_message = Some(format!("密钥包「{name}」已导入并解锁"));
+                    }
+                    Err(error) if error.contains("[local_meta_exists]") && !force => {
+                        this.confirm_bundle_force = true;
+                        this.recovery_message = Some(error);
+                    }
+                    Err(error) => this.recovery_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 以本机 Data Key 为准全量重加密云端（破坏性：云端独有数据会丢失）。
+    fn rekey_cloud(&mut self, cx: &mut Context<Self>) {
+        let (Some(engine), Some(record)) = (self.engine.clone(), self.record.clone()) else {
+            self.sync_message = Some("请先保存同步配置".into());
+            cx.notify();
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        self.confirm_rekey = false;
+        self.recovery_busy = true;
+        self.sync_message = Some("正在以本机为准重加密云端…".into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::sync_rekey(&engine, &record, &data_dir).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.recovery_busy = false;
+                match result {
+                    Ok(message) => {
+                        this.recovery_open = false;
+                        this.recovery_message = None;
+                        this.sync_message = Some(message);
+                    }
+                    Err(error) => {
+                        this.sync_message = Some(error.clone());
+                        this.recovery_message = Some(error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// v1 → v2 升级；升级成功后自动接一次 rekey（云端仍是 v1 密文）。
+    fn upgrade_crypto_v2(&mut self, cx: &mut Context<Self>) {
+        let Some(crypto) = self.crypto.clone() else {
+            self.sync_message = Some("同步服务未就绪".into());
+            cx.notify();
+            return;
+        };
+        let recovery_password = self.recovery_password.read(cx).value().to_string();
+        let password = if recovery_password.is_empty() {
+            self.sync_password.read(cx).value().to_string()
+        } else {
+            recovery_password
+        };
+        if password.is_empty() {
+            self.sync_message = Some("请先在「同步密码」输入框填写当前同步密码".into());
+            cx.notify();
+            return;
+        }
+        let (engine, record) = (self.engine.clone(), self.record.clone());
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        self.confirm_upgrade = false;
+        self.sync_message = Some("正在升级到 v2 并重加密云端…".into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let upgraded = handle
+                .spawn(async move { service::sync_upgrade_v2(&crypto, &password) })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                if let Err(error) = &upgraded {
+                    this.sync_message = Some(error.clone());
+                    this.recovery_message = Some(error.clone());
+                    cx.notify();
+                    return;
+                }
+                if let Some(crypto) = &this.crypto {
+                    this.crypto_version = service::sync_crypto_meta_version(crypto).ok().flatten();
+                    this.sync_status = service::sync_crypto_status(crypto);
+                }
+                this.recovery_message = None;
+                this.sync_message = Some("已升级到 v2；正在重加密云端…".into());
+                cx.notify();
+            })
+            .ok();
+            if upgraded.is_err() {
+                return;
+            }
+            let (Some(engine), Some(record)) = (engine, record) else {
+                this.update(cx, |this, cx| {
+                    this.sync_message =
+                        Some("已升级到 v2；当前未配置云同步，无需重加密云端".into());
+                    cx.notify();
+                })
+                .ok();
+                return;
+            };
+            let result = handle
+                .spawn(async move { service::sync_rekey(&engine, &record, &data_dir).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(message) => {
+                        this.recovery_open = false;
+                        this.sync_message = Some(format!("已升级到 v2；{message}"));
+                    }
+                    Err(error) => {
+                        this.sync_message = Some(format!(
+                            "已升级到 v2，但云端重加密失败：{error}；下次同步会进入 KeyMismatch 恢复"
+                        ));
+                        this.recovery_message = Some(error);
+                    }
+                }
+                cx.notify();
             })
             .ok();
         })
@@ -2291,6 +2636,204 @@ impl SettingsPage {
                 },
                 false,
             ))
+            .child(
+                row_frame(p, false).child(label_cell(p, "密钥方案")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(match self.crypto_version.as_deref() {
+                                    Some("v2") => "v2 · 密码确定性派生",
+                                    Some("v1") => "v1 · 随机 Data Key（建议升级）",
+                                    _ => "未设置同步密码",
+                                }),
+                        )
+                        .when(self.crypto_version.as_deref() == Some("v1"), |row| {
+                            row.child(
+                                widgets::button(
+                                    p,
+                                    "sync-upgrade",
+                                    "升级到 v2",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_upgrade = true;
+                                        this.sync_message = Some(
+                                            "升级会改用密码确定性派生并全量重加密云端；请先确认同步密码已填。"
+                                                .into(),
+                                        );
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        }),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "密钥包")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("换机 / 忘记云端密码时导出或导入"),
+                        )
+                        .child(
+                            widgets::button(p, "sync-bundle-export", "导出", ButtonKind::Secondary)
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.export_crypto_bundle(cx)
+                                    },
+                                )),
+                        )
+                        .child(
+                            widgets::button(p, "sync-bundle-import", "导入", ButtonKind::Secondary)
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, window, cx| {
+                                        this.pick_crypto_bundle(window, cx)
+                                    },
+                                )),
+                        )
+                        .child(
+                            widgets::button(p, "sync-recovery-open", "恢复", ButtonKind::Ghost)
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, window, cx| {
+                                        this.open_recovery(window, cx)
+                                    },
+                                )),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "云端重加密")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("以本机 Data Key 覆盖云端（云端独有数据会丢失）"),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "sync-rekey",
+                                "以本机为准",
+                                ButtonKind::DangerGhost,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_rekey = true;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                ),
+            )
+            .when(self.confirm_upgrade, |card| {
+                card.child(
+                    row_frame(p, false)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(FONT_SM))
+                                .text_color(p.danger)
+                                .child("确认升级到 v2？升级后会全量重加密云端，其他设备的旧密文将被覆盖。"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "sync-upgrade-cancel",
+                                        "取消",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_upgrade = false;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "sync-upgrade-confirm",
+                                        "确认升级",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.upgrade_crypto_v2(cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                )
+            })
+            .when(self.confirm_rekey, |card| {
+                card.child(
+                    row_frame(p, false)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(FONT_SM))
+                                .text_color(p.danger)
+                                .child("确认以本机为准重加密云端？本机没有的云端数据会永久丢失。"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "sync-rekey-cancel",
+                                        "取消",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_rekey = false;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "sync-rekey-confirm",
+                                        "确认重加密",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.rekey_cloud(cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                )
+            })
             .child(self.input_row(p, "服务器", &self.endpoint_input, false))
             .child(self.input_row(p, "存储桶", &self.bucket_input, false))
             .child(self.input_row(p, "区域", &self.region_input, false))
@@ -2313,8 +2856,8 @@ impl SettingsPage {
                         )
                         .child(
                             widgets::button(p, "sync-run", "立即同步", ButtonKind::Primary)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.run_sync_now(cx)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.run_sync_now(window, cx)
                                 })),
                         ),
                 ),
@@ -2786,12 +3329,313 @@ impl SettingsPage {
         })
         .detach();
     }
+    /// KeyMismatch 恢复浮层：三条出路（输入云端密码 / 导入密钥包 / 以本机为准）。
+    ///
+    /// 返回 `None` 时不产生任何节点，避免空 div 参与设置页 flex 布局。
+    fn recovery_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.recovery_open {
+            return None;
+        }
+        let mut card =
+            div()
+                .id("sync-recovery-card")
+                .w(px(520.))
+                .max_h(px(560.))
+                .p(px(SPACE_XXL))
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_MD))
+                .rounded(px(theme::RADIUS_CARD))
+                .border_1()
+                .border_color(p.stroke_strong)
+                .bg(p.flyout)
+                .overflow_y_scroll()
+                .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+                .child(
+                    div()
+                        .text_size(px(FONT_XL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child("同步密钥不匹配"),
+                )
+                .child(div().text_size(px(FONT_SM)).text_color(p.muted).child(
+                    "本机 Data Key 与云端密文不一致，重输同步密码无效。请选择一种恢复方式：",
+                ));
+        if let Some(message) = &self.recovery_message {
+            card = card.child(
+                div()
+                    .px(px(SPACE_MD))
+                    .py(px(SPACE_SM))
+                    .rounded(px(theme::RADIUS_SM))
+                    .bg(p.danger.opacity(0.08))
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(message.clone()),
+            );
+        }
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_XXS))
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child("1. 输入加密云端那台设备的同步密码"),
+                )
+                .child(
+                    div()
+                        .h(px(32.))
+                        .px(px(SPACE_SM))
+                        .rounded(px(theme::RADIUS_SM))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .child(
+                            div().flex().items_center().h_full().child(
+                                Input::new(&self.recovery_password)
+                                    .appearance(false)
+                                    .bordered(false),
+                            ),
+                        ),
+                )
+                .child(
+                    div().flex().justify_end().gap(px(SPACE_MD)).child(
+                        widgets::button(
+                            p,
+                            "recovery-unlock",
+                            if self.recovery_busy {
+                                "解锁中…"
+                            } else {
+                                "解锁"
+                            },
+                            ButtonKind::Primary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                if !this.recovery_busy {
+                                    this.recovery_unlock(cx)
+                                }
+                            },
+                        )),
+                    ),
+                ),
+        );
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_XXS))
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child("2. 导入另一台设备导出的密钥包"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div().text_size(px(FONT_XS)).text_color(p.muted).child(
+                                self.pending_bundle
+                                    .as_ref()
+                                    .map(|(name, _)| format!("已选：{name}"))
+                                    .unwrap_or_else(|| "尚未选择密钥包".to_string()),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "recovery-bundle-pick",
+                                        "选择文件",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, window, cx| {
+                                            this.pick_crypto_bundle(window, cx)
+                                        },
+                                    )),
+                                )
+                                .when(self.pending_bundle.is_some(), |row| {
+                                    row.child(
+                                        widgets::button(
+                                            p,
+                                            "recovery-bundle-import",
+                                            "导入并解锁",
+                                            ButtonKind::Primary,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                if !this.recovery_busy {
+                                                    this.import_crypto_bundle(false, cx)
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        ),
+                ),
+        );
+        if self.confirm_bundle_force {
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.danger)
+                            .child("本地已有不同的同步密钥；强制导入会切换本机 Data Key。"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "recovery-bundle-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_bundle_force = false;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "recovery-bundle-force",
+                                    "强制导入",
+                                    ButtonKind::Danger,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.import_crypto_bundle(true, cx)
+                                    },
+                                )),
+                            ),
+                    ),
+            );
+        }
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child("3. 以本机为准：放弃解不开的云端数据，全量重加密覆盖。"),
+                )
+                .child(
+                    widgets::button(p, "recovery-rekey", "以本机为准", ButtonKind::DangerGhost)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.confirm_rekey = true;
+                            cx.notify();
+                        })),
+                ),
+        );
+        if self.confirm_rekey {
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.danger)
+                            .child("本机没有的云端数据会永久丢失。确认继续？"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "recovery-rekey-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_rekey = false;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "recovery-rekey-confirm",
+                                    "确认覆盖",
+                                    ButtonKind::Danger,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        if !this.recovery_busy {
+                                            this.rekey_cloud(cx)
+                                        }
+                                    },
+                                )),
+                            ),
+                    ),
+            );
+        }
+        card =
+            card.child(div().flex().justify_end().child(
+                widgets::button(p, "recovery-close", "关闭", ButtonKind::Ghost).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.close_recovery(cx)),
+                ),
+            ));
+
+        Some(
+            div()
+                .id("sync-recovery-scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.scrim)
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_recovery(cx)))
+                .child(card)
+                .into_any_element(),
+        )
+    }
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
 
 impl Render for SettingsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 异步回调里拿不到 Window：恢复浮层打开后的首帧在这里补焦点。
+        if self.recovery_focus_pending && self.recovery_open {
+            self.recovery_focus_pending = false;
+            let handle = self.recovery_password.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         let palette = Palette::current(cx);
         let section_content = self.render_section(&palette, cx);
         let error_banner = self
@@ -2895,7 +3739,9 @@ impl Render for SettingsPage {
                     ),
             );
 
+        let recovery = self.recovery_overlay(&palette, cx);
         div()
+            .relative()
             .flex()
             .flex_row()
             .w_full()
@@ -2903,6 +3749,7 @@ impl Render for SettingsPage {
             .bg(palette.background)
             .child(nav)
             .child(content)
+            .children(recovery)
     }
 }
 

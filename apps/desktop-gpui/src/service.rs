@@ -892,6 +892,101 @@ pub fn sync_crypto_unlock(
         .map_err(|error| format!("[sync_crypto] {error}"))
 }
 
+/// 当前同步密钥方案版本（`None` = 未设置；`Some("v1"/"v2")`）。
+///
+/// 恢复页用它决定是否显示「升级到 v2」入口：v1 存量设备的 Data Key 是随机的，
+/// 换机必须靠密钥包分发；v2 同密码即同 Key，升级后此类不一致从根源消失。
+pub fn sync_crypto_meta_version(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+) -> Result<Option<String>, String> {
+    svc.meta_version()
+        .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 导出同步加密元数据包（JSON 文本）。
+///
+/// 内容 = `sync_crypto_meta.json`（salt / 包装后的 Data Key / nonce / 迭代次数），
+/// **不含明文密码**；换机或忘记云端密码时由用户在恢复页导入。默认文件名与
+/// Tauri 版同口径：`orbit-crypto-bundle-YYYY-MM-DD.json`。
+pub fn sync_export_bundle_json(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+) -> Result<String, String> {
+    let meta = svc
+        .export_crypto_bundle()
+        .map_err(|error| format!("[sync_crypto] {error}"))?;
+    serde_json::to_string_pretty(&meta)
+        .map_err(|error| format!("[sync_crypto] 序列化密钥包失败：{error}"))
+}
+
+/// 导入同步加密元数据包并解锁。
+///
+/// 本地已存在不同元数据时 core 返回 `LocalMetaExists`；本函数把该分支翻译成
+/// `[local_meta_exists]` 前缀，UI 据此弹二次确认后用 `force = true` 重试。
+pub fn sync_import_bundle_json(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    json: &str,
+    password: &str,
+    force: bool,
+) -> Result<(), String> {
+    let meta: orbit_core::sync_crypto::SyncCryptoMeta =
+        serde_json::from_str(json).map_err(|error| format!("[bundle] 密钥包格式无效：{error}"))?;
+    svc.import_crypto_bundle(&meta, password, force)
+        .map(|_| ())
+        .map_err(|error| match error {
+            orbit_core::sync_crypto::SyncCryptoError::LocalMetaExists => {
+                "[local_meta_exists] 本地已存在不同的同步密钥，覆盖会切换本机 Data Key".to_string()
+            }
+            other => format!("[sync_crypto] {other}"),
+        })
+}
+
+/// v1 → v2 一次性升级（验证密码后改为确定性派生）。
+///
+/// **不触碰云端**：调用方成功后必须接着 `sync_rekey` 全量重加密上传，否则
+/// 本机新 Key 与云端 v1 密文必然 KeyMismatch（core 文档口径）。
+pub fn sync_upgrade_v2(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    password: &str,
+) -> Result<(), String> {
+    svc.upgrade_to_v2(password)
+        .map(|_| ())
+        .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 以本机 Data Key 为准全量重加密云端（rekey）。
+///
+/// 用于 KeyMismatch 的「以本机为准」兜底与 v1→v2 升级后的重传：本机没有的
+/// 云端数据会被覆盖丢弃，UI 必须先做破坏性确认。
+pub async fn sync_rekey(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+    else {
+        return Err("[config] 当前配置不支持云同步（local 引擎）".to_string());
+    };
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::rekey_cloud(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    Ok(format!(
+        "已用本机密钥全量重加密云端：推送 {} 个模块 / 附件 {} 个，耗时 {}ms",
+        result.pushed_modules, result.uploaded_attachments, result.duration_ms
+    ))
+}
+
 /// 立即执行一次完整同步；返回可读摘要。
 pub async fn run_sync(
     engine: &orbit_core::cloud_sync::engine::SyncEngine,
@@ -916,7 +1011,7 @@ pub async fn run_sync(
         &attachments,
     )
     .await
-    .map_err(|error| format!("[sync] {error}"))?;
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
     if result.skipped {
         return Ok("已有同步在进行，已跳过".to_string());
     }
