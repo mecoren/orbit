@@ -111,6 +111,22 @@ const CONSTANT_INTERVALS: [(&str, &str); 6] = [
     ("1800000", "30 分钟"),
     ("3600000", "60 分钟"),
 ];
+/// CSV 导入预设四档（core `CsvImportPreset` 同键）。
+const CSV_PRESETS: [(&str, &str); 4] = [
+    ("orbit", "Orbit"),
+    ("todoist", "Todoist"),
+    ("ticktick", "TickTick"),
+    ("ics", "ICS"),
+];
+/// 自动备份调度六档（core `ScheduleType` 同键）。
+const BACKUP_SCHEDULES: [(&str, &str); 6] = [
+    ("off", "关闭"),
+    ("hourly", "每小时"),
+    ("daily", "每天"),
+    ("weekly", "每周"),
+    ("monthly", "每月"),
+    ("yearly", "每年"),
+];
 
 /// 设置页左侧分区（顺序即导航顺序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,6 +289,21 @@ pub struct SettingsPage {
     template_subtasks: Entity<TextareaState>,
     /// 模板删除的行内确认（记录 id）。
     confirm_delete_template: Option<i64>,
+    /// CSV 导入：已选文件 (名称, 内容)、预设、预览结果与忙碌态。
+    csv_import_file: Option<(String, String)>,
+    csv_import_preset: String,
+    csv_import_preview: Option<orbit_core::api::csv_import_api::CsvImportPreview>,
+    csv_import_busy: bool,
+    /// 数据库维护的破坏性确认态。
+    confirm_maintenance: bool,
+    /// 云端孤儿附件扫描结果（None = 未扫描）。
+    cloud_unused: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
+    cloud_unused_busy: bool,
+    confirm_clean_cloud: bool,
+    /// 自动备份偏好（core `full_sync_backup_prefs.json`）。
+    backup_prefs: Option<orbit_core::full_sync_backup::backup_prefs::BackupPrefs>,
+    backup_time: Entity<InputState>,
+    backup_time_prefill: Option<String>,
     /// 子实体订阅（输入框变化 → 重绘导航过滤）。
     subscriptions: Vec<Subscription>,
     /// 宿主注入的库统计。
@@ -407,6 +438,7 @@ impl SettingsPage {
                 .masked(true)
         });
         let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
+        let backup_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let template_name = cx.new(|cx| InputState::new(window, cx).placeholder("模板名称"));
         let template_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题"));
         let template_notes =
@@ -502,6 +534,17 @@ impl SettingsPage {
             template_due_offset,
             template_subtasks,
             confirm_delete_template: None,
+            csv_import_file: None,
+            csv_import_preset: "orbit".into(),
+            csv_import_preview: None,
+            csv_import_busy: false,
+            confirm_maintenance: false,
+            cloud_unused: None,
+            cloud_unused_busy: false,
+            confirm_clean_cloud: false,
+            backup_prefs: None,
+            backup_time,
+            backup_time_prefill: None,
             conflicts: Vec::new(),
             conflicts_loaded: false,
             confirm_conflict: None,
@@ -965,6 +1008,262 @@ impl SettingsPage {
                         this.section_message = Some("模板已保存".into());
                     }
                     Err(error) => this.section_message = Some(format!("保存模板失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 明文导出 JSON / CSV：先选保存路径，再在后台读库并写文件。
+    fn export_plaintext(&mut self, csv: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let extension = if csv { "csv" } else { "json" };
+        let default_name = format!(
+            "orbit-export-{}.{extension}",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(default_name)
+            .add_filter(extension.to_uppercase(), &[extension])
+            .save_file()
+        else {
+            return;
+        };
+        let handle = self.service.clone();
+        let label = extension.to_uppercase();
+        let write_path = path.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let result = service::export_plaintext(&pool, csv).await?;
+                    std::fs::write(&write_path, &result.content)
+                        .map_err(|error| format!("写入导出文件失败：{error}"))?;
+                    Ok::<_, String>((result.table_counts, result.content.len()))
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok((counts, bytes)) => {
+                        let rows: usize = counts.values().sum();
+                        this.section_message = Some(format!(
+                            "{label} 已导出：{rows} 行 / {bytes} 字节 → {}",
+                            path.display()
+                        ));
+                    }
+                    Err(error) => this.section_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 选择 CSV 文件并解析预览（不写库）。
+    fn pick_csv_file(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CSV / ICS", &["csv", "ics"])
+            .pick_file()
+        else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "导入文件".to_string());
+        let content = match std::fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) => {
+                self.section_message = Some(format!("读取 CSV 失败：{error}"));
+                cx.notify();
+                return;
+            }
+        };
+        if let Err(error) = orbit_core::api::csv_import_api::check_import_bytes(content.len()) {
+            self.section_message = Some(format!("文件超过导入上限：{error}"));
+            cx.notify();
+            return;
+        }
+        self.csv_import_file = Some((name, content));
+        self.repreview_csv(cx);
+    }
+
+    /// 按当前预设重新解析预览。
+    fn repreview_csv(&mut self, cx: &mut Context<Self>) {
+        let Some((_, content)) = self.csv_import_file.clone() else {
+            return;
+        };
+        let preset = self.csv_import_preset.clone();
+        let handle = self.service.clone();
+        self.csv_import_busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::preview_csv_import(&content, &preset).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.csv_import_busy = false;
+                match result {
+                    Ok(preview) => this.csv_import_preview = Some(preview),
+                    Err(error) => {
+                        this.csv_import_preview = None;
+                        this.section_message = Some(error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 执行 CSV 导入（确认后）；完成后关闭预览并提示统计。
+    fn execute_csv_import(&mut self, cx: &mut Context<Self>) {
+        let (Some(pool), Some((name, content))) = (self.pool.clone(), self.csv_import_file.clone())
+        else {
+            return;
+        };
+        let preset = self.csv_import_preset.clone();
+        let handle = self.service.clone();
+        self.csv_import_busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::execute_csv_import(&pool, &content, &preset).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.csv_import_busy = false;
+                match result {
+                    Ok(stats) => {
+                        this.csv_import_file = None;
+                        this.csv_import_preview = None;
+                        this.section_message = Some(format!(
+                            "「{name}」导入完成：成功 {} / 跳过 {} / 失败 {}",
+                            stats.success, stats.skipped, stats.failed
+                        ));
+                    }
+                    Err(error) => this.section_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 关闭 CSV 导入预览。
+    fn cancel_csv_import(&mut self, cx: &mut Context<Self>) {
+        self.csv_import_file = None;
+        self.csv_import_preview = None;
+        self.csv_import_busy = false;
+        cx.notify();
+    }
+
+    /// 数据库维护（附件 GC + 日志 TTL + ANALYZE + VACUUM）。
+    fn run_maintenance(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        self.confirm_maintenance = false;
+        self.section_message = Some("数据库维护中…".into());
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::db_maintenance(&pool, &data_dir).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(result) => {
+                        this.section_message = Some(format!(
+                            "维护完成：回收 {} 页 / 清理附件 {} 个 / 日志 {} 行 / WAL {} 字节",
+                            result.pages_reclaimed,
+                            result.attachments_cleaned,
+                            result.log_rows_pruned,
+                            result.wal_bytes_after_checkpoint
+                        ));
+                    }
+                    Err(error) => this.section_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 扫描云端孤儿附件（需已解锁同步密码）。
+    fn scan_cloud_unused(&mut self, cx: &mut Context<Self>) {
+        let (Some(engine), Some(record)) = (self.engine.clone(), self.record.clone()) else {
+            self.section_message = Some("请先在同步分区保存云同步配置".into());
+            cx.notify();
+            return;
+        };
+        let handle = self.service.clone();
+        self.cloud_unused_busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::cloud_unused_scan(&engine, &record).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.cloud_unused_busy = false;
+                match result {
+                    Ok(result) => {
+                        this.section_message =
+                            Some(format!("云端孤儿附件：{} 个", result.items.len()));
+                        this.cloud_unused = Some(result);
+                    }
+                    Err(error) => this.section_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 删除扫描到的云端孤儿附件（带 epoch CAS）。
+    fn clean_cloud_unused(&mut self, cx: &mut Context<Self>) {
+        let (Some(engine), Some(record), Some(scan)) = (
+            self.engine.clone(),
+            self.record.clone(),
+            self.cloud_unused.clone(),
+        ) else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        let hashes: Vec<String> = scan.items.iter().map(|item| item.hash.clone()).collect();
+        let epoch = scan.epoch;
+        self.confirm_clean_cloud = false;
+        self.cloud_unused_busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    service::cloud_unused_delete(&engine, &record, &data_dir, hashes, epoch).await
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.cloud_unused_busy = false;
+                match result {
+                    Ok(result) => {
+                        this.cloud_unused = None;
+                        this.section_message = Some(format!(
+                            "已删除云端对象 {} 个（资产 {} 个）；跳过仍被引用 {} 个",
+                            result.deleted_objects,
+                            result.deleted_assets,
+                            result.skipped_referenced
+                        ));
+                    }
+                    Err(error) => this.section_message = Some(error),
                 }
                 cx.notify();
             })
@@ -1604,19 +1903,75 @@ impl SettingsPage {
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let result = handle
-                .spawn(async move { service::backup_list(&dir).await })
+                .spawn({
+                    let dir = dir.clone();
+                    async move { service::backup_list(&dir).await }
+                })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| match result {
-                Ok(backups) => {
-                    this.backups = backups;
-                    this.backups_loaded = true;
+            let prefs = handle
+                .spawn(async move { service::backup_prefs(&dir).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(backups) => {
+                        this.backups = backups;
+                        this.backups_loaded = true;
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                if let Ok(prefs) = prefs {
+                    this.backup_time_prefill = Some(prefs.schedule_time.clone());
+                    this.backup_prefs = Some(prefs);
+                }
+                cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// 自动备份偏好的调度档 / 时刻描述（静态档位，供分段控件取当前值）。
+    fn backup_schedule_key(&self) -> &'static str {
+        use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+        match self.backup_prefs.as_ref().map(|prefs| prefs.schedule_type) {
+            Some(ScheduleType::Hourly) => "hourly",
+            Some(ScheduleType::Daily) => "daily",
+            Some(ScheduleType::Weekly) => "weekly",
+            Some(ScheduleType::Monthly) => "monthly",
+            Some(ScheduleType::Yearly) => "yearly",
+            _ => "off",
+        }
+    }
+
+    /// 保存自动备份偏好（调度档 + 时刻 + 本地/云端/仅保留最新）。
+    fn save_backup_prefs(&mut self, cx: &mut Context<Self>) {
+        use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+        let Some(mut prefs) = self.backup_prefs.clone() else {
+            return;
+        };
+        if prefs.schedule_type != ScheduleType::Off && prefs.schedule_type != ScheduleType::Hourly {
+            let raw = self.backup_time.read(cx).value().to_string();
+            let Some((hour, minute)) = orbit_core::api::digest_api::parse_hhmm(&raw) else {
+                self.sync_message = Some("自动备份时刻格式应为 HH:mm".into());
+                cx.notify();
+                return;
+            };
+            prefs.schedule_time = orbit_core::api::digest_api::format_hhmm(hour, minute);
+        }
+        let now = chrono::Utc::now().timestamp();
+        prefs.next_backup_at =
+            orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(now, &prefs);
+        match service::save_backup_prefs(&self.data_dir, &prefs) {
+            Ok(()) => {
+                self.backup_time_prefill = Some(prefs.schedule_time.clone());
+                self.backup_prefs = Some(prefs);
+                self.sync_message = Some("自动备份偏好已保存".into());
+            }
+            Err(error) => self.sync_message = Some(error),
+        }
+        cx.notify();
     }
 
     /// 立即导出全量备份到本地 backups/。
@@ -2948,6 +3303,220 @@ impl SettingsPage {
                         }),
                 ),
             )
+            .child(
+                row_frame(p, false).child(label_cell(p, "明文导出")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("导出全部业务表（不含附件内容）"),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "export-plaintext-json",
+                                "JSON",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.export_plaintext(false, cx)
+                                },
+                            )),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "export-plaintext-csv",
+                                "CSV",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| this.export_plaintext(true, cx),
+                            )),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "CSV 导入")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("先预览再写入；支持 Orbit / Todoist / TickTick"),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "csv-import-pick",
+                                "选择文件",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| this.pick_csv_file(cx),
+                            )),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, false)
+                    .child(label_cell(p, "数据库维护"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child("附件 GC / 日志 TTL / ANALYZE / VACUUM"),
+                            )
+                            .when(self.confirm_maintenance, |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "maintenance-cancel",
+                                        "取消",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_maintenance = false;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "maintenance-confirm",
+                                        "确认维护",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.run_maintenance(cx)
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(!self.confirm_maintenance, |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "maintenance-run",
+                                        "立即维护",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_maintenance = true;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                row_frame(p, false)
+                    .child(label_cell(p, "云端孤儿附件"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_MD))
+                            .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
+                                match &self.cloud_unused {
+                                    Some(scan) => format!("发现 {} 个未引用对象", scan.items.len()),
+                                    None if self.cloud_unused_busy => "扫描中…".to_string(),
+                                    None => "尚未扫描".to_string(),
+                                },
+                            ))
+                            .when(self.confirm_clean_cloud, |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "cloud-unused-cancel",
+                                        "取消",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_clean_cloud = false;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "cloud-unused-confirm",
+                                        "确认删除",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.clean_cloud_unused(cx)
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(!self.confirm_clean_cloud, |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "cloud-unused-scan",
+                                        "扫描",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.scan_cloud_unused(cx)
+                                        },
+                                    )),
+                                )
+                                .when(
+                                    self.cloud_unused
+                                        .as_ref()
+                                        .is_some_and(|scan| !scan.items.is_empty()),
+                                    |row| {
+                                        row.child(
+                                            widgets::button(
+                                                p,
+                                                "cloud-unused-clean",
+                                                "删除",
+                                                ButtonKind::DangerGhost,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                    this.confirm_clean_cloud = true;
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        )
+                                    },
+                                )
+                            }),
+                    ),
+            )
             .child(info_row(
                 p,
                 "设置文件",
@@ -2956,8 +3525,11 @@ impl SettingsPage {
             ))
             .child(card_footer(
                 p,
-                "统计由宿主调用 set_stats 注入；本页不直接访问数据库，也不发起 IPC。",
+                "明文导出与 CSV 导入只读写本机数据库；云端孤儿附件扫描需同步密码已解锁。",
             ))
+            .when_some(self.section_message.clone(), |card, message| {
+                card.child(message_line(p, &message))
+            })
             .into_any_element()
     }
 
@@ -3555,13 +4127,165 @@ impl SettingsPage {
         card.into_any_element()
     }
 
-    /// 备份分区：本地全量备份列表 + 导出/恢复。
+    /// 备份分区：自动备份偏好 + 本地全量备份列表 + 导出/恢复。
     fn backup_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let schedule = self.backup_schedule_key();
         let mut card = widgets::card(p).child(card_header(
             p,
             "备份",
-            "全量备份包含业务数据与附件清单；恢复会覆盖当前数据，请谨慎操作。",
+            "全量备份包含业务数据与附件清单；定时备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
         ));
+        card = card.child(segmented_row(
+            p,
+            "自动备份",
+            "backup-schedule",
+            &BACKUP_SCHEDULES,
+            schedule,
+            |value, _| {
+                Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+                    if let Some(prefs) = &mut this.backup_prefs {
+                        prefs.schedule_type = match value {
+                            "hourly" => ScheduleType::Hourly,
+                            "daily" => ScheduleType::Daily,
+                            "weekly" => ScheduleType::Weekly,
+                            "monthly" => ScheduleType::Monthly,
+                            "yearly" => ScheduleType::Yearly,
+                            _ => ScheduleType::Off,
+                        };
+                    }
+                    this.save_backup_prefs(cx);
+                }))
+            },
+            false,
+        ));
+        card = card.child(
+            row_frame(p, false).child(label_cell(p, "备份时刻")).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .h(px(32.))
+                            .px(px(SPACE_SM))
+                            .rounded(px(theme::RADIUS_SM))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.control)
+                            .child(
+                                div().flex().items_center().h_full().child(
+                                    Input::new(&self.backup_time)
+                                        .appearance(false)
+                                        .bordered(false),
+                                ),
+                            ),
+                    )
+                    .child(
+                        widgets::button(p, "backup-time-save", "保存", ButtonKind::Secondary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.save_backup_prefs(cx)
+                            })),
+                    ),
+            ),
+        );
+        card = card.child(
+            row_frame(p, false).child(label_cell(p, "保留策略")).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_LG))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("仅保留最新一份"),
+                    )
+                    .child(
+                        Switch::new("backup-keep-latest")
+                            .checked(
+                                self.backup_prefs
+                                    .as_ref()
+                                    .is_some_and(|prefs| prefs.keep_latest),
+                            )
+                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                if let Some(prefs) = &mut this.backup_prefs {
+                                    prefs.keep_latest = *checked;
+                                }
+                                this.save_backup_prefs(cx);
+                            })),
+                    ),
+            ),
+        );
+        card = card.child(
+            row_frame(p, false).child(label_cell(p, "副本")).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_LG))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("本地"),
+                    )
+                    .child(
+                        Switch::new("backup-local-enabled")
+                            .checked(
+                                self.backup_prefs
+                                    .as_ref()
+                                    .is_some_and(|prefs| prefs.local_backup_enabled),
+                            )
+                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                if let Some(prefs) = &mut this.backup_prefs {
+                                    prefs.local_backup_enabled = *checked;
+                                }
+                                this.save_backup_prefs(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("云端"),
+                    )
+                    .child(
+                        Switch::new("backup-cloud-enabled")
+                            .checked(
+                                self.backup_prefs
+                                    .as_ref()
+                                    .is_some_and(|prefs| prefs.cloud_backup_enabled),
+                            )
+                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                if let Some(prefs) = &mut this.backup_prefs {
+                                    prefs.cloud_backup_enabled = *checked;
+                                }
+                                this.save_backup_prefs(cx);
+                            })),
+                    ),
+            ),
+        );
+        if let Some(prefs) = &self.backup_prefs {
+            let next = if prefs.next_backup_at > 0 {
+                chrono::DateTime::from_timestamp(prefs.next_backup_at, 0)
+                    .map(|dt| {
+                        dt.with_timezone(&chrono::Local)
+                            .format("%m-%d %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default()
+            } else {
+                "未排期".to_string()
+            };
+            card = card.child(info_row(p, "下次备份", SharedString::from(next), false));
+        }
         card = card.child(row_frame(p, false).child(label_cell(p, "立即备份")).child(
             div().flex_1().flex().justify_end().child(
                 widgets::button(p, "backup-export", "导出全量备份", ButtonKind::Primary).on_click(
@@ -4015,6 +4739,175 @@ impl SettingsPage {
         })
         .detach();
     }
+
+    /// CSV 导入预览浮层：预设切换 + 统计 + 前 10 行标题 + 确认/取消。
+    fn csv_import_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_name, _) = self.csv_import_file.as_ref()?;
+        let preview = self.csv_import_preview.as_ref();
+        let preset = match self.csv_import_preset.as_str() {
+            "todoist" => "todoist",
+            "ticktick" => "ticktick",
+            "ics" => "ics",
+            _ => "orbit",
+        };
+        let file_name = self
+            .csv_import_file
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default();
+
+        let mut card = div()
+            .id("csv-import-card")
+            .w(px(620.))
+            .max_h(px(620.))
+            .p(px(SPACE_XXL))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .rounded(px(theme::RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke_strong)
+            .bg(p.flyout)
+            .overflow_y_scroll()
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .child(
+                div()
+                    .text_size(px(FONT_XL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("导入预览"),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(SharedString::from(file_name)),
+            )
+            .child(segmented(
+                p,
+                "csv-import-preset",
+                &CSV_PRESETS,
+                preset,
+                |value, _| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if this.csv_import_preset != value {
+                            this.csv_import_preset = value.to_string();
+                            this.repreview_csv(cx);
+                        }
+                    }))
+                },
+            ));
+        if self.csv_import_busy {
+            card = card.child(
+                div()
+                    .py(px(SPACE_LG))
+                    .text_size(px(FONT_SM))
+                    .text_color(p.muted)
+                    .child("正在解析…"),
+            );
+        } else if let Some(preview) = preview {
+            card = card.child(
+                div()
+                    .flex()
+                    .gap(px(SPACE_LG))
+                    .text_size(px(FONT_SM))
+                    .text_color(p.muted)
+                    .child(format!(
+                        "待导入 {} · 跳过 {} · 失败 {}",
+                        preview.stats.success, preview.stats.skipped, preview.stats.failed
+                    )),
+            );
+            for row in preview.rows.iter().take(10) {
+                let title = row.input.title.clone();
+                let extra = row
+                    .project_title
+                    .clone()
+                    .map(|project| format!(" · {project}"))
+                    .unwrap_or_default();
+                let skipped = row
+                    .skip_reason
+                    .clone()
+                    .map(|reason| format!("（跳过：{reason}）"))
+                    .unwrap_or_default();
+                card = card.child(
+                    row_frame(p, false)
+                        .child(
+                            div()
+                                .w(px(42.))
+                                .text_size(px(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(format!("#{}", row.source_line)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_XS))
+                                .text_color(if row.skip_reason.is_some() {
+                                    p.faint
+                                } else {
+                                    p.ink
+                                })
+                                .child(SharedString::from(format!("{title}{extra}{skipped}"))),
+                        ),
+                );
+            }
+            if preview.rows.len() > 10 {
+                card = card.child(div().text_size(px(FONT_TINY)).text_color(p.faint).child(
+                    format!("仅展示前 10 行（共 {} 行预览）", preview.rows.len()),
+                ));
+            }
+        }
+        card = card.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(SPACE_MD))
+                .child(
+                    widgets::button(p, "csv-import-cancel", "取消", ButtonKind::Secondary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.cancel_csv_import(cx)
+                        })),
+                )
+                .child(
+                    widgets::button(
+                        p,
+                        "csv-import-confirm",
+                        if self.csv_import_busy {
+                            "导入中…"
+                        } else {
+                            "确认导入"
+                        },
+                        ButtonKind::Primary,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            if !this.csv_import_busy {
+                                this.execute_csv_import(cx)
+                            }
+                        },
+                    )),
+                ),
+        );
+
+        Some(
+            div()
+                .id("csv-import-scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.scrim)
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_csv_import(cx)),
+                )
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
     /// KeyMismatch 恢复浮层：三条出路（输入云端密码 / 导入密钥包 / 以本机为准）。
     ///
     /// 返回 `None` 时不产生任何节点，避免空 div 参与设置页 flex 布局。
@@ -4327,6 +5220,10 @@ impl Render for SettingsPage {
             self.digest_time
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
+        if let Some(text) = self.backup_time_prefill.take() {
+            self.backup_time
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
         let palette = Palette::current(cx);
         let section_content = self.render_section(&palette, cx);
         let error_banner = self
@@ -4431,6 +5328,7 @@ impl Render for SettingsPage {
             );
 
         let recovery = self.recovery_overlay(&palette, cx);
+        let csv_import = self.csv_import_overlay(&palette, cx);
         div()
             .relative()
             .flex()
@@ -4441,6 +5339,7 @@ impl Render for SettingsPage {
             .child(nav)
             .child(content)
             .children(recovery)
+            .children(csv_import)
     }
 }
 

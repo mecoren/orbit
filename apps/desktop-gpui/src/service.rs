@@ -1129,6 +1129,87 @@ pub async fn backup_export(
     Ok((path, result.file_size))
 }
 
+/// 明文导出（JSON / CSV）；返回内容与各表行数。
+pub async fn export_plaintext(
+    pool: &SqlitePool,
+    csv: bool,
+) -> Result<orbit_core::api::plaintext_export_api::PlaintextExportResult, String> {
+    use orbit_core::api::plaintext_export_api;
+    let result = if csv {
+        plaintext_export_api::export_plaintext_csv(pool, true).await
+    } else {
+        plaintext_export_api::export_plaintext_json(pool, true).await
+    };
+    result.map_err(|error| format!("[export] 明文导出失败：{error}"))
+}
+
+/// CSV 导入预览（不写库）；只保留前 50 行供确认。
+pub async fn preview_csv_import(
+    content: &str,
+    preset: &str,
+) -> Result<orbit_core::api::csv_import_api::CsvImportPreview, String> {
+    orbit_core::api::csv_import_api::preview_csv_import(content, preset, 50)
+        .await
+        .map_err(|error| format!("[import] CSV 解析失败：{error}"))
+}
+
+/// 执行 CSV 导入（逐行写库，单行失败不阻断）。
+pub async fn execute_csv_import(
+    pool: &SqlitePool,
+    content: &str,
+    preset: &str,
+) -> Result<orbit_core::api::csv_import_api::CsvImportStats, String> {
+    orbit_core::api::csv_import_api::execute_csv_import(pool, content, preset)
+        .await
+        .map_err(|error| format!("[import] CSV 导入失败：{error}"))
+}
+
+/// 数据库维护（附件 GC + 日志 TTL + ANALYZE + VACUUM）。
+pub async fn db_maintenance(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::api::db_maintenance_api::DbMaintenanceResult, String> {
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    orbit_core::api::db_maintenance_api::db_maintenance(pool, &attachments)
+        .await
+        .map_err(|error| format!("[maintenance] {error}"))
+}
+
+/// 扫描云端未被任何任务引用的附件（需同步密码已解锁）。
+pub async fn cloud_unused_scan(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+) -> Result<orbit_core::api::cloud_sync_api::CloudUnusedScanResult, String> {
+    use orbit_core::api::cloud_sync_api;
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+        .ok_or_else(|| "[config] 当前配置不支持云同步（local 引擎）".to_string())?;
+    cloud_sync_api::cloud_unused_attachments_scan(engine, &config).await
+}
+
+/// 删除云端孤儿附件（带 epoch 防并发漂移）。
+pub async fn cloud_unused_delete(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+    data_dir: &Path,
+    hashes: Vec<String>,
+    expected_epoch: u64,
+) -> Result<orbit_core::api::cloud_sync_api::CloudUnusedDeleteResult, String> {
+    use orbit_core::api::cloud_sync_api;
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+        .ok_or_else(|| "[config] 当前配置不支持云同步（local 引擎）".to_string())?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    cloud_sync_api::cloud_unused_attachments_delete(
+        engine,
+        &config,
+        &attachments,
+        hashes,
+        expected_epoch,
+    )
+    .await
+}
+
 /// 本地备份列表（最新在前）。
 pub async fn backup_list(
     data_dir: &Path,
@@ -1136,6 +1217,24 @@ pub async fn backup_list(
     orbit_core::api::full_sync_backup_api::list_backups(data_dir)
         .await
         .map_err(|error| format!("[backup] 列出备份失败：{error}"))
+}
+
+/// 读取自动备份偏好。
+pub async fn backup_prefs(
+    data_dir: &Path,
+) -> Result<orbit_core::full_sync_backup::backup_prefs::BackupPrefs, String> {
+    orbit_core::api::full_sync_backup_api::get_backup_prefs(data_dir)
+        .await
+        .map_err(|error| format!("[backup] 读取备份偏好失败：{error}"))
+}
+
+/// 写入自动备份偏好（core 落 `full_sync_backup_prefs.json`）。
+pub fn save_backup_prefs(
+    data_dir: &Path,
+    prefs: &orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
+) -> Result<(), String> {
+    orbit_core::full_sync_backup::save_prefs(data_dir, prefs)
+        .map_err(|error| format!("[backup] 保存备份偏好失败：{error}"))
 }
 
 /// 从 `.orfullsync` 文件全量恢复；返回 (成功表数, 失败数)。
