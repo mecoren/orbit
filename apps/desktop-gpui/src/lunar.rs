@@ -354,10 +354,10 @@ pub fn day_sub_label(date: NaiveDate) -> Option<String> {
         return Some(label.to_string());
     }
     let lunar = solar_to_lunar(date);
-    if let Some(lunar) = &lunar {
-        if let Some(label) = lunar_festival_label(lunar) {
-            return Some(label.to_string());
-        }
+    if let Some(lunar) = &lunar
+        && let Some(label) = lunar_festival_label(lunar)
+    {
+        return Some(label.to_string());
     }
     if let Some(term) = solar_term_label(date) {
         return Some(term.to_string());

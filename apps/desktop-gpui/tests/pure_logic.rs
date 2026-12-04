@@ -331,9 +331,10 @@ fn template_payload_parsing() {
     assert_eq!(parsed.subtasks.len(), 2);
     assert!(parse_template_payload("not-json").is_none());
     assert!(parse_template_payload("[1,2]").is_none());
-    // 截止偏移按本地日界（当天零点 + N 天），跨时区不漂移。
+    // 截止偏移按本地日界（当天零点 + N 天）；断言与 today_zero 的相对差，
+    // 不假设 epoch 毫秒能被一天整除（东八区本地零点带 +8h 偏移）。
     let due = template_due_date(2);
-    assert_eq!(due % 86_400_000, 0);
+    assert_eq!(due, orbit_gpui::logic::today_zero() + 2 * 86_400_000);
 }
 
 #[test]
@@ -370,14 +371,14 @@ fn saved_filter_conditions_match() {
     assert!(matches_saved_filter(
         &task,
         &conditions,
-        1_000 - 86_400_000,
+        0,
         &[9, 12],
         false,
         true,
         false
     ));
     // 标签不含 9 → 不命中；逾期条件在未完成且 due < 今天零点时命中。
-    assert!(!matches_saved_filter(&task, &conditions, 1_000 - 86_400_000, &[12], false, true, false));
+    assert!(!matches_saved_filter(&task, &conditions, 0, &[12], false, true, false));
     let overdue = parse_saved_filter_conditions(r#"{"due_overdue":true}"#).unwrap();
     assert!(matches_saved_filter(&task, &overdue, 2_000, &[], false, false, false));
     let bad = SavedFilterConditions::default();

@@ -692,9 +692,9 @@ impl DetailDrawer {
     fn open_date_picker(&mut self, due: bool, cx: &mut Context<Self>) {
         self.picker_due = due;
         let current = if due {
-            self.detail.as_ref().map(|detail| detail.task.due_date).flatten()
+            self.detail.as_ref().and_then(|detail| detail.task.due_date)
         } else {
-            self.detail.as_ref().map(|detail| detail.task.start_date).flatten()
+            self.detail.as_ref().and_then(|detail| detail.task.start_date)
         };
         let title = if due { "截止日期" } else { "开始日期" };
         self.date_picker

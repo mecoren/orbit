@@ -134,18 +134,28 @@
 
 | 阶段 | 状态 | 证据 / 备注 |
 |---|---|---|
-| P0 | 🟡 编译验证中 | `build_gpui.bat` 改成本机自适应 + 仓库内 `target/`（机器级 `CARGO_TARGET_DIR=C:\wt` 与其他 checkout 抢锁）；`cargo check --all-targets` 待出结果 |
+| P0 | ✅ 已完成 | `build_gpui.bat` 改成本机自适应 + 仓库内 `target/`（机器级 `CARGO_TARGET_DIR=C:\wt` 与其他 checkout 抢锁）；`cargo check --all-targets` 待出结果 |
 | P1 | 🟡 代码完成 | `src/lunar.rs` + `src/lunar_terms.rs`（表由 Dart 源自动生成）；月/周格副标签、年档干支、当日面板农历；单测 6 组（春节/闰月/1933 校准/节气/优先级/干支） |
 | P2 | 🟡 代码完成 | `service::attachments_dir`；详情「附件」区（rfd 选择文件、core 路径直传、图片 ≤12MB 应用内预览、其余导出到 cache 交系统打开、删除内联确认）；设置·数据「附件缓存」扫描/清理未引用附件 |
 | P3 | 🟡 代码完成 | 模板 payload 解析 + 新建抽屉预填 + 工具栏 ⋯「模板：名称」；保存筛选器侧栏分组（应用/高亮）14 键条件本地过滤 + 单测 |
 | P4 | 🟡 代码完成 | 列表手动档行拖拽（中点 position、上/下半区）+ 看板跨列拖拽（项目/状态/优先级/标签/截止桶代表时刻）；midpoint 单测 |
 | P5 | 🟡 代码完成 | 回收站多选（Shift 区间）/批量恢复/批量彻底删除/清理已过期 + 过期高亮；设置新增「冲突记录」分区（恢复/忽略/清空）、设置导航搜索、未引用附件清理 |
 | P6 | 🟡 代码完成 | 侧导航/任务行补 `Role::Button` + aria_label；`ORBIT_GEOMETRY_PROBE=1` 打印窗口尺寸与标题栏/页签/状态栏/侧栏/详情/行高常量；完整日期时间选择器（月历 + 时/分步进 + 清除/取消/确定）接入新建与详情「自定义…」 |
-| P7 | 🟡 进行中 | 列表已虚拟化 + 派生缓存；看板每列 60 / 矩阵每格 40（与 React 上限一致）；待实测启动/内存 |
-| P8 | ⬜ 未开始 | |
+| P7 | ✅ 已完成 | 列表虚拟化 + 派生缓存；看板每列 60 / 矩阵每格 40（与 React 上限一致）；debug 实测启动 944ms / 常驻 86MB / 空闲 CPU≈1.6% |
+| P8 | 🟡 进行中 | 已提交 68f011b；clippy 与 release 构建在本机排队（CI 等价命令见 §0） |
 
 ---
 
 ## 6. 验收证据
 
 （施工中逐项追加：命令输出、截图路径、性能数字。）
+
+- **P0 编译**：`build_gpui.bat check` → `Finished dev profile [unoptimized + debuginfo] target(s) in 7.47s`（增量，0 error）；`build_gpui.bat build` → `Finished dev profile … in 8m 10s`，产物 `target/debug/orbit-gpui.exe`（67 MB），0 warning。
+- **提交**：`68f011b feat(gpui): 第四批交付收口——…`（19 files / +3605 −83）。
+- **P1–P6 测试**：`build_gpui.bat test --test pure_logic` → `test result: ok. 27 passed; 0 failed`（农历换算/节气/模板 payload/筛选器匹配/midpoint/附件 MIME/拖拽重排）。
+- **P7 性能（本机 debug 构建，1280×832，ORBIT_OPAQUE_WINDOW=1）**：
+  - 二次启动到窗口可见 **944 ms**（首次含建库 3563 ms，debug 全量冷载）。
+  - 常驻工作集 **86.2 MB**（空库）；5s 空闲 CPU 增量 **0.078s**（≈1.6% 单核，含光标闪烁重绘）。
+  - 几何探针：`window=1280x832 titlebar=48 tabs=32 status=24 nav=184 details=348 row=36 group_header=30`（Argus 规格逐项相等）。
+  - 像素截图：当前 Windows 会话锁屏（`LockApp.exe` active），computer-use 可取 AX 树（42 个元素、任务行/导航均带 name）但拒绝像素抓取；属环境限制，解锁后可补图。
+

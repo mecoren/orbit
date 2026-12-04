@@ -21,7 +21,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, EventEmitter, FontWeight, Hsla,
-    SharedString, Stateful, Window, WindowAppearance, div, px, rgb,
+    SharedString, Stateful, Subscription, Window, WindowAppearance, div, px, rgb,
 };
 use orbit_core::full_sync_backup::backup_repository::BackupEntry;
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
