@@ -321,8 +321,7 @@ impl SettingsPage {
                 .placeholder("新主密码（至少 8 位）")
                 .masked(true)
         });
-        let section_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置…"));
+        let section_search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置…"));
         let section_search_sub = cx.subscribe_in(
             &section_search,
             window,
@@ -1169,13 +1168,14 @@ impl SettingsPage {
                     let rows = orbit_core::api::asset_api::list_unused_attachments(&pool)
                         .await
                         .map_err(|error| error.to_string())?;
-                    let hashes: Vec<String> =
-                        rows.into_iter().map(|row| row.hash).collect();
+                    let hashes: Vec<String> = rows.into_iter().map(|row| row.hash).collect();
                     if hashes.is_empty() {
                         return Ok::<usize, String>(0);
                     }
                     orbit_core::api::asset_api::delete_unused_attachments(
-                        &pool, &attachments, &hashes,
+                        &pool,
+                        &attachments,
+                        &hashes,
                     )
                     .await
                     .map_err(|error| error.to_string())
@@ -1369,16 +1369,13 @@ impl SettingsPage {
                                     .text_color(p.ink)
                                     .child(format!("{table} · {}", conflict.record_title)),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(FONT_TINY))
-                                    .text_color(p.faint)
-                                    .child(format!(
-                                        "{} · {}",
-                                        resolution,
-                                        crate::date_utils::format_date_time(conflict.created_at)
-                                    )),
-                            ),
+                            .child(div().text_size(px(FONT_TINY)).text_color(p.faint).child(
+                                format!(
+                                    "{} · {}",
+                                    resolution,
+                                    crate::date_utils::format_date_time(conflict.created_at)
+                                ),
+                            )),
                     );
                 if pending {
                     if self.confirm_conflict == Some((id, true))
@@ -1393,25 +1390,33 @@ impl SettingsPage {
                                     "取消",
                                     ButtonKind::Ghost,
                                 )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.confirm_conflict = None;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_conflict = None;
+                                        cx.notify();
+                                    },
+                                )),
                             )
                             .child(
                                 widgets::button(
                                     p,
                                     ("conflict-confirm", id as usize),
-                                    if restore { "确认恢复" } else { "确认忽略" },
+                                    if restore {
+                                        "确认恢复"
+                                    } else {
+                                        "确认忽略"
+                                    },
                                     if restore {
                                         ButtonKind::Primary
                                     } else {
                                         ButtonKind::DangerGhost
                                     },
                                 )
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.resolve_conflict(id, restore, cx);
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.resolve_conflict(id, restore, cx);
+                                    },
+                                )),
                             );
                     } else {
                         row = row
@@ -1422,10 +1427,12 @@ impl SettingsPage {
                                     "恢复",
                                     ButtonKind::Ghost,
                                 )
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.confirm_conflict = Some((id, true));
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_conflict = Some((id, true));
+                                        cx.notify();
+                                    },
+                                )),
                             )
                             .child(
                                 widgets::button(
@@ -1434,10 +1441,12 @@ impl SettingsPage {
                                     "忽略",
                                     ButtonKind::Ghost,
                                 )
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.confirm_conflict = Some((id, false));
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_conflict = Some((id, false));
+                                        cx.notify();
+                                    },
+                                )),
                             );
                     }
                 }
@@ -1474,9 +1483,9 @@ impl SettingsPage {
                         "确认清空",
                         ButtonKind::DangerGhost,
                     )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.clear_conflicts(cx)
-                    })),
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.clear_conflicts(cx)),
+                    ),
                 );
         } else if !self.conflicts.is_empty() {
             footer = footer.child(
@@ -1983,16 +1992,13 @@ impl SettingsPage {
                         .items_center()
                         .justify_end()
                         .gap(px(SPACE_MD))
-                        .child(
-                            div()
-                                .text_size(px(FONT_XS))
-                                .text_color(p.muted)
-                                .child(match self.unused_attachments {
-                                    Some(0) => "没有未引用附件".to_string(),
-                                    Some(count) => format!("{count} 个未引用附件"),
-                                    None => "尚未扫描".to_string(),
-                                }),
-                        )
+                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
+                            match self.unused_attachments {
+                                Some(0) => "没有未引用附件".to_string(),
+                                Some(count) => format!("{count} 个未引用附件"),
+                                None => "尚未扫描".to_string(),
+                            },
+                        ))
                         .when(self.confirm_clean_unused, |row| {
                             row.child(
                                 widgets::button(
@@ -2001,10 +2007,12 @@ impl SettingsPage {
                                     "取消",
                                     ButtonKind::Ghost,
                                 )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.confirm_clean_unused = false;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_clean_unused = false;
+                                        cx.notify();
+                                    },
+                                )),
                             )
                             .child(
                                 widgets::button(
@@ -2013,9 +2021,11 @@ impl SettingsPage {
                                     "确认清理",
                                     ButtonKind::DangerGhost,
                                 )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.clean_unused_attachments(cx)
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.clean_unused_attachments(cx)
+                                    },
+                                )),
                             )
                         })
                         .when(!self.confirm_clean_unused, |row| {
@@ -2026,26 +2036,31 @@ impl SettingsPage {
                                     "扫描",
                                     ButtonKind::Ghost,
                                 )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.scan_unused_attachments(cx)
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.scan_unused_attachments(cx)
+                                    },
+                                )),
                             )
-                            .when(self.unused_attachments.is_some_and(|count| count > 0), |row| {
-                                row.child(
-                                    widgets::button(
-                                        p,
-                                        "settings-unused-clean",
-                                        "清理",
-                                        ButtonKind::DangerGhost,
+                            .when(
+                                self.unused_attachments.is_some_and(|count| count > 0),
+                                |row| {
+                                    row.child(
+                                        widgets::button(
+                                            p,
+                                            "settings-unused-clean",
+                                            "清理",
+                                            ButtonKind::DangerGhost,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.confirm_clean_unused = true;
+                                                cx.notify();
+                                            }),
+                                        ),
                                     )
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _window, cx| {
-                                            this.confirm_clean_unused = true;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
+                                },
+                            )
                         }),
                 ),
             )
@@ -2823,21 +2838,26 @@ impl Render for SettingsPage {
                             .bordered(false),
                     ),
             )
-            .children(SettingsSection::ALL.iter().filter(|section| {
-                let query = self.section_search.read(cx).value().trim().to_lowercase();
-                query.is_empty() || section.label().to_lowercase().contains(&query)
-            }).map(|section| {
-                let section = *section;
-                let active = section == current;
-                nav_item(
-                    &palette,
-                    section,
-                    active,
-                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.select_section(section, cx)
+            .children(
+                SettingsSection::ALL
+                    .iter()
+                    .filter(|section| {
+                        let query = self.section_search.read(cx).value().trim().to_lowercase();
+                        query.is_empty() || section.label().to_lowercase().contains(&query)
+                    })
+                    .map(|section| {
+                        let section = *section;
+                        let active = section == current;
+                        nav_item(
+                            &palette,
+                            section,
+                            active,
+                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.select_section(section, cx)
+                            }),
+                        )
                     }),
-                )
-            }))
+            )
             .child(div().flex_1())
             .child(
                 div()

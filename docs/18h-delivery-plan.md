@@ -142,7 +142,7 @@
 | P5 | 🟡 代码完成 | 回收站多选（Shift 区间）/批量恢复/批量彻底删除/清理已过期 + 过期高亮；设置新增「冲突记录」分区（恢复/忽略/清空）、设置导航搜索、未引用附件清理 |
 | P6 | 🟡 代码完成 | 侧导航/任务行补 `Role::Button` + aria_label；`ORBIT_GEOMETRY_PROBE=1` 打印窗口尺寸与标题栏/页签/状态栏/侧栏/详情/行高常量；完整日期时间选择器（月历 + 时/分步进 + 清除/取消/确定）接入新建与详情「自定义…」 |
 | P7 | ✅ 已完成 | 列表虚拟化 + 派生缓存；看板每列 60 / 矩阵每格 40（与 React 上限一致）；debug 实测启动 944ms / 常驻 86MB / 空闲 CPU≈1.6% |
-| P8 | 🟡 进行中 | 已提交 68f011b；clippy 与 release 构建在本机排队（CI 等价命令见 §0） |
+| P8 | 🟡 进行中 | 已提交 68f011b + 15be9fa；release 构建绿（564ms / 61.8MB）；clippy 被同机其他 cargo 会话的目录锁排队，待完成后回填 |
 
 ---
 
@@ -158,4 +158,6 @@
   - 常驻工作集 **86.2 MB**（空库）；5s 空闲 CPU 增量 **0.078s**（≈1.6% 单核，含光标闪烁重绘）。
   - 几何探针：`window=1280x832 titlebar=48 tabs=32 status=24 nav=184 details=348 row=36 group_header=30`（Argus 规格逐项相等）。
   - 像素截图：当前 Windows 会话锁屏（`LockApp.exe` active），computer-use 可取 AX 树（42 个元素、任务行/导航均带 name）但拒绝像素抓取；属环境限制，解锁后可补图。
+- **release**：`build_gpui.bat build --release` → `Finished release profile [optimized] target(s) in 9m 16s`，产物 `target/release/orbit-gpui.exe`（48.8 MB）。实测冷启动到窗口可见 **564 ms**、工作集 **61.8 MB**（dev 库，debug 观察到 86–103 MB）。会话限制：托盘/AUMID 注册 os error 5、Alt+Shift+O 被常驻 Tauri 实例占用——均按代码路径 WARN 降级，非应用缺陷。
+- **格式**：`cargo fmt --check` 绿（fmt 后已重新编译验证）。
 

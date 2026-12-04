@@ -46,9 +46,8 @@ static YEAR_START: LazyLock<Vec<i64>> = LazyLock::new(|| {
     starts
 });
 
-static BASE_DATE: LazyLock<NaiveDate> = LazyLock::new(|| {
-    NaiveDate::from_ymd_opt(1900, 1, 31).expect("农历基准日非法")
-});
+static BASE_DATE: LazyLock<NaiveDate> =
+    LazyLock::new(|| NaiveDate::from_ymd_opt(1900, 1, 31).expect("农历基准日非法"));
 
 fn info(year: i32) -> u32 {
     LUNAR_INFO[(year - 1900) as usize]
@@ -158,12 +157,7 @@ pub fn solar_to_lunar(date: NaiveDate) -> Option<LunarDate> {
 }
 
 /// 农历 → 公历。无效日期（越界 / 该年无此闰月 / 日超当月天数）返回 `None`。
-pub fn lunar_to_solar(
-    year: i32,
-    month: u32,
-    day: u32,
-    is_leap_month: bool,
-) -> Option<NaiveDate> {
+pub fn lunar_to_solar(year: i32, month: u32, day: u32, is_leap_month: bool) -> Option<NaiveDate> {
     if !(1901..=2100).contains(&year) || !(1..=12).contains(&month) || !(1..=30).contains(&day) {
         return None;
     }
@@ -371,8 +365,12 @@ pub fn day_sub_label(date: NaiveDate) -> Option<String> {
 }
 
 const GAN: [&str; 10] = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
-const ZHI: [&str; 12] = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
-const ZODIAC: [&str; 12] = ["鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪"];
+const ZHI: [&str; 12] = [
+    "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥",
+];
+const ZODIAC: [&str; 12] = [
+    "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪",
+];
 
 /// 公历年的农历干支生肖标签（如 2026 → 丙午马年）。
 pub fn lunar_year_label(year: i32) -> String {

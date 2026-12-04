@@ -19,12 +19,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::logic;
-use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets;
+use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -527,11 +527,14 @@ impl DetailDrawer {
 
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
-            let loaded = handle
-                .spawn(async move { fetch_all(pool, task_id, crate::service::attachments_dir()).await })
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result);
+            let loaded =
+                handle
+                    .spawn(async move {
+                        fetch_all(pool, task_id, crate::service::attachments_dir()).await
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result);
             this.update(cx, move |this, cx| {
                 this.loading = false;
                 match loaded {
@@ -567,11 +570,14 @@ impl DetailDrawer {
         };
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
-            let loaded = handle
-                .spawn(async move { fetch_all(pool, task_id, crate::service::attachments_dir()).await })
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result);
+            let loaded =
+                handle
+                    .spawn(async move {
+                        fetch_all(pool, task_id, crate::service::attachments_dir()).await
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result);
             this.update(cx, move |this, cx| {
                 match loaded {
                     Ok(bundle) => {
@@ -694,7 +700,9 @@ impl DetailDrawer {
         let current = if due {
             self.detail.as_ref().and_then(|detail| detail.task.due_date)
         } else {
-            self.detail.as_ref().and_then(|detail| detail.task.start_date)
+            self.detail
+                .as_ref()
+                .and_then(|detail| detail.task.start_date)
         };
         let title = if due { "截止日期" } else { "开始日期" };
         self.date_picker
@@ -1028,11 +1036,7 @@ impl DetailDrawer {
         cx.spawn(async move |this, cx| {
             let picked = cx
                 .background_executor()
-                .spawn(async move {
-                    rfd::FileDialog::new()
-                        .set_title("添加附件")
-                        .pick_file()
-                })
+                .spawn(async move { rfd::FileDialog::new().set_title("添加附件").pick_file() })
                 .await;
             let Some(path) = picked else {
                 let _ = this.update(cx, |this, cx| {
@@ -1183,19 +1187,17 @@ impl DetailDrawer {
     fn render_attachments(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.attachment_busy;
         let _ = busy;
-        let add = widgets::icon_button(p, "attachment-add", "icons/plus.svg", 14., false)
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+        let add = widgets::icon_button(p, "attachment-add", "icons/plus.svg", 14., false).on_click(
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.pick_attachment(cx);
-            }));
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .child(Self::section_header(
-                p,
-                "icons/paperclip.svg",
-                "附件",
-                Some(add.into_any_element()),
-            ));
+            }),
+        );
+        let mut section = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/paperclip.svg",
+            "附件",
+            Some(add.into_any_element()),
+        ));
 
         if self.attachments.is_empty() {
             section = section.child(Self::muted_hint(p, "暂无附件"));
@@ -1285,10 +1287,12 @@ impl DetailDrawer {
                         14.,
                         false,
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.attachment_confirm = Some(link_id);
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.attachment_confirm = Some(link_id);
+                            cx.notify();
+                        },
+                    )),
                 );
             }
             section = section.child(row);
@@ -2742,40 +2746,43 @@ impl Render for DetailDrawer {
         }
 
         let panel = self.render_panel(cx);
-        let lightbox = self.preview_image.as_ref().map(|(name, image, width, height)| {
-            let max_width = 316.0_f32;
-            let scale = (max_width / *width as f32)
-                .min(420.0 / *height as f32)
-                .min(1.0);
-            let w = (*width as f32 * scale).max(1.0);
-            let h = (*height as f32 * scale).max(1.0);
-            let name = name.clone();
-            div()
-                .id("detail-lightbox")
-                .absolute()
-                .inset_0()
-                .bg(Hsla::from(rgb(0x000000)).opacity(0.72))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(SPACE_MD))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                        this.preview_image = None;
-                        cx.notify();
-                    }),
-                )
-                .child(img(image.clone()).w(px(w)).h(px(h)))
-                .child(
-                    div()
-                        .text_size(px(FONT_XS))
-                        .text_color(Hsla::from(rgb(0xFFFFFF)))
-                        .child(SharedString::from(name)),
-                )
-                .into_any_element()
-        });
+        let lightbox = self
+            .preview_image
+            .as_ref()
+            .map(|(name, image, width, height)| {
+                let max_width = 316.0_f32;
+                let scale = (max_width / *width as f32)
+                    .min(420.0 / *height as f32)
+                    .min(1.0);
+                let w = (*width as f32 * scale).max(1.0);
+                let h = (*height as f32 * scale).max(1.0);
+                let name = name.clone();
+                div()
+                    .id("detail-lightbox")
+                    .absolute()
+                    .inset_0()
+                    .bg(Hsla::from(rgb(0x000000)).opacity(0.72))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(SPACE_MD))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                            this.preview_image = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child(img(image.clone()).w(px(w)).h(px(h)))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(Hsla::from(rgb(0xFFFFFF)))
+                            .child(SharedString::from(name)),
+                    )
+                    .into_any_element()
+            });
 
         if self.inline {
             let mut root = div()

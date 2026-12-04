@@ -303,8 +303,8 @@ impl CreateDrawer {
 
         // 模板套用：模板 > 日历右键 > 视图默认（React `template-apply.ts` 同序）。
         // 缺键 = 保持表单默认，不把空值写回草稿。
-        let (preset_title, preset_notes, preset_priority, preset_due, preset_subtasks) =
-            preset.map_or_else(
+        let (preset_title, preset_notes, preset_priority, preset_due, preset_subtasks) = preset
+            .map_or_else(
                 || (None, None, None, None, Vec::new()),
                 |preset| {
                     (
@@ -917,9 +917,11 @@ impl CreateDrawer {
                 }));
             }
             let entity = entity.clone();
-            menu = menu.item(PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
-                entity.update(cx, |this, cx| this.open_date_picker(true, cx));
-            }));
+            menu = menu.item(
+                PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
+                    entity.update(cx, |this, cx| this.open_date_picker(true, cx));
+                }),
+            );
             menu
         };
         let due_cell = {
@@ -953,9 +955,11 @@ impl CreateDrawer {
                 }));
             }
             let entity = entity.clone();
-            menu = menu.item(PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
-                entity.update(cx, |this, cx| this.open_date_picker(false, cx));
-            }));
+            menu = menu.item(
+                PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
+                    entity.update(cx, |this, cx| this.open_date_picker(false, cx));
+                }),
+            );
             menu
         };
         let start_cell = {

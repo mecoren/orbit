@@ -500,9 +500,7 @@ pub fn mime_from_name(name: &str) -> &'static str {
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "doc" => "application/msword",
-        "docx" => {
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        }
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xls" => "application/vnd.ms-excel",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         _ => "application/octet-stream",
@@ -519,7 +517,6 @@ pub fn format_size(bytes: i64) -> String {
         format!("{:.1} MB", bytes as f64 / 1024. / 1024.)
     }
 }
-
 
 /// 任务模板 payload（与 core `ALLOWED_PAYLOAD_KEYS` 同口径）。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -569,7 +566,6 @@ pub fn template_due_date(offset_days: i64) -> i64 {
     today_zero() + offset_days * DAY_MS
 }
 
-
 /// 保存筛选器条件（与 React `saved-filter.ts` 14 键同口径；缺键 = 不过滤）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedFilterConditions {
@@ -596,12 +592,15 @@ pub fn parse_saved_filter_conditions(raw: &str) -> Option<SavedFilterConditions>
     let number = |key: &str| object.get(key).and_then(|value| value.as_i64());
     let boolean = |key: &str| object.get(key).and_then(|value| value.as_bool());
     let ids = |key: &str| {
-        object.get(key).and_then(|value| value.as_array()).map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_i64())
-                .collect::<Vec<_>>()
-        })
+        object
+            .get(key)
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_i64())
+                    .collect::<Vec<_>>()
+            })
     };
     Some(SavedFilterConditions {
         status: object

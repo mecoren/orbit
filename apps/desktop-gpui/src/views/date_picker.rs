@@ -162,7 +162,11 @@ impl DatePicker {
                 p.hover.opacity(0.)
             })
             .hover(move |style| {
-                if is_selected { style } else { style.bg(p.hover) }
+                if is_selected {
+                    style
+                } else {
+                    style.bg(p.hover)
+                }
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.day = day;
@@ -227,11 +231,12 @@ impl DatePicker {
                     .child(format!("{hour:02} 时")),
             )
             .child(
-                widgets::icon_button(p, "picker-hour-next", "icons/plus.svg", 14., false)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                widgets::icon_button(p, "picker-hour-next", "icons/plus.svg", 14., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.hour = (this.hour + 1) % 24;
                         cx.notify();
-                    })),
+                    }),
+                ),
             )
             .child(
                 div()
@@ -269,11 +274,19 @@ impl DatePicker {
                     .items_center()
                     .gap(px(SPACE_SM))
                     .child(
-                        widgets::icon_button(p, "picker-prev", "icons/chevron-left.svg", 16., false)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        widgets::icon_button(
+                            p,
+                            "picker-prev",
+                            "icons/chevron-left.svg",
+                            16.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
                                 this.month = shift_month(this.month, -1);
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
                     .child(
                         div()
@@ -289,11 +302,19 @@ impl DatePicker {
                             )),
                     )
                     .child(
-                        widgets::icon_button(p, "picker-next", "icons/chevron-right.svg", 16., false)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        widgets::icon_button(
+                            p,
+                            "picker-next",
+                            "icons/chevron-right.svg",
+                            16.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
                                 this.month = shift_month(this.month, 1);
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     ),
             )
             .child(weekday)
@@ -338,15 +359,15 @@ impl DatePicker {
                             .gap(px(SPACE_SM))
                             .child(
                                 widgets::button(p, "picker-cancel", "取消", ButtonKind::Ghost)
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _window, cx| this.close(cx),
-                                    )),
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.close(cx)
+                                    })),
                             )
                             .child(
                                 widgets::button(p, "picker-confirm", "确定", ButtonKind::Primary)
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _window, cx| this.confirm(cx),
-                                    )),
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.confirm(cx)
+                                    })),
                             ),
                     ),
             );

@@ -318,7 +318,6 @@ fn attachment_mime_and_size_formatting() {
     assert_eq!(format_size(3 * 1024 * 1024), "3.0 MB");
 }
 
-
 #[test]
 fn template_payload_parsing() {
     use orbit_gpui::logic::{parse_template_payload, template_due_date};
@@ -341,7 +340,7 @@ fn template_payload_parsing() {
 fn saved_filter_conditions_match() {
     use orbit_core::models::business::TodoTaskListItem;
     use orbit_gpui::logic::{
-        matches_saved_filter, parse_saved_filter_conditions, SavedFilterConditions,
+        SavedFilterConditions, matches_saved_filter, parse_saved_filter_conditions,
     };
     let task = TodoTaskListItem {
         id: 7,
@@ -378,11 +377,35 @@ fn saved_filter_conditions_match() {
         false
     ));
     // 标签不含 9 → 不命中；逾期条件在未完成且 due < 今天零点时命中。
-    assert!(!matches_saved_filter(&task, &conditions, 0, &[12], false, true, false));
+    assert!(!matches_saved_filter(
+        &task,
+        &conditions,
+        0,
+        &[12],
+        false,
+        true,
+        false
+    ));
     let overdue = parse_saved_filter_conditions(r#"{"due_overdue":true}"#).unwrap();
-    assert!(matches_saved_filter(&task, &overdue, 2_000, &[], false, false, false));
+    assert!(matches_saved_filter(
+        &task,
+        &overdue,
+        2_000,
+        &[],
+        false,
+        false,
+        false
+    ));
     let bad = SavedFilterConditions::default();
-    assert!(matches_saved_filter(&task, &bad, 0, &[], false, false, false));
+    assert!(matches_saved_filter(
+        &task,
+        &bad,
+        0,
+        &[],
+        false,
+        false,
+        false
+    ));
 }
 
 #[test]

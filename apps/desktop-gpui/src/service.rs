@@ -16,8 +16,8 @@ use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
 use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
 use orbit_core::models::business::{
-    ListFilter, TodoLabel, TodoProject, TodoProjectCreateInput, TodoTaskCreateInput,
-    TodoSavedFilter, TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
+    ListFilter, TodoLabel, TodoProject, TodoProjectCreateInput, TodoSavedFilter,
+    TodoTaskCreateInput, TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Runtime;
