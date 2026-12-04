@@ -15,9 +15,11 @@
 //! - 打开后异步加载（tokio Handle + cx.spawn），写库成功后 `reload_detail` + 通知 app
 //!   主壳 `request_reload` 刷新列表（db-change 链保持真值收敛）。
 
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::logic;
+use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
@@ -29,6 +31,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::activity_log_api::{self, ActivityLogRow};
+use orbit_core::api::asset_api::{self, TaskAttachmentView};
 use orbit_core::api::todo_api::TodoTaskDetail;
 use orbit_core::api::{business_api, todo_api};
 use orbit_core::models::business::*;
@@ -210,7 +213,7 @@ fn repeat_summary(task: &TodoTask) -> Option<String> {
     Some(text)
 }
 
-/// 快捷日期档（完整日期时间选择器待补）：今天/明天/下周 18:00 + 清除。
+/// 快捷日期档（「自定义…」打开完整日期时间选择器）：今天/明天/下周 18:00 + 清除。
 fn quick_dates() -> Vec<(String, Option<i64>)> {
     vec![
         ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
@@ -279,9 +282,15 @@ struct DetailBundle {
     relation_titles: Vec<(i64, String)>,
     /// 可关联的候选任务（最近 20 条，排除自身）。
     relation_candidates: Vec<(i64, String)>,
+    /// 任务附件（本地缓存状态随 `is_local_cached` 一并展示）。
+    attachments: Vec<TaskAttachmentView>,
 }
 
-async fn fetch_all(pool: SqlitePool, task_id: i64) -> Result<DetailBundle, String> {
+async fn fetch_all(
+    pool: SqlitePool,
+    task_id: i64,
+    _attachments_dir: String,
+) -> Result<DetailBundle, String> {
     let detail = todo_api::get_todo_task_detail(&pool, task_id)
         .await
         .map_err(|error| error.to_string())?;
@@ -321,6 +330,9 @@ async fn fetch_all(pool: SqlitePool, task_id: i64) -> Result<DetailBundle, Strin
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
+    let attachments = asset_api::get_task_attachments(&pool, task_id)
+        .await
+        .unwrap_or_default();
     Ok(DetailBundle {
         detail,
         projects,
@@ -328,6 +340,7 @@ async fn fetch_all(pool: SqlitePool, task_id: i64) -> Result<DetailBundle, Strin
         activity,
         relation_titles,
         relation_candidates,
+        attachments,
     })
 }
 
@@ -364,6 +377,17 @@ pub struct DetailDrawer {
     relation_titles: Vec<(i64, String)>,
     /// 可关联的候选任务（最近 20 条，排除自身）。
     relation_candidates: Vec<(i64, String)>,
+    /// 任务附件（含本地缓存状态）。
+    attachments: Vec<TaskAttachmentView>,
+    /// 正在做内联二次确认的附件关联 id（None = 无）。
+    attachment_confirm: Option<i64>,
+    /// 图片附件应用内预览（名称 / 位图 / 原始像素宽高）。
+    preview_image: Option<(String, Arc<gpui_kit::RenderImage>, u32, u32)>,
+    /// 附件上传/预览进行中（防重入，按钮置灰）。
+    attachment_busy: bool,
+    /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
+    date_picker: Entity<DatePicker>,
+    picker_due: bool,
     subscriptions: Vec<Subscription>,
 }
 
@@ -379,6 +403,7 @@ impl DetailDrawer {
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
         let comment_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
+        let date_picker = cx.new(DatePicker::new);
         let mut this = Self {
             handle,
             app,
@@ -406,6 +431,12 @@ impl DetailDrawer {
             activity: Vec::new(),
             relation_titles: Vec::new(),
             relation_candidates: Vec::new(),
+            attachments: Vec::new(),
+            attachment_confirm: None,
+            preview_image: None,
+            attachment_busy: false,
+            date_picker: date_picker.clone(),
+            picker_due: true,
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -429,6 +460,20 @@ impl DetailDrawer {
             },
         );
         this.comment_sub = Some(comment_sub);
+        let picker_sub = cx.subscribe_in(
+            &date_picker,
+            window,
+            |this, _, event: &DatePickerEvent, _window, cx| {
+                if let DatePickerEvent::Picked(value) = event {
+                    if this.picker_due {
+                        this.set_due_date(*value, cx);
+                    } else {
+                        this.set_start_date(*value, cx);
+                    }
+                }
+            },
+        );
+        this.subscriptions.push(picker_sub);
         this
     }
 
@@ -483,7 +528,7 @@ impl DetailDrawer {
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
             let loaded = handle
-                .spawn(async move { fetch_all(pool, task_id).await })
+                .spawn(async move { fetch_all(pool, task_id, crate::service::attachments_dir()).await })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
@@ -500,6 +545,7 @@ impl DetailDrawer {
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
                         this.relation_candidates = bundle.relation_candidates;
+                        this.attachments = bundle.attachments;
                         this.error = None;
                     }
                     Err(error) => this.error = Some(error),
@@ -522,7 +568,7 @@ impl DetailDrawer {
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
             let loaded = handle
-                .spawn(async move { fetch_all(pool, task_id).await })
+                .spawn(async move { fetch_all(pool, task_id, crate::service::attachments_dir()).await })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
@@ -542,6 +588,7 @@ impl DetailDrawer {
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
                         this.relation_candidates = bundle.relation_candidates;
+                        this.attachments = bundle.attachments;
                         this.error = None;
                     }
                     Err(error) => this.error = Some(error),
@@ -639,6 +686,20 @@ impl DetailDrawer {
         let mut input = empty_update();
         input.project_id = Some(project_id);
         self.update_task(input, cx);
+    }
+
+    /// 打开日期时间选择器（due = true 写截止，false 写开始）。
+    fn open_date_picker(&mut self, due: bool, cx: &mut Context<Self>) {
+        self.picker_due = due;
+        let current = if due {
+            self.detail.as_ref().map(|detail| detail.task.due_date).flatten()
+        } else {
+            self.detail.as_ref().map(|detail| detail.task.start_date).flatten()
+        };
+        let title = if due { "截止日期" } else { "开始日期" };
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(current, title, cx));
+        cx.notify();
     }
 
     fn set_due_date(&mut self, due_date: Option<i64>, cx: &mut Context<Self>) {
@@ -944,6 +1005,295 @@ impl DetailDrawer {
                 .await
                 .map_err(|error| error.to_string())
         });
+    }
+
+    // ------------------------------------------------------------------
+    // 附件（core asset_api；与 React AttachmentsSection 同口径）
+    // ------------------------------------------------------------------
+
+    /// 选择文件并挂载附件：rfd 原生对话框在后台线程打开，文件路径直传 core
+    /// （core 按块读盘算 hash，不把整份文件搬进 UI 内存）。
+    fn pick_attachment(&mut self, cx: &mut Context<Self>) {
+        if self.attachment_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let task_id = self.task_id;
+        let handle = self.handle.clone();
+        let dir = crate::service::attachments_dir();
+        self.attachment_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title("添加附件")
+                        .pick_file()
+                })
+                .await;
+            let Some(path) = picked else {
+                let _ = this.update(cx, |this, cx| {
+                    this.attachment_busy = false;
+                    cx.notify();
+                });
+                return;
+            };
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "附件".to_string());
+            let mime = crate::logic::mime_from_name(&name).to_string();
+            let result = handle
+                .spawn(async move {
+                    asset_api::add_task_attachment_from_path(
+                        &pool, &dir, task_id, &name, &mime, &path,
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                this.attachment_busy = false;
+                if let Err(error) = result {
+                    this.error = Some(format!("附件上传失败：{error}"));
+                }
+                this.reload_detail(cx);
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 打开附件：图片 ≤12MB 走应用内预览；其余（或超大图片）导出到数据目录
+    /// cache 后交系统默认程序（与 React lightbox 阈值一致，避免大图顶穿内存）。
+    fn open_attachment(&mut self, att: TaskAttachmentView, cx: &mut Context<Self>) {
+        if att.is_local_cached == 0 {
+            self.error = Some("附件尚未从云端同步到本机，请稍后等待后台同步。".to_string());
+            cx.notify();
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.handle.clone();
+        let dir = crate::service::attachments_dir();
+        let hash = att.hash.clone();
+        let name = att.original_name.clone();
+        let is_image = att.mime_type.starts_with("image/");
+        if is_image && att.size_bytes <= 12 * 1024 * 1024 {
+            cx.spawn(async move |this, cx| {
+                let bytes = handle
+                    .spawn(async move {
+                        asset_api::read_task_attachment(&pool, &dir, &hash)
+                            .await
+                            .map_err(|error| error.to_string())
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result);
+                let bytes = match bytes {
+                    Ok(bytes) => bytes,
+                    Err(message) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.error = Some(format!("打开附件失败：{message}"));
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
+                let decoded = cx
+                    .background_executor()
+                    .spawn(async move {
+                        image::load_from_memory(&bytes).ok().map(|image| {
+                            let rgba = image.into_rgba8();
+                            let (width, height) = rgba.dimensions();
+                            (rgba, width, height)
+                        })
+                    })
+                    .await;
+                this.update(cx, move |this, cx| {
+                    match decoded {
+                        Some((rgba, width, height)) => {
+                            this.preview_image = Some((
+                                name,
+                                Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(rgba)])),
+                                width,
+                                height,
+                            ));
+                        }
+                        None => this.error = Some("图片解码失败（格式不受支持）".to_string()),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, ext)| format!(".{ext}"))
+            .unwrap_or_default();
+        let cache_dir = crate::service::resolve_data_dir().join("cache");
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let short_hash: String = hash.chars().take(12).collect();
+        let target = cache_dir.join(format!("orbit-preview-{short_hash}{extension}"));
+        let target_for_open = target.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    asset_api::export_task_attachment(&pool, &dir, &hash, &target)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                match result {
+                    Ok(_) => open_path_with_shell(&target_for_open),
+                    Err(error) => this.error = Some(format!("打开附件失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove_attachment(&mut self, link_id: i64, cx: &mut Context<Self>) {
+        self.attachment_confirm = None;
+        self.spawn_write(cx, move |pool| async move {
+            asset_api::remove_task_attachment(&pool, link_id)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 附件区：行内展示文件名/大小/本地缓存状态，点击预览，行尾删除（内联确认）。
+    fn render_attachments(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.attachment_busy;
+        let _ = busy;
+        let add = widgets::icon_button(p, "attachment-add", "icons/plus.svg", 14., false)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.pick_attachment(cx);
+            }));
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .child(Self::section_header(
+                p,
+                "icons/paperclip.svg",
+                "附件",
+                Some(add.into_any_element()),
+            ));
+
+        if self.attachments.is_empty() {
+            section = section.child(Self::muted_hint(p, "暂无附件"));
+            return section.into_any_element();
+        }
+
+        for att in self.attachments.clone() {
+            let link_id = att.link_id;
+            let local = att.is_local_cached != 0;
+            let is_image = att.mime_type.starts_with("image/");
+            let size_label = if local {
+                crate::logic::format_size(att.size_bytes)
+            } else {
+                "未同步".to_string()
+            };
+            let att_for_open = att.clone();
+            let mut row = div()
+                .id(("attachment-row", link_id as usize))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .rounded(px(theme::RADIUS_SM))
+                .px(px(SPACE_SM))
+                .py(px(SPACE_XS))
+                .cursor_pointer()
+                .hover(|style| style.bg(p.hover))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.attachment_confirm = None;
+                    this.open_attachment(att_for_open.clone(), cx);
+                }))
+                .child(widgets::icon(
+                    if is_image {
+                        "icons/file-image.svg"
+                    } else {
+                        "icons/file.svg"
+                    },
+                    14.,
+                    p.muted,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(FONT_XS))
+                        .text_color(if local { p.ink } else { p.muted })
+                        .child(att.original_name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(if local { p.faint } else { p.muted })
+                        .child(size_label),
+                );
+
+            if self.attachment_confirm == Some(link_id) {
+                row = row
+                    .child(
+                        Button::new("attachment-remove-cancel")
+                            .ghost()
+                            .h(px(24.))
+                            .px(px(SPACE_MD))
+                            .text_size(px(FONT_XS))
+                            .label("取消")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.attachment_confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("attachment-remove-confirm")
+                            .danger()
+                            .h(px(24.))
+                            .px(px(SPACE_MD))
+                            .text_size(px(FONT_XS))
+                            .label("删除")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.remove_attachment(link_id, cx);
+                            })),
+                    );
+            } else {
+                row = row.child(
+                    widgets::icon_button(
+                        p,
+                        ("attachment-remove", link_id as usize),
+                        "icons/trash.svg",
+                        14.,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.attachment_confirm = Some(link_id);
+                        cx.notify();
+                    })),
+                );
+            }
+            section = section.child(row);
+        }
+        section.into_any_element()
     }
 
     fn duplicate_task(&mut self, cx: &mut Context<Self>) {
@@ -1510,6 +1860,12 @@ impl DetailDrawer {
                             },
                         ));
                     }
+                    let entity = entity.clone();
+                    menu = menu.item(PopupMenuItem::new("自定义…").on_click(
+                        move |_, _window, cx| {
+                            entity.update(cx, |this, cx| this.open_date_picker(true, cx));
+                        },
+                    ));
                     menu
                 },
                 cx,
@@ -1540,6 +1896,12 @@ impl DetailDrawer {
                                 },
                             ));
                     }
+                    let entity = entity.clone();
+                    menu = menu.item(PopupMenuItem::new("自定义…").on_click(
+                        move |_, _window, cx| {
+                            entity.update(cx, |this, cx| this.open_date_picker(false, cx));
+                        },
+                    ));
                     menu
                 },
                 cx,
@@ -2339,6 +2701,7 @@ impl DetailDrawer {
         body = body.child(self.render_description(p, cx));
         body = body.child(self.render_subtasks(p, cx));
         body = body.child(self.render_labels(p, cx));
+        body = body.child(self.render_attachments(p, cx));
         body = body.child(self.render_meta_sections(p, cx));
         body.into_any_element()
     }
@@ -2379,8 +2742,52 @@ impl Render for DetailDrawer {
         }
 
         let panel = self.render_panel(cx);
+        let lightbox = self.preview_image.as_ref().map(|(name, image, width, height)| {
+            let max_width = 316.0_f32;
+            let scale = (max_width / *width as f32)
+                .min(420.0 / *height as f32)
+                .min(1.0);
+            let w = (*width as f32 * scale).max(1.0);
+            let h = (*height as f32 * scale).max(1.0);
+            let name = name.clone();
+            div()
+                .id("detail-lightbox")
+                .absolute()
+                .inset_0()
+                .bg(Hsla::from(rgb(0x000000)).opacity(0.72))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(SPACE_MD))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                        this.preview_image = None;
+                        cx.notify();
+                    }),
+                )
+                .child(img(image.clone()).w(px(w)).h(px(h)))
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .text_color(Hsla::from(rgb(0xFFFFFF)))
+                        .child(SharedString::from(name)),
+                )
+                .into_any_element()
+        });
+
         if self.inline {
-            return panel;
+            let mut root = div()
+                .relative()
+                .w_full()
+                .h_full()
+                .child(panel)
+                .child(self.date_picker.clone());
+            if let Some(lightbox) = lightbox {
+                root = root.child(lightbox);
+            }
+            return root.into_any_element();
         }
 
         // 独立浮层模式：左侧半透明遮罩（点击关闭）+ 右侧固定宽抽屉。
@@ -2394,13 +2801,44 @@ impl Render for DetailDrawer {
                 cx.listener(|this, _: &MouseDownEvent, _window, cx| this.close(cx)),
             );
 
-        div()
+        let mut root = div()
             .absolute()
             .inset_0()
             .flex()
             .justify_end()
             .child(mask)
             .child(panel)
-            .into_any_element()
+            .child(self.date_picker.clone());
+        if let Some(lightbox) = lightbox {
+            root = root.child(lightbox);
+        }
+        root.into_any_element()
     }
 }
+
+/// 系统默认程序打开文件（附件预览导出后用；仅 Windows 目标）。
+#[cfg(target_os = "windows")]
+fn open_path_with_shell(path: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_path_with_shell(_path: &std::path::Path) {}

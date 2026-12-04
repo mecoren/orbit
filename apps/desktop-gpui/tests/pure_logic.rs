@@ -306,3 +306,89 @@ fn updater_version_comparison() {
     assert!(!orbit_gpui::updater::is_newer("0.1.3", "0.1.4"));
     assert!(orbit_gpui::updater::versions_equivalent("v1.2.3", "1.2.3"));
 }
+
+#[test]
+fn attachment_mime_and_size_formatting() {
+    use orbit_gpui::logic::{format_size, mime_from_name};
+    assert_eq!(mime_from_name("截图.PNG"), "image/png");
+    assert_eq!(mime_from_name("report.final.pdf"), "application/pdf");
+    assert_eq!(mime_from_name("noext"), "application/octet-stream");
+    assert_eq!(format_size(512), "512 B");
+    assert_eq!(format_size(1536), "1.5 KB");
+    assert_eq!(format_size(3 * 1024 * 1024), "3.0 MB");
+}
+
+
+#[test]
+fn template_payload_parsing() {
+    use orbit_gpui::logic::{parse_template_payload, template_due_date};
+    let payload = r#"{"title":"周报","notes":"本周进展","priority":3,"due_offset_days":2,"subtasks":["收集数据","写总结"],"unknown":1}"#;
+    let parsed = parse_template_payload(payload).expect("合法 payload");
+    assert_eq!(parsed.title.as_deref(), Some("周报"));
+    assert_eq!(parsed.notes.as_deref(), Some("本周进展"));
+    assert_eq!(parsed.priority, Some(3));
+    assert_eq!(parsed.due_offset_days, Some(2));
+    assert_eq!(parsed.subtasks.len(), 2);
+    assert!(parse_template_payload("not-json").is_none());
+    assert!(parse_template_payload("[1,2]").is_none());
+    // 截止偏移按本地日界（当天零点 + N 天），跨时区不漂移。
+    let due = template_due_date(2);
+    assert_eq!(due % 86_400_000, 0);
+}
+
+#[test]
+fn saved_filter_conditions_match() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{
+        matches_saved_filter, parse_saved_filter_conditions, SavedFilterConditions,
+    };
+    let task = TodoTaskListItem {
+        id: 7,
+        title: "写周报".into(),
+        description: None,
+        project_id: Some(3),
+        priority: 4,
+        status: "doing".into(),
+        done: 0,
+        done_at: None,
+        due_date: Some(1_000),
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: 1.0,
+        is_favorite: 1,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 500,
+        updated_at: 500,
+    };
+    let conditions = parse_saved_filter_conditions(
+        r#"{"status":"doing","priority_min":3,"project_ids":[3],"label_ids":[9],"due_within_days":1,"favorite_only":true}"#,
+    )
+    .expect("合法条件");
+    assert!(matches_saved_filter(
+        &task,
+        &conditions,
+        1_000 - 86_400_000,
+        &[9, 12],
+        false,
+        true,
+        false
+    ));
+    // 标签不含 9 → 不命中；逾期条件在未完成且 due < 今天零点时命中。
+    assert!(!matches_saved_filter(&task, &conditions, 1_000 - 86_400_000, &[12], false, true, false));
+    let overdue = parse_saved_filter_conditions(r#"{"due_overdue":true}"#).unwrap();
+    assert!(matches_saved_filter(&task, &overdue, 2_000, &[], false, false, false));
+    let bad = SavedFilterConditions::default();
+    assert!(matches_saved_filter(&task, &bad, 0, &[], false, false, false));
+}
+
+#[test]
+fn midpoint_positions() {
+    use orbit_gpui::logic::midpoint;
+    assert_eq!(midpoint(None, None), 50_000.0);
+    assert_eq!(midpoint(Some(0.0), Some(100.0)), 50.0);
+    assert_eq!(midpoint(Some(10.0), None), 50_005.0);
+    assert_eq!(midpoint(None, Some(10.0)), 5.0);
+}

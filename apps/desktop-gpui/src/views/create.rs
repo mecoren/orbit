@@ -36,6 +36,8 @@ use orbit_core::models::business::{
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
+use crate::views::date_picker::{DatePicker, DatePickerEvent};
+
 /// 抽屉宽度：规格 max-w-xl = 576px，取 560 留出圆角观感（与详情抽屉同档）。
 const DRAWER_WIDTH: f32 = 560.0;
 
@@ -107,7 +109,7 @@ fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
         .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
 }
 
-/// 截止/开始快捷档（完整日期时间选择器待补）：今天/明天/本周末 18:00 + 清除。
+/// 截止/开始快捷档（「自定义…」打开完整日期时间选择器）：今天/明天/本周末 18:00 + 清除。
 fn quick_dates() -> Vec<(String, Option<i64>)> {
     vec![
         ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
@@ -166,6 +168,9 @@ pub struct CreateDrawer {
     subtask_input: Entity<InputState>,
     /// 草稿提醒（绝对毫秒；None = 不提醒）。
     reminder_at: Option<i64>,
+    /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
+    date_picker: Entity<DatePicker>,
+    picker_due: bool,
     project_id: Option<i64>,
     priority: i32,
     status: String,
@@ -194,6 +199,7 @@ impl CreateDrawer {
         let duration = cx.new(|cx| InputState::new(window, cx).placeholder("未设置"));
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
+        let date_picker = cx.new(DatePicker::new);
 
         let mut this = Self {
             handle,
@@ -210,6 +216,8 @@ impl CreateDrawer {
             subtasks: Vec::new(),
             subtask_input,
             reminder_at: None,
+            date_picker: date_picker.clone(),
+            picker_due: true,
             project_id: None,
             priority: 0,
             status: "pending".to_string(),
@@ -243,6 +251,20 @@ impl CreateDrawer {
             },
         );
         this.subscriptions.push(sub_sub);
+        let picker_sub = cx.subscribe_in(
+            &date_picker,
+            window,
+            |this, _, event: &DatePickerEvent, _window, cx| {
+                if let DatePickerEvent::Picked(value) = event {
+                    if this.picker_due {
+                        this.set_due_date(*value, cx);
+                    } else {
+                        this.set_start_date(*value, cx);
+                    }
+                }
+            },
+        );
+        this.subscriptions.push(picker_sub);
         this
     }
 
@@ -256,6 +278,7 @@ impl CreateDrawer {
         labels: Vec<TodoLabel>,
         default_project: Option<i64>,
         default_due: Option<i64>,
+        preset: Option<logic::TemplatePayload>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -277,10 +300,36 @@ impl CreateDrawer {
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
-        self.title
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.description
-            .update(cx, |state, cx| state.set_value("", window, cx));
+
+        // 模板套用：模板 > 日历右键 > 视图默认（React `template-apply.ts` 同序）。
+        // 缺键 = 保持表单默认，不把空值写回草稿。
+        let (preset_title, preset_notes, preset_priority, preset_due, preset_subtasks) =
+            preset.map_or_else(
+                || (None, None, None, None, Vec::new()),
+                |preset| {
+                    (
+                        preset.title,
+                        preset.notes,
+                        preset.priority,
+                        preset.due_offset_days.map(logic::template_due_date),
+                        preset.subtasks,
+                    )
+                },
+            );
+        if let Some(priority) = preset_priority {
+            self.priority = priority.clamp(0, 5);
+        }
+        if let Some(due) = preset_due {
+            self.due_date = Some(due);
+        }
+        self.subtasks = preset_subtasks;
+
+        self.title.update(cx, |state, cx| {
+            state.set_value(preset_title.unwrap_or_default(), window, cx)
+        });
+        self.description.update(cx, |state, cx| {
+            state.set_value(preset_notes.unwrap_or_default(), window, cx)
+        });
         self.duration
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.subtask_input
@@ -466,6 +515,16 @@ impl CreateDrawer {
 
     fn set_project(&mut self, project_id: Option<i64>, cx: &mut Context<Self>) {
         self.project_id = project_id;
+        cx.notify();
+    }
+
+    /// 打开日期时间选择器（due = true 写截止，false 写开始）。
+    fn open_date_picker(&mut self, due: bool, cx: &mut Context<Self>) {
+        self.picker_due = due;
+        let current = if due { self.due_date } else { self.start_date };
+        let title = if due { "截止日期" } else { "开始日期" };
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(current, title, cx));
         cx.notify();
     }
 
@@ -857,6 +916,10 @@ impl CreateDrawer {
                     entity.update(cx, |this, cx| this.set_due_date(value, cx));
                 }));
             }
+            let entity = entity.clone();
+            menu = menu.item(PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
+                entity.update(cx, |this, cx| this.open_date_picker(true, cx));
+            }));
             menu
         };
         let due_cell = {
@@ -889,6 +952,10 @@ impl CreateDrawer {
                     entity.update(cx, |this, cx| this.set_start_date(value, cx));
                 }));
             }
+            let entity = entity.clone();
+            menu = menu.item(PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
+                entity.update(cx, |this, cx| this.open_date_picker(false, cx));
+            }));
             menu
         };
         let start_cell = {
@@ -1403,16 +1470,18 @@ impl Render for CreateDrawer {
             .child(mask)
             .child(panel);
         // Esc 兜底（Input 内部会消费 escape，焦点在输入框时可能不触发，属已知差异）。
-        root = root.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
-                if this.confirm_discard {
-                    this.confirm_discard = false;
-                    cx.notify();
-                } else {
-                    this.request_close(window, cx);
+        root = root
+            .child(self.date_picker.clone())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    if this.confirm_discard {
+                        this.confirm_discard = false;
+                        cx.notify();
+                    } else {
+                        this.request_close(window, cx);
+                    }
                 }
-            }
-        }));
+            }));
         root.into_any_element()
     }
 }

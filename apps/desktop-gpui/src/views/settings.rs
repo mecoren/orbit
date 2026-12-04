@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -90,6 +90,7 @@ pub enum SettingsSection {
     Backup,
     Shortcuts,
     Templates,
+    SyncConflicts,
     Notifications,
     Diagnostics,
     About,
@@ -97,7 +98,7 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     /// 全部分区（导航顺序）。
-    pub const ALL: [SettingsSection; 12] = [
+    pub const ALL: [SettingsSection; 13] = [
         Self::Appearance,
         Self::Data,
         Self::Todo,
@@ -107,6 +108,7 @@ impl SettingsSection {
         Self::Backup,
         Self::Shortcuts,
         Self::Templates,
+        Self::SyncConflicts,
         Self::Notifications,
         Self::Diagnostics,
         Self::About,
@@ -124,6 +126,7 @@ impl SettingsSection {
             Self::Backup => "备份",
             Self::Shortcuts => "快捷键",
             Self::Templates => "模板",
+            Self::SyncConflicts => "冲突记录",
             Self::Notifications => "通知",
             Self::Diagnostics => "诊断",
             Self::About => "关于",
@@ -142,6 +145,7 @@ impl SettingsSection {
             Self::Backup => "icons/archive.svg",
             Self::Shortcuts => "icons/keyboard.svg",
             Self::Templates => "icons/file-text.svg",
+            Self::SyncConflicts => "icons/git-compare.svg",
             Self::Notifications => "icons/bell.svg",
             Self::Diagnostics => "icons/stethoscope.svg",
             Self::About => "icons/info.svg",
@@ -160,6 +164,7 @@ impl SettingsSection {
             Self::Backup => "settings-nav-backup",
             Self::Shortcuts => "settings-nav-shortcuts",
             Self::Templates => "settings-nav-templates",
+            Self::SyncConflicts => "settings-nav-sync-conflicts",
             Self::Notifications => "settings-nav-notifications",
             Self::Diagnostics => "settings-nav-diagnostics",
             Self::About => "settings-nav-about",
@@ -203,6 +208,21 @@ pub struct SettingsPage {
     settings: Settings,
     /// 当前选中的分区。
     section: SettingsSection,
+    /// 分区搜索框（只过滤左侧导航，不改变当前内容）。
+    section_search: Entity<InputState>,
+    /// 未引用附件数（None = 尚未扫描）。
+    unused_attachments: Option<usize>,
+    /// 同步冲突记录（仅本地留档，不随同步）。
+    conflicts: Vec<orbit_core::api::sync_conflict_api::SyncConflict>,
+    conflicts_loaded: bool,
+    /// 冲突行内确认：(记录 id, true = 恢复 / false = 忽略)。
+    confirm_conflict: Option<(i64, bool)>,
+    /// 清空冲突记录的行内确认。
+    confirm_clear_conflicts: bool,
+    /// 清理未引用附件的行内确认态。
+    confirm_clean_unused: bool,
+    /// 子实体订阅（输入框变化 → 重绘导航过滤）。
+    subscriptions: Vec<Subscription>,
     /// 宿主注入的库统计。
     stats: DataStats,
     /// 数据目录（用于「打开数据目录」与只读展示）。
@@ -301,6 +321,13 @@ impl SettingsPage {
                 .placeholder("新主密码（至少 8 位）")
                 .masked(true)
         });
+        let section_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置…"));
+        let section_search_sub = cx.subscribe_in(
+            &section_search,
+            window,
+            |_this, _, _event: &InputEvent, _window, cx| cx.notify(),
+        );
         let confirm_password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("再次输入新主密码")
@@ -321,6 +348,7 @@ impl SettingsPage {
                     "backup" => Some(SettingsSection::Backup),
                     "shortcuts" => Some(SettingsSection::Shortcuts),
                     "templates" => Some(SettingsSection::Templates),
+                    "conflicts" => Some(SettingsSection::SyncConflicts),
                     "notifications" => Some(SettingsSection::Notifications),
                     "diagnostics" => Some(SettingsSection::Diagnostics),
                     "about" => Some(SettingsSection::About),
@@ -365,6 +393,14 @@ impl SettingsPage {
             update_downloading: false,
             changelog_open: None,
             section_message: None,
+            section_search,
+            unused_attachments: None,
+            confirm_clean_unused: false,
+            conflicts: Vec::new(),
+            conflicts_loaded: false,
+            confirm_conflict: None,
+            confirm_clear_conflicts: false,
+            subscriptions: vec![section_search_sub],
         }
     }
 
@@ -424,6 +460,7 @@ impl SettingsPage {
             match section {
                 SettingsSection::Calendar => self.load_holidays(cx),
                 SettingsSection::Templates => self.load_templates(cx),
+                SettingsSection::SyncConflicts => self.load_conflicts(cx),
                 SettingsSection::Notifications => self.load_notifications(cx),
                 SettingsSection::Diagnostics => self.load_diagnostics(cx),
                 _ => {}
@@ -1078,6 +1115,381 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// 扫描未引用附件（账本行无存活任务关联；只读）。
+    fn scan_unused_attachments(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    orbit_core::api::asset_api::list_unused_attachments(&pool)
+                        .await
+                        .map(|rows| rows.len())
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(count) => {
+                        this.unused_attachments = Some(count);
+                        this.section_message = Some(if count == 0 {
+                            "没有未引用的附件".into()
+                        } else {
+                            format!("发现 {count} 个未引用附件")
+                        });
+                    }
+                    Err(error) => this.error = Some(format!("扫描附件失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 清理未引用附件（执行时 core 复核关联，避免过期清单误删活跃附件）。
+    fn clean_unused_attachments(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        let attachments = self
+            .data_dir
+            .join("attachments")
+            .to_string_lossy()
+            .into_owned();
+        self.confirm_clean_unused = false;
+        cx.spawn(async move |this, cx| {
+            let cleaned = handle
+                .spawn(async move {
+                    let rows = orbit_core::api::asset_api::list_unused_attachments(&pool)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    let hashes: Vec<String> =
+                        rows.into_iter().map(|row| row.hash).collect();
+                    if hashes.is_empty() {
+                        return Ok::<usize, String>(0);
+                    }
+                    orbit_core::api::asset_api::delete_unused_attachments(
+                        &pool, &attachments, &hashes,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match cleaned {
+                    Ok(count) => {
+                        this.section_message = Some(format!("已清理 {count} 个未引用附件"));
+                        this.unused_attachments = Some(0);
+                    }
+                    Err(error) => this.error = Some(format!("清理附件失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 同步冲突记录（本地留档；`unresolved` 行可恢复为败方版本或忽略）。
+    fn load_conflicts(&mut self, cx: &mut Context<Self>) {
+        if self.conflicts_loaded {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.conflicts_loaded = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    orbit_core::api::sync_conflict_api::list_conflicts(&pool, None, 200, 0)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(conflicts) => this.conflicts = conflicts,
+                    Err(error) => {
+                        this.conflicts_loaded = false;
+                        this.error = Some(format!("加载冲突记录失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn reload_conflicts(&mut self, cx: &mut Context<Self>) {
+        self.conflicts_loaded = false;
+        self.load_conflicts(cx);
+    }
+
+    fn resolve_conflict(&mut self, id: i64, restore: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        self.confirm_conflict = None;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    if restore {
+                        orbit_core::api::sync_conflict_api::restore_conflict(&pool, id)
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    } else {
+                        orbit_core::api::sync_conflict_api::dismiss_conflict(&pool, id)
+                            .await
+                            .map_err(|error| error.to_string())
+                    }
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.section_message = Some(if restore {
+                            "已恢复为败方版本；下次同步以该版本为准".into()
+                        } else {
+                            "已忽略该冲突记录".into()
+                        });
+                        if restore {
+                            cx.emit(SettingsEvent::DataChanged);
+                        }
+                        this.reload_conflicts(cx);
+                    }
+                    Err(error) => {
+                        this.error = Some(format!("处理冲突失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn clear_conflicts(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        self.confirm_clear_conflicts = false;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::sync_conflict_api::clear_conflicts(&pool, None)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(count) => {
+                        this.section_message = Some(format!("已清空冲突记录（{count} 条）"));
+                        this.reload_conflicts(cx);
+                    }
+                    Err(error) => this.error = Some(format!("清空冲突记录失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn conflicts_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut card = widgets::card(p).child(card_header(
+            p,
+            "冲突记录",
+            "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
+        ));
+
+        if self.conflicts.is_empty() {
+            card = card.child(
+                div()
+                    .py(px(SPACE_XXL))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(if self.conflicts_loaded {
+                        "没有冲突记录"
+                    } else {
+                        "正在加载冲突记录…"
+                    }),
+            );
+        } else {
+            for conflict in self.conflicts.clone() {
+                let id = conflict.id;
+                let pending = conflict.resolution == "unresolved";
+                let resolution = match conflict.resolution.as_str() {
+                    "restored" => "已恢复",
+                    "dismissed" => "已忽略",
+                    _ => "待处理",
+                };
+                let table = conflict_table_label(&conflict.table_name);
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(SPACE_SM))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.ink)
+                                    .child(format!("{table} · {}", conflict.record_title)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(format!(
+                                        "{} · {}",
+                                        resolution,
+                                        crate::date_utils::format_date_time(conflict.created_at)
+                                    )),
+                            ),
+                    );
+                if pending {
+                    if self.confirm_conflict == Some((id, true))
+                        || self.confirm_conflict == Some((id, false))
+                    {
+                        let restore = self.confirm_conflict.is_some_and(|(_, restore)| restore);
+                        row = row
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("conflict-cancel", id as usize),
+                                    "取消",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_conflict = None;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("conflict-confirm", id as usize),
+                                    if restore { "确认恢复" } else { "确认忽略" },
+                                    if restore {
+                                        ButtonKind::Primary
+                                    } else {
+                                        ButtonKind::DangerGhost
+                                    },
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.resolve_conflict(id, restore, cx);
+                                })),
+                            );
+                    } else {
+                        row = row
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("conflict-restore", id as usize),
+                                    "恢复",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_conflict = Some((id, true));
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("conflict-dismiss", id as usize),
+                                    "忽略",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_conflict = Some((id, false));
+                                    cx.notify();
+                                })),
+                            );
+                    }
+                }
+                card = card.child(row);
+            }
+        }
+
+        let mut footer = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .px(px(SPACE_LG))
+            .py(px(SPACE_MD));
+        footer = footer.child(
+            div()
+                .flex_1()
+                .text_size(px(FONT_TINY))
+                .text_color(p.faint)
+                .child("清空只删除本地留档，不影响业务数据。"),
+        );
+        if self.confirm_clear_conflicts {
+            footer = footer
+                .child(
+                    widgets::button(p, "conflicts-clear-cancel", "取消", ButtonKind::Ghost)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.confirm_clear_conflicts = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    widgets::button(
+                        p,
+                        "conflicts-clear-confirm",
+                        "确认清空",
+                        ButtonKind::DangerGhost,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.clear_conflicts(cx)
+                    })),
+                );
+        } else if !self.conflicts.is_empty() {
+            footer = footer.child(
+                widgets::button(p, "conflicts-clear", "清空记录", ButtonKind::DangerGhost)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.confirm_clear_conflicts = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        card.child(footer).into_any_element()
+    }
+
     /// 内容区按分区分发渲染。
     fn render_section(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
@@ -1090,6 +1502,7 @@ impl SettingsPage {
             SettingsSection::Backup => self.backup_card(p, cx),
             SettingsSection::Shortcuts => shortcuts_card(p),
             SettingsSection::Templates => self.templates_card(p, cx),
+            SettingsSection::SyncConflicts => self.conflicts_card(p, cx),
             SettingsSection::Notifications => self.notifications_card(p, cx),
             SettingsSection::Diagnostics => self.diagnostics_card(p, cx),
             SettingsSection::About => self.about_card(p, cx),
@@ -1559,6 +1972,81 @@ impl SettingsPage {
                                     cx.notify();
                                 })),
                         ),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "附件缓存")).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(match self.unused_attachments {
+                                    Some(0) => "没有未引用附件".to_string(),
+                                    Some(count) => format!("{count} 个未引用附件"),
+                                    None => "尚未扫描".to_string(),
+                                }),
+                        )
+                        .when(self.confirm_clean_unused, |row| {
+                            row.child(
+                                widgets::button(
+                                    p,
+                                    "settings-unused-cancel",
+                                    "取消",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_clean_unused = false;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "settings-unused-confirm",
+                                    "确认清理",
+                                    ButtonKind::DangerGhost,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.clean_unused_attachments(cx)
+                                })),
+                            )
+                        })
+                        .when(!self.confirm_clean_unused, |row| {
+                            row.child(
+                                widgets::button(
+                                    p,
+                                    "settings-unused-scan",
+                                    "扫描",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.scan_unused_attachments(cx)
+                                })),
+                            )
+                            .when(self.unused_attachments.is_some_and(|count| count > 0), |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "settings-unused-clean",
+                                        "清理",
+                                        ButtonKind::DangerGhost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_clean_unused = true;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            })
+                        }),
                 ),
             )
             .child(info_row(
@@ -2317,7 +2805,28 @@ impl Render for SettingsPage {
                     .text_color(palette.ink)
                     .child("设置"),
             )
-            .children(SettingsSection::ALL.iter().map(|section| {
+            .child(
+                div()
+                    .mx(px(SPACE_SM))
+                    .mb(px(SPACE_SM))
+                    .h(px(30.))
+                    .px(px(SPACE_SM))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(palette.stroke)
+                    .bg(palette.control)
+                    .flex()
+                    .items_center()
+                    .child(
+                        Input::new(&self.section_search)
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+            )
+            .children(SettingsSection::ALL.iter().filter(|section| {
+                let query = self.section_search.read(cx).value().trim().to_lowercase();
+                query.is_empty() || section.label().to_lowercase().contains(&query)
+            }).map(|section| {
                 let section = *section;
                 let active = section == current;
                 nav_item(
@@ -2377,6 +2886,24 @@ impl Render for SettingsPage {
 }
 
 /// 左侧导航项：44px 行高，选中态 accent 软底 + accent 文字 + 左侧无竖条（与移动端设置页同语言）。
+/// 冲突表名 → 中文（未收录回落原始表名，不隐藏信息）。
+fn conflict_table_label(table: &str) -> &str {
+    match table {
+        "todo_projects" => "项目",
+        "todo_tasks" => "任务",
+        "todo_subtasks" => "子任务",
+        "todo_labels" => "标签",
+        "todo_task_labels" => "任务标签",
+        "todo_comments" => "评论",
+        "todo_task_relations" => "任务关系",
+        "todo_reminders" => "提醒",
+        "todo_task_attachments" => "附件关联",
+        "todo_saved_filters" => "筛选器",
+        "todo_templates" => "任务模板",
+        other => other,
+    }
+}
+
 fn nav_item(
     p: &Palette,
     section: SettingsSection,

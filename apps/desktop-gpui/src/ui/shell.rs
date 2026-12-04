@@ -157,6 +157,7 @@ pub fn nav_row(
         palette.muted
     });
 
+    let label: SharedString = label.into();
     let mut row = div()
         .id(id)
         .relative()
@@ -171,6 +172,8 @@ pub fn nav_row(
         .text_color(fg)
         .text_size(px(FONT_SM))
         .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(label.clone())
         .hover(move |style| style.bg(palette.hover).text_color(palette.ink))
         .child(widgets::icon(icon_path, ICON_MD, icon_color))
         .child(
@@ -183,7 +186,7 @@ pub fn nav_row(
                 } else {
                     WEIGHT_MEDIUM
                 }))
-                .child(label.into()),
+                .child(label),
         );
 
     if let Some(count) = count {

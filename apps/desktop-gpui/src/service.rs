@@ -17,7 +17,7 @@ use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
 use orbit_core::models::business::{
     ListFilter, TodoLabel, TodoProject, TodoProjectCreateInput, TodoTaskCreateInput,
-    TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput,
+    TodoSavedFilter, TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Runtime;
@@ -68,6 +68,14 @@ struct DataDirOverride {
     data_dir: String,
 }
 
+/// 附件目录（与 Tauri `sync_runtime::attachments_dir` 同口径：数据目录/attachments）。
+pub fn attachments_dir() -> String {
+    resolve_data_dir()
+        .join("attachments")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// 启动结果：已设置主密码则停在解锁页，否则直接打开明文库并装载首屏快照。
 // Ready 分支内联 7 路快照（含 Vec/HashMap），与空分支体积差 200+ 字节；
 // 装箱会把每次启动的构造变成两次分配，而 BootOutcome 单次构造即丢弃，
@@ -112,6 +120,17 @@ pub struct Snapshot {
     /// 装载快照时一次取全量（core 内置表 + 本地缓存合并结果，数百行量级），
     /// 日历与右侧当日列表共用同一份只读映射。
     pub holidays: std::collections::HashMap<String, (bool, String)>,
+    /// 任务模板全集（新建抽屉「从模板填充」与工具栏模板菜单共用）。
+    pub templates: Vec<TodoTemplate>,
+    /// 保存筛选器全集（侧栏筛选器组）。
+    pub saved_filters: Vec<TodoSavedFilter>,
+    /// 任务 → 全部标签 id（保存筛选器 label_ids 维度用；看板主标签另见
+    /// `task_primary_label`）。
+    pub task_label_index: std::collections::HashMap<i64, Vec<i64>>,
+    /// 有提醒 / 有附件 / 有未完成子任务的任务 id 集（筛选器存在性维度）。
+    pub reminder_task_ids: std::collections::HashSet<i64>,
+    pub attachment_task_ids: std::collections::HashSet<i64>,
+    pub open_subtask_task_ids: std::collections::HashSet<i64>,
 }
 
 /// 进程内核心服务：唯一 tokio runtime + 当前数据库连接池。
@@ -275,6 +294,11 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         }
     }
 
+    // 模板快照：失败不阻断首屏（只影响「从模板新建」入口）。
+    let templates = orbit_core::api::template_api::list_templates(pool)
+        .await
+        .unwrap_or_default();
+
     // 节假日快照：失败不阻断首屏（日历只是少一层徽标，不影响任务数据）。
     let holidays = orbit_core::api::holiday_api::list_holidays(pool)
         .await
@@ -287,14 +311,39 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
 
     // 标签归属投影：看板「按标签」分列要每个任务的主标签；core 已按
     // 最小 label id 升序输出分组，这里只取每组第一条（= 最小 id）。
+    let mut task_label_index: std::collections::HashMap<i64, Vec<i64>> =
+        std::collections::HashMap::new();
     let task_primary_label = orbit_core::api::todo_api::task_labels_projection(pool)
         .await
         .map(|groups| {
             groups
                 .into_iter()
-                .filter_map(|group| group.labels.first().map(|chip| (group.task_id, chip.id)))
+                .filter_map(|group| {
+                    task_label_index.insert(
+                        group.task_id,
+                        group.labels.iter().map(|chip| chip.id).collect(),
+                    );
+                    group.labels.first().map(|chip| (group.task_id, chip.id))
+                })
                 .collect()
         })
+        .unwrap_or_default();
+
+    // 保存筛选器与存在性投影：失败不阻断首屏。
+    let saved_filters = orbit_core::api::saved_filter_api::list_saved_filters(pool)
+        .await
+        .unwrap_or_default();
+    let reminder_task_ids = orbit_core::api::todo_api::task_reminders_projection(pool)
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .unwrap_or_default();
+    let attachment_task_ids = orbit_core::api::todo_api::task_attachment_flags(pool)
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .unwrap_or_default();
+    let open_subtask_task_ids = orbit_core::api::todo_api::task_open_subtask_flags(pool)
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
 
     Ok(Snapshot {
@@ -313,6 +362,12 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         tasks,
         task_primary_label,
         holidays,
+        templates,
+        saved_filters,
+        task_label_index,
+        reminder_task_ids,
+        attachment_task_ids,
+        open_subtask_task_ids,
     })
 }
 
@@ -339,7 +394,7 @@ pub async fn uncomplete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
 
 /// 更新输入的「全空」基底：`TodoTaskUpdateInput` 没有 Default 实现，
 /// 由这里集中维护字段清单（core 增字段时编译失败，强制同步）。
-fn empty_task_update() -> TodoTaskUpdateInput {
+pub fn empty_task_update() -> TodoTaskUpdateInput {
     TodoTaskUpdateInput {
         title: None,
         description: None,

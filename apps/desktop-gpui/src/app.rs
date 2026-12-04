@@ -24,7 +24,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use orbit_core::models::business::{TodoProject, TodoTask, TodoTaskListItem};
+use orbit_core::api::business_api;
+use orbit_core::models::business::{
+    TodoProject, TodoTask, TodoTaskLabelCreateInput, TodoTaskListItem, TodoTaskUpdateInput,
+};
 use sqlx::SqlitePool;
 
 use crate::assets::APP_ICON;
@@ -108,6 +111,19 @@ struct CalendarDragPreview {
     title: String,
 }
 
+/// 列表行拖拽载荷（仅手动排序档启用；position 取中值写库）。
+struct ListDrag {
+    task_id: i64,
+    title: String,
+}
+
+/// 看板卡片拖拽载荷（跨列 = 按分组维度改写字段）。
+struct KanbanDrag {
+    task_id: i64,
+    title: String,
+    group_by: kanban_group::GroupBy,
+}
+
 impl Render for CalendarDragPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
@@ -169,6 +185,10 @@ enum ConfirmKind {
     DeleteSelected,
     Purge(i64),
     PurgeAll,
+    /// 批量彻底删除回收站选中集合。
+    PurgeSelected,
+    /// 清理已过保留期的回收站条目。
+    PurgeExpired,
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +294,15 @@ pub struct OrbitApp {
     label_manager_view: Option<Entity<LabelManager>>,
     /// 保存筛选器弹层。
     saved_filter_view: Option<Entity<SavedFilterDialog>>,
+    /// 当前生效的保存筛选器（id / 名称 / 解析后的条件；侧栏应用）。
+    active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
+    /// 行拖拽悬停位置（目标行 id, 是否落在上半区）；未拖拽 = None。
+    drag_hover: Option<(i64, bool)>,
+    /// 回收站多选集合与 Shift 区间锚点。
+    trash_selected: HashSet<i64>,
+    trash_anchor: Option<i64>,
+    /// 几何探针只打印一次（`ORBIT_GEOMETRY_PROBE=1` 时）。
+    geometry_probed: bool,
     /// 周回顾弹层。
     review_view: Option<Entity<ReviewCenter>>,
     /// 分诊弹层。
@@ -295,6 +324,8 @@ struct RowsCache {
     today_zero: i64,
     /// 分钟桶：逾期判定随真实时钟推进（最多每分钟重算一次派生列表）。
     now_bucket: i64,
+    /// 当前生效的保存筛选器（id + 条件；None = 无）。
+    active_filter: Option<(i64, logic::SavedFilterConditions)>,
     rows: std::rc::Rc<Vec<ListRow>>,
 }
 
@@ -405,6 +436,11 @@ impl OrbitApp {
             plan_day_view: None,
             label_manager_view: None,
             saved_filter_view: None,
+            active_filter: None,
+            drag_hover: None,
+            trash_selected: HashSet::new(),
+            trash_anchor: None,
+            geometry_probed: false,
             review_view: None,
             triage_view: None,
             command_view: None,
@@ -1025,6 +1061,30 @@ impl OrbitApp {
 
     /// 打开完整字段新建抽屉（Ctrl+N 与页签「新建」共用）。
     fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_create_prefilled(None, window, cx);
+    }
+
+    /// 从模板新建：payload 解析后预填草稿（解析失败按空白草稿打开，不阻断入口）。
+    fn open_create_with_template(
+        &mut self,
+        template_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let preset = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.templates.iter().find(|t| t.id == template_id))
+            .and_then(|template| logic::parse_template_payload(&template.payload));
+        self.open_create_prefilled(preset, window, cx);
+    }
+
+    fn open_create_prefilled(
+        &mut self,
+        preset: Option<logic::TemplatePayload>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pool) = self.db.clone() else {
             return;
         };
@@ -1041,7 +1101,7 @@ impl OrbitApp {
             _ => None,
         };
         view.update(cx, |drawer, cx| {
-            drawer.open(pool, projects, labels, default_project, None, window, cx)
+            drawer.open(pool, projects, labels, default_project, None, preset, window, cx)
         });
         cx.notify();
     }
@@ -1700,6 +1760,113 @@ impl OrbitApp {
         let _ = window;
     }
 
+    /// 回收站 Shift 区间锚点 → 多选集合（同刻只允许一段区间）。
+    fn toggle_trash_selected(&mut self, id: i64, shift: bool, cx: &mut Context<Self>) {
+        if shift
+            && let Some(anchor) = self.trash_anchor
+            && let Some(from) = self.trash.iter().position(|task| task.id == anchor)
+            && let Some(to) = self.trash.iter().position(|task| task.id == id)
+        {
+            let (start, end) = if from <= to { (from, to) } else { (to, from) };
+            for task in &self.trash[start..=end] {
+                self.trash_selected.insert(task.id);
+            }
+            cx.notify();
+            return;
+        }
+        if !self.trash_selected.remove(&id) {
+            self.trash_selected.insert(id);
+        }
+        self.trash_anchor = Some(id);
+        cx.notify();
+    }
+
+    /// 已过保留期的回收站条目 id（保留期 0 = 永久保留，恒空）。
+    fn expired_trash_ids(&self) -> Vec<i64> {
+        if self.trash_retention <= 0 {
+            return Vec::new();
+        }
+        let cutoff = self.now_ms() - self.trash_retention * DAY_MS;
+        self.trash
+            .iter()
+            .filter(|task| task.deleted_at.is_some_and(|at| at < cutoff))
+            .map(|task| task.id)
+            .collect()
+    }
+
+    fn restore_many(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        if ids.is_empty() {
+            return;
+        }
+        self.trash_selected.clear();
+        cx.spawn(async move |this, cx| {
+            let mut failed = 0usize;
+            for id in ids {
+                let result = handle
+                    .spawn({
+                        let pool = pool.clone();
+                        async move { service::restore_task(&pool, id).await }
+                    })
+                    .await;
+                if !matches!(result, Ok(Ok(()))) {
+                    failed += 1;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.notice = if failed == 0 {
+                    Some("已恢复选中任务".into())
+                } else {
+                    Some(format!("有 {failed} 条恢复失败").into())
+                };
+                this.refresh_trash(cx);
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn purge_many(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        self.trash_selected.clear();
+        cx.spawn(async move |this, cx| {
+            let mut failed = 0usize;
+            for id in ids {
+                let result = handle
+                    .spawn({
+                        let pool = pool.clone();
+                        async move { service::purge_task(&pool, id).await }
+                    })
+                    .await;
+                if !matches!(result, Ok(Ok(()))) {
+                    failed += 1;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.notice = if failed == 0 {
+                    Some("已彻底删除选中项".into())
+                } else {
+                    Some(format!("有 {failed} 条删除失败").into())
+                };
+                this.refresh_trash(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn restore_trash(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
@@ -2084,6 +2251,9 @@ impl OrbitApp {
     }
 
     fn selection_label(&self) -> String {
+        if let Some((_, name, _)) = &self.active_filter {
+            return name.clone();
+        }
         match self.selection {
             Selection::QuickView(view) => view.label().to_string(),
             Selection::Project(id) => self
@@ -2102,6 +2272,9 @@ impl OrbitApp {
     }
 
     fn selection_color(&self) -> Hsla {
+        if self.active_filter.is_some() {
+            return Hsla::from(rgb(state::TODO_ACCENT));
+        }
         match self.selection {
             Selection::QuickView(view) => Hsla::from(rgb(view.color())),
             Selection::Project(id) => self
@@ -2155,6 +2328,10 @@ impl OrbitApp {
         let now_ms = self.now_ms();
         let today_zero = date_utils::start_of_day(now_ms);
         let now_bucket = now_ms / 60_000;
+        let active_key = self
+            .active_filter
+            .as_ref()
+            .map(|(id, _, conditions)| (*id, conditions.clone()));
         let mut cache = self.rows_cache.borrow_mut();
         if let Some(cached) = cache.as_ref()
             && cached.snapshot_rev == self.snapshot_rev
@@ -2164,11 +2341,40 @@ impl OrbitApp {
             && cached.collapsed == self.collapsed
             && cached.today_zero == today_zero
             && cached.now_bucket == now_bucket
+            && cached.active_filter == active_key
         {
             return cached.rows.clone();
         }
+        // 保存筛选器命中集：只在生效时克隆命中行（未生效走零拷贝借用路径）。
+        let filtered_tasks: Vec<TodoTaskListItem>;
+        let tasks: &[TodoTaskListItem] = if let Some((_, _, conditions)) = &self.active_filter {
+            let empty_labels: Vec<i64> = Vec::new();
+            filtered_tasks = snapshot
+                .tasks
+                .iter()
+                .filter(|task| {
+                    logic::matches_saved_filter(
+                        task,
+                        conditions,
+                        today_zero,
+                        snapshot
+                            .task_label_index
+                            .get(&task.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(empty_labels.as_slice()),
+                        snapshot.reminder_task_ids.contains(&task.id),
+                        snapshot.attachment_task_ids.contains(&task.id),
+                        snapshot.open_subtask_task_ids.contains(&task.id),
+                    )
+                })
+                .cloned()
+                .collect();
+            &filtered_tasks
+        } else {
+            &snapshot.tasks
+        };
         let rows = std::rc::Rc::new(logic::build_list_rows(
-            &snapshot.tasks,
+            tasks,
             self.selection,
             &self.prefs,
             &self.keyword,
@@ -2182,6 +2388,7 @@ impl OrbitApp {
             collapsed: self.collapsed.clone(),
             today_zero,
             now_bucket,
+            active_filter: active_key,
             rows: rows.clone(),
         });
         rows
@@ -2499,6 +2706,11 @@ impl OrbitApp {
         let sort_key = self.prefs.sort_key;
         let hide_done = self.prefs.hide_done;
         let ascending = self.prefs.effective_sort_dir() == SortDir::Asc;
+        let templates = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.templates.clone())
+            .unwrap_or_default();
         let entity = cx.entity();
 
         Button::new("page-more")
@@ -2548,6 +2760,28 @@ impl OrbitApp {
                                     .update(cx, |this, cx| this.open_saved_filter(window, cx));
                             }),
                     );
+
+                    for template in &templates {
+                        let template_entity = entity.clone();
+                        let template_id = template.id;
+                        let template_name = template.name.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(format!("模板：{template_name}"))
+                                .icon(widgets::icon("icons/copy-plus.svg", 16., p.muted))
+                                .on_click(move |_, window, cx| {
+                                    template_entity.update(cx, |this, cx| {
+                                        this.open_create_with_template(
+                                            template_id,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        );
+                    }
+                    if !templates.is_empty() {
+                        menu = menu.item(PopupMenuItem::separator());
+                    }
 
                     let labels = entity.clone();
                     menu = menu.item(
@@ -2631,6 +2865,7 @@ impl OrbitApp {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.selection = Selection::QuickView(*view);
+                    this.active_filter = None;
                     this.page = Page::Todo;
                     this.selected_task = None;
                     this.sync_views(cx);
@@ -2638,6 +2873,57 @@ impl OrbitApp {
                 }))
                 .into_any_element(),
             );
+        }
+
+        let saved_filters: Vec<(i64, String, logic::SavedFilterConditions)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .saved_filters
+                    .iter()
+                    .filter_map(|filter| {
+                        logic::parse_saved_filter_conditions(&filter.conditions)
+                            .map(|conditions| (filter.id, filter.name.clone(), conditions))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !saved_filters.is_empty() {
+            let mut filter_header = shell::nav_section(&p, "筛选器");
+            filter_header = filter_header.child(
+                widgets::icon_button(&p, "new-saved-filter", icons::PLUS, 22., false)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_saved_filter(window, cx);
+                    })),
+            );
+            children.push(filter_header.into_any_element());
+            for (id, name, conditions) in saved_filters {
+                let active = self
+                    .active_filter
+                    .as_ref()
+                    .is_some_and(|(active_id, _, _)| *active_id == id);
+                children.push(
+                    shell::nav_row(
+                        &p,
+                        ("saved-filter", id as usize),
+                        icons::FILTER,
+                        name.clone(),
+                        None,
+                        active,
+                        None,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.active_filter = Some((id, name.clone(), conditions.clone()));
+                        this.selection = Selection::QuickView(QuickView::All);
+                        this.page = Page::Todo;
+                        this.selected_task = None;
+                        this.sync_views(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+            }
         }
 
         let mut project_header = shell::nav_section(&p, "项目");
@@ -2721,6 +3007,7 @@ impl OrbitApp {
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Ungrouped;
+                this.active_filter = None;
                 this.page = Page::Todo;
                 this.selected_task = None;
                 this.sync_views(cx);
@@ -2834,6 +3121,7 @@ impl OrbitApp {
             .hover(move |style| style.bg(p.hover).text_color(p.ink))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Project(id);
+                this.active_filter = None;
                 this.page = Page::Todo;
                 this.selected_task = None;
                 this.sync_views(cx);
@@ -3844,6 +4132,66 @@ impl OrbitApp {
             .into_any_element()
     }
 
+    /// 列表行拖拽落位：按目标行上下半区取中点 position 写库（手动排序档）。
+    ///
+    /// position 语义与 React `position.ts` 一致（prev 缺省 0 / next 缺省 100000），
+    /// 拖拽期间不重排本地快照，写库后由 db-change → reload 收敛。
+    fn drop_task_row(&mut self, dragged_id: i64, target_id: i64, above: bool, cx: &mut Context<Self>) {
+        if dragged_id == target_id || self.prefs.sort_key != SortKey::Manual {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        let tasks = self.visible_tasks();
+        let Some(dragged_position) = tasks
+            .iter()
+            .find(|task| task.id == dragged_id)
+            .map(|task| task.position)
+        else {
+            return;
+        };
+        // 目标行从「已移除被拖行者」的序列里定位；prev/next 取该序列的邻居。
+        let order: Vec<(i64, f64)> = tasks
+            .iter()
+            .filter(|task| task.id != dragged_id)
+            .map(|task| (task.id, task.position))
+            .collect();
+        let Some(target_index) = order.iter().position(|(id, _)| *id == target_id) else {
+            return;
+        };
+        let insert = if above { target_index } else { target_index + 1 };
+        let prev = insert.checked_sub(1).map(|index| order[index].1);
+        let next = order.get(insert).map(|(_, position)| *position);
+        let position = logic::midpoint(prev, next);
+        if (position - dragged_position).abs() < f64::EPSILON {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::todo_api::update_todo_task_position(
+                        &pool, dragged_id, position,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.notice = Some(format!("排序失败：{error}").into());
+                }
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn task_row(
         &self,
         p: &Palette,
@@ -3853,6 +4201,7 @@ impl OrbitApp {
     ) -> AnyElement {
         let p = *p;
         let id = task.id;
+        let drag_entity = cx.entity();
         let done = task.done != 0;
         let favorite = task.is_favorite != 0;
         let now = self.now_ms();
@@ -3898,6 +4247,8 @@ impl OrbitApp {
             .flex()
             .items_center()
             .w_full()
+            .role(Role::Button)
+            .aria_label(SharedString::from(task.title.clone()))
             .h(px(ROW_HEIGHT))
             .px(px(10.))
             .bg(if selected || self.selected_ids.contains(&id) {
@@ -3927,6 +4278,7 @@ impl OrbitApp {
                     this.select_task(id, window, cx);
                 }
             }))
+
             .when(selected, move |row| {
                 // 选中行左 3px 强调条（Argus 表格选中态）。
                 row.child(
@@ -4081,6 +4433,49 @@ impl OrbitApp {
                     this.set_favorite(id, !favorite, cx)
                 })),
         )
+        .when(self.prefs.sort_key == SortKey::Manual, {
+            let drag_entity = drag_entity.clone();
+            let title = task.title.clone();
+            move |row| {
+                let hover_entity = drag_entity.clone();
+                let drop_entity = drag_entity.clone();
+                row.on_drag(
+                    ListDrag {
+                        task_id: id,
+                        title: title.clone(),
+                    },
+                    move |drag, _, _, cx| {
+                        let title = drag.title.clone();
+                        cx.new(move |_| CalendarDragPreview { title })
+                    },
+                )
+                .drag_over::<ListDrag>(move |style, _, _, _| style.bg(p.accent_soft()))
+                .on_drag_move::<ListDrag>(
+                    move |event: &DragMoveEvent<ListDrag>, _window, cx| {
+                        let middle = event.bounds.origin.y + event.bounds.size.height / 2.0;
+                        let above = event.event.position.y < middle;
+                        let hover = Some((id, above));
+                        hover_entity.update(cx, |this, _cx| {
+                            if this.drag_hover != hover {
+                                this.drag_hover = hover;
+                            }
+                        });
+                    },
+                )
+                .on_drop(move |drag: &ListDrag, _window, cx| {
+                    let dragged = drag.task_id;
+                    drop_entity.update(cx, |this, cx| {
+                        let above = this
+                            .drag_hover
+                            .filter(|(hover_id, _)| *hover_id == id)
+                            .map(|(_, above)| above)
+                            .unwrap_or(true);
+                        this.drag_hover = None;
+                        this.drop_task_row(dragged, id, above, cx);
+                    });
+                })
+            }
+        })
         .context_menu({
             let entity = cx.entity();
             let task_priority = task.priority;
@@ -4164,6 +4559,7 @@ impl OrbitApp {
                 )
             }
         })
+
         .into_any_element()
     }
 
@@ -4178,6 +4574,170 @@ impl OrbitApp {
     /// `shared/kanban-group.ts` 同一口径（空列保留、脏值回落、多标签取最小 id）。
     /// 列内顺序沿用父层已排序序（`visible_tasks` 已按工具栏排序档排过），
     /// 与 React「本视图不再 position 重排」一致，避免截止/优先级档在看板失效。
+    /// 看板跨列拖拽：按当前分组维度改写归属字段（与 React `moveAcross` 同口径）。
+    ///
+    /// - project：写 project_id（未分组列显式清空）；
+    /// - status：写 status，done 列同时置 done/done_at；
+    /// - priority：写 priority；
+    /// - due：写桶代表时刻（18:00，各桶恒落自家桶）；
+    /// - label：换主标签（解挂源、挂目标；其余标签不动）。
+    fn kanban_move_task(
+        &mut self,
+        task_id: i64,
+        to_key: String,
+        group_by: kanban_group::GroupBy,
+        cx: &mut Context<Self>,
+    ) {
+        use kanban_group::GroupBy;
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        let now = self.now_ms();
+        let today_zero = date_utils::start_of_day(now);
+        let from_label = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.task_primary_label.get(&task_id).copied());
+        let to_label = to_key
+            .strip_prefix("label:")
+            .filter(|suffix| *suffix != "none")
+            .and_then(|suffix| suffix.parse::<i64>().ok());
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    match group_by {
+                        GroupBy::Project => {
+                            let project_id = to_key
+                                .strip_prefix("project:")
+                                .filter(|suffix| *suffix != "none")
+                                .and_then(|suffix| suffix.parse::<i64>().ok());
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    project_id: Some(project_id),
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Status => {
+                            let status = to_key
+                                .strip_prefix("status:")
+                                .unwrap_or("pending")
+                                .to_string();
+                            let is_done = status == "done";
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    status: Some(status),
+                                    done: Some(if is_done { 1 } else { 0 }),
+                                    done_at: Some(if is_done { Some(now) } else { None }),
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Priority => {
+                            let priority = to_key
+                                .strip_prefix("priority:")
+                                .and_then(|suffix| suffix.parse::<i32>().ok())
+                                .unwrap_or(0)
+                                .clamp(0, 5);
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    priority: Some(priority),
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Due => {
+                            let due = match to_key.strip_prefix("due:").unwrap_or("none") {
+                                "overdue" => Some(today_zero - DAY_MS + 18 * 3_600_000),
+                                "today" => Some(today_zero + 18 * 3_600_000),
+                                "week" => Some(today_zero + 3 * DAY_MS + 18 * 3_600_000),
+                                "later" => Some(today_zero + 14 * DAY_MS + 18 * 3_600_000),
+                                _ => None,
+                            };
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    due_date: Some(due),
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Label => {
+                            if from_label != to_label {
+                                if let Some(from_id) = from_label {
+                                    let links = business_api::list_todo_task_labels(
+                                        &pool,
+                                        &orbit_core::models::business::ListFilter {
+                                            page: 1,
+                                            page_size: 1000,
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .await
+                                    .unwrap_or_default();
+                                    if let Some(link) = links.iter().find(|link| {
+                                        link.task_id == task_id
+                                            && link.label_id == from_id
+                                            && link.is_deleted == 0
+                                    }) {
+                                        let _ = business_api::delete_todo_task_label(
+                                            &pool, link.id,
+                                        )
+                                        .await;
+                                    }
+                                }
+                                if let Some(to_id) = to_label {
+                                    business_api::create_todo_task_label(
+                                        &pool,
+                                        &TodoTaskLabelCreateInput {
+                                            task_id,
+                                            label_id: to_id,
+                                        },
+                                    )
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|error| error.to_string())?;
+                                }
+                            }
+                            Ok(())
+                        }
+                    }
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.notice = Some(format!("移动任务失败：{error}").into());
+                }
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let tasks = self.visible_tasks();
@@ -4252,6 +4812,17 @@ impl OrbitApp {
                             this.details_open = true;
                             cx.notify();
                         }))
+                        .on_drag(
+                            KanbanDrag {
+                                task_id: id,
+                                title: task.title.clone(),
+                                group_by,
+                            },
+                            move |drag, _, _, cx| {
+                                let title = drag.title.clone();
+                                cx.new(move |_| CalendarDragPreview { title })
+                            },
+                        )
                         .child(
                             div()
                                 .flex()
@@ -4328,14 +4899,31 @@ impl OrbitApp {
                     .flex_col()
                     .gap(px(8.))
                     .child(header)
-                    .child(
+                    .child({
+                        let column_key = def.key.clone();
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .min_h_0()
-                            .children(cards),
-                    )
+                            .min_h(px(80.))
+                            .rounded(px(RADIUS_CARD))
+                            .drag_over::<KanbanDrag>(move |style, _, _, _| {
+                                style.bg(p.accent_soft())
+                            })
+                            .on_drop(cx.listener(
+                                move |this, drag: &KanbanDrag, _window, cx| {
+                                    if drag.group_by == group_by {
+                                        this.kanban_move_task(
+                                            drag.task_id,
+                                            column_key.clone(),
+                                            group_by,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            ))
+                            .children(cards)
+                    })
                     .into_any_element(),
             );
         }
@@ -4464,6 +5052,7 @@ impl OrbitApp {
             let selected = self.calendar_day == Some(day);
             let is_today = day == today;
             let day_id = day;
+            let lunar_label = crate::lunar::day_sub_label(dt);
 
             let holiday = self
                 .snapshot
@@ -4525,20 +5114,38 @@ impl OrbitApp {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(FONT_TINY))
-                                    .font_weight(if is_today {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_today {
-                                        p.accent
-                                    } else if in_month {
-                                        p.ink
-                                    } else {
-                                        p.faint
-                                    })
-                                    .child(dt.day().to_string()),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_size(px(FONT_TINY))
+                                            .font_weight(if is_today {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if is_today {
+                                                p.accent
+                                            } else if in_month {
+                                                p.ink
+                                            } else {
+                                                p.faint
+                                            })
+                                            .child(dt.day().to_string()),
+                                    )
+                                    .when_some(lunar_label, |row, label| {
+                                        row.child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(9.))
+                                                .text_color(if is_today { p.accent } else { p.faint })
+                                                .child(label),
+                                        )
+                                    }),
                             )
                             .child(if day_tasks.is_empty() {
                                 div()
@@ -4809,6 +5416,7 @@ impl OrbitApp {
             let is_today = day == today;
             let selected = self.calendar_day == Some(day);
             let day_id = day;
+            let lunar_label = crate::lunar::day_sub_label(dt);
 
             let mut chips = div().flex().flex_col().gap(px(2.)).px(px(4.));
             if let Some((is_holiday, name)) = &holiday {
@@ -4865,14 +5473,29 @@ impl OrbitApp {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
-                                    .font_weight(if is_today {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_today { p.accent } else { p.ink })
-                                    .child(format!("{} 日", dt.day())),
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_size(px(FONT_XS))
+                                            .font_weight(if is_today {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if is_today { p.accent } else { p.ink })
+                                            .child(format!("{} 日", dt.day())),
+                                    )
+                                    .when_some(lunar_label, |col, label| {
+                                        col.child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(9.))
+                                                .text_color(p.faint)
+                                                .child(label),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()
@@ -5091,7 +5714,7 @@ impl OrbitApp {
         let year_count: usize = by_day.values().sum();
         let header = self.calendar_nav_header(
             &p,
-            format!("{year} 年"),
+            format!("{year} 年 · {}", crate::lunar::lunar_year_label(year)),
             year_count,
             cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.calendar_month = shift_month(this.calendar_month, -12);
@@ -5429,7 +6052,14 @@ impl OrbitApp {
         let done = tasks.iter().filter(|task| task.done != 0).count();
 
         let mut column = div().flex().flex_col().flex_1().min_w_0();
-        let mut subtitle = format!("{} 月 {} 日 · {} 项", dt.month(), dt.day(), tasks.len());
+        let lunar_label = crate::lunar::solar_to_lunar(dt)
+            .map(|lunar| format!("农历{}", crate::lunar::full_label(&lunar)))
+            .unwrap_or_default();
+        let mut subtitle = if lunar_label.is_empty() {
+            format!("{} 月 {} 日 · {} 项", dt.month(), dt.day(), tasks.len())
+        } else {
+            format!("{lunar_label} · {} 项", tasks.len())
+        };
         if done > 0 {
             subtitle.push_str(&format!("（已完成 {done}）"));
         }
@@ -5700,6 +6330,11 @@ impl OrbitApp {
                 .deleted_at
                 .map(date_utils::format_date_time)
                 .unwrap_or_else(|| "—".into());
+            let selected = self.trash_selected.contains(&id);
+            let expired = self.trash_retention > 0
+                && task.deleted_at.is_some_and(|at| {
+                    at < self.now_ms() - self.trash_retention * DAY_MS
+                });
             let row = div()
                 .id(("trash-row", id as usize))
                 .flex()
@@ -5709,7 +6344,21 @@ impl OrbitApp {
                 .px(px(12.))
                 .border_b_1()
                 .border_color(p.stroke)
+                .when(selected, |row| row.bg(p.accent_soft()))
                 .hover(move |style| style.bg(p.hover))
+                .child(
+                    div()
+                        .id(("trash-check", id as usize))
+                        .w(px(24.))
+                        .child(widgets::checkbox(&p, selected, p.accent))
+                        .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                            let shift = match event {
+                                ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                                _ => false,
+                            };
+                            this.toggle_trash_selected(id, shift, cx);
+                        })),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -5723,8 +6372,12 @@ impl OrbitApp {
                     div()
                         .w(px(150.))
                         .text_size(px(FONT_TINY))
-                        .text_color(p.faint)
-                        .child(deleted),
+                        .text_color(if expired { p.danger } else { p.faint })
+                        .child(if expired {
+                            format!("{deleted} · 已过期")
+                        } else {
+                            deleted
+                        }),
                 )
                 .child(
                     widgets::button(
@@ -5795,7 +6448,27 @@ impl OrbitApp {
                 widgets::button(&p, "trash-refresh", "刷新", ButtonKind::Ghost).on_click(
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_trash(cx)),
                 ),
-            );
+            )
+            .when(self.trash_retention > 0, |header| {
+                header.child(
+                    widgets::button(&p, "trash-clean-expired", "清理已过期", ButtonKind::Ghost)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            if this.expired_trash_ids().is_empty() {
+                                this.notice = Some("没有已过保留期的条目".into());
+                                cx.notify();
+                                return;
+                            }
+                            this.confirm = Some(Confirm {
+                                title: "清理已过期",
+                                message: "超过保留期的条目将被彻底删除，无法恢复。确定继续？"
+                                    .into(),
+                                label: "清理",
+                                kind: ConfirmKind::PurgeExpired,
+                            });
+                            cx.notify();
+                        })),
+                )
+            });
         let mut header = header;
         if !self.trash.is_empty() {
             header = header.child(
@@ -5811,6 +6484,66 @@ impl OrbitApp {
                     })),
             );
         }
+
+        let batch_bar: Option<AnyElement> = if self.trash_selected.is_empty() {
+            None
+        } else {
+            let count = self.trash_selected.len();
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .bg(p.accent_soft())
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.ink)
+                            .child(format!("已选 {count} 项")),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        widgets::button(&p, "trash-restore-selected", "恢复选中", ButtonKind::Ghost)
+                            .h(px(26.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                let ids: Vec<i64> =
+                                    this.trash_selected.iter().copied().collect();
+                                this.restore_many(ids, cx);
+                            })),
+                    )
+                    .child(
+                        widgets::button(
+                            &p,
+                            "trash-purge-selected",
+                            "彻底删除",
+                            ButtonKind::DangerGhost,
+                        )
+                        .h(px(26.))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.confirm = Some(Confirm {
+                                title: "彻底删除选中项",
+                                message: "选中条目将被彻底删除，无法恢复。确定继续？".into(),
+                                label: "彻底删除",
+                                kind: ConfirmKind::PurgeSelected,
+                            });
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        widgets::button(&p, "trash-clear-selected", "取消", ButtonKind::Ghost)
+                            .h(px(26.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.trash_selected.clear();
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            )
+        };
 
         let body: AnyElement = if rows.is_empty() {
             widgets::empty_state(
@@ -5830,6 +6563,15 @@ impl OrbitApp {
                 .into_any_element()
         };
 
+        let mut card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(header);
+        if let Some(batch_bar) = batch_bar {
+            card = card.child(batch_bar);
+        }
         div()
             .flex()
             .flex_col()
@@ -5837,15 +6579,7 @@ impl OrbitApp {
             .min_h_0()
             .px(px(12.))
             .py(px(12.))
-            .child(
-                widgets::card(&p)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(header)
-                    .child(body),
-            )
+            .child(card.child(body))
             .into_any_element()
     }
 
@@ -6287,6 +7021,15 @@ impl OrbitApp {
                                                 }
                                                 ConfirmKind::Purge(id) => this.purge_task(id, cx),
                                                 ConfirmKind::PurgeAll => this.purge_all(cx),
+                                                ConfirmKind::PurgeSelected => {
+                                                    let ids: Vec<i64> =
+                                                        this.trash_selected.iter().copied().collect();
+                                                    this.purge_many(ids, cx);
+                                                }
+                                                ConfirmKind::PurgeExpired => {
+                                                    let ids = this.expired_trash_ids();
+                                                    this.purge_many(ids, cx);
+                                                }
                                                 ConfirmKind::DeleteProject(id) => {
                                                     this.delete_project_confirmed(id, cx)
                                                 }
@@ -6309,6 +7052,25 @@ enum TableLayout {
 
 impl Render for OrbitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
+        // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
+        if !self.geometry_probed && std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some() {
+            self.geometry_probed = true;
+            let bounds = window.bounds();
+            log::info!(
+                target: "orbit::geometry",
+                "window={}x{} titlebar={} tabs={} status={} nav={} details={} row={} group_header={}",
+                bounds.size.width,
+                bounds.size.height,
+                theme::TOOLBAR_HEIGHT,
+                theme::TAB_BAR_HEIGHT,
+                theme::STATUS_HEIGHT,
+                theme::NAV_WIDTH,
+                theme::DETAILS_WIDTH,
+                ROW_HEIGHT,
+                GROUP_HEADER_HEIGHT,
+            );
+        }
         let p = Palette::current(cx);
         let shell_body: AnyElement = match self.phase {
             Phase::Checking => self.checking_view(cx),

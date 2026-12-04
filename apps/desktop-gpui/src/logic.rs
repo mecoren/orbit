@@ -473,3 +473,248 @@ mod tests {
         assert_eq!(headers, vec!["先前", "今天", "明天", "稍后"]);
     }
 }
+
+/// 附件扩展名 → MIME（与 React `MIME_BY_EXT` 同表；未知回落 octet-stream）。
+pub fn mime_from_name(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "md" => "text/markdown",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "zip" => "application/zip",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "doc" => "application/msword",
+        "docx" => {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 人类可读字节数（与 React `humanSize` 同档：B / KB / MB，一位小数）。
+pub fn format_size(bytes: i64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1024. / 1024.)
+    }
+}
+
+
+/// 任务模板 payload（与 core `ALLOWED_PAYLOAD_KEYS` 同口径）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TemplatePayload {
+    pub title: Option<String>,
+    pub notes: Option<String>,
+    pub priority: Option<i32>,
+    pub due_offset_days: Option<i64>,
+    pub subtasks: Vec<String>,
+}
+
+/// 解析模板 payload JSON；非法/非对象返回 `None`（套用侧静默跳过该模板）。
+/// 超纲键与类型不符的键按 React `parseTemplatePayload` 口径忽略。
+pub fn parse_template_payload(payload: &str) -> Option<TemplatePayload> {
+    let value: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let object = value.as_object()?;
+    let mut out = TemplatePayload::default();
+    if let Some(title) = object.get("title").and_then(|value| value.as_str())
+        && !title.trim().is_empty()
+    {
+        out.title = Some(title.to_string());
+    }
+    if let Some(notes) = object.get("notes").and_then(|value| value.as_str()) {
+        out.notes = Some(notes.to_string());
+    }
+    if let Some(priority) = object.get("priority").and_then(|value| value.as_i64()) {
+        out.priority = Some((priority as i32).clamp(0, 5));
+    }
+    if let Some(offset) = object
+        .get("due_offset_days")
+        .and_then(|value| value.as_i64())
+    {
+        out.due_offset_days = Some(offset);
+    }
+    if let Some(items) = object.get("subtasks").and_then(|value| value.as_array()) {
+        out.subtasks = items
+            .iter()
+            .filter_map(|item| item.as_str())
+            .map(|item| item.to_string())
+            .collect();
+    }
+    Some(out)
+}
+
+/// 模板截止偏移 → 毫秒（套用当天零点 + N 天，与 React `templateDueDate` 同口径）。
+pub fn template_due_date(offset_days: i64) -> i64 {
+    today_zero() + offset_days * DAY_MS
+}
+
+
+/// 保存筛选器条件（与 React `saved-filter.ts` 14 键同口径；缺键 = 不过滤）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SavedFilterConditions {
+    pub status: Option<String>,
+    pub priority_min: Option<i32>,
+    pub project_ids: Option<Vec<i64>>,
+    pub label_ids: Option<Vec<i64>>,
+    pub due_within_days: Option<i64>,
+    pub due_overdue: Option<bool>,
+    pub favorite_only: Option<bool>,
+    pub due_from: Option<i64>,
+    pub due_until: Option<i64>,
+    pub created_from: Option<i64>,
+    pub done_from: Option<i64>,
+    pub has_reminder: Option<bool>,
+    pub has_attachment: Option<bool>,
+    pub has_open_subtask: Option<bool>,
+}
+
+/// 解析保存筛选器条件 JSON；损坏返回 `None`（调用侧按「不过滤」降级）。
+pub fn parse_saved_filter_conditions(raw: &str) -> Option<SavedFilterConditions> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let object = value.as_object()?;
+    let number = |key: &str| object.get(key).and_then(|value| value.as_i64());
+    let boolean = |key: &str| object.get(key).and_then(|value| value.as_bool());
+    let ids = |key: &str| {
+        object.get(key).and_then(|value| value.as_array()).map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_i64())
+                .collect::<Vec<_>>()
+        })
+    };
+    Some(SavedFilterConditions {
+        status: object
+            .get("status")
+            .and_then(|value| value.as_str())
+            .map(|value| value.to_string()),
+        priority_min: number("priority_min").map(|value| value as i32),
+        project_ids: ids("project_ids"),
+        label_ids: ids("label_ids"),
+        due_within_days: number("due_within_days"),
+        due_overdue: boolean("due_overdue"),
+        favorite_only: boolean("favorite_only"),
+        due_from: number("due_from"),
+        due_until: number("due_until"),
+        created_from: number("created_from"),
+        done_from: number("done_from"),
+        has_reminder: boolean("has_reminder"),
+        has_attachment: boolean("has_attachment"),
+        has_open_subtask: boolean("has_open_subtask"),
+    })
+}
+
+/// 单任务是否命中保存筛选器（与 React `applySavedFilter` 逐条对齐）。
+#[allow(clippy::too_many_arguments)]
+pub fn matches_saved_filter(
+    task: &TodoTaskListItem,
+    conditions: &SavedFilterConditions,
+    today_zero: i64,
+    task_label_ids: &[i64],
+    has_reminder: bool,
+    has_attachment: bool,
+    has_open_subtask: bool,
+) -> bool {
+    if let Some(status) = &conditions.status
+        && &task.status != status
+    {
+        return false;
+    }
+    if let Some(min) = conditions.priority_min
+        && task.priority < min
+    {
+        return false;
+    }
+    if let Some(project_ids) = &conditions.project_ids
+        && !project_ids.contains(&task.project_id.unwrap_or(-1))
+    {
+        return false;
+    }
+    if let Some(label_ids) = &conditions.label_ids
+        && !label_ids.is_empty()
+        && !label_ids.iter().any(|id| task_label_ids.contains(id))
+    {
+        return false;
+    }
+    if let Some(days) = conditions.due_within_days {
+        let Some(due) = task.due_date else {
+            return false;
+        };
+        if due < today_zero || due >= today_zero + days * DAY_MS {
+            return false;
+        }
+    }
+    if conditions.due_overdue == Some(true) {
+        let Some(due) = task.due_date else {
+            return false;
+        };
+        if due >= today_zero || task.done == 1 {
+            return false;
+        }
+    }
+    if conditions.favorite_only == Some(true) && task.is_favorite != 1 {
+        return false;
+    }
+    if let Some(from) = conditions.due_from
+        && task.due_date.is_none_or(|due| due < from)
+    {
+        return false;
+    }
+    if let Some(until) = conditions.due_until
+        && task.due_date.is_none_or(|due| due >= until)
+    {
+        return false;
+    }
+    if let Some(from) = conditions.created_from
+        && task.created_at < from
+    {
+        return false;
+    }
+    if let Some(from) = conditions.done_from
+        && (task.done != 1 || task.done_at.unwrap_or(0) < from)
+    {
+        return false;
+    }
+    if let Some(want) = conditions.has_reminder
+        && has_reminder != want
+    {
+        return false;
+    }
+    if let Some(want) = conditions.has_attachment
+        && has_attachment != want
+    {
+        return false;
+    }
+    if let Some(want) = conditions.has_open_subtask
+        && has_open_subtask != want
+    {
+        return false;
+    }
+    true
+}
+
+/// 拖拽排序 position 取中值（与 React `position.ts` 同口径：prev 缺省 0、
+/// next 缺省 100000；首尾拖拽得到稳定的半开区间中点）。
+pub fn midpoint(prev: Option<f64>, next: Option<f64>) -> f64 {
+    (prev.unwrap_or(0.0) + next.unwrap_or(100_000.0)) / 2.0
+}
