@@ -153,6 +153,8 @@
 - **P0 编译**：`build_gpui.bat check` → `Finished dev profile [unoptimized + debuginfo] target(s) in 7.47s`（增量，0 error）；`build_gpui.bat build` → `Finished dev profile … in 8m 10s`，产物 `target/debug/orbit-gpui.exe`（67 MB），0 warning。
 - **提交**：`68f011b feat(gpui): 第四批交付收口——…`（19 files / +3605 −83）。
 - **P1–P6 测试**：`build_gpui.bat test --test pure_logic` → `test result: ok. 27 passed; 0 failed`（农历换算/节气/模板 payload/筛选器匹配/midpoint/附件 MIME/拖拽重排）。
+- **可访问性/AX 实测（release + dev 库副本）**：`computer-use` 读取 AX 树 42 个元素，任务行/侧栏均带 name；
+  进入设置后 13 个分区全部以 `Role::Button` + aria_label 暴露（外观/数据/待办/日历/安全/同步/备份/快捷键/模板/冲突记录/通知/诊断/关于）。
 - **P7 性能（本机 debug 构建，1280×832，ORBIT_OPAQUE_WINDOW=1）**：
   - 二次启动到窗口可见 **944 ms**（首次含建库 3563 ms，debug 全量冷载）。
   - 常驻工作集 **86.2 MB**（空库）；5s 空闲 CPU 增量 **0.078s**（≈1.6% 单核，含光标闪烁重绘）。
