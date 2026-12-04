@@ -71,6 +71,10 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18a-3_UI功能面台账-设置与页面.md](18a-3-ui-parity-inventory-settings.md) | 复刻功能面台账（设置页 30 个 section / 关于 / 同步恢复 / 解锁） |
 | [18b_GPUI-Kit-API映射手册.md](18b-gpui-kit-api-map.md) | React/Tailwind → GPUI Kit 0.11 施工图：入口/标题栏/布局/组件/主题/状态/动画/测试/已知坑 |
 | [18c_后端命令与服务层映射.md](18c-backend-service-map.md) | Tauri 命令 / 应用状态 / 事件 / 持久化路径 → GPUI 服务层映射手册 |
+| [18d_Argus视觉基线复刻方案.md](18d-argus-ui-plan.md) | Argus 设计令牌 / 壳层几何 / 组件规格 / 页面映射 / A0–A9 里程碑与进度 |
+| [18e_Argus视觉对照报告.md](18e-argus-parity-report.md) | 与 Argus 官方截图逐块几何对照、差异清单与测试构建修复 |
+| [18f_功能覆盖缺口审计.md](18f-coverage-gap.md) | 2026-12-03 只读审计（含后续复核修正段，引用前先看顶部） |
+| [18g_A8系统集成.md](18g-a8-system-integration.md) | 托盘 / 单实例 / 窗口状态 / 关闭到托盘 + A9 自启/热键/提醒/调度器 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
