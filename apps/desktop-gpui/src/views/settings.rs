@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
+use gpui_kit::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, EventEmitter, FontWeight, Hsla,
     SharedString, Stateful, Subscription, Window, WindowAppearance, div, px, rgb,
@@ -2952,6 +2953,8 @@ fn nav_item(
     item.child(widgets::icon(section.icon(), ICON_MD, icon_color))
         .child(div().flex_1().min_w_0().truncate().child(section.label()))
         .id(section.id())
+        .role(Role::Button)
+        .aria_label(section.label())
         .hover(|style| style.bg(hover_bg))
         .on_click(on_click)
 }
