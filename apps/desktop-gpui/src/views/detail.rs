@@ -611,6 +611,21 @@ impl DetailDrawer {
         let _ = self.app.update(cx, |app, cx| app.request_reload(cx));
     }
 
+    /// Esc 的最近层回退：先收图片预览/附件确认/删除确认，最后才关详情。
+    fn handle_escape(&mut self, cx: &mut Context<Self>) {
+        if self.preview_image.is_some() {
+            self.preview_image = None;
+        } else if self.attachment_confirm.is_some() {
+            self.attachment_confirm = None;
+        } else if self.show_delete_confirm {
+            self.show_delete_confirm = false;
+        } else {
+            self.close(cx);
+            return;
+        }
+        cx.notify();
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.pool = None;
@@ -2789,6 +2804,11 @@ impl Render for DetailDrawer {
                 .relative()
                 .w_full()
                 .h_full()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.handle_escape(cx);
+                    }
+                }))
                 .child(panel)
                 .child(self.date_picker.clone());
             if let Some(lightbox) = lightbox {
@@ -2813,6 +2833,11 @@ impl Render for DetailDrawer {
             .inset_0()
             .flex()
             .justify_end()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.handle_escape(cx);
+                }
+            }))
             .child(mask)
             .child(panel)
             .child(self.date_picker.clone());

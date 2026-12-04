@@ -1089,6 +1089,14 @@ impl SettingsPage {
             cx.notify();
             return;
         }
+        self.csv_import_preset = if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("ics"))
+        {
+            "ics".to_string()
+        } else {
+            "orbit".to_string()
+        };
         self.csv_import_file = Some((name, content));
         self.repreview_csv(cx);
     }

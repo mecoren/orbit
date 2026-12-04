@@ -1148,6 +1148,30 @@ pub async fn preview_csv_import(
     content: &str,
     preset: &str,
 ) -> Result<orbit_core::api::csv_import_api::CsvImportPreview, String> {
+    use orbit_core::api::csv_import_api::{CsvImportPreview, CsvImportStats};
+    // ICS 不走 CSV 流式解析（`preview_csv_import` 只接受 CSV 预设）；单独走
+    // VTODO 映射后按同一预览形状返回。
+    if preset == "ics" {
+        let mut stats = CsvImportStats::default();
+        let mapped = orbit_core::api::ics_import_api::map_ics_rows(content)
+            .map_err(|error| format!("[import] ICS 解析失败：{error}"))?;
+        let mut rows = Vec::new();
+        for row in mapped {
+            if row.skip_reason.is_some() {
+                stats.skipped += 1;
+            } else {
+                stats.success += 1;
+            }
+            if rows.len() < 50 {
+                rows.push(row);
+            }
+        }
+        return Ok(CsvImportPreview {
+            preset: "ics".to_string(),
+            rows,
+            stats,
+        });
+    }
     orbit_core::api::csv_import_api::preview_csv_import(content, preset, 50)
         .await
         .map_err(|error| format!("[import] CSV 解析失败：{error}"))

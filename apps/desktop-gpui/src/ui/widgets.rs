@@ -50,6 +50,7 @@ pub fn button(
     kind: ButtonKind,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
+    let accessible_label = label.clone();
     let (bg, fg, hover, active) = match kind {
         ButtonKind::Primary => (
             palette.accent,
@@ -96,6 +97,8 @@ pub fn button(
         .text_color(fg)
         .text_size(px(FONT_SM))
         .font_weight(FontWeight(WEIGHT_MEDIUM))
+        .role(Role::Button)
+        .aria_label(accessible_label)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(active))
@@ -138,6 +141,7 @@ pub fn icon_button(
         .flex()
         .items_center()
         .justify_center()
+        .role(Role::Button)
         .size(px(size))
         .rounded(px(RADIUS))
         .bg(bg)
@@ -159,6 +163,7 @@ pub fn toolbar_icon_button(
         .flex()
         .items_center()
         .justify_center()
+        .role(Role::Button)
         .size(px(32.))
         .rounded(px(RADIUS))
         .text_color(palette.muted)
