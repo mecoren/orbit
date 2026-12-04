@@ -5,6 +5,53 @@
 > 状态图例：✅ 已实现（可操作、真实数据）；🟡 部分（只读/缺关键能力/几何未达）；⬜ 未实现；🔌 视图已实现但未接线（`src/views/*.rs` 内容比 `app.rs` 内联版完整，但**未参与编译**）。
 > 证据行号约定：`app.rs:123` = `apps/desktop-gpui/src/app.rs:123`；`detail.rs:123` = `apps/desktop-gpui/src/views/detail.rs:123`。
 
+---
+
+## ⚠️ 状态复核修正（2026-12-03 晚，以代码为准）
+
+本报告写于 2026-12-03 05:5x（`app.rs` 在 05:21 的 Argus 重写之后、后续批次接线之前）。
+**下列「未实现」结论已被后续批次推翻，不要再据此判断现状**：
+
+| 本报告的结论 | 代码现状（证据） |
+|---|---|
+| 任务右键菜单缺失（P0-6） | 已接：`app.rs` `context_menu` + `PopupMenu`（打开详情/完成/收藏/我的一天/日期/优先级/项目/标签/删除） |
+| 列表虚拟化缺失（P0-7） | 已接：`app.rs` `v_virtual_list` |
+| 键盘导航缺失（P0-8） | 已接：`app.rs` `keyboard_nav_key`（j/k/↑↓/Enter/Space/x/Delete） |
+| 撤销 toast 缺失（P0-9） | 已接：`app.rs` `arm_undo` + `undo_last_delete`（5 秒撤销条） |
+| 详情抽屉未接线（P0-2~4） | 已接：`views/detail.rs`（1380+ 行，内联 348 模式），`ensure_task_views` 创建 |
+| 新建抽屉未接线（P0-5） | 已接：`open_create`（Ctrl+N + 页签「新建」） |
+| 统计热力图/streak 缺失（P0-19） | 已接：`views/stats.rs` 热力图 + streak + 年份切换；本轮另补「年概览 12 迷你月历」 |
+| 设置页只有 3 卡（P0-13） | 已接：12 个分区；本轮把 5 个占位卡（日历/快捷键/模板/通知/诊断）全部接通 core |
+| 规划今天/周回顾/分诊/保存筛选器/标签管理全缺 | 已接：`views/{plan_day,review,triage,saved_filter,label_manager}.rs`（本轮新增） |
+| 命令面板缺失（P0-21） | 已接：`views/command_palette.rs`（22 条命令 + 过滤 + 最近使用，Ctrl+K/Ctrl+P） |
+| 项目右键菜单/归档/删除保护缺失（P0-12） | 已接：`archive_project` / `request_delete_project` / `delete_project_confirmed`（有未完成任务时只提示不删） |
+
+**仍然成立的缺口**（2026-12-04 复核后）：
+
+- 快捷键帮助面板、AccessKit 语义、焦点链逐项实测
+- 逐像素几何断言集（M9；computer-use 点击坐标偏移属工具链）
+
+**第二批已补齐（2026-12-04 晚）**：
+- ✅ 日历五档密度：周 / 时间轴 / 年 / 议程（`app.rs calendar_sub_mode` + `ORBIT_START_CAL_MODE` 验收变量）
+- ✅ 日历日期拖拽改期：月/周格圆点拖动 → `logic::reschedule_due`（4 单测；保留原时分/零点归 18:00/同日不写库）
+- ✅ 更新下载/验签/安装：`src/updater.rs`（minisign 公钥与 tauri.conf 同值 + trusted comment 版本校验 +
+  NSIS `/UPDATE`）
+- ✅ 开机自启（`src/autostart.rs`，HKCU Run + `--hidden`）、全局热键（`src/hotkey.rs`）、
+  提醒轮询 + 系统通知（`src/reminder.rs`）、60s 调度器（`src/scheduler.rs`：节假日/回收站 TTL/
+  日志 TTL/摘要/定时备份/定时云同步 + 随改同步）
+- ✅ 重绘空转根因：不是 `Input` prepaint 自触发，而是 `OrbitApp` 整树重绘对 39k 任务全量过滤+排序
+  ~770ms；已加 `rows_cache` → ~18ms，弹层打开 CPU ~100% → ~4%
+
+**本轮已补齐（2026-12-04）**：
+- ✅ 看板五档分组切换：`src/kanban_group.rs`（移植 React `shared/kanban-group.ts`，8 单测）+ `app.rs kanban_card`
+  接入「按项目/状态/优先级/标签/截止日期」轮换，每列 60 张封顶；截图见 `docs/18 §9.2`
+- ✅ 关于页更新日志：`core models::changelog` 全量 5 版 + 逐版展开；`Snapshot` 补 `task_primary_label`
+  支撑看板标签列
+- ✅ 像素级截图：computer-use 可取真实像素（`PrintWindow` 在 DirectComposition 下仍空白，但已绕开）
+- ✅ 计数口径修正（全部任务=未完成+已完成、完成率、侧栏六档 overview 真值、10k→50k 装载上限）
+- ✅ 新建抽屉 `hover style already set` 崩溃（gpui-component Button 双层 hover）
+
+
 ## 0. 审计基线（三条硬事实，决定后续所有判断）
 
 1. **`src/views/` 是死代码**：`apps/desktop-gpui/src/main.rs:13-23` 的 `mod` 清单没有 `mod views`，`app.rs` 的 `use` 也没有 `crate::views`。`src/views/mod.rs` 仅 5 行 `pub mod`。因此 `detail.rs`(1974 行) / `create.rs`(1234) / `table.rs`(492) / `kanban.rs`(392) / `matrix.rs`(389) 共 4481 行**从未被编译**，其中的漂移与编译错误不会暴露。
@@ -70,11 +117,11 @@
 | 矩阵 | 每格虚拟化 / 平铺空态 | `matrix-view.tsx` | 🟡 | 每格截断 40 行，空态无 |
 | 矩阵 | 点击开详情 | `matrix-view.tsx` | ✅ | `matrix_card` 点击 → 详情 |
 | 日历 | 月历 6×7 / 格内 3 条 + N / 今天 / 选中 | `calendar-view.tsx` | ✅ | `calendar_card:2290-2483`（Argus 视觉版） |
-| 日历 | 左右分栏（月历 + 当日列表） | `calendar-view.tsx` | 🟡 | `todo_page:1522-1551` 日历模式隐藏详情面板，无当日列表 |
+| 日历 | 左右分栏（月历 + 当日列表） | `calendar-view.tsx` | ✅ | `calendar_day_panel` 右栏当日清单（月/周/时间轴/年/议程五档共用） |
 | 日历 | due/start 双口径范围查询 | `calendar-view.tsx` | 🟡 | 仅按 `due_date` 落格；`start_date` 只在详情只读（`app.rs:1016`） |
-| 日历 | 四档密度（月/周/时间轴/议程） | `MonthCalendar`、`timeline-panel.tsx` | ⬜ | 只有月档 |
-| 日历 | 年档 / 年份切换 / 年概览 | `year-overview.tsx` | ⬜ | 无 |
-| 日历 | 日期拖拽改期 | `reschedule-due.ts` | ⬜ | 无 |
+| 日历 | 四档密度（月/周/时间轴/议程） | `MonthCalendar`、`timeline-panel.tsx` | ✅ | `CalendarSubMode` 月/周/时间轴/年/议程五档 + 密度切换条；截图 `docs/screenshots/gpui/2026-12-04-calendar/` |
+| 日历 | 年档 / 年份切换 / 年概览 | `year-overview.tsx` | ✅ | `calendar_year_card` 12 迷你月历 3×4 + 跨年切换 + 点日回月档 |
+| 日历 | 日期拖拽改期 | `reschedule-due.ts` | ✅ | `CalendarDrag` + `logic::reschedule_due`（4 单测；保留原时分/零点归 18:00/同日不写库） |
 | 日历 | 节假日 / 农历 / 休班调休 | `lunar.ts`、`holiday-meta.ts` | ⬜ | 无（`date_utils.rs` 不含农历） |
 | 日历 | 当日弹层 | `calendar-view.tsx` | ⬜ | 无 |
 | 详情 | 348 宽面板接入 `todo_page` | `task-detail-drawer.tsx` | 🔌 | `views/detail.rs` 1974 行待接；`app.rs` `details_pane:2607-2891` 只读简版 |
@@ -171,7 +218,7 @@
 | P0-15 | 同步设置链路（WebDAV/S3/OSS/加密/冲突） | orbit 核心功能在 GPUI 完全缺席 | 18a-3 §2.6；`settings_page` 无同步 |
 | P0-16 | 关于页更新日志 + 检查更新 | 版本升级链路断裂（`data.rs ALL_VERSIONS` 已有） | `about_page:3537`；`updater-section.tsx` |
 | P0-17 | 回收站清理过期 + 两段危险确认 + 多选批量 | 保留期只是文案，无清理动作 | `trash_page:3225`；`confirm-popover.tsx` |
-| P0-18 | 日历当日列表/左右分栏 + 四档密度（月/周/时间轴/议程） | 日历目前只能看月格，不能当日程用 | `calendar_card:2290`；`todo_page:1522` 隐藏详情 |
+| P0-18 | 日历当日列表/左右分栏 + 四档密度（月/周/时间轴/议程） | ✅ 已补齐（2026-12-04 第二批）：五档密度 + 右栏当日清单 + 拖拽改期 | `calendar_card` / `calendar_day_panel` |
 | P0-19 | 统计热力图 + streak + 范围切换 | 统计页「像不像 React」的判据（18e 记未做） | `heatmap-calendar.tsx`；`stats_page:2895` |
 | P0-20 | 状态栏补同步/主题/GPU；标题栏动作钮 tooltip | 壳层完成度最后一段（18e 差异 #3/#5） | `status_bar:1460`；`toolbar:1030` |
 | P0-21 | 搜索 300ms 防抖 + 全局搜索浮层 + 命令面板 Ctrl+K | 桌面壳导航骨架（18 计划 M2 已列快捷键） | `use-debounced-value.ts`；18 计划:156 |
@@ -179,7 +226,7 @@
 
 ### P1（核心体验）——24 条
 
-视图菜单化（排序下拉/视图单钮/分组菜单）、视图角标与上限条幅、无限滚动/触底预取、列表行元信息（标签 chips/提醒/进度/描述图标）、拖拽排序（行 position 中点）、看板拖拽跨列、看板列内虚拟化、矩阵每格虚拟化、日历拖拽改期、due/start 双口径落格、节假日/农历/休班、年档/年概览、规划今天 PlanDay、周回顾 WeeklyReview、分诊 Triage、保存筛选器、标签管理、回顾中心、日志查询、今日条、模板管理、通知历史、诊断、快捷键配置。
+视图菜单化（排序下拉/视图单钮/分组菜单）、视图角标与上限条幅、无限滚动/触底预取、列表行元信息（标签 chips/提醒/进度/描述图标）、拖拽排序（行 position 中点）、看板拖拽跨列、看板列内虚拟化、矩阵每格虚拟化、~~日历拖拽改期~~（✅ 2026-12-04）、due/start 双口径落格、节假日/农历/休班、~~年档/年概览~~（✅ 2026-12-04）、规划今天 PlanDay、周回顾 WeeklyReview、分诊 Triage、保存筛选器、标签管理、回顾中心、日志查询、今日条、模板管理、通知历史、诊断、快捷键配置。
 
 ### P2（长尾）——12 条
 
