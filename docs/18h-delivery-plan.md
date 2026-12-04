@@ -159,5 +159,5 @@
   - 几何探针：`window=1280x832 titlebar=48 tabs=32 status=24 nav=184 details=348 row=36 group_header=30`（Argus 规格逐项相等）。
   - 像素截图：当前 Windows 会话锁屏（`LockApp.exe` active），computer-use 可取 AX 树（42 个元素、任务行/导航均带 name）但拒绝像素抓取；属环境限制，解锁后可补图。
 - **release**：`build_gpui.bat build --release` → `Finished release profile [optimized] target(s) in 9m 16s`，产物 `target/release/orbit-gpui.exe`（48.8 MB）。实测冷启动到窗口可见 **564 ms**、工作集 **61.8 MB**（dev 库，debug 观察到 86–103 MB）。会话限制：托盘/AUMID 注册 os error 5、Alt+Shift+O 被常驻 Tauri 实例占用——均按代码路径 WARN 降级，非应用缺陷。
-- **格式**：`cargo fmt --check` 绿（fmt 后已重新编译验证）。
+- **格式/lint**：`cargo fmt --check` 绿；`build_gpui.bat clippy --lib -- -D warnings` → `Finished dev profile in 12.85s`（0 warning）。`--all-targets`（含 test harness）在本机单次需 20min+，单独排队执行。
 
