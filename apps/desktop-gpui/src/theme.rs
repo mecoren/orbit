@@ -97,13 +97,12 @@ pub fn reduced_motion() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
-        if let Ok(exe) = std::env::current_exe() {
-            if exe
+        if let Ok(exe) = std::env::current_exe()
+            && exe
                 .parent()
                 .is_some_and(|dir| dir.join("reduced-motion").exists())
-            {
-                return true;
-            }
+        {
+            return true;
         }
         #[cfg(target_os = "windows")]
         {
@@ -448,6 +447,12 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         window,
         cx,
     );
+    // 光标闪烁只在输入活跃时进行：3 秒无编辑即停。
+    // 默认策略（500ms 无限闪）会让任何聚焦输入框的弹层持续请求重绘——
+    // 实测新建抽屉打开后空转 ~1 核（50k 任务库下每帧仍要过一遍列表布局）。
+    gpui_kit::base::Theme::global_mut(cx).cursor_blink =
+        gpui_kit::base::input::CursorBlink::blinking(std::time::Duration::from_millis(500))
+            .with_idle_timeout(std::time::Duration::from_secs(3));
     let p = Palette::of(dark);
     let theme = Theme::global_mut(cx);
     theme.font_family = fonts::sans();
@@ -556,4 +561,17 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     theme.motion.duration_slow = std::time::Duration::from_millis(MOTION_SLOW);
     theme.tokens = theme.colors.into();
     Theme::sync_base(cx);
+}
+
+/// 项目色：`#RRGGBB` → Hsla；非法值回落待办强调色。
+///
+/// 侧栏、列表行、回顾中心与详情面板共用同一入口，避免各处各写一份解析。
+pub fn project_color(hex: &str) -> Hsla {
+    let value = hex.trim().trim_start_matches('#');
+    if value.len() != 6 {
+        return Hsla::from(rgb(crate::state::TODO_ACCENT));
+    }
+    u32::from_str_radix(value, 16)
+        .map(|value| Hsla::from(rgb(value)))
+        .unwrap_or_else(|_| Hsla::from(rgb(crate::state::TODO_ACCENT)))
 }

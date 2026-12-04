@@ -311,6 +311,7 @@ impl Render for StatsPage {
                 column
                     .child(metric_cards(&p, &data.overview, &data.streak))
                     .child(self.heatmap_card(&p, data, cx))
+                    .child(year_overview_card(&p, data))
                     .child(projects_card(&p, data))
                     .into_any_element()
             }
@@ -813,5 +814,167 @@ mod tests {
         assert_eq!(pct_ratio(50.), 0.5);
         assert_eq!(pct_ratio(-10.), 0.);
         assert_eq!(pct_ratio(250.), 1.);
+    }
+}
+
+// ============================================================================
+// 年概览：12 个迷你月历（复用热力图逐日计数）
+// ============================================================================
+
+/// 迷你月历单元格边长。
+const YEAR_CELL: f32 = 9.;
+/// 迷你月历单元格间距。
+const YEAR_GAP: f32 = 1.5;
+
+/// 年概览卡：一年 12 个月的完成密度总览。
+///
+/// 数据完全来自 `heatmap.cells`（按年逐日计数），不额外查库；每格按当月
+/// 最大完成数归一成 4 档色阶（与主热力图同一套 `heat_level` 口径）。
+fn year_overview_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+    let mut counts: HashMap<String, i64> = HashMap::with_capacity(data.heatmap.cells.len());
+    for cell in &data.heatmap.cells {
+        counts.insert(cell.date.clone(), cell.count);
+    }
+    let year = data.heatmap.year;
+
+    let mut grid = div().flex().flex_wrap().gap(px(SPACE_XL));
+    for month in 1..=12u32 {
+        grid = grid.child(mini_month(p, year, month, &counts));
+    }
+
+    widgets::card(p)
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .p(px(SPACE_XL))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .text_size(px(FONT_MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child("年概览"),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child(format_year_label(year)),
+                ),
+        )
+        .child(grid)
+        .into_any_element()
+}
+
+/// 单个月份的迷你月历：月标题 + 7 列 × 最多 6 行。
+fn mini_month(p: &Palette, year: i64, month: u32, counts: &HashMap<String, i64>) -> AnyElement {
+    let today = chrono::Local::now().date_naive();
+    let first = match chrono::NaiveDate::from_ymd_opt(year as i32, month, 1) {
+        Some(date) => date,
+        None => return div().into_any_element(),
+    };
+    // 当月最大完成数，用于归一色阶。
+    let month_max = (1..=days_in_month_util(year, month))
+        .filter_map(|day| {
+            let date = chrono::NaiveDate::from_ymd_opt(year as i32, month, day)?;
+            counts.get(&date.format("%Y-%m-%d").to_string()).copied()
+        })
+        .max()
+        .unwrap_or(0);
+
+    let offset = first.format("%u").to_string().parse::<u32>().unwrap_or(1) - 1;
+    let mut cells: Vec<AnyElement> = Vec::new();
+    for _ in 0..offset {
+        cells.push(div().size(px(YEAR_CELL)).into_any_element());
+    }
+    for day in 1..=days_in_month_util(year, month) {
+        let date = chrono::NaiveDate::from_ymd_opt(year as i32, month, day);
+        let key = date.map(|date| date.format("%Y-%m-%d").to_string());
+        let count = key
+            .as_ref()
+            .and_then(|key| counts.get(key).copied())
+            .unwrap_or(0);
+        let level = crate::stats_data::heat_level(count, month_max.max(1));
+        let is_today = date == Some(today);
+        let color = match level {
+            0 => p.control,
+            1 => p.accent.opacity(0.22),
+            2 => p.accent.opacity(0.45),
+            3 => p.accent.opacity(0.68),
+            _ => p.accent.opacity(0.9),
+        };
+        cells.push(
+            div()
+                .size(px(YEAR_CELL))
+                .rounded(px(2.))
+                .bg(color)
+                .when(is_today, |style| style.border_1().border_color(p.ink))
+                .into_any_element(),
+        );
+    }
+
+    let mut rows = div().flex().flex_col().gap(px(YEAR_GAP));
+    let mut iter = cells.into_iter();
+    loop {
+        let mut row = div().flex().gap(px(YEAR_GAP));
+        let mut filled = 0;
+        for _ in 0..7 {
+            if let Some(cell) = iter.next() {
+                row = row.child(cell);
+                filled += 1;
+            }
+        }
+        if filled == 0 {
+            break;
+        }
+        rows = rows.child(row);
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_SM))
+        .child(
+            div()
+                .text_size(px(FONT_TINY))
+                .text_color(p.muted)
+                .child(format!("{month} 月")),
+        )
+        .child(rows)
+        .into_any_element()
+}
+
+/// 该月天数（含闰年 2 月）。
+fn days_in_month_util(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod year_overview_tests {
+    use super::*;
+
+    #[test]
+    fn days_in_month_handles_leap_years() {
+        assert_eq!(days_in_month_util(2024, 2), 29);
+        assert_eq!(days_in_month_util(2025, 2), 28);
+        assert_eq!(days_in_month_util(2000, 2), 29);
+        assert_eq!(days_in_month_util(1900, 2), 28);
+        assert_eq!(days_in_month_util(2025, 4), 30);
+        assert_eq!(days_in_month_util(2025, 12), 31);
     }
 }

@@ -15,7 +15,9 @@
 //!    （关闭即 drop 退订），拦截命中后 `cx.stop_propagation()` 阻止 Input 自己消费；卡片根节点
 //!    仍保留 `on_key_down` 作为兜底（焦点不在输入框时也走同一套 `handle_key`）。
 
-#![allow(dead_code)] // 尚未接进 OrbitApp：接口先成套落地，接线由壳层统一收口。
+// 长挂在 OrbitApp 根视图里，Ctrl+K 调 `open()`；未打开时 `render()` 返回空 div。
+// 公开接口成套保留（focus_handle/is_open 等），按壳层后续接线逐项消费。
+#![allow(dead_code)]
 
 use std::time::Duration;
 

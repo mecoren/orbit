@@ -1,8 +1,14 @@
+pub mod command_palette;
 pub mod create;
 pub mod detail;
 pub mod kanban;
+pub mod label_manager;
 pub mod matrix;
+pub mod plan_day;
+pub mod review;
+pub mod saved_filter;
 pub mod search;
 pub mod settings;
 pub mod stats;
 pub mod table;
+pub mod triage;

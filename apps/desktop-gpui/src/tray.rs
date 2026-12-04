@@ -17,11 +17,19 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 
 /// 是否允许窗口真正关闭（托盘「退出」时置 true）。
 pub static ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
+/// 托盘「新建任务」请求：托盘线程只置标记，主线程 200ms 轮询消费（同热键口径）。
+static QUICK_CREATE: AtomicBool = AtomicBool::new(false);
+
+/// 取走一次「新建任务」请求（消费即清）。
+pub fn take_quick_create_request() -> bool {
+    QUICK_CREATE.swap(false, Ordering::SeqCst)
+}
 
 struct Tray {
     _icon: TrayIcon,
     show: MenuItem,
     hide: MenuItem,
+    quick_create: MenuItem,
     quit: MenuItem,
 }
 
@@ -39,26 +47,38 @@ unsafe impl Sync for TrayHolder {}
 static TRAY: OnceLock<TrayHolder> = OnceLock::new();
 
 /// 创建托盘图标并启动事件轮询。重复调用只会安装一次。
-pub fn install(cx: &mut App, window: AnyWindowHandle) {
+///
+/// 返回是否真正装上了托盘：`false` 时调用方必须把 [`ALLOW_CLOSE`] 置 true，
+/// 否则「关闭 = 收进托盘」的拦截会让窗口永远关不掉（托盘失败常见于
+/// 权限受限会话，实测 `拒绝访问 (os error 5)`）。
+pub fn install(cx: &mut App, window: AnyWindowHandle) -> bool {
     if TRAY.get().is_some() {
-        return;
+        return true;
     }
 
     let show = MenuItem::new("显示主窗口", true, None);
     let hide = MenuItem::new("隐藏主窗口", true, None);
+    let quick_create = MenuItem::new("新建任务", true, None);
     let quit = MenuItem::new("退出循迹", true, None);
     let menu = Menu::new();
     if menu
-        .append_items(&[&show, &hide, &PredefinedMenuItem::separator(), &quit])
+        .append_items(&[
+            &quick_create,
+            &PredefinedMenuItem::separator(),
+            &show,
+            &hide,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])
         .is_err()
     {
         log::warn!("tray: failed to build menu");
-        return;
+        return false;
     }
 
     let Some(icon) = load_icon() else {
         log::warn!("tray: failed to decode app icon");
-        return;
+        return false;
     };
 
     let tray = match TrayIconBuilder::new()
@@ -70,7 +90,7 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) {
         Ok(tray) => tray,
         Err(error) => {
             log::warn!("tray: build failed: {error}");
-            return;
+            return false;
         }
     };
 
@@ -78,6 +98,7 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) {
         _icon: tray,
         show,
         hide,
+        quick_create,
         quit,
     }));
 
@@ -104,6 +125,10 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) {
                 };
                 if event.id == *tray.show.id() {
                     cx.update(|app| activate(app, window));
+                } else if event.id == *tray.quick_create.id() {
+                    // 先唤起窗口再置请求，由 OrbitApp 的轮询打开新建抽屉。
+                    cx.update(|app| activate(app, window));
+                    QUICK_CREATE.store(true, Ordering::SeqCst);
                 } else if event.id == *tray.hide.id() {
                     cx.update(|app| {
                         let _ = window.update(app, |_view, window, _app| window.minimize_window());
@@ -116,6 +141,8 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) {
         }
     })
     .detach();
+
+    true
 }
 
 fn activate(app: &mut App, window: AnyWindowHandle) {

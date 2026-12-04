@@ -33,9 +33,9 @@ pub fn acquire() -> Option<SingleInstanceGuard> {
             activate_existing_window();
             return None;
         }
-        return Some(SingleInstanceGuard {
+        Some(SingleInstanceGuard {
             handle: handle as usize,
-        });
+        })
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -56,7 +56,7 @@ impl Drop for SingleInstanceGuard {
 
 /// 把已存在实例的主窗口恢复并提到前台。
 #[cfg(target_os = "windows")]
-fn activate_existing_window() {
+pub(crate) fn activate_existing_window() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };

@@ -33,6 +33,8 @@ pub struct Settings {
     pub hide_done: bool,
     /// `orbit.sidebar.manualCollapsed`：None = 跟随窗口宽度自动折叠。
     pub sidebar_collapsed: Option<bool>,
+    /// `todo_kanban_group`：project / status / priority / label / due。
+    pub kanban_group: String,
     /// 本机设备标识（对齐 React 的 `orbit_device_id`；云端清单/备份命名使用）。
     /// None = 首次启动时生成并落盘。
     pub device_id: Option<String>,
@@ -50,6 +52,7 @@ impl Default for Settings {
             sort_dir: None,
             hide_done: true,
             sidebar_collapsed: None,
+            kanban_group: "project".into(),
             device_id: None,
         }
     }

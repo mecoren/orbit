@@ -126,10 +126,7 @@ pub fn flatten_project_tree<'a, T: ProjectRef>(
 
 /// 收集某项目全部后代**本地 id**（不含自身）；不存在返回空。
 pub fn collect_descendant_ids<T: ProjectRef>(nodes: &[ProjectNode<T>], root_id: i64) -> Vec<i64> {
-    fn find<'a, T: ProjectRef>(
-        nodes: &'a [ProjectNode<T>],
-        root_id: i64,
-    ) -> Option<&'a ProjectNode<T>> {
+    fn find<T: ProjectRef>(nodes: &[ProjectNode<T>], root_id: i64) -> Option<&ProjectNode<T>> {
         for node in nodes {
             if node.project.project_id() == root_id {
                 return Some(node);
@@ -245,13 +242,12 @@ fn find_cyclic_nodes<T: ProjectRef>(
         }
 
         // 命中「访问中」节点 → 从该节点到路径末尾构成环。
-        if let Some(cur) = current {
-            if state[cur] == 1 {
-                if let Some(from) = pos_in_path.get(&cur).copied() {
-                    for idx in &path[from..] {
-                        cyclic[*idx] = true;
-                    }
-                }
+        if let Some(cur) = current
+            && state[cur] == 1
+            && let Some(from) = pos_in_path.get(&cur).copied()
+        {
+            for idx in &path[from..] {
+                cyclic[*idx] = true;
             }
         }
         for idx in path {

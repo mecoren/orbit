@@ -3,7 +3,7 @@
 //! 全部函数可注入 `now`/`today_zero`，与 React `task-filters.ts` 逐条对齐，
 //! 便于单元测试覆盖跨日/逾期/空值排序等边界。
 
-use chrono::{Datelike, Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone, Timelike};
 use orbit_core::models::business::TodoTaskListItem;
 
 use crate::service::local_today_zero;
@@ -38,6 +38,40 @@ pub fn day_start(ms: i64) -> i64 {
         .single()
         .map(|value| value.timestamp_millis())
         .unwrap_or(ms)
+}
+
+/// 日历拖拽改期（React `reschedule-due.ts` 同口径）：
+/// - 与目标同日 → None（不写库）；
+/// - 原截止为本地零点/无截止 → 目标日 18:00；
+/// - 其余保留原时分秒，只换日期。
+pub fn reschedule_due(original_due: Option<i64>, target_day_zero: i64) -> Option<i64> {
+    use chrono::{Local, TimeZone};
+    let target = Local
+        .timestamp_millis_opt(target_day_zero)
+        .single()?
+        .date_naive();
+    let target_midnight = Local
+        .from_local_datetime(&target.and_hms_opt(0, 0, 0)?)
+        .single()?
+        .timestamp_millis();
+    let Some(original) = original_due else {
+        return Some(target_midnight + 18 * 3_600_000);
+    };
+    let original_dt = Local.timestamp_millis_opt(original).single()?;
+    if original_dt.date_naive() == target {
+        return None;
+    }
+    let is_midnight = original_dt.hour() == 0
+        && original_dt.minute() == 0
+        && original_dt.second() == 0
+        && original_dt.timestamp_subsec_millis() == 0;
+    if is_midnight {
+        return Some(target_midnight + 18 * 3_600_000);
+    }
+    Local
+        .from_local_datetime(&target.and_time(original_dt.time()))
+        .single()
+        .map(|value| value.timestamp_millis())
 }
 
 fn local_day_index(ms: i64) -> Option<i64> {
@@ -278,8 +312,10 @@ pub fn build_list_rows(
             overdue: true,
         });
         if !collapsed.contains(OVERDUE_KEY) {
-            // 逾期置顶段上限 200（React OVERDUE_PAGE_LIMIT）。
-            rows.extend(overdue.into_iter().take(200).map(ListRow::Task));
+            // 逾期段不截断：列表是虚拟滚动（`v_virtual_list`），渲染成本只与
+            // 可见行有关；React 的 200 条上限是 DOM 性能补丁，GPUI 不需要，
+            // 也避免 39k 任务库把上万条逾期任务藏起来。
+            rows.extend(overdue.into_iter().map(ListRow::Task));
         }
     }
     rows.extend(rest.into_iter().map(ListRow::Task));
