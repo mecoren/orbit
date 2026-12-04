@@ -1,0 +1,468 @@
+//! 分诊（Triage）弹层：把未分组任务逐条快速处置。
+//!
+//! 口径（与 React 版 `triage-dialog.tsx` 一致）：
+//! 1. **候选集 = 未分组未完成任务**：`project_id IS NULL` 且未完成、未软删。
+//!    这是「收件箱」的待处理堆，分诊的目标是把它们分到具体项目或补上日期。
+//! 2. **每条只有三个动作**：指派项目 / 定今天到期 / 暂不处理（跳过）。
+//!    一次只看一条，避免列表滚动式「批量」让分诊退化成浏览。
+//! 3. **写路径走 core**：指派项目走 `update_todo_task` 的 project_id，
+//!    定今天走 due_date = 今天零点。
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    SharedString, Window, div, px,
+};
+use orbit_core::models::business::{ListFilter, TodoProject, TodoTaskListItem};
+use sqlx::SqlitePool;
+use tokio::runtime::Handle;
+
+use crate::service;
+use crate::theme::{Palette, RADIUS_CARD, project_color};
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, ButtonKind};
+
+/// 弹层宽度。
+const SHEET_WIDTH: f32 = 520.;
+
+/// 分诊事件。
+#[derive(Debug, Clone)]
+pub enum TriageEvent {
+    /// 有任务被处置（宿主应 reload）。
+    Changed,
+    /// 队列走空或用户关闭。
+    Closed,
+}
+
+/// 分诊弹层。
+pub struct TriageDialog {
+    service: Handle,
+    pool: Option<SqlitePool>,
+    open: bool,
+    loading: bool,
+    /// 待分诊队列（一次只展示队首）。
+    queue: Vec<TodoTaskListItem>,
+    /// 可选项目（指派目标）。
+    projects: Vec<TodoProject>,
+    /// 正在选项目。
+    picking_project: bool,
+    message: Option<SharedString>,
+    /// 已处置计数（给用户反馈「这次分诊处理了 N 条」）。
+    handled: usize,
+    focus: FocusHandle,
+}
+
+impl TriageDialog {
+    pub fn new(service: Handle, cx: &mut Context<Self>) -> Self {
+        Self {
+            service,
+            pool: None,
+            open: false,
+            loading: false,
+            queue: Vec::new(),
+            projects: Vec::new(),
+            picking_project: false,
+            message: None,
+            handled: 0,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// 打开分诊：拉未分组任务与项目列表。
+    pub fn open(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
+        self.pool = Some(pool);
+        self.open = true;
+        self.picking_project = false;
+        self.message = None;
+        self.handled = 0;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// 关闭。
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            cx.emit(TriageEvent::Closed);
+            cx.notify();
+        }
+    }
+
+    /// 拉取未分组未完成任务 + 全部项目。
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.loading = true;
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    let tasks = orbit_core::api::business_api::list_todo_tasks(
+                        &pool,
+                        &ListFilter {
+                            ungrouped: Some(true),
+                            done: Some(false),
+                            page: 1,
+                            page_size: 200,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    let projects = orbit_core::api::business_api::list_todo_projects(
+                        &pool,
+                        &ListFilter {
+                            page: 1,
+                            page_size: 200,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    Ok::<_, String>((tasks, projects))
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.loading = false;
+                match loaded {
+                    Ok((tasks, projects)) => {
+                        this.queue = tasks;
+                        this.projects = projects;
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 当前队首任务。
+    fn current(&self) -> Option<&TodoTaskListItem> {
+        self.queue.first()
+    }
+
+    /// 指派到项目：写 project_id 后弹出队首。
+    fn assign_project(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        let Some(task) = self.current().cloned() else {
+            return;
+        };
+        self.write_project(task.id, Some(project_id), cx);
+    }
+
+    /// 定今天：due_date = 今天零点。
+    fn due_today(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.current().cloned() else {
+            return;
+        };
+        let due = service::local_today_zero();
+        self.write_due(task.id, Some(due), cx);
+    }
+
+    /// 跳过：不写库，只把队首移到队尾（本轮不再看到它）。
+    fn skip(&mut self, cx: &mut Context<Self>) {
+        if !self.queue.is_empty() {
+            let task = self.queue.remove(0);
+            self.queue.push(task);
+            self.picking_project = false;
+            cx.notify();
+        }
+    }
+
+    fn write_project(&mut self, task_id: i64, project_id: Option<i64>, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_task_project(&pool, task_id, project_id).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.queue.retain(|task| task.id != task_id);
+                        this.handled += 1;
+                        this.picking_project = false;
+                        cx.emit(TriageEvent::Changed);
+                        if this.queue.is_empty() {
+                            this.open = false;
+                            cx.emit(TriageEvent::Closed);
+                        }
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn write_due(&mut self, task_id: i64, due: Option<i64>, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_task_due(&pool, task_id, due).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.queue.retain(|task| task.id != task_id);
+                        this.handled += 1;
+                        cx.emit(TriageEvent::Changed);
+                        if this.queue.is_empty() {
+                            this.open = false;
+                            cx.emit(TriageEvent::Closed);
+                        }
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl EventEmitter<TriageEvent> for TriageDialog {}
+
+impl Focusable for TriageDialog {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TriageDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+
+        let body: AnyElement = match self.current() {
+            None => div()
+                .py(px(SPACE_XXL))
+                .flex()
+                .justify_center()
+                .text_size(px(FONT_SM))
+                .text_color(p.muted)
+                .child(if self.loading {
+                    "正在载入未分组任务…"
+                } else {
+                    "收件箱已清空，没有待分诊的任务"
+                })
+                .into_any_element(),
+            Some(task) => {
+                let title = task.title.clone();
+                let remaining = self.queue.len();
+                let mut card = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_LG))
+                    .p(px(SPACE_LG))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.card())
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.faint)
+                            .child(format!("待分诊 {} 条", remaining)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_LG))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink)
+                            .child(SharedString::from(title)),
+                    );
+
+                if self.picking_project {
+                    let mut list = div()
+                        .id("triage-projects")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(240.))
+                        .overflow_y_scroll();
+                    if self.projects.is_empty() {
+                        list = list.child(
+                            div()
+                                .py(px(SPACE_LG))
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("还没有项目；先在侧栏新建一个。"),
+                        );
+                    } else {
+                        for project in self.projects.clone() {
+                            let id = project.id;
+                            let color = project_color(&project.hex_color);
+                            list = list.child(
+                                div()
+                                    .id(("triage-project", id as usize))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(SPACE_MD))
+                                    .h(px(36.))
+                                    .px(px(SPACE_SM))
+                                    .rounded(px(RADIUS))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(p.hover))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.assign_project(id, cx)
+                                        },
+                                    ))
+                                    .child(div().size(px(8.)).rounded(px(4.)).bg(color))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(FONT_SM))
+                                            .text_color(p.ink)
+                                            .child(SharedString::from(project.title.clone())),
+                                    ),
+                            );
+                        }
+                    }
+                    card = card.child(list);
+                    card = card.child(
+                        widgets::button(&p, "triage-back", "返回", ButtonKind::Ghost).on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.picking_project = false;
+                                cx.notify();
+                            }),
+                        ),
+                    );
+                } else {
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "triage-project",
+                                    "指派项目",
+                                    ButtonKind::Primary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.picking_project = true;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "triage-today",
+                                    "定今天",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| this.due_today(cx),
+                                )),
+                            )
+                            .child(
+                                widgets::button(&p, "triage-skip", "跳过", ButtonKind::Ghost)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.skip(cx)
+                                    })),
+                            ),
+                    );
+                }
+                card.into_any_element()
+            }
+        };
+
+        let mut footer = div().flex().items_center().gap(px(SPACE_MD));
+        footer = footer.child(
+            div()
+                .flex_1()
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .child(format!("本次已处理 {}", self.handled)),
+        );
+        if let Some(message) = &self.message {
+            footer = footer.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(message.clone()),
+            );
+        }
+        footer = footer.child(
+            widgets::button(&p, "triage-close", "结束分诊", ButtonKind::Secondary)
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx))),
+        );
+
+        div()
+            .id("triage-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.scrim)
+            .track_focus(&self.focus)
+            .on_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, _window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.close(cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
+            .child(
+                div()
+                    .id("triage-card")
+                    .w(px(SHEET_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_LG))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.flyout)
+                    .p(px(SPACE_XXL))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(FONT_LG))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.ink)
+                                    .child("分诊收件箱"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child("逐条把未分组任务分到项目或定到今天，清空收件箱。"),
+                            ),
+                    )
+                    .child(body)
+                    .child(footer),
+            )
+            .into_any_element()
+    }
+}

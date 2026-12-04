@@ -5,28 +5,16 @@
 //! 标题栏的拖动/双击最大化/三键由 Windows 的 `WindowControlArea` 命中
 //! 测试交给系统，GPUI 只负责 hover 观感。
 
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-// gpui-kit 的 test-support 宏会展开出较深的派生链；默认 128 层在
-// `#[test]` 模块里会撞到 recursion limit（实测 0.11 + Rust 1.96）。
-#![recursion_limit = "2048"]
-
-mod app;
-mod assets;
-mod date_utils;
-mod i18n;
-mod logic;
-mod project_tree;
-mod quick_add;
-mod service;
-mod settings;
-mod single_instance;
-mod state;
-mod stats_data;
-mod theme;
-mod tray;
-mod ui;
-mod views;
-mod window_state;
+// 测试构建保留控制台子系统：`windows_subsystem = "windows"` 会让 `cargo test`
+// 的 libtest 输出（stdout）无处可去，测试结果完全不可见（实测只看到空输出）。
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
+// gpui-kit 的 test-support 宏会展开出较深的派生链；`#[test]` 的属性宏展开
+// 在 2048 层仍会撞限（实测 0.11 + Rust 1.96，位置随测试数量增长前移），
+// 提到 4096 留出余量。
+#![recursion_limit = "4096"]
+use orbit_gpui::{
+    app, assets, aumid, autostart, hotkey, i18n, single_instance, theme, tray, window_state,
+};
 
 use gpui_kit::{
     App, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
@@ -48,14 +36,23 @@ fn main() {
             gpui_kit::init(cx);
 
             // 恢复上次窗口位置/尺寸；没有存档或存档损坏时居中打开。
-            let restored =
-                window_state::load().and_then(window_state::WindowState::to_window_bounds);
+            // 存档可能来自更高分辨率的屏幕（或本机 175% DPI 下按物理像素存下的
+            // 过高高度），必须先按当前主显示器的可见区钳一遍，否则窗口会顶到屏外。
+            let restored = window_state::load()
+                .map(|state| clamp_to_visible_display(state, cx))
+                .and_then(window_state::WindowState::to_window_bounds);
             let fallback = WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(theme::WINDOW_WIDTH), px(theme::WINDOW_HEIGHT)),
                 cx,
             ));
             log::info!("window bounds: restored={restored:?} fallback={fallback:?}");
+            // 自启注册项注入 `--hidden`：静默驻留，不显示主窗（托盘/热键唤起）。
+            let args: Vec<String> = std::env::args().collect();
+            let launched_hidden = autostart::launched_hidden(&args);
+            if launched_hidden {
+                log::info!("orbit-gpui: launched hidden (autostart)");
+            }
             let options = WindowOptions {
                 window_bounds: Some(restored.unwrap_or(fallback)),
                 window_min_size: Some(size(
@@ -68,8 +65,8 @@ fn main() {
                     traffic_light_position: None,
                 }),
                 app_id: Some("cn.wait.orbit".into()),
-                show: true,
-                focus: true,
+                show: !launched_hidden,
+                focus: !launched_hidden,
                 // Mica 走 DirectComposition；验收截图/Automation 需要不透明窗口时
                 // 用 `ORBIT_OPAQUE_WINDOW=1` 强制 Opaque（与 omnipass 同口径）。
                 window_background: if std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some() {
@@ -102,9 +99,36 @@ fn main() {
             })
             .expect("create orbit window");
 
+            let mut tray_ok = false;
             if let Some(handle) = cx.windows().first().copied() {
-                tray::install(cx, handle);
+                // 托盘装不上（权限受限会话实测 os error 5）时放行关闭：
+                // 否则「关闭 = 收进托盘」的拦截会让窗口无路可退。
+                tray_ok = tray::install(cx, handle);
+                if !tray_ok {
+                    log::warn!("tray unavailable; close button will quit the app");
+                    tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            } else {
+                // 没有窗口句柄就装不了托盘，同样放行关闭。
+                tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
             }
+
+            // 全局热键 Alt+Shift+O：唤起主窗并聚焦快速添加（07 #16 快速捕捉）。
+            if !hotkey::register() {
+                log::warn!("global hotkey Alt+Shift+O unavailable (conflict or unsupported)");
+            }
+
+            // 隐藏启动 + 托盘不可用 = 没有任何唤起入口（幽灵进程）：
+            // 直接显示主窗，宁可破坏一次静默驻留也不要用户找不到应用。
+            if launched_hidden && !tray_ok {
+                log::warn!("hidden start without tray; showing main window");
+                if let Some(handle) = cx.windows().first().copied() {
+                    let _ = handle.update(cx, |_view, window, _app| window.activate_window());
+                }
+            }
+
+            // 通知身份（AUMID 显示名/图标）：失败只影响横幅身份，不阻断启动。
+            aumid::register_identity();
 
             // 每 3 秒把窗口位置/尺寸落盘（关闭前最后一次也可能丢，属可接受近似；
             // 崩溃时也能保留最近一次）。Tauri 壳的 window-state 文件不共用。
@@ -128,4 +152,24 @@ fn main() {
             })
             .detach();
         });
+}
+
+/// 把存档的窗口尺寸钳进主显示器的可见区（逻辑像素）。
+///
+/// 只影响恢复：主显示器缺失（无头/异常环境）时原样返回，交给
+/// `to_window_bounds` 的既有下限校验兜底。
+fn clamp_to_visible_display(
+    state: window_state::WindowState,
+    cx: &mut App,
+) -> window_state::WindowState {
+    let Some(display) = cx.primary_display() else {
+        return state;
+    };
+    let bounds = display.visible_bounds();
+    state.clamp_to((
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    ))
 }

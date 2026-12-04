@@ -17,10 +17,11 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui_kit::base::v_virtual_list;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::models::business::{TodoProject, TodoTask, TodoTaskListItem};
@@ -28,6 +29,7 @@ use sqlx::SqlitePool;
 
 use crate::assets::APP_ICON;
 use crate::date_utils;
+use crate::kanban_group;
 use crate::logic::{self, ListRow};
 use crate::quick_add::{self, QuickInputContext};
 use crate::service::{self, BootOutcome, CoreService, Snapshot};
@@ -37,12 +39,18 @@ use crate::theme::{self, Palette, mix};
 use crate::ui::shell;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
+use crate::views::command_palette::{Command, CommandEvent, CommandPalette};
 use crate::views::create::CreateDrawer;
 use crate::views::detail::DetailDrawer;
+use crate::views::label_manager::{LabelManager, LabelManagerEvent};
+use crate::views::plan_day::{PlanDayDialog, PlanDayEvent};
+use crate::views::review::{ReviewCenter, ReviewEvent};
+use crate::views::saved_filter::{ConditionsPreset, SavedFilterDialog, SavedFilterEvent};
 use crate::views::search::{SearchEvent, SearchOverlay};
 use crate::views::settings::{DataStats, SettingsEvent, SettingsPage};
 use crate::views::stats::StatsPage;
 use crate::views::table::TableView;
+use crate::views::triage::{TriageDialog, TriageEvent};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FAVORITE_COLOR: u32 = 0xFACC15;
@@ -56,6 +64,62 @@ enum Page {
     Trash,
     Settings,
     About,
+}
+
+/// 日历五档密度（月 / 周 / 时间轴 / 年 / 议程；对齐 React CalendarSubMode）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CalendarSubMode {
+    Month,
+    Week,
+    Timeline,
+    Year,
+    Agenda,
+}
+
+impl CalendarSubMode {
+    const ALL: [CalendarSubMode; 5] = [
+        CalendarSubMode::Month,
+        CalendarSubMode::Week,
+        CalendarSubMode::Timeline,
+        CalendarSubMode::Year,
+        CalendarSubMode::Agenda,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            CalendarSubMode::Month => "月",
+            CalendarSubMode::Week => "周",
+            CalendarSubMode::Timeline => "时间轴",
+            CalendarSubMode::Year => "年",
+            CalendarSubMode::Agenda => "议程",
+        }
+    }
+}
+
+/// 日历任务圆点拖拽载荷（只带任务 id，落点由格子决定）。
+#[derive(Clone)]
+struct CalendarDrag {
+    task_id: i64,
+    title: String,
+}
+
+/// 拖拽浮层（GPUI 要求 Entity<impl Render>）。
+struct CalendarDragPreview {
+    title: String,
+}
+
+impl Render for CalendarDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current(cx);
+        div()
+            .px(px(SPACE_SM))
+            .py(px(2.))
+            .rounded(px(theme::RADIUS_SM))
+            .bg(p.accent)
+            .text_color(p.on_accent)
+            .text_size(px(FONT_XS))
+            .child(self.title.clone())
+    }
 }
 
 impl Page {
@@ -100,9 +164,11 @@ enum Phase {
 #[derive(Debug, Clone, Copy)]
 enum ConfirmKind {
     DeleteTask(i64),
+    DeleteProject(i64),
+    /// 批量删除当前多选集合。
+    DeleteSelected,
     Purge(i64),
     PurgeAll,
-    CreateProject,
 }
 
 #[derive(Debug, Clone)]
@@ -111,24 +177,6 @@ struct Confirm {
     message: String,
     label: &'static str,
     kind: ConfirmKind,
-}
-
-/// 当前选中任务的只读快照（避免渲染期借用 `self.snapshot` 的同时派发事件）。
-struct DetailData {
-    id: i64,
-    title: String,
-    description: Option<String>,
-    project: Option<(String, Hsla)>,
-    due: Option<(String, bool)>,
-    start: Option<String>,
-    priority: i32,
-    percent: f64,
-    done: bool,
-    favorite: bool,
-    created: String,
-    repeat: Option<String>,
-    duration: Option<i64>,
-    my_day: bool,
 }
 
 #[derive(Default)]
@@ -165,25 +213,45 @@ pub struct OrbitApp {
     service: CoreService,
     db: Option<SqlitePool>,
     snapshot: Option<Snapshot>,
+    /// 快照代次：reload 换入新快照时自增，列表派生缓存据此失效。
+    snapshot_rev: u64,
+    /// 列表派生缓存。39k 任务库下每次重绘全量过滤+克隆+排序约 770ms
+    /// （debug 实测），任何子视图重绘都会连带父视图重绘，不缓存会把
+    /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
+    rows_cache: std::cell::RefCell<Option<RowsCache>>,
     prefs: Prefs,
     keyword: String,
     search_focused: bool,
+    /// 快速添加的手动弹层覆盖（NLP 显式值优先于它们）。
+    qa_due: Option<i64>,
+    qa_priority: Option<i32>,
+    qa_project: Option<i64>,
+    qa_reminder: Option<i64>,
     selected_task: Option<i64>,
     details_open: bool,
     show_new_project: bool,
     collapsed: HashSet<String>,
+    /// 侧栏项目树的折叠集合（项目本地 id）。与列表段头 `collapsed` 分开，
+    /// 避免折叠项目把任务列表的派生缓存一起作废。
+    collapsed_projects: HashSet<i64>,
     trash: Vec<TodoTask>,
     trash_retention: i64,
     trash_loaded: bool,
     confirm: Option<Confirm>,
+    /// 快捷键帮助面板（`?` 呼出）。
+    help_open: bool,
     notice: Option<SharedString>,
     /// 键盘光标行（j/k 移动；与详情选中态分开，避免每移一格都拉详情）。
     cursor: Option<i64>,
+    /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
+    selected_ids: HashSet<i64>,
     /// 删除撤销条（5 秒后自动清）。
     undo_delete: Option<UndoDelete>,
     undo_seq: u64,
     calendar_month: i64,
     calendar_day: Option<i64>,
+    /// 日历密度档（月/周/时间轴/年/议程）。
+    calendar_sub_mode: CalendarSubMode,
     focus: FocusHandle,
     password: Entity<InputState>,
     search: Entity<InputState>,
@@ -200,9 +268,34 @@ pub struct OrbitApp {
     create_view: Option<Entity<CreateDrawer>>,
     /// 表格视图（虚拟滚动；数据由宿主 push）。
     table_view: Option<Entity<TableView>>,
+    /// 「规划今天」弹层（core day_planner 预览 + 勾选应用）。
+    plan_day_view: Option<Entity<PlanDayDialog>>,
+    /// 标签管理弹层。
+    label_manager_view: Option<Entity<LabelManager>>,
+    /// 保存筛选器弹层。
+    saved_filter_view: Option<Entity<SavedFilterDialog>>,
+    /// 周回顾弹层。
+    review_view: Option<Entity<ReviewCenter>>,
+    /// 分诊弹层。
+    triage_view: Option<Entity<TriageDialog>>,
+    /// 命令面板（Ctrl+K）。
+    command_view: Option<Entity<CommandPalette>>,
     stats_loaded: bool,
     settings_loaded: bool,
     _subs: Vec<Subscription>,
+}
+
+/// 列表派生缓存项（见 `OrbitApp::rows_cache`）。
+struct RowsCache {
+    snapshot_rev: u64,
+    selection: Selection,
+    prefs: Prefs,
+    keyword: String,
+    collapsed: HashSet<String>,
+    today_zero: i64,
+    /// 分钟桶：逾期判定随真实时钟推进（最多每分钟重算一次派生列表）。
+    now_bucket: i64,
+    rows: std::rc::Rc<Vec<ListRow>>,
 }
 
 impl OrbitApp {
@@ -216,7 +309,20 @@ impl OrbitApp {
         });
         theme::apply(dark, Some(window), cx);
 
-        let prefs = Prefs::from_settings(&settings);
+        let mut prefs = Prefs::from_settings(&settings);
+        // 截图/验收辅助：ORBIT_START_VIEW=kanban 直接以指定视图启动
+        // （与 ORBIT_START_PAGE / ORBIT_OPAQUE_WINDOW 同族，只读环境变量）。
+        if let Ok(view) = std::env::var("ORBIT_START_VIEW") {
+            prefs.view_mode = ViewMode::from_key(&view);
+        }
+        // 截图/验收辅助：ORBIT_START_CAL_MODE=week/timeline/year/agenda 指定日历密度档。
+        let calendar_sub_mode = match std::env::var("ORBIT_START_CAL_MODE").as_deref() {
+            Ok("week") => CalendarSubMode::Week,
+            Ok("timeline") => CalendarSubMode::Timeline,
+            Ok("year") => CalendarSubMode::Year,
+            Ok("agenda") => CalendarSubMode::Agenda,
+            _ => CalendarSubMode::Month,
+        };
         let focus = cx.focus_handle();
 
         let service = CoreService::new();
@@ -256,23 +362,33 @@ impl OrbitApp {
             service,
             db: None,
             snapshot: None,
+            snapshot_rev: 0,
+            rows_cache: std::cell::RefCell::new(None),
             prefs,
             keyword: String::new(),
             search_focused: false,
+            qa_due: None,
+            qa_priority: None,
+            qa_project: None,
+            qa_reminder: None,
             selected_task: None,
             details_open: true,
             show_new_project: false,
             collapsed: HashSet::new(),
+            collapsed_projects: HashSet::new(),
             trash: Vec::new(),
             trash_retention: 0,
             trash_loaded: false,
             confirm: None,
+            help_open: false,
             notice: None,
             cursor: None,
+            selected_ids: HashSet::new(),
             undo_delete: None,
             undo_seq: 0,
             calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_day: Some(date_utils::start_of_day(Local::now().timestamp_millis())),
+            calendar_sub_mode,
             focus,
             password,
             search,
@@ -286,6 +402,12 @@ impl OrbitApp {
             detail_view: None,
             create_view: None,
             table_view: None,
+            plan_day_view: None,
+            label_manager_view: None,
+            saved_filter_view: None,
+            review_view: None,
+            triage_view: None,
+            command_view: None,
             stats_loaded: false,
             settings_loaded: false,
             _subs: Vec::new(),
@@ -316,10 +438,8 @@ impl OrbitApp {
             &this.quick_add,
             window,
             |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift, .. } = event {
-                    if !shift {
-                        this.submit_quick_add(window, cx);
-                    }
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_quick_add(window, cx);
                 }
             },
         ));
@@ -328,10 +448,8 @@ impl OrbitApp {
             &this.password,
             window,
             |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift, .. } = event {
-                    if !shift {
-                        this.attempt_unlock(window, cx);
-                    }
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.attempt_unlock(window, cx);
                 }
             },
         ));
@@ -340,10 +458,8 @@ impl OrbitApp {
             &this.detail_title,
             window,
             |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift, .. } = event {
-                    if !shift {
-                        this.save_detail(window, cx);
-                    }
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.save_detail(window, cx);
                 }
             },
         ));
@@ -352,10 +468,8 @@ impl OrbitApp {
             &this.new_project,
             window,
             |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift, .. } = event {
-                    if !shift {
-                        this.create_project(window, cx);
-                    }
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.create_project(window, cx);
                 }
             },
         ));
@@ -371,6 +485,29 @@ impl OrbitApp {
                 SearchEvent::Closed => cx.notify(),
             },
         ));
+
+        // 全局热键 Alt+Shift+O：热键线程只置请求标记（跨线程安全），
+        // 主线程 200ms 轮询后聚焦快速添加栏（与 Tauri 壳同语义）。
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                if crate::hotkey::take_request() {
+                    this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
+                        .ok();
+                }
+                if crate::tray::take_quick_create_request() {
+                    this.update_in(cx, |this, window, cx| this.open_create(window, cx))
+                        .ok();
+                }
+                if let Some(task_id) = crate::reminder::take_open_task_request() {
+                    this.update_in(cx, |this, window, cx| this.reveal_task(task_id, window, cx))
+                        .ok();
+                }
+            }
+        })
+        .detach();
 
         this._subs.push(cx.subscribe_in(
             &this.settings_view,
@@ -432,12 +569,43 @@ impl OrbitApp {
                 window.focus(&handle, cx);
             }
             Ok(BootOutcome::Ready { pool, snapshot }) => {
+                // 提醒轮询守护：数据库就绪后启动（幂等；DB 未就绪时不能起，
+                // 否则首轮会把「历史遗留跳过」误当成已处理）。
+                crate::reminder::start(self.service.handle(), pool.clone());
                 self.db = Some(pool.clone());
                 self.service.pool = Some(pool.clone());
+                // 后台调度器（节假日/回收站 TTL/摘要/定时备份/定时同步）
+                // 与「修改后立即同步」监听：引擎/加密服务用进程内单例。
+                let deps = crate::scheduler::Deps {
+                    pool: pool.clone(),
+                    data_dir: self.service.data_dir.clone(),
+                    crypto: self.service.sync_crypto(),
+                    engine: self.service.sync_engine().ok(),
+                };
+                crate::scheduler::start(self.service.handle(), deps.clone());
+                crate::scheduler::start_on_change_watcher(self.service.handle(), deps);
                 self.snapshot = Some(snapshot);
+                self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
                 self.phase = Phase::Ready;
                 self.ensure_task_views(window, cx);
+                // 首屏即把数据推给独立视图（表格虚拟列表）；漏这一步时
+                // 以表格视图启动会看到「暂无任务」，直到下一次 sync_views。
+                self.sync_views(cx);
                 self.start_event_pump(pool, cx);
+                // 截图/验收辅助：ORBIT_START_DRAWER=create 启动即打开新建抽屉
+                // （与 ORBIT_START_PAGE 同族；只读环境变量，生产无感）。
+                if std::env::var("ORBIT_START_DRAWER").as_deref() == Ok("create") {
+                    self.open_create(window, cx);
+                }
+                // ORBIT_START_DETAIL=1 启动即打开首条任务的详情面板（验收辅助）。
+                if std::env::var("ORBIT_START_DETAIL").as_deref() == Ok("1")
+                    && let Some(first) = self
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.tasks.first().map(|task| task.id))
+                {
+                    self.select_task(first, window, cx);
+                }
             }
             Err(error) => {
                 self.phase = Phase::BootFailed;
@@ -447,7 +615,7 @@ impl OrbitApp {
         cx.notify();
     }
 
-    fn attempt_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn attempt_unlock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let password = self.password.read(cx).value().to_string();
         if password.is_empty() {
             self.error = Some("请输入主密码".into());
@@ -530,7 +698,12 @@ impl OrbitApp {
             .map(|snapshot| snapshot.projects.clone())
             .unwrap_or_default();
         if let Some(view) = self.table_view.clone() {
-            view.update(cx, |view, cx| view.set_data(tasks.clone(), projects, cx));
+            let sort_key = self.prefs.sort_key;
+            let sort_dir = self.prefs.effective_sort_dir();
+            view.update(cx, |view, cx| {
+                view.set_sort(sort_key, sort_dir, cx);
+                view.set_data(tasks.clone(), projects, cx);
+            });
         }
     }
 
@@ -603,6 +776,245 @@ impl OrbitApp {
             let view = cx.new(|cx| TableView::new(weak.clone(), dark, window, cx));
             self.table_view = Some(view);
         }
+        if self.command_view.is_none() {
+            let view = cx.new(|cx| CommandPalette::new(window, cx));
+            let sub = view.update(cx, |palette, cx| palette.install_input_subscription(cx));
+            self._subs.push(sub);
+            let exec = cx.subscribe_in(
+                &view,
+                window,
+                |this, _palette, event: &CommandEvent, window, cx| {
+                    if let CommandEvent::Execute(command) = event {
+                        this.execute_command(*command, window, cx);
+                    }
+                    cx.notify();
+                },
+            );
+            self._subs.push(exec);
+            self.command_view = Some(view);
+        }
+        if self.triage_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| TriageDialog::new(handle, cx));
+            let sub = cx.subscribe(&view, |this, _view, event: &TriageEvent, cx| match event {
+                TriageEvent::Changed => this.reload(cx),
+                TriageEvent::Closed => cx.notify(),
+            });
+            self._subs.push(sub);
+            self.triage_view = Some(view);
+        }
+        if self.review_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| ReviewCenter::new(handle, cx));
+            let sub = cx.subscribe(&view, |this, _view, event: &ReviewEvent, cx| match event {
+                ReviewEvent::Changed => this.reload(cx),
+                ReviewEvent::Closed => cx.notify(),
+            });
+            self._subs.push(sub);
+            self.review_view = Some(view);
+        }
+        if self.saved_filter_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| SavedFilterDialog::new(handle, window, cx));
+            let sub = cx.subscribe(
+                &view,
+                |this, _dialog, event: &SavedFilterEvent, cx| match event {
+                    SavedFilterEvent::Changed => this.reload(cx),
+                    SavedFilterEvent::Closed => cx.notify(),
+                },
+            );
+            self._subs.push(sub);
+            self.saved_filter_view = Some(view);
+        }
+        if self.label_manager_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| LabelManager::new(handle, window, cx));
+            let sub = cx.subscribe(
+                &view,
+                |this, _mgr, event: &LabelManagerEvent, cx| match event {
+                    LabelManagerEvent::Changed => this.reload(cx),
+                    LabelManagerEvent::Closed => cx.notify(),
+                },
+            );
+            self._subs.push(sub);
+            self.label_manager_view = Some(view);
+        }
+        if self.plan_day_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| PlanDayDialog::new(handle, window, cx));
+            let sub = cx.subscribe(
+                &view,
+                |this, _dialog, event: &PlanDayEvent, cx| match event {
+                    PlanDayEvent::Applied(count) => {
+                        this.notice = Some(format!("已应用 {count} 个排程槽位").into());
+                        this.reload(cx);
+                    }
+                    PlanDayEvent::Closed => cx.notify(),
+                },
+            );
+            self._subs.push(sub);
+            self.plan_day_view = Some(view);
+        }
+    }
+
+    /// 执行命令面板选中项：全部转调壳层既有方法。
+    fn execute_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::NewTask => self.open_create(window, cx),
+            Command::PlanDay => {
+                let now = self.now_ms();
+                self.open_plan_day(now, window, cx)
+            }
+            Command::LabelManager => self.open_label_manager(window, cx),
+            Command::SavedFilter => self.open_saved_filter(window, cx),
+            Command::WeeklyReview => self.open_review(cx),
+            Command::Triage => self.open_triage(cx),
+            Command::ViewList => self.set_view_mode(ViewMode::List, cx),
+            Command::ViewTable => self.set_view_mode(ViewMode::Table, cx),
+            Command::ViewKanban => self.set_view_mode(ViewMode::Kanban, cx),
+            Command::ViewCalendar => self.set_view_mode(ViewMode::Calendar, cx),
+            Command::ViewMatrix => self.set_view_mode(ViewMode::Matrix, cx),
+            Command::PageTodo => {
+                self.page = Page::Todo;
+            }
+            Command::PageStats => {
+                self.page = Page::Stats;
+            }
+            Command::PageTrash => {
+                self.page = Page::Trash;
+                if !self.trash_loaded {
+                    self.refresh_trash(cx);
+                }
+            }
+            Command::PageSettings => {
+                self.page = Page::Settings;
+            }
+            Command::PageAbout => {
+                self.page = Page::About;
+            }
+            Command::ToggleTheme => {
+                let target = if self.dark { "light" } else { "dark" };
+                self.set_theme_mode(target, window, cx);
+            }
+            Command::ToggleSidebar => self.toggle_sidebar(cx),
+            Command::ToggleDetails => {
+                self.details_open = !self.details_open;
+            }
+            Command::ToggleHideDone => self.toggle_hide_done(cx),
+            Command::FocusSearch => {
+                let handle = self.search.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+            Command::Reload => self.reload(cx),
+        }
+        cx.notify();
+    }
+
+    /// 打开命令面板。
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.command_view.clone() else {
+            return;
+        };
+        view.update(cx, |palette, cx| palette.open(window, cx));
+        cx.notify();
+    }
+
+    /// 打开全局搜索浮层（Ctrl+K；任务/项目/标签三组结果）。
+    fn open_global_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        self.search_overlay
+            .update(cx, |overlay, cx| overlay.open(pool, window, cx));
+        cx.notify();
+    }
+
+    /// 打开分诊弹层。
+    fn open_triage(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.triage_view.clone() else {
+            return;
+        };
+        view.update(cx, |triage, cx| triage.open(pool, cx));
+        cx.notify();
+    }
+
+    /// 打开周回顾弹层。
+    fn open_review(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.review_view.clone() else {
+            return;
+        };
+        view.update(cx, |review, cx| review.open(pool, cx));
+        cx.notify();
+    }
+
+    /// 打开「保存筛选器」弹层：把当前列表条件带进去。
+    fn open_saved_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.saved_filter_view.clone() else {
+            return;
+        };
+        // 当前视图里用户可见的条件：项目选中 + 关键词外的筛选（本项目暂无高级筛选，
+        // 因此只带项目与快捷视图语义）。
+        let preset = ConditionsPreset {
+            project_ids: match self.selection {
+                Selection::Project(id) => vec![id],
+                _ => Vec::new(),
+            },
+            favorite_only: matches!(self.selection, Selection::QuickView(QuickView::Favorite))
+                .then_some(true),
+            due_overdue: None,
+            ..Default::default()
+        };
+        view.update(cx, |dialog, cx| dialog.open(pool, preset, window, cx));
+        cx.notify();
+    }
+
+    /// 打开标签管理弹层。
+    fn open_label_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.label_manager_view.clone() else {
+            return;
+        };
+        view.update(cx, |manager, cx| manager.open(pool, window, cx));
+        cx.notify();
+    }
+
+    /// 打开「规划今天」弹层（需要已解锁的连接池）。
+    fn open_plan_day(&mut self, now_ms: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.plan_day_view.clone() else {
+            return;
+        };
+        view.update(cx, |dialog, cx| dialog.open(pool, now_ms, window, cx));
+        cx.notify();
+    }
+
+    /// 全局热键 Alt+Shift+O：切到待办页并聚焦快速添加栏。
+    ///
+    /// 窗口激活由热键线程直接调 `SetForegroundWindow` 完成；本方法只负责
+    /// 界面内的落点（与 React `use-global-quick-add` 一致）。
+    pub fn focus_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.phase != Phase::Ready {
+            return;
+        }
+        if self.page != Page::Todo {
+            self.page = Page::Todo;
+        }
+        let handle = self.quick_add.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
     }
 
     /// 详情面板关闭时由 DetailDrawer 回调，清掉宿主选中态。
@@ -648,6 +1060,7 @@ impl OrbitApp {
             };
             this.update(cx, |this, cx| {
                 this.snapshot = Some(snapshot);
+                this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                 this.stats_loaded = false;
                 this.settings_loaded = false;
                 this.sync_views(cx);
@@ -775,6 +1188,116 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 多选：切换单行（x / Ctrl+点击）。
+    fn toggle_selected(&mut self, id: i64, cx: &mut Context<Self>) {
+        if !self.selected_ids.remove(&id) {
+            self.selected_ids.insert(id);
+        }
+        self.cursor = Some(id);
+        cx.notify();
+    }
+
+    /// 多选：Shift+点击从上一次光标到当前行的区间。
+    fn select_range(&mut self, id: i64, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = self.visible_tasks().iter().map(|task| task.id).collect();
+        let anchor = self.cursor.unwrap_or(id);
+        let (Some(a), Some(b)) = (
+            ids.iter().position(|value| *value == anchor),
+            ids.iter().position(|value| *value == id),
+        ) else {
+            self.selected_ids.insert(id);
+            self.cursor = Some(id);
+            cx.notify();
+            return;
+        };
+        let (low, high) = if a <= b { (a, b) } else { (b, a) };
+        for value in &ids[low..=high] {
+            self.selected_ids.insert(*value);
+        }
+        self.cursor = Some(id);
+        cx.notify();
+    }
+
+    /// 批量完成：一次 runtime 内循环写库，完成后只 reload 一次。
+    fn complete_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let ids: Vec<i64> = self.selected_ids.drain().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    for id in ids {
+                        service::complete_task(&pool, id).await?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result.unwrap_or_else(|error| Err(error.to_string())) {
+                    Ok(()) => {
+                        this.notice = Some("已批量完成".into());
+                        this.reload(cx);
+                    }
+                    Err(error) => this.notice = Some(format!("批量完成失败：{error}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn request_batch_delete(&mut self, cx: &mut Context<Self>) {
+        let count = self.selected_ids.len();
+        if count == 0 {
+            return;
+        }
+        self.confirm = Some(Confirm {
+            title: "删除所选任务",
+            message: format!("{count} 个任务会移入回收站，可在回收站恢复。确定删除？"),
+            label: "删除",
+            kind: ConfirmKind::DeleteSelected,
+        });
+        cx.notify();
+    }
+
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let ids: Vec<i64> = self.selected_ids.drain().collect();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    for id in ids {
+                        service::delete_task(&pool, id).await?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result.unwrap_or_else(|error| Err(error.to_string())) {
+                    Ok(()) => {
+                        this.notice = Some("已批量移入回收站".into());
+                        this.reload(cx);
+                    }
+                    Err(error) => this.notice = Some(format!("批量删除失败：{error}").into()),
+                }
+                this.selected_task = None;
+                this.cursor = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 键盘导航是否可用：焦点在文本输入里时让位给输入法/编辑。
     fn keyboard_nav_ok(&self, window: &Window, cx: &Context<Self>) -> bool {
         let Some(focused) = window.focused(cx) else {
@@ -842,18 +1365,27 @@ impl OrbitApp {
                 self.select_task(id, window, cx);
                 true
             }
-            "space" | "x" => {
+            "space" => {
                 if let Some(task) = task {
                     self.toggle_task(id, task.done != 0, cx);
                 }
                 true
             }
+            "x" => {
+                self.toggle_selected(id, cx);
+                true
+            }
             "delete" | "backspace" => {
-                self.delete_task(id, cx);
+                if self.selected_ids.is_empty() {
+                    self.delete_task(id, cx);
+                } else {
+                    self.request_batch_delete(cx);
+                }
                 true
             }
             "escape" => {
                 self.cursor = None;
+                self.selected_ids.clear();
                 cx.notify();
                 true
             }
@@ -886,6 +1418,115 @@ impl OrbitApp {
     }
 
     /// 撤销删除：恢复软删任务并清掉撤销条。
+    /// 归档 / 恢复项目（`is_archived=1` 后不进默认任务列表，侧栏折叠区可见）。
+    fn archive_project(&mut self, id: i64, archived: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    service::update_project(
+                        &pool,
+                        id,
+                        None,
+                        None,
+                        Some(if archived { 1 } else { 0 }),
+                    )
+                    .await
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.notice = Some(
+                            if archived {
+                                "项目已归档"
+                            } else {
+                                "项目已恢复"
+                            }
+                            .into(),
+                        );
+                        this.reload(cx);
+                    }
+                    Err(error) => this.notice = Some(format!("归档项目失败：{error}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 删除项目前先查未完成任务数：有未完成任务时只提示、不进确认。
+    ///
+    /// 与 React 版「项目删除保护」同口径——确认区只告知无法删除，不给确认钮。
+    fn request_delete_project(&mut self, id: i64, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let count = handle
+                .spawn(async move { service::project_undone_count(&pool, id).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match count {
+                    Ok(0) => {
+                        this.confirm = Some(Confirm {
+                            title: "删除项目",
+                            message: "项目会移入回收站，其下任务一并软删（保留 30 天）。".into(),
+                            label: "删除",
+                            kind: ConfirmKind::DeleteProject(id),
+                        });
+                    }
+                    Ok(count) => {
+                        this.notice =
+                            Some(format!("项目下还有 {count} 个未完成任务，无法删除").into());
+                    }
+                    Err(error) => {
+                        this.notice = Some(format!("检查项目失败：{error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 确认删除项目。
+    fn delete_project_confirmed(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::delete_project(&pool, id).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        if this.selection == Selection::Project(id) {
+                            this.selection = Selection::QuickView(QuickView::All);
+                        }
+                        this.notice = Some("项目已移入回收站".into());
+                        this.reload(cx);
+                    }
+                    Err(error) => this.notice = Some(format!("删除项目失败：{error}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
         let Some(undo) = self.undo_delete.clone() else {
             return;
@@ -935,11 +1576,20 @@ impl OrbitApp {
             cx.notify();
             return;
         }
-        // 快速添加里的项目命中优先；未命中且当前选中项目时落回当前项目。
-        let project_id = parsed.project_id.or_else(|| match self.selection {
+        // 快速添加里的项目命中优先；未命中且当前选中项目时落回当前项目；
+        // 再退到手动弹层选择（NLP > 弹层 > 视图默认）。
+        let fallback_project = match self.selection {
             Selection::Project(id) => Some(id),
             _ => None,
-        });
+        };
+        let project_id = parsed.project_id.or(self.qa_project).or(fallback_project);
+        let due_date = parsed.due_date.or(self.qa_due);
+        let priority = if parsed.priority > 0 {
+            parsed.priority
+        } else {
+            self.qa_priority.unwrap_or(0)
+        };
+        let reminder_at = self.qa_reminder;
         let repeat = parsed
             .repeat
             .map(|repeat| (repeat.mode, repeat.after, repeat.weekdays));
@@ -953,10 +1603,10 @@ impl OrbitApp {
                         &pool,
                         parsed.title.clone(),
                         project_id,
-                        parsed.due_date,
+                        due_date,
                         None,
-                        if parsed.priority > 0 {
-                            Some(parsed.priority)
+                        if priority > 0 {
+                            Some(priority)
                         } else {
                             None
                         },
@@ -967,6 +1617,19 @@ impl OrbitApp {
                     for label_id in label_ids {
                         service::attach_label(&pool, task_id, label_id).await?;
                     }
+                    if let Some(remind_at) = reminder_at {
+                        orbit_core::api::business_api::create_todo_reminder(
+                            &pool,
+                            &orbit_core::models::business::TodoReminderCreateInput {
+                                task_id,
+                                remind_at,
+                                is_constant: 0,
+                                constant_interval_ms: 5 * 60_000,
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    }
                     Ok::<i64, String>(task_id)
                 })
                 .await;
@@ -975,6 +1638,10 @@ impl OrbitApp {
                     this.update_in(cx, |this, window, cx| {
                         this.quick_add
                             .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.qa_due = None;
+                        this.qa_priority = None;
+                        this.qa_project = None;
+                        this.qa_reminder = None;
                         this.notice = Some("已添加任务".into());
                         this.reload(cx);
                         cx.notify();
@@ -1220,9 +1887,10 @@ impl OrbitApp {
         &mut self,
         id: i64,
         patch: serde_json::Value,
-        message: &'static str,
+        message: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) {
+        let message: SharedString = message.into();
         let Some(pool) = self.db.clone() else {
             return;
         };
@@ -1234,7 +1902,7 @@ impl OrbitApp {
             match result.unwrap_or_else(|error| Err(error.to_string())) {
                 Ok(()) => {
                     this.update(cx, |this, cx| {
-                        this.notice = Some(message.into());
+                        this.notice = Some(message);
                         this.reload(cx);
                         cx.notify();
                     })
@@ -1290,6 +1958,27 @@ impl OrbitApp {
         );
     }
 
+    /// 日历拖拽改期：保留原时分（零点/无截止归一到目标日 18:00），同日不动。
+    fn drop_task_on_day(&mut self, task_id: i64, target_day: i64, cx: &mut Context<Self>) {
+        let Some(task) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == task_id))
+        else {
+            return;
+        };
+        let Some(next) = logic::reschedule_due(task.due_date, target_day) else {
+            return;
+        };
+        let message = format!("已改截止日期至 {}", date_utils::format_ymd(next));
+        self.patch_task(
+            task_id,
+            serde_json::json!({ "due_date": next }),
+            message,
+            cx,
+        );
+    }
+
     /// 截止日期：相对今天偏移 offset_days 天（0=今天，1=明天）。
     fn set_due_offset(&mut self, id: i64, offset_days: i64, cx: &mut Context<Self>) {
         let due = date_utils::start_of_day(Local::now().timestamp_millis()) + offset_days * DAY_MS;
@@ -1335,17 +2024,30 @@ impl OrbitApp {
         cx.notify();
     }
 
-    fn cycle_sort(&mut self, cx: &mut Context<Self>) {
-        let keys = SortKey::ALL;
-        let index = keys
-            .iter()
-            .position(|key| *key == self.prefs.sort_key)
-            .unwrap_or(0);
-        self.prefs.sort_key = keys[(index + 1) % keys.len()];
+    /// 指定排序键（页签栏「⋯」菜单里的六档单选；与 React SortMenu 同语义）。
+    fn set_sort_key(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.prefs.sort_key = key;
         self.prefs.sort_dir = None;
         self.prefs.save();
         self.sync_views(cx);
         cx.notify();
+    }
+
+    fn toggle_sort_dir(&mut self, cx: &mut Context<Self>) {
+        self.prefs.sort_dir = Some(self.prefs.effective_sort_dir().toggled());
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    /// 表头点列（表格视图）：同列再点切方向，换列走默认方向。
+    pub fn set_sort_public(&mut self, key: &str, cx: &mut Context<Self>) {
+        let key = SortKey::from_key(key);
+        if self.prefs.sort_key == key {
+            self.toggle_sort_dir(cx);
+        } else {
+            self.set_sort_key(key, cx);
+        }
     }
 
     fn toggle_hide_done(&mut self, cx: &mut Context<Self>) {
@@ -1360,12 +2062,6 @@ impl OrbitApp {
         self.prefs.sidebar_collapsed = Some(!collapsed);
         self.prefs.save();
         cx.notify();
-    }
-
-    fn open_project_feedback(&mut self) {
-        if let Some(dir) = dirs_data_dir() {
-            let _ = std::process::Command::new("explorer").arg(dir).spawn();
-        }
     }
 
     // ───────────────────────────── 派生数据 ─────────────────────────────
@@ -1423,6 +2119,11 @@ impl OrbitApp {
         }
     }
 
+    /// 侧栏八宫格计数。
+    ///
+    /// 六档直接取 core 的 overview 总数（`COUNT(*)`，与载入行数无关）；
+    /// 「我的一天」「计划内」没有对应的 overview 查询，按已载入行数统计
+    /// （50k 装载上限内准确，超出时低估——接入窗口化查询时一并下推）。
     fn quick_counts(&self) -> [i64; 8] {
         let Some(snapshot) = &self.snapshot else {
             return [0; 8];
@@ -1430,33 +2131,67 @@ impl OrbitApp {
         let today_zero = date_utils::start_of_day(self.now_ms());
         let mut counts = [0i64; 8];
         for (index, view) in QuickView::ALL.iter().enumerate() {
-            counts[index] = snapshot
-                .tasks
-                .iter()
-                .filter(|task| logic::matches_quick_view(task, *view, today_zero))
-                .count() as i64;
+            counts[index] = match view {
+                QuickView::All => snapshot.all,
+                QuickView::Undone => snapshot.undone,
+                QuickView::Done => snapshot.done,
+                QuickView::Today => snapshot.today,
+                QuickView::Week => snapshot.week,
+                QuickView::Favorite => snapshot.favorite,
+                QuickView::MyDay | QuickView::Planned => snapshot
+                    .tasks
+                    .iter()
+                    .filter(|task| logic::matches_quick_view(task, *view, today_zero))
+                    .count() as i64,
+            };
         }
         counts
     }
 
-    fn visible_rows(&self) -> Vec<ListRow> {
+    fn visible_rows(&self) -> std::rc::Rc<Vec<ListRow>> {
         let Some(snapshot) = &self.snapshot else {
-            return Vec::new();
+            return std::rc::Rc::new(Vec::new());
         };
-        logic::build_list_rows(
+        let now_ms = self.now_ms();
+        let today_zero = date_utils::start_of_day(now_ms);
+        let now_bucket = now_ms / 60_000;
+        let mut cache = self.rows_cache.borrow_mut();
+        if let Some(cached) = cache.as_ref()
+            && cached.snapshot_rev == self.snapshot_rev
+            && cached.selection == self.selection
+            && cached.prefs == self.prefs
+            && cached.keyword == self.keyword
+            && cached.collapsed == self.collapsed
+            && cached.today_zero == today_zero
+            && cached.now_bucket == now_bucket
+        {
+            return cached.rows.clone();
+        }
+        let rows = std::rc::Rc::new(logic::build_list_rows(
             &snapshot.tasks,
             self.selection,
             &self.prefs,
             &self.keyword,
             &self.collapsed,
-        )
+        ));
+        *cache = Some(RowsCache {
+            snapshot_rev: self.snapshot_rev,
+            selection: self.selection,
+            prefs: self.prefs.clone(),
+            keyword: self.keyword.clone(),
+            collapsed: self.collapsed.clone(),
+            today_zero,
+            now_bucket,
+            rows: rows.clone(),
+        });
+        rows
     }
 
     fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
         self.visible_rows()
-            .into_iter()
+            .iter()
             .filter_map(|row| match row {
-                ListRow::Task(task) => Some(task),
+                ListRow::Task(task) => Some(task.clone()),
                 ListRow::Header { .. } => None,
             })
             .collect()
@@ -1527,46 +2262,9 @@ impl OrbitApp {
                 0,
             ));
         }
-        project_rows.sort_by(|a, b| b.2.cmp(&a.2));
+        project_rows.sort_by_key(|row| std::cmp::Reverse(row.2));
         stats.project_rows = project_rows.into_iter().take(6).collect();
         stats
-    }
-
-    fn detail_data(&self) -> Option<DetailData> {
-        let id = self.selected_task?;
-        let snapshot = self.snapshot.as_ref()?;
-        let task = snapshot.tasks.iter().find(|task| task.id == id)?;
-        let now = self.now_ms();
-        let project = task.project_id.and_then(|pid| {
-            snapshot
-                .projects
-                .iter()
-                .find(|project| project.id == pid)
-                .map(|project| (project.title.clone(), project_color(&project.hex_color)))
-        });
-        let due = task.due_date.map(|due| {
-            (
-                date_utils::format_due_label(due, now),
-                task.done == 0 && due < now,
-            )
-        });
-        let repeat = repeat_label(task.repeat_mode);
-        Some(DetailData {
-            id: task.id,
-            title: task.title.clone(),
-            description: task.description.clone(),
-            project,
-            due,
-            start: task.start_date.map(date_utils::format_date_time),
-            priority: task.priority,
-            percent: task.percent_done,
-            done: task.done != 0,
-            favorite: task.is_favorite != 0,
-            created: date_utils::format_date_time(task.created_at),
-            repeat,
-            duration: task.duration_minutes,
-            my_day: task.my_day_date.is_some(),
-        })
     }
 
     // ───────────────────────────── 渲染：壳层 ─────────────────────────────
@@ -1614,24 +2312,62 @@ impl OrbitApp {
         }
 
         let mut actions = div().flex().items_center().gap(px(2.)).pr(px(4.));
-        actions = actions.child(
-            widgets::toolbar_icon_button(&p, "tb-reload", icons::REFRESH)
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx))),
-        );
-        actions = actions.child(
-            widgets::toolbar_icon_button(
-                &p,
-                "tb-theme",
-                if self.dark { icons::SUN } else { icons::MOON },
-            )
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_theme(window, cx)),
-            ),
-        );
-        actions = actions.child(
-            widgets::toolbar_icon_button(&p, "tb-sidebar", icons::PANEL)
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx))),
-        );
+        {
+            let entity = cx.entity();
+
+            let reload = entity.clone();
+            actions = actions.child(
+                Button::new("tb-reload")
+                    .ghost()
+                    .compact()
+                    .rounded(px(theme::RADIUS))
+                    .w(px(32.))
+                    .h(px(32.))
+                    .icon(widgets::icon(icons::REFRESH, 18., p.ink))
+                    .tooltip("刷新数据")
+                    .on_click(move |_, _window, cx: &mut App| {
+                        reload.update(cx, |this, cx| this.reload(cx));
+                    }),
+            );
+
+            let theme_toggle = entity.clone();
+            actions = actions.child(
+                Button::new("tb-theme")
+                    .ghost()
+                    .compact()
+                    .rounded(px(theme::RADIUS))
+                    .w(px(32.))
+                    .h(px(32.))
+                    .icon(widgets::icon(
+                        if self.dark { icons::SUN } else { icons::MOON },
+                        18.,
+                        p.ink,
+                    ))
+                    .tooltip(if self.dark {
+                        "切换浅色"
+                    } else {
+                        "切换深色"
+                    })
+                    .on_click(move |_, window, cx: &mut App| {
+                        theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
+                    }),
+            );
+
+            let sidebar = entity;
+            actions = actions.child(
+                Button::new("tb-sidebar")
+                    .ghost()
+                    .compact()
+                    .rounded(px(theme::RADIUS))
+                    .w(px(32.))
+                    .h(px(32.))
+                    .icon(widgets::icon(icons::PANEL, 18., p.ink))
+                    .tooltip("收起 / 展开侧栏")
+                    .on_click(move |_, _window, cx: &mut App| {
+                        sidebar.update(cx, |this, cx| this.toggle_sidebar(cx));
+                    }),
+            );
+        }
 
         div()
             .id("toolbar")
@@ -1655,12 +2391,11 @@ impl OrbitApp {
                     .child(img(APP_ICON).size(px(24.)).flex_shrink_0())
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(FONT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("循迹"),
-                    )
-                    .child(widgets::pill("GPUI", p.accent.opacity(0.12), p.accent)),
+                    ),
             )
             .child(
                 div()
@@ -1721,31 +2456,6 @@ impl OrbitApp {
                     .into_any_element(),
                 );
             }
-            trailing.push(widgets::v_divider(&p).into_any_element());
-            trailing.push(
-                widgets::button_with_icon(
-                    &p,
-                    "sort-button",
-                    self.prefs.sort_key.label(),
-                    icons::SORT,
-                    ButtonKind::Ghost,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.cycle_sort(cx)))
-                .into_any_element(),
-            );
-            trailing.push(
-                widgets::icon_button(
-                    &p,
-                    "hide-done",
-                    icons::CIRCLE_CHECK,
-                    28.,
-                    self.prefs.hide_done,
-                )
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_hide_done(cx)),
-                )
-                .into_any_element(),
-            );
             trailing.push(
                 widgets::icon_button(&p, "details-toggle", icons::PANEL, 28., self.details_open)
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -1754,6 +2464,8 @@ impl OrbitApp {
                     }))
                     .into_any_element(),
             );
+            trailing.push(widgets::v_divider(&p).into_any_element());
+            trailing.push(self.page_overflow_menu(&p, cx));
         }
 
         let mut bar = div()
@@ -1777,6 +2489,114 @@ impl OrbitApp {
             bar = bar.child(div().flex().items_center().gap(px(2.)).children(trailing));
         }
         bar
+    }
+
+    /// 页签栏右侧「⋯」：低频动作收进 Argus 同款溢出菜单。
+    /// 页签栏只留「新建 + 视图切换 + 详情开关」，与 Argus 的图标组 + ⋯ 一致。
+    fn page_overflow_menu(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let now = self.now_ms();
+        let sort_key = self.prefs.sort_key;
+        let hide_done = self.prefs.hide_done;
+        let ascending = self.prefs.effective_sort_dir() == SortDir::Asc;
+        let entity = cx.entity();
+
+        Button::new("page-more")
+            .ghost()
+            .compact()
+            .rounded(px(theme::RADIUS))
+            .icon(widgets::icon(icons::MORE, 16., p.ink))
+            .tooltip("更多")
+            .dropdown_menu({
+                let entity = entity.clone();
+                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                    let triage = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("分诊收件箱")
+                            .icon(widgets::icon(icons::INBOX, 16., p.muted))
+                            .on_click(move |_, _window, cx| {
+                                triage.update(cx, |this, cx| this.open_triage(cx));
+                            }),
+                    );
+
+                    let review = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("周回顾")
+                            .icon(widgets::icon(icons::CLOCK, 16., p.muted))
+                            .on_click(move |_, _window, cx| {
+                                review.update(cx, |this, cx| this.open_review(cx));
+                            }),
+                    );
+
+                    let plan = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("规划今天")
+                            .icon(widgets::icon(icons::CALENDAR_CLOCK, 16., p.muted))
+                            .on_click(move |_, window, cx| {
+                                plan.update(cx, |this, cx| this.open_plan_day(now, window, cx));
+                            }),
+                    );
+
+                    menu = menu.item(PopupMenuItem::separator());
+
+                    let save_filter = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("保存当前筛选器")
+                            .icon(widgets::icon(icons::FILTER, 16., p.muted))
+                            .on_click(move |_, window, cx| {
+                                save_filter
+                                    .update(cx, |this, cx| this.open_saved_filter(window, cx));
+                            }),
+                    );
+
+                    let labels = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("标签管理")
+                            .icon(widgets::icon(icons::TAG, 16., p.muted))
+                            .on_click(move |_, window, cx| {
+                                labels.update(cx, |this, cx| this.open_label_manager(window, cx));
+                            }),
+                    );
+
+                    menu = menu.item(PopupMenuItem::separator());
+
+                    for key in SortKey::ALL {
+                        let sort = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(key.label())
+                                .icon(widgets::icon(icons::SORT, 16., p.muted))
+                                .checked(key == sort_key)
+                                .on_click(move |_, _window, cx| {
+                                    sort.update(cx, |this, cx| this.set_sort_key(key, cx));
+                                }),
+                        );
+                    }
+                    let direction = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(if ascending {
+                            "排序方向：升序 → 降序"
+                        } else {
+                            "排序方向：降序 → 升序"
+                        })
+                        .on_click(move |_, _window, cx| {
+                            direction.update(cx, |this, cx| this.toggle_sort_dir(cx));
+                        }),
+                    );
+
+                    menu = menu.item(PopupMenuItem::separator());
+
+                    let hidden = entity.clone();
+                    menu.item(
+                        PopupMenuItem::new("隐藏已完成")
+                            .icon(widgets::icon(icons::CIRCLE_CHECK, 16., p.muted))
+                            .checked(hide_done)
+                            .on_click(move |_, _window, cx| {
+                                hidden.update(cx, |this, cx| this.toggle_hide_done(cx));
+                            }),
+                    )
+                }
+            })
+            .into_any_element()
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1861,30 +2681,27 @@ impl OrbitApp {
             .as_ref()
             .map(|snapshot| snapshot.projects.clone())
             .unwrap_or_default();
-        for project in &projects {
-            let id = project.id;
-            let selected = self.selection == Selection::Project(id);
-            let color = project_color(&project.hex_color);
-            let title = project.title.clone();
-            children.push(
-                shell::nav_row(
-                    &p,
-                    ("project", id as usize),
-                    "icons/folder.svg",
-                    title,
-                    None,
-                    selected,
-                    Some(color),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.selection = Selection::Project(id);
-                    this.page = Page::Todo;
-                    this.selected_task = None;
-                    this.sync_views(cx);
-                    cx.notify();
-                }))
-                .into_any_element(),
-            );
+        // 项目树：parent_uuid 嵌套（防环/孤儿回落由 project_tree 纯函数兜底），
+        // 折叠集合按项目本地 id 存，展平后按深度缩进渲染。
+        let tree = crate::project_tree::build_project_tree(&projects);
+        let collapsed_uuids: HashSet<&str> = projects
+            .iter()
+            .filter(|project| self.collapsed_projects.contains(&project.id))
+            .map(|project| project.uuid.as_str())
+            .collect();
+        let flat = crate::project_tree::flatten_project_tree(&tree, &|uuid| {
+            collapsed_uuids.contains(uuid)
+        });
+        for node in flat {
+            let expanded = !collapsed_uuids.contains(node.uuid());
+            children.push(self.project_tree_row(
+                &p,
+                &node.project,
+                node.depth,
+                node.has_children(),
+                expanded,
+                cx,
+            ));
         }
 
         let ungrouped = self
@@ -1975,6 +2792,137 @@ impl OrbitApp {
             .into_any_element()
     }
 
+    /// 侧栏项目行（项目树）：深度缩进 + 折叠箭头 + 项目色文件夹 + 未完成计数。
+    fn project_tree_row(
+        &self,
+        p: &Palette,
+        project: &TodoProject,
+        depth: usize,
+        has_children: bool,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = project.id;
+        let selected = self.selection == Selection::Project(id);
+        let color = project_color(&project.hex_color);
+        let count = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.project_undone.get(&id).copied())
+            .unwrap_or(0);
+        let fg = if selected { p.ink } else { p.muted };
+
+        let mut row = div()
+            .id(("project", id as usize))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(30.))
+            .mx(px(theme::NAV_INSET))
+            .pl(px(6. + depth as f32 * 16.))
+            .pr(px(8.))
+            .rounded(px(6.))
+            .bg(if selected {
+                p.accent_soft()
+            } else {
+                p.hover.opacity(0.)
+            })
+            .text_color(fg)
+            .text_size(px(FONT_SM))
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.hover).text_color(p.ink))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.selection = Selection::Project(id);
+                this.page = Page::Todo;
+                this.selected_task = None;
+                this.sync_views(cx);
+                cx.notify();
+            }));
+
+        if has_children {
+            row = row.child(
+                div()
+                    .id(("project-toggle", id as usize))
+                    .size(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS))
+                    .hover(move |style| style.bg(p.hover_strong))
+                    .child(widgets::glyph(
+                        if expanded {
+                            icons::CHEVRON_DOWN
+                        } else {
+                            icons::CHEVRON_RIGHT
+                        },
+                        12.,
+                    ))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if this.collapsed_projects.contains(&id) {
+                            this.collapsed_projects.remove(&id);
+                        } else {
+                            this.collapsed_projects.insert(id);
+                        }
+                        // 折叠箭头只切展开态，不触发整行的「选中项目」。
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            );
+        } else {
+            row = row.child(div().w(px(16.)));
+        }
+
+        row = row.child(widgets::icon(icons::FOLDER, 15., color)).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(project.title.clone()),
+        );
+        if count > 0 {
+            row = row.child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(if selected { p.accent } else { p.faint })
+                    .child(count.to_string()),
+            );
+        }
+
+        if selected {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(7.))
+                    .bottom(px(7.))
+                    .w(px(3.))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(p.accent),
+            );
+        }
+
+        row.context_menu({
+            let entity = cx.entity();
+            let project_title = project.title.clone();
+            move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                let open = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("归档项目").on_click(move |_, _window, cx| {
+                        open.update(cx, |this, cx| this.archive_project(id, true, cx));
+                    }),
+                );
+                let delete = entity.clone();
+                let label = format!("删除「{project_title}」");
+                menu = menu.item(PopupMenuItem::separator());
+                menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    delete.update(cx, |this, cx| this.request_delete_project(id, window, cx));
+                }))
+            }
+        })
+        .into_any_element()
+    }
+
     fn sidebar_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
         let counts = self.quick_counts();
@@ -2021,18 +2969,25 @@ impl OrbitApp {
 
     fn status_bar(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::current(cx);
-        let (total, undone, done) = self
+        let (total, undone, done, today) = self
             .snapshot
             .as_ref()
-            .map(|snapshot| (snapshot.all, snapshot.undone, snapshot.done))
-            .unwrap_or((0, 0, 0));
+            .map(|snapshot| (snapshot.all, snapshot.undone, snapshot.done, snapshot.today))
+            .unwrap_or((0, 0, 0, 0));
 
         let mut left = div().flex().items_center().gap(px(SPACE_XL));
         left = left
             .child(shell::status_item(&p, format!("v{VERSION}")))
             .child(shell::status_item(&p, format!("{total} 个任务")))
             .child(shell::status_item(&p, format!("未完成 {undone}")))
-            .child(shell::status_item(&p, format!("已完成 {done}")));
+            .child(shell::status_item(&p, format!("已完成 {done}")))
+            .child(shell::status_item(&p, format!("今日 {today}")));
+        if self.trash_loaded {
+            left = left.child(shell::status_item(
+                &p,
+                format!("回收站 {}", self.trash.len()),
+            ));
+        }
         if let Some(notice) = &self.notice {
             left = left.child(
                 div()
@@ -2188,6 +3143,7 @@ impl OrbitApp {
         row
     }
 
+    #[allow(clippy::too_many_arguments)] // 指标卡是六段固定视觉件（点名/数值/单位/副文/曲线/危险色），拆结构体只会把实参原样平移。
     fn vital_card(
         &self,
         p: &Palette,
@@ -2206,18 +3162,23 @@ impl OrbitApp {
             .max()
             .unwrap_or(1)
             .max(1);
-        let mut bars = div().flex().items_end().gap(px(3.)).h(px(26.)).w_full();
+        let mut bars = div()
+            .flex()
+            .items_end()
+            .gap(px(3.))
+            .h(px(22.))
+            .w_full()
+            .flex_shrink_0();
         for (_, count) in series {
             let ratio = *count as f32 / max as f32;
             bars = bars.child(
                 div()
                     .flex_1()
-                    .h(px(2. + ratio * 24.))
+                    .h(px(2. + ratio * 20.))
                     .rounded(px(1.))
                     .bg(color.opacity(0.25 + ratio * 0.75)),
             );
         }
-
         div()
             .id(id)
             .flex()
@@ -2250,11 +3211,13 @@ impl OrbitApp {
                     .flex()
                     .items_baseline()
                     .gap(px(4.))
-                    .mt(px(6.))
+                    .mt(px(2.))
+                    .flex_shrink_0()
                     .child(
                         div()
                             .font_family(theme::fonts::display())
                             .text_size(px(FONT_METRIC))
+                            .line_height(px(38.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if danger && value != "0" {
                                 p.danger
@@ -2268,11 +3231,12 @@ impl OrbitApp {
             .child(
                 div()
                     .truncate()
+                    .line_height(px(14.))
                     .text_size(px(FONT_TINY))
                     .text_color(p.faint)
                     .child(sub.to_string()),
             )
-            .child(div().flex_1().min_h(px(4.)))
+            .child(div().flex_1().min_h(px(2.)))
             .child(bars)
     }
 
@@ -2303,15 +3267,27 @@ impl OrbitApp {
 
     fn card_header(&self, p: &Palette, cx: &mut Context<Self>, extra: Vec<AnyElement>) -> Div {
         let p = *p;
-        let rows = self.visible_rows();
-        let count = rows
-            .iter()
-            .filter(|row| matches!(row, ListRow::Task(_)))
-            .count();
-        let done = rows
-            .iter()
-            .filter(|row| matches!(row, ListRow::Task(task) if task.done != 0))
-            .count();
+        // 计数取「选中态下全部匹配任务」，不能数已渲染行：列表的逾期段有
+        // 200 条上限（React OVERDUE_PAGE_LIMIT），数行会把 39k 库显示成 28k。
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let (count, done) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                let visible = snapshot.tasks.iter().filter(|task| {
+                    logic::is_visible(task, self.selection, &self.prefs, &self.keyword, today_zero)
+                });
+                let mut count = 0;
+                let mut done = 0;
+                for task in visible {
+                    count += 1;
+                    if task.done != 0 {
+                        done += 1;
+                    }
+                }
+                (count, done)
+            })
+            .unwrap_or((0, 0));
 
         let mut header = div()
             .flex()
@@ -2357,7 +3333,7 @@ impl OrbitApp {
         let quick = div()
             .flex()
             .items_center()
-            .w(px(320.))
+            .w(px(400.))
             .h(px(32.))
             .rounded(px(RADIUS))
             .border_1()
@@ -2374,14 +3350,228 @@ impl OrbitApp {
                         .bordered(false),
                 ),
             )
+            .child(self.quick_add_tools(&p, cx))
             .child(widgets::kbd(&p, "Enter"));
         header = header.child(quick);
         header.children(extra)
     }
 
+    /// 快速添加右侧四个弹层（日期 / 提醒 / 优先级 / 项目）。
+    /// NLP 显式 token 优先于这里的值（提交时合并）。
+    fn quick_add_tools(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let now = self.now_ms();
+        let projects = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.clone())
+            .unwrap_or_default();
+        let mut tools = div().flex().items_center().gap(px(2.));
+
+        // 日期
+        {
+            let entity = cx.entity();
+            let options = [
+                ("今天 18:00", Some(local_at(0, 18, 0))),
+                ("明天 18:00", Some(local_at(1, 18, 0))),
+                ("下周", Some(now + 7 * DAY_MS)),
+                ("清除日期", None),
+            ];
+            let mut btn = Button::new("qa-due")
+                .ghost()
+                .compact()
+                .rounded(px(RADIUS))
+                .w(px(22.))
+                .h(px(22.))
+                .icon(widgets::icon(
+                    icons::CALENDAR,
+                    14.,
+                    if self.qa_due.is_some() {
+                        p.accent
+                    } else {
+                        p.muted
+                    },
+                ))
+                .tooltip("截止日期");
+            if self.qa_due.is_some() {
+                btn = btn.bg(p.accent_soft()).text_color(p.accent);
+            }
+            tools = tools.child(btn.dropdown_menu(move |mut menu: PopupMenu,
+                                                        _window: &mut Window,
+                                                        _cx: &mut Context<PopupMenu>| {
+                for (label, value) in options {
+                    let entity = entity.clone();
+                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                        move |_, _window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.qa_due = value;
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                menu
+            }));
+        }
+
+        // 提醒
+        {
+            let entity = cx.entity();
+            let options = [
+                ("1 小时后", Some(now + 3_600_000)),
+                ("今晚 18:00", Some(local_at(0, 18, 0))),
+                ("明早 09:00", Some(local_at(1, 9, 0))),
+                ("不提醒", None),
+            ];
+            let mut btn = Button::new("qa-reminder")
+                .ghost()
+                .compact()
+                .rounded(px(RADIUS))
+                .w(px(22.))
+                .h(px(22.))
+                .icon(widgets::icon(
+                    "icons/bell.svg",
+                    14.,
+                    if self.qa_reminder.is_some() {
+                        p.accent
+                    } else {
+                        p.muted
+                    },
+                ))
+                .tooltip("提醒");
+            if self.qa_reminder.is_some() {
+                btn = btn.bg(p.accent_soft()).text_color(p.accent);
+            }
+            tools = tools.child(btn.dropdown_menu(move |mut menu: PopupMenu,
+                                                        _window: &mut Window,
+                                                        _cx: &mut Context<PopupMenu>| {
+                for (label, value) in options {
+                    let entity = entity.clone();
+                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                        move |_, _window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.qa_reminder = value;
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                menu
+            }));
+        }
+
+        // 优先级
+        {
+            let entity = cx.entity();
+            let selected = self.qa_priority;
+            let mut btn = Button::new("qa-priority")
+                .ghost()
+                .compact()
+                .rounded(px(RADIUS))
+                .w(px(22.))
+                .h(px(22.))
+                .icon(widgets::icon(
+                    icons::CHECK,
+                    14.,
+                    if self.qa_priority.is_some() {
+                        p.accent
+                    } else {
+                        p.muted
+                    },
+                ))
+                .tooltip("优先级");
+            if self.qa_priority.is_some() {
+                btn = btn.bg(p.accent_soft()).text_color(p.accent);
+            }
+            tools = tools.child(btn.dropdown_menu(move |mut menu: PopupMenu,
+                                                        _window: &mut Window,
+                                                        _cx: &mut Context<PopupMenu>| {
+                for (level, label) in crate::state::PRIORITY_LABELS.iter().enumerate() {
+                    let entity = entity.clone();
+                    let level = level as i32;
+                    menu = menu.item(
+                        PopupMenuItem::new(*label)
+                            .icon(widgets::icon(
+                                "icons/circle.svg",
+                                10.,
+                                theme::priority_color(level),
+                            ))
+                            .checked(selected == Some(level))
+                            .on_click(move |_, _window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.qa_priority = (level > 0).then_some(level);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            }));
+        }
+
+        // 项目
+        {
+            let entity = cx.entity();
+            let selected = self.qa_project;
+            let mut btn = Button::new("qa-project")
+                .ghost()
+                .compact()
+                .rounded(px(RADIUS))
+                .w(px(22.))
+                .h(px(22.))
+                .icon(widgets::icon(
+                    icons::FOLDER,
+                    14.,
+                    if self.qa_project.is_some() {
+                        p.accent
+                    } else {
+                        p.muted
+                    },
+                ))
+                .tooltip("项目");
+            if self.qa_project.is_some() {
+                btn = btn.bg(p.accent_soft()).text_color(p.accent);
+            }
+            tools = tools.child(btn.dropdown_menu(move |mut menu: PopupMenu,
+                                                        _window: &mut Window,
+                                                        _cx: &mut Context<PopupMenu>| {
+                let clear = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("未分组")
+                        .checked(selected.is_none())
+                        .on_click(move |_, _window, cx| {
+                            clear.update(cx, |this, cx| {
+                                this.qa_project = None;
+                                cx.notify();
+                            });
+                        }),
+                );
+                for project in projects.iter() {
+                    let entity = entity.clone();
+                    let id = project.id;
+                    let color = theme::project_color(&project.hex_color);
+                    menu = menu.item(
+                        PopupMenuItem::new(project.title.clone())
+                            .icon(widgets::icon(icons::FOLDER, 14., color))
+                            .checked(selected == Some(id))
+                            .on_click(move |_, _window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.qa_project = Some(id);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            }));
+        }
+
+        tools.into_any_element()
+    }
+
     fn list_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let rows = Rc::new(self.visible_rows());
+        let rows = self.visible_rows();
 
         // 虚拟列表：只渲染可见行（分组头 30 / 任务行 36），10k 行不建全量 Element。
         let body: AnyElement = if rows.is_empty() {
@@ -2424,7 +3614,8 @@ impl OrbitApp {
             div().flex_1().min_h_0().child(list).into_any_element()
         };
 
-        widgets::card(&p)
+        let batch_bar = self.batch_bar(&p, cx);
+        let mut card = widgets::card(&p)
             .flex()
             .flex_col()
             .flex_1()
@@ -2438,10 +3629,62 @@ impl OrbitApp {
                             cx.notify();
                         }))
                         .into_any_element()],
-            ))
-            .child(self.column_header(&p, TableLayout::List))
+            ));
+        if let Some(bar) = batch_bar {
+            card = card.child(bar);
+        }
+        card.child(self.column_header(&p, TableLayout::List))
             .child(body)
             .into_any_element()
+    }
+
+    /// 多选工具条（x / Ctrl+点击 / Shift+点击出线）。
+    fn batch_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.selected_ids.len();
+        if count == 0 {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(40.))
+                .px(px(12.))
+                .flex_shrink_0()
+                .border_b_1()
+                .border_color(p.stroke)
+                .bg(p.accent_soft())
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.accent)
+                        .child(format!("已选 {count} 项")),
+                )
+                .child(div().flex_1())
+                .child(
+                    widgets::button(p, "batch-complete", "完成", ButtonKind::Ghost).on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.complete_selected(cx)),
+                    ),
+                )
+                .child(
+                    widgets::button(p, "batch-delete", "删除", ButtonKind::DangerGhost).on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.request_batch_delete(cx)
+                        }),
+                    ),
+                )
+                .child(
+                    widgets::icon_button(p, "batch-clear", icons::X, 24., false).on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.selected_ids.clear();
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// 虚拟列表按索引取行：分组头与任务行共用同一行模型。
@@ -2509,7 +3752,7 @@ impl OrbitApp {
                 .w(px(width))
                 .text_size(px(FONT_CAPTION))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(p.muted)
+                .text_color(p.faint)
                 .child(label)
         };
         let mut row = div()
@@ -2528,7 +3771,7 @@ impl OrbitApp {
                     .min_w_0()
                     .text_size(px(FONT_CAPTION))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.muted)
+                    .text_color(p.faint)
                     .child("任务名称"),
             )
             .child(cell("截止", 120.))
@@ -2556,10 +3799,15 @@ impl OrbitApp {
             .id(format!("group-{key}"))
             .flex()
             .items_center()
+            .w_full()
             .gap(px(8.))
             .h(px(GROUP_HEADER_HEIGHT))
             .px(px(10.))
-            .bg(p.hover)
+            .bg(if overdue {
+                p.danger.opacity(0.08)
+            } else {
+                p.accent_soft()
+            })
             .border_b_1()
             .border_color(p.stroke)
             .cursor_pointer()
@@ -2614,6 +3862,13 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map().get(&pid).cloned());
+        // 主标签（多标签取最小 id，与看板「按标签」同口径）；标签名/色从
+        // 快照的 labels 取，不在行渲染里查库。
+        let label_chip = self.snapshot.as_ref().and_then(|snapshot| {
+            let label_id = snapshot.task_primary_label.get(&id)?;
+            let label = snapshot.labels.iter().find(|label| label.id == *label_id)?;
+            Some((label.title.clone(), project_color(&label.hex_color)))
+        });
 
         let project_cell = match &project {
             Some((title, color)) => div()
@@ -2637,94 +3892,163 @@ impl OrbitApp {
                 .child("—"),
         };
 
-        let mut row =
-            div()
-                .id(("task-row", id as usize))
-                .flex()
-                .items_center()
-                .h(px(ROW_HEIGHT))
-                .px(px(10.))
-                .bg(if selected {
-                    p.accent_soft()
+        let mut row = div()
+            .id(("task-row", id as usize))
+            .relative()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(10.))
+            .bg(if selected || self.selected_ids.contains(&id) {
+                p.accent_soft()
+            } else {
+                p.hover.opacity(0.)
+            })
+            .cursor_pointer()
+            .hover(
+                move |style| {
+                    if selected { style } else { style.bg(p.hover) }
+                },
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let (shift, control) = match event {
+                    ClickEvent::Mouse(click) => {
+                        (click.down.modifiers.shift, click.down.modifiers.control)
+                    }
+                    _ => (false, false),
+                };
+                if shift {
+                    this.select_range(id, cx);
+                } else if control {
+                    this.toggle_selected(id, cx);
                 } else {
-                    p.hover.opacity(0.)
-                })
-                .cursor_pointer()
-                .hover(
-                    move |style| {
-                        if selected { style } else { style.bg(p.hover) }
-                    },
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select_task(id, window, cx)
-                }))
-                .child(
+                    this.selected_ids.clear();
+                    this.select_task(id, window, cx);
+                }
+            }))
+            .when(selected, move |row| {
+                // 选中行左 3px 强调条（Argus 表格选中态）。
+                row.child(
                     div()
-                        .id(("check-cell", id as usize))
-                        .w(px(26.))
-                        .flex()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.toggle_task(id, done, cx)
-                        }))
-                        .child(widgets::checkbox(
-                            &p,
-                            done,
-                            if overdue { p.danger } else { p.accent },
-                        )),
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(6.))
+                        .bottom(px(6.))
+                        .w(px(3.))
+                        .rounded(px(RADIUS_PILL))
+                        .bg(p.accent),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .pr(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(FONT_SM))
-                                .when(done, |style| style.line_through().text_color(p.faint))
-                                .child(task.title.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(120.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .text_size(px(FONT_XS))
-                        .text_color(if overdue {
-                            p.danger
-                        } else if done {
-                            p.faint
-                        } else {
-                            p.muted
-                        })
-                        .child(
-                            task.due_date
-                                .map(|due| date_utils::format_due_label(due, now))
-                                .unwrap_or_else(|| "—".into()),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(92.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(widgets::priority_dot(theme::priority_color(task.priority)))
-                        .child(
-                            div()
-                                .text_size(px(FONT_XS))
-                                .text_color(p.muted)
-                                .child(priority_label(task.priority)),
-                        ),
-                )
-                .child(project_cell);
+            })
+            .child(
+                div()
+                    .id(("check-cell", id as usize))
+                    .w(px(26.))
+                    .flex()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.toggle_task(id, done, cx)
+                    }))
+                    .child(widgets::checkbox(
+                        &p,
+                        done,
+                        if overdue { p.danger } else { p.accent },
+                    )),
+            )
+            .child({
+                let mut cell = div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(FONT_SM))
+                            .when(done, |style| style.line_through().text_color(p.faint))
+                            .child(task.title.clone()),
+                    );
+
+                // 行元信息：描述/重复/时长/主标签（React 行内 chips 的精简档，
+                // 只读快照字段，不额外查库）。
+                if task
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty())
+                {
+                    cell = cell.child(widgets::icon(icons::WRAP, 12., p.faint));
+                }
+                if task.repeat_mode > 0 {
+                    cell = cell.child(widgets::icon("icons/repeat.svg", 12., p.faint));
+                }
+                if let Some(minutes) = task.duration_minutes.filter(|value| *value > 0) {
+                    cell = cell.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(widgets::icon(icons::CLOCK, 11., p.faint))
+                            .child(format!("{minutes}m")),
+                    );
+                }
+                if let Some((label_title, label_color)) = label_chip {
+                    cell = cell.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .h(px(18.))
+                            .px(px(6.))
+                            .rounded(px(RADIUS_PILL))
+                            .bg(p.hover)
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.muted)
+                            .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(label_color))
+                            .child(label_title),
+                    );
+                }
+                cell
+            })
+            .child(
+                div()
+                    .w(px(120.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(FONT_XS))
+                    .text_color(if overdue {
+                        p.danger
+                    } else if done {
+                        p.faint
+                    } else {
+                        p.muted
+                    })
+                    .child(
+                        task.due_date
+                            .map(|due| date_utils::format_due_label(due, now))
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(92.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(widgets::priority_dot(theme::priority_color(task.priority)))
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child(priority_label(task.priority)),
+                    ),
+            )
+            .child(project_cell);
 
         if layout == TableLayout::Table {
             row = row
@@ -2759,11 +4083,13 @@ impl OrbitApp {
         )
         .context_menu({
             let entity = cx.entity();
+            let task_priority = task.priority;
+            let priority_name = crate::state::PRIORITY_LABELS[task_priority.clamp(0, 5) as usize];
             move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
                 let open = entity.clone();
                 menu = menu.item(
                     PopupMenuItem::new("打开详情").on_click(move |_, window, cx| {
-                        let _ = open.update(cx, |app, cx| app.open_detail(id, window, cx));
+                        open.update(cx, |app, cx| app.open_detail(id, window, cx));
                     }),
                 );
                 menu = menu.item(PopupMenuItem::separator());
@@ -2771,8 +4097,7 @@ impl OrbitApp {
                 menu = menu.item(
                     PopupMenuItem::new(if done { "取消完成" } else { "标记完成" }).on_click(
                         move |_, _window, cx| {
-                            let _ =
-                                toggle.update(cx, |app, cx| app.toggle_task_public(id, done, cx));
+                            toggle.update(cx, |app, cx| app.toggle_task_public(id, done, cx));
                         },
                     ),
                 );
@@ -2780,7 +4105,7 @@ impl OrbitApp {
                 menu = menu.item(
                     PopupMenuItem::new(if favorite { "取消收藏" } else { "收藏" }).on_click(
                         move |_, _window, cx| {
-                            let _ = favorite_entity
+                            favorite_entity
                                 .update(cx, |app, cx| app.set_favorite_public(id, !favorite, cx));
                         },
                     ),
@@ -2788,29 +4113,45 @@ impl OrbitApp {
                 let my_day = entity.clone();
                 menu = menu.item(PopupMenuItem::new("加入我的一天").on_click(
                     move |_, _window, cx| {
-                        let _ = my_day.update(cx, |app, cx| app.set_my_day(id, cx));
+                        my_day.update(cx, |app, cx| app.set_my_day(id, cx));
                     },
                 ));
                 menu = menu.item(PopupMenuItem::separator());
                 for (label, offset) in [("今天到期", 0i64), ("明天到期", 1)] {
                     let due_entity = entity.clone();
                     menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
-                        let _ = due_entity.update(cx, |app, cx| app.set_due_offset(id, offset, cx));
+                        due_entity.update(cx, |app, cx| app.set_due_offset(id, offset, cx));
                     }));
                 }
                 if has_due {
                     let clear = entity.clone();
                     menu = menu.item(PopupMenuItem::new("清除截止日期").on_click(
                         move |_, _window, cx| {
-                            let _ = clear.update(cx, |app, cx| app.clear_due(id, cx));
+                            clear.update(cx, |app, cx| app.clear_due(id, cx));
                         },
                     ));
                 }
                 menu = menu.item(PopupMenuItem::separator());
+                let project_entity = entity.clone();
+                menu = menu.item(PopupMenuItem::new("切换所属项目").on_click(
+                    move |_, _window, cx| {
+                        project_entity.update(cx, |app, cx| app.cycle_project(id, cx));
+                    },
+                ));
+                let priority_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(format!("优先级：{priority_name} → 下一档")).on_click(
+                        move |_, _window, cx| {
+                            priority_entity
+                                .update(cx, |app, cx| app.cycle_priority(id, task_priority, cx));
+                        },
+                    ),
+                );
+                menu = menu.item(PopupMenuItem::separator());
                 let remove = entity.clone();
                 menu.item(
                     PopupMenuItem::new("删除任务").on_click(move |_, _window, cx| {
-                        let _ = remove.update(cx, |app, cx| {
+                        remove.update(cx, |app, cx| {
                             app.confirm = Some(Confirm {
                                 title: "删除任务",
                                 message: "任务会移入回收站，可在回收站恢复。确定删除？".into(),
@@ -2828,33 +4169,69 @@ impl OrbitApp {
 
     // ───────────────────────────── 渲染：看板 / 日历 / 矩阵 ─────────────────────────────
 
+    /// 每列最多渲染的卡片数（React 看板 `BOARD_PAGE_LIMIT = 60`）。
+    const KANBAN_PAGE_LIMIT: usize = 60;
+
+    /// 看板：五档分组（按项目 / 状态 / 优先级 / 标签 / 截止日期）。
+    ///
+    /// 分列定义与任务归属键全部取自 `crate::kanban_group` 纯函数——与 React
+    /// `shared/kanban-group.ts` 同一口径（空列保留、脏值回落、多标签取最小 id）。
+    /// 列内顺序沿用父层已排序序（`visible_tasks` 已按工具栏排序档排过），
+    /// 与 React「本视图不再 position 重排」一致，避免截止/优先级档在看板失效。
     fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let tasks = self.visible_tasks();
+        let group_by = self.prefs.kanban_group;
         let today_zero = date_utils::start_of_day(self.now_ms());
         let week_end = today_zero + 7 * DAY_MS;
-        let mut buckets: [Vec<TodoTaskListItem>; 5] = Default::default();
-        for task in tasks {
-            let index = match task.due_date {
-                None => 4,
-                Some(due) if due < today_zero => 0,
-                Some(due) if due < today_zero + DAY_MS => 1,
-                Some(due) if due < week_end => 2,
-                Some(_) => 3,
-            };
-            buckets[index].push(task);
+
+        let projects = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.clone())
+            .unwrap_or_default();
+        let labels: HashMap<i64, (String, String)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .labels
+                    .iter()
+                    .map(|label| (label.id, (label.title.clone(), label.hex_color.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let task_label = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.task_primary_label.clone())
+            .unwrap_or_default();
+
+        let context = kanban_group::GroupContext {
+            projects: &projects,
+            task_label: &task_label,
+            labels: &labels,
+            today_zero,
+            week_end,
+        };
+        let defs = kanban_group::columns(group_by, &context);
+
+        // 一次分桶：归属键 → 该列任务（保序，不重排）。
+        let mut buckets: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
+        for task in &tasks {
+            let key = kanban_group::task_column_key(task, group_by, &context);
+            buckets.entry(key).or_default().push(task);
         }
-        let labels = [
-            ("逾期", 0xef4444),
-            ("今天", 0x3b82f6),
-            ("本周", 0xf59e0b),
-            ("以后", 0x8b5cf6),
-            ("无日期", 0x8e92a0),
-        ];
+
         let mut columns: Vec<AnyElement> = Vec::new();
-        for (index, (label, color)) in labels.into_iter().enumerate() {
-            let items: Vec<AnyElement> = buckets[index]
+        for def in &defs {
+            let items = buckets.get(&def.key).map(Vec::as_slice).unwrap_or(&[]);
+            // 看板不虚拟化（列内自由滚动），全量卡片在万级数据下会打满 CPU；
+            // 与 React 看板同口径只渲染每列前 60 条，剩余数量在列头标出。
+            let shown = items.len().min(Self::KANBAN_PAGE_LIMIT);
+            let cards: Vec<AnyElement> = items
                 .iter()
+                .take(shown)
                 .map(|task| {
                     let id = task.id;
                     let done = task.done != 0;
@@ -2918,6 +4295,31 @@ impl OrbitApp {
                 })
                 .collect();
 
+            let header = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .size(px(7.))
+                        .rounded(px(RADIUS_PILL))
+                        .bg(Hsla::from(rgb(def.color))),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(def.title.clone()),
+                )
+                .child(div().text_size(px(FONT_TINY)).text_color(p.faint).child(
+                    if shown < items.len() {
+                        format!("{shown} / {}", items.len())
+                    } else {
+                        items.len().to_string()
+                    },
+                ));
+
             columns.push(
                 div()
                     .w(px(248.))
@@ -2925,49 +4327,41 @@ impl OrbitApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .size(px(7.))
-                                    .rounded(px(RADIUS_PILL))
-                                    .bg(Hsla::from(rgb(color))),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(FONT_XS))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.ink)
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(FONT_TINY))
-                                    .text_color(p.faint)
-                                    .child(buckets[index].len().to_string()),
-                            ),
-                    )
+                    .child(header)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(8.))
                             .min_h_0()
-                            .children(items),
+                            .children(cards),
                     )
                     .into_any_element(),
             );
         }
+
+        let extra: Vec<AnyElement> = vec![
+            widgets::button_with_icon(
+                &p,
+                "kanban-group",
+                group_by.label(),
+                icons::KANBAN,
+                ButtonKind::Ghost,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.prefs.kanban_group = this.prefs.kanban_group.next();
+                this.prefs.save();
+                cx.notify();
+            }))
+            .into_any_element(),
+        ];
 
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(self.card_header(&p, cx, Vec::new()))
+            .child(self.card_header(&p, cx, extra))
             .child(
                 div()
                     .flex()
@@ -2982,7 +4376,52 @@ impl OrbitApp {
             .into_any_element()
     }
 
+    /// 日历入口：按密度档分派到月 / 周 / 时间轴 / 年 / 议程。
     fn calendar_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        match self.calendar_sub_mode {
+            CalendarSubMode::Month => self.calendar_month_card(p, cx),
+            CalendarSubMode::Week => self.calendar_week_card(p, cx),
+            CalendarSubMode::Timeline => self.calendar_timeline_card(p, cx),
+            CalendarSubMode::Year => self.calendar_year_card(p, cx),
+            CalendarSubMode::Agenda => self.calendar_agenda_card(p, cx),
+        }
+    }
+
+    /// 日历密度切换条（月/周/时间轴/年/议程）。
+    fn calendar_mode_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .h(px(26.))
+            .rounded(px(theme::RADIUS_SM))
+            .border_1()
+            .border_color(p.stroke)
+            .overflow_hidden();
+        for mode in CalendarSubMode::ALL {
+            let active = mode == self.calendar_sub_mode;
+            bar = bar.child(
+                div()
+                    .id(SharedString::from(format!("cal-mode-{}", mode.label())))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h_full()
+                    .px(px(10.))
+                    .cursor_pointer()
+                    .text_size(px(FONT_TINY))
+                    .text_color(if active { p.on_accent } else { p.muted })
+                    .bg(if active { p.accent } else { p.card() })
+                    .child(mode.label())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.calendar_sub_mode = mode;
+                        cx.notify();
+                    })),
+            );
+        }
+        bar.into_any_element()
+    }
+
+    fn calendar_month_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let month = self.calendar_month;
         let today = date_utils::start_of_day(self.now_ms());
@@ -3005,7 +4444,12 @@ impl OrbitApp {
             .date_naive();
         let offset = first.weekday().num_days_from_monday() as i64;
         let grid_start = month - offset * DAY_MS;
-        let days_in_month = days_in_month(first.year(), first.month());
+        let month_prefix = format!("{}-{:02}", first.year(), first.month());
+        let month_count: usize = by_day
+            .iter()
+            .filter(|(key, _)| key.starts_with(&month_prefix))
+            .map(|(_, tasks)| tasks.len())
+            .sum();
         let mut cells: Vec<AnyElement> = Vec::new();
         for index in 0..42 {
             let day = grid_start + index as i64 * DAY_MS;
@@ -3021,16 +4465,28 @@ impl OrbitApp {
             let is_today = day == today;
             let day_id = day;
 
+            let holiday = self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.holidays.get(&key))
+                .cloned();
             let mut chips: Vec<AnyElement> = Vec::new();
-            for task in day_tasks.iter().take(3) {
+            if let Some((is_holiday, name)) = &holiday {
                 chips.push(
                     div()
                         .truncate()
                         .text_size(px(10.))
-                        .text_color(if task.done != 0 { p.faint } else { p.ink })
-                        .child(format!("· {}", task.title))
+                        .text_color(if *is_holiday { p.danger } else { p.muted })
+                        .child(format!(
+                            "{}·{}",
+                            if *is_holiday { "休" } else { "班" },
+                            name
+                        ))
                         .into_any_element(),
                 );
+            }
+            for task in day_tasks.iter().take(3) {
+                chips.push(self.calendar_chip(task.id, &task.title, task.done != 0, &p, cx));
             }
             if day_tasks.len() > 3 {
                 chips.push(
@@ -3054,6 +4510,10 @@ impl OrbitApp {
                     .border_color(if selected { p.accent } else { p.stroke })
                     .bg(if selected { p.accent_soft() } else { p.card() })
                     .cursor_pointer()
+                    .drag_over::<CalendarDrag>(move |style, _, _, _| style.bg(p.accent_soft()))
+                    .on_drop(cx.listener(move |this, drag: &CalendarDrag, _window, cx| {
+                        this.drop_task_on_day(drag.task_id, day, cx);
+                    }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.calendar_day = Some(day_id);
                         cx.notify();
@@ -3103,6 +4563,7 @@ impl OrbitApp {
             .px(px(12.))
             .border_b_1()
             .border_color(p.stroke)
+            .child(self.calendar_mode_bar(&p, cx))
             .child(
                 div()
                     .text_size(px(FONT_SM))
@@ -3110,7 +4571,7 @@ impl OrbitApp {
                     .text_color(p.ink)
                     .child(month_label),
             )
-            .child(widgets::count_pill(&p, tasks.len().to_string()))
+            .child(widgets::count_pill(&p, month_count.to_string()))
             .child(div().flex_1())
             .child(
                 widgets::icon_button(&p, "cal-prev", "icons/chevron-left.svg", 28., false)
@@ -3159,7 +4620,7 @@ impl OrbitApp {
             grid = grid.child(week);
         }
 
-        widgets::card(&p)
+        let month_card = widgets::card(&p)
             .flex()
             .flex_col()
             .flex_1()
@@ -3174,7 +4635,890 @@ impl OrbitApp {
                     .overflow_y_scroll()
                     .p(px(12.))
                     .child(grid),
+            );
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(SPACE_XL))
+            .child(month_card)
+            .child(self.calendar_day_panel(&p, cx))
+            .into_any_element()
+    }
+
+    /// 日历任务小条（可拖拽；月/周格内共用）。
+    fn calendar_chip(
+        &self,
+        task_id: i64,
+        title: &str,
+        done: bool,
+        p: &Palette,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = title.to_string();
+        div()
+            .id(("cal-chip", task_id as usize))
+            .truncate()
+            .text_size(px(10.))
+            .text_color(if done { p.faint } else { p.ink })
+            .child(format!("· {title}"))
+            .on_drag(
+                CalendarDrag {
+                    task_id,
+                    title: title.clone(),
+                },
+                move |drag, _, _, cx| {
+                    let title = drag.title.clone();
+                    cx.new(move |_| CalendarDragPreview { title })
+                },
             )
+            .into_any_element()
+    }
+
+    /// 日历工具栏（密度条 + 标题 + 计数 + 上/今天/下）。
+    #[allow(clippy::too_many_arguments)]
+    fn calendar_nav_header<P, T, N>(
+        &self,
+        p: &Palette,
+        title: String,
+        count: usize,
+        prev: P,
+        today: T,
+        next: N,
+        cx: &mut Context<Self>,
+    ) -> AnyElement
+    where
+        P: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        T: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        N: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(40.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(self.calendar_mode_bar(p, cx))
+            .child(
+                div()
+                    .text_size(px(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(title),
+            )
+            .child(widgets::count_pill(p, count.to_string()))
+            .child(div().flex_1())
+            .child(
+                widgets::icon_button(p, "cal-prev", "icons/chevron-left.svg", 28., false)
+                    .on_click(prev),
+            )
+            .child(widgets::button(p, "cal-today", "今天", ButtonKind::Ghost).on_click(today))
+            .child(
+                widgets::icon_button(p, "cal-next", "icons/chevron-right.svg", 28., false)
+                    .on_click(next),
+            )
+            .into_any_element()
+    }
+
+    /// 周档：7 列日格（周一起始），格内任务可拖拽改期。
+    fn calendar_week_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let today = date_utils::start_of_day(self.now_ms());
+        let selected_day = self.calendar_day.unwrap_or(today);
+        let week_start = date_utils::start_of_week(selected_day);
+        let week_end = week_start + 6 * DAY_MS;
+        let tasks = self.visible_tasks();
+        let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
+        for task in tasks {
+            if let Some(due) = task.due_date {
+                by_day
+                    .entry(date_utils::day_key(due))
+                    .or_default()
+                    .push(task);
+            }
+        }
+
+        let title = date_utils::week_range_label(week_start, week_end);
+        let week_count: usize = (0..7)
+            .map(|index| {
+                by_day
+                    .get(&date_utils::day_key(week_start + index * DAY_MS))
+                    .map_or(0, Vec::len)
+            })
+            .sum();
+        let header = self.calendar_nav_header(
+            &p,
+            title,
+            week_count,
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_day = Some(
+                    this.calendar_day
+                        .unwrap_or_else(|| date_utils::start_of_day(this.now_ms()))
+                        - 7 * DAY_MS,
+                );
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                let today = date_utils::start_of_day(this.now_ms());
+                this.calendar_day = Some(today);
+                this.calendar_month = month_start(today);
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_day = Some(
+                    this.calendar_day
+                        .unwrap_or_else(|| date_utils::start_of_day(this.now_ms()))
+                        + 7 * DAY_MS,
+                );
+                cx.notify();
+            }),
+            cx,
+        );
+
+        let mut weekdays = div().flex().h(px(24.));
+        for label in ["一", "二", "三", "四", "五", "六", "日"] {
+            weekdays = weekdays.child(
+                div()
+                    .flex_1()
+                    .px(px(6.))
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(label),
+            );
+        }
+
+        let mut columns = div().flex().gap(px(2.)).flex_1().min_h_0();
+        for index in 0..7 {
+            let day = week_start + index * DAY_MS;
+            let dt = Local
+                .timestamp_millis_opt(day)
+                .single()
+                .unwrap_or_else(Local::now)
+                .date_naive();
+            let key = date_utils::day_key(day);
+            let day_tasks = by_day.get(&key).cloned().unwrap_or_default();
+            let holiday = self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.holidays.get(&key))
+                .cloned();
+            let is_today = day == today;
+            let selected = self.calendar_day == Some(day);
+            let day_id = day;
+
+            let mut chips = div().flex().flex_col().gap(px(2.)).px(px(4.));
+            if let Some((is_holiday, name)) = &holiday {
+                chips = chips.child(
+                    div()
+                        .truncate()
+                        .text_size(px(10.))
+                        .text_color(if *is_holiday { p.danger } else { p.muted })
+                        .child(format!(
+                            "{}·{}",
+                            if *is_holiday { "休" } else { "班" },
+                            name
+                        )),
+                );
+            }
+            for task in day_tasks.iter().take(10) {
+                chips =
+                    chips.child(self.calendar_chip(task.id, &task.title, task.done != 0, &p, cx));
+            }
+            if day_tasks.len() > 10 {
+                chips = chips.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(p.faint)
+                        .child(format!("+{}", day_tasks.len() - 10)),
+                );
+            }
+
+            columns = columns.child(
+                div()
+                    .id(("cal-week-day", index as usize))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .p(px(6.))
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.stroke })
+                    .bg(if selected { p.accent_soft() } else { p.card() })
+                    .cursor_pointer()
+                    .drag_over::<CalendarDrag>(move |style, _, _, _| style.bg(p.accent_soft()))
+                    .on_drop(cx.listener(move |this, drag: &CalendarDrag, _window, cx| {
+                        this.drop_task_on_day(drag.task_id, day, cx);
+                    }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.calendar_day = Some(day_id);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .font_weight(if is_today {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if is_today { p.accent } else { p.ink })
+                                    .child(format!("{} 日", dt.day())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(p.faint)
+                                    .child(day_tasks.len().to_string()),
+                            ),
+                    )
+                    .child(chips),
+            );
+        }
+
+        let card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(header)
+            .child(weekdays)
+            .child(div().flex_1().min_h_0().p(px(8.)).child(columns));
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(SPACE_XL))
+            .child(card)
+            .child(self.calendar_day_panel(&p, cx))
+            .into_any_element()
+    }
+
+    /// 时间轴档：7 天 × 24 小时网格，任务按 due 小时落坑。
+    fn calendar_timeline_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let today = date_utils::start_of_day(self.now_ms());
+        let selected_day = self.calendar_day.unwrap_or(today);
+        let week_start = date_utils::start_of_week(selected_day);
+        let week_end = week_start + 6 * DAY_MS;
+        let tasks = self.visible_tasks();
+        let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
+        for task in tasks {
+            if let Some(due) = task.due_date {
+                by_day
+                    .entry(date_utils::day_key(due))
+                    .or_default()
+                    .push(task);
+            }
+        }
+        let timeline_count: usize = (0..7)
+            .map(|index| {
+                by_day
+                    .get(&date_utils::day_key(week_start + index * DAY_MS))
+                    .map_or(0, Vec::len)
+            })
+            .sum();
+        let header = self.calendar_nav_header(
+            &p,
+            date_utils::week_range_label(week_start, week_end),
+            timeline_count,
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_day = Some(
+                    this.calendar_day
+                        .unwrap_or_else(|| date_utils::start_of_day(this.now_ms()))
+                        - 7 * DAY_MS,
+                );
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                let today = date_utils::start_of_day(this.now_ms());
+                this.calendar_day = Some(today);
+                this.calendar_month = month_start(today);
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_day = Some(
+                    this.calendar_day
+                        .unwrap_or_else(|| date_utils::start_of_day(this.now_ms()))
+                        + 7 * DAY_MS,
+                );
+                cx.notify();
+            }),
+            cx,
+        );
+
+        let mut columns = div().flex().gap(px(2.)).flex_1().min_h_0();
+        for index in 0..7 {
+            let day = week_start + index * DAY_MS;
+            let dt = Local
+                .timestamp_millis_opt(day)
+                .single()
+                .unwrap_or_else(Local::now)
+                .date_naive();
+            let day_tasks = by_day
+                .get(&date_utils::day_key(day))
+                .cloned()
+                .unwrap_or_default();
+            let mut hours: HashMap<i64, Vec<TodoTaskListItem>> = HashMap::new();
+            for task in day_tasks {
+                if let Some(due) = task.due_date
+                    && let Some(task_dt) = Local.timestamp_millis_opt(due).single()
+                {
+                    hours.entry(task_dt.hour() as i64).or_default().push(task);
+                }
+            }
+            let mut grid = div().flex().flex_col();
+            for hour in 0..24i64 {
+                let mut cell = div()
+                    .h(px(22.))
+                    .border_b_1()
+                    .border_color(p.stroke.opacity(0.5))
+                    .px(px(4.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.));
+                if hour % 3 == 0 {
+                    cell = cell.child(
+                        div()
+                            .w(px(26.))
+                            .flex_shrink_0()
+                            .text_size(px(9.))
+                            .text_color(p.faint)
+                            .child(format!("{hour:02}:00")),
+                    );
+                }
+                if let Some(items) = hours.get(&hour) {
+                    if let Some(task) = items.first() {
+                        cell = cell.child(self.calendar_chip(
+                            task.id,
+                            &task.title,
+                            task.done != 0,
+                            &p,
+                            cx,
+                        ));
+                    }
+                    if items.len() > 1 {
+                        cell = cell.child(
+                            div()
+                                .text_size(px(9.))
+                                .text_color(p.faint)
+                                .child(format!("+{}", items.len() - 1)),
+                        );
+                    }
+                }
+                grid = grid.child(cell);
+            }
+            columns = columns.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .border_1()
+                    .border_color(p.stroke)
+                    .child(
+                        div()
+                            .h(px(24.))
+                            .px(px(4.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(FONT_TINY))
+                            .text_color(if day == today { p.accent } else { p.ink })
+                            .child(format!("{} 日", dt.day())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .id(SharedString::from(format!("timeline-{index}")))
+                            .overflow_y_scroll()
+                            .child(grid),
+                    ),
+            );
+        }
+        let card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(header)
+            .child(div().flex_1().min_h_0().p(px(8.)).child(columns));
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(SPACE_XL))
+            .child(card)
+            .child(self.calendar_day_panel(&p, cx))
+            .into_any_element()
+    }
+
+    /// 年档：12 个迷你月历（3×4），点日切回月档。
+    fn calendar_year_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let year = Local
+            .timestamp_millis_opt(self.calendar_month)
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive()
+            .year();
+        let today = date_utils::start_of_day(self.now_ms());
+        let tasks = self.visible_tasks();
+        let mut by_day: HashMap<String, usize> = HashMap::new();
+        for task in &tasks {
+            if let Some(due) = task.due_date
+                && let Some(dt) = Local.timestamp_millis_opt(due).single()
+                && dt.date_naive().year() == year
+            {
+                *by_day.entry(date_utils::day_key(due)).or_default() += 1;
+            }
+        }
+        let year_count: usize = by_day.values().sum();
+        let header = self.calendar_nav_header(
+            &p,
+            format!("{year} 年"),
+            year_count,
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_month = shift_month(this.calendar_month, -12);
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                let today = date_utils::start_of_day(this.now_ms());
+                this.calendar_month = month_start(today);
+                this.calendar_day = Some(today);
+                this.calendar_sub_mode = CalendarSubMode::Month;
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_month = shift_month(this.calendar_month, 12);
+                cx.notify();
+            }),
+            cx,
+        );
+
+        let january = month_start(
+            Local
+                .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
+                .single()
+                .map(|dt| dt.timestamp_millis())
+                .unwrap_or(self.calendar_month),
+        );
+        let mut rows = div().flex().flex_col().gap(px(8.)).flex_1().min_h_0();
+        for row in 0..4 {
+            let mut line = div().flex().gap(px(8.));
+            for column in 0..3 {
+                let month_index = row * 3 + column;
+                let month = shift_month(january, month_index);
+                let first = Local
+                    .timestamp_millis_opt(month)
+                    .single()
+                    .unwrap_or_else(Local::now)
+                    .date_naive();
+                let offset = first.weekday().num_days_from_monday() as i64;
+                let grid_start = month - offset * DAY_MS;
+                let mut cells = div().flex().flex_col().gap(px(1.));
+                for week in 0..6 {
+                    let mut line_cells = div().flex().gap(px(1.));
+                    for weekday in 0..7 {
+                        let index = week * 7 + weekday;
+                        let day = grid_start + index as i64 * DAY_MS;
+                        let dt = Local
+                            .timestamp_millis_opt(day)
+                            .single()
+                            .unwrap_or_else(Local::now)
+                            .date_naive();
+                        let in_month = dt.month() == first.month() && dt.year() == first.year();
+                        let key = date_utils::day_key(day);
+                        let count = by_day.get(&key).copied().unwrap_or(0);
+                        let day_id = day;
+                        let mut cell = div()
+                            .id(("year-day", month_index as usize * 42 + index as usize))
+                            .flex_1()
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.))
+                            .text_size(px(9.))
+                            .cursor_pointer()
+                            .text_color(if day == today {
+                                p.on_accent
+                            } else if in_month {
+                                p.ink
+                            } else {
+                                p.faint
+                            })
+                            .bg(if day == today { p.accent } else { p.card() })
+                            .child(dt.day().to_string())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.calendar_month = month_start(day_id);
+                                this.calendar_day = Some(day_id);
+                                this.calendar_sub_mode = CalendarSubMode::Month;
+                                cx.notify();
+                            }));
+                        if count > 0 && day != today {
+                            cell = cell.border_b_2().border_color(p.accent);
+                        }
+                        line_cells = line_cells.child(cell);
+                    }
+                    cells = cells.child(line_cells);
+                }
+                line = line.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .p(px(8.))
+                        .rounded(px(theme::RADIUS_MD))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.ink)
+                                .child(format!("{} 月", first.month())),
+                        )
+                        .child(cells),
+                );
+            }
+            rows = rows.child(line);
+        }
+        let card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .id("calendar-year-scroll")
+                    .overflow_y_scroll()
+                    .p(px(12.))
+                    .child(rows),
+            );
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(SPACE_XL))
+            .child(card)
+            .child(self.calendar_day_panel(&p, cx))
+            .into_any_element()
+    }
+
+    /// 议程档：整月按日分组的滚动列表。
+    fn calendar_agenda_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let month = self.calendar_month;
+        let first = Local
+            .timestamp_millis_opt(month)
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive();
+        let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
+        for task in self.visible_tasks() {
+            if let Some(due) = task.due_date
+                && let Some(dt) = Local.timestamp_millis_opt(due).single()
+                && dt.month() == first.month()
+                && dt.year() == first.year()
+            {
+                by_day
+                    .entry(date_utils::day_key(due))
+                    .or_default()
+                    .push(task);
+            }
+        }
+        let total: usize = by_day.values().map(Vec::len).sum();
+        let header = self.calendar_nav_header(
+            &p,
+            format!("{} 年 {} 月", first.year(), first.month()),
+            total,
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_month = shift_month(this.calendar_month, -1);
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                let today = date_utils::start_of_day(this.now_ms());
+                this.calendar_month = month_start(today);
+                this.calendar_day = Some(today);
+                cx.notify();
+            }),
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.calendar_month = shift_month(this.calendar_month, 1);
+                cx.notify();
+            }),
+            cx,
+        );
+
+        let mut list = div().flex().flex_col();
+        let mut keys: Vec<String> = by_day.keys().cloned().collect();
+        keys.sort();
+        if keys.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(48.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("本月没有带截止日期的任务"),
+            );
+        }
+        for key in keys {
+            let mut day_tasks = by_day.remove(&key).unwrap_or_default();
+            day_tasks.sort_by_key(|task| task.due_date.unwrap_or(0));
+            let day = day_tasks
+                .first()
+                .and_then(|task| task.due_date)
+                .map(date_utils::start_of_day)
+                .unwrap_or(month);
+            let dt = Local
+                .timestamp_millis_opt(day)
+                .single()
+                .unwrap_or_else(Local::now)
+                .date_naive();
+            let is_today = day == date_utils::start_of_day(self.now_ms());
+            list = list.child(
+                div()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .bg(p.accent_soft())
+                    .child(
+                        div()
+                            .text_size(px(FONT_TINY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_today { p.accent } else { p.ink })
+                            .child(format!("{} 月 {} 日", dt.month(), dt.day())),
+                    )
+                    .child(widgets::count_pill(&p, day_tasks.len().to_string())),
+            );
+            for task in day_tasks {
+                let id = task.id;
+                let done = task.done != 0;
+                let time = task
+                    .due_date
+                    .and_then(|due| Local.timestamp_millis_opt(due).single())
+                    .map(|dt| dt.format("%H:%M").to_string())
+                    .unwrap_or_default();
+                let project = task
+                    .project_id
+                    .and_then(|project_id| {
+                        self.snapshot
+                            .as_ref()?
+                            .projects
+                            .iter()
+                            .find(|project| project.id == project_id)
+                            .map(|project| project.title.clone())
+                    })
+                    .unwrap_or_default();
+                list = list.child(
+                    div()
+                        .id(("agenda-task", id as usize))
+                        .h(px(40.))
+                        .px(px(12.))
+                        .border_b_1()
+                        .border_color(p.stroke)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(p.hover))
+                        .child(
+                            div()
+                                .w(px(3.))
+                                .h(px(16.))
+                                .rounded(px(2.))
+                                .bg(theme::priority_color(task.priority)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .truncate()
+                                .text_color(if done { p.faint } else { p.ink })
+                                .child(task.title.clone()),
+                        )
+                        .child(div().flex_1())
+                        .child(div().text_size(px(10.)).text_color(p.muted).child(project))
+                        .child(div().text_size(px(10.)).text_color(p.muted).child(time))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.reveal_task(id, window, cx);
+                        })),
+                );
+            }
+        }
+
+        let card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .id("calendar-agenda-scroll")
+                    .overflow_y_scroll()
+                    .child(list),
+            );
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(SPACE_XL))
+            .child(card)
+            .child(self.calendar_day_panel(&p, cx))
+            .into_any_element()
+    }
+
+    /// 日历右栏：选中日（未选中则今天）的任务清单。
+    ///
+    /// 与月历同一份 `visible_tasks()` 派生，按 due_date 落日；点击行直接打开
+    /// 右侧详情面板（与列表行同一入口，不另开浮层）。
+    fn calendar_day_panel(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let day = self
+            .calendar_day
+            .unwrap_or_else(|| date_utils::start_of_day(self.now_ms()));
+        let dt = Local
+            .timestamp_millis_opt(day)
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive();
+        let key = date_utils::day_key(day);
+        let holiday = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.holidays.get(&key))
+            .cloned();
+        let tasks: Vec<TodoTaskListItem> = self
+            .visible_tasks()
+            .into_iter()
+            .filter(|task| {
+                task.due_date
+                    .map(|due| date_utils::day_key(due) == key)
+                    .unwrap_or(false)
+            })
+            .collect();
+        let done = tasks.iter().filter(|task| task.done != 0).count();
+
+        let mut column = div().flex().flex_col().flex_1().min_w_0();
+        let mut subtitle = format!("{} 月 {} 日 · {} 项", dt.month(), dt.day(), tasks.len());
+        if done > 0 {
+            subtitle.push_str(&format!("（已完成 {done}）"));
+        }
+        if let Some((is_holiday, name)) = &holiday {
+            subtitle.push_str(&format!(
+                " · {}{name}",
+                if *is_holiday { "休" } else { "班" }
+            ));
+        }
+        if tasks.is_empty() {
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("这一天没有任务"),
+            );
+        } else {
+            let mut rows = div()
+                .id("calendar-day-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            for task in tasks {
+                let id = task.id;
+                let row_done = task.done != 0;
+                rows = rows.child(
+                    div()
+                        .id(("cal-task", id as usize))
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .px(px(SPACE_LG))
+                        .py(px(SPACE_SM))
+                        .rounded(px(RADIUS))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(p.hover))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.select_task(id, window, cx)
+                        }))
+                        .child(widgets::checkbox(p, row_done, p.stroke_strong))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_SM))
+                                .text_color(if row_done { p.faint } else { p.ink })
+                                .child(SharedString::from(task.title.clone())),
+                        ),
+                );
+            }
+            column = column.child(rows);
+        }
+
+        widgets::card(p)
+            .flex()
+            .flex_col()
+            .w(px(theme::DETAILS_WIDTH))
+            .min_w(px(theme::DETAILS_WIDTH))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .px(px(SPACE_XL))
+                    .py(px(SPACE_LG))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .child(
+                        div()
+                            .text_size(px(FONT_MD))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child(format!("{} 月 {} 日", dt.month(), dt.day())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child(SharedString::from(subtitle)),
+                    ),
+            )
+            .child(column)
             .into_any_element()
     }
 
@@ -3305,13 +5649,14 @@ impl OrbitApp {
 
     // ───────────────────────────── 渲染：详情面板 ─────────────────────────────
 
+    /// 右侧详情区：选中任务时挂独立 `DetailDrawer`（内联 348 模式，全字段可编辑），
+    /// 未选中时给一张空态卡。
+    ///
+    /// 旧的内联只读实现（`detail_data` + 手搓字段网格）已随 `views/detail.rs`
+    /// 接通删除——两条渲染路径并存会让字段改动漏改一处。
     fn details_pane(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        // 选中任务时交给独立 DetailDrawer（内联模式）：标题/属性/描述/子任务/
-        // 标签全部可编辑，写路径由抽屉自己经 service 调 core 并回调 reload。
-        if self.selected_task.is_some()
-            && let Some(view) = self.detail_view.clone()
-        {
+        if let (Some(_), Some(view)) = (self.selected_task, self.detail_view.clone()) {
             return div()
                 .w(px(theme::DETAILS_WIDTH))
                 .flex_shrink_0()
@@ -3321,707 +5666,28 @@ impl OrbitApp {
                 .child(view)
                 .into_any_element();
         }
-        let detail = self.detail_data();
-
-        let mut inner: Vec<AnyElement> = Vec::new();
-        match &detail {
-            Some(data) => {
-                inner.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(CONTROL_HEIGHT))
-                                .flex()
-                                .items_center()
-                                .px(px(6.))
-                                .rounded(px(RADIUS))
-                                .border_1()
-                                .border_color(p.stroke)
-                                .bg(p.control)
-                                .child(
-                                    div().flex_1().min_w_0().child(
-                                        Input::new(&self.detail_title)
-                                            .appearance(false)
-                                            .bordered(false),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            widgets::icon_button(
-                                &p,
-                                ("detail-star", data.id as usize),
-                                icons::STAR,
-                                24.,
-                                data.favorite,
-                            )
-                            .when(data.favorite, |style| {
-                                style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
-                            })
-                            .on_click(cx.listener({
-                                let id = data.id;
-                                let favorite = data.favorite;
-                                move |this, _: &ClickEvent, _window, cx| {
-                                    this.set_favorite(id, !favorite, cx)
-                                }
-                            })),
-                        )
-                        .into_any_element(),
-                );
-
-                let meta = |label: &'static str, value: String, color: Hsla| {
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .py(px(4.))
-                        .child(
-                            div()
-                                .w(px(64.))
-                                .flex_shrink_0()
-                                .text_size(px(FONT_TINY))
-                                .text_color(p.faint)
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(FONT_XS))
-                                .text_color(color)
-                                .child(value),
-                        )
-                        .into_any_element()
-                };
-
-                let project_name = data
-                    .project
-                    .as_ref()
-                    .map(|(title, _)| title.clone())
-                    .unwrap_or_else(|| "未归类".to_string());
-                let project_color = data
-                    .project
-                    .as_ref()
-                    .map(|(_, color)| *color)
-                    .unwrap_or(p.faint);
-                let project_id = data.id;
-                inner.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .py(px(2.))
-                        .child(widgets::icon(icons::FOLDER, 12., project_color))
-                        .child(
-                            div()
-                                .w(px(52.))
-                                .flex_shrink_0()
-                                .text_size(px(FONT_TINY))
-                                .text_color(p.faint)
-                                .child("项目"),
-                        )
-                        .child(
-                            widgets::button(&p, "detail-project", project_name, ButtonKind::Ghost)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.cycle_project(project_id, cx)
-                                })),
-                        )
-                        .into_any_element(),
-                );
-                if let Some((due, overdue)) = &data.due {
-                    inner.push(meta(
-                        "截止",
-                        due.clone(),
-                        if *overdue { p.danger } else { p.ink },
-                    ));
-                }
-                if let Some(start) = &data.start {
-                    inner.push(meta("开始", start.clone(), p.ink));
-                }
-                let priority_task = data.id;
-                let priority_value = data.priority;
-                inner.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .py(px(2.))
-                        .child(widgets::icon(
-                            icons::CIRCLE_DOT,
-                            12.,
-                            p.priority(priority_value),
-                        ))
-                        .child(
-                            div()
-                                .w(px(52.))
-                                .flex_shrink_0()
-                                .text_size(px(FONT_TINY))
-                                .text_color(p.faint)
-                                .child("优先级"),
-                        )
-                        .child(
-                            widgets::button(
-                                &p,
-                                "detail-priority",
-                                format!(
-                                    "{} · {}",
-                                    priority_label(priority_value),
-                                    priority_value.clamp(0, 5)
-                                ),
-                                ButtonKind::Ghost,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _window, cx| {
-                                    this.cycle_priority(priority_task, priority_value, cx)
-                                },
-                            )),
-                        )
-                        .into_any_element(),
-                );
-                if let Some(repeat) = &data.repeat {
-                    inner.push(meta("重复", repeat.clone(), p.ink));
-                }
-                if let Some(duration) = data.duration {
-                    inner.push(meta("预计", format!("{duration} 分钟"), p.ink));
-                }
-                inner.push(meta("创建", data.created.clone(), p.faint));
-                if data.my_day {
-                    inner.push(meta("我的一天", "已加入".into(), p.accent));
-                }
-                if data.percent > 0. {
-                    inner.push(
-                        div()
-                            .py(px(6.))
-                            .child(widgets::progress(&p, (data.percent / 100.) as f32))
-                            .into_any_element(),
-                    );
-                }
-                inner.push(
-                    div()
-                        .mt(px(8.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(widgets::section_label(&p, "描述"))
-                        .child(
-                            div()
-                                .h(px(92.))
-                                .p(px(6.))
-                                .rounded(px(RADIUS))
-                                .border_1()
-                                .border_color(p.stroke)
-                                .bg(p.control)
-                                .child(
-                                    Textarea::new(&self.detail_desc)
-                                        .h(px(78.))
-                                        .appearance(false)
-                                        .bordered(false),
-                                ),
-                        )
-                        .child(
-                            div().flex().justify_end().child(
-                                widgets::button(&p, "detail-save", "保存修改", ButtonKind::Primary)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.save_detail(window, cx)
-                                    })),
-                            ),
-                        )
-                        .into_any_element(),
-                );
-
-                let mut actions = div().flex().flex_wrap().gap(px(8.)).mt(px(12.));
-                actions = actions.child(
-                    widgets::button(
-                        &p,
-                        "detail-toggle-done",
-                        if data.done {
-                            "取消完成"
-                        } else {
-                            "标记完成"
-                        },
-                        if data.done {
-                            ButtonKind::Secondary
-                        } else {
-                            ButtonKind::Primary
-                        },
-                    )
-                    .on_click(cx.listener({
-                        let id = data.id;
-                        let done = data.done;
-                        move |this, _: &ClickEvent, _window, cx| this.toggle_task(id, done, cx)
-                    })),
-                );
-                if !data.done {
-                    actions = actions.child(
-                        widgets::button(&p, "detail-my-day", "我的一天", ButtonKind::Ghost)
-                            .on_click(cx.listener({
-                                let id = data.id;
-                                move |this, _: &ClickEvent, _window, cx| this.set_my_day(id, cx)
-                            })),
-                    );
-                }
-                actions = actions.child(
-                    widgets::button(&p, "detail-due-today", "今天", ButtonKind::Ghost).on_click(
-                        cx.listener({
-                            let id = data.id;
-                            move |this, _: &ClickEvent, _window, cx| this.set_due_offset(id, 0, cx)
-                        }),
-                    ),
-                );
-                actions = actions.child(
-                    widgets::button(&p, "detail-due-tomorrow", "明天", ButtonKind::Ghost).on_click(
-                        cx.listener({
-                            let id = data.id;
-                            move |this, _: &ClickEvent, _window, cx| this.set_due_offset(id, 1, cx)
-                        }),
-                    ),
-                );
-                if data.due.is_some() {
-                    actions = actions.child(
-                        widgets::button(&p, "detail-clear-due", "清除截止", ButtonKind::Ghost)
-                            .on_click(cx.listener({
-                                let id = data.id;
-                                move |this, _: &ClickEvent, _window, cx| this.clear_due(id, cx)
-                            })),
-                    );
-                }
-                actions = actions.child(
-                    widgets::button(&p, "detail-delete", "删除", ButtonKind::DangerGhost).on_click(
-                        cx.listener({
-                            let id = data.id;
-                            move |this, _: &ClickEvent, _window, cx| {
-                                this.confirm = Some(Confirm {
-                                    title: "删除任务",
-                                    message: "任务会移入回收站，可在回收站恢复。确定删除？".into(),
-                                    label: "删除",
-                                    kind: ConfirmKind::DeleteTask(id),
-                                });
-                                cx.notify();
-                            }
-                        }),
-                    ),
-                );
-                inner.push(actions.into_any_element());
-            }
-            None => {
-                inner.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(px(FONT_SM))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.ink)
-                                .child("选择一条任务查看详情"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(FONT_XS))
-                                .text_color(p.muted)
-                                .child("单击行选中，再次单击取消；勾选框直接完成。"),
-                        )
-                        .into_any_element(),
-                );
-                let tips = [
-                    (
-                        "icons/lightbulb.svg",
-                        "单击任务查看详情，再次单击取消选中。",
-                    ),
-                    (
-                        "icons/circle-check-big.svg",
-                        "点击左侧圆圈即可完成任务，完成后进入已完成视图。",
-                    ),
-                    ("icons/search.svg", "Ctrl+F 聚焦搜索，Ctrl+N 聚焦快速添加。"),
-                    ("icons/star.svg", "星标任务会归入收藏视图，方便每天回看。"),
-                ];
-                for (icon, tip) in tips {
-                    inner.push(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(8.))
-                            .py(px(4.))
-                            .child(widgets::icon(icon, 14., p.accent))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(FONT_XS))
-                                    .text_color(p.muted)
-                                    .child(tip),
-                            )
-                            .into_any_element(),
-                    );
-                }
-            }
-        }
-
-        widgets::card(&p)
+        let _ = cx;
+        div()
             .w(px(theme::DETAILS_WIDTH))
             .flex_shrink_0()
             .h_full()
+            .border_l_1()
+            .border_color(p.stroke)
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_center()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(40.))
-                    .px(px(12.))
-                    .border_b_1()
-                    .border_color(p.stroke)
-                    .child(widgets::icon("icons/monitor.svg", 16., p.muted))
-                    .child(
-                        div()
-                            .text_size(px(FONT_XS))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child("任务详情"),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        widgets::icon_button(&p, "detail-close", icons::X, 24., false).on_click(
-                            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.selected_task = None;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .id("details-scroll")
-                    .overflow_y_scroll()
-                    .p(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .children(inner),
+                    .px(px(SPACE_XL))
+                    .text_center()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("选中左侧任务查看详情"),
             )
             .into_any_element()
     }
 
     // ───────────────────────────── 渲染：统计 ─────────────────────────────
-
-    fn stats_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::current(cx);
-        let stats = self.stats();
-        let rate = if stats.total > 0 {
-            stats.done as f32 / stats.total as f32 * 100.
-        } else {
-            0.
-        };
-
-        let metric = |label: &'static str, value: String, sub: String, color: Hsla| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.))
-                .p(px(12.))
-                .rounded(px(RADIUS_CARD))
-                .border_1()
-                .border_color(p.stroke)
-                .bg(p.layer)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
-                        .child(
-                            div()
-                                .text_size(px(FONT_XS))
-                                .text_color(p.muted)
-                                .child(label),
-                        ),
-                )
-                .child(
-                    div()
-                        .font_family(theme::fonts::display())
-                        .text_size(px(28.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink)
-                        .child(value),
-                )
-                .child(
-                    div()
-                        .text_size(px(FONT_TINY))
-                        .text_color(p.faint)
-                        .child(sub),
-                )
-        };
-
-        let metrics = div()
-            .flex()
-            .gap(px(10.))
-            .child(metric(
-                "任务总数",
-                stats.total.to_string(),
-                format!("未完成 {}", stats.undone),
-                Hsla::from(rgb(0x3b82f6)),
-            ))
-            .child(metric(
-                "已完成",
-                stats.done.to_string(),
-                format!("完成率 {rate:.0}%"),
-                Hsla::from(rgb(0x22c55e)),
-            ))
-            .child(metric(
-                "逾期",
-                stats.overdue.to_string(),
-                "需要尽快处理".into(),
-                Hsla::from(rgb(0xef4444)),
-            ))
-            .child(metric(
-                "收藏",
-                stats.favorite.to_string(),
-                format!("项目 {}", stats.projects),
-                Hsla::from(rgb(0xfacc15)),
-            ));
-
-        let max = stats
-            .daily_done
-            .iter()
-            .map(|(_, count)| *count)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let mut bars = div().flex().items_end().gap(px(8.)).h(px(132.)).w_full();
-        for (label, count) in &stats.daily_done {
-            let ratio = *count as f32 / max as f32;
-            bars = bars.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(count.to_string()),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(36.))
-                            .h(px(8. + ratio * 96.))
-                            .rounded_t(px(RADIUS))
-                            .bg(p.accent.opacity(0.35 + ratio * 0.65)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(FONT_CAPTION))
-                            .text_color(p.faint)
-                            .child(label.clone()),
-                    ),
-            );
-        }
-
-        let chart = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .p(px(12.))
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(FONT_XS))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child("近 7 天完成趋势"),
-                    )
-                    .child(widgets::count_pill(
-                        &p,
-                        format!(
-                            "{} 项",
-                            stats.daily_done.iter().map(|(_, c)| c).sum::<i64>()
-                        ),
-                    )),
-            )
-            .child(bars);
-
-        let mut project_rows: Vec<AnyElement> = Vec::new();
-        let project_max = stats
-            .project_rows
-            .iter()
-            .map(|(_, _, count, _)| *count)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        for (title, color, count, _) in &stats.project_rows {
-            let ratio = *count as f32 / project_max as f32;
-            project_rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(28.))
-                    .child(widgets::icon(icons::FOLDER, 12., *color))
-                    .child(
-                        div()
-                            .w(px(120.))
-                            .truncate()
-                            .text_size(px(FONT_XS))
-                            .text_color(p.muted)
-                            .child(title.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(6.))
-                            .rounded(px(RADIUS_PILL))
-                            .bg(p.hover)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(ratio.max(0.04)))
-                                    .rounded(px(RADIUS_PILL))
-                                    .bg(*color),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(36.))
-                            .text_right()
-                            .text_size(px(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(count.to_string()),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if project_rows.is_empty() {
-            project_rows.push(
-                widgets::empty_state(
-                    &p,
-                    icons::FOLDER,
-                    "还没有未完成任务的项目",
-                    "在项目里加几条任务再看看。",
-                )
-                .into_any_element(),
-            );
-        }
-
-        let projects_card = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .p(px(12.))
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_size(px(FONT_XS))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child("项目进度（未完成）"),
-            )
-            .children(project_rows);
-
-        let mut priority_rows: Vec<AnyElement> = Vec::new();
-        let priority_max = stats
-            .priority_counts
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        for level in (0..=5).rev() {
-            let count = stats.priority_counts[level as usize];
-            priority_rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(24.))
-                    .child(widgets::priority_dot(theme::priority_color(level)))
-                    .child(
-                        div()
-                            .w(px(52.))
-                            .text_size(px(FONT_TINY))
-                            .text_color(p.muted)
-                            .child(priority_label(level)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(6.))
-                            .rounded(px(RADIUS_PILL))
-                            .bg(p.hover)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(count as f32 / priority_max as f32))
-                                    .rounded(px(RADIUS_PILL))
-                                    .bg(theme::priority_color(level)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(28.))
-                            .text_right()
-                            .text_size(px(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(count.to_string()),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        let priority_card = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(280.))
-            .p(px(12.))
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(px(FONT_XS))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child("优先级分布"),
-            )
-            .children(priority_rows);
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .flex_1()
-            .min_h_0()
-            .id("stats-scroll")
-            .overflow_y_scroll()
-            .px(px(12.))
-            .py(px(12.))
-            .child(metrics)
-            .child(chart)
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(projects_card)
-                    .child(priority_card),
-            )
-            .into_any_element()
-    }
 
     // ───────────────────────────── 渲染：回收站 ─────────────────────────────
 
@@ -4184,280 +5850,6 @@ impl OrbitApp {
     }
 
     // ───────────────────────────── 渲染：设置 / 关于 ─────────────────────────────
-
-    fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = Palette::current(cx);
-        let settings = settings::load();
-        let font_level = settings.font_size_level;
-        let weight_level = settings.font_weight_level;
-
-        let mut theme_buttons: Vec<AnyElement> = Vec::new();
-        for (index, (mode, label)) in [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]
-            .into_iter()
-            .enumerate()
-        {
-            let active = self.theme_mode == mode;
-            theme_buttons.push(
-                widgets::button(
-                    &p,
-                    ("theme-mode", index),
-                    label,
-                    if active {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.set_theme_mode(mode, window, cx)
-                }))
-                .into_any_element(),
-            );
-        }
-        let mut size_buttons: Vec<AnyElement> = Vec::new();
-        for (level, label) in [
-            (0u32, "小"),
-            (1, "较小"),
-            (2, "标准"),
-            (3, "较大"),
-            (4, "大"),
-        ] {
-            let active = font_level == level;
-            size_buttons.push(
-                widgets::button(
-                    &p,
-                    ("font-level", level as usize),
-                    label,
-                    if active {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    let mut settings = settings::load();
-                    settings.font_size_level = level;
-                    let _ = settings::save(&settings);
-                    this.notice = Some(format!("字号档位：{}（下次启动生效）", label).into());
-                    cx.notify();
-                }))
-                .into_any_element(),
-            );
-        }
-        let mut weight_buttons: Vec<AnyElement> = Vec::new();
-        for (level, label) in [(0u32, "细"), (2, "标准"), (4, "粗")] {
-            let active = weight_level == level;
-            weight_buttons.push(
-                widgets::button(
-                    &p,
-                    ("weight-level", level as usize),
-                    label,
-                    if active {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    let mut settings = settings::load();
-                    settings.font_weight_level = level;
-                    let _ = settings::save(&settings);
-                    this.notice = Some("字重档位已保存（下次启动生效）".into());
-                    cx.notify();
-                }))
-                .into_any_element(),
-            );
-        }
-
-        let section = |title: &'static str, desc: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(px(FONT_SM))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(FONT_TINY))
-                        .text_color(p.faint)
-                        .child(desc),
-                )
-        };
-
-        let row = |label: &'static str, control: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.))
-                .min_h(px(40.))
-                .py(px(6.))
-                .border_b_1()
-                .border_color(p.stroke)
-                .child(div().text_size(px(FONT_XS)).text_color(p.ink).child(label))
-                .child(control)
-                .into_any_element()
-        };
-
-        let appearance = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .p(px(16.))
-            .gap(px(8.))
-            .child(section(
-                "外观",
-                "主题与排版档位（与 Tauri 桌面版共享 settings.json）",
-            ))
-            .child(row(
-                "主题模式",
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .children(theme_buttons)
-                    .into_any_element(),
-            ))
-            .child(row(
-                "字号",
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .children(size_buttons)
-                    .into_any_element(),
-            ))
-            .child(row(
-                "字重",
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .children(weight_buttons)
-                    .into_any_element(),
-            ));
-
-        let data_dir = self.service.data_dir.to_string_lossy().to_string();
-        let database = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                format!(
-                    "{} 个任务 · {} 个项目 · {} 个标签",
-                    snapshot.all,
-                    snapshot.projects.len(),
-                    snapshot.labels.len()
-                )
-            })
-            .unwrap_or_else(|| "尚未加载".into());
-        let data = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .p(px(16.))
-            .gap(px(8.))
-            .child(section("数据", "本地 SQLCipher 数据库，无账号、无遥测"))
-            .child(row(
-                "数据目录",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .max_w(px(420.))
-                            .truncate()
-                            .font_family(theme::fonts::mono())
-                            .text_size(px(FONT_TINY))
-                            .text_color(p.muted)
-                            .child(data_dir),
-                    )
-                    .child(
-                        widgets::button(&p, "open-data-dir", "打开", ButtonKind::Ghost)
-                            .h(px(28.))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.notice = Some("已在资源管理器中打开数据目录".into());
-                                this.open_project_feedback();
-                                cx.notify();
-                            })),
-                    )
-                    .into_any_element(),
-            ))
-            .child(row(
-                "数据库",
-                div()
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child(database)
-                    .into_any_element(),
-            ))
-            .child(row(
-                "回收站",
-                div()
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child(if self.trash_retention == 0 {
-                        "永久保留".to_string()
-                    } else {
-                        format!("{} 天", self.trash_retention)
-                    })
-                    .into_any_element(),
-            ));
-
-        let about = widgets::card(&p)
-            .flex()
-            .flex_col()
-            .p(px(16.))
-            .gap(px(8.))
-            .child(section("关于这个壳", "GPUI + GPUI Kit，Argus 视觉基线"))
-            .child(row(
-                "版本",
-                div()
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child(format!("v{VERSION}"))
-                    .into_any_element(),
-            ))
-            .child(row(
-                "渲染引擎",
-                div()
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child("GPUI 0.11 · GPUI Kit 0.11")
-                    .into_any_element(),
-            ))
-            .child(row(
-                "云同步 / 备份",
-                div()
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child("在 Tauri 桌面版可用（GPUI 壳暂未接入）")
-                    .into_any_element(),
-            ))
-            .child(row(
-                "快捷键",
-                div()
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child("Ctrl+F 搜索 · Ctrl+N 快速添加 · Ctrl+R 刷新")
-                    .into_any_element(),
-            ));
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .flex_1()
-            .min_h_0()
-            .id("settings-scroll")
-            .overflow_y_scroll()
-            .px(px(12.))
-            .py(px(12.))
-            .child(appearance)
-            .child(data)
-            .child(about)
-            .into_any_element()
-    }
 
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
@@ -4704,6 +6096,123 @@ impl OrbitApp {
         )
     }
 
+    /// 快捷键帮助面板（`?` 呼出；Esc / 点遮罩关闭）。
+    fn shortcut_help_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if !self.help_open {
+            return div().into_any_element();
+        }
+        let p = *p;
+        const GROUPS: &[(&str, &[(&str, &str)])] = &[
+            (
+                "全局",
+                &[
+                    ("Ctrl+P", "命令面板（搜索或跳转）"),
+                    ("Ctrl+K", "全局搜索（任务 / 项目 / 标签）"),
+                    ("Ctrl+Z", "撤销最近的删除"),
+                    ("Ctrl+N", "新建任务"),
+                    ("?", "打开本帮助面板"),
+                ],
+            ),
+            (
+                "任务列表",
+                &[
+                    ("j / ↓", "下移焦点"),
+                    ("k / ↑", "上移焦点"),
+                    ("Enter / Space", "打开焦点任务详情"),
+                    ("x", "完成 / 取消完成焦点任务"),
+                    ("Delete", "删除焦点任务（可撤销）"),
+                    ("Esc", "清空搜索关键词"),
+                ],
+            ),
+            (
+                "任务详情",
+                &[("Enter", "子任务 / 评论输入框内提交"), ("Esc", "关闭弹层")],
+            ),
+        ];
+
+        let mut card = div()
+            .relative()
+            .w(px(560.))
+            .max_h(px(560.))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .p(px(SPACE_XL))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.flyout);
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(FONT_MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child("键盘快捷键"),
+                )
+                .child(
+                    widgets::icon_button(&p, "help-close", icons::X, 24., false).on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.help_open = false;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        );
+        for (title, entries) in GROUPS {
+            let mut group = div().flex().flex_col().gap(px(2.)).child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.faint)
+                    .child(*title),
+            );
+            for (keys, action) in *entries {
+                group = group.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_LG))
+                        .h(px(26.))
+                        .child(div().w(px(148.)).child(widgets::kbd(&p, *keys)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(*action),
+                        ),
+                );
+            }
+            card = card.child(group);
+        }
+
+        let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.help_open = false;
+            cx.notify();
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .id("help-scrim")
+                    .absolute()
+                    .inset_0()
+                    .bg(p.scrim)
+                    .on_click(close),
+            )
+            .child(card)
+            .into_any_element()
+    }
+
     fn confirm_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(confirm) = &self.confirm else {
             return div().into_any_element();
@@ -4758,44 +6267,33 @@ impl OrbitApp {
                             .justify_end()
                             .gap(px(8.))
                             .child(
-                                widgets::button(
-                                    &p,
-                                    "confirm-cancel",
-                                    "取消",
-                                    ButtonKind::Secondary,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _window, cx| {
+                                widgets::button(p, "confirm-cancel", "取消", ButtonKind::Secondary)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                         this.confirm = None;
                                         cx.notify();
-                                    },
-                                )),
+                                    })),
                             )
                             .child(
-                                widgets::button(
-                                    &p,
-                                    "confirm-ok",
-                                    label,
-                                    if matches!(kind, ConfirmKind::CreateProject) {
-                                        ButtonKind::Primary
-                                    } else {
-                                        ButtonKind::Danger
-                                    },
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, window, cx| {
-                                        this.confirm = None;
-                                        match kind {
-                                            ConfirmKind::DeleteTask(id) => this.delete_task(id, cx),
-                                            ConfirmKind::Purge(id) => this.purge_task(id, cx),
-                                            ConfirmKind::PurgeAll => this.purge_all(cx),
-                                            ConfirmKind::CreateProject => {
-                                                this.create_project(window, cx)
+                                widgets::button(p, "confirm-ok", label, ButtonKind::Danger)
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm = None;
+                                            match kind {
+                                                ConfirmKind::DeleteTask(id) => {
+                                                    this.delete_task(id, cx)
+                                                }
+                                                ConfirmKind::DeleteSelected => {
+                                                    this.delete_selected(cx)
+                                                }
+                                                ConfirmKind::Purge(id) => this.purge_task(id, cx),
+                                                ConfirmKind::PurgeAll => this.purge_all(cx),
+                                                ConfirmKind::DeleteProject(id) => {
+                                                    this.delete_project_confirmed(id, cx)
+                                                }
                                             }
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
+                                            cx.notify();
+                                        },
+                                    )),
                             ),
                     ),
             )
@@ -4880,6 +6378,24 @@ impl Render for OrbitApp {
             if let Some(create) = self.create_view.clone() {
                 root_children.push(create.into_any_element());
             }
+            if let Some(plan) = self.plan_day_view.clone() {
+                root_children.push(plan.into_any_element());
+            }
+            if let Some(labels) = self.label_manager_view.clone() {
+                root_children.push(labels.into_any_element());
+            }
+            if let Some(filters) = self.saved_filter_view.clone() {
+                root_children.push(filters.into_any_element());
+            }
+            if let Some(review) = self.review_view.clone() {
+                root_children.push(review.into_any_element());
+            }
+            if let Some(triage) = self.triage_view.clone() {
+                root_children.push(triage.into_any_element());
+            }
+            if let Some(command) = self.command_view.clone() {
+                root_children.push(command.into_any_element());
+            }
             if let Some(undo) = self.undo_delete.clone() {
                 root_children.push(
                     div()
@@ -4910,6 +6426,7 @@ impl Render for OrbitApp {
                         .into_any_element(),
                 );
             }
+            root_children.push(self.shortcut_help_overlay(&p, cx));
         }
 
         div()
@@ -4926,6 +6443,12 @@ impl Render for OrbitApp {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = &event.keystroke.modifiers;
+                if this.help_open && key == "escape" {
+                    this.help_open = false;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 // 列表键盘导航（j/k/↑↓/Enter/Space/x/Delete）；焦点在文本输入时让位。
                 if this.phase == Phase::Ready
                     && this.page == Page::Todo
@@ -4937,12 +6460,14 @@ impl Render for OrbitApp {
                     cx.stop_propagation();
                     return;
                 }
-                if modifiers.control && key == "k" {
-                    if let Some(pool) = this.db.clone() {
-                        this.search_overlay.update(cx, |overlay, cx| {
-                            overlay.open(pool, window, cx);
-                        });
-                    }
+                if modifiers.control && key == "p" {
+                    this.open_command_palette(window, cx);
+                    cx.stop_propagation();
+                } else if modifiers.control && key == "k" {
+                    this.open_global_search(window, cx);
+                    cx.stop_propagation();
+                } else if modifiers.control && key == "z" {
+                    this.undo_last_delete(cx);
                     cx.stop_propagation();
                 } else if modifiers.control && key == "f" {
                     let handle = this.search.read(cx).focus_handle(cx);
@@ -4953,6 +6478,13 @@ impl Render for OrbitApp {
                     cx.stop_propagation();
                 } else if modifiers.control && key == "r" {
                     this.reload(cx);
+                    cx.stop_propagation();
+                } else if (key == "?" || (key == "/" && modifiers.shift))
+                    && !modifiers.control
+                    && !modifiers.alt
+                {
+                    this.help_open = !this.help_open;
+                    cx.notify();
                     cx.stop_propagation();
                 } else if key == "escape" {
                     if this.confirm.is_some() {
@@ -4993,26 +6525,21 @@ fn priority_label(level: i32) -> &'static str {
     }
 }
 
-fn repeat_label(mode: i32) -> Option<String> {
-    match mode {
-        0 => None,
-        1 => Some("每天".into()),
-        2 => Some("每周".into()),
-        3 => Some("每月".into()),
-        4 => Some("每年".into()),
-        _ => Some("按规则重复".into()),
-    }
-}
-
 fn format_weekday(label: &str) -> String {
     // 兼容 `date_utils::format_day_label_at` 的「M月D日」输出：图表只显示星期。
-    match label {
-        _ => label.to_string(),
-    }
+    label.to_string()
 }
 
-fn month_start(ms: i64) -> i64 {
-    let dt = Local
+/// 本地某天的整点（快速添加弹层用；`day_offset` 相对今天）。
+fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
+    let date = (Local::now() + chrono::Duration::days(day_offset)).date_naive();
+    date.and_hms_opt(hour, minute, 0)
+        .and_then(|naive| Local.from_local_datetime(&naive).single())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| Local::now().timestamp_millis() + 3_600_000)
+}
+
+fn month_start(ms: i64) -> i64 {    let dt = Local
         .timestamp_millis_opt(ms)
         .single()
         .unwrap_or_else(Local::now)
@@ -5051,25 +6578,6 @@ fn shift_month(ms: i64, delta: i32) -> i64 {
         .unwrap_or(ms)
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
-    let (next_year, next_month) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    let first_next = NaiveDate::from_ymd_opt(next_year, next_month, 1)
-        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
-    let first = NaiveDate::from_ymd_opt(year, month, 1)
-        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
-    (first_next - first).num_days() as u32
-}
-
-fn dirs_data_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("ORBIT_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5089,13 +6597,6 @@ mod tests {
         assert!(next > ms);
         let back = shift_month(next, -1);
         assert_eq!(month_start(back), month_start(ms));
-    }
-
-    #[test]
-    fn days_in_month_matches_leap_rules() {
-        assert_eq!(days_in_month(2024, 2), 29);
-        assert_eq!(days_in_month(2023, 2), 28);
-        assert_eq!(days_in_month(2024, 12), 31);
     }
 
     #[test]

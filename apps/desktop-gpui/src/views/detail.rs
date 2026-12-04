@@ -28,6 +28,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use orbit_core::api::activity_log_api::{self, ActivityLogRow};
 use orbit_core::api::todo_api::TodoTaskDetail;
 use orbit_core::api::{business_api, todo_api};
 use orbit_core::models::business::*;
@@ -112,6 +113,37 @@ fn format_full(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// 本地某天的整点（`day_offset` 相对今天；提醒快捷档用）。
+fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
+    use chrono::TimeZone as _;
+    let date = (chrono::Local::now() + chrono::Duration::days(day_offset)).date_naive();
+    date.and_hms_opt(hour, minute, 0)
+        .and_then(|naive| chrono::Local.from_local_datetime(&naive).single())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
+}
+
+/// 活动动作 → 中文文案（core 的 `log_activity` action 集合；未知动作原样显示）。
+fn activity_label(action: &str) -> String {
+    match action {
+        "create" => "创建任务".to_string(),
+        "update" => "更新任务".to_string(),
+        "complete" => "完成任务".to_string(),
+        "uncomplete" => "取消完成".to_string(),
+        "delete" => "删除任务".to_string(),
+        "restore" => "恢复任务".to_string(),
+        "subtask_add" => "添加子任务".to_string(),
+        "subtask_delete" => "删除子任务".to_string(),
+        "subtask_promote" => "子任务提升".to_string(),
+        "subtask_rename" => "重命名子任务".to_string(),
+        "reminder_add" => "添加提醒".to_string(),
+        "reminder_delete" => "删除提醒".to_string(),
+        "link_add" => "添加关联".to_string(),
+        "link_remove" => "移除关联".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// 相对时间（评论只读列表用）。
 fn relative_time(ms: i64) -> String {
     let now = SystemTime::now()
@@ -147,7 +179,7 @@ fn format_duration(minutes: Option<i64>) -> Option<String> {
     }
 }
 
-/// 重复规则摘要（完整编辑器后续批次接入）。
+/// 重复规则摘要（属性行展示；编辑走同行下拉菜单）。
 fn repeat_summary(task: &TodoTask) -> Option<String> {
     let names = ["一", "二", "三", "四", "五", "六", "日"];
     let mut text = match task.repeat_mode {
@@ -178,7 +210,7 @@ fn repeat_summary(task: &TodoTask) -> Option<String> {
     Some(text)
 }
 
-/// 快捷日期档（完整日期选择器留后续批次）：今天/明天/下周 18:00 + 清除。
+/// 快捷日期档（完整日期时间选择器待补）：今天/明天/下周 18:00 + 清除。
 fn quick_dates() -> Vec<(String, Option<i64>)> {
     vec![
         ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
@@ -237,11 +269,19 @@ fn duration_options() -> Vec<(String, Option<i64>)> {
     items
 }
 
-/// 异步取详情 + 项目/标签候选（详情页三个列表一次拿全，避免逐块请求）。
-async fn fetch_all(
-    pool: SqlitePool,
-    task_id: i64,
-) -> Result<(TodoTaskDetail, Vec<TodoProject>, Vec<TodoLabel>), String> {
+/// 详情首屏的一次性装载结果（详情 + 选项源 + 活动 + 关联标题）。
+struct DetailBundle {
+    detail: TodoTaskDetail,
+    projects: Vec<TodoProject>,
+    labels: Vec<TodoLabel>,
+    activity: Vec<ActivityLogRow>,
+    /// 关联任务 id → 标题（关联行要显示对方标题；单任务几条，逐个取）。
+    relation_titles: Vec<(i64, String)>,
+    /// 可关联的候选任务（最近 20 条，排除自身）。
+    relation_candidates: Vec<(i64, String)>,
+}
+
+async fn fetch_all(pool: SqlitePool, task_id: i64) -> Result<DetailBundle, String> {
     let detail = todo_api::get_todo_task_detail(&pool, task_id)
         .await
         .map_err(|error| error.to_string())?;
@@ -256,7 +296,39 @@ async fn fetch_all(
     let labels = business_api::list_todo_labels(&pool, &filter)
         .await
         .map_err(|error| error.to_string())?;
-    Ok((detail, projects, labels))
+    let activity = activity_log_api::list_task_activity(&pool, task_id, Some(30))
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut relation_titles = Vec::new();
+    for relation in &detail.relations {
+        if let Ok(other) = business_api::get_todo_task(&pool, relation.other_task_id).await {
+            relation_titles.push((other.id, other.title));
+        }
+    }
+    let relation_candidates = business_api::list_todo_tasks(
+        &pool,
+        &ListFilter {
+            page: 1,
+            page_size: 20,
+            ..Default::default()
+        },
+    )
+    .await
+    .map(|rows| {
+        rows.into_iter()
+            .filter(|task| task.id != task_id)
+            .map(|task| (task.id, task.title))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    Ok(DetailBundle {
+        detail,
+        projects,
+        labels,
+        activity,
+        relation_titles,
+        relation_candidates,
+    })
 }
 
 /// 右侧任务详情抽屉。
@@ -284,6 +356,14 @@ pub struct DetailDrawer {
     desc_input: Option<Entity<TextareaState>>,
     desc_sub: Option<Subscription>,
     subtask_input: Entity<InputState>,
+    comment_input: Entity<InputState>,
+    comment_sub: Option<Subscription>,
+    /// 单任务活动流（最近 30 条；core `list_task_activity` 倒序）。
+    activity: Vec<ActivityLogRow>,
+    /// 关联任务的标题（relation.other_task_id → title），只读缓存。
+    relation_titles: Vec<(i64, String)>,
+    /// 可关联的候选任务（最近 20 条，排除自身）。
+    relation_candidates: Vec<(i64, String)>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -297,6 +377,8 @@ impl DetailDrawer {
     ) -> Self {
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
+        let comment_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
         let mut this = Self {
             handle,
             app,
@@ -319,6 +401,11 @@ impl DetailDrawer {
             desc_input: None,
             desc_sub: None,
             subtask_input,
+            comment_input,
+            comment_sub: None,
+            activity: Vec::new(),
+            relation_titles: Vec::new(),
+            relation_candidates: Vec::new(),
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -331,6 +418,17 @@ impl DetailDrawer {
             },
         );
         this.subscriptions.push(subscription);
+
+        let comment_sub = cx.subscribe_in(
+            &this.comment_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_comment(window, cx);
+                }
+            },
+        );
+        this.comment_sub = Some(comment_sub);
         this
     }
 
@@ -370,6 +468,9 @@ impl DetailDrawer {
         self.detail = None;
         self.projects.clear();
         self.labels.clear();
+        self.activity.clear();
+        self.relation_titles.clear();
+        self.relation_candidates.clear();
         self.show_delete_confirm = false;
         self.title_draft.clear();
         self.desc_draft.clear();
@@ -389,12 +490,16 @@ impl DetailDrawer {
             this.update(cx, move |this, cx| {
                 this.loading = false;
                 match loaded {
-                    Ok((detail, projects, labels)) => {
-                        this.title_draft = detail.task.title.clone();
-                        this.desc_draft = detail.task.description.clone().unwrap_or_default();
-                        this.detail = Some(detail);
-                        this.projects = projects;
-                        this.labels = labels;
+                    Ok(bundle) => {
+                        this.title_draft = bundle.detail.task.title.clone();
+                        this.desc_draft =
+                            bundle.detail.task.description.clone().unwrap_or_default();
+                        this.detail = Some(bundle.detail);
+                        this.projects = bundle.projects;
+                        this.labels = bundle.labels;
+                        this.activity = bundle.activity;
+                        this.relation_titles = bundle.relation_titles;
+                        this.relation_candidates = bundle.relation_candidates;
                         this.error = None;
                     }
                     Err(error) => this.error = Some(error),
@@ -423,16 +528,20 @@ impl DetailDrawer {
                 .and_then(|result| result);
             this.update(cx, move |this, cx| {
                 match loaded {
-                    Ok((detail, projects, labels)) => {
+                    Ok(bundle) => {
                         if this.title_input.is_none() {
-                            this.title_draft = detail.task.title.clone();
+                            this.title_draft = bundle.detail.task.title.clone();
                         }
                         if !this.desc_editing {
-                            this.desc_draft = detail.task.description.clone().unwrap_or_default();
+                            this.desc_draft =
+                                bundle.detail.task.description.clone().unwrap_or_default();
                         }
-                        this.detail = Some(detail);
-                        this.projects = projects;
-                        this.labels = labels;
+                        this.detail = Some(bundle.detail);
+                        this.projects = bundle.projects;
+                        this.labels = bundle.labels;
+                        this.activity = bundle.activity;
+                        this.relation_titles = bundle.relation_titles;
+                        this.relation_candidates = bundle.relation_candidates;
                         this.error = None;
                     }
                     Err(error) => this.error = Some(error),
@@ -547,6 +656,16 @@ impl DetailDrawer {
     fn set_duration(&mut self, minutes: Option<i64>, cx: &mut Context<Self>) {
         let mut input = empty_update();
         input.duration_minutes = Some(minutes);
+        self.update_task(input, cx);
+    }
+
+    /// 重复规则：`mode` 0=不重复 / 1=天 / 2=周 / 3=月 / 4=年；
+    /// `weekdays` 是 bit0=周一 … bit6=周日的掩码（仅每周档使用）。
+    fn set_repeat(&mut self, mode: i32, after: i64, weekdays: i32, cx: &mut Context<Self>) {
+        let mut input = empty_update();
+        input.repeat_mode = Some(mode);
+        input.repeat_after = Some(after.max(1));
+        input.repeat_weekdays = Some(weekdays);
         self.update_task(input, cx);
     }
 
@@ -746,6 +865,87 @@ impl DetailDrawer {
         });
     }
 
+    // ------------------------------------------------------------------
+    // 提醒 / 评论 / 关联（详情元数据写路径）
+    // ------------------------------------------------------------------
+
+    /// 添加提醒：`remind_at` 是绝对毫秒（菜单先算好「1 小时后 / 今晚 18:00 / 明早 09:00」）。
+    fn add_reminder(&mut self, remind_at: i64, cx: &mut Context<Self>) {
+        let task_id = self.task_id;
+        self.spawn_write(cx, move |pool| async move {
+            business_api::create_todo_reminder(
+                &pool,
+                &TodoReminderCreateInput {
+                    task_id,
+                    remind_at,
+                    is_constant: 0,
+                    constant_interval_ms: 5 * 60_000,
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    fn delete_reminder(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_reminder(&pool, id)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 提交评论（Enter；输入框内容非空才写库）。
+    fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let content = self.comment_input.read(cx).value().trim().to_string();
+        if content.is_empty() {
+            return;
+        }
+        let task_id = self.task_id;
+        self.comment_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.spawn_write(cx, move |pool| async move {
+            business_api::create_todo_comment(&pool, &TodoCommentCreateInput { task_id, content })
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    fn delete_comment(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_comment(&pool, id)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    fn add_relation(&mut self, other_task_id: i64, cx: &mut Context<Self>) {
+        let task_id = self.task_id;
+        self.spawn_write(cx, move |pool| async move {
+            business_api::create_todo_task_relation(
+                &pool,
+                &TodoTaskRelationCreateInput {
+                    task_id,
+                    other_task_id,
+                    relation_type: "related".to_string(),
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    fn delete_relation(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_task_relation(&pool, id)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
     fn duplicate_task(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -822,6 +1022,7 @@ impl DetailDrawer {
     // 渲染辅助（纯样式，颜色/间距全取 Palette 与 tokens）
     // ------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn icon_action<F>(
         &self,
         p: &Palette,
@@ -878,7 +1079,7 @@ impl DetailDrawer {
                     .text_color(p.muted)
                     .child(label),
             )
-            .child(value)
+            .child(div().flex_1().min_w_0().overflow_hidden().child(value))
             .into_any_element()
     }
 
@@ -894,6 +1095,7 @@ impl DetailDrawer {
     }
 
     /// 属性网格里可点开菜单的值按钮（ghost 按钮 + dropdown_menu）。
+    #[allow(clippy::too_many_arguments)]
     fn value_button<F>(
         p: &Palette,
         id: &'static str,
@@ -1396,35 +1598,70 @@ impl DetailDrawer {
             Self::readonly_value(p, done_text, done_at.is_none()),
         );
 
-        let repeat_text = repeat_summary(&task).unwrap_or_else(|| "—".to_string());
-        let repeat_cell = div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_SM))
-            .min_w_0()
-            .child(widgets::icon("icons/repeat.svg", 12., p.muted))
-            .child(
-                div()
-                    .w(px(52.))
-                    .flex_shrink_0()
-                    .text_size(px(FONT_XS))
-                    .text_color(p.muted)
-                    .child("重复"),
-            )
-            .child(Self::readonly_value(
+        let repeat_text = repeat_summary(&task).unwrap_or_else(|| "不重复".to_string());
+        let repeat_mode = task.repeat_mode;
+        let repeat_cell = Self::info_cell(
+            p,
+            "icons/repeat.svg",
+            "重复",
+            Self::value_button(
                 p,
+                "detail-repeat",
+                "icons/repeat.svg",
+                p.muted,
                 repeat_text,
-                repeat_summary(&task).is_none(),
-            ))
-            .into_any_element();
+                if repeat_mode == 0 { p.muted } else { p.ink },
+                move |entity, mut menu| {
+                    for (mode, label) in [
+                        (0, "不重复"),
+                        (1, "每天"),
+                        (2, "每周"),
+                        (3, "每月"),
+                        (4, "每年"),
+                    ] {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(repeat_mode == mode)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.set_repeat(mode, 1, if mode == 2 { 1 } else { 0 }, cx)
+                                    });
+                                }),
+                        );
+                    }
+                    menu = menu.item(PopupMenuItem::separator());
+                    for (bit, label) in [
+                        (1, "每周一"),
+                        (2, "每周二"),
+                        (4, "每周三"),
+                        (8, "每周四"),
+                        (16, "每周五"),
+                        (32, "每周六"),
+                        (64, "每周日"),
+                    ] {
+                        let entity = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(repeat_mode == 2 && task.repeat_weekdays == bit)
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
+                                }),
+                        );
+                    }
+                    menu
+                },
+                cx,
+            ),
+        );
 
         div()
-            .grid()
-            .grid_cols(2)
-            .gap(px(SPACE_LG))
-            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_SM))
+            .p(px(12.))
             .rounded(px(theme::RADIUS_LG))
-            .bg(p.muted.opacity(0.4))
+            .bg(p.layer)
             .child(priority_cell)
             .child(status_cell)
             .child(project_cell)
@@ -1701,7 +1938,7 @@ impl DetailDrawer {
                         let mut menu = menu;
                         for label in all_labels.clone() {
                             let entity = entity.clone();
-                            let attached = attached_label_ids.iter().any(|id| *id == label.id);
+                            let attached = attached_label_ids.contains(&label.id);
                             let task_label_id = detail
                                 .labels
                                 .iter()
@@ -1741,48 +1978,175 @@ impl DetailDrawer {
     // 渲染：提醒 / 关联 / 评论 / 活动（本批占位或只读）
     // ------------------------------------------------------------------
 
-    fn render_meta_sections(&self, p: &Palette) -> AnyElement {
+    fn render_meta_sections(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let palette = *p;
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
         };
+        let now_ms = chrono::Local::now().timestamp_millis();
 
-        let mut reminders =
-            div()
-                .flex()
-                .flex_col()
-                .child(Self::section_header(p, "icons/bell.svg", "提醒", None));
+        // 提醒：快捷档（1 小时后 / 今晚 18:00 / 明早 09:00）+ 每条可删。
+        let reminder_menu = {
+            let entity = cx.entity();
+            let options = [
+                ("1 小时后", now_ms + 3_600_000),
+                ("今晚 18:00", local_at(0, 18, 0)),
+                ("明天 09:00", local_at(1, 9, 0)),
+            ];
+            Button::new("add-reminder")
+                .ghost()
+                .compact()
+                .rounded(px(theme::RADIUS))
+                .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
+                .tooltip("添加提醒")
+                .dropdown_menu(
+                    move |mut menu: PopupMenu,
+                          _window: &mut Window,
+                          _cx: &mut Context<PopupMenu>| {
+                        for (label, at) in options {
+                            let entity = entity.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .icon(widgets::icon("icons/bell.svg", 14., palette.muted))
+                                    .on_click(move |_, _window, cx| {
+                                        entity.update(cx, |this, cx| this.add_reminder(at, cx));
+                                    }),
+                            );
+                        }
+                        menu
+                    },
+                )
+                .into_any_element()
+        };
+
+        let mut reminders = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/bell.svg",
+            "提醒",
+            Some(reminder_menu),
+        ));
         if detail.reminders.is_empty() {
-            reminders = reminders.child(Self::muted_hint(p, "（后续批次接入）"));
-        } else {
-            for reminder in &detail.reminders {
-                reminders = reminders.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_SM))
-                        .text_size(px(12.))
-                        .text_color(p.ink)
-                        .child(widgets::icon("icons/bell.svg", 12., p.muted))
-                        .child(format_full(reminder.remind_at)),
-                );
-            }
+            reminders = reminders.child(Self::muted_hint(p, "无提醒"));
+        }
+        for reminder in &detail.reminders {
+            let id = reminder.id;
+            reminders = reminders.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .py(px(2.))
+                    .child(widgets::icon("icons/bell.svg", 12., p.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(p.ink)
+                            .child(format_full(reminder.remind_at)),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("del-reminder", id as usize),
+                            widgets::icons::X,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| this.delete_reminder(id, cx),
+                        )),
+                    ),
+            );
         }
 
-        let mut relations =
-            div()
-                .flex()
-                .flex_col()
-                .child(Self::section_header(p, "icons/link.svg", "关联", None));
+        // 关联：下拉挑最近任务；已关联的从候选里剔除。
+        let related: std::collections::HashSet<i64> = detail
+            .relations
+            .iter()
+            .map(|relation| relation.other_task_id)
+            .collect();
+        let candidates: Vec<(i64, String)> = self
+            .relation_candidates
+            .iter()
+            .filter(|(id, _)| !related.contains(id))
+            .cloned()
+            .collect();
+        let relation_menu = {
+            let entity = cx.entity();
+            Button::new("add-relation")
+                .ghost()
+                .compact()
+                .rounded(px(theme::RADIUS))
+                .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
+                .tooltip("关联任务")
+                .dropdown_menu(
+                    move |mut menu: PopupMenu,
+                          _window: &mut Window,
+                          _cx: &mut Context<PopupMenu>| {
+                        if candidates.is_empty() {
+                            menu = menu.item(PopupMenuItem::new("没有可关联的任务").disabled(true));
+                        }
+                        for (id, title) in candidates.iter() {
+                            let entity = entity.clone();
+                            let id = *id;
+                            menu = menu.item(
+                                PopupMenuItem::new(title.clone())
+                                    .icon(widgets::icon("icons/link.svg", 14., palette.muted))
+                                    .on_click(move |_, _window, cx| {
+                                        entity.update(cx, |this, cx| this.add_relation(id, cx));
+                                    }),
+                            );
+                        }
+                        menu
+                    },
+                )
+                .into_any_element()
+        };
+
+        let mut relations = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/link.svg",
+            "关联",
+            Some(relation_menu),
+        ));
         if detail.relations.is_empty() {
-            relations = relations.child(Self::muted_hint(p, "（后续批次接入）"));
-        } else {
-            relations = relations.child(Self::muted_hint(
-                p,
-                format!(
-                    "已有关联任务 {} 项；关联搜索与编辑留后续批次",
-                    detail.relations.len()
-                ),
-            ));
+            relations = relations.child(Self::muted_hint(p, "无关联任务"));
+        }
+        for relation in &detail.relations {
+            let id = relation.id;
+            let title = self
+                .relation_titles
+                .iter()
+                .find(|(other_id, _)| *other_id == relation.other_task_id)
+                .map(|(_, title)| title.clone())
+                .unwrap_or_else(|| format!("#{}", relation.other_task_id));
+            relations = relations.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .py(px(2.))
+                    .child(widgets::icon("icons/link.svg", 12., p.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(p.ink)
+                            .child(title),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("del-relation", id as usize),
+                            widgets::icons::X,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| this.delete_relation(id, cx),
+                        )),
+                    ),
+            );
         }
 
         let mut comments = div().flex().flex_col().child(Self::section_header(
@@ -1792,36 +2156,100 @@ impl DetailDrawer {
             None,
         ));
         if detail.comments.is_empty() {
-            comments = comments.child(Self::muted_hint(p, "（后续批次接入）"));
-        } else {
-            for comment in &detail.comments {
-                comments = comments.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .py(px(SPACE_XS))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(p.ink)
-                                .child(comment.content.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(p.muted)
-                                .child(relative_time(comment.created_at)),
-                        ),
-                );
-            }
+            comments = comments.child(Self::muted_hint(p, "还没有评论"));
         }
+        for comment in &detail.comments {
+            let id = comment.id;
+            comments = comments.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(SPACE_SM))
+                    .py(px(SPACE_XS))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(p.ink)
+                                    .child(comment.content.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child(relative_time(comment.created_at)),
+                            ),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("del-comment", id as usize),
+                            widgets::icons::X,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| this.delete_comment(id, cx),
+                        )),
+                    ),
+            );
+        }
+        comments = comments.child(
+            div()
+                .flex()
+                .items_center()
+                .mt(px(SPACE_XS))
+                .h(px(32.))
+                .px(px(SPACE_MD))
+                .rounded(px(theme::RADIUS))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.control)
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.comment_input)
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+                ),
+        );
 
-        let activity = div()
-            .flex()
-            .flex_col()
-            .child(Self::section_header(p, "icons/activity.svg", "活动", None))
-            .child(Self::muted_hint(p, "（后续批次接入）"));
+        let mut activity = div().flex().flex_col().child(Self::section_header(
+            p,
+            "icons/activity.svg",
+            "活动",
+            None,
+        ));
+        if self.activity.is_empty() {
+            activity = activity.child(Self::muted_hint(p, "暂无活动记录"));
+        }
+        for row in &self.activity {
+            activity = activity.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .py(px(2.))
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(p.muted)
+                            .child(activity_label(&row.action)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.faint)
+                            .child(relative_time(row.created_at)),
+                    ),
+            );
+        }
 
         div()
             .flex()
@@ -1911,7 +2339,7 @@ impl DetailDrawer {
         body = body.child(self.render_description(p, cx));
         body = body.child(self.render_subtasks(p, cx));
         body = body.child(self.render_labels(p, cx));
-        body = body.child(self.render_meta_sections(p));
+        body = body.child(self.render_meta_sections(p, cx));
         body.into_any_element()
     }
 

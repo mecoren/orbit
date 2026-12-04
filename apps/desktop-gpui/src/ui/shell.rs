@@ -11,8 +11,8 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_LG, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_MD,
-    SPACE_SM, SPACE_XL, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_MD, SPACE_SM,
+    WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
 
@@ -91,6 +91,11 @@ pub fn tab(
     active: bool,
 ) -> Stateful<Div> {
     let text_color = if active { palette.ink } else { palette.muted };
+    let hover_bg = if active {
+        palette.hover_strong
+    } else {
+        palette.hover
+    };
     let mut root = div()
         .id(id)
         .relative()
@@ -98,23 +103,33 @@ pub fn tab(
         .items_center()
         .h(px(theme::TAB_BAR_HEIGHT))
         .px(px(SPACE_LG))
+        .rounded(px(RADIUS))
         .cursor_pointer()
         .text_size(px(FONT_SM))
         .font_weight(FontWeight(WEIGHT_MEDIUM))
         .text_color(text_color)
-        .hover(|style| style.text_color(palette.ink))
+        .hover(move |style| style.bg(hover_bg).text_color(palette.ink))
+        .active(move |style| style.bg(palette.press))
         .child(label);
 
     if active {
+        // Argus `navigationIndicatorWidth` = 16：选中条只占页签中心 16px，
+        // 不是整宽下划线（layout.rs 的 page-navigation-indicator）。
         root = root.child(
             div()
                 .absolute()
-                .left(px(SPACE_LG))
-                .right(px(SPACE_LG))
+                .left(px(0.))
+                .right(px(0.))
                 .bottom(px(0.))
-                .h(px(3.))
-                .rounded(px(RADIUS_PILL))
-                .bg(palette.accent),
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(16.))
+                        .h(px(3.))
+                        .rounded(px(RADIUS_PILL))
+                        .bg(palette.accent),
+                ),
         );
     }
     root

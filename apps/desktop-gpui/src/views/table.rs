@@ -16,15 +16,15 @@ use gpui_kit::*;
 use orbit_core::models::business::{TodoProject, TodoTaskListItem};
 
 use crate::app::OrbitApp;
-use crate::state::TODO_ACCENT;
+use crate::state::{SortDir, SortKey, TODO_ACCENT};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS};
 use crate::ui::widgets;
 
-/// 表头高度（React `height: 36`）。
-const HEADER_HEIGHT: f32 = 36.;
-/// 数据行高度：虚拟列表按此值写 `Size`，渲染行必须严格同高。
-const ROW_HEIGHT: f32 = 57.;
+/// 表头高度（Argus 表格表头 30）。
+const HEADER_HEIGHT: f32 = 30.;
+/// 数据行高度：虚拟列表按此值写 `Size`，渲染行必须严格同高（Argus 行 36）。
+const ROW_HEIGHT: f32 = 36.;
 /// 勾选框边长（与列表/看板同款方角框）。
 const CHECKBOX_SIZE: f32 = 20.;
 
@@ -73,6 +73,9 @@ pub struct TableView {
     palette: PaletteId,
     rows: Rc<Vec<TableRow>>,
     scroll: VirtualListScrollHandle,
+    /// 当前排序（宿主偏好同步过来；表头点列切换）。
+    sort_key: SortKey,
+    sort_dir: SortDir,
 }
 
 impl TableView {
@@ -87,6 +90,17 @@ impl TableView {
             palette,
             rows: Rc::new(Vec::new()),
             scroll: VirtualListScrollHandle::new(),
+            sort_key: SortKey::Manual,
+            sort_dir: SortDir::Asc,
+        }
+    }
+
+    /// 宿主同步排序档（表头点击后由宿主回推，保证箭头与列表一致）。
+    pub fn set_sort(&mut self, key: SortKey, dir: SortDir, cx: &mut Context<Self>) {
+        if self.sort_key != key || self.sort_dir != dir {
+            self.sort_key = key;
+            self.sort_dir = dir;
+            cx.notify();
         }
     }
 
@@ -318,34 +332,79 @@ impl Render for TableView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(table_header(&p))
+            .child(self.table_header(&p, cx))
             .child(body)
     }
 }
 
-/// 表头：36px、12px 半粗 muted，列宽/内边距与数据行同口径。
-fn table_header(p: &Palette) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(SPACE_MD))
-        .h(px(HEADER_HEIGHT))
-        .w_full()
-        .px(px(SPACE_XL))
-        .bg(p.muted.opacity(0.4))
-        .border_b_1()
-        .border_color(p.stroke)
-        .text_size(px(FONT_XS))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.muted)
-        .child(div().flex_1().min_w_0().pl(px(TITLE_INDENT)).child("标题"))
-        .child(header_cell("项目", COL_PROJECT))
-        .child(header_cell("优先级", COL_PRIORITY))
-        .child(header_cell("状态", COL_STATUS))
-        .child(header_cell("截止", COL_DUE))
-        .child(header_cell("开始", COL_START))
-        .child(div().w(px(COL_ACTION)).flex_shrink_0())
+impl TableView {
+    /// 表头：30px；标题/优先级/截止/开始四列可点击排序（同列再点切方向）。
+    fn table_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .h(px(HEADER_HEIGHT))
+            .w_full()
+            .px(px(SPACE_XL))
+            .bg(p.layer)
+            .border_b_1()
+            .border_color(p.stroke)
+            .text_size(px(FONT_XS))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.faint)
+            .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx))
+            .child(header_cell("项目", COL_PROJECT))
+            .child(self.sort_cell(p, "优先级", Some(COL_PRIORITY), SortKey::Priority, 0., cx))
+            .child(header_cell("状态", COL_STATUS))
+            .child(self.sort_cell(p, "截止", Some(COL_DUE), SortKey::Due, 0., cx))
+            .child(self.sort_cell(p, "开始", Some(COL_START), SortKey::Start, 0., cx))
+            .child(div().w(px(COL_ACTION)).flex_shrink_0())
+            .into_any_element()
+    }
+
+    fn sort_cell(
+        &self,
+        p: &Palette,
+        label: &'static str,
+        width: Option<f32>,
+        key: SortKey,
+        indent: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = *p;
+        let active = self.sort_key == key;
+        let arrow = if active {
+            if self.sort_dir == SortDir::Desc {
+                " ↓"
+            } else {
+                " ↑"
+            }
+        } else {
+            ""
+        };
+        let app = self.app.clone();
+        let cell = div()
+            .id(label)
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .pl(px(indent))
+            .cursor_pointer()
+            .rounded(px(4.))
+            .hover(move |style| style.text_color(palette.ink))
+            .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                let key = key.key();
+                let _ = app.update(cx, |app, cx| app.set_sort_public(key, cx));
+            }))
+            .child(label)
+            .child(arrow);
+        match width {
+            Some(width) => cell.w(px(width)).flex_shrink_0(),
+            None => cell.flex_1().min_w_0(),
+        }
         .into_any_element()
+    }
 }
 
 /// 表头定宽单元格。

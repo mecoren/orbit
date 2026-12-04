@@ -17,9 +17,7 @@ use orbit_core::models::business::{TodoProject, TodoTaskListItem};
 use crate::app::OrbitApp;
 use crate::state;
 use crate::theme::{Palette, PaletteId, RADIUS_LG, RADIUS_MD, priority_color};
-use crate::ui::tokens::{
-    FONT_XS, ICON_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, WEIGHT_SEMIBOLD,
-};
+use crate::ui::tokens::{FONT_XS, ICON_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS};
 use crate::ui::widgets;
 
 /// 每格最多铺开的卡片数，超出显示「还有 N 条」。

@@ -1,0 +1,619 @@
+//! 「规划今天」弹层：core `day_planner_api` 的只读预览 + 勾选应用。
+//!
+//! 口径（与 React 版 `plan-day-dialog.tsx` 一致）：
+//! 1. **预览只读**：`plan_day` 返回槽位（含可解释理由）与未排入项（含原因），
+//!    不改库；用户在弹层里勾选后点「应用排程」才写库。
+//! 2. **应用语义**：只写 `my_day_date = 今天零点` + `start_date = 槽起点`，
+//!    **不动 `due_date`**（由 core `apply_day_plan` 保证单事务 + 回滚）。
+//! 3. **容量警示不阻断**：候选总量超过今日剩余容量时给红字提示，仍允许应用。
+//!
+//! 本模块只做渲染与勾选状态；数据写路径一律走 core。
+
+use std::collections::HashSet;
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, SharedString, Window, div,
+    px,
+};
+use orbit_core::api::day_planner_api;
+use orbit_core::api::day_planner_api::{
+    ApplySlotInput, DayPlan, DayPlanPrefs, PlanSlot, UnscheduledTask,
+};
+use sqlx::SqlitePool;
+use tokio::runtime::Handle;
+
+use crate::date_utils;
+use crate::theme::{Palette, RADIUS_CARD};
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, ButtonKind};
+
+/// 弹层宽度（规格 520）。
+const SHEET_WIDTH: f32 = 520.;
+/// 弹层最大高度（视口 80%）。
+const SHEET_MAX_HEIGHT_RATIO: f32 = 0.8;
+/// 槽位行高。
+const SLOT_ROW_HEIGHT: f32 = 44.;
+
+/// 弹层对壳层的事件。
+#[derive(Debug, Clone)]
+pub enum PlanDayEvent {
+    /// 已应用排程（宿主应 reload 并关闭弹层）。
+    Applied(usize),
+    /// 用户关闭（取消 / 点遮罩 / Esc）。
+    Closed,
+}
+
+/// 「规划今天」弹层状态。
+pub struct PlanDayDialog {
+    service: Handle,
+    pool: Option<SqlitePool>,
+    open: bool,
+    loading: bool,
+    /// 预览结果（`None` = 还没取到或失败）。
+    plan: Option<DayPlan>,
+    /// 当前被勾选的槽位（默认全选，与 React 版一致）。
+    selected: HashSet<i64>,
+    /// 错误/提示文案。
+    message: Option<SharedString>,
+    applying: bool,
+    /// 工作窗开始/结束输入（分钟，展示为 HH:MM）。
+    start_input: Entity<InputState>,
+    end_input: Entity<InputState>,
+    /// 今日零点（毫秒）。
+    day_start_ms: i64,
+}
+
+impl PlanDayDialog {
+    pub fn new(service: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let start = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
+        let end = cx.new(|cx| InputState::new(window, cx).placeholder("18:00"));
+        Self {
+            service,
+            pool: None,
+            open: false,
+            loading: false,
+            plan: None,
+            selected: HashSet::new(),
+            message: None,
+            applying: false,
+            start_input: start,
+            end_input: end,
+            day_start_ms: 0,
+        }
+    }
+
+    /// 打开弹层并拉取预览（`pool` 由宿主在启动成功后注入）。
+    pub fn open(
+        &mut self,
+        pool: SqlitePool,
+        now_ms: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pool = Some(pool);
+        self.open = true;
+        self.day_start_ms = date_utils::start_of_day(now_ms);
+        self.plan = None;
+        self.message = None;
+        self.selected.clear();
+        // 默认工作窗 09:00–18:00 回填到输入框，便于用户就地改。
+        let prefs_default = DayPlanPrefs::default();
+        self.start_input.update(cx, |state, cx| {
+            state.set_value(
+                minutes_to_clock(prefs_default.work_start_minute),
+                window,
+                cx,
+            )
+        });
+        self.end_input.update(cx, |state, cx| {
+            state.set_value(minutes_to_clock(prefs_default.work_end_minute), window, cx)
+        });
+        self.refresh(cx);
+    }
+
+    /// 关闭弹层（不写库）。
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            cx.emit(PlanDayEvent::Closed);
+            cx.notify();
+        }
+    }
+
+    /// 拉取预览：先读 core 排程偏好，再用弹层里当前的工作窗覆盖。
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.loading = true;
+        self.message = None;
+        cx.notify();
+
+        let start = parse_clock(&self.start_input.read(cx).value());
+        let end = parse_clock(&self.end_input.read(cx).value());
+        let day_start_ms = self.day_start_ms;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    let mut prefs = day_planner_api::get_day_plan_prefs(&pool)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    if let Some(minute) = start {
+                        prefs.work_start_minute = minute;
+                    }
+                    if let Some(minute) = end {
+                        prefs.work_end_minute = minute;
+                    }
+                    day_planner_api::plan_day(&pool, &prefs, day_start_ms + 1)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.loading = false;
+                match loaded {
+                    Ok(plan) => {
+                        // 默认全选：用户主要动作是「全部应用」，取消个别再点应用。
+                        this.selected = plan.slots.iter().map(|slot| slot.task_id).collect();
+                        this.plan = Some(plan);
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 应用勾选的槽位（core 单事务；成功后发事件让宿主 reload）。
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(plan) = self.plan.clone() else {
+            return;
+        };
+        let slots: Vec<ApplySlotInput> = plan
+            .slots
+            .iter()
+            .filter(|slot| self.selected.contains(&slot.task_id))
+            .map(|slot| ApplySlotInput {
+                task_id: slot.task_id,
+                start_ms: slot.start_ms,
+            })
+            .collect();
+        if slots.is_empty() {
+            self.message = Some("没有选中任何槽位".into());
+            cx.notify();
+            return;
+        }
+
+        self.applying = true;
+        self.message = None;
+        cx.notify();
+
+        let day_start_ms = self.day_start_ms;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    day_planner_api::apply_day_plan(&pool, day_start_ms, &slots)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.applying = false;
+                match result {
+                    Ok(applied) => {
+                        let count = applied.applied.len();
+                        this.open = false;
+                        cx.emit(PlanDayEvent::Applied(count));
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 切换一个槽位的勾选。
+    fn toggle_slot(&mut self, task_id: i64, cx: &mut Context<Self>) {
+        if !self.selected.remove(&task_id) {
+            self.selected.insert(task_id);
+        }
+        cx.notify();
+    }
+}
+
+impl EventEmitter<PlanDayEvent> for PlanDayDialog {}
+
+impl Render for PlanDayDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+
+        let mut body = div().flex().flex_col().gap(px(SPACE_LG)).w_full();
+
+        // 工作窗设置行
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child("工作时段"),
+                )
+                .child(
+                    div()
+                        .w(px(88.))
+                        .h(px(32.))
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .px(px(SPACE_SM))
+                        .flex()
+                        .items_center()
+                        .child(
+                            gpui_kit::component::input::Input::new(&self.start_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                )
+                .child(div().text_size(px(FONT_XS)).text_color(p.faint).child("至"))
+                .child(
+                    div()
+                        .w(px(88.))
+                        .h(px(32.))
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .px(px(SPACE_SM))
+                        .flex()
+                        .items_center()
+                        .child(
+                            gpui_kit::component::input::Input::new(&self.end_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                )
+                .child(div().flex_1())
+                .child(
+                    widgets::button(&p, "plan-day-recompute", "重新排程", ButtonKind::Secondary)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh(cx)),
+                        ),
+                ),
+        );
+
+        // 预览区
+        let preview: AnyElement = if self.loading {
+            div()
+                .h(px(160.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .child("正在计算今日排程…")
+                .into_any_element()
+        } else if let Some(plan) = &self.plan {
+            let cap = format!(
+                "剩余容量 {} · 候选 {} 分钟",
+                minutes_text(plan.capacity_minutes),
+                minutes_text(plan.load_minutes)
+            );
+            let mut column = div().flex().flex_col().gap(px(SPACE_SM)).w_full();
+            column = column.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(if plan.overloaded { p.danger } else { p.muted })
+                    .child(SharedString::from(cap)),
+            );
+            if plan.slots.is_empty() {
+                column = column.child(
+                    div()
+                        .py(px(SPACE_XL))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child("今天没有可排入的任务"),
+                );
+            } else {
+                let mut rows = div()
+                    .id("plan-day-slots")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(280.))
+                    .overflow_y_scroll();
+                for slot in &plan.slots {
+                    rows = rows.child(self.render_slot(&p, slot, cx));
+                }
+                column = column.child(rows);
+            }
+            if !plan.unscheduled.is_empty() {
+                column = column.child(
+                    div()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.faint)
+                        .pt(px(SPACE_SM))
+                        .child(format!("未排入 {} 项", plan.unscheduled.len())),
+                );
+                let mut rows = div()
+                    .id("plan-day-unscheduled")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(120.))
+                    .overflow_y_scroll();
+                for task in &plan.unscheduled {
+                    rows = rows.child(render_unscheduled(&p, task));
+                }
+                column = column.child(rows);
+            }
+            column.into_any_element()
+        } else {
+            div()
+                .h(px(160.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .child("暂无排程预览")
+                .into_any_element()
+        };
+        body = body.child(preview);
+
+        if let Some(message) = &self.message {
+            body = body.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(message.clone()),
+            );
+        }
+
+        // 按钮行
+        let selected_count = self.selected.len();
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(SPACE_MD))
+                .child(
+                    widgets::button(&p, "plan-day-cancel", "取消", ButtonKind::Secondary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx))),
+                )
+                .child(
+                    widgets::button(
+                        &p,
+                        "plan-day-apply",
+                        if self.applying {
+                            "应用中…"
+                        } else {
+                            "应用排程"
+                        },
+                        ButtonKind::Primary,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.apply(cx))),
+                ),
+        );
+        if selected_count > 0 {
+            body = body.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(format!("已选 {selected_count} 个槽位")),
+            );
+        }
+
+        // 遮罩 + 居中卡片
+        div()
+            .id("plan-day-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.scrim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
+            .child(
+                div()
+                    .id("plan-day-card")
+                    .w(px(SHEET_WIDTH))
+                    .max_h(px(
+                        window.viewport_size().height.as_f32() * SHEET_MAX_HEIGHT_RATIO,
+                    ))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_LG))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.flyout)
+                    .p(px(SPACE_XXL))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_size(px(FONT_LG))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("规划今天"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("按工作时长与优先级排出今天的开始时间；应用后只写「我的一天」与开始时间，不改截止日期。"),
+                    )
+                    .child(body),
+            )
+            .into_any_element()
+    }
+}
+
+impl PlanDayDialog {
+    /// 单个槽位行：勾选框 + 开始时间 + 标题 + 理由。
+    fn render_slot(&self, p: &Palette, slot: &PlanSlot, cx: &mut Context<Self>) -> AnyElement {
+        let checked = self.selected.contains(&slot.task_id);
+        let task_id = slot.task_id;
+        div()
+            .id(("plan-slot", task_id as usize))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .h(px(SLOT_ROW_HEIGHT))
+            .px(px(SPACE_SM))
+            .rounded(px(RADIUS))
+            .cursor_pointer()
+            .hover(|style| style.bg(p.hover))
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _window, cx| this.toggle_slot(task_id, cx)),
+            )
+            .child(widgets::checkbox(p, checked, p.stroke_strong))
+            .child(
+                div()
+                    .w(px(96.))
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(SharedString::from(format!(
+                        "{}–{}",
+                        clock_text(slot.start_ms),
+                        clock_text(slot.end_ms)
+                    ))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(FONT_SM))
+                    .text_color(p.ink)
+                    .child(SharedString::from(slot.title.clone())),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(SharedString::from(slot.reason.clone())),
+            )
+            .into_any_element()
+    }
+}
+
+/// 未排入行：标题 + 原因（不可勾选）。
+fn render_unscheduled(p: &Palette, task: &UnscheduledTask) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_MD))
+        .h(px(32.))
+        .px(px(SPACE_SM))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(FONT_XS))
+                .text_color(p.faint)
+                .child(SharedString::from(task.title.clone())),
+        )
+        .child(
+            div()
+                .text_size(px(FONT_TINY))
+                .text_color(p.faint)
+                .child(SharedString::from(task.reason.clone())),
+        )
+        .into_any_element()
+}
+
+/// `HH:MM` → 相对今日零点的分钟数；非法输入返回 `None`。
+fn parse_clock(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (hour, minute) = text.split_once(':')?;
+    let hour: i64 = hour.trim().parse().ok()?;
+    let minute: i64 = minute.trim().parse().ok()?;
+    if !(0..24).contains(&hour) || !(0..60).contains(&minute) {
+        return None;
+    }
+    Some(hour * 60 + minute)
+}
+
+/// 分钟数 → `HH:MM`。
+fn minutes_to_clock(minutes: i64) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// 毫秒时间戳 → 本地 `HH:MM`。
+fn clock_text(ms: i64) -> String {
+    use chrono::{Local, TimeZone};
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|value| value.format("%H:%M").to_string())
+        .unwrap_or_else(|| "--:--".to_string())
+}
+
+/// 分钟数 → 「N 小时 M 分」。
+fn minutes_text(minutes: i64) -> String {
+    let minutes = minutes.max(0);
+    if minutes < 60 {
+        format!("{minutes} 分钟")
+    } else if minutes % 60 == 0 {
+        format!("{} 小时", minutes / 60)
+    } else {
+        format!("{} 小时 {} 分", minutes / 60, minutes % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_clock_accepts_hh_mm() {
+        assert_eq!(parse_clock("09:00"), Some(540));
+        assert_eq!(parse_clock("18:30"), Some(1110));
+        assert_eq!(parse_clock(" 7:5 "), Some(425));
+    }
+
+    #[test]
+    fn parse_clock_rejects_out_of_range() {
+        assert_eq!(parse_clock("24:00"), None);
+        assert_eq!(parse_clock("09:60"), None);
+        assert_eq!(parse_clock("nine"), None);
+        assert_eq!(parse_clock(""), None);
+    }
+
+    #[test]
+    fn minutes_to_clock_pads() {
+        assert_eq!(minutes_to_clock(540), "09:00");
+        assert_eq!(minutes_to_clock(1110), "18:30");
+        assert_eq!(minutes_to_clock(5), "00:05");
+    }
+
+    #[test]
+    fn minutes_text_forms() {
+        assert_eq!(minutes_text(45), "45 分钟");
+        assert_eq!(minutes_text(120), "2 小时");
+        assert_eq!(minutes_text(135), "2 小时 15 分");
+        assert_eq!(minutes_text(-5), "0 分钟");
+    }
+}

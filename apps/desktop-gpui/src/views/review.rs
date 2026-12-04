@@ -1,0 +1,452 @@
+//! 周回顾中心弹层：待回顾项目列表 + 三个处置动作。
+//!
+//! 口径（与 React 版 `review-center.tsx` / `weekly-review-dialog.tsx` 一致）：
+//! 1. **只列已到期项目**：core `list_projects_due_for_review` 已按「周期开启且
+//!    到期日 ≤ 今天」筛过，按逾期天数降序（最久没回顾的排最前）。
+//! 2. **三个动作都是 core 语义化入口**：`mark_project_reviewed`（写 last_at）、
+//!    `snooze_project_review`（暂缓到某个日期）、`set_project_review_interval`
+//!    （改周期 / 关闭）。
+//! 3. **不做批量**：回顾是逐个项目的决定，批量「全部标记已回顾」会让周期失去意义。
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, SharedString, Window, div, px,
+};
+use orbit_core::api::project_review_api::{self, ProjectReviewStatus};
+use sqlx::SqlitePool;
+use tokio::runtime::Handle;
+
+use crate::theme::{Palette, RADIUS_CARD, project_color};
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, ButtonKind};
+
+/// 弹层宽度。
+const SHEET_WIDTH: f32 = 560.;
+/// 项目行最小高度。
+const REVIEW_ROW_HEIGHT: f32 = 64.;
+/// 周期档位（值, 文案）：0 = 关闭。
+const INTERVALS: [(i64, &str); 5] = [
+    (0, "关闭"),
+    (7, "每周"),
+    (14, "每两周"),
+    (30, "每月"),
+    (90, "每季度"),
+];
+
+/// 弹层事件。
+#[derive(Debug, Clone)]
+pub enum ReviewEvent {
+    /// 有项目被处置（宿主应 reload 侧栏「待回顾」徽标）。
+    Changed,
+    /// 用户关闭。
+    Closed,
+}
+
+/// 周回顾弹层。
+pub struct ReviewCenter {
+    service: Handle,
+    pool: Option<SqlitePool>,
+    open: bool,
+    loading: bool,
+    /// 待回顾项目（已按逾期降序）。
+    rows: Vec<ProjectReviewStatus>,
+    message: Option<SharedString>,
+    /// 正在展开周期选择的项目 id。
+    editing_interval: Option<i64>,
+}
+
+impl ReviewCenter {
+    pub fn new(service: Handle, cx: &mut Context<Self>) -> Self {
+        let _ = cx;
+        Self {
+            service,
+            pool: None,
+            open: false,
+            loading: false,
+            rows: Vec::new(),
+            message: None,
+            editing_interval: None,
+        }
+    }
+
+    /// 打开弹层并载入待回顾项目。
+    pub fn open(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
+        self.pool = Some(pool);
+        self.open = true;
+        self.editing_interval = None;
+        self.message = None;
+        self.refresh(cx);
+    }
+
+    /// 关闭弹层。
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            cx.emit(ReviewEvent::Closed);
+            cx.notify();
+        }
+    }
+
+    /// 重新拉取待回顾清单。
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.loading = true;
+        cx.notify();
+        let now = crate::date_utils::now_ms();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    project_review_api::list_projects_due_for_review(&pool, now)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.loading = false;
+                match loaded {
+                    Ok(rows) => this.rows = rows,
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 标记已回顾（写 last_at = now，到期日顺延一个周期）。
+    fn mark_reviewed(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    project_review_api::mark_project_reviewed(&pool, project_id)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        // 已回顾的项目退出本次清单（下次到期才回来）。
+                        this.rows.retain(|row| row.project.id != project_id);
+                        cx.emit(ReviewEvent::Changed);
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 暂缓到 7 天后。
+    fn snooze(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let now = crate::date_utils::now_ms();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    project_review_api::snooze_project_review(&pool, project_id, 7, now)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.rows.retain(|row| row.project.id != project_id);
+                        cx.emit(ReviewEvent::Changed);
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 改回顾周期（0 = 关闭）。
+    fn set_interval(&mut self, project_id: i64, days: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.editing_interval = None;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    project_review_api::set_project_review_interval(
+                        &pool,
+                        project_id,
+                        if days <= 0 { None } else { Some(days) },
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.rows.retain(|row| row.project.id != project_id);
+                        cx.emit(ReviewEvent::Changed);
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl EventEmitter<ReviewEvent> for ReviewCenter {}
+
+impl Render for ReviewCenter {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+
+        let mut list = div()
+            .id("review-list")
+            .flex()
+            .flex_col()
+            .max_h(px(360.))
+            .overflow_y_scroll();
+        if self.rows.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(SPACE_XXL))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(FONT_SM))
+                    .text_color(p.muted)
+                    .child(if self.loading {
+                        "正在检查待回顾项目…"
+                    } else {
+                        "没有到期的回顾项目"
+                    }),
+            );
+        } else {
+            for row in self.rows.clone() {
+                list = list.child(self.render_row(&p, &row, cx));
+            }
+        }
+
+        div()
+            .id("review-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.scrim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
+            .child(
+                div()
+                    .id("review-card")
+                    .w(px(SHEET_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_LG))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.flyout)
+                    .p(px(SPACE_XXL))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(FONT_LG))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.ink)
+                                    .child("周回顾"),
+                            )
+                            .child(
+                                div().text_size(px(FONT_XS)).text_color(p.muted).child(
+                                    "按项目周期检查进展：回顾过、暂缓一周，或调整回顾节奏。",
+                                ),
+                            ),
+                    )
+                    .child(list)
+                    .child({
+                        let mut footer = div().flex().items_center();
+                        footer = footer.child(div().flex_1());
+                        if let Some(message) = &self.message {
+                            footer = footer.child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.danger)
+                                    .child(message.clone()),
+                            );
+                        }
+                        footer.child(
+                            widgets::button(&p, "review-close", "关闭", ButtonKind::Secondary)
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)),
+                                ),
+                        )
+                    })
+                    .into_any_element(),
+            )
+            .into_any_element()
+    }
+}
+
+impl ReviewCenter {
+    /// 单个待回顾项目行。
+    fn render_row(
+        &self,
+        p: &Palette,
+        row: &ProjectReviewStatus,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let project_id = row.project.id;
+        let title = row.project.title.clone();
+        let color = project_color(&row.project.hex_color);
+        let overdue = if row.overdue_days <= 0 {
+            "今天到期".to_string()
+        } else {
+            format!("逾期 {} 天", row.overdue_days)
+        };
+        let detail = format!("{overdue} · {open} 件待处理", open = row.open_task_count);
+
+        let mut line = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .min_h(px(REVIEW_ROW_HEIGHT))
+            .px(px(SPACE_SM))
+            .rounded(px(RADIUS))
+            .hover(|style| style.bg(p.hover))
+            .child(div().size(px(8.)).rounded(px(4.)).bg(color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(FONT_SM))
+                            .text_color(p.ink)
+                            .child(SharedString::from(title)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(if row.overdue_days > 0 {
+                                p.danger
+                            } else {
+                                p.muted
+                            })
+                            .child(SharedString::from(detail)),
+                    ),
+            )
+            .child(
+                widgets::button(
+                    p,
+                    ("review-done", project_id as usize),
+                    "已回顾",
+                    ButtonKind::Primary,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.mark_reviewed(project_id, cx)
+                })),
+            )
+            .child(
+                widgets::button(
+                    p,
+                    ("review-snooze", project_id as usize),
+                    "暂缓 7 天",
+                    ButtonKind::Secondary,
+                )
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.snooze(project_id, cx)
+                    }),
+                ),
+            )
+            .child(
+                widgets::button(
+                    p,
+                    ("review-interval", project_id as usize),
+                    "周期",
+                    ButtonKind::Ghost,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.editing_interval = if this.editing_interval == Some(project_id) {
+                        None
+                    } else {
+                        Some(project_id)
+                    };
+                    cx.notify();
+                })),
+            );
+
+        if self.editing_interval == Some(project_id) {
+            let mut choices = div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .pl(px(SPACE_XL));
+            for (days, label) in INTERVALS {
+                choices = choices.child(
+                    widgets::button(
+                        p,
+                        ("review-int", days as usize),
+                        label,
+                        ButtonKind::Secondary,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.set_interval(project_id, days, cx)
+                        },
+                    )),
+                );
+            }
+            line = line.child(choices);
+        }
+
+        div().flex().flex_col().child(line).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interval_choices_cover_common_cadences() {
+        let days: Vec<i64> = INTERVALS.iter().map(|(days, _)| *days).collect();
+        assert_eq!(days, vec![0, 7, 14, 30, 90]);
+    }
+}

@@ -8,7 +8,7 @@
 //! - debug 构建使用 `cn.wait.orbit.dev`，release 使用 `cn.wait.orbit`；
 //! - 支持默认目录下的 `data_dir_override.json` 覆盖（与桌面壳同语义）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{Local, TimeZone};
 use orbit_core::api::business_api;
@@ -69,6 +69,10 @@ struct DataDirOverride {
 }
 
 /// 启动结果：已设置主密码则停在解锁页，否则直接打开明文库并装载首屏快照。
+// Ready 分支内联 7 路快照（含 Vec/HashMap），与空分支体积差 200+ 字节；
+// 装箱会把每次启动的构造变成两次分配，而 BootOutcome 单次构造即丢弃，
+// 大 variant 反而更省——故允许该 lint。
+#[allow(clippy::large_enum_variant)]
 pub enum BootOutcome {
     UnlockRequired,
     Ready {
@@ -96,6 +100,18 @@ pub struct Snapshot {
     /// 未分组（project_id 为空）的未完成计数。
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
+    /// 任务 id → 主标签 id（多标签取最小 id，与 React `kanban-group.ts`
+    /// 的 label 档单归属同口径；无标签任务不出现）。
+    ///
+    /// 看板「按标签」分列用；来源是 core `task_labels_projection` 一次往返
+    /// （不是逐任务查库），装载快照时与任务列表同批取。
+    pub task_primary_label: std::collections::HashMap<i64, i64>,
+    /// 节假日查表（YYYY-MM-DD → (是否放假日, 名称)）。
+    ///
+    /// 日历要按日展示「休/班」徽标与名称，逐格查库会让 42 格各发一次 SQL；
+    /// 装载快照时一次取全量（core 内置表 + 本地缓存合并结果，数百行量级），
+    /// 日历与右侧当日列表共用同一份只读映射。
+    pub holidays: std::collections::HashMap<String, (bool, String)>,
 }
 
 /// 进程内核心服务：唯一 tokio runtime + 当前数据库连接池。
@@ -107,6 +123,12 @@ pub struct CoreService {
     sync_crypto: std::sync::OnceLock<orbit_core::sync_crypto::SyncCryptoService>,
     /// 同步引擎单例（互斥锁/取消令牌/状态缓存必须跨调用持久）。
     sync_engine: std::sync::OnceLock<orbit_core::cloud_sync::engine::SyncEngine>,
+}
+
+impl Default for CoreService {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CoreService {
@@ -208,7 +230,10 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         pool,
         &ListFilter {
             page: 1,
-            page_size: 10_000,
+            // 50k 与 perf 文档的压测档一致：桌面端全量装载的内存上界
+            // （50k × ~250B ≈ 12MB）。React 壳走服务端分页 + 虚拟滚动，
+            // 本壳在接入窗口化查询前先按此上限保证「看得全」。
+            page_size: 50_000,
             ..Default::default()
         },
     )
@@ -250,8 +275,32 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         }
     }
 
+    // 节假日快照：失败不阻断首屏（日历只是少一层徽标，不影响任务数据）。
+    let holidays = orbit_core::api::holiday_api::list_holidays(pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| (row.date, (row.is_holiday, row.name)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // 标签归属投影：看板「按标签」分列要每个任务的主标签；core 已按
+    // 最小 label id 升序输出分组，这里只取每组第一条（= 最小 id）。
+    let task_primary_label = orbit_core::api::todo_api::task_labels_projection(pool)
+        .await
+        .map(|groups| {
+            groups
+                .into_iter()
+                .filter_map(|group| group.labels.first().map(|chip| (group.task_id, chip.id)))
+                .collect()
+        })
+        .unwrap_or_default();
+
     Ok(Snapshot {
-        all: undone.total,
+        // 「全部任务」= 未完成 + 已完成。只取 undone.total 会让完成率算出
+        // 118%（done/undone），状态栏「X 个任务」也等于未完成数。
+        all: undone.total + done.total,
         undone: undone.total,
         done: done.total,
         today: today.total,
@@ -262,6 +311,8 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         project_undone,
         ungrouped_undone,
         tasks,
+        task_primary_label,
+        holidays,
     })
 }
 
@@ -349,6 +400,9 @@ pub async fn create_task(
 }
 
 /// 快速添加解析后的完整创建（支持开始时间/时长/重复规则）。
+// 八个字段就是待办本身的创建面（标题 + 归属/日期/优先级/时长/重复），
+// 拆成结构体只会把同一份组装逻辑推给每个调用点，收益为负。
+#[allow(clippy::too_many_arguments)]
 pub async fn create_task_full(
     pool: &SqlitePool,
     title: String,
@@ -438,6 +492,81 @@ pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), Stri
         .await
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// 项目改名 / 改色 / 归档（侧栏右键菜单用；未传的字段一律不动）。
+pub async fn update_project(
+    pool: &SqlitePool,
+    id: i64,
+    title: Option<String>,
+    hex_color: Option<String>,
+    is_archived: Option<i32>,
+) -> Result<(), String> {
+    let input = orbit_core::models::business::TodoProjectUpdateInput {
+        title,
+        description: None,
+        hex_color,
+        sort_order: None,
+        is_archived,
+        parent_uuid: None,
+        review_interval_days: None,
+        review_last_at: None,
+        review_snooze_until: None,
+    };
+    business_api::update_todo_project(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 删除项目（软删进回收站）。
+pub async fn delete_project(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_project(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 项目下未完成任务数（删除保护：有未完成任务时拒绝删除）。
+pub async fn project_undone_count(pool: &SqlitePool, id: i64) -> Result<i64, String> {
+    let filter = ListFilter {
+        project_ids: Some(vec![id]),
+        done: Some(false),
+        page: 1,
+        page_size: 1,
+        ..Default::default()
+    };
+    business_api::todo_task_overview(pool, &filter)
+        .await
+        .map(|overview| overview.total)
+        .map_err(|e| e.to_string())
+}
+
+/// 改任务所属项目（分诊「指派项目」用；`None` = 移回未分组）。
+pub async fn set_task_project(
+    pool: &SqlitePool,
+    id: i64,
+    project_id: Option<i64>,
+) -> Result<(), String> {
+    let input = TodoTaskUpdateInput {
+        project_id: Some(project_id),
+        ..empty_task_update()
+    };
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 改任务截止日期（分诊「定今天」用；`None` = 清除截止）。
+pub async fn set_task_due(pool: &SqlitePool, id: i64, due_date: Option<i64>) -> Result<(), String> {
+    let input = TodoTaskUpdateInput {
+        due_date: Some(due_date),
+        ..empty_task_update()
+    };
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// 本地时区「今天零点」毫秒时间戳（与前端 `todayZero` 同口径）。
@@ -712,7 +841,7 @@ pub fn sync_crypto_unlock(
 pub async fn run_sync(
     engine: &orbit_core::cloud_sync::engine::SyncEngine,
     record: &SyncConfigRecord,
-    data_dir: &PathBuf,
+    data_dir: &Path,
 ) -> Result<String, String> {
     use orbit_core::api::cloud_sync_api;
     use orbit_core::cloud_sync::progress::SyncOrigin;
@@ -750,7 +879,7 @@ pub async fn run_sync(
 /// 导出全量备份到本地 `backups/`（可选上传云端副本）；返回 (路径, 字节数)。
 pub async fn backup_export(
     pool: &SqlitePool,
-    data_dir: &PathBuf,
+    data_dir: &Path,
     svc: &orbit_core::sync_crypto::SyncCryptoService,
     upload_cloud: bool,
 ) -> Result<(String, u64), String> {
@@ -786,7 +915,7 @@ pub async fn backup_export(
 
 /// 本地备份列表（最新在前）。
 pub async fn backup_list(
-    data_dir: &PathBuf,
+    data_dir: &Path,
 ) -> Result<Vec<orbit_core::full_sync_backup::backup_repository::BackupEntry>, String> {
     orbit_core::api::full_sync_backup_api::list_backups(data_dir)
         .await
@@ -811,13 +940,13 @@ pub async fn backup_import(
 }
 
 /// 是否已设置主密码（决定启动是否需要解锁页）。
-pub fn master_auth_has(dir: &PathBuf) -> bool {
+pub fn master_auth_has(dir: &Path) -> bool {
     orbit_core::db::lifecycle::has_master_auth(dir)
 }
 
 /// 修改主密码（DB Key 不变，仅重新包装）。
 pub fn change_master_password(
-    dir: &PathBuf,
+    dir: &Path,
     old_password: &str,
     new_password: &str,
 ) -> Result<(), String> {

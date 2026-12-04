@@ -506,3 +506,8 @@ mod tests {
         assert_eq!(add_days(i64::MAX, 1), i64::MAX);
     }
 }
+
+/// 当前本地墙钟毫秒（UI 侧统一取时入口，便于测试注入）。
+pub fn now_ms() -> i64 {
+    chrono::Local::now().timestamp_millis()
+}

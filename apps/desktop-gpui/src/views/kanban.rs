@@ -72,6 +72,7 @@ impl KanbanView {
     }
 
     /// 一列：列头（状态圆点 + 名称 + 计数）+ 可纵向滚动的卡片区。
+    #[allow(clippy::too_many_arguments)]
     fn render_column(
         &self,
         p: &Palette,

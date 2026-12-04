@@ -1,0 +1,308 @@
+//! 纯逻辑集成测试入口。
+//!
+//! 只覆盖不依赖 GPUI 渲染的类型（日期/排序/分组/解析/统计分档），
+//! 因此不会触发 `app.rs` 渲染树的泛型代码生成。
+//!
+//! 运行：`cargo test --test pure_logic`
+
+use orbit_gpui::date_utils;
+use orbit_gpui::kanban_group;
+use orbit_gpui::logic;
+use orbit_gpui::project_tree;
+use orbit_gpui::quick_add;
+use orbit_gpui::state;
+use orbit_gpui::stats_data;
+
+#[test]
+fn date_utils_day_buckets_are_monotonic() {
+    // 跨年边界必须单调（365/366 天拼接曾致错位）。
+    let base = 1_700_000_000_000;
+    let day = 86_400_000;
+    let a = date_utils::start_of_day(base);
+    let b = date_utils::start_of_day(base + day);
+    assert!(b > a, "相邻两日的日界必须单调递增");
+    assert_eq!(b - a, day, "同一天长度的相邻日界差应为一整天");
+}
+
+#[test]
+fn date_utils_day_key_is_stable() {
+    let base = 1_700_000_000_000;
+    let key = date_utils::day_key(base);
+    assert_eq!(key, date_utils::day_key(date_utils::start_of_day(base)));
+    assert_eq!(key.len(), 10, "YYYY-MM-DD");
+}
+
+#[test]
+fn priority_labels_match_react_constants() {
+    assert_eq!(
+        state::PRIORITY_LABELS,
+        ["无", "低", "中", "高", "紧急", "立即处理"]
+    );
+    assert_eq!(state::PRIORITY_COLOR.len(), 6);
+    assert_eq!(state::STATUS_COLOR.len(), 3);
+    assert_eq!(state::TODO_ACCENT, 0x3B82F6);
+}
+
+#[test]
+fn kanban_group_by_cycles_and_labels() {
+    let all = kanban_group::GroupBy::ALL;
+    assert_eq!(all.len(), 5);
+    let mut current = kanban_group::GroupBy::Status;
+    for _ in 0..5 {
+        current = current.next();
+    }
+    assert_eq!(
+        current,
+        kanban_group::GroupBy::Status,
+        "五档循环一周应回到起点"
+    );
+    for group in all {
+        assert!(!group.label().is_empty());
+    }
+}
+
+/// 固定「现在」= 2024-01-15 10:00 本地时间，避免测试随真实时钟漂移。
+fn fixed_now_ms() -> i64 {
+    use chrono::{Local, TimeZone};
+    Local
+        .with_ymd_and_hms(2024, 1, 15, 10, 0, 0)
+        .single()
+        .expect("fixed local time")
+        .timestamp_millis()
+}
+
+#[test]
+fn quick_add_parses_priority() {
+    let projects: Vec<quick_add::ProjectRef> = Vec::new();
+    let labels: Vec<quick_add::LabelRef> = Vec::new();
+    let ctx = quick_add::QuickInputContext {
+        projects: &projects,
+        labels: &labels,
+        now_ms: fixed_now_ms(),
+    };
+    let parsed = quick_add::parse_quick_input("!3 写周报", &ctx);
+    assert_eq!(parsed.priority, 3, "`!3` 应解析为优先级 3");
+    assert!(parsed.title.contains("写周报"), "标题应保留正文");
+}
+
+#[test]
+fn quick_add_parses_relative_day() {
+    let projects: Vec<quick_add::ProjectRef> = Vec::new();
+    let labels: Vec<quick_add::LabelRef> = Vec::new();
+    let ctx = quick_add::QuickInputContext {
+        projects: &projects,
+        labels: &labels,
+        now_ms: fixed_now_ms(),
+    };
+    let parsed = quick_add::parse_quick_input("明天 交报告", &ctx);
+    assert!(parsed.title.contains("交报告"), "标题应保留正文");
+    assert!(parsed.due_date.is_some(), "「明天」应解析出截止日期");
+    assert!(!parsed.due_has_time, "「明天」不带显式时刻");
+}
+
+// === 统计分档与热力图布局 ===
+
+#[test]
+fn heat_level_spans_four_bands() {
+    // 0 → 0 档；最大值的 1/4、2/4、3/4、4/4 应落在递增档位。
+    assert_eq!(stats_data::heat_level(0, 10), 0);
+    let a = stats_data::heat_level(3, 10);
+    let b = stats_data::heat_level(6, 10);
+    let c = stats_data::heat_level(10, 10);
+    assert!(a <= b && b <= c, "档位必须随完成数单调不减");
+    assert_eq!(c, 4, "满值应落在最高档");
+}
+
+#[test]
+fn heat_level_handles_zero_max() {
+    // 全年零完成时不能除零，也不能把 0 判成有颜色。
+    assert_eq!(stats_data::heat_level(0, 0), 0);
+}
+
+#[test]
+fn done_percent_handles_zero_total() {
+    assert_eq!(stats_data::done_percent(0, 0), 0.0);
+    assert_eq!(stats_data::done_percent(1, 0), 0.0);
+    assert_eq!(stats_data::done_percent(3, 4), 75.0);
+}
+
+#[test]
+fn heatmap_date_range_covers_a_year() {
+    use chrono::NaiveDate;
+    let today = NaiveDate::from_ymd_opt(2024, 6, 15).unwrap();
+    let (start, end) = stats_data::heatmap_date_range(2024, today);
+    assert_eq!(end, today, "当前年的末日 = 今天");
+    let span = (end - start).num_days();
+    assert!(
+        (363..=365).contains(&span),
+        "窗口应约为一整年，实际 {span} 天"
+    );
+
+    let (h_start, h_end) = stats_data::heatmap_date_range(2023, today);
+    assert_eq!(h_start, NaiveDate::from_ymd_opt(2023, 1, 1).unwrap());
+    assert_eq!(h_end, NaiveDate::from_ymd_opt(2023, 12, 31).unwrap());
+}
+
+#[test]
+fn format_day_key_pads_month_and_day() {
+    use chrono::NaiveDate;
+    let date = NaiveDate::from_ymd_opt(2024, 3, 7).unwrap();
+    assert_eq!(stats_data::format_day_key(date), "2024-03-07");
+}
+
+// === 项目树（父子/防环/后代聚合）===
+
+#[test]
+fn normalize_parent_uuid_treats_blank_as_none() {
+    assert_eq!(project_tree::normalize_parent_uuid(None), None);
+    assert_eq!(project_tree::normalize_parent_uuid(Some("")), None);
+    assert_eq!(project_tree::normalize_parent_uuid(Some("   ")), None);
+    assert_eq!(
+        project_tree::normalize_parent_uuid(Some(" abc ")),
+        Some("abc".to_string())
+    );
+}
+
+// === 日期分桶 ===
+
+#[test]
+fn day_start_is_idempotent() {
+    let base = 1_700_000_000_000;
+    let once = logic::day_start(base);
+    let twice = logic::day_start(once);
+    assert_eq!(once, twice, "日界再取一次不应漂移");
+    assert!(once <= base, "日界不晚于原时间点");
+    assert!(base - once < 86_400_000, "日界与原时间点在同一天内");
+}
+
+#[test]
+fn today_helpers_are_ordered() {
+    let today_zero = logic::today_zero();
+    let today_end = logic::today_end();
+    let week_end = logic::week_end();
+    assert!(today_zero < today_end, "今日零点应早于今日末");
+    assert!(today_end <= week_end, "今日末不应晚于本周末");
+    assert_eq!(today_end - today_zero, 86_400_000, "今日跨度应为一整天");
+}
+
+// ── 看板五档分组（kanban_group.rs） ──────────────────────────────────────
+#[test]
+fn kanban_group_by_key_roundtrips() {
+    for mode in orbit_gpui::kanban_group::GroupBy::ALL {
+        assert_eq!(
+            orbit_gpui::kanban_group::GroupBy::from_key(mode.key()),
+            mode
+        );
+    }
+    assert_eq!(
+        orbit_gpui::kanban_group::GroupBy::from_key("nonsense"),
+        orbit_gpui::kanban_group::GroupBy::Project
+    );
+}
+
+// ── 窗口存档钳制（window_state.rs） ──────────────────────────────────────
+#[test]
+fn window_state_clamp_shrinks_to_smaller_display() {
+    use orbit_gpui::window_state::WindowState;
+    let state = WindowState {
+        x: 24.,
+        y: 17.,
+        width: 1186.,
+        height: 1243.,
+        maximized: false,
+    };
+    let clamped = state.clamp_to((0., 0., 1254., 705.));
+    assert_eq!(clamped.height, 705.);
+    assert_eq!(clamped.y, 0.);
+}
+
+#[test]
+fn window_state_clamp_pulls_offscreen_origin_back() {
+    use orbit_gpui::window_state::WindowState;
+    let state = WindowState {
+        x: 2000.,
+        y: 900.,
+        width: 1280.,
+        height: 832.,
+        maximized: false,
+    };
+    let clamped = state.clamp_to((0., 0., 1254., 705.));
+    assert!(clamped.x >= 0. && clamped.x + clamped.width <= 1254.);
+    assert!(clamped.y >= 0. && clamped.y + clamped.height <= 705.);
+}
+
+// ── 日历拖拽改期（logic::reschedule_due） ─────────────────────────────────
+fn local_ms(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+    use chrono::{Local, TimeZone};
+    Local
+        .with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .single()
+        .expect("valid local time")
+        .timestamp_millis()
+}
+
+#[test]
+fn reschedule_due_keeps_time_of_day() {
+    let original = local_ms(2026, 12, 4, 9, 30);
+    let target = local_ms(2026, 12, 8, 0, 0);
+    let next = logic::reschedule_due(Some(original), target).expect("date should change");
+    assert_eq!(next, local_ms(2026, 12, 8, 9, 30));
+}
+
+#[test]
+fn reschedule_due_same_day_is_noop() {
+    let original = local_ms(2026, 12, 4, 18, 0);
+    let target = local_ms(2026, 12, 4, 0, 0);
+    assert_eq!(logic::reschedule_due(Some(original), target), None);
+}
+
+#[test]
+fn reschedule_due_midnight_and_empty_fall_back_to_eighteen() {
+    let target = local_ms(2026, 12, 8, 0, 0);
+    assert_eq!(
+        logic::reschedule_due(Some(local_ms(2026, 12, 4, 0, 0)), target),
+        Some(local_ms(2026, 12, 8, 18, 0))
+    );
+    assert_eq!(
+        logic::reschedule_due(None, target),
+        Some(local_ms(2026, 12, 8, 18, 0))
+    );
+}
+
+// ── 自启 / 更新版本判据 ──────────────────────────────────────────────────
+#[test]
+fn autostart_hidden_flag_is_exact_match() {
+    let args = |raw: &[&str]| raw.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(orbit_gpui::autostart::launched_hidden(&args(&[
+        "orbit-gpui.exe",
+        "--hidden"
+    ])));
+    assert!(!orbit_gpui::autostart::launched_hidden(&args(&[
+        "orbit-gpui.exe"
+    ])));
+    assert!(!orbit_gpui::autostart::launched_hidden(&args(&[
+        "orbit-gpui.exe",
+        "--hidden=1"
+    ])));
+}
+
+#[test]
+fn updater_pubkey_parses() {
+    use base64::Engine as _;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(orbit_gpui::updater::UPDATE_PUBKEY)
+        .expect("pubkey base64");
+    let text = String::from_utf8(decoded).expect("pubkey utf8");
+    assert!(
+        minisign_verify::PublicKey::decode(&text).is_ok(),
+        "embedded minisign pubkey must decode"
+    );
+}
+
+#[test]
+fn updater_version_comparison() {
+    assert!(orbit_gpui::updater::is_newer("0.1.5", "0.1.4"));
+    assert!(!orbit_gpui::updater::is_newer("0.1.4", "0.1.4"));
+    assert!(!orbit_gpui::updater::is_newer("0.1.3", "0.1.4"));
+    assert!(orbit_gpui::updater::versions_equivalent("v1.2.3", "1.2.3"));
+}

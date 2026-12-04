@@ -17,10 +17,11 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, EventEmitter, FontWeight, SharedString,
-    Stateful, Window, WindowAppearance, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, EventEmitter, FontWeight, Hsla,
+    SharedString, Stateful, Window, WindowAppearance, div, px, rgb,
 };
 use orbit_core::full_sync_backup::backup_repository::BackupEntry;
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
@@ -32,7 +33,7 @@ use crate::service;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, ButtonKind};
+use crate::ui::widgets::{self, ButtonKind, icons};
 
 /// 页面内点击处理器的统一装箱类型（分段选择器需按「选项值」生成处理器）。
 type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -234,6 +235,30 @@ pub struct SettingsPage {
     old_password: Entity<InputState>,
     new_password: Entity<InputState>,
     confirm_password: Entity<InputState>,
+    // === 日历 / 模板 / 通知 / 诊断四区的 core 数据（每区首次进入时懒加载）===
+    /// 日历：core 节假日元数据（上次更新/失败次数/自动更新开关）。
+    holiday: Option<orbit_core::api::holiday_api::HolidayMeta>,
+    holiday_loaded: bool,
+    /// 日历：内置节假日条目数（core 内置表，无网络）。
+    holiday_builtin: usize,
+    /// 模板：core `todo_templates` 列表。
+    templates: Vec<orbit_core::models::business::TodoTemplate>,
+    templates_loaded: bool,
+    /// 通知：`notification_log` 最近 50 条。
+    notifications: Vec<orbit_core::api::notification_log_api::NotificationLogRow>,
+    notifications_loaded: bool,
+    /// 诊断：core 诊断快照（库体积/表行数/墓碑/附件缓存）。
+    diagnostics: Option<orbit_core::api::diagnostics_api::DiagnosticsSnapshot>,
+    diagnostics_loaded: bool,
+    /// 关于：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
+    update_check: Option<Result<orbit_core::api::update_api::LatestReleaseInfo, String>>,
+    update_checking: bool,
+    /// 关于：下载 / 安装更新进行中（禁用按钮，防重复触发）。
+    update_downloading: bool,
+    /// 关于：当前展开的更新日志版本下标（None = 全部收起）。
+    changelog_open: Option<usize>,
+    /// 四区共用的最近一次异步结果文案（成功/失败）。
+    section_message: Option<String>,
 }
 
 impl SettingsPage {
@@ -326,6 +351,20 @@ impl SettingsPage {
             old_password,
             new_password,
             confirm_password,
+            holiday: None,
+            holiday_loaded: false,
+            holiday_builtin: orbit_core::api::holiday_api::builtin_holidays().len(),
+            templates: Vec::new(),
+            templates_loaded: false,
+            notifications: Vec::new(),
+            notifications_loaded: false,
+            diagnostics: None,
+            diagnostics_loaded: false,
+            update_check: None,
+            update_checking: false,
+            update_downloading: false,
+            changelog_open: None,
+            section_message: None,
         }
     }
 
@@ -375,14 +414,253 @@ impl SettingsPage {
     fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         if self.section != section {
             self.section = section;
+            self.section_message = None;
             if matches!(section, SettingsSection::Sync | SettingsSection::Backup) {
                 self.refresh_sync(cx);
                 if section == SettingsSection::Backup {
                     self.load_backups(cx);
                 }
             }
+            match section {
+                SettingsSection::Calendar => self.load_holidays(cx),
+                SettingsSection::Templates => self.load_templates(cx),
+                SettingsSection::Notifications => self.load_notifications(cx),
+                SettingsSection::Diagnostics => self.load_diagnostics(cx),
+                _ => {}
+            }
             cx.notify();
         }
+    }
+
+    /// 日历分区数据：core 节假日元数据（只读；自动更新开关在卡内切换）。
+    fn load_holidays(&mut self, cx: &mut Context<Self>) {
+        if self.holiday_loaded {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.holiday_loaded = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    orbit_core::api::holiday_api::holiday_meta(&pool)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(meta) => this.holiday = Some(meta),
+                    Err(error) => {
+                        this.holiday_loaded = false;
+                        this.section_message = Some(format!("读取节假日元数据失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 打开自动更新开关后写回 core（保持「是否该自动更新」的既有判据）。
+    fn set_holiday_auto(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let Some(meta) = self.holiday.as_mut() {
+            meta.auto_enabled = enabled;
+        }
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::holiday_api::set_holiday_auto_enabled(&pool, enabled)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, _cx| {
+                if let Err(error) = result {
+                    this.section_message = Some(format!("保存自动更新开关失败：{error}"));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 模板分区数据：core `todo_templates` 列表。
+    fn load_templates(&mut self, cx: &mut Context<Self>) {
+        if self.templates_loaded {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.templates_loaded = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    orbit_core::api::template_api::list_templates(&pool)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(list) => this.templates = list,
+                    Err(error) => {
+                        this.templates_loaded = false;
+                        this.section_message = Some(format!("读取模板失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 删除模板（core 软删；确认由卡内两段式按钮承担）。
+    fn delete_template(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::template_api::delete_template(&pool, id)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.templates.retain(|template| template.id != id);
+                        this.section_message = Some("模板已删除".into());
+                    }
+                    Err(error) => this.section_message = Some(format!("删除模板失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 通知分区数据：`notification_log` 最近 50 条。
+    fn load_notifications(&mut self, cx: &mut Context<Self>) {
+        if self.notifications_loaded {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.notifications_loaded = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    orbit_core::api::notification_log_api::list_notification_log(
+                        &pool,
+                        None,
+                        Some(50),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(rows) => this.notifications = rows,
+                    Err(error) => {
+                        this.notifications_loaded = false;
+                        this.section_message = Some(format!("读取通知历史失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 清空通知历史（core 物理 DELETE；这里先清本地列表）。
+    fn clear_notifications(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::notification_log_api::clear_notification_log(&pool)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(count) => {
+                        this.notifications.clear();
+                        this.section_message = Some(format!("已清空 {count} 条通知记录"));
+                    }
+                    Err(error) => this.section_message = Some(format!("清空失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 诊断分区数据：core 诊断快照（含附件缓存体积，按数据目录统计）。
+    fn load_diagnostics(&mut self, cx: &mut Context<Self>) {
+        if self.diagnostics_loaded {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.diagnostics_loaded = true;
+        let attachments = self
+            .data_dir
+            .join("attachments")
+            .to_string_lossy()
+            .into_owned();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = handle
+                .spawn(async move {
+                    orbit_core::api::diagnostics_api::diagnostics_snapshot(&pool, &attachments)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, _cx| match loaded {
+                Ok(snapshot) => this.diagnostics = Some(snapshot),
+                Err(error) => {
+                    this.diagnostics_loaded = false;
+                    this.section_message = Some(format!("采集诊断快照失败：{error}"));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 重新读取激活同步配置与加密状态。
@@ -399,18 +677,15 @@ impl SettingsPage {
                 .spawn(async move { service::sync_config_record(&pool).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match loaded {
-                    Ok(record) => {
-                        this.engine_choice = record
-                            .as_ref()
-                            .map(|record| record.protocol.clone())
-                            .unwrap_or_else(|| "webdav".to_string());
-                        this.record = record;
-                    }
-                    Err(error) => this.sync_message = Some(error),
+            this.update(cx, |this, _cx| match loaded {
+                Ok(record) => {
+                    this.engine_choice = record
+                        .as_ref()
+                        .map(|record| record.protocol.clone())
+                        .unwrap_or_else(|| "webdav".to_string());
+                    this.record = record;
                 }
-                cx.notify();
+                Err(error) => this.sync_message = Some(error),
             })
             .ok();
         })
@@ -503,16 +778,13 @@ impl SettingsPage {
                 .spawn(async move { service::save_sync_config(&pool, input).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match saved {
-                    Ok(record) => {
-                        this.engine_choice = record.protocol.clone();
-                        this.record = Some(record);
-                        this.sync_message = Some("同步配置已保存".into());
-                    }
-                    Err(error) => this.sync_message = Some(error),
+            this.update(cx, |this, _cx| match saved {
+                Ok(record) => {
+                    this.engine_choice = record.protocol.clone();
+                    this.record = Some(record);
+                    this.sync_message = Some("同步配置已保存".into());
                 }
-                cx.notify();
+                Err(error) => this.sync_message = Some(error),
             })
             .ok();
         })
@@ -552,19 +824,16 @@ impl SettingsPage {
             {
                 engine.set_sync_password(password_for_engine);
             }
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.sync_status = (true, true);
-                        this.sync_message = Some(if has_password {
-                            "同步密码已解锁".into()
-                        } else {
-                            "同步密码已设置".into()
-                        });
-                    }
-                    Err(error) => this.sync_message = Some(error),
+            this.update(cx, |this, _cx| match result {
+                Ok(()) => {
+                    this.sync_status = (true, true);
+                    this.sync_message = Some(if has_password {
+                        "同步密码已解锁".into()
+                    } else {
+                        "同步密码已设置".into()
+                    });
                 }
-                cx.notify();
+                Err(error) => this.sync_message = Some(error),
             })
             .ok();
         })
@@ -592,12 +861,11 @@ impl SettingsPage {
                 .spawn(async move { service::run_sync(&engine, &record, &data_dir).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update(cx, |this, _cx| {
                 this.sync_message = Some(match result {
                     Ok(message) => message,
                     Err(error) => error,
                 });
-                cx.notify();
             })
             .ok();
         })
@@ -613,15 +881,12 @@ impl SettingsPage {
                 .spawn(async move { service::backup_list(&dir).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(backups) => {
-                        this.backups = backups;
-                        this.backups_loaded = true;
-                    }
-                    Err(error) => this.sync_message = Some(error),
+            this.update(cx, |this, _cx| match result {
+                Ok(backups) => {
+                    this.backups = backups;
+                    this.backups_loaded = true;
                 }
-                cx.notify();
+                Err(error) => this.sync_message = Some(error),
             })
             .ok();
         })
@@ -649,15 +914,12 @@ impl SettingsPage {
                 .spawn(async move { service::backup_export(&pool, &dir, &crypto, false).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((path, size)) => {
-                        this.sync_message = Some(format!("备份完成：{}（{size} 字节）", path));
-                        this.load_backups(cx);
-                    }
-                    Err(error) => this.sync_message = Some(error),
+            this.update(cx, |this, cx| match result {
+                Ok((path, size)) => {
+                    this.sync_message = Some(format!("备份完成：{}（{size} 字节）", path));
+                    this.load_backups(cx);
                 }
-                cx.notify();
+                Err(error) => this.sync_message = Some(error),
             })
             .ok();
         })
@@ -685,16 +947,13 @@ impl SettingsPage {
                 .spawn(async move { service::backup_import(&pool, &crypto, &path, true).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((success, errors)) => {
-                        this.sync_message =
-                            Some(format!("恢复完成：成功 {success} 张表，失败 {errors}"));
-                        cx.emit(SettingsEvent::DataChanged);
-                    }
-                    Err(error) => this.sync_message = Some(error),
+            this.update(cx, |this, cx| match result {
+                Ok((success, errors)) => {
+                    this.sync_message =
+                        Some(format!("恢复完成：成功 {success} 张表，失败 {errors}"));
+                    cx.emit(SettingsEvent::DataChanged);
                 }
-                cx.notify();
+                Err(error) => this.sync_message = Some(error),
             })
             .ok();
         })
@@ -723,12 +982,11 @@ impl SettingsPage {
                 .spawn(async move { service::change_master_password(&dir, &old, &new) })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update(cx, |this, _cx| {
                 this.sync_message = Some(match result {
                     Ok(()) => "主密码已修改，下次启动使用新密码".into(),
                     Err(error) => error,
                 });
-                cx.notify();
             })
             .ok();
         })
@@ -826,61 +1084,322 @@ impl SettingsPage {
             SettingsSection::Appearance => self.appearance_card(p, cx),
             SettingsSection::Data => self.data_card(p, cx),
             SettingsSection::Todo => self.todo_card(p, cx),
-            SettingsSection::Calendar => placeholder_card(
-                p,
-                "日历",
-                "任务日期的语义底座（节假日 / 农历 / 休班）由 orbit-core 提供，本壳尚未接入。",
-                &[
-                    "节假日自动检测与手动更新、按年份拉取均未接入本壳。",
-                    "GPUI 壳的日历视图目前只做月历排布，不读取 core 的节假日数据。",
-                ],
-                "React 版入口：设置 → 日历",
-            ),
+            SettingsSection::Calendar => self.calendar_card(p, cx),
             SettingsSection::Security => self.security_card(p, cx),
             SettingsSection::Sync => self.sync_card(p, cx),
             SettingsSection::Backup => self.backup_card(p, cx),
-            SettingsSection::Shortcuts => placeholder_card(
-                p,
-                "快捷键",
-                "快捷键目前硬编码在各视图里，尚未抽成可配置表。",
-                &[
-                    "Tauri/React 版有「全局 / 任务列表 / 任务详情」三组只读清单。",
-                    "本壳暂不提供录制、冲突检测与恢复默认。",
-                ],
-                "React 版入口：设置 → 快捷键",
-            ),
-            SettingsSection::Templates => placeholder_card(
-                p,
-                "模板",
-                "任务模板存于 orbit-core 的 todo_templates 表，本壳尚未接入。",
-                &[
-                    "模板列表、新建与编辑（优先级 / 截止偏移 / 子任务）均未接入。",
-                    "核心数据结构已具备，接入时只需转发 core 命令。",
-                ],
-                "React 版入口：设置 → 任务模板",
-            ),
-            SettingsSection::Notifications => placeholder_card(
-                p,
-                "通知",
-                "提醒到期与通知历史由 core 日志表和 Tauri 通知插件承载。",
-                &[
-                    "通知历史按类型筛选 / 清空、系统通知权限均未接入本壳。",
-                    "桌面托盘的提醒通道复用 Tauri 版逻辑，不在本壳内。",
-                ],
-                "React 版入口：设置 → 通知历史",
-            ),
-            SettingsSection::Diagnostics => placeholder_card(
-                p,
-                "诊断",
-                "诊断信息（表行数 / 库体积 / 墓碑 / 附件缓存 / 日志目录）尚未在本壳暴露。",
-                &[
-                    "本壳不提供诊断面板与日志文件列表，排障请用 Tauri 版。",
-                    "「无遥测」是产品口径：应用不上报任何使用数据，诊断信息只留在本机。",
-                ],
-                "React 版入口：设置 → 诊断",
-            ),
-            SettingsSection::About => about_card(p),
+            SettingsSection::Shortcuts => shortcuts_card(p),
+            SettingsSection::Templates => self.templates_card(p, cx),
+            SettingsSection::Notifications => self.notifications_card(p, cx),
+            SettingsSection::Diagnostics => self.diagnostics_card(p, cx),
+            SettingsSection::About => self.about_card(p, cx),
         }
+    }
+
+    /// 日历分区：core 节假日记账（上次更新 / 上次尝试 / 连续失败 / 自动更新开关）
+    /// + 内置节假日条目数。日历视图本身读取同一份 core 数据。
+    fn calendar_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let meta = self.holiday.clone();
+        let auto = meta.as_ref().map(|m| m.auto_enabled).unwrap_or(true);
+        let last_update = meta
+            .as_ref()
+            .map(|m| format_time_ms(m.last_update_ms))
+            .unwrap_or_else(|| "—".to_string());
+        let last_attempt = meta
+            .as_ref()
+            .map(|m| format_time_ms(m.last_attempt_ms))
+            .unwrap_or_else(|| "—".to_string());
+        let failures = meta.as_ref().map(|m| m.failure_count).unwrap_or(0);
+        let next_due = meta
+            .as_ref()
+            .map(|m| {
+                if m.auto_enabled {
+                    "本月首次启动 / 新月首次启动时自动拉取"
+                } else {
+                    "自动更新已关闭，仅手动更新"
+                }
+            })
+            .unwrap_or("等待数据");
+
+        let mut card = widgets::card(p)
+            .child(card_header(
+                p,
+                "日历",
+                "任务日期的语义底座：节假日的放假日与调休补班日由 orbit-core 缓存，日历视图按同一份数据渲染。",
+            ))
+            .child(info_row(p, "内置节假日", SharedString::from(format!(
+                "{} 条（{} 年，无需联网）",
+                self.holiday_builtin,
+                orbit_core::api::holiday_api::HOLIDAY_BUILTIN_YEAR
+            )), false))
+            .child(info_row(p, "上次更新", SharedString::from(last_update), false))
+            .child(info_row(p, "上次尝试", SharedString::from(last_attempt), false))
+            .child(info_row(
+                p,
+                "连续失败",
+                SharedString::from(if failures > 0 {
+                    format!("{failures} 次（失败不影响已缓存数据）")
+                } else {
+                    "0 次".to_string()
+                }),
+                false,
+            ))
+            .child(info_row(p, "更新时机", SharedString::from(next_due), true));
+        card = card.child(
+            row_frame(p, true)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(FONT_SM))
+                                .text_color(p.ink)
+                                .child("自动更新节假日"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("每月首次启动时向 timor.tech 拉取当年（12 月起含明年）节假日；关闭后仅保留手动与按年补写。"),
+                        ),
+                )
+                .child(
+                    widgets::button(
+                        p,
+                        "settings-holiday-auto",
+                        if auto { "已开启" } else { "已关闭" },
+                        if auto {
+                            ButtonKind::Primary
+                        } else {
+                            ButtonKind::Secondary
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_holiday_auto(!auto, cx)
+                    })),
+                ),
+        );
+        if let Some(message) = &self.section_message {
+            card = card.child(message_line(p, message));
+        }
+        card.into_any_element()
+    }
+
+    /// 快捷键分区：与 React 版「设置 → 快捷键」同一张只读清单（三组）。
+    fn templates_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut card = widgets::card(p).child(card_header(
+            p,
+            "模板",
+            "任务模板存于 orbit-core 的 todo_templates 表；模板是自包含 JSON（标题 / 备注 / 优先级 / 截止偏移 / 子任务），不引用项目与标签 id。",
+        ));
+        if self.templates.is_empty() {
+            card = card.child(empty_row(
+                p,
+                if self.templates_loaded {
+                    "还没有任务模板。可在任务详情里「存为模板」创建。"
+                } else {
+                    "正在读取模板列表…"
+                },
+            ));
+        } else {
+            for template in self.templates.clone() {
+                let subtitle = template_summary(&template.payload);
+                let id = template.id;
+                card = card.child(
+                    row_frame(p, true)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(FONT_SM))
+                                        .text_color(p.ink)
+                                        .child(SharedString::from(template.name)),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(FONT_XS))
+                                        .text_color(p.muted)
+                                        .child(SharedString::from(subtitle)),
+                                ),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                format!("delete-template-{id}"),
+                                "删除",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.delete_template(id, cx)
+                                },
+                            )),
+                        ),
+                );
+            }
+        }
+        card = card.child(card_footer(
+            p,
+            "新建与编辑模板走任务详情；此处只做列表与删除。",
+        ));
+        if let Some(message) = &self.section_message {
+            card = card.child(message_line(p, message));
+        }
+        card.into_any_element()
+    }
+
+    /// 通知分区：`notification_log` 最近 50 条 + 清空。
+    fn notifications_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut card = widgets::card(p).child(card_header(
+            p,
+            "通知",
+            "提醒到期 / 贪睡 / 完成与启动跳过的轨迹记录在本地通知日志里，只留在本机，不上报。",
+        ));
+        if self.notifications.is_empty() {
+            card = card.child(empty_row(
+                p,
+                if self.notifications_loaded {
+                    "还没有通知记录。提醒到期后会在此留下一条。"
+                } else {
+                    "正在读取通知历史…"
+                },
+            ));
+        } else {
+            card = card.child(info_row(
+                p,
+                "记录数",
+                SharedString::from(format!("最近 {} 条", self.notifications.len())),
+                false,
+            ));
+            for row in self.notifications.clone() {
+                card = card.child(
+                    row_frame(p, true)
+                        .child(
+                            div()
+                                .w(px(76.))
+                                .text_size(px(FONT_XS))
+                                .text_color(p.faint)
+                                .child(SharedString::from(notification_kind_label(&row.kind))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_SM))
+                                .text_color(p.ink)
+                                .child(SharedString::from(row.task_title)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.faint)
+                                .child(SharedString::from(format_time_ms(row.created_at))),
+                        ),
+                );
+            }
+            card =
+                card.child(
+                    row_frame(p, true).child(div().flex_1()).child(
+                        widgets::button(
+                            p,
+                            "settings-clear-notifications",
+                            "清空通知历史",
+                            ButtonKind::Secondary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| this.clear_notifications(cx),
+                        )),
+                    ),
+                );
+        }
+        if let Some(message) = &self.section_message {
+            card = card.child(message_line(p, message));
+        }
+        card.into_any_element()
+    }
+
+    /// 诊断分区：core 诊断快照（库体积 / 表行数 / 墓碑 / 附件缓存）。
+    fn diagnostics_card(&mut self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
+        let mut card = widgets::card(p).child(card_header(
+            p,
+            "诊断",
+            "排障用的只读快照：库体积、各同步表活行数、墓碑行数与附件缓存占用。全部在本机计算，不上报。",
+        ));
+        match &self.diagnostics {
+            Some(snapshot) => {
+                card = card
+                    .child(info_row(
+                        p,
+                        "数据库体积",
+                        SharedString::from(format_bytes(snapshot.db_size_bytes)),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "墓碑行数",
+                        SharedString::from(format!("{} 行（软删待同步）", snapshot.tombstone_rows)),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "附件缓存",
+                        SharedString::from(format!(
+                            "{}（{} 个文件）",
+                            format_bytes(snapshot.attachment_cache_bytes),
+                            snapshot.attachment_cache_files
+                        )),
+                        false,
+                    ));
+                let mut table = div().flex().flex_col();
+                for row in &snapshot.table_rows {
+                    table = table.child(
+                        row_frame(p, false)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(row.table.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.ink)
+                                    .child(SharedString::from(row.rows.to_string())),
+                            ),
+                    );
+                }
+                card = card.child(section_subtitle(p, "各表活行数")).child(table);
+            }
+            None => {
+                card = card.child(empty_row(
+                    p,
+                    if self.diagnostics_loaded {
+                        "暂无诊断数据。"
+                    } else {
+                        "正在采集诊断快照…"
+                    },
+                ));
+            }
+        }
+        if let Some(message) = &self.section_message {
+            card = card.child(message_line(p, message));
+        }
+        card.into_any_element()
     }
 
     /// 外观分区：主题模式 / 字号 / 字重（真实读写）。
@@ -1006,6 +1525,42 @@ impl SettingsPage {
                 SharedString::from("30 天后自动清理（core 侧 TTL）"),
                 false,
             ))
+            .child(
+                row_frame(p, false).child(label_cell(p, "开机自启")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("静默驻留托盘（--hidden）"),
+                        )
+                        .child(
+                            Switch::new("settings-autostart")
+                                .checked(crate::autostart::is_enabled())
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    match crate::autostart::set_enabled(*checked) {
+                                        Ok(()) => {
+                                            this.section_message = Some(if *checked {
+                                                "已开启开机自启".into()
+                                            } else {
+                                                "已关闭开机自启".into()
+                                            });
+                                        }
+                                        Err(error) => {
+                                            this.section_message =
+                                                Some(format!("设置开机自启失败：{error}"));
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            )
             .child(info_row(
                 p,
                 "设置文件",
@@ -1299,7 +1854,7 @@ impl SettingsPage {
             let count = self.backups.len();
             for (index, entry) in self.backups.clone().into_iter().enumerate() {
                 let last = index + 1 == count;
-                let size = format_bytes(entry.file_size);
+                let size = format_bytes(entry.file_size as i64);
                 let modified = chrono::DateTime::from_timestamp(entry.modified_at, 0)
                     .map(|dt| {
                         dt.with_timezone(&chrono::Local)
@@ -1414,6 +1969,318 @@ impl SettingsPage {
                     ),
             )
             .into_any_element()
+    }
+    /// 关于分区：版本 / 渲染引擎 / 检查更新 + 更新日志（core `models::changelog`）。
+    ///
+    /// 检查更新只在用户点按钮时发一次请求（与移动端同口径：不轮询、不上报）。
+    /// 更新日志与桌面 Tauri / 移动端的「关于」读同一份 core 数据源，壳层不维护日志常量。
+    fn about_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut card = widgets::card(p)
+            .child(card_header(
+                p,
+                "关于",
+                "循迹（Orbit）本地优先任务管理：数据留在本机，无账号、无遥测。",
+            ))
+            .child(info_row(
+                p,
+                "应用",
+                SharedString::from("循迹（Orbit）桌面壳 · GPUI"),
+                false,
+            ))
+            .child(info_row(
+                p,
+                "版本",
+                SharedString::from(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                false,
+            ))
+            .child(info_row(
+                p,
+                "渲染引擎",
+                SharedString::from("GPUI 0.11 · gpui-pre 0.3.14 · GPUI Kit 0.11"),
+                false,
+            ))
+            .child(info_row(
+                p,
+                "数据",
+                SharedString::from("全部本地存储 · 无账号 · 无遥测"),
+                false,
+            ));
+
+        // ── 检查更新 ──
+        let status = if self.update_downloading {
+            Some(("正在下载更新…", p.accent))
+        } else if self.update_checking {
+            Some(("正在检查…", p.muted))
+        } else {
+            match &self.update_check {
+                None => None,
+                Some(Ok(info)) => {
+                    let latest = info.version.trim_start_matches('v');
+                    if latest == env!("CARGO_PKG_VERSION") {
+                        Some(("已是最新版本", p.ok))
+                    } else {
+                        Some((
+                            // 文案是静态句 + 版本号；借 Box::leak 换 &'static str 不划算，
+                            // 这里直接落到下面按钮行的动态 SharedString 分支。
+                            "", p.accent,
+                        ))
+                    }
+                }
+                Some(Err(_)) => Some(("检查失败（可稍后重试）", p.danger)),
+            }
+        };
+        let latest_newer = matches!(
+            &self.update_check,
+            Some(Ok(info)) if info.version.trim_start_matches('v') != env!("CARGO_PKG_VERSION")
+        );
+
+        let mut row = row_frame(p, true).child(label_cell(p, "检查更新")).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(SPACE_MD))
+                .flex_1()
+                .min_w_0(),
+        );
+
+        if let Some((text, color)) = status
+            && !text.is_empty()
+        {
+            row = row.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(color)
+                    .truncate()
+                    .child(SharedString::from(text)),
+            );
+        }
+        if latest_newer && let Some(Ok(info)) = &self.update_check {
+            row = row.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.accent)
+                    .truncate()
+                    .child(SharedString::from(format!(
+                        "发现新版本 v{}",
+                        info.version.trim_start_matches('v')
+                    ))),
+            );
+            row = row.child(
+                widgets::button_with_icon(
+                    p,
+                    "about-install-update",
+                    if self.update_downloading {
+                        "下载中"
+                    } else {
+                        "下载并安装"
+                    },
+                    "icons/download.svg",
+                    ButtonKind::Primary,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.install_update(cx))),
+            );
+        }
+        row = row.child(
+            widgets::button_with_icon(
+                p,
+                "about-check-update",
+                if self.update_checking {
+                    "检查中"
+                } else {
+                    "检查更新"
+                },
+                icons::REFRESH,
+                ButtonKind::Ghost,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_update_check(cx))),
+        );
+        card = card.child(row);
+
+        // ── 更新日志（core 同源数据；点版本行展开要点）──
+        card = card.child(section_subtitle(p, "更新日志"));
+        let versions = orbit_core::models::changelog::all();
+        if versions.is_empty() {
+            card = card.child(empty_row(p, "暂无更新日志"));
+        }
+        for (index, version) in versions.iter().enumerate() {
+            let open = self.changelog_open == Some(index);
+            let last = index + 1 == versions.len();
+            let header = row_frame(p, last && !open)
+                .id(("changelog", index))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .w(px(120.))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if open { p.accent } else { p.ink })
+                                .child(SharedString::from(format!("v{}", version.version))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(SharedString::from(version.date.clone())),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .truncate()
+                        .child(SharedString::from(version.summary.clone())),
+                )
+                .child(widgets::icon(
+                    if open {
+                        "icons/chevron-up.svg"
+                    } else {
+                        "icons/chevron-down.svg"
+                    },
+                    ICON_SM,
+                    p.faint,
+                ))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.changelog_open = if this.changelog_open == Some(index) {
+                        None
+                    } else {
+                        Some(index)
+                    };
+                    cx.notify();
+                }));
+            card = card.child(header);
+            if open {
+                let mut changes = div().flex().flex_col().gap(px(SPACE_XS)).py(px(SPACE_MD));
+                for change in &version.changes {
+                    changes = changes.child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .mt(px(4.))
+                                    .size(px(5.))
+                                    .rounded(px(RADIUS_PILL))
+                                    .bg(SettingsPage::category_color(p, change.category)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(change.description.clone())),
+                            ),
+                    );
+                }
+                card = card.child(
+                    div()
+                        .w_full()
+                        .px(px(SPACE_XL))
+                        .pb(px(SPACE_MD))
+                        .child(changes),
+                );
+            }
+        }
+
+        card.child(card_footer(
+            p,
+            "构建信息取自 Cargo.toml；更新日志与 Tauri / 移动端同源（core models::changelog），应用不上报任何遥测数据。",
+        ))
+        .into_any_element()
+    }
+
+    /// 变更分类徽标色（feature 强调蓝 / fix 绿 / refactor 琥珀 / chore 灰）。
+    fn category_color(
+        p: &Palette,
+        category: orbit_core::models::changelog::ChangelogCategory,
+    ) -> Hsla {
+        use orbit_core::models::changelog::ChangelogCategory as C;
+        match category {
+            C::Feature => p.accent,
+            C::Fix => p.ok,
+            C::Refactor => Hsla::from(rgb(0xF59E0B)),
+            C::Chore => p.faint,
+        }
+    }
+
+    /// 启动一次「检查更新」：只在用户点击时发请求，结果留在本页。
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        cx.notify();
+        let handle = self.service.clone();
+        // 不 spawn 到 core runtime：`check_latest_release` 是纯网络调用，
+        // 直接用 GPUI 的 executor 更省一次跨 runtime 调度。
+        cx.spawn(async move |this, cx| {
+            let result = orbit_core::api::update_api::check_latest_release().await;
+            this.update(cx, |this, cx| {
+                this.update_checking = false;
+                this.update_check = Some(result);
+                cx.notify();
+            })
+            .ok();
+            // handle 只是借用，避免未使用告警（core 不参与本路径）。
+            drop(handle);
+        })
+        .detach();
+    }
+
+    /// 下载并安装更新：拉清单 → 下载 → 验签 → 启动 NSIS `/UPDATE` → 退出进程。
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        self.update_downloading = true;
+        self.section_message = Some("正在下载更新包…".into());
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let Some(update) = crate::updater::check_available().await? else {
+                        return Err("当前已是最新版本".to_string());
+                    };
+                    let bytes = crate::updater::download_and_verify(&update).await?;
+                    Ok::<(Vec<u8>, String), String>((bytes, update.version))
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("更新任务失败：{error}")));
+            this.update(cx, |this, cx| match result {
+                Ok((bytes, version)) => {
+                    this.update_downloading = false;
+                    this.section_message =
+                        Some(format!("下载完成（v{version}），正在启动安装程序…"));
+                    cx.notify();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(800));
+                        match crate::updater::install_and_exit(&bytes, &version) {
+                            Ok(()) => std::process::exit(0),
+                            Err(error) => log::error!("install update failed: {error}"),
+                        }
+                    });
+                }
+                Err(error) => {
+                    this.update_downloading = false;
+                    this.section_message = Some(format!("更新失败：{error}"));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -1726,17 +2593,149 @@ fn message_line(p: &Palette, message: &str) -> Div {
 }
 
 /// 字节数 → 人类可读（备份列表用）。
-fn format_bytes(bytes: u64) -> String {
+fn format_bytes(bytes: i64) -> String {
     const KB: f64 = 1024.;
     const MB: f64 = KB * 1024.;
-    let value = bytes as f64;
+    let value = bytes.max(0) as f64;
     if value >= MB {
         format!("{:.1} MB", value / MB)
     } else if value >= KB {
         format!("{:.1} KB", value / KB)
     } else {
-        format!("{bytes} B")
+        format!("{:.0} B", value)
     }
+}
+
+/// 毫秒时间戳 → 本地 `YYYY-MM-DD HH:MM`；0 视为「从未」。
+fn format_time_ms(ms: i64) -> String {
+    if ms <= 0 {
+        return "从未".to_string();
+    }
+    use chrono::{Local, TimeZone};
+    match Local.timestamp_millis_opt(ms).single() {
+        Some(value) => value.format("%Y-%m-%d %H:%M").to_string(),
+        None => "从未".to_string(),
+    }
+}
+
+/// 通知类型 → 中文标签（core `kind` 取值见 notification_log_api 行注释）。
+fn notification_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "reminder_due" => "到期提醒",
+        "snooze" => "贪睡",
+        "complete" => "完成",
+        "boot_skip" => "启动跳过",
+        _ => "其他",
+    }
+}
+
+/// 模板 payload JSON → 一行摘要（缺键即不展示，与套用语义一致）。
+fn template_summary(payload: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return "（模板内容无法解析）".to_string();
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(title) = value.get("title").and_then(|v| v.as_str())
+        && !title.is_empty()
+    {
+        parts.push(format!("标题：{title}"));
+    }
+    if let Some(priority) = value.get("priority").and_then(|v| v.as_i64()) {
+        parts.push(format!("优先级 {priority}"));
+    }
+    if let Some(offset) = value.get("due_offset_days").and_then(|v| v.as_i64()) {
+        parts.push(format!("截止偏移 {offset} 天"));
+    }
+    if let Some(subtasks) = value.get("subtasks").and_then(|v| v.as_array()) {
+        parts.push(format!("{} 条子任务", subtasks.len()));
+    }
+    if parts.is_empty() {
+        "（空模板）".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// 分区内的小标题（表格/列表前的分组说明）。
+fn section_subtitle(p: &Palette, text: &'static str) -> Div {
+    div()
+        .px(px(SPACE_XL))
+        .pt(px(SPACE_MD))
+        .pb(px(SPACE_SM))
+        .text_size(px(FONT_XS))
+        .text_color(p.faint)
+        .child(text)
+}
+
+/// 空态行：居中说明文案。
+fn empty_row(p: &Palette, text: &str) -> Div {
+    div()
+        .px(px(SPACE_XL))
+        .py(px(SPACE_XL * 2.))
+        .flex()
+        .justify_center()
+        .text_size(px(FONT_XS))
+        .text_color(p.muted)
+        .child(text.to_string())
+}
+
+/// 快捷键分区：与 React 版同一张只读清单（全局 / 任务列表 / 任务详情三组）。
+fn shortcuts_card(p: &Palette) -> AnyElement {
+    const GLOBAL: [(&str, &str); 6] = [
+        ("Ctrl+K", "全局搜索"),
+        ("Ctrl+F", "聚焦搜索框"),
+        ("Ctrl+N", "新建任务"),
+        ("Ctrl+R", "重新载入数据"),
+        ("Ctrl+,", "打开设置"),
+        ("Esc", "关闭浮层 / 清空搜索"),
+    ];
+    const LIST: [(&str, &str); 7] = [
+        ("J / ↓", "下一行"),
+        ("K / ↑", "上一行"),
+        ("Enter", "打开详情"),
+        ("Space", "勾选完成"),
+        ("X", "切换勾选"),
+        ("Delete", "删除任务"),
+        ("Shift+Click", "区间多选"),
+    ];
+    const DETAIL: [(&str, &str); 4] = [
+        ("Ctrl+Enter", "保存描述"),
+        ("Esc", "关闭详情面板"),
+        ("Tab", "在字段间移动"),
+        ("Ctrl+D", "存为模板"),
+    ];
+
+    let mut card = widgets::card(p).child(card_header(
+        p,
+        "快捷键",
+        "以下为当前生效的键位（只读）；GPUI 壳暂不提供录制与冲突检测。",
+    ));
+    let groups: [(&str, &[(&str, &str)]); 3] = [
+        ("全局", &GLOBAL),
+        ("任务列表", &LIST),
+        ("任务详情", &DETAIL),
+    ];
+    for (title, items) in groups {
+        card = card.child(section_subtitle(p, title));
+        for (key, action) in items {
+            card = card.child(
+                row_frame(p, false)
+                    .child(div().w(px(128.)).flex().child(widgets::kbd(p, *key)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(FONT_SM))
+                            .text_color(p.ink)
+                            .child(*action),
+                    ),
+            );
+        }
+    }
+    card.child(card_footer(
+        p,
+        "键位来源与 18 计划 M7 的快捷键全集一致；改键需先抽成可配置表。",
+    ))
+    .into_any_element()
 }
 
 /// 占位卡：诚实说明「未接入」+ React 版已有条目清单。
@@ -1779,50 +2778,6 @@ fn note_line(p: &Palette, text: &'static str) -> Div {
 }
 
 /// 关于分区：版本 / 渲染引擎 / 数据与隐私 / 更新日志（固定文案）。
-fn about_card(p: &Palette) -> AnyElement {
-    widgets::card(p)
-        .child(card_header(
-            p,
-            "关于",
-            "循迹（Orbit）本地优先任务管理：数据留在本机，无账号、无遥测。",
-        ))
-        .child(info_row(
-            p,
-            "应用",
-            SharedString::from("循迹（Orbit）桌面壳 · GPUI"),
-            false,
-        ))
-        .child(info_row(
-            p,
-            "版本",
-            SharedString::from(format!("v{}", env!("CARGO_PKG_VERSION"))),
-            false,
-        ))
-        .child(info_row(
-            p,
-            "渲染引擎",
-            SharedString::from("GPUI 0.11 · gpui-pre 0.3.14 · GPUI Kit 0.11"),
-            false,
-        ))
-        .child(info_row(
-            p,
-            "数据",
-            SharedString::from("全部本地存储 · 无账号 · 无遥测"),
-            false,
-        ))
-        .child(info_row(
-            p,
-            "更新日志",
-            SharedString::from("由 Tauri 版提供（GPUI 壳未接入）"),
-            true,
-        ))
-        .child(card_footer(
-            p,
-            "构建信息取自 Cargo.toml；应用不上报任何遥测数据，也不访问网络。",
-        ))
-        .into_any_element()
-}
-
 /// 顶部错误提示条（保存失败 / 打开目录失败）。
 fn render_error_banner(p: &Palette, message: &str) -> AnyElement {
     div()

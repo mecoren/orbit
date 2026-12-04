@@ -30,7 +30,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
 use orbit_core::models::business::{
-    TodoLabel, TodoProject, TodoTaskCreateInput, TodoTaskLabelCreateInput,
+    TodoLabel, TodoProject, TodoReminderCreateInput, TodoSubtaskCreateInput, TodoTaskCreateInput,
+    TodoTaskLabelCreateInput,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
@@ -96,7 +97,17 @@ fn weekend_at(hour: u32) -> i64 {
     time_at(offset, hour, 0)
 }
 
-/// 截止/开始快捷档（本批按规格简化为四项，完整日期选择器留后续批次）。
+/// 本地某天的整点（`day_offset` 相对今天；草稿提醒用）。
+fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
+    use chrono::TimeZone as _;
+    let date = (chrono::Local::now() + chrono::Duration::days(day_offset)).date_naive();
+    date.and_hms_opt(hour, minute, 0)
+        .and_then(|naive| chrono::Local.from_local_datetime(&naive).single())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
+}
+
+/// 截止/开始快捷档（完整日期时间选择器待补）：今天/明天/本周末 18:00 + 清除。
 fn quick_dates() -> Vec<(String, Option<i64>)> {
     vec![
         ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
@@ -150,11 +161,20 @@ pub struct CreateDrawer {
     duration: Entity<InputState>,
     /// 选中的标签 id（提交时按此顺序逐条建 task_label）。
     selected_labels: Vec<i64>,
+    /// 草稿子任务标题（提交建任务后逐条落库，position 按顺序）。
+    subtasks: Vec<String>,
+    subtask_input: Entity<InputState>,
+    /// 草稿提醒（绝对毫秒；None = 不提醒）。
+    reminder_at: Option<i64>,
     project_id: Option<i64>,
     priority: i32,
     status: String,
     due_date: Option<i64>,
     start_date: Option<i64>,
+    /// 重复规则：mode 0=不重复 / 1=天 / 2=周 / 3=月 / 4=年；weekdays 仅每周档。
+    repeat_mode: i32,
+    repeat_after: i64,
+    repeat_weekdays: i32,
     submitting: bool,
     error: Option<String>,
     confirm_discard: bool,
@@ -172,6 +192,8 @@ impl CreateDrawer {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("准备做什么？"));
         let description = cx.new(|cx| TextareaState::new(window, cx).placeholder("添加描述…"));
         let duration = cx.new(|cx| InputState::new(window, cx).placeholder("未设置"));
+        let subtask_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
 
         let mut this = Self {
             handle,
@@ -185,11 +207,17 @@ impl CreateDrawer {
             description,
             duration,
             selected_labels: Vec::new(),
+            subtasks: Vec::new(),
+            subtask_input,
+            reminder_at: None,
             project_id: None,
             priority: 0,
             status: "pending".to_string(),
             due_date: None,
             start_date: None,
+            repeat_mode: 0,
+            repeat_after: 1,
+            repeat_weekdays: 0,
             submitting: false,
             error: None,
             confirm_discard: false,
@@ -205,10 +233,22 @@ impl CreateDrawer {
             },
         );
         this.subscriptions.push(subscription);
+        let sub_sub = cx.subscribe_in(
+            &this.subtask_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit_subtask(window, cx);
+                }
+            },
+        );
+        this.subscriptions.push(sub_sub);
         this
     }
 
     /// 打开抽屉并按主壳传入的默认值重算草稿（跨零点时 start/due 默认值随打开时刻正确）。
+    // 参数即抽屉的完整初始态（库/项目/标签/默认值/起点），拆结构体只会把组装推给调用点。
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
         pool: SqlitePool,
@@ -228,7 +268,12 @@ impl CreateDrawer {
         self.start_date = Some(logic::today_zero());
         self.priority = 0;
         self.status = "pending".to_string();
+        self.repeat_mode = 0;
+        self.repeat_after = 1;
+        self.repeat_weekdays = 0;
         self.selected_labels.clear();
+        self.subtasks.clear();
+        self.reminder_at = None;
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -237,6 +282,8 @@ impl CreateDrawer {
         self.description
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.duration
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.subtask_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         let handle = self.title.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
@@ -328,9 +375,14 @@ impl CreateDrawer {
             due_date: self.due_date,
             start_date: self.start_date,
             duration_minutes: parse_duration_minutes(&self.duration.read(cx).value()),
+            repeat_mode: (self.repeat_mode != 0).then_some(self.repeat_mode),
+            repeat_after: (self.repeat_mode != 0).then_some(self.repeat_after.max(1)),
+            repeat_weekdays: (self.repeat_mode == 2).then_some(self.repeat_weekdays),
             ..Default::default()
         };
         let label_ids = self.selected_labels.clone();
+        let subtasks = self.subtasks.clone();
+        let reminder_at = self.reminder_at;
         let handle = self.handle.clone();
         let app = self.app.clone();
         self.submitting = true;
@@ -349,6 +401,32 @@ impl CreateDrawer {
                             &TodoTaskLabelCreateInput {
                                 task_id: task.id,
                                 label_id,
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    }
+                    for (index, title) in subtasks.into_iter().enumerate() {
+                        business_api::create_todo_subtask(
+                            &pool,
+                            &TodoSubtaskCreateInput {
+                                task_id: task.id,
+                                title,
+                                position: Some(index as f64),
+                                parent_uuid: None,
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    }
+                    if let Some(remind_at) = reminder_at {
+                        business_api::create_todo_reminder(
+                            &pool,
+                            &TodoReminderCreateInput {
+                                task_id: task.id,
+                                remind_at,
+                                is_constant: 0,
+                                constant_interval_ms: 5 * 60_000,
                             },
                         )
                         .await
@@ -401,6 +479,38 @@ impl CreateDrawer {
         cx.notify();
     }
 
+    /// 重复规则：mode 0=不重复 / 1=天 / 2=周 / 3=月 / 4=年，
+    /// weekdays 是 bit0=周一 … bit6=周日的掩码（仅每周档）。
+    fn set_repeat(&mut self, mode: i32, after: i64, weekdays: i32, cx: &mut Context<Self>) {
+        self.repeat_mode = mode;
+        self.repeat_after = after.max(1);
+        self.repeat_weekdays = weekdays;
+        cx.notify();
+    }
+
+    fn submit_subtask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.subtask_input.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        self.subtasks.push(title);
+        self.subtask_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn remove_subtask(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.subtasks.len() {
+            self.subtasks.remove(index);
+            cx.notify();
+        }
+    }
+
+    fn set_reminder(&mut self, at: Option<i64>, cx: &mut Context<Self>) {
+        self.reminder_at = at;
+        cx.notify();
+    }
+
     fn toggle_label(&mut self, label_id: i64, cx: &mut Context<Self>) {
         if let Some(index) = self.selected_labels.iter().position(|id| *id == label_id) {
             self.selected_labels.remove(index);
@@ -441,6 +551,7 @@ impl CreateDrawer {
     }
 
     /// 有值时的值按钮（ghost 按钮 + dropdown_menu）。
+    #[allow(clippy::too_many_arguments)]
     fn value_button<F>(
         _p: &Palette,
         id: &'static str,
@@ -824,6 +935,72 @@ impl CreateDrawer {
                 .into_any_element(),
         );
 
+        let repeat_mode = self.repeat_mode;
+        let repeat_weekdays = self.repeat_weekdays;
+        let repeat_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+            for (mode, label) in [
+                (0, "不重复"),
+                (1, "每天"),
+                (2, "每周"),
+                (3, "每月"),
+                (4, "每年"),
+            ] {
+                let entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(repeat_mode == mode)
+                        .on_click(move |_, _window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.set_repeat(mode, 1, if mode == 2 { 1 } else { 0 }, cx)
+                            });
+                        }),
+                );
+            }
+            menu = menu.item(PopupMenuItem::separator());
+            for (bit, label) in [
+                (1, "每周一"),
+                (2, "每周二"),
+                (4, "每周三"),
+                (8, "每周四"),
+                (16, "每周五"),
+                (32, "每周六"),
+                (64, "每周日"),
+            ] {
+                let entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(repeat_mode == 2 && repeat_weekdays == bit)
+                        .on_click(move |_, _window, cx| {
+                            entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
+                        }),
+                );
+            }
+            menu
+        };
+        let repeat_text = match repeat_mode {
+            1 => "每天",
+            2 if repeat_weekdays != 0 => "每周（指定星期）",
+            2 => "每周",
+            3 => "每月",
+            4 => "每年",
+            _ => "不重复",
+        };
+        let repeat_cell = Self::info_cell(
+            p,
+            "icons/repeat.svg",
+            "重复",
+            Self::value_button(
+                p,
+                "create-repeat",
+                Some("icons/repeat.svg"),
+                p.muted,
+                repeat_text.to_string(),
+                if repeat_mode == 0 { p.muted } else { p.ink },
+                repeat_menu,
+                cx,
+            ),
+        );
+
         div()
             .flex()
             .flex_col()
@@ -848,6 +1025,13 @@ impl CreateDrawer {
                     .child(due_cell)
                     .child(start_cell)
                     .child(duration_cell),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .child(repeat_cell),
             )
             .into_any_element()
     }
@@ -922,46 +1106,112 @@ impl CreateDrawer {
             .into_any_element()
     }
 
-    fn render_pending_sections(p: &Palette) -> AnyElement {
-        div()
+    /// 草稿子任务：列表 + 回车追加（提交任务后按顺序落库）。
+    fn render_subtasks(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let subtasks = self.subtasks.clone();
+        let mut section = div()
             .flex()
             .flex_col()
-            .gap(px(SPACE_XS))
-            .child(
+            .gap(px(SPACE_SM))
+            .child(Self::section_header(p, "icons/list-checks.svg", "子任务"));
+        for (index, title) in subtasks.iter().enumerate() {
+            section = section.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
-                    .child(widgets::icon("icons/list-checks.svg", 14., p.muted))
+                    .h(px(26.))
+                    .child(widgets::icon("icons/circle.svg", 12., p.muted))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.muted)
-                            .child("子任务"),
+                            .text_color(p.ink)
+                            .child(title.clone()),
                     )
-                    .child(Self::muted_hint(p, "（后续批次接入）")),
-            )
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("create-subtask-del", index),
+                            widgets::icons::X,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| this.remove_subtask(index, cx),
+                        )),
+                    ),
+            );
+        }
+        section
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(SPACE_SM))
-                    .child(widgets::icon("icons/bell.svg", 14., p.muted))
+                    .h(px(32.))
+                    .px(px(SPACE_MD))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
                     .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.muted)
-                            .child("提醒"),
-                    )
-                    .child(Self::muted_hint(p, "（后续批次接入）")),
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.subtask_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                    ),
             )
             .into_any_element()
     }
 
+    /// 草稿提醒：1 小时后 / 今晚 18:00 / 明早 09:00 / 不提醒。
+    fn render_reminder(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let now = chrono::Local::now().timestamp_millis();
+        let options = [
+            ("1 小时后", Some(now + 3_600_000)),
+            ("今晚 18:00", Some(local_at(0, 18, 0))),
+            ("明天 09:00", Some(local_at(1, 9, 0))),
+            ("不提醒", None),
+        ];
+        let text = self
+            .reminder_at
+            .map(format_short)
+            .unwrap_or_else(|| "不提醒".to_string());
+        let selected = self.reminder_at;
+        let menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+            for (label, value) in options {
+                let entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(selected == value)
+                        .on_click(move |_, _window, cx| {
+                            entity.update(cx, |this, cx| this.set_reminder(value, cx));
+                        }),
+                );
+            }
+            menu
+        };
+        Self::info_cell(
+            p,
+            "icons/bell.svg",
+            "提醒",
+            Self::value_button(
+                p,
+                "create-reminder",
+                Some("icons/bell.svg"),
+                p.muted,
+                text,
+                if selected.is_some() { p.ink } else { p.muted },
+                menu,
+                cx,
+            ),
+        )
+    }
+
     fn render_confirm(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let accent = p.hover;
         div()
             .flex()
             .flex_col()
@@ -1012,7 +1262,6 @@ impl CreateDrawer {
                             .rounded(px(theme::RADIUS_SM))
                             .text_size(px(FONT_XS))
                             .text_color(p.danger)
-                            .hover(move |style| style.bg(accent))
                             .label("放弃")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.close(window, cx);
@@ -1023,7 +1272,6 @@ impl CreateDrawer {
     }
 
     fn render_footer(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let accent = p.hover;
         let title_empty = self.title.read(cx).value().trim().is_empty();
         let disabled = self.submitting || title_empty;
         let mut footer = div()
@@ -1063,7 +1311,6 @@ impl CreateDrawer {
                                     .rounded(px(theme::RADIUS_MD))
                                     .text_size(px(13.))
                                     .label("取消")
-                                    .hover(move |style| style.bg(accent))
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                         this.request_close(window, cx);
                                     })),
@@ -1126,7 +1373,8 @@ impl Render for CreateDrawer {
         body = body.child(self.render_properties(&p, cx));
         body = body.child(self.render_description(&p));
         body = body.child(self.render_labels(&p, cx));
-        body = body.child(Self::render_pending_sections(&p));
+        body = body.child(self.render_subtasks(&p, cx));
+        body = body.child(self.render_reminder(&p, cx));
         let footer = self.render_footer(&p, cx);
 
         let panel = div()
@@ -1138,8 +1386,8 @@ impl Render for CreateDrawer {
             .bg(p.card())
             .text_color(p.ink)
             .border_l_1()
-            .border_color(p.stroke)
-            .child(header);
+            .border_color(p.stroke);
+        let panel = panel.child(header);
         let panel = match error {
             Some(error) => panel.child(error),
             None => panel,

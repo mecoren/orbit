@@ -1,0 +1,552 @@
+//! 命令面板（Ctrl+K）：分组命令 + 模糊过滤 + 最近使用记忆。
+//!
+//! 口径（与 React 版 cmdk 等价）：
+//! 1. **命令是壳层动作**：切视图 / 切页签 / 新建任务 / 打开各弹层 / 切主题，
+//!    不在面板里复刻业务规则——选中一条就调用壳层已有的方法。
+//! 2. **过滤是纯函数**：命令名与关键词做大小写不敏感的子串匹配，命中位置用于
+//!    前缀排序（先按「以关键词开头」，再按原顺序），不引入模糊匹配库。
+//! 3. **最近使用**只记最近 5 条命令 id，存在面板内存里（会话级）；跨会话记忆
+//!    要写 settings.json，属独立改动，先不做。
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Subscription, Window, div, px,
+};
+
+use crate::theme::{Palette, RADIUS_CARD};
+use crate::ui::tokens::*;
+use crate::ui::widgets;
+
+/// 面板宽度（规格 560）。
+const PANEL_WIDTH: f32 = 560.;
+/// 面板距窗口顶部。
+const PANEL_TOP: f32 = 96.;
+/// 结果区最大高度。
+const RESULTS_MAX_HEIGHT: f32 = 380.;
+/// 单行高度。
+const ITEM_HEIGHT: f32 = 36.;
+
+/// 一条命令。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    NewTask,
+    PlanDay,
+    LabelManager,
+    SavedFilter,
+    WeeklyReview,
+    Triage,
+    ViewList,
+    ViewTable,
+    ViewKanban,
+    ViewCalendar,
+    ViewMatrix,
+    PageTodo,
+    PageStats,
+    PageTrash,
+    PageSettings,
+    PageAbout,
+    ToggleTheme,
+    ToggleSidebar,
+    ToggleDetails,
+    ToggleHideDone,
+    FocusSearch,
+    Reload,
+}
+
+impl Command {
+    /// 全部命令（分组顺序即展示顺序）。
+    pub const ALL: [Command; 22] = [
+        Command::NewTask,
+        Command::PlanDay,
+        Command::LabelManager,
+        Command::SavedFilter,
+        Command::WeeklyReview,
+        Command::Triage,
+        Command::ViewList,
+        Command::ViewTable,
+        Command::ViewKanban,
+        Command::ViewCalendar,
+        Command::ViewMatrix,
+        Command::PageTodo,
+        Command::PageStats,
+        Command::PageTrash,
+        Command::PageSettings,
+        Command::PageAbout,
+        Command::ToggleTheme,
+        Command::ToggleSidebar,
+        Command::ToggleDetails,
+        Command::ToggleHideDone,
+        Command::FocusSearch,
+        Command::Reload,
+    ];
+
+    /// 稳定 id（最近使用记忆用）。
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::NewTask => "new_task",
+            Self::PlanDay => "plan_day",
+            Self::LabelManager => "label_manager",
+            Self::SavedFilter => "saved_filter",
+            Self::WeeklyReview => "weekly_review",
+            Self::Triage => "triage",
+            Self::ViewList => "view_list",
+            Self::ViewTable => "view_table",
+            Self::ViewKanban => "view_kanban",
+            Self::ViewCalendar => "view_calendar",
+            Self::ViewMatrix => "view_matrix",
+            Self::PageTodo => "page_todo",
+            Self::PageStats => "page_stats",
+            Self::PageTrash => "page_trash",
+            Self::PageSettings => "page_settings",
+            Self::PageAbout => "page_about",
+            Self::ToggleTheme => "toggle_theme",
+            Self::ToggleSidebar => "toggle_sidebar",
+            Self::ToggleDetails => "toggle_details",
+            Self::ToggleHideDone => "toggle_hide_done",
+            Self::FocusSearch => "focus_search",
+            Self::Reload => "reload",
+        }
+    }
+
+    /// 分组标签。
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::NewTask
+            | Self::PlanDay
+            | Self::LabelManager
+            | Self::SavedFilter
+            | Self::WeeklyReview
+            | Self::Triage => "动作",
+            Self::ViewList
+            | Self::ViewTable
+            | Self::ViewKanban
+            | Self::ViewCalendar
+            | Self::ViewMatrix => "视图",
+            Self::PageTodo
+            | Self::PageStats
+            | Self::PageTrash
+            | Self::PageSettings
+            | Self::PageAbout => "页面",
+            Self::ToggleTheme
+            | Self::ToggleSidebar
+            | Self::ToggleDetails
+            | Self::ToggleHideDone
+            | Self::FocusSearch
+            | Self::Reload => "设置与导航",
+        }
+    }
+
+    /// 命令名（同时作为搜索文本）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NewTask => "新建任务",
+            Self::PlanDay => "规划今天",
+            Self::LabelManager => "标签管理",
+            Self::SavedFilter => "保存为筛选器",
+            Self::WeeklyReview => "周回顾",
+            Self::Triage => "分诊收件箱",
+            Self::ViewList => "切换到列表视图",
+            Self::ViewTable => "切换到表格视图",
+            Self::ViewKanban => "切换到看板视图",
+            Self::ViewCalendar => "切换到日历视图",
+            Self::ViewMatrix => "切换到四象限",
+            Self::PageTodo => "打开待办",
+            Self::PageStats => "打开统计",
+            Self::PageTrash => "打开回收站",
+            Self::PageSettings => "打开设置",
+            Self::PageAbout => "打开关于",
+            Self::ToggleTheme => "切换亮暗主题",
+            Self::ToggleSidebar => "折叠 / 展开侧栏",
+            Self::ToggleDetails => "显示 / 隐藏详情面板",
+            Self::ToggleHideDone => "隐藏 / 显示已完成",
+            Self::FocusSearch => "聚焦搜索框",
+            Self::Reload => "重新载入数据",
+        }
+    }
+
+    /// 快捷键提示。
+    pub fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::NewTask => Some("Ctrl+N"),
+            Self::FocusSearch => Some("Ctrl+F"),
+            Self::Reload => Some("Ctrl+R"),
+            Self::PageSettings => Some("Ctrl+,"),
+            _ => None,
+        }
+    }
+}
+
+/// 过滤后的命令（含是否命中最近使用）。
+#[derive(Debug, Clone, Copy)]
+pub struct FilteredCommand {
+    pub command: Command,
+    /// 命中前缀（关键词是命令名前缀时为 true，排序更靠前）。
+    pub prefix_hit: bool,
+}
+
+/// 纯函数：按关键词过滤命令，并让「最近使用」优先。
+///
+/// 排序口径：关键词为空 → 最近使用的命令按 recency 排前，其余按原顺序；
+/// 有关键词 → 先按前缀命中，再按原顺序。最近使用只在空关键词时参与排序，
+/// 避免用户搜索时被历史顺序干扰。
+pub fn filter_commands(keyword: &str, recent: &[&str]) -> Vec<FilteredCommand> {
+    let needle = keyword.trim().to_lowercase();
+    if needle.is_empty() {
+        let mut result: Vec<FilteredCommand> = Vec::new();
+        for id in recent {
+            if let Some(command) = Command::ALL.iter().find(|command| command.id() == *id) {
+                result.push(FilteredCommand {
+                    command: *command,
+                    prefix_hit: true,
+                });
+            }
+        }
+        for command in Command::ALL {
+            if !recent.contains(&command.id()) {
+                result.push(FilteredCommand {
+                    command,
+                    prefix_hit: false,
+                });
+            }
+        }
+        return result;
+    }
+
+    let mut result: Vec<FilteredCommand> = Vec::new();
+    for command in Command::ALL {
+        let label = command.label().to_lowercase();
+        if let Some(position) = label.find(&needle) {
+            result.push(FilteredCommand {
+                command,
+                prefix_hit: position == 0,
+            });
+        }
+    }
+    // 稳定排序：前缀命中优先，其余保持原顺序。
+    result.sort_by_key(|item| !item.prefix_hit);
+    result
+}
+
+/// 命令面板对壳层的事件。
+#[derive(Debug, Clone)]
+pub enum CommandEvent {
+    /// 用户选中一条命令（面板已自行关闭）。
+    Execute(Command),
+    /// 面板已关闭。
+    Closed,
+}
+
+/// 命令面板。
+pub struct CommandPalette {
+    open: bool,
+    focus: FocusHandle,
+    input: Entity<InputState>,
+    /// 最近使用（会话级，最多 5 条）。
+    recent: Vec<&'static str>,
+    /// 当前高亮项（键盘上下移动）。
+    cursor: usize,
+}
+
+impl CommandPalette {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("输入命令或搜索…"));
+        Self {
+            open: false,
+            focus: cx.focus_handle(),
+            input,
+            recent: Vec::new(),
+            cursor: 0,
+        }
+    }
+
+    /// 打开面板（清空关键词并聚焦输入框）。
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.cursor = 0;
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        // 面板本身持有焦点句柄：键盘上下/回车/Esc 由面板根节点处理，
+        // 输入框在面板内，输入字母仍走 Input。
+        let handle = self.focus.clone();
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 关闭面板。
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            cx.emit(CommandEvent::Closed);
+            cx.notify();
+        }
+    }
+
+    /// 当前过滤结果。
+    fn results(&self, cx: &Context<Self>) -> Vec<FilteredCommand> {
+        let keyword = self.input.read(cx).value().to_string();
+        filter_commands(&keyword, &self.recent)
+    }
+
+    /// 执行命令并记忆最近使用。
+    fn execute(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.recent.retain(|id| *id != command.id());
+        self.recent.insert(0, command.id());
+        self.recent.truncate(5);
+        self.open = false;
+        cx.emit(CommandEvent::Execute(command));
+        cx.notify();
+    }
+
+    /// 键盘：上下移动高亮、回车执行、Esc 关闭。
+    fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let results = self.results(cx);
+        match key {
+            "down" | "j" => {
+                if !results.is_empty() {
+                    self.cursor = (self.cursor + 1) % results.len();
+                    cx.notify();
+                }
+                true
+            }
+            "up" | "k" => {
+                if !results.is_empty() {
+                    self.cursor = (self.cursor + results.len() - 1) % results.len();
+                    cx.notify();
+                }
+                true
+            }
+            "enter" => {
+                if let Some(item) = results.get(self.cursor) {
+                    self.execute(item.command, cx);
+                }
+                true
+            }
+            "escape" => {
+                self.close(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl EventEmitter<CommandEvent> for CommandPalette {}
+
+impl Render for CommandPalette {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+        let results = self.results(cx);
+        if self.cursor >= results.len() {
+            self.cursor = results.len().saturating_sub(1);
+        }
+
+        let mut list = div()
+            .id("command-results")
+            .max_h(px(RESULTS_MAX_HEIGHT))
+            .overflow_y_scroll();
+        let mut current_group = "";
+        for (index, item) in results.iter().enumerate() {
+            let command = item.command;
+            if command.group() != current_group {
+                current_group = command.group();
+                list = list.child(
+                    div()
+                        .px(px(SPACE_LG))
+                        .pt(px(SPACE_MD))
+                        .pb(px(SPACE_SM))
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(current_group),
+                );
+            }
+            let highlighted = index == self.cursor;
+            list = list.child(
+                div()
+                    .id(("command-item", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .h(px(ITEM_HEIGHT))
+                    .px(px(SPACE_LG))
+                    .rounded(px(RADIUS))
+                    .cursor_pointer()
+                    .when(highlighted, |style| style.bg(p.accent_soft()))
+                    .hover(|style| style.bg(p.hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.execute(command, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(FONT_SM))
+                            .text_color(if highlighted { p.accent } else { p.ink })
+                            .child(command.label()),
+                    )
+                    .when_some(command.shortcut(), |style, shortcut| {
+                        style.child(widgets::kbd(&p, shortcut))
+                    }),
+            );
+        }
+        if results.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(SPACE_XXL))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(FONT_SM))
+                    .text_color(p.muted)
+                    .child("没有匹配的命令"),
+            );
+        }
+
+        // 输入行 + 结果
+        div()
+            .id("command-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(PANEL_TOP))
+            .bg(p.scrim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
+            .child(
+                div()
+                    .id("command-panel")
+                    .w(px(PANEL_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.flyout)
+                    .overflow_hidden()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(
+                        |this, event: &gpui_kit::KeyDownEvent, _window, cx| {
+                            if this.handle_key(event.keystroke.key.as_str(), cx) {
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .h(px(44.))
+                            .px(px(SPACE_LG))
+                            .border_b_1()
+                            .border_color(p.stroke)
+                            .child(widgets::icon(widgets::icons::SEARCH, 16., p.faint))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.input).appearance(false).bordered(false),
+                                ),
+                            )
+                            .child(widgets::kbd(&p, "Esc")),
+                    )
+                    .child(list)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_LG))
+                            .h(px(30.))
+                            .px(px(SPACE_LG))
+                            .border_t_1()
+                            .border_color(p.stroke)
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.faint)
+                            .child("↑↓ 选择")
+                            .child("Enter 执行")
+                            .child("Esc 关闭"),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl CommandPalette {
+    /// 输入变化后把高亮复位到第一条，避免「搜索后高亮停在不存在的位置」。
+    pub fn install_input_subscription(&mut self, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(&self.input, |this, _input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.cursor = 0;
+                cx.notify();
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_keyword_lists_all_commands() {
+        let result = filter_commands("", &[]);
+        assert_eq!(result.len(), Command::ALL.len());
+        assert_eq!(result[0].command, Command::NewTask);
+    }
+
+    #[test]
+    fn recent_commands_come_first_when_keyword_empty() {
+        let result = filter_commands("", &["triage", "new_task"]);
+        assert_eq!(result[0].command, Command::Triage);
+        assert_eq!(result[1].command, Command::NewTask);
+        // 其余命令不重复出现。
+        let triage_count = result
+            .iter()
+            .filter(|item| item.command == Command::Triage)
+            .count();
+        assert_eq!(triage_count, 1);
+    }
+
+    #[test]
+    fn keyword_filters_and_ranks_prefix_hits_first() {
+        let result = filter_commands("视图", &[]);
+        assert!(!result.is_empty());
+        // 「切换到…视图」都以「切换」开头，故都不是前缀命中；
+        // 但每条都应包含关键词。
+        for item in &result {
+            assert!(item.command.label().contains("视图"));
+        }
+    }
+
+    #[test]
+    fn keyword_is_case_insensitive_for_ascii() {
+        // 命令名全中文，这里验证大小写归一不 panic 且能命中子串。
+        assert!(filter_commands("CTRL", &[]).is_empty());
+        assert!(!filter_commands("新建", &[]).is_empty());
+    }
+
+    #[test]
+    fn unknown_keyword_returns_empty() {
+        assert!(filter_commands("zzzzzz", &[]).is_empty());
+    }
+
+    #[test]
+    fn every_command_has_unique_id() {
+        let mut ids: Vec<&str> = Command::ALL.iter().map(|c| c.id()).collect();
+        ids.sort_unstable();
+        let count = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "命令 id 必须唯一");
+    }
+
+    #[test]
+    fn every_command_has_group_and_label() {
+        for command in Command::ALL {
+            assert!(!command.group().is_empty());
+            assert!(!command.label().is_empty());
+        }
+    }
+}

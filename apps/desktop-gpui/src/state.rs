@@ -8,6 +8,14 @@ use crate::settings::Settings;
 
 /// 待办模块强调色（与 React `TODO_ACCENT` 同值；区别于全局 themeAccent）。
 pub const TODO_ACCENT: u32 = 0x3B82F6;
+/// 优先级六档色（逐字取 React `shared/constants.ts` 的 `PRIORITY_COLOR`）。
+///
+/// 索引即优先级档位 0..=5；看板「按优先级」分组列头、优先级点、批量工具条共用。
+pub const PRIORITY_COLOR: [u32; 6] = [0xD1D5DB, 0x6B7280, 0x3B82F6, 0xF59E0B, 0xEF4444, 0xDC2626];
+/// 优先级六档中文名（React `PRIORITY_LABELS`）。
+pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
+/// 状态三档色（React `STATUS_COLOR`：pending/doing/done）。
+pub const STATUS_COLOR: [u32; 3] = [0x6B7280, 0x3B82F6, 0x22C55E];
 /// 「我的一天」日出高亮色。
 pub const MY_DAY_COLOR: u32 = 0xF59E0B;
 /// 项目/标签共用的 10 色预设。
@@ -17,9 +25,10 @@ pub const PRESET_10: [u32; 10] = [
 ];
 
 /// 侧栏快捷视图（顺序即展示顺序；「我的一天」置顶）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum QuickView {
     MyDay,
+    #[default]
     All,
     Undone,
     Done,
@@ -98,12 +107,6 @@ impl QuickView {
     }
 }
 
-impl Default for QuickView {
-    fn default() -> Self {
-        QuickView::All
-    }
-}
-
 /// 选中态四选一互斥：快捷视图 / 项目 / 未分组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
@@ -128,8 +131,9 @@ impl Selection {
 }
 
 /// 五种内容视图（工具栏单钮循环；M2 只落列表，其余在 M4）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewMode {
+    #[default]
     List,
     Kanban,
     Calendar,
@@ -192,15 +196,10 @@ impl ViewMode {
     }
 }
 
-impl Default for ViewMode {
-    fn default() -> Self {
-        ViewMode::List
-    }
-}
-
 /// 排序键（与 React `task-filters` 的 six 档一致）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
+    #[default]
     Manual,
     Due,
     Start,
@@ -257,12 +256,6 @@ impl SortKey {
     }
 }
 
-impl Default for SortKey {
-    fn default() -> Self {
-        SortKey::Manual
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortDir {
     Asc,
@@ -301,14 +294,18 @@ impl SortDir {
 }
 
 /// UI 偏好（对应 `todo_view_mode` / `todo_sort_key` / `todo_sort_dir` /
-/// `todo_hide_done` / `orbit.sidebar.manualCollapsed` 五个键）。
-#[derive(Debug, Clone)]
+/// `todo_hide_done` / `orbit.sidebar.manualCollapsed` 五个键，外加看板分组档
+/// `todo_kanban_group`）。
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prefs {
     pub view_mode: ViewMode,
     pub sort_key: SortKey,
     pub sort_dir: Option<SortDir>,
     pub hide_done: bool,
     pub sidebar_collapsed: Option<bool>,
+    /// 看板分组维度（React 侧是组件 state，GPUI 单壳持久化更贴合
+    /// 「关掉再开还是同一个分组」的使用预期）。
+    pub kanban_group: crate::kanban_group::GroupBy,
 }
 
 impl Default for Prefs {
@@ -319,6 +316,7 @@ impl Default for Prefs {
             sort_dir: None,
             hide_done: true,
             sidebar_collapsed: None,
+            kanban_group: crate::kanban_group::GroupBy::Project,
         }
     }
 }
@@ -331,6 +329,7 @@ impl Prefs {
             sort_dir: settings.sort_dir.as_deref().and_then(SortDir::from_key),
             hide_done: settings.hide_done,
             sidebar_collapsed: settings.sidebar_collapsed,
+            kanban_group: crate::kanban_group::GroupBy::from_key(&settings.kanban_group),
         }
     }
 
@@ -340,6 +339,7 @@ impl Prefs {
         settings.sort_dir = self.sort_dir.map(|dir| dir.key().to_string());
         settings.hide_done = self.hide_done;
         settings.sidebar_collapsed = self.sidebar_collapsed;
+        settings.kanban_group = self.kanban_group.key().to_string();
     }
 
     /// 持久化：只改偏好字段，保留外观字段。
@@ -381,6 +381,7 @@ mod tests {
             sort_dir: Some(SortDir::Desc),
             hide_done: false,
             sidebar_collapsed: Some(true),
+            ..Prefs::default()
         };
         prefs.write_to(&mut settings);
         let parsed = Prefs::from_settings(&settings);
