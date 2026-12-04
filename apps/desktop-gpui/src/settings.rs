@@ -35,6 +35,12 @@ pub struct Settings {
     pub sidebar_collapsed: Option<bool>,
     /// `todo_kanban_group`：project / status / priority / label / due。
     pub kanban_group: String,
+    /// 详情描述悬浮预览（本机视图态，不随云同步；默认开启）。
+    pub desc_preview_enabled: bool,
+    /// 悬浮触发延迟（毫秒；默认 800，与 Tauri `desc-preview-pref.ts` 同口径）。
+    pub desc_preview_delay_ms: u32,
+    /// 新建提醒「持续提醒」的默认间隔（毫秒；默认 5 分钟）。
+    pub constant_interval_ms: i64,
     /// 本机设备标识（对齐 React 的 `orbit_device_id`；云端清单/备份命名使用）。
     /// None = 首次启动时生成并落盘。
     pub device_id: Option<String>,
@@ -53,6 +59,9 @@ impl Default for Settings {
             hide_done: true,
             sidebar_collapsed: None,
             kanban_group: "project".into(),
+            desc_preview_enabled: true,
+            desc_preview_delay_ms: 800,
+            constant_interval_ms: 5 * 60_000,
             device_id: None,
         }
     }

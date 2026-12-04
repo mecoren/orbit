@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -78,6 +78,39 @@ const SORT_KEYS: [(&str, &str); 6] = [
 ];
 /// 隐藏已完成二档。
 const HIDE_DONE_MODES: [(&str, &str); 2] = [("hide", "隐藏"), ("show", "显示")];
+/// 模板优先级六档（与 `PRIORITY_LABELS` 同序）。
+const TEMPLATE_PRIORITIES: [(&str, &str); 6] = [
+    ("0", "无"),
+    ("1", "低"),
+    ("2", "中"),
+    ("3", "高"),
+    ("4", "紧急"),
+    ("5", "立即"),
+];
+/// 回收站保留四档（0 = 永久；core 只接受这四个值）。
+const TRASH_RETENTION_OPTIONS: [(&str, &str); 4] = [
+    ("7", "7 天"),
+    ("30", "30 天"),
+    ("90", "90 天"),
+    ("0", "永久"),
+];
+/// 描述悬浮预览延迟五档（毫秒）。
+const DESC_PREVIEW_DELAYS: [(&str, &str); 5] = [
+    ("300", "0.3 秒"),
+    ("500", "0.5 秒"),
+    ("800", "0.8 秒"),
+    ("1500", "1.5 秒"),
+    ("3000", "3 秒"),
+];
+/// 持续提醒默认间隔六档（毫秒）。
+const CONSTANT_INTERVALS: [(&str, &str); 6] = [
+    ("60000", "1 分钟"),
+    ("300000", "5 分钟"),
+    ("600000", "10 分钟"),
+    ("900000", "15 分钟"),
+    ("1800000", "30 分钟"),
+    ("3600000", "60 分钟"),
+];
 
 /// 设置页左侧分区（顺序即导航顺序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +255,24 @@ pub struct SettingsPage {
     confirm_clear_conflicts: bool,
     /// 清理未引用附件的行内确认态。
     confirm_clean_unused: bool,
+    /// 待办偏好：回收站保留天数 / 每日摘要开关与时刻（进入分区时懒加载）。
+    trash_retention: i64,
+    todo_prefs_loaded: bool,
+    digest_enabled: bool,
+    digest_time: Entity<InputState>,
+    /// 每日摘要输入框的异步预填值（下一帧写入 InputState）。
+    digest_prefill: Option<String>,
+    /// 模板编辑器：新建/编辑状态与五字段草稿。
+    template_editor_open: bool,
+    template_editing_id: Option<i64>,
+    template_name: Entity<InputState>,
+    template_title: Entity<InputState>,
+    template_notes: Entity<TextareaState>,
+    template_priority: i32,
+    template_due_offset: Entity<InputState>,
+    template_subtasks: Entity<TextareaState>,
+    /// 模板删除的行内确认（记录 id）。
+    confirm_delete_template: Option<i64>,
     /// 子实体订阅（输入框变化 → 重绘导航过滤）。
     subscriptions: Vec<Subscription>,
     /// 宿主注入的库统计。
@@ -355,6 +406,15 @@ impl SettingsPage {
                 .placeholder("加密云端的设备使用的同步密码")
                 .masked(true)
         });
+        let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
+        let template_name = cx.new(|cx| InputState::new(window, cx).placeholder("模板名称"));
+        let template_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题"));
+        let template_notes =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("备注（可选）"));
+        let template_due_offset =
+            cx.new(|cx| InputState::new(window, cx).placeholder("截止偏移天数（可选）"));
+        let template_subtasks =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("子任务，每行一条（可选）"));
         Self {
             service: handle,
             palette,
@@ -428,6 +488,20 @@ impl SettingsPage {
             section_search,
             unused_attachments: None,
             confirm_clean_unused: false,
+            trash_retention: 30,
+            todo_prefs_loaded: false,
+            digest_enabled: false,
+            digest_time,
+            digest_prefill: None,
+            template_editor_open: false,
+            template_editing_id: None,
+            template_name,
+            template_title,
+            template_notes,
+            template_priority: 0,
+            template_due_offset,
+            template_subtasks,
+            confirm_delete_template: None,
             conflicts: Vec::new(),
             conflicts_loaded: false,
             confirm_conflict: None,
@@ -440,6 +514,9 @@ impl SettingsPage {
     pub fn set_pool(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         self.pool = Some(pool);
         self.refresh_sync(cx);
+        if matches!(self.section, SettingsSection::Data | SettingsSection::Todo) {
+            self.load_todo_prefs(cx);
+        }
     }
 
     /// 注入同步加密服务（同一进程单例）与引擎（「立即同步」用）。
@@ -491,6 +568,7 @@ impl SettingsPage {
                 }
             }
             match section {
+                SettingsSection::Data | SettingsSection::Todo => self.load_todo_prefs(cx),
                 SettingsSection::Calendar => self.load_holidays(cx),
                 SettingsSection::Templates => self.load_templates(cx),
                 SettingsSection::SyncConflicts => self.load_conflicts(cx),
@@ -618,9 +696,275 @@ impl SettingsPage {
                 match result {
                     Ok(()) => {
                         this.templates.retain(|template| template.id != id);
+                        this.confirm_delete_template = None;
                         this.section_message = Some("模板已删除".into());
                     }
                     Err(error) => this.section_message = Some(format!("删除模板失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 待办分区懒加载：回收站保留档位 + 每日摘要偏好（都存 core `cfg_kv`）。
+    fn load_todo_prefs(&mut self, cx: &mut Context<Self>) {
+        if self.todo_prefs_loaded {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.todo_prefs_loaded = true;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let retention = {
+                let pool = pool.clone();
+                handle
+                    .spawn(async move { service::trash_retention_days(&pool).await })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+            };
+            let digest = handle
+                .spawn(async move { service::digest_prefs(&pool).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match retention {
+                    Ok(days) => this.trash_retention = days,
+                    Err(error) => {
+                        this.section_message = Some(format!("读取回收站策略失败：{error}"))
+                    }
+                }
+                match digest {
+                    Ok(prefs) => {
+                        this.digest_enabled = prefs.enabled;
+                        this.digest_prefill = Some(orbit_core::api::digest_api::format_hhmm(
+                            prefs.hour,
+                            prefs.minute,
+                        ));
+                    }
+                    Err(error) => this.section_message = Some(format!("读取摘要偏好失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 设置回收站保留天数（core 强校验 0/7/30/90）。
+    fn set_trash_retention(&mut self, days: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.trash_retention = days;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_trash_retention_days(&pool, days).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.section_message = Some(if days == 0 {
+                            "回收站已设为永久保留".into()
+                        } else {
+                            format!("回收站保留时间已设为 {days} 天")
+                        });
+                    }
+                    Err(error) => {
+                        this.section_message = Some(format!("保存回收站策略失败：{error}"))
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 保存每日摘要偏好（开关 + HH:mm）；时刻非法时不落库。
+    fn save_digest_prefs(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let raw = self.digest_time.read(cx).value().to_string();
+        let Some((hour, minute)) = orbit_core::api::digest_api::parse_hhmm(&raw) else {
+            self.section_message = Some("摘要时刻格式应为 HH:mm（如 09:00）".into());
+            cx.notify();
+            return;
+        };
+        let enabled = self.digest_enabled;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_digest_prefs(&pool, enabled, hour, minute).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.section_message = Some(if enabled {
+                            format!(
+                                "已开启每日摘要提醒（每天 {}）",
+                                orbit_core::api::digest_api::format_hhmm(hour, minute)
+                            )
+                        } else {
+                            "已关闭每日摘要提醒".into()
+                        });
+                    }
+                    Err(error) => this.section_message = Some(format!("保存摘要偏好失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 打开模板编辑器；`id = None` 表示新建。
+    fn open_template_editor(
+        &mut self,
+        id: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.template_editor_open = true;
+        self.template_editing_id = id;
+        self.template_priority = 0;
+        let mut name = String::new();
+        let mut title = String::new();
+        let mut notes = String::new();
+        let mut due_offset = String::new();
+        let mut subtasks = String::new();
+        if let Some(id) = id {
+            let Some(template) = self.templates.iter().find(|template| template.id == id) else {
+                return;
+            };
+            name = template.name.clone();
+            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&template.payload) else {
+                self.section_message =
+                    Some("模板内容已损坏，为避免空白覆盖已禁止编辑；请删除后重建".into());
+                self.template_editor_open = false;
+                cx.notify();
+                return;
+            };
+            let Some(object) = payload.as_object() else {
+                self.section_message =
+                    Some("模板内容已损坏，为避免空白覆盖已禁止编辑；请删除后重建".into());
+                self.template_editor_open = false;
+                cx.notify();
+                return;
+            };
+            title = object
+                .get("title")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            notes = object
+                .get("notes")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            self.template_priority = object
+                .get("priority")
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0)
+                .clamp(0, 5) as i32;
+            due_offset = object
+                .get("due_offset_days")
+                .and_then(|value| value.as_i64())
+                .map(|value| value.to_string())
+                .unwrap_or_default();
+            if let Some(items) = object.get("subtasks").and_then(|value| value.as_array()) {
+                subtasks = items
+                    .iter()
+                    .filter_map(|item| item.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+        }
+        self.template_name
+            .update(cx, |state, cx| state.set_value(&name, window, cx));
+        self.template_title
+            .update(cx, |state, cx| state.set_value(&title, window, cx));
+        self.template_notes
+            .update(cx, |state, cx| state.set_value(&notes, window, cx));
+        self.template_due_offset
+            .update(cx, |state, cx| state.set_value(&due_offset, window, cx));
+        self.template_subtasks
+            .update(cx, |state, cx| state.set_value(&subtasks, window, cx));
+        let handle = self.template_name.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 关闭模板编辑器并清空确认态。
+    fn close_template_editor(&mut self, cx: &mut Context<Self>) {
+        self.template_editor_open = false;
+        self.template_editing_id = None;
+        cx.notify();
+    }
+
+    /// 保存模板（只存有值字段，与 Tauri `draftToPayload` 同口径）。
+    fn save_template(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let name = self.template_name.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.section_message = Some("模板名称不能为空".into());
+            cx.notify();
+            return;
+        }
+        let payload = match build_template_payload_json(
+            &self.template_title.read(cx).value(),
+            &self.template_notes.read(cx).value(),
+            self.template_priority,
+            &self.template_due_offset.read(cx).value(),
+            &self.template_subtasks.read(cx).value(),
+        ) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.section_message = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let editing = self.template_editing_id;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = match editing {
+                Some(id) => handle
+                    .spawn(async move { service::update_template(&pool, id, name, payload).await })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string())),
+                None => handle
+                    .spawn(async move { service::create_template(&pool, name, payload).await })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string())),
+            };
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(template) => {
+                        if let Some(index) = this
+                            .templates
+                            .iter()
+                            .position(|existing| existing.id == template.id)
+                        {
+                            this.templates[index] = template;
+                        } else {
+                            this.templates.push(template);
+                        }
+                        this.templates.sort_by_key(|template| template.sort_order);
+                        this.template_editor_open = false;
+                        this.template_editing_id = None;
+                        this.section_message = Some("模板已保存".into());
+                    }
+                    Err(error) => this.section_message = Some(format!("保存模板失败：{error}")),
                 }
                 cx.notify();
             })
@@ -1964,11 +2308,28 @@ impl SettingsPage {
             "模板",
             "任务模板存于 orbit-core 的 todo_templates 表；模板是自包含 JSON（标题 / 备注 / 优先级 / 截止偏移 / 子任务），不引用项目与标签 id。",
         ));
+        card = card.child(
+            row_frame(p, false)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child("模板是自包含 JSON：套用时不会引用当前项目/标签 id。"),
+                )
+                .child(
+                    widgets::button(p, "template-new", "新建模板", ButtonKind::Primary).on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_template_editor(None, window, cx)
+                        }),
+                    ),
+                ),
+        );
         if self.templates.is_empty() {
             card = card.child(empty_row(
                 p,
                 if self.templates_loaded {
-                    "还没有任务模板。可在任务详情里「存为模板」创建。"
+                    "还没有任务模板。新建一个，把常用任务骨架存下来。"
                 } else {
                     "正在读取模板列表…"
                 },
@@ -1977,6 +2338,7 @@ impl SettingsPage {
             for template in self.templates.clone() {
                 let subtitle = template_summary(&template.payload);
                 let id = template.id;
+                let confirming = self.confirm_delete_template == Some(id);
                 card = card.child(
                     row_frame(p, true)
                         .child(
@@ -2001,30 +2363,202 @@ impl SettingsPage {
                                         .child(SharedString::from(subtitle)),
                                 ),
                         )
-                        .child(
-                            widgets::button(
-                                p,
-                                format!("delete-template-{id}"),
-                                "删除",
-                                ButtonKind::Secondary,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _window, cx| {
-                                    this.delete_template(id, cx)
-                                },
-                            )),
-                        ),
+                        .child(if confirming {
+                            div()
+                                .flex()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        format!("template-delete-cancel-{id}"),
+                                        "取消",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_delete_template = None;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        format!("template-delete-confirm-{id}"),
+                                        "确认删除",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.delete_template(id, cx)
+                                        },
+                                    )),
+                                )
+                        } else {
+                            div()
+                                .flex()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        format!("edit-template-{id}"),
+                                        "编辑",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.open_template_editor(Some(id), window, cx)
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        format!("delete-template-{id}"),
+                                        "删除",
+                                        ButtonKind::DangerGhost,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_delete_template = Some(id);
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                        }),
                 );
             }
         }
         card = card.child(card_footer(
             p,
-            "新建与编辑模板走任务详情；此处只做列表与删除。",
+            "新建/编辑在这里完成；任务详情里的「存为模板」仍可直接沉淀当前任务。",
         ));
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
         }
-        card.into_any_element()
+
+        let mut root = div().flex().flex_col().gap(px(SPACE_XL)).child(card);
+        if self.template_editor_open {
+            root = root.child(self.template_editor_card(p, cx));
+        }
+        root.into_any_element()
+    }
+
+    /// 模板编辑器卡：名称 + 五字段草稿（标题/备注/优先级/截止偏移/子任务）。
+    fn template_editor_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let priority = match self.template_priority {
+            1 => "1",
+            2 => "2",
+            3 => "3",
+            4 => "4",
+            5 => "5",
+            _ => "0",
+        };
+        widgets::card(p)
+            .child(card_header(
+                p,
+                if self.template_editing_id.is_some() {
+                    "编辑模板"
+                } else {
+                    "新建模板"
+                },
+                "只保存有值字段；空字符串不会写进 payload。",
+            ))
+            .child(self.input_row(p, "名称", &self.template_name, false))
+            .child(self.input_row(p, "标题", &self.template_title, false))
+            .child(
+                row_frame(p, false).child(label_cell(p, "备注")).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .rounded(px(theme::RADIUS_SM))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .p(px(SPACE_SM))
+                        .child(
+                            Textarea::new(&self.template_notes)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(FONT_SM))
+                                .h(px(64.)),
+                        ),
+                ),
+            )
+            .child(segmented_row(
+                p,
+                "优先级",
+                "template-priority",
+                &TEMPLATE_PRIORITIES,
+                priority,
+                |value, _| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.template_priority = value.parse().unwrap_or(0);
+                        cx.notify();
+                    }))
+                },
+                false,
+            ))
+            .child(self.input_row(p, "截止偏移", &self.template_due_offset, false))
+            .child(
+                row_frame(p, false).child(label_cell(p, "子任务")).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .rounded(px(theme::RADIUS_SM))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .p(px(SPACE_SM))
+                        .child(
+                            Textarea::new(&self.template_subtasks)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(FONT_SM))
+                                .h(px(80.)),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, true)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("截止偏移单位：天（可正可负，套用时按今天加减）。"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "template-editor-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.close_template_editor(cx)
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "template-editor-save",
+                                    "保存",
+                                    ButtonKind::Primary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| this.save_template(cx),
+                                )),
+                            ),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// 通知分区：`notification_log` 最近 50 条 + 清空。
@@ -2290,7 +2824,11 @@ impl SettingsPage {
             .child(info_row(
                 p,
                 "回收站",
-                SharedString::from("30 天后自动清理（core 侧 TTL）"),
+                SharedString::from(if self.trash_retention == 0 {
+                    "永久保留（core 侧 TTL 关闭）".to_string()
+                } else {
+                    format!("{} 天后自动清理（core 侧 TTL）", self.trash_retention)
+                }),
                 false,
             ))
             .child(
@@ -2445,12 +2983,33 @@ impl SettingsPage {
         } else {
             "show"
         };
+        let retention = match self.trash_retention {
+            7 => "7",
+            90 => "90",
+            0 => "0",
+            _ => "30",
+        };
+        let preview_delay = match self.settings.desc_preview_delay_ms {
+            300 => "300",
+            500 => "500",
+            1500 => "1500",
+            3000 => "3000",
+            _ => "800",
+        };
+        let constant_interval = match self.settings.constant_interval_ms {
+            60_000 => "60000",
+            600_000 => "600000",
+            900_000 => "900000",
+            1_800_000 => "1800000",
+            3_600_000 => "3600000",
+            _ => "300000",
+        };
 
         widgets::card(p)
             .child(card_header(
                 p,
                 "待办",
-                "默认视图、排序与「隐藏已完成」会立即保存，供待办视图下次打开时复用。",
+                "默认视图、排序、完成态过滤与提醒节奏；都会立即保存到本机。",
             ))
             .child(segmented_row(
                 p,
@@ -2489,11 +3048,138 @@ impl SettingsPage {
                         this.set_hide_done(value == "hide", cx)
                     }))
                 },
-                true,
+                false,
             ))
+            .child(segmented_row(
+                p,
+                "回收站保留",
+                "settings-trash-retention",
+                &TRASH_RETENTION_OPTIONS,
+                retention,
+                |value, _| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_trash_retention(value.parse().unwrap_or(30), cx)
+                    }))
+                },
+                false,
+            ))
+            .child(
+                row_frame(p, false).child(label_cell(p, "描述预览")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("详情描述悬浮预览"),
+                        )
+                        .child(
+                            Switch::new("settings-desc-preview")
+                                .checked(self.settings.desc_preview_enabled)
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    this.settings.desc_preview_enabled = *checked;
+                                    this.persist(cx);
+                                })),
+                        ),
+                ),
+            )
+            .child(segmented_row(
+                p,
+                "预览延迟",
+                "settings-desc-delay",
+                &DESC_PREVIEW_DELAYS,
+                preview_delay,
+                |value, _| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.settings.desc_preview_delay_ms = value.parse().unwrap_or(800);
+                        this.persist(cx);
+                    }))
+                },
+                false,
+            ))
+            .child(segmented_row(
+                p,
+                "持续提醒",
+                "settings-constant-interval",
+                &CONSTANT_INTERVALS,
+                constant_interval,
+                |value, _| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.settings.constant_interval_ms = value.parse().unwrap_or(300_000);
+                        this.persist(cx);
+                    }))
+                },
+                false,
+            ))
+            .child(
+                row_frame(p, false).child(label_cell(p, "每日摘要")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("每天推送今日截止 / 逾期 / 已完成摘要"),
+                        )
+                        .child(
+                            Switch::new("settings-digest-enabled")
+                                .checked(self.digest_enabled)
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    this.digest_enabled = *checked;
+                                    this.save_digest_prefs(cx);
+                                })),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "摘要时刻")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .h(px(32.))
+                                .px(px(SPACE_SM))
+                                .rounded(px(theme::RADIUS_SM))
+                                .border_1()
+                                .border_color(p.stroke)
+                                .bg(p.control)
+                                .child(
+                                    div().flex().items_center().h_full().child(
+                                        Input::new(&self.digest_time)
+                                            .appearance(false)
+                                            .bordered(false),
+                                    ),
+                                ),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "settings-digest-save",
+                                "保存",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| this.save_digest_prefs(cx),
+                            )),
+                        ),
+                ),
+            )
             .child(card_footer(
                 p,
-                "这些字段与 Tauri 版共用同一份设置语义；GPUI 主视图当前仍只渲染列表，其余视图的渲染接入后再消费视图模式。",
+                "回收站保留与每日摘要存 core cfg_kv（本机设置，不随云同步）；预览与提醒节奏存本机 settings.json。",
             ))
             .into_any_element()
     }
@@ -3636,6 +4322,11 @@ impl Render for SettingsPage {
             let handle = self.recovery_password.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        // 每日摘要时刻由异步加载回填；InputState 写入需要 Window，放到渲染帧做一次。
+        if let Some(text) = self.digest_prefill.take() {
+            self.digest_time
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
         let palette = Palette::current(cx);
         let section_content = self.render_section(&palette, cx);
         let error_banner = self
@@ -4172,6 +4863,51 @@ fn note_line(p: &Palette, text: &'static str) -> Div {
                 .text_color(p.muted)
                 .child(text),
         )
+}
+
+/// 模板草稿 → payload JSON（只存有值字段；与 Tauri `draftToPayload` 同口径）。
+///
+/// 抽成纯函数便于单测：坏输入（非整数偏移）返回可读错误，避免把脏 payload
+/// 写进 `todo_templates` 后被 core 白名单校验拒绝。
+pub fn build_template_payload_json(
+    title: &str,
+    notes: &str,
+    priority: i32,
+    due_offset: &str,
+    subtasks: &str,
+) -> Result<String, String> {
+    let mut payload = serde_json::Map::new();
+    let title = title.trim();
+    if !title.is_empty() {
+        payload.insert("title".into(), serde_json::Value::String(title.to_string()));
+    }
+    let notes = notes.trim();
+    if !notes.is_empty() {
+        payload.insert("notes".into(), serde_json::Value::String(notes.to_string()));
+    }
+    if priority != 0 {
+        payload.insert(
+            "priority".into(),
+            serde_json::Value::Number(priority.into()),
+        );
+    }
+    let due_offset = due_offset.trim();
+    if !due_offset.is_empty() {
+        let days = due_offset
+            .parse::<i64>()
+            .map_err(|_| "截止偏移天数必须是整数".to_string())?;
+        payload.insert("due_offset_days".into(), days.into());
+    }
+    let items: Vec<serde_json::Value> = subtasks
+        .lines()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::Value::String(line.to_string()))
+        .collect();
+    if !items.is_empty() {
+        payload.insert("subtasks".into(), serde_json::Value::Array(items));
+    }
+    Ok(serde_json::Value::Object(payload).to_string())
 }
 
 /// 关于分区：版本 / 渲染引擎 / 数据与隐私 / 更新日志（固定文案）。

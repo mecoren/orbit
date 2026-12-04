@@ -168,6 +168,8 @@ pub struct CreateDrawer {
     subtask_input: Entity<InputState>,
     /// 草稿提醒（绝对毫秒；None = 不提醒）。
     reminder_at: Option<i64>,
+    /// 草稿提醒是否开启「持续提醒」（到期未完成按默认间隔再提醒）。
+    reminder_constant: bool,
     /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
     date_picker: Entity<DatePicker>,
     picker_due: bool,
@@ -216,6 +218,7 @@ impl CreateDrawer {
             subtasks: Vec::new(),
             subtask_input,
             reminder_at: None,
+            reminder_constant: false,
             date_picker: date_picker.clone(),
             picker_due: true,
             project_id: None,
@@ -297,6 +300,7 @@ impl CreateDrawer {
         self.selected_labels.clear();
         self.subtasks.clear();
         self.reminder_at = None;
+        self.reminder_constant = false;
         self.submitting = false;
         self.error = None;
         self.confirm_discard = false;
@@ -432,6 +436,8 @@ impl CreateDrawer {
         let label_ids = self.selected_labels.clone();
         let subtasks = self.subtasks.clone();
         let reminder_at = self.reminder_at;
+        let reminder_constant = self.reminder_constant;
+        let constant_interval_ms = crate::settings::load().constant_interval_ms;
         let handle = self.handle.clone();
         let app = self.app.clone();
         self.submitting = true;
@@ -474,8 +480,8 @@ impl CreateDrawer {
                             &TodoReminderCreateInput {
                                 task_id: task.id,
                                 remind_at,
-                                is_constant: 0,
-                                constant_interval_ms: 5 * 60_000,
+                                is_constant: i32::from(reminder_constant),
+                                constant_interval_ms,
                             },
                         )
                         .await
@@ -1252,6 +1258,7 @@ impl CreateDrawer {
             .map(format_short)
             .unwrap_or_else(|| "不提醒".to_string());
         let selected = self.reminder_at;
+        let constant_checked = self.reminder_constant;
         let menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
             for (label, value) in options {
                 let entity = entity.clone();
@@ -1263,6 +1270,17 @@ impl CreateDrawer {
                         }),
                 );
             }
+            let entity = entity.clone();
+            menu = menu.item(
+                PopupMenuItem::new("持续提醒")
+                    .checked(constant_checked)
+                    .on_click(move |_, _window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.reminder_constant = !this.reminder_constant;
+                            cx.notify();
+                        });
+                    }),
+            );
             menu
         };
         Self::info_cell(

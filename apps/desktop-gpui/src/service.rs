@@ -690,6 +690,72 @@ pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {
         .map_err(|error| error.to_string())
 }
 
+/// 设置回收站保留天数（仅接受 0/7/30/90，core 侧强校验）。
+pub async fn set_trash_retention_days(pool: &SqlitePool, days: i64) -> Result<(), String> {
+    orbit_core::api::trash_api::set_trash_retention_days(pool, days)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 每日摘要偏好（开关 + 本地时刻）。
+pub async fn digest_prefs(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::digest_api::DigestPrefs, String> {
+    orbit_core::api::digest_api::digest_prefs(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 保存每日摘要偏好（开关与时刻一次性落库）。
+pub async fn set_digest_prefs(
+    pool: &SqlitePool,
+    enabled: bool,
+    hour: i64,
+    minute: i64,
+) -> Result<(), String> {
+    orbit_core::api::digest_api::set_digest_prefs(pool, enabled, hour, minute)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 新建任务模板（payload 白名单由 core 校验）。
+pub async fn create_template(
+    pool: &SqlitePool,
+    name: String,
+    payload: String,
+) -> Result<orbit_core::models::business::TodoTemplate, String> {
+    orbit_core::api::template_api::create_template(
+        pool,
+        &orbit_core::models::business::TodoTemplateCreateInput {
+            name,
+            payload,
+            sort_order: None,
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// 更新任务模板。
+pub async fn update_template(
+    pool: &SqlitePool,
+    id: i64,
+    name: String,
+    payload: String,
+) -> Result<orbit_core::models::business::TodoTemplate, String> {
+    orbit_core::api::template_api::update_template(
+        pool,
+        id,
+        &orbit_core::models::business::TodoTemplateUpdateInput {
+            name: Some(name),
+            payload: Some(payload),
+            sort_order: None,
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// 从回收站恢复一条任务。
 pub async fn restore_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
     orbit_core::api::trash_api::restore_todo_task(pool, id)

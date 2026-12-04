@@ -427,3 +427,22 @@ fn crypto_bundle_json_parses_for_import() {
     assert_eq!(meta.key_derivation.as_deref(), Some("v2"));
     assert!(serde_json::from_str::<orbit_core::sync_crypto::SyncCryptoMeta>("{}").is_err());
 }
+
+#[test]
+fn template_payload_builder_matches_tauri_shape() {
+    use orbit_gpui::views::settings::build_template_payload_json;
+    let json = build_template_payload_json("  标题  ", "备注", 3, "2", "a\n\n b ")
+        .expect("合法草稿必须生成 payload");
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["title"], "标题");
+    assert_eq!(value["notes"], "备注");
+    assert_eq!(value["priority"], 3);
+    assert_eq!(value["due_offset_days"], 2);
+    assert_eq!(value["subtasks"], serde_json::json!(["a", "b"]));
+
+    assert_eq!(
+        build_template_payload_json("", "", 0, "", "").unwrap(),
+        "{}"
+    );
+    assert!(build_template_payload_json("", "", 0, "abc", "").is_err());
+}
