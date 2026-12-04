@@ -163,3 +163,52 @@
 - **release**：`build_gpui.bat build --release` → `Finished release profile [optimized] target(s) in 9m 16s`，产物 `target/release/orbit-gpui.exe`（48.8 MB）。实测冷启动到窗口可见 **564 ms**、工作集 **61.8 MB**（dev 库，debug 观察到 86–103 MB）。会话限制：托盘/AUMID 注册 os error 5、Alt+Shift+O 被常驻 Tauri 实例占用——均按代码路径 WARN 降级，非应用缺陷。
 - **格式/lint**：`cargo fmt --check` 绿；`build_gpui.bat check` → 7.97s（0 error）；`build_gpui.bat clippy --lib -- -D warnings` → `Finished dev profile in 6.78s`（0 warning，含设置导航 a11y 补丁）。`--all-targets`（含 test harness）在本机单次需 20min+，单独排队执行。
 
+---
+
+## 7. 2026-12-05 最终收尾施工计划（F1–F7）
+
+> 触发：用户再次要求「按完整详细计划分阶段实施，每大步提交，最终 1:1 交付」。
+> 口径不变：布局/信息架构以 Tauri 版为准，壳层视觉/组件/动效/性能以 Argus 为唯一基准。
+> 与 §1 的 P0–P8 关系：P0–P7 代码已完成，本节只覆盖 P8 验收中暴露出的**真实功能缺口**与最终验收。
+
+### 7.1 现状审计（2026-12-05 05:45，代码为准）
+
+| 事实 | 证据 |
+| --- | --- |
+| 构建/测试基线绿 | `check` 1.90s；`pure_logic` 27 passed |
+| 主视图已接线 | `app.rs` 内联列表/看板/表格/矩阵/日历五档/统计/回收站/关于；`views/{detail,create,search,settings,…}` 已挂载 |
+| 设置 13 分区已接线 | `views/settings.rs:1506-1518` |
+| 真实缺口 A：同步恢复链路缺失 | 无 KeyMismatch 恢复页；无密钥包导入/导出、v1→v2 升级、rekey；`service.rs` 无对应封装 |
+| 真实缺口 B：设置长尾缺失 | 无回收站保留时间/描述预览/持续提醒/每日摘要；模板只能列表+删除；无明文导出（JSON/CSV）、CSV 导入、数据库维护、自动备份、云端孤儿附件清理 |
+| 真实缺口 C：验收证据不完整 | 会话锁屏，像素截图仍缺；几何断言仍是人工读探针；焦点链未逐项实测 |
+| 冗余但不动 | `views/{kanban,matrix}.rs` 未被 `app.rs` 引用（app 内联实现），按「不擅自删既有代码」保留并登记；`views/date_picker.rs` 由 create/detail 使用 |
+| 过期文案 | `settings.rs` 待办卡页脚仍称「主视图只渲染列表」，与现状不符，F5 修正 |
+
+### 7.2 阶段与门禁
+
+| 阶段 | 任务节点 | 交付标准 | 时间节点 |
+| --- | --- | --- | --- |
+| **F1 基线冻结** | 清理残留进程/构建锁；`fmt --check` + `check` + `clippy --lib` + `pure_logic`；记录基线 | 四命令退出码 0；基线数字入 §8 | T+0.25h（06:00） |
+| **F2 同步恢复闭环** | `service.rs` 封装 `sync_crypto_meta_version / export_bundle / import_bundle / rekey / upgrade_v2`；设置·同步新增「密钥包 / 升级 / 重加密」；同步失败 `[[key_mismatch]]` 时弹出恢复浮层（输密码 / 导入密钥包 / 以本机为准 rekey） | 单测覆盖 bundle 解析；`check` 绿；KeyMismatch 路径可打开恢复浮层并完成解锁 | T+1.25h（07:00） |
+| **F3 设置长尾一** | 待办偏好（回收站保留 7/30/90/永久、描述预览开关+延迟、持续提醒默认间隔、每日摘要开关+时间）；模板新建/编辑（五字段草稿） | 写入后重启仍在；模板新建/编辑/删除闭环；`pure_logic` 增单测 | T+2.75h（08:30） |
+| **F4 设置长尾二** | 明文导出 JSON/CSV（另存为）、CSV 导入（预览+确认）、数据库维护（VACUUM/日志 TTL）、自动备份偏好与调度、云端孤儿附件扫描/删除；修正过期页脚文案 | 导出文件可读、CSV 导入行数与预览一致；维护返回页回收数；自动备份按档位落盘 | T+4.25h（09:45） |
+| **F5 交互/可访问性** | 浮层 Tab 循环 + Esc 关闭 + 焦点归还；关键控件补 aria-label；`ORBIT_GEOMETRY_PROBE=1` 输出改为脚本可断言的 `key=value` 集合并附断言脚本 | 断言脚本退出码 0；焦点链手工/自动用例通过 | T+5.25h（10:45） |
+| **F6 性能与大数据** | 20k dev-seed 库；列表/看板/矩阵滚动；冷启动、空闲 CPU、工作集三口径复测；必要时补派生缓存 | 冷启动 <2s（release）、空闲 CPU ≈0、滚动无整树重排 | T+6.25h（11:45） |
+| **F7 验收与交付** | release 构建 + 双击冒烟；AX 树盘点；截图（解锁则补，锁屏记 WARN）；18h/18d/18f/CHANGELOG 回写；逐文件提交 | §0 六条有证据或 WARN 说明；`git status` 干净；HEAD 归属核对 | T+7.5h（13:00） |
+
+### 7.3 执行纪律
+
+1. 每阶段一个 commit（`feat(gpui): …` / `fix(gpui): …`），逐文件 `git add`，提交后 `git log -1 --stat` 核对归属。
+2. 纯函数先写测试再接线；每个阶段结束跑 `check` + `pure_logic`，F7 再跑 `clippy --lib -D warnings` 与 release。
+3. 环境阻塞（锁屏、托盘 os error 5、热键被 Tauri 实例占用）按 WARN 记录，不伪造截图/数字。
+4. 不做与缺口无关的重构；`views/{kanban,matrix}.rs` 等既有冗余只登记不删除。
+
+### 7.4 明确降级/差异（避免「无功能缺失」口径歧义）
+
+| 项 | 决策 | 理由 |
+| --- | --- | --- |
+| 主题色板/自定义主题（Tauri theme-section 5 色板） | **不移植**，登记为 A-D9 | 用户指定壳层视觉 1:1 Argus；Argus 只有 light/dark 两套令牌，色板会破坏基准。功能面不受影响（主题仍可切三态） |
+| Tauri DEV「测试数据」分区 | 仅 debug 构建提供 | 与 Tauri 同口径（release 包不列）；不属于用户功能 |
+| `font_family` 选择 | 不做 | Tauri 有存储键但无 UI，不凭空造需求 |
+| 看板/矩阵虚拟化 | 保留 React 同款上限（每列 60 / 每格 40） | 与 Tauri 行为一致；超过上限在 React 也不渲染 |
+
