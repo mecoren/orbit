@@ -6133,11 +6133,10 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
         ("Delete", "删除任务"),
         ("Shift+Click", "区间多选"),
     ];
-    const DETAIL: [(&str, &str); 4] = [
+    const DETAIL: [(&str, &str); 3] = [
         ("Ctrl+Enter", "保存描述"),
         ("Esc", "关闭详情面板"),
         ("Tab", "在字段间移动"),
-        ("Ctrl+D", "存为模板"),
     ];
 
     let mut card = widgets::card(p).child(card_header(

@@ -3018,7 +3018,7 @@ impl OrbitApp {
 
                     let review = entity.clone();
                     menu = menu.item(
-                        PopupMenuItem::new("周回顾")
+                        PopupMenuItem::new("项目回顾")
                             .icon(widgets::icon(icons::CLOCK, 16., p.muted))
                             .on_click(move |_, _window, cx| {
                                 review.update(cx, |this, cx| this.open_review(cx));
@@ -8395,6 +8395,10 @@ impl Render for OrbitApp {
                     cx.stop_propagation();
                 } else if modifiers.control && key == "r" {
                     this.reload(cx);
+                    cx.stop_propagation();
+                } else if modifiers.control && key == "," {
+                    this.page = Page::Settings;
+                    cx.notify();
                     cx.stop_propagation();
                 } else if (key == "?" || (key == "/" && modifiers.shift))
                     && !modifiers.control

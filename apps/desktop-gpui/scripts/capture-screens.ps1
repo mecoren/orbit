@@ -1,4 +1,4 @@
-# GPUI 验收截图批采（Windows 本机；锁屏会话也可用 PrintWindow）
+﻿# GPUI 验收截图批采（Windows 本机；锁屏会话也可用 PrintWindow）
 #
 # 用法：powershell -ExecutionPolicy Bypass -File scripts/capture-screens.ps1 `
 #          -DataDir target/tmp/perf-20k -OutDir ../../docs/screenshots/gpui/2026-12-05-final
@@ -17,11 +17,32 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
 public class OrbitShot {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int count);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr extraData);
+    /// GPUI 的 DirectComposition 窗口在 Process.MainWindowHandle 上恒为 0；
+    /// 按 PID + 窗口类名前缀 "Zed" + 可见性枚举顶层窗口拿到真实句柄。
+    public static IntPtr ForProcess(uint processId) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((handle, extra) => {
+            uint owner;
+            GetWindowThreadProcessId(handle, out owner);
+            if (owner != processId || !IsWindowVisible(handle)) return true;
+            var name = new StringBuilder(256);
+            GetClassName(handle, name, 256);
+            if (name.ToString().StartsWith("Zed")) { found = handle; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
 }
 "@
 
@@ -59,7 +80,12 @@ $scenarios = @(
     @{ Name = "25-settings-conflicts"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "conflicts" } },
     @{ Name = "26-settings-notifications"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "notifications" } },
     @{ Name = "27-settings-diagnostics"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "diagnostics" } },
-    @{ Name = "28-settings-about"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "about" } }
+    @{ Name = "28-settings-about"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "about" } },
+    @{ Name = "29-logbook"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "list"; ORBIT_START_QUICK_VIEW = "done" } },
+    @{ Name = "30-archived-projects"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_ARCHIVED_OPEN = "1" } },
+    @{ Name = "31-about-changelog"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "changelog" } },
+    @{ Name = "32-about-licenses"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "licenses" } },
+    @{ Name = "33-about-components"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components" } }
 )
 
 $ok = 0
@@ -67,7 +93,7 @@ $failed = 0
 foreach ($scenario in $scenarios) {
     Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 700
-    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
+    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
     $env:ORBIT_DATA_DIR = $dataPath
     $env:ORBIT_OPAQUE_WINDOW = "1"
     $env:RUST_LOG = "error"
@@ -76,13 +102,15 @@ foreach ($scenario in $scenarios) {
     $p = Start-Process -FilePath $exePath -PassThru `
         -RedirectStandardOutput "target/tmp/capture-$($scenario.Name).out" `
         -RedirectStandardError "target/tmp/capture-$($scenario.Name).err"
+    $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 200; $i++) {
         Start-Sleep -Milliseconds 40
         $p.Refresh()
         if ($p.HasExited) { break }
-        if ($p.MainWindowHandle -ne 0) { break }
+        $hwnd = [OrbitShot]::ForProcess([uint32]$p.Id)
+        if ($hwnd -ne [IntPtr]::Zero) { break }
     }
-    if ($p.HasExited -or $p.MainWindowHandle -eq 0) {
+    if ($p.HasExited -or $hwnd -eq [IntPtr]::Zero) {
         Write-Host "[capture] FAIL $($scenario.Name): window not created"
         $failed++
         continue
@@ -90,13 +118,13 @@ foreach ($scenario in $scenarios) {
     Start-Sleep -Milliseconds $SettleMs
     $p.Refresh()
     $rect = New-Object OrbitShot+RECT
-    [OrbitShot]::GetWindowRect($p.MainWindowHandle, [ref]$rect) | Out-Null
+    [OrbitShot]::GetWindowRect($hwnd, [ref]$rect) | Out-Null
     $w = $rect.Right - $rect.Left
     $h = $rect.Bottom - $rect.Top
     $bmp = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $hdc = $g.GetHdc()
-    $printed = [OrbitShot]::PrintWindow($p.MainWindowHandle, $hdc, 2)
+    $printed = [OrbitShot]::PrintWindow($hwnd, $hdc, 2)
     $g.ReleaseHdc($hdc)
     $g.Dispose()
     $file = Join-Path $outPath "$($scenario.Name).png"

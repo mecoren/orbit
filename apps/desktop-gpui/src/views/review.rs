@@ -286,7 +286,7 @@ impl Render for ReviewCenter {
                                     .text_size(px(FONT_LG))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.ink)
-                                    .child("周回顾"),
+                                    .child("项目回顾"),
                             )
                             .child(
                                 div().text_size(px(FONT_XS)).text_color(p.muted).child(
