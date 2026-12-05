@@ -409,6 +409,60 @@ fn saved_filter_conditions_match() {
 }
 
 #[test]
+fn logbook_groups_done_by_day_desc() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{DAY_MS, ListRow, build_list_rows, today_zero};
+    use orbit_gpui::state::{Prefs, QuickView, Selection};
+
+    let done_task = |id: i64, done_at: i64| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "done".into(),
+        done: 1,
+        done_at: Some(done_at),
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 100.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1_000 + id,
+        updated_at: 1_000 + id,
+    };
+    let today = today_zero();
+    let rows = build_list_rows(
+        &[
+            // 昨天完成（组 2），今早完成（组 1 内较早），上午完成（组 1 内较晚）。
+            done_task(1, today - DAY_MS + 3_600_000),
+            done_task(2, today + 3_600_000),
+            done_task(3, today + 7_200_000),
+        ],
+        Selection::QuickView(QuickView::Done),
+        &Prefs::default(),
+        "",
+        &Default::default(),
+    );
+
+    assert!(
+        matches!(&rows[0], ListRow::DoneDay { label, count: 2, .. } if label == "今天"),
+        "最新完成日应排在最前，且今天组含两条"
+    );
+    assert!(matches!(&rows[1], ListRow::Task(task) if task.id == 3));
+    assert!(matches!(&rows[2], ListRow::Task(task) if task.id == 2));
+    assert!(
+        matches!(&rows[3], ListRow::DoneDay { label, count: 1, .. } if label != "今天"),
+        "昨天组应带具体日期与条数"
+    );
+    assert!(matches!(&rows[4], ListRow::Task(task) if task.id == 1));
+}
+
+#[test]
 fn midpoint_positions() {
     use orbit_gpui::logic::midpoint;
     assert_eq!(midpoint(None, None), 50_000.0);

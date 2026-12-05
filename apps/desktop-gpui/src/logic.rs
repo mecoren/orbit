@@ -214,6 +214,15 @@ pub enum ListRow {
         /// true = 红色逾期段头（bg-destructive/5）
         overdue: bool,
     },
+    /// Logbook 完成日头（与 Tauri `logbook-view.tsx` 同款：勾选图标 + 日期 + N 条）。
+    ///
+    /// 单独成变体而非复用 [ListRow::Header]：Logbook 日头没有折叠语义、
+    /// 不做逾期红底，与列表分段头是两套版式，复用会把两者绑死。
+    DoneDay {
+        key: String,
+        label: String,
+        count: usize,
+    },
     Task(TodoTaskListItem),
 }
 
@@ -232,6 +241,63 @@ pub fn count_visible(
         .iter()
         .filter(|task| is_visible(task, selection, prefs, keyword, today_zero))
         .count() as i64
+}
+
+/// 完成日头的日期文案：今天 →「今天」，其余 →「M月d日 星期X」。
+///
+/// 与 Tauri `logbook-view.tsx` 的 `dayHeadLabel` 同口径（date-fns `EEEE` 中文）。
+fn logbook_day_label(day: i64, today_day: i64) -> String {
+    if day == today_day {
+        return "今天".to_string();
+    }
+    const WEEKDAYS: [&str; 7] = [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ];
+    let ce = (day + 719_163).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    match chrono::NaiveDate::from_num_days_from_ce_opt(ce) {
+        Some(date) => {
+            let weekday = WEEKDAYS[date.weekday().num_days_from_monday() as usize];
+            format!("{}月{}日 {weekday}", date.month(), date.day())
+        }
+        None => "更早".to_string(),
+    }
+}
+
+/// Logbook 打平序列：[完成日头 + 任务行]。
+///
+/// 组序 = 完成日倒序（最近的一天在前）；组内 = `done_at` 倒序，同一时刻按 id
+/// 倒序稳定收尾。`done_at` 缺失的脏行归入「更早」并沉到最后，不丢行。
+fn build_logbook_rows(tasks: Vec<TodoTaskListItem>, today_zero: i64) -> Vec<ListRow> {
+    let today_day = local_day_index(today_zero).unwrap_or(0);
+    let mut groups: std::collections::BTreeMap<i64, Vec<TodoTaskListItem>> = Default::default();
+    for task in tasks {
+        let day = task.done_at.and_then(local_day_index).unwrap_or(i64::MIN);
+        groups.entry(day).or_default().push(task);
+    }
+    let total: usize = groups.values().map(Vec::len).sum();
+    let mut rows = Vec::with_capacity(total + groups.len());
+    for (day, mut items) in groups.into_iter().rev() {
+        items.sort_by(|left, right| {
+            right
+                .done_at
+                .unwrap_or(0)
+                .cmp(&left.done_at.unwrap_or(0))
+                .then_with(|| right.id.cmp(&left.id))
+        });
+        rows.push(ListRow::DoneDay {
+            key: format!("done-day-{day}"),
+            label: logbook_day_label(day, today_day),
+            count: items.len(),
+        });
+        rows.extend(items.into_iter().map(ListRow::Task));
+    }
+    rows
 }
 
 pub fn build_list_rows(
@@ -254,7 +320,10 @@ pub fn build_list_rows(
     let view = selection.quick_view();
 
     if view == Some(QuickView::Done) {
-        rows.extend(visible.into_iter().map(ListRow::Task));
+        // Logbook（Tauri `logbook-view.tsx`）：完成日倒序分组、组内完成时刻倒序。
+        // 不复用 prefs 排序档——完成历史按「最近成就排最前」是固定语义，
+        // 与列表排序偏好无关。
+        rows.extend(build_logbook_rows(visible, today_zero));
         return rows;
     }
 
@@ -364,6 +433,55 @@ mod tests {
             &Default::default(),
         );
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn logbook_groups_done_by_local_day_desc() {
+        let today = today_zero();
+        let mut older = task(1, 1);
+        older.done_at = Some(today - DAY_MS + 3_600_000);
+        let mut today_early = task(2, 1);
+        today_early.done_at = Some(today + 3_600_000);
+        let mut today_late = task(3, 1);
+        today_late.done_at = Some(today + 7_200_000);
+        let rows = build_list_rows(
+            &[older, today_early, today_late],
+            Selection::QuickView(QuickView::Done),
+            &Prefs::default(),
+            "",
+            &Default::default(),
+        );
+        assert!(matches!(
+            &rows[0],
+            ListRow::DoneDay { label, count: 2, .. } if label == "今天"
+        ));
+        assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 3));
+        assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
+        assert!(matches!(
+            &rows[3],
+            ListRow::DoneDay { count: 1, label, .. } if label != "今天"
+        ));
+        assert!(matches!(&rows[4], ListRow::Task(t) if t.id == 1));
+    }
+
+    #[test]
+    fn logbook_puts_missing_done_at_under_earlier_last() {
+        let today = today_zero();
+        let mut done_today = task(1, 1);
+        done_today.done_at = Some(today + 3_600_000);
+        let mut legacy = task(2, 1);
+        legacy.done_at = None;
+        let rows = build_list_rows(
+            &[legacy, done_today],
+            Selection::QuickView(QuickView::Done),
+            &Prefs::default(),
+            "",
+            &Default::default(),
+        );
+        assert!(matches!(&rows[0], ListRow::DoneDay { label, .. } if label == "今天"));
+        assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
+        assert!(matches!(&rows[2], ListRow::DoneDay { label, .. } if label == "更早"));
+        assert!(matches!(&rows[3], ListRow::Task(t) if t.id == 2));
     }
 
     #[test]

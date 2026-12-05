@@ -2423,7 +2423,7 @@ impl OrbitApp {
             .iter()
             .filter_map(|row| match row {
                 ListRow::Task(task) => Some(task.clone()),
-                ListRow::Header { .. } => None,
+                ListRow::Header { .. } | ListRow::DoneDay { .. } => None,
             })
             .collect()
     }
@@ -3882,11 +3882,18 @@ impl OrbitApp {
 
         // 虚拟列表：只渲染可见行（分组头 30 / 任务行 36），10k 行不建全量 Element。
         let body: AnyElement = if rows.is_empty() {
+            let logbook = self.selection.quick_view() == Some(QuickView::Done);
             widgets::empty_state(
                 &p,
                 icons::INBOX,
-                "没有符合条件的任务",
-                if self.keyword.is_empty() {
+                if logbook {
+                    "还没有完成记录"
+                } else {
+                    "没有符合条件的任务"
+                },
+                if logbook {
+                    "完成的任务会按完成日归档在这里，形成你的完成历史"
+                } else if self.keyword.is_empty() {
                     "在右上角的输入框里输入任务标题，回车即可创建。"
                 } else {
                     "换个关键词，或清空搜索后再看看。"
@@ -3899,6 +3906,7 @@ impl OrbitApp {
                 .map(|row| {
                     let height = match row {
                         ListRow::Header { .. } => GROUP_HEADER_HEIGHT,
+                        ListRow::DoneDay { .. } => 34.,
                         ListRow::Task(_) => ROW_HEIGHT,
                     };
                     size(px(1280.), px(height))
@@ -4009,6 +4017,9 @@ impl OrbitApp {
                 count,
                 overdue,
             }) => self.group_header(&p, key, label, *count, *overdue, cx),
+            Some(ListRow::DoneDay { label, count, .. }) => {
+                self.logbook_day_header(&p, label, *count)
+            }
             Some(ListRow::Task(task)) => self.task_row(&p, TableLayout::List, task, cx),
             None => div().into_any_element(),
         }
@@ -4148,6 +4159,42 @@ impl OrbitApp {
                     .text_color(p.faint)
                     .child(format!("{count}")),
             )
+            .into_any_element()
+    }
+
+    /// Logbook 完成日头：勾选图标 + 日期（今天为强调色胶囊）+ N 条 + 分隔线。
+    ///
+    /// 与 Tauri `logbook-view.tsx` 的日头同版式；高度 34 介于段头 30 与行 36
+    /// 之间，避免与列表分段头（带折叠箭头与整行底色）混淆。
+    fn logbook_day_header(&self, p: &Palette, label: &str, count: usize) -> AnyElement {
+        let is_today = label == "今天";
+        let mut tag = div()
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(RADIUS))
+            .text_size(px(FONT_XS))
+            .font_weight(FontWeight::MEDIUM);
+        tag = if is_today {
+            tag.bg(p.accent).text_color(p.on_accent)
+        } else {
+            tag.text_color(p.muted)
+        };
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(SPACE_MD))
+            .h(px(34.))
+            .px(px(SPACE_LG))
+            .child(widgets::icon(icons::CIRCLE_CHECK, ICON_SM, p.ok))
+            .child(tag.child(label.to_string()))
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!("{count} 条")),
+            )
+            .child(div().flex_1().h(px(1.)).bg(p.stroke))
             .into_any_element()
     }
 
