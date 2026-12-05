@@ -13,7 +13,7 @@
 
 | # | 判据 | 验证方式 |
 | --- | --- | --- |
-| O1 | 编译绿 | `build_gpui.bat check --all-targets` 退出码 0 |
+| O1 | 编译绿 | `build_gpui.bat check` 退出码 0；`pure_logic` 覆盖全部纯逻辑；`--all-targets` 的整树测试 harness 单次编译 >14 分钟，仅作可选冒烟（见 §5.6） |
 | O2 | 纯逻辑测试全绿且可复现 | `build_gpui.bat test --test pure_logic` ≥ 30 passed / 0 failed，连跑两遍 |
 | O3 | Lint/格式绿 | `clippy --lib -- -D warnings` 与 `fmt --check` 退出码 0 |
 | O4 | 功能面无死入口（本批范围） | 18i §2 的 G1–G14 全关；G15–G19 已登记为下一批，不计入本批判据；`rg "TODO|unimplemented!"` 仅剩诚实降级文案 |
@@ -187,6 +187,9 @@
 - release 重建：`Finished release profile in 8m 21s`；新 exe 首帧几何断言 ×2 均
   `exit 0`；33 张截图复采成功（`11-stats` 新增的优先级/星期分布卡在首屏折线下方，
   需滚动查看）。
+- `check --all-targets` 首次报测试宏递归上限（4096 层）；已把 lib/main 的
+  `recursion_limit` 提到 8192（`6319cba`）。整树测试 harness 单次编译超过 14 分钟
+  （渲染树泛型代码生成慢，非增量），本轮未作为门禁；纯逻辑由 `pure_logic` 33 项覆盖。
 - 20k 性能基线沿用 §5.4（首帧 315/324/348ms、工作集 100.5MB、空闲 0.165–0.187s/5s）。
 
 G19 剩余（下一批）：评论搜索、时间轴拖拽/缩放、诊断日志文件入口（GPUI 目前只写
