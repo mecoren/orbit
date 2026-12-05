@@ -78,6 +78,48 @@ pub fn attachments_dir() -> String {
         .into_owned()
 }
 
+/// 日志目录：优先 `ORBIT_LOG_DIR`（排障时可重定向），否则数据目录下的 `logs/`。
+pub fn resolve_log_dir(data_dir: &Path) -> PathBuf {
+    if let Some(custom) = std::env::var_os("ORBIT_LOG_DIR") {
+        let custom = PathBuf::from(custom);
+        if custom.is_absolute() {
+            return custom;
+        }
+    }
+    data_dir.join("logs")
+}
+
+/// 日志目录下的一个文件（体积与绝对路径），供设置页「诊断日志」只读展示。
+#[derive(Debug, Clone)]
+pub struct LogFile {
+    pub name: String,
+    pub size: u64,
+    pub path: PathBuf,
+}
+
+/// 列出日志目录中的文件：只认普通文件、不跟符号链接，目录缺失时返回空表。
+pub fn list_log_files(dir: &Path) -> Vec<LogFile> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<LogFile> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            Some(LogFile {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                size: metadata.len(),
+                path: entry.path(),
+            })
+        })
+        .collect();
+    files.sort_by(|a, b| b.name.cmp(&a.name));
+    files
+}
+
 /// 启动结果：已设置主密码则停在解锁页，否则直接打开明文库并装载首屏快照。
 // Ready 分支内联 7 路快照（含 Vec/HashMap），与空分支体积差 200+ 字节；
 // 装箱会把每次启动的构造变成两次分配，而 BootOutcome 单次构造即丢弃，

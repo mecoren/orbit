@@ -14,6 +14,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -277,8 +278,13 @@ pub struct SettingsPage {
     section: SettingsSection,
     /// 分区搜索框（只过滤左侧导航，不改变当前内容）。
     section_search: Entity<InputState>,
-    /// 未引用附件数（None = 尚未扫描）。
-    unused_attachments: Option<usize>,
+    /// 未引用附件清单（None = 尚未扫描）。
+    unused_attachments: Option<Vec<orbit_core::api::asset_api::UnusedAttachmentView>>,
+    /// 已勾选的未引用附件 hash。
+    unused_selected: HashSet<String>,
+    /// 诊断日志目录与实际文件（只读；进入诊断分区后展示）。
+    log_dir: PathBuf,
+    log_files: Vec<service::LogFile>,
     /// 明文导出是否排除软删墓碑行（默认排除）。
     export_exclude_deleted: bool,
     /// 同步冲突记录（仅本地留档，不随同步）。
@@ -292,6 +298,8 @@ pub struct SettingsPage {
     confirm_clear_conflicts: bool,
     /// 清理未引用附件的行内确认态。
     confirm_clean_unused: bool,
+    /// 待确认删除的附件 hash（行内二次确认的载荷）。
+    pending_unused: Option<Vec<String>>,
     /// 待办偏好：回收站保留天数 / 每日摘要开关与时刻（进入分区时懒加载）。
     trash_retention: i64,
     todo_prefs_loaded: bool,
@@ -436,6 +444,8 @@ impl SettingsPage {
         let mut settings = settings::load();
         settings.font_size_level = settings.font_size_level.min(4);
         let data_dir = service::resolve_data_dir();
+        let log_dir = service::resolve_log_dir(&data_dir);
+        let log_files = service::list_log_files(&log_dir);
         let text = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
@@ -599,8 +609,12 @@ impl SettingsPage {
             section_message: None,
             section_search,
             unused_attachments: None,
+            unused_selected: HashSet::new(),
+            log_dir,
+            log_files,
             export_exclude_deleted: true,
             confirm_clean_unused: false,
+            pending_unused: None,
             trash_retention: 30,
             todo_prefs_loaded: false,
             digest_enabled: false,
@@ -2716,7 +2730,7 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// 扫描未引用附件（账本行无存活任务关联；只读）。
+    /// 扫描未引用附件（账本行无存活任务关联；只读），清单供逐项勾选清理。
     fn scan_unused_attachments(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -2727,7 +2741,6 @@ impl SettingsPage {
                 .spawn(async move {
                     orbit_core::api::asset_api::list_unused_attachments(&pool)
                         .await
-                        .map(|rows| rows.len())
                         .map_err(|error| error.to_string())
                 })
                 .await
@@ -2735,8 +2748,12 @@ impl SettingsPage {
                 .and_then(|result| result);
             this.update(cx, |this, cx| {
                 match loaded {
-                    Ok(count) => {
-                        this.unused_attachments = Some(count);
+                    Ok(rows) => {
+                        let count = rows.len();
+                        this.unused_attachments = Some(rows);
+                        this.unused_selected.clear();
+                        this.pending_unused = None;
+                        this.confirm_clean_unused = false;
                         this.section_message = Some(if count == 0 {
                             "没有未引用的附件".into()
                         } else {
@@ -2752,28 +2769,71 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 清理未引用附件（执行时 core 复核关联，避免过期清单误删活跃附件）。
+    /// 勾选/取消一个未引用附件。
+    fn toggle_unused_selection(&mut self, hash: &str, cx: &mut Context<Self>) {
+        if self.unused_selected.contains(hash) {
+            self.unused_selected.remove(hash);
+        } else {
+            self.unused_selected.insert(hash.to_string());
+        }
+        cx.notify();
+    }
+
+    /// 全选/取消全选未引用附件。
+    fn select_all_unused(&mut self, selected: bool, cx: &mut Context<Self>) {
+        self.unused_selected.clear();
+        if selected {
+            if let Some(rows) = &self.unused_attachments {
+                self.unused_selected
+                    .extend(rows.iter().map(|row| row.hash.clone()));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 是否已全选未引用附件。
+    fn unused_all_selected(&self) -> bool {
+        self.unused_attachments.as_ref().is_some_and(|rows| {
+            !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|row| self.unused_selected.contains(&row.hash))
+        })
+    }
+
+    /// 发起删除：先记下待删 hash 并展开行内二次确认。
+    fn request_clean_unused(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
+        if hashes.is_empty() {
+            return;
+        }
+        self.pending_unused = Some(hashes);
+        self.confirm_clean_unused = true;
+        cx.notify();
+    }
+
+    /// 删除确认的未引用附件（执行时 core 复核关联，避免过期清单误删活跃附件）。
     fn clean_unused_attachments(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let Some(hashes) = self.pending_unused.take() else {
+            return;
+        };
+        self.confirm_clean_unused = false;
+        if hashes.is_empty() {
+            cx.notify();
+            return;
+        }
         let handle = self.service.clone();
         let attachments = self
             .data_dir
             .join("attachments")
             .to_string_lossy()
             .into_owned();
-        self.confirm_clean_unused = false;
+        let removing = hashes.clone();
         cx.spawn(async move |this, cx| {
             let cleaned = handle
                 .spawn(async move {
-                    let rows = orbit_core::api::asset_api::list_unused_attachments(&pool)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    let hashes: Vec<String> = rows.into_iter().map(|row| row.hash).collect();
-                    if hashes.is_empty() {
-                        return Ok::<usize, String>(0);
-                    }
                     orbit_core::api::asset_api::delete_unused_attachments(
                         &pool,
                         &attachments,
@@ -2789,7 +2849,12 @@ impl SettingsPage {
                 match cleaned {
                     Ok(count) => {
                         this.section_message = Some(format!("已清理 {count} 个未引用附件"));
-                        this.unused_attachments = Some(0);
+                        if let Some(rows) = this.unused_attachments.as_mut() {
+                            rows.retain(|row| !removing.contains(&row.hash));
+                        }
+                        for hash in &removing {
+                            this.unused_selected.remove(hash);
+                        }
                     }
                     Err(error) => this.error = Some(format!("清理附件失败：{error}")),
                 }
@@ -2798,6 +2863,21 @@ impl SettingsPage {
             .ok();
         })
         .detach();
+    }
+
+    /// 重扫日志目录（只读，供诊断分区刷新）。
+    fn refresh_log_files(&mut self, cx: &mut Context<Self>) {
+        self.log_dir = service::resolve_log_dir(&self.data_dir);
+        self.log_files = service::list_log_files(&self.log_dir);
+        cx.notify();
+    }
+
+    /// 用系统文件管理器打开日志文件/目录。
+    fn open_log_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.error = open_in_file_manager(&path)
+            .err()
+            .map(|err| format!("打开日志失败：{err}"));
+        cx.notify();
     }
 
     /// 同步冲突记录（本地留档；`unresolved` 行可恢复为败方版本或忽略）。
@@ -3591,7 +3671,7 @@ impl SettingsPage {
     }
 
     /// 诊断分区：core 诊断快照（库体积 / 表行数 / 墓碑 / 附件缓存）。
-    fn diagnostics_card(&mut self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
+    fn diagnostics_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut card = widgets::card(p).child(card_header(
             p,
             "诊断",
@@ -3655,6 +3735,86 @@ impl SettingsPage {
                     },
                 ));
             }
+        }
+        card = card.child(section_subtitle(p, "诊断日志")).child(
+            row_frame(p, false)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child(SharedString::from(
+                            self.log_dir.to_string_lossy().into_owned(),
+                        )),
+                )
+                .child(
+                    widgets::button(p, "settings-log-refresh", "刷新", ButtonKind::Ghost).on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_log_files(cx)),
+                    ),
+                )
+                .child(
+                    widgets::button(
+                        p,
+                        "settings-log-open-dir",
+                        "打开目录",
+                        ButtonKind::Secondary,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.open_log_path(this.log_dir.clone(), cx)
+                        },
+                    )),
+                ),
+        );
+        if self.log_files.is_empty() {
+            card = card.child(empty_row(
+                p,
+                "日志目录暂无文件；日志写入 stderr 时可设置 ORBIT_LOG_DIR 归集。",
+            ));
+        } else {
+            let mut logs = div().flex().flex_col();
+            for file in &self.log_files {
+                let path = file.path.clone();
+                logs = logs.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .px(px(SPACE_LG))
+                        .py(px(6.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.ink)
+                                .child(SharedString::from(file.name.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(SharedString::from(format_bytes(file.size as i64))),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                format!("settings-log-open-{}", file.name),
+                                "打开",
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.open_log_path(path.clone(), cx)
+                                },
+                            )),
+                        ),
+                );
+            }
+            card = card.child(logs);
         }
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
@@ -3725,6 +3885,104 @@ impl SettingsPage {
     }
 
     /// 数据分区：只读信息 + 打开数据目录。
+    /// 未引用附件清单：全选行 + 逐项（名称/大小/本地缓存徽标/移除）。
+    fn unused_attachments_block(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(rows) = self.unused_attachments.as_ref() else {
+            return div().into_any_element();
+        };
+        if rows.is_empty() {
+            return div().into_any_element();
+        }
+        let all_selected = self.unused_all_selected();
+        let total_bytes: i64 = rows.iter().map(|row| row.size_bytes).sum();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(6.))
+                    .child(
+                        widgets::checkbox(p, all_selected, p.accent)
+                            .id("settings-unused-check-all")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                let next = !this.unused_all_selected();
+                                this.select_all_unused(next, cx);
+                            })),
+                    )
+                    .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
+                        SharedString::from(format!(
+                            "全选 {} 项 · 共 {}",
+                            rows.len(),
+                            format_bytes(total_bytes)
+                        )),
+                    )),
+            );
+        for row in rows {
+            let hash_for_toggle = row.hash.clone();
+            let hash_for_remove = row.hash.clone();
+            let selected = self.unused_selected.contains(&row.hash);
+            let cached = row.is_local_cached != 0;
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(6.))
+                    .child(
+                        widgets::checkbox(p, selected, p.accent)
+                            .id(format!("settings-unused-check-{}", row.hash))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.toggle_unused_selection(&hash_for_toggle, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.ink)
+                            .child(SharedString::from(row.original_name.clone())),
+                    )
+                    .when(cached, |line| {
+                        line.child(
+                            div()
+                                .text_size(px(FONT_TINY))
+                                .text_color(p.muted)
+                                .child("本地缓存"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child(SharedString::from(format_bytes(row.size_bytes))),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            format!("settings-unused-remove-{}", row.hash),
+                            "移除",
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.request_clean_unused(vec![hash_for_remove.clone()], cx);
+                            },
+                        )),
+                    ),
+            );
+        }
+        list.into_any_element()
+    }
+
     fn data_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let dir = self.data_dir.to_string_lossy().into_owned();
         let settings_file = settings::settings_path()
@@ -3735,6 +3993,12 @@ impl SettingsPage {
             "{} 个任务 · {} 个项目 · {} 个标签",
             stats.tasks, stats.projects, stats.labels
         );
+        let unused_count = self.unused_attachments.as_ref().map(|rows| rows.len());
+        let unused_selected = self.unused_selected.len();
+        let unused_pending = self
+            .pending_unused
+            .as_ref()
+            .map_or(0, |hashes| hashes.len());
 
         widgets::card(p)
             .child(card_header(
@@ -3835,14 +4099,17 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(SPACE_MD))
                         .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                            match self.unused_attachments {
+                            match unused_count {
                                 Some(0) => "没有未引用附件".to_string(),
                                 Some(count) => format!("{count} 个未引用附件"),
                                 None => "尚未扫描".to_string(),
                             },
                         ))
                         .when(self.confirm_clean_unused, |row| {
-                            row.child(
+                            row.child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
+                                SharedString::from(format!("确认删除 {unused_pending} 项？")),
+                            ))
+                            .child(
                                 widgets::button(
                                     p,
                                     "settings-unused-cancel",
@@ -3851,6 +4118,7 @@ impl SettingsPage {
                                 )
                                 .on_click(cx.listener(
                                     |this, _: &ClickEvent, _window, cx| {
+                                        this.pending_unused = None;
                                         this.confirm_clean_unused = false;
                                         cx.notify();
                                     },
@@ -3860,7 +4128,7 @@ impl SettingsPage {
                                 widgets::button(
                                     p,
                                     "settings-unused-confirm",
-                                    "确认清理",
+                                    "确认删除",
                                     ButtonKind::DangerGhost,
                                 )
                                 .on_click(cx.listener(
@@ -3885,19 +4153,42 @@ impl SettingsPage {
                                 )),
                             )
                             .when(
-                                self.unused_attachments.is_some_and(|count| count > 0),
+                                unused_count.is_some_and(|count| count > 0),
                                 |row| {
                                     row.child(
                                         widgets::button(
                                             p,
-                                            "settings-unused-clean",
-                                            "清理",
+                                            "settings-unused-clean-selected",
+                                            format!("删除选中（{unused_selected}）"),
                                             ButtonKind::DangerGhost,
                                         )
                                         .on_click(
                                             cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                                this.confirm_clean_unused = true;
-                                                cx.notify();
+                                                let hashes: Vec<String> =
+                                                    this.unused_selected.iter().cloned().collect();
+                                                this.request_clean_unused(hashes, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        widgets::button(
+                                            p,
+                                            "settings-unused-clean",
+                                            "全部删除",
+                                            ButtonKind::DangerGhost,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                let hashes: Vec<String> = this
+                                                    .unused_attachments
+                                                    .as_ref()
+                                                    .map(|rows| {
+                                                        rows.iter()
+                                                            .map(|row| row.hash.clone())
+                                                            .collect()
+                                                    })
+                                                    .unwrap_or_default();
+                                                this.request_clean_unused(hashes, cx)
                                             }),
                                         ),
                                     )
@@ -3906,6 +4197,9 @@ impl SettingsPage {
                         }),
                 ),
             )
+            .when(unused_count.is_some_and(|count| count > 0), |card| {
+                card.child(self.unused_attachments_block(p, cx))
+            })
             .child(
                 row_frame(p, false).child(label_cell(p, "明文导出")).child(
                     div()
