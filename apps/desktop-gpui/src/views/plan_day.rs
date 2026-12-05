@@ -170,6 +170,54 @@ impl PlanDayDialog {
         .detach();
     }
 
+    /// 保存当前工作时段到 core 排程偏好（下次打开沿用）。
+    fn save_prefs(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let start = parse_clock(&self.start_input.read(cx).value());
+        let end = parse_clock(&self.end_input.read(cx).value());
+        let (Some(start), Some(end)) = (start, end) else {
+            self.message = Some("工作时段格式应为 HH:MM".into());
+            cx.notify();
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let mut prefs = day_planner_api::get_day_plan_prefs(&pool)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    prefs.work_start_minute = start;
+                    prefs.work_end_minute = end;
+                    day_planner_api::set_day_plan_prefs(&pool, &prefs)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(prefs) => {
+                        this.message = Some(
+                            format!(
+                                "作息已保存：{}–{}",
+                                minutes_to_clock(prefs.work_start_minute),
+                                minutes_to_clock(prefs.work_end_minute)
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 应用勾选的槽位（core 单事务；成功后发事件让宿主 reload）。
     fn apply(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
@@ -293,6 +341,12 @@ impl Render for PlanDayDialog {
                         ),
                 )
                 .child(div().flex_1())
+                .child(
+                    widgets::button(&p, "plan-day-save-prefs", "保存作息", ButtonKind::Ghost)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| this.save_prefs(cx)),
+                        ),
+                )
                 .child(
                     widgets::button(&p, "plan-day-recompute", "重新排程", ButtonKind::Secondary)
                         .on_click(

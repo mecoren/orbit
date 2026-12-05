@@ -163,6 +163,92 @@ impl TriageDialog {
         self.write_due(task.id, Some(due), cx);
     }
 
+    /// 定明天：due_date = 明天零点。
+    fn due_tomorrow(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.current().cloned() else {
+            return;
+        };
+        let due = service::local_today_zero() + 86_400_000;
+        self.write_due(task.id, Some(due), cx);
+    }
+
+    /// 清除截止日期。
+    fn clear_due(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.current().cloned() else {
+            return;
+        };
+        self.write_due(task.id, None, cx);
+    }
+
+    /// 优先级循环：无 → 低 → 中 → 高 → 紧急 → 立即 → 无。
+    fn cycle_priority(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.current().cloned() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let priority = (task.priority + 1) % 6;
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::set_task_priority(&pool, task.id, priority).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    if let Some(task) = this.queue.first_mut() {
+                        task.priority = priority;
+                    }
+                    this.message = Some(
+                        format!(
+                            "优先级：{}",
+                            crate::state::PRIORITY_LABELS[priority as usize]
+                        )
+                        .into(),
+                    );
+                    cx.emit(TriageEvent::Changed);
+                }
+                Err(error) => this.message = Some(error.into()),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 删除当前任务（软删进回收站）。
+    fn delete_current(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.current().cloned() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::delete_task(&pool, task.id).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.queue.retain(|item| item.id != task.id);
+                    this.handled += 1;
+                    cx.emit(TriageEvent::Changed);
+                    if this.queue.is_empty() {
+                        this.open = false;
+                        cx.emit(TriageEvent::Closed);
+                    }
+                }
+                Err(error) => this.message = Some(error.into()),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// 跳过：不写库，只把队首移到队尾（本轮不再看到它）。
     fn skip(&mut self, cx: &mut Context<Self>) {
         if !self.queue.is_empty() {
@@ -382,6 +468,60 @@ impl Render for TriageDialog {
                                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                         this.skip(cx)
                                     })),
+                            ),
+                    );
+                    let priority_label = self
+                        .current()
+                        .map(|task| {
+                            crate::state::PRIORITY_LABELS
+                                .get(task.priority as usize)
+                                .copied()
+                                .unwrap_or("无")
+                        })
+                        .unwrap_or("无");
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                widgets::button(&p, "triage-tomorrow", "定明天", ButtonKind::Ghost)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.due_tomorrow(cx)
+                                    })),
+                            )
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "triage-clear-due",
+                                    "清除日期",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| this.clear_due(cx),
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "triage-priority",
+                                    format!("优先级：{priority_label}"),
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| this.cycle_priority(cx),
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    &p,
+                                    "triage-delete",
+                                    "删除",
+                                    ButtonKind::DangerGhost,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| this.delete_current(cx),
+                                )),
                             ),
                     );
                 }

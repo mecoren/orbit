@@ -621,6 +621,18 @@ pub async fn set_task_project(
         .map_err(|e| e.to_string())
 }
 
+/// 改任务优先级（分诊「优先级」循环用）。
+pub async fn set_task_priority(pool: &SqlitePool, id: i64, priority: i32) -> Result<(), String> {
+    let input = TodoTaskUpdateInput {
+        priority: Some(priority),
+        ..empty_task_update()
+    };
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// 改任务截止日期（分诊「定今天」用；`None` = 清除截止）。
 pub async fn set_task_due(pool: &SqlitePool, id: i64, due_date: Option<i64>) -> Result<(), String> {
     let input = TodoTaskUpdateInput {
@@ -1027,6 +1039,16 @@ pub fn sync_upgrade_v2(
         .map_err(|error| format!("[sync_crypto] {error}"))
 }
 
+/// 请求取消在途同步（协作式；下一检查点返回 Cancelled，已完成部分保留）。
+pub fn sync_cancel(engine: &orbit_core::cloud_sync::engine::SyncEngine) {
+    engine.cancel_token().cancel();
+}
+
+/// 是否有同步正在运行。
+pub fn sync_is_running(engine: &orbit_core::cloud_sync::engine::SyncEngine) -> bool {
+    orbit_core::api::cloud_sync_api::is_running(engine)
+}
+
 /// 锁定同步加密：清除内存 Data Key 与引擎密码；本机 meta 保留，可再次解锁。
 pub fn sync_lock(
     svc: &orbit_core::sync_crypto::SyncCryptoService,
@@ -1298,18 +1320,28 @@ pub async fn backup_export(
     Ok((path, result.file_size))
 }
 
-/// 明文导出（JSON / CSV）；返回内容与各表行数。
+/// 明文导出（JSON / CSV）；`exclude_deleted=false` 时包含墓碑行。
 pub async fn export_plaintext(
     pool: &SqlitePool,
     csv: bool,
+    exclude_deleted: bool,
 ) -> Result<orbit_core::api::plaintext_export_api::PlaintextExportResult, String> {
     use orbit_core::api::plaintext_export_api;
     let result = if csv {
-        plaintext_export_api::export_plaintext_csv(pool, true).await
+        plaintext_export_api::export_plaintext_csv(pool, exclude_deleted).await
     } else {
-        plaintext_export_api::export_plaintext_json(pool, true).await
+        plaintext_export_api::export_plaintext_json(pool, exclude_deleted).await
     };
     result.map_err(|error| format!("[export] 明文导出失败：{error}"))
+}
+
+/// 导出 ICS（RFC 5545 VTODO）：返回 (内容, 建议文件名, 字节数)。
+pub async fn export_ics(pool: &SqlitePool) -> Result<(String, String, usize), String> {
+    let result = orbit_core::api::ics_export_api::export_ics(pool)
+        .await
+        .map_err(|error| format!("[export] ICS 导出失败：{error}"))?;
+    let len = result.content.len();
+    Ok((result.content, result.suggested_filename, len))
 }
 
 /// CSV 导入预览（不写库）；只保留前 50 行供确认。

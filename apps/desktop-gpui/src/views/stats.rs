@@ -313,6 +313,8 @@ impl Render for StatsPage {
                     .child(self.heatmap_card(&p, data, cx))
                     .child(year_overview_card(&p, data))
                     .child(projects_card(&p, data))
+                    .child(priority_card(&p, data))
+                    .child(weekday_card(&p, data))
                     .into_any_element()
             }
             None => {
@@ -656,6 +658,189 @@ fn projects_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
         .w_full()
         .child(header)
         .child(body)
+        .into_any_element()
+}
+
+/// 优先级分布卡：六档的完成/未完成双段条（Tauri `stats-page.tsx` 同字段）。
+fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+    let mut counts = [(0i64, 0i64); 6];
+    for row in &data.by_priority {
+        if let Some(slot) = counts.get_mut(row.priority as usize) {
+            *slot = (row.done_count, row.pending_count);
+        }
+    }
+    let max_total = counts
+        .iter()
+        .map(|(done, pending)| done + pending)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let total: i64 = counts.iter().map(|(done, pending)| done + pending).sum();
+
+    let mut list = div().flex().flex_col().gap(px(SPACE_MD)).w_full();
+    for (priority, (done, pending)) in counts.into_iter().enumerate() {
+        let sum = done + pending;
+        if sum == 0 {
+            continue;
+        }
+        let color = theme::priority_color(priority as i32);
+        list = list.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_shrink_0()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.ink)
+                        .child(crate::state::PRIORITY_LABELS[priority]),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .h(px(DIST_BAR_HEIGHT))
+                        .rounded(px(RADIUS_PILL))
+                        .overflow_hidden()
+                        .bg(p.stroke.alpha(0.25))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(done as f32 / max_total as f32))
+                                .bg(color),
+                        )
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(pending as f32 / max_total as f32))
+                                .bg(color.opacity(0.28)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(64.))
+                        .flex_shrink_0()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(format!("{done}/{sum}")),
+                ),
+        );
+    }
+    let body = if total == 0 {
+        div()
+            .py(px(SPACE_XXL))
+            .text_size(px(FONT_XS))
+            .text_color(p.muted)
+            .child("暂无优先级分布")
+            .into_any_element()
+    } else {
+        list.into_any_element()
+    };
+    widgets::card(p)
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .p(px(SPACE_XL))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .text_size(px(FONT_MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child("优先级分布"),
+                )
+                .child(div().flex_1())
+                .child(widgets::count_pill(p, format!("{total} 个任务"))),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+/// 星期分布卡：周一至周日的完成数柱状（Tauri `stats-page.tsx` 同字段）。
+fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
+    let mut counts = [0i64; 7];
+    for row in &data.by_weekday {
+        if let Some(slot) = counts.get_mut(row.weekday as usize) {
+            *slot = row.done_count;
+        }
+    }
+    let max = counts.iter().copied().max().unwrap_or(0).max(1);
+    let total: i64 = counts.iter().sum();
+    let labels = ["一", "二", "三", "四", "五", "六", "日"];
+    let mut bars = div()
+        .flex()
+        .items_end()
+        .gap(px(SPACE_SM))
+        .h(px(96.))
+        .w_full();
+    for (index, count) in counts.into_iter().enumerate() {
+        let height = 8. + 72. * (count as f32 / max as f32);
+        bars = bars.child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .gap(px(SPACE_XS))
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(if count > 0 {
+                            count.to_string()
+                        } else {
+                            String::new()
+                        }),
+                )
+                .child(
+                    div()
+                        .w(px(18.))
+                        .h(px(height))
+                        .rounded(px(RADIUS))
+                        .bg(if count > 0 {
+                            p.accent
+                        } else {
+                            p.stroke.alpha(0.35)
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(labels[index]),
+                ),
+        );
+    }
+    widgets::card(p)
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .p(px(SPACE_XL))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .text_size(px(FONT_MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child("星期分布"),
+                )
+                .child(div().flex_1())
+                .child(widgets::count_pill(p, format!("已完成 {total}"))),
+        )
+        .child(bars)
         .into_any_element()
 }
 

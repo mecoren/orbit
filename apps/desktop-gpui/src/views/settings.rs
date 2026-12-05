@@ -279,11 +279,15 @@ pub struct SettingsPage {
     section_search: Entity<InputState>,
     /// 未引用附件数（None = 尚未扫描）。
     unused_attachments: Option<usize>,
+    /// 明文导出是否排除软删墓碑行（默认排除）。
+    export_exclude_deleted: bool,
     /// 同步冲突记录（仅本地留档，不随同步）。
     conflicts: Vec<orbit_core::api::sync_conflict_api::SyncConflict>,
     conflicts_loaded: bool,
     /// 冲突行内确认：(记录 id, true = 恢复 / false = 忽略)。
     confirm_conflict: Option<(i64, bool)>,
+    /// 展开字段 diff 的冲突记录 id。
+    conflict_expanded: Option<i64>,
     /// 清空冲突记录的行内确认。
     confirm_clear_conflicts: bool,
     /// 清理未引用附件的行内确认态。
@@ -595,6 +599,7 @@ impl SettingsPage {
             section_message: None,
             section_search,
             unused_attachments: None,
+            export_exclude_deleted: true,
             confirm_clean_unused: false,
             trash_retention: 30,
             todo_prefs_loaded: false,
@@ -624,6 +629,7 @@ impl SettingsPage {
             conflicts: Vec::new(),
             conflicts_loaded: false,
             confirm_conflict: None,
+            conflict_expanded: None,
             confirm_clear_conflicts: false,
             subscriptions: vec![section_search_sub],
         }
@@ -1128,10 +1134,11 @@ impl SettingsPage {
         let handle = self.service.clone();
         let label = extension.to_uppercase();
         let write_path = path.clone();
+        let exclude_deleted = self.export_exclude_deleted;
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
-                    let result = service::export_plaintext(&pool, csv).await?;
+                    let result = service::export_plaintext(&pool, csv, exclude_deleted).await?;
                     std::fs::write(&write_path, &result.content)
                         .map_err(|error| format!("写入导出文件失败：{error}"))?;
                     Ok::<_, String>((result.table_counts, result.content.len()))
@@ -1146,6 +1153,48 @@ impl SettingsPage {
                             "{label} 已导出：{rows} 行 / {bytes} 字节 → {}",
                             path.display()
                         ));
+                    }
+                    Err(error) => this.section_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 导出 ICS（VTODO 日历）：先选保存路径，再在后台生成内容并写文件。
+    fn export_ics(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(format!(
+                "orbit-{}.ics",
+                chrono::Local::now().format("%Y-%m-%d")
+            ))
+            .add_filter("ICS", &["ics"])
+            .save_file()
+        else {
+            return;
+        };
+        let handle = self.service.clone();
+        let write_path = path.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let (content, _suggested, _len) = service::export_ics(&pool).await?;
+                    std::fs::write(&write_path, &content)
+                        .map_err(|error| format!("写入 ICS 文件失败：{error}"))?;
+                    Ok::<_, String>(content.len())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(bytes) => {
+                        this.section_message =
+                            Some(format!("ICS 已导出：{bytes} 字节 → {}", path.display()));
                     }
                     Err(error) => this.section_message = Some(error),
                 }
@@ -3003,7 +3052,53 @@ impl SettingsPage {
                             );
                     }
                 }
+                row = row.child(
+                    widgets::button(
+                        p,
+                        ("conflict-diff", id as usize),
+                        if self.conflict_expanded == Some(id) {
+                            "收起"
+                        } else {
+                            "详情"
+                        },
+                        ButtonKind::Ghost,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.conflict_expanded =
+                                (this.conflict_expanded != Some(id)).then_some(id);
+                            cx.notify();
+                        },
+                    )),
+                );
                 card = card.child(row);
+                if self.conflict_expanded == Some(id) {
+                    let pretty = |raw: &str| {
+                        serde_json::from_str::<serde_json::Value>(raw)
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|_| "载荷损坏，无法解析".to_string())
+                    };
+                    card = card.child(
+                        div()
+                            .flex()
+                            .gap(px(SPACE_LG))
+                            .px(px(SPACE_LG))
+                            .py(px(SPACE_MD))
+                            .border_b_1()
+                            .border_color(p.stroke)
+                            .bg(p.background)
+                            .child(conflict_payload_column(
+                                p,
+                                "本机被覆盖的版本",
+                                &pretty(&conflict.loser_payload),
+                            ))
+                            .child(conflict_payload_column(
+                                p,
+                                "云端胜出版本",
+                                &pretty(&conflict.winner_payload),
+                            )),
+                    );
+                }
             }
         }
 
@@ -3848,6 +3943,42 @@ impl SettingsPage {
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, _window, cx| this.export_plaintext(true, cx),
                             )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("含已删除"),
+                        )
+                        .child(
+                            Switch::new("export-include-deleted")
+                                .checked(!self.export_exclude_deleted)
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    this.export_exclude_deleted = !*checked;
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "日历导出")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child("ICS VTODO，可导入系统日历"),
+                        )
+                        .child(
+                            widgets::button(p, "export-ics", "ICS", ButtonKind::Secondary)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.export_ics(cx)
+                                })),
                         ),
                 ),
             )
@@ -4925,6 +5056,17 @@ impl SettingsPage {
                             widgets::button(p, "sync-run", "立即同步", ButtonKind::Primary)
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.run_sync_now(window, cx)
+                                })),
+                        )
+                        .child(
+                            widgets::button(p, "sync-cancel", "取消同步", ButtonKind::Ghost)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    if let Some(engine) = this.engine.as_ref() {
+                                        service::sync_cancel(engine);
+                                        this.sync_message =
+                                            Some("已请求取消同步，将在下一检查点停止".into());
+                                    }
+                                    cx.notify();
                                 })),
                         )
                         .when(self.record.is_some(), |row| {
@@ -6641,6 +6783,42 @@ fn message_line(p: &Palette, message: &str) -> Div {
         .text_size(px(FONT_XS))
         .text_color(p.muted)
         .child(message.to_string())
+}
+
+/// 冲突 diff 的单列：标题 + 等宽载荷（超长截断到 4000 字符）。
+fn conflict_payload_column(p: &Palette, title: &'static str, payload: &str) -> AnyElement {
+    let text = if payload.chars().count() > 4000 {
+        let head: String = payload.chars().take(4000).collect();
+        format!("{head}\n…（已截断）")
+    } else {
+        payload.to_string()
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_XS))
+        .child(
+            div()
+                .text_size(px(FONT_TINY))
+                .text_color(p.faint)
+                .child(title),
+        )
+        .child(
+            div()
+                .max_h(px(220.))
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.control)
+                .p(px(SPACE_SM))
+                .font_family(theme::fonts::mono())
+                .text_size(px(FONT_TINY))
+                .text_color(p.ink)
+                .child(text),
+        )
+        .into_any_element()
 }
 
 /// 字节数 → 人类可读（备份列表用）。

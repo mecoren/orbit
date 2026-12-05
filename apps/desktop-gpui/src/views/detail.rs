@@ -23,7 +23,7 @@ use crate::theme::{self, Palette, PaletteId};
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
 };
-use crate::ui::widgets;
+use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -369,6 +369,8 @@ pub struct DetailDrawer {
     desc_input: Option<Entity<TextareaState>>,
     desc_sub: Option<Subscription>,
     subtask_input: Entity<InputState>,
+    /// 自定义提醒时间（`YYYY-MM-DD HH:mm`，本地时区）。
+    reminder_at_input: Entity<InputState>,
     comment_input: Entity<InputState>,
     comment_sub: Option<Subscription>,
     /// 单任务活动流（最近 30 条；core `list_task_activity` 倒序）。
@@ -401,6 +403,8 @@ impl DetailDrawer {
     ) -> Self {
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
+        let reminder_at_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("自定义提醒：YYYY-MM-DD HH:mm"));
         let comment_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
         let date_picker = cx.new(DatePicker::new);
@@ -426,6 +430,7 @@ impl DetailDrawer {
             desc_input: None,
             desc_sub: None,
             subtask_input,
+            reminder_at_input,
             comment_input,
             comment_sub: None,
             activity: Vec::new(),
@@ -926,6 +931,43 @@ impl DetailDrawer {
                 .await
                 .map_err(|error| error.to_string())
         });
+    }
+
+    /// 删除子任务（软删；子任务树由 core 一并处理）。
+    fn delete_subtask(&mut self, subtask_id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_subtask(&pool, subtask_id)
+                .await
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 子任务上提为独立任务。
+    fn promote_subtask(&mut self, subtask_id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            todo_api::promote_todo_subtask(&pool, subtask_id)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 自定义提醒：解析 `YYYY-MM-DD HH:mm`（本地时区）后走统一写路径。
+    fn add_reminder_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use chrono::{NaiveDateTime, TimeZone};
+        let raw = self.reminder_at_input.read(cx).value().trim().to_string();
+        let parsed = NaiveDateTime::parse_from_str(&raw, "%Y-%m-%d %H:%M")
+            .ok()
+            .and_then(|datetime| chrono::Local.from_local_datetime(&datetime).single())
+            .map(|datetime| datetime.timestamp_millis());
+        let Some(at) = parsed else {
+            self.error = Some("提醒时间格式应为 YYYY-MM-DD HH:mm".to_string());
+            cx.notify();
+            return;
+        };
+        self.reminder_at_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.add_reminder(at, cx);
     }
 
     fn attach_label(&mut self, label_id: i64, cx: &mut Context<Self>) {
@@ -2200,7 +2242,35 @@ impl DetailDrawer {
                     .rounded(px(theme::RADIUS_SM))
                     .hover(move |style| style.bg(p.hover))
                     .child(checkbox)
-                    .child(label),
+                    .child(label)
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("sub-promote", subtask_id as usize),
+                            "icons/arrow-up.svg",
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.promote_subtask(subtask_id, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("sub-delete", subtask_id as usize),
+                            widgets::icons::TRASH,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.delete_subtask(subtask_id, cx)
+                            },
+                        )),
+                    ),
             );
         }
         section = section.child(list);
@@ -2401,6 +2471,35 @@ impl DetailDrawer {
         if detail.reminders.is_empty() {
             reminders = reminders.child(Self::muted_hint(p, "无提醒"));
         }
+        if !detail.reminders.is_empty() {
+            reminders = reminders.child(div());
+        }
+        reminders = reminders.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .h(px(30.))
+                .rounded(px(theme::RADIUS_SM))
+                .border_1()
+                .border_color(p.stroke)
+                .pl(px(SPACE_SM))
+                .pr(px(SPACE_XS))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.reminder_at_input)
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+                )
+                .child(
+                    widgets::button(p, "reminder-custom-add", "添加", ButtonKind::Ghost)
+                        .h(px(22.))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.add_reminder_custom(window, cx)
+                        })),
+                ),
+        );
         for reminder in &detail.reminders {
             let id = reminder.id;
             reminders = reminders.child(
