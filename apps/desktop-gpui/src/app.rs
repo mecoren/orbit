@@ -55,6 +55,7 @@ use crate::views::settings::{DataStats, SettingsEvent, SettingsPage};
 use crate::views::stats::StatsPage;
 use crate::views::table::TableView;
 use crate::views::triage::{TriageDialog, TriageEvent};
+use crate::views::weekly_review::{WeeklyReviewDialog, WeeklyReviewEvent};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -400,6 +401,8 @@ pub struct OrbitApp {
     review_view: Option<Entity<ReviewCenter>>,
     /// 分诊弹层。
     triage_view: Option<Entity<TriageDialog>>,
+    /// 任务级周回顾向导（逾期/无日期/停滞三步）。
+    weekly_review_view: Option<Entity<WeeklyReviewDialog>>,
     /// 命令面板（Ctrl+K）。
     command_view: Option<Entity<CommandPalette>>,
     stats_loaded: bool,
@@ -561,6 +564,7 @@ impl OrbitApp {
             geometry_probed: false,
             review_view: None,
             triage_view: None,
+            weekly_review_view: None,
             command_view: None,
             stats_loaded: false,
             settings_loaded: false,
@@ -1000,6 +1004,19 @@ impl OrbitApp {
             self._subs.push(sub);
             self.review_view = Some(view);
         }
+        if self.weekly_review_view.is_none() {
+            let handle = self.service.handle();
+            let view = cx.new(|cx| WeeklyReviewDialog::new(handle, window, cx));
+            let sub = cx.subscribe(
+                &view,
+                |this, _view, event: &WeeklyReviewEvent, cx| match event {
+                    WeeklyReviewEvent::Changed => this.reload(cx),
+                    WeeklyReviewEvent::Closed => cx.notify(),
+                },
+            );
+            self._subs.push(sub);
+            self.weekly_review_view = Some(view);
+        }
         if self.saved_filter_view.is_none() {
             let handle = self.service.handle();
             let view = cx.new(|cx| SavedFilterDialog::new(handle, window, cx));
@@ -1054,7 +1071,7 @@ impl OrbitApp {
             }
             Command::LabelManager => self.open_label_manager(window, cx),
             Command::SavedFilter => self.open_saved_filter(window, cx),
-            Command::WeeklyReview => self.open_review(cx),
+            Command::WeeklyReview => self.open_weekly_review(cx),
             Command::Triage => self.open_triage(cx),
             Command::ViewList => self.set_view_mode(ViewMode::List, cx),
             Command::ViewTable => self.set_view_mode(ViewMode::Table, cx),
@@ -1128,7 +1145,27 @@ impl OrbitApp {
         cx.notify();
     }
 
-    /// 打开周回顾弹层。
+    /// 打开任务级「周回顾」向导（逾期/无日期/停滞三步）。
+    fn open_weekly_review(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.weekly_review_view.clone() else {
+            return;
+        };
+        let tasks = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.tasks.clone())
+            .unwrap_or_default();
+        view.update(cx, |dialog, cx| {
+            dialog.set_pool(pool);
+            dialog.open(tasks, cx);
+        });
+        cx.notify();
+    }
+
+    /// 打开项目级回顾中心弹层。
     fn open_review(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
@@ -3016,10 +3053,18 @@ impl OrbitApp {
                             }),
                     );
 
+                    let weekly = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new("周回顾")
+                            .icon(widgets::icon(icons::CLOCK, 16., p.muted))
+                            .on_click(move |_, _window, cx| {
+                                weekly.update(cx, |this, cx| this.open_weekly_review(cx));
+                            }),
+                    );
                     let review = entity.clone();
                     menu = menu.item(
                         PopupMenuItem::new("项目回顾")
-                            .icon(widgets::icon(icons::CLOCK, 16., p.muted))
+                            .icon(widgets::icon("icons/folder-sync.svg", 16., p.muted))
                             .on_click(move |_, _window, cx| {
                                 review.update(cx, |this, cx| this.open_review(cx));
                             }),
@@ -8314,6 +8359,9 @@ impl Render for OrbitApp {
             }
             if let Some(triage) = self.triage_view.clone() {
                 root_children.push(triage.into_any_element());
+            }
+            if let Some(weekly) = self.weekly_review_view.clone() {
+                root_children.push(weekly.into_any_element());
             }
             if let Some(command) = self.command_view.clone() {
                 root_children.push(command.into_any_element());

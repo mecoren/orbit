@@ -463,6 +463,74 @@ fn logbook_groups_done_by_day_desc() {
 }
 
 #[test]
+fn weekly_review_collects_overdue_undated_stalled() {
+    use orbit_gpui::logic::collect_weekly_review;
+
+    let day = 86_400_000i64;
+    let now = 1_700_000_000_000i64;
+    let make = |id: i64, done: i32, due: Option<i64>, updated_at: i64| {
+        orbit_core::models::business::TodoTaskListItem {
+            id,
+            title: format!("任务 {id}"),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".into(),
+            done,
+            done_at: None,
+            due_date: due,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1,
+            updated_at,
+        }
+    };
+    let buckets = collect_weekly_review(
+        &[
+            make(1, 0, Some(now - day), now),
+            make(2, 0, None, now),
+            make(3, 0, Some(now + day), now - 8 * day),
+            make(4, 1, Some(now - day), now - 8 * day),
+        ],
+        now,
+    );
+    assert_eq!(
+        buckets
+            .overdue
+            .iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert_eq!(
+        buckets
+            .undated
+            .iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert_eq!(
+        buckets
+            .stalled
+            .iter()
+            .map(|task| task.id)
+            .collect::<Vec<_>>(),
+        vec![3]
+    );
+    assert!(
+        buckets.stalled.iter().all(|task| task.done == 0),
+        "已完成任务不进回顾"
+    );
+}
+
+#[test]
 fn about_lists_cover_gpui_dependencies() {
     use orbit_gpui::about_data::{COMPONENTS, LICENSES};
     assert!(LICENSES.len() >= 10, "开源许可清单不应为空");

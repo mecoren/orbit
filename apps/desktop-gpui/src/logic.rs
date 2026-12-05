@@ -300,6 +300,42 @@ fn build_logbook_rows(tasks: Vec<TodoTaskListItem>, today_zero: i64) -> Vec<List
     rows
 }
 
+/// 停滞判定阈值（超过该天数未更新即列入唤醒候选）。
+pub const REVIEW_STALL_DAYS: i64 = 7;
+
+/// 周回顾三组清单（与 Tauri `shared/weekly-review.ts` 同口径）。
+#[derive(Debug, Default)]
+pub struct WeeklyReviewBuckets {
+    /// 逾期未完成（due < 今天零点）。
+    pub overdue: Vec<TodoTaskListItem>,
+    /// 无截止日的未完成。
+    pub undated: Vec<TodoTaskListItem>,
+    /// 停滞未完成（updated_at 距今超过 7 天）。
+    pub stalled: Vec<TodoTaskListItem>,
+}
+
+/// 归集周回顾三组清单：只收未完成；三组可重叠；组内保持任务原序。
+pub fn collect_weekly_review(tasks: &[TodoTaskListItem], now_ms: i64) -> WeeklyReviewBuckets {
+    let day_start = day_start(now_ms);
+    let stall_cutoff = now_ms - REVIEW_STALL_DAYS * DAY_MS;
+    let mut buckets = WeeklyReviewBuckets::default();
+    for task in tasks {
+        if task.done != 0 {
+            continue;
+        }
+        if task.due_date.is_some_and(|due| due < day_start) {
+            buckets.overdue.push(task.clone());
+        }
+        if task.due_date.is_none() {
+            buckets.undated.push(task.clone());
+        }
+        if task.updated_at < stall_cutoff {
+            buckets.stalled.push(task.clone());
+        }
+    }
+    buckets
+}
+
 pub fn build_list_rows(
     tasks: &[TodoTaskListItem],
     selection: Selection,
