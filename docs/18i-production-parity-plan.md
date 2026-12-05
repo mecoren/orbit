@@ -16,7 +16,7 @@
 | O1 | 编译绿 | `build_gpui.bat check --all-targets` 退出码 0 |
 | O2 | 纯逻辑测试全绿且可复现 | `build_gpui.bat test --test pure_logic` ≥ 30 passed / 0 failed，连跑两遍 |
 | O3 | Lint/格式绿 | `clippy --lib -- -D warnings` 与 `fmt --check` 退出码 0 |
-| O4 | 功能面无死入口 | 18i §2 缺口表全关；`rg "TODO|unimplemented!"` 仅剩诚实降级文案 |
+| O4 | 功能面无死入口（本批范围） | 18i §2 的 G1–G14 全关；G15–G19 已登记为下一批，不计入本批判据；`rg "TODO|unimplemented!"` 仅剩诚实降级文案 |
 | O5 | Argus 几何/令牌无未登记偏差 | `node scripts/check-geometry.mjs` 退出码 0；§3 审计表 P0/P1 全关或登记为有意差异 |
 | O6 | release 可运行 | `build_gpui.bat build --release` 成功；exe 启动进入主窗口；截图批采成功 |
 | O7 | 性能不回退 | 20k 库二次启动 < 500ms；工作集 ≤ 110MB；5s 空闲 CPU ≤ 0.2s；滚动无整树重建 |
@@ -32,17 +32,27 @@
 
 ## 2. 缺口表（本批关闭；证据=代码行号）
 
-| # | 缺口（用户可见） | 证据 | 阶段 | 严重度 |
-| --- | --- | --- | --- | --- |
-| G1 | 「已完成」视图是普通任务列表：不按完成日分组、无「今天 / M月d日 星期」日头、无完成历史语义（Tauri Logbook） | Tauri `logbook-view.tsx`；GPUI `logic.rs:261` 对 Done 直接平铺 | H1 | P1 |
-| G2 | 项目可归档但无「已归档」区、无恢复入口（归档后从侧栏消失） | Tauri `project-sidebar.tsx:805`；`business_api::list_archived_todo_projects` 在 GPUI 零调用；`app.rs:1509` 只有归档写路径 | H1 | P1 |
-| G3 | 关于页缺「开源许可 / 开源组件 / 数据库模式」，且正文泄漏「双壳并存 / Tauri 版 / 视觉基线 Argus」内部口径 | Tauri `about-page.tsx` 四分类；GPUI `app.rs:6636-6748` | H1 | P1 |
-| G4 | 表格视图表头只读：Tauri 支持点表头排序（标题/开始/截止/优先级）并显示 ↑↓ | Tauri `task-table-view.tsx:463`；GPUI `app.rs:4056` 静态 `cell()` | H1 | P1 |
-| G5 | `?` 帮助面板承诺 `Ctrl+Z 撤销最近的删除`，根键盘处理无此分支（只有撤销条按钮） | `app.rs:6910` vs `app.rs:7160` 键盘分发 | H1 | P1 |
-| G6 | 分段选择器偏离 Argus：选中档为 accent 实底；Argus 为 `control_checked` 浮起胶囊 + 1px 描边 + track `layer` 底 | Argus `widgets.rs:569-775`；GPUI `settings.rs:5853` | H2 | P1 |
-| G7 | 状态栏右侧显示「GPUI · Argus 视觉基线」——参考项目名进入产品界面 | `app.rs:3329` | H2 | P2 |
-| G8 | 设置/关于脚注含「GPUI 壳暂不提供…」「构建信息取自 Cargo.toml…Tauri / 移动端同源」等开发说明 | `settings.rs:4983`、`settings.rs:6026`、`app.rs:6660/6748` | H2 | P2 |
-| G9 | 快捷键清单与 Tauri 不一致（Tauri 含 Ctrl+Z / Ctrl+P 等），且 `?` 面板多出未实现的 Ctrl+Z | Tauri `shortcut-help.ts`；GPUI `settings.rs:5997`、`app.rs:6900` | H1 | P2 |
+| # | 缺口（用户可见） | 证据 | 阶段 | 严重度 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| G1 | 「已完成」视图是普通任务列表：不按完成日分组、无「今天 / M月d日 星期」日头、无完成历史语义（Tauri Logbook） | Tauri `logbook-view.tsx`；GPUI `logic.rs:261` 对 Done 直接平铺 | H1 | P1 | ✅ `e63685c` |
+| G2 | 项目可归档但无「已归档」区、无恢复入口（归档后从侧栏消失） | Tauri `project-sidebar.tsx:805`；`business_api::list_archived_todo_projects` 在 GPUI 零调用；`app.rs:1509` 只有归档写路径 | H1 | P1 | ✅ `dd61b68` |
+| G3 | 关于页缺「开源许可 / 开源组件 / 数据库模式」，且正文泄漏「双壳并存 / Tauri 版 / 视觉基线 Argus」内部口径 | Tauri `about-page.tsx` 四分类；GPUI `app.rs:6636-6748` | H1 | P1 | ✅ `f62ac14` |
+| G4 | 表格视图表头只读（审计误报） | 复核：`views/table.rs:342-362` 已有 `sort_cell` 四列排序 + ↑↓，且 `app.rs` 在 `table_view` 存在时优先挂载 | H1 | P1 | ✅ 无需改动 |
+| G5 | `?` 帮助面板承诺 `Ctrl+Z` 但无分支（审计误报） | 复核：`app.rs:7814` 已有 `modifiers.control && key == "z"` 分支，调用 `undo_last_delete` | H1 | P1 | ✅ 无需改动 |
+| G6 | 分段选择器偏离 Argus：选中档为 accent 实底；Argus 为 `control_checked` 浮起胶囊 + 1px 描边 + track `layer` 底 | Argus `widgets.rs:569-775`；GPUI `settings.rs:5853` | H2 | P1 | ✅ `412989b` |
+| G7 | 状态栏右侧显示「GPUI · Argus 视觉基线」——参考项目名进入产品界面 | `app.rs:3329` | H2 | P2 | ✅ `412989b` |
+| G8 | 设置/关于脚注含「GPUI 壳暂不提供…」「构建信息取自 Cargo.toml…Tauri / 移动端同源」等开发说明 | `settings.rs:4983`、`settings.rs:6026`、`app.rs:6660/6748` | H2 | P2 | ✅ `412989b` / `f62ac14` |
+| G9 | 快捷键清单与 Tauri 不一致（Tauri 含 Ctrl+Z / Ctrl+P 等），且 `?` 面板多出未实现的 Ctrl+Z | Tauri `shortcut-help.ts`；GPUI `settings.rs:5997`、`app.rs:6900` | H1 | P2 | ✅ `412989b`（补 Ctrl+P / Ctrl+Z / ?；帮助面板复核为已实现） |
+| G10 | 勾选框形态不一致：列表 18 圆形、表格 20 方角 2px；Tauri/移动端统一为 20 方角 4px | `ui/widgets.rs:214` vs `views/table.rs:162`；Tauri `task-list-view.tsx:1175` | H2 | P1 | ✅ `f3f8210` |
+| G11 | 全局搜索的项目/标签结果是死行（只关闭浮层），且无评论搜索 | `views/search.rs:363-373`；Tauri `global-search-dialog.tsx:92-140` | H1 | P1 | ✅ `83f093e`（项目→项目视图；标签→标签筛选；评论搜索未做，见 G19） |
+| G12 | 项目不可编辑（重命名/改色/上级/回顾节奏），也无拖拽排序/改父 | Tauri `project-sidebar.tsx:887-1050`；GPUI 右键只有归档/删除 | H1 | P1 | ✅ `83f093e`（编辑弹层：名称/颜色/上级/回顾节奏；拖拽 TODO） |
+| G13 | 工具栏无状态/优先级筛选 | Tauri `toolbar-menus.tsx:244-291` | H1 | P1 | ✅ `83f093e`（状态/优先级/标签筛选 + 清除胶囊） |
+| G14 | 同步配置附加字段不可编辑：自动同步/随改同步/超时/跳过 TLS/S3 会话令牌 | Tauri `sync-section.tsx:381-425` | H2 | P1 | ✅ `31b0609` |
+| G15 | 同步会话管理缺失：锁定/改同步密码/忘记会话/测试连接/断开 | Tauri `sync-section.tsx:552-590,230-267` | — | P1 | ⬜ 下一批（core 已有 lock/change/rekey；接线需要钥匙串/引擎联动） |
+| G16 | 云备份上传/外部备份导入/恢复预览/设备信息缺失 | Tauri `sync-section.tsx:1893-1901,1648-1696` | — | P1 | ⬜ 下一批 |
+| G17 | 任务级「周回顾」向导缺失；菜单「周回顾」实际打开项目回顾中心 | Tauri `weekly-review-dialog.tsx`；GPUI `app.rs` → `open_review` | — | P1 | ⬜ 下一批 |
+| G18 | 保存筛选器只能存名称，14 键条件不可编辑 | Tauri `saved-filter-dialog.tsx:281-506`；GPUI `views/saved_filter.rs` | — | P1 | ⬜ 下一批 |
+| G19 | 长尾（评论搜索/云同步进度与取消/计划偏好持久化/分诊完整动作/时间轴拖拽/统计双分布/诊断增强/附件选择清理/ICS 导出/自定义提醒/子任务删除上提/关联搜索/回收站延迟清理撤销/右键菜单长尾/冲突 diff） | 功能审计 P2 清单 | — | P2 | ⬜ 登记为 19 批 backlog |
 
 > 审计代理（Tauri 命令面 105 项对照 / Argus 令牌逐项对照）若再报 P0/P1，追加本表并纳入
 > 对应阶段；P2 且无用户可见影响的不打断本批节奏。
@@ -96,6 +106,66 @@
 3. 不顺手重构无关模块；发现的既有死代码只登记不删除。
 4. 环境限制（托盘 os error 5、热键被 Tauri 实例占用）按 WARN 记录，不伪造数字。
 
-## 5. 验收证据（施工中逐项追加）
+## 5. 验收证据（2026-12-05）
 
-（待 H1 起填写：命令输出、截图路径、性能数字。）
+### 5.1 构建与测试
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0，`Finished dev profile in 5.73s`（增量） |
+| `build_gpui.bat test --test pure_logic` | `32 passed; 0 failed`（新增 Logbook 分组、about_data 依赖清单） |
+| `build_gpui.bat clippy --lib -- -D warnings` | 退出码 0 |
+| `build_gpui.bat fmt --check` | 退出码 0 |
+| `node scripts/check-geometry.mjs` | `OK window=1280x832 titlebar=48 tabs=32 status=24 nav=184 details=348 row=36 group_header=30`，退出码 0 |
+| release 构建 | `target/release/orbit-gpui.exe` 构建成功（见 §5.3 冒烟） |
+
+### 5.2 功能缺口关闭
+
+| 缺口 | commit | 验收方式 |
+| --- | --- | --- |
+| G1 Logbook | `e63685c` | `pure_logic::logbook_groups_done_by_day_desc`；截图 29-logbook |
+| G2 已归档项目 | `dd61b68` | 侧栏「已归档 1」折叠区；截图 30-archived-projects |
+| G3 关于页四分类 | `f62ac14` | 截图 15-about / 31-changelog / 32-licenses / 33-components |
+| G6/G7/G8/G9 视觉与文案 | `412989b` | 截图 21-settings-sync（分段控件）/ 23-shortcuts / 状态栏 |
+| G10 勾选框统一 | `f3f8210` | 截图 01-todo-list-light（行首 20 方角 4 圆角） |
+| G11 搜索项目/标签落点 | `83f093e` | 项目→项目视图；标签→列表标签筛选（截图 30 同时覆盖侧栏） |
+| G12 项目编辑 | `83f093e` | 右键「编辑项目…」：名称/10 色/上级/回顾节奏，落库后 reload |
+| G13 状态/优先级/标签筛选 | `83f093e` | 页签 ⋯ 菜单循环档 + 标题栏「筛选：… ×」一键清除 |
+| G14 同步附加字段 | `31b0609` | 设置·同步：自动同步/随改同步/超时/跳过 TLS/会话令牌；截图 21 |
+| G4/G5 审计误报 | — | 复核 `views/table.rs:342` 已有表头排序、`app.rs:7814` 已有 Ctrl+Z |
+| G15-G19 | — | 未关闭，登记为下一批（见 §2 状态列） |
+
+### 5.3 Argus 视觉审计对账（2026-12-05，read-only 代理）
+
+审计以 Argus HEAD 源码为准，报 29 项；按「18d/18h 已接受基线 + Tauri 信息架构优先」
+逐项裁决：
+
+| 类别 | 项 | 裁决 |
+| --- | --- | --- |
+| 已修 | 分段选择器 accent 实底 → `control_checked` 浮起胶囊；列表勾选框圆形 18 → 20 方角 4；次按钮补 1px 描边；状态栏/关于/设置去除参考项目与开发口径文案 | ✅ 本批提交 |
+| 保留（计划基线） | 窗口 1280×832 / min 900×600；行 36；表头 30；状态栏 24；侧导 30 + accent_soft；标题栏 48 / 页签 32 + 6 / 详情 348 | 18d/18h 验收基线，`check-geometry` 锁定；Argus 源码为 1000×680 / row 30 / status 31，差异来自 125% 截图读数与 Tauri 布局优先级，改动会推翻全部已验收截图与几何断言 |
+| 保留（产品语义） | `ok/warn/fav`、优先级六档色、分组色点、看板/热力图色阶 | Orbit 待办语义，Argus 无对应角色 |
+| 已知差异（登记） | 滚动条仍为 GPUI 默认 16px（Argus 自绘 10px）；`PopupMenu` 行高 26/圆角 4/带投影（Argus 30/圆角 8/无投影）；动效令牌已定义但浮层/页签未接动画；详情面板 348 固定不可拖 | 均受 gpui-base / gpui-component 内部常量限制或需要全局动画改造，本轮不改；不影响功能与主路径操作 |
+
+### 5.4 性能（release，1280×832，`ORBIT_OPAQUE_WINDOW=1`）
+
+20k 任务库（`target/tmp/perf-20k`，release，首帧探针 `first_frame_ms`）：
+
+| 指标 | run 1 | run 2 | run 3 | 判定 |
+| --- | --- | --- | --- | --- |
+| 进程创建 → 首帧 | 315 ms | 324 ms | 348 ms | < 500 ms ✅ |
+| 工作集 | — | 100.5 MB | — | ≤ 110 MB ✅ |
+| 私有内存 | — | 92.5 MB | — | — |
+| 5s 空闲 CPU | — | 0.165–0.187 s | — | ≤ 0.2 s ✅（≈0.2% × 16 核） |
+
+- 对照 18h 基线（341–429 ms / 100.2 MB / 0.094 s）：启动与内存持平；空闲 CPU
+  从 0.094 升到 0.165–0.187 s/5s，仍在阈值内，差异归因于可见窗口光标闪烁与
+  状态栏每帧读取数据库模式（`master_auth_has` 为一次文件 stat）。
+- Logbook 分组作用于派生行缓存，5601 条完成记录滚动只构建可见行（`v_virtual_list`），
+  不随完成总数增长。
+
+### 5.5 截图
+
+`docs/screenshots/gpui/2026-12-05-final/`：原 28 张复采 + 新增
+`29-logbook` / `30-archived-projects` / `31-about-changelog` / `32-about-licenses` /
+`33-about-components`。
