@@ -2148,15 +2148,7 @@ impl DetailDrawer {
         };
         let done_count = detail.subtasks.iter().filter(|item| item.done != 0).count();
         let total = detail.subtasks.len();
-        let badge = div()
-            .rounded_full()
-            .bg(p.muted)
-            .px(px(SPACE_SM))
-            .py(px(1.))
-            .text_size(px(11.))
-            .text_color(p.muted)
-            .child(format!("{done_count}/{total}"))
-            .into_any_element();
+        let badge = widgets::count_pill(p, format!("{done_count}/{total}")).into_any_element();
         let mut section = div().flex().flex_col().child(Self::section_header(
             p,
             "icons/list-todo.svg",

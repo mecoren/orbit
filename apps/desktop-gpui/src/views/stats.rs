@@ -19,7 +19,7 @@ use crate::stats_data::{HeatmapLayout, dist_bar_segments, done_percent, layout_h
 use crate::theme::{self, Palette};
 use crate::ui::tokens::{
     FONT_MD, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, RADIUS, RADIUS_CARD, RADIUS_PILL, SPACE_LG,
-    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXXL,
+    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXS, SPACE_XXXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -520,14 +520,39 @@ fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
             .child("多"),
     );
 
+    // 行标：周一/周三/周五，7 槽与网格行精确对位（其余槽留空）。
+    let mut weekday_labels = div().flex().flex_col().gap(px(HEATMAP_GAP)).w(px(30.));
+    for label in ["周一", "", "周三", "", "周五", "", ""] {
+        weekday_labels = weekday_labels.child(
+            div()
+                .flex()
+                .h(px(HEATMAP_CELL))
+                .items_center()
+                .justify_end()
+                .pr(px(SPACE_XXS))
+                .text_size(px(FONT_TINY))
+                .text_color(p.faint)
+                .child(label),
+        );
+    }
+
     div()
         .flex()
-        .flex_col()
+        .flex_row()
         .gap(px(SPACE_SM))
         .w_full()
-        .child(grid)
-        .child(month_labels_row(p, layout))
-        .child(legend)
+        .child(weekday_labels)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_SM))
+                .flex_1()
+                .min_w_0()
+                .child(grid)
+                .child(month_labels_row(p, layout))
+                .child(legend),
+        )
         .into_any_element()
 }
 

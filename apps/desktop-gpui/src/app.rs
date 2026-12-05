@@ -628,6 +628,14 @@ impl OrbitApp {
                 // 以表格视图启动会看到「暂无任务」，直到下一次 sync_views。
                 self.sync_views(cx);
                 self.start_event_pump(pool, cx);
+                // `ORBIT_START_PAGE` 直达非待办页时，补一次与点击页签相同的懒加载
+                // （否则回收站保留天数/统计页首屏停留在默认值）。
+                match self.page {
+                    Page::Trash => self.refresh_trash(cx),
+                    Page::Stats => self.ensure_stats(cx),
+                    Page::Settings => self.ensure_settings(cx),
+                    _ => {}
+                }
                 // 截图/验收辅助：ORBIT_START_DRAWER=create 启动即打开新建抽屉
                 // （与 ORBIT_START_PAGE 同族；只读环境变量，生产无感）。
                 if std::env::var("ORBIT_START_DRAWER").as_deref() == Ok("create") {

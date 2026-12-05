@@ -1,0 +1,116 @@
+# GPUI 验收截图批采（Windows 本机；锁屏会话也可用 PrintWindow）
+#
+# 用法：powershell -ExecutionPolicy Bypass -File scripts/capture-screens.ps1 `
+#          -DataDir target/tmp/perf-20k -OutDir ../../docs/screenshots/gpui/2026-12-05-final
+#
+# 每个场景独立起进程（环境变量只读启动钩子），PrintWindow(PW_RENDERFULLCONTENT)
+# 抓取客户区。前提：ORBIT_OPAQUE_WINDOW=1（Mica/DirectComposition 下 PrintWindow 才不空白）。
+
+param(
+    [string]$Exe = "target/release/orbit-gpui.exe",
+    [string]$DataDir = "target/tmp/perf-20k",
+    [string]$OutDir = "../../docs/screenshots/gpui/2026-12-05-final",
+    [int]$SettleMs = 2000
+)
+
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class OrbitShot {
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+
+$exePath = (Resolve-Path $Exe).Path
+$dataPath = (Resolve-Path $DataDir).Path
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$outPath = (Resolve-Path $OutDir).Path
+
+# 场景：名称 -> 额外环境变量
+$scenarios = @(
+    @{ Name = "01-todo-list-light"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "list" } },
+    @{ Name = "02-todo-list-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "list"; ORBIT_THEME = "dark" } },
+    @{ Name = "03-todo-kanban"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "kanban" } },
+    @{ Name = "04-todo-table"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "table" } },
+    @{ Name = "05-todo-matrix"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "matrix" } },
+    @{ Name = "06-calendar-month"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "month" } },
+    @{ Name = "07-calendar-week"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "week" } },
+    @{ Name = "08-calendar-timeline"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "timeline" } },
+    @{ Name = "09-calendar-year"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "year" } },
+    @{ Name = "10-calendar-agenda"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "agenda" } },
+    @{ Name = "11-stats"; Env = @{ ORBIT_START_PAGE = "stats" } },
+    @{ Name = "12-trash"; Env = @{ ORBIT_START_PAGE = "trash" } },
+    @{ Name = "13-create-drawer"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_DRAWER = "create" } },
+    @{ Name = "14-detail"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_DETAIL = "1" } },
+    @{ Name = "15-about"; Env = @{ ORBIT_START_PAGE = "about" } },
+    @{ Name = "16-settings-appearance"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "appearance" } },
+    @{ Name = "17-settings-data"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "data" } },
+    @{ Name = "18-settings-todo"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "todo" } },
+    @{ Name = "19-settings-calendar"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "calendar" } },
+    @{ Name = "20-settings-security"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "security" } },
+    @{ Name = "21-settings-sync"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "sync" } },
+    @{ Name = "22-settings-backup"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "backup" } },
+    @{ Name = "23-settings-shortcuts"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "shortcuts" } },
+    @{ Name = "24-settings-templates"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "templates" } },
+    @{ Name = "25-settings-conflicts"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "conflicts" } },
+    @{ Name = "26-settings-notifications"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "notifications" } },
+    @{ Name = "27-settings-diagnostics"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "diagnostics" } },
+    @{ Name = "28-settings-about"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "about" } }
+)
+
+$ok = 0
+$failed = 0
+foreach ($scenario in $scenarios) {
+    Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 700
+    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
+    $env:ORBIT_DATA_DIR = $dataPath
+    $env:ORBIT_OPAQUE_WINDOW = "1"
+    $env:RUST_LOG = "error"
+    foreach ($key in $scenario.Env.Keys) { Set-Item -Path "Env:\$key" -Value $scenario.Env[$key] }
+
+    $p = Start-Process -FilePath $exePath -PassThru `
+        -RedirectStandardOutput "target/tmp/capture-$($scenario.Name).out" `
+        -RedirectStandardError "target/tmp/capture-$($scenario.Name).err"
+    for ($i = 0; $i -lt 200; $i++) {
+        Start-Sleep -Milliseconds 40
+        $p.Refresh()
+        if ($p.HasExited) { break }
+        if ($p.MainWindowHandle -ne 0) { break }
+    }
+    if ($p.HasExited -or $p.MainWindowHandle -eq 0) {
+        Write-Host "[capture] FAIL $($scenario.Name): window not created"
+        $failed++
+        continue
+    }
+    Start-Sleep -Milliseconds $SettleMs
+    $p.Refresh()
+    $rect = New-Object OrbitShot+RECT
+    [OrbitShot]::GetWindowRect($p.MainWindowHandle, [ref]$rect) | Out-Null
+    $w = $rect.Right - $rect.Left
+    $h = $rect.Bottom - $rect.Top
+    $bmp = New-Object System.Drawing.Bitmap $w, $h
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $g.GetHdc()
+    $printed = [OrbitShot]::PrintWindow($p.MainWindowHandle, $hdc, 2)
+    $g.ReleaseHdc($hdc)
+    $g.Dispose()
+    $file = Join-Path $outPath "$($scenario.Name).png"
+    $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Stop-Process -Id $p.Id -Force
+    if ($printed) {
+        Write-Host "[capture] ok $($scenario.Name) ${w}x${h}"
+        $ok++
+    } else {
+        Write-Host "[capture] FAIL $($scenario.Name): PrintWindow=false"
+        $failed++
+    }
+}
+Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
+Write-Host "[capture] done ok=$ok failed=$failed out=$outPath"
+if ($failed -gt 0) { exit 1 }

@@ -28,14 +28,15 @@ const ROW_HEIGHT: f32 = 36.;
 /// 勾选框边长（与列表/看板同款方角框）。
 const CHECKBOX_SIZE: f32 = 20.;
 
-/// 固定列宽（标题列弹性、项目 140 / 优先级 90 / 状态 90 / 截止 110 / 开始 110 /
-/// 操作 48；与 React 蓝本同量级，窗口变窄时只挤压标题列）。
-const COL_PROJECT: f32 = 140.;
-const COL_PRIORITY: f32 = 90.;
-const COL_STATUS: f32 = 90.;
-const COL_DUE: f32 = 110.;
-const COL_START: f32 = 110.;
-const COL_ACTION: f32 = 48.;
+/// 固定列宽（标题列弹性、项目 112 / 优先级 62 / 状态 62 / 截止 86 / 开始 86 /
+/// 操作 28）。右侧详情面板常驻 348 时表格只剩约 720，固定列必须收窄，
+/// 否则弹性标题列会被挤成 0（2026-12-05 验收截图实测「标题空白」）。
+const COL_PROJECT: f32 = 112.;
+const COL_PRIORITY: f32 = 62.;
+const COL_STATUS: f32 = 62.;
+const COL_DUE: f32 = 86.;
+const COL_START: f32 = 86.;
+const COL_ACTION: f32 = 28.;
 
 /// 表头「标题」的左侧让位：行内勾选框 20 + gap 8，保证表头文字与行标题左沿对齐。
 const TITLE_INDENT: f32 = CHECKBOX_SIZE + SPACE_MD;
@@ -179,8 +180,8 @@ impl TableView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(15.))
-                    .line_height(px(20.))
+                    .text_size(px(FONT_SM))
+                    .line_height(px(18.))
                     .text_color(title_color)
                     .when(done, |style| style.line_through())
                     .child(title),
