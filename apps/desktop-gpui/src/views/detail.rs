@@ -16,7 +16,7 @@
 //!   主壳 `request_reload` 刷新列表（db-change 链保持真值收敛）。
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
@@ -28,6 +28,7 @@ use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::activity_log_api::{self, ActivityLogRow};
@@ -280,8 +281,6 @@ struct DetailBundle {
     activity: Vec<ActivityLogRow>,
     /// 关联任务 id → 标题（关联行要显示对方标题；单任务几条，逐个取）。
     relation_titles: Vec<(i64, String)>,
-    /// 可关联的候选任务（最近 20 条，排除自身）。
-    relation_candidates: Vec<(i64, String)>,
     /// 任务附件（本地缓存状态随 `is_local_cached` 一并展示）。
     attachments: Vec<TaskAttachmentView>,
 }
@@ -314,22 +313,6 @@ async fn fetch_all(
             relation_titles.push((other.id, other.title));
         }
     }
-    let relation_candidates = business_api::list_todo_tasks(
-        &pool,
-        &ListFilter {
-            page: 1,
-            page_size: 20,
-            ..Default::default()
-        },
-    )
-    .await
-    .map(|rows| {
-        rows.into_iter()
-            .filter(|task| task.id != task_id)
-            .map(|task| (task.id, task.title))
-            .collect::<Vec<_>>()
-    })
-    .unwrap_or_default();
     let attachments = asset_api::get_task_attachments(&pool, task_id)
         .await
         .unwrap_or_default();
@@ -339,7 +322,6 @@ async fn fetch_all(
         labels,
         activity,
         relation_titles,
-        relation_candidates,
         attachments,
     })
 }
@@ -377,8 +359,18 @@ pub struct DetailDrawer {
     activity: Vec<ActivityLogRow>,
     /// 关联任务的标题（relation.other_task_id → title），只读缓存。
     relation_titles: Vec<(i64, String)>,
-    /// 可关联的候选任务（最近 20 条，排除自身）。
-    relation_candidates: Vec<(i64, String)>,
+    /// 「添加关联」弹层里的搜索输入框（常驻实体，展开时清零并聚焦）。
+    relation_input: Entity<InputState>,
+    /// 关联搜索弹层是否展开。
+    relation_open: bool,
+    /// 关联搜索代际号：防抖回调只在代际仍是最新时才回填。
+    relation_generation: u64,
+    /// 关联搜索防抖任务；重新输入或关闭弹层即 drop（取消）。
+    relation_debounce: Option<Task<()>>,
+    /// 关联搜索是否在途（弹层里显示“搜索中…”）。
+    relation_loading: bool,
+    /// 关联搜索结果（task_id / 标题 / 是否完成）。
+    relation_results: Vec<(i64, String, bool)>,
     /// 任务附件（含本地缓存状态）。
     attachments: Vec<TaskAttachmentView>,
     /// 正在做内联二次确认的附件关联 id（None = 无）。
@@ -407,6 +399,8 @@ impl DetailDrawer {
             cx.new(|cx| InputState::new(window, cx).placeholder("自定义提醒：YYYY-MM-DD HH:mm"));
         let comment_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
+        let relation_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
         let date_picker = cx.new(DatePicker::new);
         let mut this = Self {
             handle,
@@ -435,7 +429,12 @@ impl DetailDrawer {
             comment_sub: None,
             activity: Vec::new(),
             relation_titles: Vec::new(),
-            relation_candidates: Vec::new(),
+            relation_input,
+            relation_open: false,
+            relation_generation: 0,
+            relation_debounce: None,
+            relation_loading: false,
+            relation_results: Vec::new(),
             attachments: Vec::new(),
             attachment_confirm: None,
             preview_image: None,
@@ -465,6 +464,16 @@ impl DetailDrawer {
             },
         );
         this.comment_sub = Some(comment_sub);
+        let relation_sub = cx.subscribe_in(
+            &this.relation_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.schedule_relation_search(cx);
+                }
+            },
+        );
+        this.subscriptions.push(relation_sub);
         let picker_sub = cx.subscribe_in(
             &date_picker,
             window,
@@ -520,7 +529,11 @@ impl DetailDrawer {
         self.labels.clear();
         self.activity.clear();
         self.relation_titles.clear();
-        self.relation_candidates.clear();
+        self.relation_open = false;
+        self.relation_generation = self.relation_generation.wrapping_add(1);
+        self.relation_debounce = None;
+        self.relation_loading = false;
+        self.relation_results.clear();
         self.show_delete_confirm = false;
         self.title_draft.clear();
         self.desc_draft.clear();
@@ -552,7 +565,6 @@ impl DetailDrawer {
                         this.labels = bundle.labels;
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
-                        this.relation_candidates = bundle.relation_candidates;
                         this.attachments = bundle.attachments;
                         this.error = None;
                     }
@@ -598,7 +610,6 @@ impl DetailDrawer {
                         this.labels = bundle.labels;
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
-                        this.relation_candidates = bundle.relation_candidates;
                         this.attachments = bundle.attachments;
                         this.error = None;
                     }
@@ -1023,6 +1034,7 @@ impl DetailDrawer {
     }
 
     /// 提交评论（Enter；输入框内容非空才写库）。
+
     fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.comment_input.read(cx).value().trim().to_string();
         if content.is_empty() {
@@ -1047,7 +1059,102 @@ impl DetailDrawer {
         });
     }
 
-    fn add_relation(&mut self, other_task_id: i64, cx: &mut Context<Self>) {
+    /// 关联选择浮层：点「添加关联」打开并聚焦搜索框；关闭/成功后清空关键字。
+    fn set_relation_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.relation_open == open {
+            return;
+        }
+        self.relation_open = open;
+        self.relation_generation = self.relation_generation.wrapping_add(1);
+        self.relation_debounce = None;
+        self.relation_loading = false;
+        self.relation_results.clear();
+        self.relation_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        if open {
+            let handle = self.relation_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// 关联搜索：输入变更后 300ms 防抖查一次（与全局搜索同口径，只取任务组），
+    /// 并剔除自身；已关联任务在渲染时再过滤，避免选择过程中结果闪动。
+    fn schedule_relation_search(&mut self, cx: &mut Context<Self>) {
+        if !self.relation_open {
+            return;
+        }
+        let keyword = self.relation_input.read(cx).value().trim().to_string();
+        self.relation_generation = self.relation_generation.wrapping_add(1);
+        let generation = self.relation_generation;
+        self.relation_debounce = None;
+        self.relation_results.clear();
+        self.relation_loading = false;
+
+        if keyword.is_empty() {
+            cx.notify();
+            return;
+        }
+
+        let Some(pool) = self.pool.clone() else {
+            cx.notify();
+            return;
+        };
+        let service = self.handle.clone();
+        let self_id = self.task_id;
+        self.relation_loading = true;
+        cx.notify();
+
+        self.relation_debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+
+            // 醒来先看代际：期间又输入过就不再发请求。
+            let latest = this
+                .update(&mut *cx, |this, _| this.relation_generation == generation)
+                .unwrap_or(false);
+            if !latest {
+                return;
+            }
+
+            let result = service
+                .spawn(async move {
+                    business_api::search_all(&pool, &keyword, 8)
+                        .await
+                        .map(|result| {
+                            result
+                                .tasks
+                                .into_iter()
+                                .filter(|task| task.id != self_id)
+                                .map(|task| (task.id, task.title, task.done != 0))
+                                .collect::<Vec<_>>()
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("搜索失败：{error}")));
+
+            this.update(cx, |this, cx| {
+                if this.relation_generation != generation {
+                    return;
+                }
+                this.relation_loading = false;
+                match result {
+                    Ok(rows) => this.relation_results = rows,
+                    Err(message) => {
+                        this.relation_results.clear();
+                        this.error = Some(message);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn add_relation(&mut self, other_task_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_relation_open(false, window, cx);
         let task_id = self.task_id;
         self.spawn_write(cx, move |pool| async move {
             business_api::create_todo_task_relation(
@@ -2531,47 +2638,111 @@ impl DetailDrawer {
             );
         }
 
-        // 关联：下拉挑最近任务；已关联的从候选里剔除。
+        // 关联：点「添加关联」弹搜索浮层（与 Tauri RelationsSection 同口径：
+        // 输入防抖搜任务、点选即建关联）；已关联任务从候选里剔除。
         let related: std::collections::HashSet<i64> = detail
             .relations
             .iter()
             .map(|relation| relation.other_task_id)
             .collect();
-        let candidates: Vec<(i64, String)> = self
-            .relation_candidates
+        let picker_rows: Vec<(i64, String, bool)> = self
+            .relation_results
             .iter()
-            .filter(|(id, _)| !related.contains(id))
+            .filter(|(id, _, _)| !related.contains(id))
             .cloned()
             .collect();
+        let picker_empty = self.relation_input.read(cx).value().trim().is_empty();
+        let picker_loading = self.relation_loading;
         let relation_menu = {
-            let entity = cx.entity();
-            Button::new("add-relation")
-                .ghost()
-                .compact()
-                .rounded(px(theme::RADIUS))
-                .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
-                .tooltip("关联任务")
-                .dropdown_menu(
-                    move |mut menu: PopupMenu,
-                          _window: &mut Window,
-                          _cx: &mut Context<PopupMenu>| {
-                        if candidates.is_empty() {
-                            menu = menu.item(PopupMenuItem::new("没有可关联的任务").disabled(true));
-                        }
-                        for (id, title) in candidates.iter() {
-                            let entity = entity.clone();
-                            let id = *id;
-                            menu = menu.item(
-                                PopupMenuItem::new(title.clone())
-                                    .icon(widgets::icon("icons/link.svg", 14., palette.muted))
-                                    .on_click(move |_, _window, cx| {
-                                        entity.update(cx, |this, cx| this.add_relation(id, cx));
-                                    }),
-                            );
-                        }
-                        menu
-                    },
+            // 浮层内容按 ElementId 持久化在 PopoverState 里，闭包必须 'static，
+            // 因此调色板按值捕获（Palette 为 Copy）。
+            let picker_palette = *p;
+            let relation_input = self.relation_input.clone();
+            let picker_entity = cx.entity();
+            Popover::new("relation-picker")
+                .open(self.relation_open)
+                .on_open_change(cx.listener(
+                    |this, open: &bool, window, cx| this.set_relation_open(*open, window, cx),
+                ))
+                .trigger(
+                    Button::new("add-relation")
+                        .ghost()
+                        .compact()
+                        .rounded(px(theme::RADIUS))
+                        .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
+                        .tooltip("关联任务"),
                 )
+                .content(move |_state, _window, _cx| {
+                    let mut body = div().flex().flex_col().gap(px(SPACE_XS)).w(px(288.));
+                    body = body.child(
+                        div()
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .px(px(SPACE_SM))
+                            .rounded(px(theme::RADIUS))
+                            .border_1()
+                            .border_color(picker_palette.stroke)
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&relation_input).appearance(false).bordered(false),
+                                ),
+                            ),
+                    );
+                    let mut list = div()
+                        .max_h(px(224.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .id("relation-picker-list")
+                        .overflow_y_scroll();
+                    if picker_empty {
+                        list = list.child(Self::muted_hint(&picker_palette, "输入关键词搜索任务"));
+                    } else if picker_loading {
+                        list = list.child(Self::muted_hint(&picker_palette, "搜索中…"));
+                    } else if picker_rows.is_empty() {
+                        list = list.child(Self::muted_hint(&picker_palette, "没有可关联的任务"));
+                    }
+                    for (id, title, done) in picker_rows.iter() {
+                        let entity = picker_entity.clone();
+                        let row_palette = picker_palette;
+                        let id = *id;
+                        let title: SharedString = title.clone().into();
+                        list = list.child(
+                            div()
+                                .id(("relation-candidate", id as usize))
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .gap(px(SPACE_SM))
+                                .px(px(SPACE_SM))
+                                .rounded(px(theme::RADIUS))
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(row_palette.hover))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .text_color(row_palette.ink)
+                                        .child(title),
+                                )
+                                .when(*done, |row| {
+                                    row.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(row_palette.faint)
+                                            .child("已完成"),
+                                    )
+                                })
+                                .on_click(move |_, window: &mut Window, cx: &mut App| {
+                                    entity.update(cx, |this, cx| this.add_relation(id, window, cx));
+                                }),
+                        );
+                    }
+                    body.child(list)
+                })
                 .into_any_element()
         };
 
