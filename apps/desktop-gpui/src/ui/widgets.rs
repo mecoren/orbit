@@ -427,6 +427,7 @@ pub mod icons {
     pub const CLOCK: &str = "icons/clock.svg";
     pub const TAG: &str = "icons/tag.svg";
     pub const FOLDER: &str = "icons/folder.svg";
+    pub const MESSAGE: &str = "icons/message-square.svg";
     pub const ARCHIVE: &str = "icons/archive.svg";
     pub const ARCHIVE_RESTORE: &str = "icons/archive-restore.svg";
     pub const LIST: &str = "icons/list.svg";

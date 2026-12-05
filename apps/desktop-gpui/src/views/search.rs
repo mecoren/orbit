@@ -6,9 +6,10 @@
 //! 三条口径：
 //! 1. **300ms 防抖 + 代际号**：每次 `InputEvent::Change` 递增 `query_generation`，延时任务醒来后
 //!    只有代际仍是最新的那次才允许查询/回填，避免旧请求（含已取消的抖动）覆盖新结果。
-//! 2. **一次扫三张表**：任务/项目/标签各取一页（每页 30）后按类别截断（12/6/6），
-//!    关键字过滤沿用 `ListFilter.keyword`（核心侧按 title/description LIKE），可避免把 id 之外
-//!    的过滤规则搬到 UI 层。
+//! 2. **三组走核心聚合搜索、标签组走列表查询**：任务/项目/评论统一调
+//!    `business_api::search_all`（与 Tauri 版同一条命令：FTS5 trigram + 拼音 + LIKE 兜底），
+//!    评论命中自带 `task_id`，点开落到任务详情；标签组是 Tauri 没有的本壳补充项，
+//!    仍走 `ListFilter.keyword` 列表查询 + 标题收敛。各组按 12/6/6/6 截断。
 //! 3. **键盘拦截器而不是 `on_key_down`**：Input 自带 escape/↑/↓/enter 键绑定，且
 //!    gpui 的派发顺序是「拦截器 → 键绑定 → 捕获/冒泡监听」，焦点在输入框里时根节点
 //!    `on_key_down` 收不到这些键。因此打开期间向 `App::intercept_keystrokes` 注册拦截器
@@ -64,11 +65,15 @@ const MAX_TASKS: usize = 12;
 const MAX_PROJECTS: usize = 6;
 /// 标签组最多展示条数。
 const MAX_LABELS: usize = 6;
+/// 评论组最多展示条数（与项目/标签同档）。
+const MAX_COMMENTS: usize = 6;
 
 /// 结果类别（决定分组标题、图标与点击语义）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchKind {
     Task,
+    /// 评论命中：`id` 存的是所属任务 id（与 Tauri 版一致，点开进任务详情）。
+    Comment,
     Project,
     Label,
 }
@@ -78,6 +83,7 @@ impl SearchKind {
     fn group_label(self) -> &'static str {
         match self {
             Self::Task => "任务",
+            Self::Comment => "评论",
             Self::Project => "项目",
             Self::Label => "标签",
         }
@@ -87,6 +93,7 @@ impl SearchKind {
     fn icon(self) -> &'static str {
         match self {
             Self::Task => widgets::icons::CIRCLE_CHECK,
+            Self::Comment => widgets::icons::MESSAGE,
             Self::Project => widgets::icons::FOLDER,
             Self::Label => widgets::icons::TAG,
         }
@@ -369,7 +376,7 @@ impl SearchOverlay {
             return;
         };
         match hit.kind {
-            SearchKind::Task => {
+            SearchKind::Task | SearchKind::Comment => {
                 self.close_impl(cx);
                 cx.emit(SearchEvent::OpenTask(hit.id));
             }
@@ -450,7 +457,7 @@ impl SearchOverlay {
         let title: SharedString = hit.title.clone().into();
         let subtitle = hit.subtitle.clone();
         let icon_color = match kind {
-            SearchKind::Task => p.muted,
+            SearchKind::Task | SearchKind::Comment => p.muted,
             SearchKind::Project | SearchKind::Label => hit.color.unwrap_or(p.faint),
         };
         let selected = self.selected == index;
@@ -619,21 +626,18 @@ fn hex_color(hex: &str) -> Option<Hsla> {
         .map(|value| Hsla::from(rgb(value)))
 }
 
-/// 三表并发查询并截断成统一结果序列（任务 → 项目 → 标签）。
+/// 跨表聚合搜索：任务/项目/评论一组走核心 `search_all`（FTS5 trigram + 拼音 + LIKE 兜底，
+/// 与 Tauri 版 `global_search` 同一条核心路径），标签是本壳补充项，仍走列表查询。
+/// 截断后按 任务 → 项目 → 评论 → 标签 的顺序拼成统一结果序列。
 async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, String> {
-    let filter = ListFilter {
-        keyword: Some(keyword.to_string()),
-        page: 1,
-        page_size: QUERY_PAGE_SIZE,
-        ..Default::default()
-    };
     let needle = keyword.to_lowercase();
     let mut hits = Vec::new();
 
-    let tasks = business_api::list_todo_tasks(pool, &filter)
+    let result = business_api::search_all(pool, keyword, QUERY_PAGE_SIZE as i32)
         .await
         .map_err(|error| error.to_string())?;
-    for task in tasks.into_iter().take(MAX_TASKS) {
+
+    for task in result.tasks.into_iter().take(MAX_TASKS) {
         let subtitle = (task.done != 0).then(|| "已完成".to_string());
         hits.push(SearchHit {
             kind: SearchKind::Task,
@@ -644,14 +648,7 @@ async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, Strin
         });
     }
 
-    let projects = business_api::list_todo_projects(pool, &filter)
-        .await
-        .map_err(|error| error.to_string())?;
-    for project in projects
-        .into_iter()
-        .filter(|project| matches_needle(&project.title, &needle))
-        .take(MAX_PROJECTS)
-    {
+    for project in result.projects.into_iter().take(MAX_PROJECTS) {
         hits.push(SearchHit {
             kind: SearchKind::Project,
             id: project.id,
@@ -661,6 +658,22 @@ async fn query(pool: &SqlitePool, keyword: &str) -> Result<Vec<SearchHit>, Strin
         });
     }
 
+    for comment in result.comments.into_iter().take(MAX_COMMENTS) {
+        hits.push(SearchHit {
+            kind: SearchKind::Comment,
+            id: comment.task_id,
+            title: comment.content,
+            subtitle: Some(comment.task_title),
+            color: None,
+        });
+    }
+
+    let filter = ListFilter {
+        keyword: Some(keyword.to_string()),
+        page: 1,
+        page_size: QUERY_PAGE_SIZE,
+        ..Default::default()
+    };
     let labels = business_api::list_todo_labels(pool, &filter)
         .await
         .map_err(|error| error.to_string())?;
