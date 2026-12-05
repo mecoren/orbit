@@ -14,11 +14,13 @@ use serde_json::json;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClickEvent, Context, Entity, EventEmitter, FontWeight, SharedString, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, SharedString,
+    Stateful, Window, div, px,
 };
-use orbit_core::api::saved_filter_api;
+use orbit_core::api::{business_api, saved_filter_api};
 use orbit_core::models::business::{
-    TodoSavedFilter, TodoSavedFilterCreateInput, TodoSavedFilterUpdateInput,
+    ListFilter, TodoLabel, TodoProject, TodoSavedFilter, TodoSavedFilterCreateInput,
+    TodoSavedFilterUpdateInput,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
@@ -44,20 +46,27 @@ pub enum SavedFilterEvent {
 /// 待保存的筛选条件（拼 JSON 用；与 core 白名单键一一对应）。
 #[derive(Default, Clone)]
 struct Conditions {
-    status: Option<i32>,
+    status: Option<String>,
     priority_min: Option<i32>,
     due_within_days: Option<i32>,
     due_overdue: Option<bool>,
     favorite_only: Option<bool>,
     project_ids: Vec<i64>,
     label_ids: Vec<i64>,
+    due_from: Option<i64>,
+    due_until: Option<i64>,
+    created_from: Option<i64>,
+    done_from: Option<i64>,
+    has_reminder: Option<bool>,
+    has_attachment: Option<bool>,
+    has_open_subtask: Option<bool>,
 }
 
 impl Conditions {
     /// 拼成 core 认的 JSON（只写已设置的键，缺键 = 不过滤）。
     fn to_json(&self) -> String {
         let mut map = serde_json::Map::new();
-        if let Some(status) = self.status {
+        if let Some(status) = &self.status {
             map.insert("status".into(), json!(status));
         }
         if let Some(priority) = self.priority_min {
@@ -78,8 +87,129 @@ impl Conditions {
         if !self.label_ids.is_empty() {
             map.insert("label_ids".into(), json!(self.label_ids));
         }
+        if let Some(value) = self.due_from {
+            map.insert("due_from".into(), json!(value));
+        }
+        if let Some(value) = self.due_until {
+            map.insert("due_until".into(), json!(value));
+        }
+        if let Some(value) = self.created_from {
+            map.insert("created_from".into(), json!(value));
+        }
+        if let Some(value) = self.done_from {
+            map.insert("done_from".into(), json!(value));
+        }
+        if let Some(value) = self.has_reminder {
+            map.insert("has_reminder".into(), json!(value));
+        }
+        if let Some(value) = self.has_attachment {
+            map.insert("has_attachment".into(), json!(value));
+        }
+        if let Some(value) = self.has_open_subtask {
+            map.insert("has_open_subtask".into(), json!(value));
+        }
         serde_json::Value::Object(map).to_string()
     }
+
+    /// 解析已存筛选器的 conditions JSON；损坏/缺键按「不过滤」降级。
+    fn from_json(raw: &str) -> Self {
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+        let object = value.as_object();
+        let number = |key: &str| object.and_then(|map| map.get(key)).and_then(|v| v.as_i64());
+        let boolean = |key: &str| {
+            object
+                .and_then(|map| map.get(key))
+                .and_then(|v| v.as_bool())
+        };
+        let ids = |key: &str| {
+            object
+                .and_then(|map| map.get(key))
+                .and_then(|v| v.as_array())
+                .map(|items| items.iter().filter_map(|item| item.as_i64()).collect())
+                .unwrap_or_default()
+        };
+        Self {
+            status: object
+                .and_then(|map| map.get("status"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            priority_min: number("priority_min").map(|value| value as i32),
+            due_within_days: number("due_within_days").map(|value| value as i32),
+            due_overdue: boolean("due_overdue"),
+            favorite_only: boolean("favorite_only"),
+            project_ids: ids("project_ids"),
+            label_ids: ids("label_ids"),
+            due_from: number("due_from"),
+            due_until: number("due_until"),
+            created_from: number("created_from"),
+            done_from: number("done_from"),
+            has_reminder: boolean("has_reminder"),
+            has_attachment: boolean("has_attachment"),
+            has_open_subtask: boolean("has_open_subtask"),
+        }
+    }
+}
+
+/// 条件档位行：标签 + 当前值 + 下拉箭头，整行可点并循环到下一档。
+fn cycle_row(
+    p: &Palette,
+    label: &'static str,
+    value: String,
+    id: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(SPACE_MD))
+        .h(px(30.))
+        .px(px(SPACE_SM))
+        .rounded(px(RADIUS))
+        .cursor_pointer()
+        .hover(|style| style.bg(p.hover))
+        .on_click(on_click)
+        .child(
+            div()
+                .w(px(88.))
+                .flex_shrink_0()
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(FONT_XS))
+                .text_color(p.ink)
+                .child(value),
+        )
+        .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint))
+}
+
+/// 本地毫秒 → `YYYY-MM-DD`（编辑回填用）。
+fn date_text(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|value| {
+            value
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// `YYYY-MM-DD` → 本地零点毫秒；非法返回 None。
+fn parse_date_ms(text: &str) -> Option<i64> {
+    use chrono::{NaiveDate, TimeZone};
+    let date = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
+    let midnight = date.and_hms_opt(0, 0, 0)?;
+    chrono::Local
+        .from_local_datetime(&midnight)
+        .single()
+        .map(|value| value.timestamp_millis())
 }
 
 /// 筛选器弹层。
@@ -93,13 +223,28 @@ pub struct SavedFilterDialog {
     /// 名称输入（新建与改名共用）。
     name_input: Entity<InputState>,
     conditions: Conditions,
-    /// 正在改名的筛选器 id。
+    /// 项目/标签全集（多选行渲染用）。
+    projects: Vec<TodoProject>,
+    labels: Vec<TodoLabel>,
+    /// 日期范围输入（YYYY-MM-DD；截止起/止、创建起、完成起）。
+    due_from_input: Entity<InputState>,
+    due_until_input: Entity<InputState>,
+    created_from_input: Entity<InputState>,
+    done_from_input: Entity<InputState>,
+    /// 正在编辑的筛选器 id（改名 + 改条件）。
     renaming: Option<i64>,
 }
 
 impl SavedFilterDialog {
     pub fn new(service: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("筛选器名称"));
+        let date = |window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"))
+        };
+        let due_from_input = date(window, cx);
+        let due_until_input = date(window, cx);
+        let created_from_input = date(window, cx);
+        let done_from_input = date(window, cx);
         Self {
             service,
             pool: None,
@@ -109,6 +254,12 @@ impl SavedFilterDialog {
             message: None,
             name_input: name,
             conditions: Conditions::default(),
+            projects: Vec::new(),
+            labels: Vec::new(),
+            due_from_input,
+            due_until_input,
+            created_from_input,
+            done_from_input,
             renaming: None,
         }
     }
@@ -133,8 +284,17 @@ impl SavedFilterDialog {
             favorite_only: preset.favorite_only,
             project_ids: preset.project_ids,
             label_ids: preset.label_ids,
+            ..Default::default()
         };
         self.name_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.due_from_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.due_until_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.created_from_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.done_from_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.refresh(cx);
     }
@@ -157,20 +317,43 @@ impl SavedFilterDialog {
         cx.notify();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
-            let loaded = handle
+            let (filters, projects, labels) = handle
                 .spawn(async move {
-                    saved_filter_api::list_saved_filters(&pool)
+                    let filters = saved_filter_api::list_saved_filters(&pool)
                         .await
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| error.to_string());
+                    let projects = business_api::list_todo_projects(
+                        &pool,
+                        &ListFilter {
+                            page: 1,
+                            page_size: 500,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap_or_default();
+                    let labels = business_api::list_todo_labels(
+                        &pool,
+                        &ListFilter {
+                            page: 1,
+                            page_size: 500,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap_or_default();
+                    (filters, projects, labels)
                 })
                 .await
-                .unwrap_or_else(|error| Err(error.to_string()));
+                .unwrap_or_else(|error| (Err(error.to_string()), Vec::new(), Vec::new()));
             this.update(cx, |this, cx| {
                 this.loading = false;
-                match loaded {
+                match filters {
                     Ok(list) => this.filters = list,
                     Err(error) => this.message = Some(error.into()),
                 }
+                this.projects = projects;
+                this.labels = labels;
                 cx.notify();
             })
             .ok();
@@ -189,6 +372,24 @@ impl SavedFilterDialog {
             cx.notify();
             return;
         }
+        let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let date_fields = [
+            ("截止起", text(&self.due_from_input)),
+            ("截止止", text(&self.due_until_input)),
+            ("创建起", text(&self.created_from_input)),
+            ("完成起", text(&self.done_from_input)),
+        ];
+        for (label, raw) in &date_fields {
+            if !raw.is_empty() && parse_date_ms(raw).is_none() {
+                self.message = Some(format!("{label}日期格式应为 YYYY-MM-DD").into());
+                cx.notify();
+                return;
+            }
+        }
+        self.conditions.due_from = parse_date_ms(&date_fields[0].1);
+        self.conditions.due_until = parse_date_ms(&date_fields[1].1);
+        self.conditions.created_from = parse_date_ms(&date_fields[2].1);
+        self.conditions.done_from = parse_date_ms(&date_fields[3].1);
         let conditions = self.conditions.to_json();
         let renaming = self.renaming;
         self.name_input
@@ -205,7 +406,7 @@ impl SavedFilterDialog {
                             id,
                             &TodoSavedFilterUpdateInput {
                                 name: Some(name),
-                                conditions: None,
+                                conditions: Some(conditions),
                                 sort_order: None,
                             },
                         )
@@ -282,15 +483,326 @@ impl SavedFilterDialog {
             favorite_only: preset.favorite_only,
             project_ids: preset.project_ids,
             label_ids: preset.label_ids,
+            ..Default::default()
         };
         cx.notify();
+    }
+
+    /// 14 键条件编辑区：状态/优先级/截止预设/收藏/项目/标签/日期/存在性。
+    fn conditions_form(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        // 14 键条件编辑区（点行循环档位；项目/标签为多选 chips）。
+        let mut form = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .id("saved-filter-form")
+            .max_h(px(360.))
+            .overflow_y_scroll();
+        form = form.child(cycle_row(
+            p,
+            "状态",
+            match self.conditions.status.as_deref() {
+                Some("pending") => "待处理",
+                Some("doing") => "进行中",
+                Some("done") => "已完成",
+                _ => "不限",
+            }
+            .to_string(),
+            "filter-status",
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.conditions.status = match this.conditions.status.as_deref() {
+                    None => Some("pending".into()),
+                    Some("pending") => Some("doing".into()),
+                    Some("doing") => Some("done".into()),
+                    _ => None,
+                };
+                cx.notify();
+            }),
+        ));
+        form = form.child(cycle_row(
+            p,
+            "优先级下限",
+            self.conditions
+                .priority_min
+                .map(|priority| {
+                    crate::state::PRIORITY_LABELS
+                        .get(priority as usize)
+                        .copied()
+                        .unwrap_or("无")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "不限".to_string()),
+            "filter-priority",
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.conditions.priority_min = match this.conditions.priority_min {
+                    None => Some(0),
+                    Some(priority) if priority < 5 => Some(priority + 1),
+                    _ => None,
+                };
+                cx.notify();
+            }),
+        ));
+        let due_label = if self.conditions.due_overdue == Some(true) {
+            "仅逾期"
+        } else {
+            match self.conditions.due_within_days {
+                Some(7) => "7 天内到期",
+                Some(30) => "30 天内到期",
+                _ => "不限",
+            }
+        };
+        form = form.child(cycle_row(
+            p,
+            "截止范围",
+            due_label.to_string(),
+            "filter-due-preset",
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                if this.conditions.due_overdue == Some(true) {
+                    this.conditions.due_overdue = None;
+                    this.conditions.due_within_days = Some(7);
+                } else {
+                    match this.conditions.due_within_days {
+                        Some(7) => this.conditions.due_within_days = Some(30),
+                        Some(_) => this.conditions.due_within_days = None,
+                        None => this.conditions.due_overdue = Some(true),
+                    }
+                }
+                cx.notify();
+            }),
+        ));
+        form = form.child(cycle_row(
+            p,
+            "仅收藏",
+            if self.conditions.favorite_only == Some(true) {
+                "是"
+            } else {
+                "否"
+            }
+            .to_string(),
+            "filter-favorite",
+            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.conditions.favorite_only =
+                    (this.conditions.favorite_only != Some(true)).then_some(true);
+                cx.notify();
+            }),
+        ));
+
+        // 项目多选。
+        let mut projects_row = div()
+            .flex()
+            .items_start()
+            .gap(px(SPACE_MD))
+            .py(px(SPACE_XS))
+            .child(
+                div()
+                    .w(px(88.))
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("项目"),
+            );
+        let mut project_chips = div().flex_1().flex().flex_wrap().gap(px(SPACE_XS));
+        if self.projects.is_empty() {
+            project_chips = project_chips.child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("暂无项目"),
+            );
+        } else {
+            for project in &self.projects {
+                let id = project.id;
+                let selected = self.conditions.project_ids.contains(&id);
+                let title = project.title.clone();
+                project_chips = project_chips.child(
+                    div()
+                        .id(("filter-project", id as usize))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.stroke })
+                        .bg(if selected { p.accent_soft() } else { p.control })
+                        .text_size(px(FONT_XS))
+                        .text_color(if selected { p.accent } else { p.muted })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if let Some(index) = this
+                                .conditions
+                                .project_ids
+                                .iter()
+                                .position(|value| *value == id)
+                            {
+                                this.conditions.project_ids.remove(index);
+                            } else {
+                                this.conditions.project_ids.push(id);
+                            }
+                            cx.notify();
+                        }))
+                        .child(title),
+                );
+            }
+        }
+        projects_row = projects_row.child(project_chips);
+
+        // 标签多选。
+        let mut labels_row = div()
+            .flex()
+            .items_start()
+            .gap(px(SPACE_MD))
+            .py(px(SPACE_XS))
+            .child(
+                div()
+                    .w(px(88.))
+                    .flex_shrink_0()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child("标签"),
+            );
+        let mut label_chips = div().flex_1().flex().flex_wrap().gap(px(SPACE_XS));
+        if self.labels.is_empty() {
+            label_chips = label_chips.child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("暂无标签"),
+            );
+        } else {
+            for label in &self.labels {
+                let id = label.id;
+                let selected = self.conditions.label_ids.contains(&id);
+                let title = label.title.clone();
+                label_chips = label_chips.child(
+                    div()
+                        .id(("filter-label", id as usize))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.stroke })
+                        .bg(if selected { p.accent_soft() } else { p.control })
+                        .text_size(px(FONT_XS))
+                        .text_color(if selected { p.accent } else { p.muted })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if let Some(index) = this
+                                .conditions
+                                .label_ids
+                                .iter()
+                                .position(|value| *value == id)
+                            {
+                                this.conditions.label_ids.remove(index);
+                            } else {
+                                this.conditions.label_ids.push(id);
+                            }
+                            cx.notify();
+                        }))
+                        .child(title),
+                );
+            }
+        }
+        labels_row = labels_row.child(label_chips);
+
+        form = form.child(projects_row).child(labels_row);
+
+        let date_row = |label: &'static str, input: &Entity<InputState>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .h(px(32.))
+                .child(
+                    div()
+                        .w(px(88.))
+                        .flex_shrink_0()
+                        .text_size(px(FONT_XS))
+                        .text_color(p.muted)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(28.))
+                        .px(px(SPACE_SM))
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .flex()
+                        .items_center()
+                        .child(Input::new(input).appearance(false).bordered(false)),
+                )
+        };
+        form = form
+            .child(date_row("截止起", &self.due_from_input))
+            .child(date_row("截止止", &self.due_until_input))
+            .child(date_row("创建起", &self.created_from_input))
+            .child(date_row("完成起", &self.done_from_input));
+
+        for (label, value, id) in [
+            (
+                "有提醒",
+                self.conditions.has_reminder,
+                "filter-has-reminder",
+            ),
+            (
+                "有附件",
+                self.conditions.has_attachment,
+                "filter-has-attachment",
+            ),
+            (
+                "有未完成子任务",
+                self.conditions.has_open_subtask,
+                "filter-has-subtask",
+            ),
+        ] {
+            let text = match value {
+                Some(true) => "有",
+                Some(false) => "无",
+                None => "不限",
+            };
+            form = form.child(cycle_row(
+                p,
+                label,
+                text.to_string(),
+                id,
+                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    match id {
+                        "filter-has-reminder" => {
+                            this.conditions.has_reminder = match this.conditions.has_reminder {
+                                None => Some(true),
+                                Some(true) => Some(false),
+                                _ => None,
+                            };
+                        }
+                        "filter-has-attachment" => {
+                            this.conditions.has_attachment = match this.conditions.has_attachment {
+                                None => Some(true),
+                                Some(true) => Some(false),
+                                _ => None,
+                            };
+                        }
+                        _ => {
+                            this.conditions.has_open_subtask =
+                                match this.conditions.has_open_subtask {
+                                    None => Some(true),
+                                    Some(true) => Some(false),
+                                    _ => None,
+                                };
+                        }
+                    }
+                    cx.notify();
+                }),
+            ));
+        }
+        form.into_any_element()
     }
 }
 
 /// 「从当前列表条件另存」的初始条件（由壳层从筛选状态构造）。
 #[derive(Debug, Clone, Default)]
 pub struct ConditionsPreset {
-    pub status: Option<i32>,
+    pub status: Option<String>,
     pub priority_min: Option<i32>,
     pub due_within_days: Option<i32>,
     pub due_overdue: Option<bool>,
@@ -332,6 +844,8 @@ impl Render for SavedFilterDialog {
             for filter in self.filters.clone() {
                 let id = filter.id;
                 let name = filter.name.clone();
+                let rename_name = name.clone();
+                let conditions_raw = filter.conditions.clone();
                 list = list.child(
                     div()
                         .flex()
@@ -361,8 +875,38 @@ impl Render for SavedFilterDialog {
                                 move |this, _: &ClickEvent, window, cx| {
                                     this.renaming = Some(id);
                                     this.name_input.update(cx, |state, cx| {
+                                        state.set_value(rename_name.clone(), window, cx)
+                                    });
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            widgets::button(
+                                &p,
+                                ("filter-edit", id as usize),
+                                "编辑",
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, window, cx| {
+                                    this.renaming = Some(id);
+                                    this.conditions = Conditions::from_json(&conditions_raw);
+                                    this.name_input.update(cx, |state, cx| {
                                         state.set_value(name.clone(), window, cx)
                                     });
+                                    let conditions = this.conditions.clone();
+                                    for (input, value) in [
+                                        (&this.due_from_input, conditions.due_from),
+                                        (&this.due_until_input, conditions.due_until),
+                                        (&this.created_from_input, conditions.created_from),
+                                        (&this.done_from_input, conditions.done_from),
+                                    ] {
+                                        let text = value.map(date_text).unwrap_or_default();
+                                        input.update(cx, |state, cx| {
+                                            state.set_value(text.clone(), window, cx)
+                                        });
+                                    }
                                     cx.notify();
                                 },
                             )),
@@ -392,6 +936,8 @@ impl Render for SavedFilterDialog {
                 .text_color(p.muted)
                 .child(SharedString::from(format!("条件：{summary}"))),
         );
+
+        body = body.child(self.conditions_form(&p, cx));
         body = body.child(
             div()
                 .flex()
@@ -495,8 +1041,39 @@ impl Render for SavedFilterDialog {
 /// 条件摘要文案（给用户确认保存的是哪一组条件）。
 fn condition_summary(conditions: &Conditions) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(status) = conditions.status {
-        parts.push(format!("状态={status}"));
+    if let Some(status) = &conditions.status {
+        let label = match status.as_str() {
+            "pending" => "待处理",
+            "doing" => "进行中",
+            "done" => "已完成",
+            other => other,
+        };
+        parts.push(format!("状态={label}"));
+    }
+    if conditions.due_from.is_some() || conditions.due_until.is_some() {
+        parts.push("截止区间".into());
+    }
+    if conditions.created_from.is_some() {
+        parts.push("创建时间".into());
+    }
+    if conditions.done_from.is_some() {
+        parts.push("完成时间".into());
+    }
+    if let Some(value) = conditions.has_reminder {
+        parts.push(if value { "有提醒" } else { "无提醒" }.into());
+    }
+    if let Some(value) = conditions.has_attachment {
+        parts.push(if value { "有附件" } else { "无附件" }.into());
+    }
+    if let Some(value) = conditions.has_open_subtask {
+        parts.push(
+            if value {
+                "有未完成子任务"
+            } else {
+                "无未完成子任务"
+            }
+            .into(),
+        );
     }
     if let Some(priority) = conditions.priority_min {
         parts.push(format!("优先级≥{priority}"));
@@ -536,16 +1113,17 @@ mod tests {
     #[test]
     fn conditions_only_emit_set_keys() {
         let conditions = Conditions {
-            status: Some(1),
+            status: Some("doing".into()),
             priority_min: Some(3),
             due_within_days: None,
             due_overdue: Some(true),
             favorite_only: None,
             project_ids: vec![2, 5],
             label_ids: vec![],
+            ..Default::default()
         };
         let json: serde_json::Value = serde_json::from_str(&conditions.to_json()).unwrap();
-        assert_eq!(json["status"], 1);
+        assert_eq!(json["status"], "doing");
         assert_eq!(json["priority_min"], 3);
         assert_eq!(json["due_overdue"], true);
         assert_eq!(json["project_ids"], serde_json::json!([2, 5]));
