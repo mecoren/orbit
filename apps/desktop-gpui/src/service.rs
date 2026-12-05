@@ -101,6 +101,8 @@ pub struct Snapshot {
     pub favorite: i64,
     /// 项目树（M2 侧栏接线）。
     pub projects: Vec<TodoProject>,
+    /// 已归档项目（侧栏「已归档」折叠区；`is_archived=1` 按归档时间倒序）。
+    pub archived_projects: Vec<TodoProject>,
     /// 标签全集（快速添加解析 `@标签`、详情标签挂卸用）。
     pub labels: Vec<TodoLabel>,
     /// 每个项目下的未完成计数（项目 id → 数量）。
@@ -270,6 +272,11 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     .await
     .map_err(|e| e.to_string())?;
 
+    // 已归档项目：失败不阻断首屏（侧栏少一个折叠区，不影响主数据）。
+    let archived_projects = business_api::list_archived_todo_projects(pool)
+        .await
+        .unwrap_or_default();
+
     let labels = business_api::list_todo_labels(
         pool,
         &ListFilter {
@@ -356,6 +363,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         week: week.total,
         favorite: favorite.total,
         projects,
+        archived_projects,
         labels,
         project_undone,
         ungrouped_undone,

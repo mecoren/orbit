@@ -418,6 +418,8 @@ pub mod icons {
     pub const CLOCK: &str = "icons/clock.svg";
     pub const TAG: &str = "icons/tag.svg";
     pub const FOLDER: &str = "icons/folder.svg";
+    pub const ARCHIVE: &str = "icons/archive.svg";
+    pub const ARCHIVE_RESTORE: &str = "icons/archive-restore.svg";
     pub const LIST: &str = "icons/list.svg";
     pub const KANBAN: &str = "icons/columns-3.svg";
     pub const TABLE: &str = "icons/table.svg";

@@ -257,6 +257,8 @@ pub struct OrbitApp {
     /// 侧栏项目树的折叠集合（项目本地 id）。与列表段头 `collapsed` 分开，
     /// 避免折叠项目把任务列表的派生缓存一起作废。
     collapsed_projects: HashSet<i64>,
+    /// 侧栏「已归档」折叠区是否展开（默认收起，与 Tauri 同口径）。
+    archived_open: bool,
     trash: Vec<TodoTask>,
     trash_retention: i64,
     trash_loaded: bool,
@@ -412,6 +414,7 @@ impl OrbitApp {
             show_new_project: false,
             collapsed: HashSet::new(),
             collapsed_projects: HashSet::new(),
+            archived_open: false,
             trash: Vec::new(),
             trash_retention: 0,
             trash_loaded: false,
@@ -3037,6 +3040,61 @@ impl OrbitApp {
             .into_any_element(),
         );
 
+        // 已归档项目（Tauri `project-sidebar.tsx` 同款）：仅非空时渲染；
+        // 默认收起，展开后行可选中读任务，行尾/右键可恢复。
+        let archived: Vec<TodoProject> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.archived_projects.clone())
+            .unwrap_or_default();
+        if !archived.is_empty() {
+            let open = self.archived_open;
+            children.push(
+                div()
+                    .id("archived-toggle")
+                    .mx(px(theme::NAV_INSET))
+                    .mt(px(4.))
+                    .h(px(28.))
+                    .px(px(6.))
+                    .rounded(px(RADIUS_MENU))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(p.hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.archived_open = !this.archived_open;
+                        cx.notify();
+                    }))
+                    .child(widgets::icon(icons::ARCHIVE, 14., p.muted))
+                    .child("已归档")
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(archived.len().to_string()),
+                    )
+                    .child(widgets::icon(
+                        if open {
+                            icons::CHEVRON_DOWN
+                        } else {
+                            icons::CHEVRON_RIGHT
+                        },
+                        12.,
+                        p.faint,
+                    ))
+                    .into_any_element(),
+            );
+            if open {
+                for project in &archived {
+                    children.push(self.archived_project_row(&p, project, cx));
+                }
+            }
+        }
+
         let footer = div()
             .flex()
             .flex_col()
@@ -3230,6 +3288,78 @@ impl OrbitApp {
             }
         })
         .into_any_element()
+    }
+
+    /// 已归档项目行：与项目行同版式（缩进一档），行尾常驻「恢复」图标。
+    ///
+    /// 归档区的行不参与项目树拖拽与折叠；点击只切选中态读任务。
+    fn archived_project_row(
+        &self,
+        p: &Palette,
+        project: &TodoProject,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = project.id;
+        let selected = self.selection == Selection::Project(id);
+        let color = project_color(&project.hex_color);
+        let title = project.title.clone();
+        div()
+            .id(("archived-project", id as usize))
+            .mx(px(theme::NAV_INSET))
+            .h(px(30.))
+            .pl(px(22.))
+            .pr(px(4.))
+            .rounded(px(RADIUS_MENU))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .when(selected, |style| style.bg(p.accent_soft()))
+            .hover(|style| style.bg(p.hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.selection = Selection::Project(id);
+                this.active_filter = None;
+                this.page = Page::Todo;
+                this.selected_task = None;
+                this.sync_views(cx);
+                cx.notify();
+            }))
+            .child(widgets::icon(icons::FOLDER, 15., color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(FONT_XS))
+                    .text_color(if selected { p.accent } else { p.muted })
+                    .child(title.clone()),
+            )
+            .child(
+                widgets::icon_button(
+                    p,
+                    ("archived-restore", id as usize),
+                    icons::ARCHIVE_RESTORE,
+                    22.,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.archive_project(id, false, cx);
+                })),
+            )
+            .context_menu({
+                let entity = cx.entity();
+                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                    let restore = entity.clone();
+                    menu = menu.item(PopupMenuItem::new("恢复项目").on_click(
+                        move |_, _window, cx| {
+                            restore.update(cx, |this, cx| this.archive_project(id, false, cx));
+                        },
+                    ));
+                    menu
+                }
+            })
+            .into_any_element()
     }
 
     fn sidebar_rail(&self, cx: &mut Context<Self>) -> AnyElement {
