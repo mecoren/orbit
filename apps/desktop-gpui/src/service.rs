@@ -1456,6 +1456,106 @@ pub async fn backup_import(
     Ok((result.success_count, result.error_count))
 }
 
+/// 云端备份条目（列表展示 + 恢复/预览的完整对象键）。
+#[derive(Clone)]
+pub struct CloudBackupEntry {
+    pub name: String,
+    pub cloud_path: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+}
+
+/// 列出云端备份（`{base_path}/backups/`，最新在前）；需已配置云同步。
+pub async fn backup_list_cloud(pool: &SqlitePool) -> Result<Vec<CloudBackupEntry>, String> {
+    use orbit_core::api::full_sync_backup_api;
+
+    let config = full_sync_backup_api::get_active_cloud_config_from_db(pool)
+        .await
+        .map_err(|error| format!("[backup] {error}"))?
+        .ok_or_else(|| "[config] 尚未配置云同步，无法列出云端备份".to_string())?;
+    let adapter = orbit_core::sync::engine::create_adapter(&config)
+        .map_err(|error| format!("[backup] 创建云适配器失败：{error}"))?;
+    let files = full_sync_backup_api::list_cloud_backups(&*adapter, &config.base_path)
+        .await
+        .map_err(|error| format!("[backup] 列出云端备份失败：{error}"))?;
+    Ok(files
+        .into_iter()
+        .map(|file| CloudBackupEntry {
+            cloud_path: format!(
+                "{}/backups/{}",
+                config.base_path.trim_end_matches('/'),
+                file.name
+            ),
+            name: file.name,
+            size_bytes: file.size,
+            modified_at: file.last_modified,
+        })
+        .collect())
+}
+
+/// 读取本地备份的恢复预览（解密 + 抽样，不写库）。
+pub async fn backup_peek_local(
+    pool: &SqlitePool,
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    path: &std::path::Path,
+) -> Result<orbit_core::api::full_sync_backup_api::BackupPreview, String> {
+    orbit_core::api::full_sync_backup_api::peek_backup_preview_from_path(pool, svc, path)
+        .await
+        .map_err(|error| format!("[backup] 预览失败：{error}"))
+}
+
+/// 读取云端备份的恢复预览（下载后走本地同一预览路径，不写库）。
+pub async fn backup_peek_cloud(
+    pool: &SqlitePool,
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    cloud_path: &str,
+) -> Result<orbit_core::api::full_sync_backup_api::BackupPreview, String> {
+    use orbit_core::api::full_sync_backup_api;
+
+    let config = full_sync_backup_api::get_active_cloud_config_from_db(pool)
+        .await
+        .map_err(|error| format!("[backup] {error}"))?
+        .ok_or_else(|| "[config] 尚未配置云同步，无法读取云端备份".to_string())?;
+    let adapter = orbit_core::sync::engine::create_adapter(&config)
+        .map_err(|error| format!("[backup] 创建云适配器失败：{error}"))?;
+    let bytes = full_sync_backup_api::download_cloud_backup(&*adapter, cloud_path)
+        .await
+        .map_err(|error| format!("[backup] 下载云端备份失败：{error}"))?;
+    full_sync_backup_api::peek_backup_preview(pool, svc, &bytes)
+        .await
+        .map_err(|error| format!("[backup] 预览失败：{error}"))
+}
+
+/// 从云端备份副本恢复（下载 → 导入）；返回 (成功表数, 失败数)。
+pub async fn backup_restore_cloud(
+    pool: &SqlitePool,
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    cloud_path: &str,
+    ignore_schema_mismatch: bool,
+) -> Result<(i64, i64), String> {
+    use orbit_core::api::full_sync_backup_api;
+
+    let config = full_sync_backup_api::get_active_cloud_config_from_db(pool)
+        .await
+        .map_err(|error| format!("[backup] {error}"))?
+        .ok_or_else(|| "[config] 尚未配置云同步，无法读取云端备份".to_string())?;
+    let adapter = orbit_core::sync::engine::create_adapter(&config)
+        .map_err(|error| format!("[backup] 创建云适配器失败：{error}"))?;
+    let bytes = full_sync_backup_api::download_cloud_backup(&*adapter, cloud_path)
+        .await
+        .map_err(|error| format!("[backup] 下载云端备份失败：{error}"))?;
+    let result =
+        full_sync_backup_api::import_full_sync_backup(pool, svc, &bytes, ignore_schema_mismatch)
+            .await
+            .map_err(|error| format!("[backup] 导入失败：{error}"))?;
+    Ok((result.success_count, result.error_count))
+}
+
+/// 本机设备标识（备份来源 / 恢复预览展示用）。
+pub fn backup_device_id() -> String {
+    orbit_core::context::require_device_id().unwrap_or_default()
+}
+
 /// 是否已设置主密码（决定启动是否需要解锁页）。
 pub fn master_auth_has(dir: &Path) -> bool {
     orbit_core::db::lifecycle::has_master_auth(dir)

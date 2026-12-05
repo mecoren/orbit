@@ -39,6 +39,21 @@ use crate::ui::widgets::{self, ButtonKind, icons};
 /// 页面内点击处理器的统一装箱类型（分段选择器需按「选项值」生成处理器）。
 type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// 备份恢复来源：本地列表 / 云端副本 / 用户手选外部文件。
+#[derive(Clone)]
+enum RestoreSource {
+    Local(PathBuf),
+    Cloud(String),
+    External(PathBuf),
+}
+
+/// 待确认的恢复：预览已解密（未写库），确认后才覆盖当前数据。
+struct PendingRestore {
+    source: RestoreSource,
+    preview: orbit_core::api::full_sync_backup_api::BackupPreview,
+    label: String,
+}
+
 /// 左栏宽度（任务规格：180px）。
 const NAV_WIDTH: f32 = 180.0;
 /// 右侧内容区最大宽度。
@@ -357,7 +372,11 @@ pub struct SettingsPage {
     /// 本地备份列表与恢复确认。
     backups: Vec<BackupEntry>,
     backups_loaded: bool,
-    confirm_restore: Option<PathBuf>,
+    /// 云端备份列表（无云同步配置时为空）。
+    cloud_backups: Vec<service::CloudBackupEntry>,
+    cloud_backups_loaded: bool,
+    /// 待确认的恢复（预览已解密，确认前不写库）。
+    pending_restore: Option<PendingRestore>,
     /// 同步配置表单（空白 = 沿用已存值；密码不回显）。
     engine_choice: String,
     endpoint_input: Entity<InputState>,
@@ -537,7 +556,9 @@ impl SettingsPage {
             confirm_upgrade: false,
             backups: Vec::new(),
             backups_loaded: false,
-            confirm_restore: None,
+            cloud_backups: Vec::new(),
+            cloud_backups_loaded: false,
+            pending_restore: None,
             engine_choice: "webdav".to_string(),
             endpoint_input,
             bucket_input,
@@ -2172,9 +2193,10 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 读取本地备份列表。
+    /// 读取本地与云端备份列表。
     fn load_backups(&mut self, cx: &mut Context<Self>) {
         let dir = self.data_dir.clone();
+        let pool = self.pool.clone();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -2185,9 +2207,19 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             let prefs = handle
-                .spawn(async move { service::backup_prefs(&dir).await })
+                .spawn({
+                    let dir = dir.clone();
+                    async move { service::backup_prefs(&dir).await }
+                })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
+            let cloud = match pool {
+                Some(pool) => handle
+                    .spawn(async move { service::backup_list_cloud(&pool).await })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string())),
+                None => Ok(Vec::new()),
+            };
             this.update(cx, |this, cx| {
                 match result {
                     Ok(backups) => {
@@ -2196,6 +2228,10 @@ impl SettingsPage {
                     }
                     Err(error) => this.sync_message = Some(error),
                 }
+                if let Ok(cloud) = cloud {
+                    this.cloud_backups = cloud;
+                }
+                this.cloud_backups_loaded = true;
                 if let Ok(prefs) = prefs {
                     this.backup_time_prefill = Some(prefs.schedule_time.clone());
                     this.backup_prefs = Some(prefs);
@@ -2249,8 +2285,8 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// 立即导出全量备份到本地 backups/。
-    fn export_backup(&mut self, cx: &mut Context<Self>) {
+    /// 立即导出全量备份到本地 backups/；`upload_cloud` 额外上传云端副本。
+    fn export_backup(&mut self, upload_cloud: bool, cx: &mut Context<Self>) {
         let (Some(pool), Some(crypto)) = (self.pool.clone(), self.crypto.clone()) else {
             self.sync_message = Some("数据库未初始化".into());
             cx.notify();
@@ -2263,16 +2299,26 @@ impl SettingsPage {
         }
         let dir = self.data_dir.clone();
         let handle = self.service.clone();
-        self.sync_message = Some("备份中…".into());
+        self.sync_message = Some(if upload_cloud {
+            "备份并上传云端…".into()
+        } else {
+            "备份中…".into()
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
-                .spawn(async move { service::backup_export(&pool, &dir, &crypto, false).await })
+                .spawn(
+                    async move { service::backup_export(&pool, &dir, &crypto, upload_cloud).await },
+                )
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| match result {
                 Ok((path, size)) => {
-                    this.sync_message = Some(format!("备份完成：{}（{size} 字节）", path));
+                    this.sync_message = Some(if upload_cloud {
+                        format!("备份完成并上传云端：{}（{size} 字节）", path)
+                    } else {
+                        format!("备份完成：{}（{size} 字节）", path)
+                    });
                     this.load_backups(cx);
                 }
                 Err(error) => this.sync_message = Some(error),
@@ -2282,8 +2328,8 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 从指定备份文件全量恢复（会覆盖当前数据）。
-    fn restore_backup(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// 预览本地/外部备份：解密 + 抽样，不写库；成功后进入待确认恢复。
+    fn preview_local_backup(&mut self, path: PathBuf, external: bool, cx: &mut Context<Self>) {
         let (Some(pool), Some(crypto)) = (self.pool.clone(), self.crypto.clone()) else {
             self.sync_message = Some("数据库未初始化".into());
             cx.notify();
@@ -2294,13 +2340,126 @@ impl SettingsPage {
             cx.notify();
             return;
         }
-        self.confirm_restore = None;
-        self.sync_message = Some("恢复中…".into());
-        cx.notify();
+        let label = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let source = if external {
+            RestoreSource::External(path.clone())
+        } else {
+            RestoreSource::Local(path.clone())
+        };
         let handle = self.service.clone();
+        self.sync_message = Some("正在读取备份预览…".into());
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
-                .spawn(async move { service::backup_import(&pool, &crypto, &path, true).await })
+                .spawn(async move { service::backup_peek_local(&pool, &crypto, &path).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, _cx| match result {
+                Ok(preview) => {
+                    this.sync_message = Some("已读取备份预览，请确认恢复".into());
+                    this.pending_restore = Some(PendingRestore {
+                        source,
+                        preview,
+                        label,
+                    });
+                }
+                Err(error) => this.sync_message = Some(error),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 预览云端备份（下载后解密，不写库）。
+    fn preview_cloud_backup(&mut self, cloud_path: String, label: String, cx: &mut Context<Self>) {
+        let (Some(pool), Some(crypto)) = (self.pool.clone(), self.crypto.clone()) else {
+            self.sync_message = Some("数据库未初始化".into());
+            cx.notify();
+            return;
+        };
+        if !self.sync_status.1 {
+            self.sync_message = Some("请先在同步分区解锁同步密码".into());
+            cx.notify();
+            return;
+        }
+        let handle = self.service.clone();
+        self.sync_message = Some("正在下载云端备份并读取预览…".into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path = cloud_path.clone();
+            let result = handle
+                .spawn(async move { service::backup_peek_cloud(&pool, &crypto, &path).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, _cx| match result {
+                Ok(preview) => {
+                    this.sync_message = Some("已读取云端备份预览，请确认恢复".into());
+                    this.pending_restore = Some(PendingRestore {
+                        source: RestoreSource::Cloud(cloud_path),
+                        preview,
+                        label,
+                    });
+                }
+                Err(error) => this.sync_message = Some(error),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 手选外部 `.orfullsync` 备份文件并进入预览。
+    fn pick_external_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Orbit 全量备份", &["orfullsync", "waitfullsync", "orsync"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.preview_local_backup(path, true, cx);
+    }
+
+    /// 确认恢复：按来源走本地文件 / 云端下载 / 外部文件导入。
+    fn restore_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_restore.take() else {
+            return;
+        };
+        let (Some(pool), Some(crypto)) = (self.pool.clone(), self.crypto.clone()) else {
+            self.sync_message = Some("数据库未初始化".into());
+            cx.notify();
+            return;
+        };
+        if !self.sync_status.1 {
+            self.sync_message = Some("请先在同步分区解锁同步密码".into());
+            cx.notify();
+            return;
+        }
+        let ignore_schema_mismatch = pending.preview.schema_mismatch;
+        let source = pending.source.clone();
+        let handle = self.service.clone();
+        self.sync_message = Some("恢复中…".into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    match source {
+                        RestoreSource::Cloud(cloud_path) => {
+                            service::backup_restore_cloud(
+                                &pool,
+                                &crypto,
+                                &cloud_path,
+                                ignore_schema_mismatch,
+                            )
+                            .await
+                        }
+                        RestoreSource::Local(path) | RestoreSource::External(path) => {
+                            service::backup_import(&pool, &crypto, &path, ignore_schema_mismatch)
+                                .await
+                        }
+                    }
+                })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| match result {
@@ -5040,13 +5199,48 @@ impl SettingsPage {
             };
             card = card.child(info_row(p, "下次备份", SharedString::from(next), false));
         }
-        card = card.child(row_frame(p, false).child(label_cell(p, "立即备份")).child(
-            div().flex_1().flex().justify_end().child(
-                widgets::button(p, "backup-export", "导出全量备份", ButtonKind::Primary).on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.export_backup(cx)),
-                ),
+        {
+            let device = service::backup_device_id();
+            let device = if device.len() > 8 {
+                format!("{}…", &device[..8])
+            } else {
+                device
+            };
+            card = card.child(info_row(p, "设备", SharedString::from(device), false));
+        }
+        card = card.child(
+            row_frame(p, false).child(label_cell(p, "立即备份")).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        widgets::button(p, "backup-export", "导出本地", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.export_backup(false, cx)
+                            })),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            "backup-export-cloud",
+                            "导出并上传云端",
+                            ButtonKind::Secondary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| this.export_backup(true, cx),
+                        )),
+                    )
+                    .child(
+                        widgets::button(p, "backup-import-file", "从文件导入…", ButtonKind::Ghost)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pick_external_backup(cx)
+                            })),
+                    ),
             ),
-        ));
+        );
         if self.backups.is_empty() {
             card = card.child(
                 row_frame(p, true).child(label_cell(p, "备份文件")).child(
@@ -5095,26 +5289,125 @@ impl SettingsPage {
                         .child(
                             widgets::button(p, "backup-restore", "恢复", ButtonKind::Ghost)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.confirm_restore = Some(path.clone());
-                                    cx.notify();
+                                    this.preview_local_backup(path.clone(), false, cx);
                                 })),
                         ),
                 );
             }
         }
-        if let Some(path) = self.confirm_restore.clone() {
-            let file = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+        if self.record.is_some() {
+            card = card.child(section_subtitle(p, "云端备份"));
+            if self.cloud_backups.is_empty() {
+                card = card.child(
+                    row_frame(p, true).child(label_cell(p, "云端文件")).child(
+                        div()
+                            .flex_1()
+                            .text_size(px(FONT_SM))
+                            .text_color(p.muted)
+                            .child(if self.cloud_backups_loaded {
+                                "云端暂无备份"
+                            } else {
+                                "加载中…"
+                            }),
+                    ),
+                );
+            } else {
+                let count = self.cloud_backups.len();
+                for (index, entry) in self.cloud_backups.clone().into_iter().enumerate() {
+                    let last = index + 1 == count;
+                    let size = format_bytes(entry.size_bytes as i64);
+                    let modified = chrono::DateTime::from_timestamp(entry.modified_at, 0)
+                        .map(|dt| {
+                            dt.with_timezone(&chrono::Local)
+                                .format("%m-%d %H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    let cloud_path = entry.cloud_path.clone();
+                    let name = entry.name.clone();
+                    card = card.child(
+                        row_frame(p, last)
+                            .child(
+                                div()
+                                    .w(px(LABEL_WIDTH))
+                                    .flex_shrink_0()
+                                    .truncate()
+                                    .text_size(px(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child(entry.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(format!("{size} · {modified}")),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "backup-cloud-restore",
+                                    "恢复",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.preview_cloud_backup(
+                                            cloud_path.clone(),
+                                            name.clone(),
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            ),
+                    );
+                }
+            }
+        }
+        if let Some(pending) = self.pending_restore.as_ref() {
+            let label = pending.label.clone();
+            let manifest = &pending.preview.manifest;
+            let tasks = manifest
+                .table_counts
+                .get("todo_tasks")
+                .copied()
+                .unwrap_or(0);
+            let projects = manifest
+                .table_counts
+                .get("todo_projects")
+                .copied()
+                .unwrap_or(0);
+            let schema_note = if pending.preview.schema_mismatch {
+                format!(
+                    " · schema 不一致（备份 {} / 当前 {}），确认后强制导入",
+                    manifest.schema_version, pending.preview.current_schema_version
+                )
+            } else {
+                String::new()
+            };
             card = card.child(
                 row_frame(p, true)
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_SM))
-                            .text_color(p.danger)
-                            .child(format!("确认用「{file}」覆盖当前数据？此操作不可撤销。")),
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(FONT_SM))
+                                    .text_color(p.danger)
+                                    .child(format!(
+                                        "确认用「{label}」覆盖当前数据？此操作不可撤销。"
+                                    )),
+                            )
+                            .child(div().text_size(px(FONT_TINY)).text_color(p.muted).child(
+                                format!(
+                                    "备份 v{} · {} · 任务 {tasks} · 项目 {projects}{schema_note}",
+                                    manifest.app_version, manifest.created_at
+                                ),
+                            )),
                     )
                     .child(
                         div()
@@ -5123,7 +5416,7 @@ impl SettingsPage {
                             .child(
                                 widgets::button(p, "backup-cancel", "取消", ButtonKind::Secondary)
                                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.confirm_restore = None;
+                                        this.pending_restore = None;
                                         cx.notify();
                                     })),
                             )
@@ -5135,11 +5428,7 @@ impl SettingsPage {
                                     ButtonKind::Danger,
                                 )
                                 .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _window, cx| {
-                                        if let Some(path) = this.confirm_restore.clone() {
-                                            this.restore_backup(path, cx)
-                                        }
-                                    },
+                                    |this, _: &ClickEvent, _window, cx| this.restore_pending(cx),
                                 )),
                             ),
                     ),
