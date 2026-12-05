@@ -108,7 +108,11 @@ pub struct SearchHit {
 pub enum SearchEvent {
     /// 用户选中一条任务（Enter 或点击），浮层已自行关闭。
     OpenTask(i64),
-    /// 浮层已关闭（Esc / 点遮罩 / 选中非任务项）。
+    /// 用户选中一个项目：壳层切到该项目的任务视图。
+    OpenProject(i64),
+    /// 用户选中一个标签：壳层以该标签过滤任务列表。
+    OpenLabel(i64),
+    /// 浮层已关闭（Esc / 点遮罩）。
     Closed,
 }
 
@@ -369,7 +373,14 @@ impl SearchOverlay {
                 self.close_impl(cx);
                 cx.emit(SearchEvent::OpenTask(hit.id));
             }
-            SearchKind::Project | SearchKind::Label => self.close_impl(cx),
+            SearchKind::Project => {
+                self.close_impl(cx);
+                cx.emit(SearchEvent::OpenProject(hit.id));
+            }
+            SearchKind::Label => {
+                self.close_impl(cx);
+                cx.emit(SearchEvent::OpenLabel(hit.id));
+            }
         }
     }
 

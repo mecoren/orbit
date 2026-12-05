@@ -26,7 +26,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
 use orbit_core::models::business::{
-    TodoProject, TodoTask, TodoTaskLabelCreateInput, TodoTaskListItem, TodoTaskUpdateInput,
+    TodoProject, TodoProjectUpdateInput, TodoTask, TodoTaskLabelCreateInput, TodoTaskListItem,
+    TodoTaskUpdateInput,
 };
 use sqlx::SqlitePool;
 
@@ -56,6 +57,24 @@ use crate::views::table::TableView;
 use crate::views::triage::{TriageDialog, TriageEvent};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// 工具栏状态筛选档位 → core 的 `status` 串值。
+fn status_name(status: u8) -> &'static str {
+    match status {
+        0 => "pending",
+        1 => "doing",
+        _ => "done",
+    }
+}
+
+/// 状态筛选档位的中文名。
+fn status_label(status: u8) -> &'static str {
+    match status {
+        0 => "待处理",
+        1 => "进行中",
+        _ => "已完成",
+    }
+}
 const FAVORITE_COLOR: u32 = 0xFACC15;
 const DONE_COLOR: u32 = 0x22C55E;
 const DAY_MS: i64 = 86_400_000;
@@ -236,6 +255,25 @@ struct Confirm {
     kind: ConfirmKind,
 }
 
+/// 项目编辑弹层状态（Tauri 项目编辑对话框同字段：名称 / 颜色 / 上级 / 回顾节奏）。
+#[derive(Clone)]
+struct EditProjectState {
+    id: i64,
+    hex_color: String,
+    parent_uuid: Option<String>,
+    review_days: i64,
+    error: Option<String>,
+}
+
+/// 项目颜色预设（与 Tauri `PRESET_10` 逐字一致）。
+const PROJECT_COLORS: [&str; 10] = [
+    "#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6", "#EC4899", "#14B8A6", "#F97316",
+    "#6366F1", "#6B7280",
+];
+
+/// 项目回顾节奏档（天；0 = 关闭）。
+const REVIEW_CHOICES: [(i64, &str); 4] = [(0, "关闭"), (7, "每周"), (14, "每两周"), (30, "每月")];
+
 #[derive(Default)]
 struct StatsData {
     total: i64,
@@ -296,6 +334,15 @@ pub struct OrbitApp {
     collapsed_projects: HashSet<i64>,
     /// 侧栏「已归档」折叠区是否展开（默认收起，与 Tauri 同口径）。
     archived_open: bool,
+    /// 项目编辑弹层（None = 关闭）。
+    edit_project: Option<EditProjectState>,
+    /// 工具栏筛选（与 Tauri `task-panel.tsx` 的 status/priority 筛选同语义）：
+    /// 状态 0=待处理 1=进行中 2=已完成；None = 不限。
+    status_filter: Option<u8>,
+    /// 优先级筛选（0..=5；None = 不限）。
+    priority_filter: Option<i32>,
+    /// 标签筛选（标签 id；None = 不限）。来源：全局搜索的标签结果。
+    label_filter: Option<i64>,
     /// 关于页当前分类。
     about_tab: AboutTab,
     trash: Vec<TodoTask>,
@@ -321,6 +368,8 @@ pub struct OrbitApp {
     search: Entity<InputState>,
     quick_add: Entity<InputState>,
     new_project: Entity<InputState>,
+    /// 项目编辑弹层的名称输入框（常驻 Entity，打开时写值并聚焦）。
+    edit_project_title: Entity<InputState>,
     detail_title: Entity<InputState>,
     detail_desc: Entity<TextareaState>,
     search_overlay: Entity<SearchOverlay>,
@@ -370,6 +419,9 @@ struct RowsCache {
     now_bucket: i64,
     /// 当前生效的保存筛选器（id + 条件；None = 无）。
     active_filter: Option<(i64, logic::SavedFilterConditions)>,
+    status_filter: Option<u8>,
+    priority_filter: Option<i32>,
+    label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
 }
 
@@ -398,6 +450,18 @@ impl OrbitApp {
             Ok("agenda") => CalendarSubMode::Agenda,
             _ => CalendarSubMode::Month,
         };
+        // 截图/验收辅助：文档中的新入口直接以目标态启动。
+        let about_tab = match std::env::var("ORBIT_START_ABOUT_TAB").as_deref() {
+            Ok("changelog") => AboutTab::Changelog,
+            Ok("licenses") => AboutTab::Licenses,
+            Ok("components") => AboutTab::Components,
+            _ => AboutTab::Info,
+        };
+        let selection = match std::env::var("ORBIT_START_QUICK_VIEW").as_deref() {
+            Ok("done") => Selection::QuickView(QuickView::Done),
+            _ => Selection::QuickView(QuickView::All),
+        };
+        let archived_open = std::env::var_os("ORBIT_START_ARCHIVED_OPEN").is_some();
         let focus = cx.focus_handle();
 
         let service = CoreService::new();
@@ -410,6 +474,7 @@ impl OrbitApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务名称、项目或标签"));
         let quick_add = cx.new(|cx| InputState::new(window, cx).placeholder("添加任务，回车创建…"));
         let new_project = cx.new(|cx| InputState::new(window, cx).placeholder("新项目名称…"));
+        let edit_project_title = cx.new(|cx| InputState::new(window, cx).placeholder("项目名称…"));
         let detail_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题…"));
         let detail_desc = cx.new(|cx| TextareaState::new(window, cx).placeholder("补充描述…"));
 
@@ -433,7 +498,7 @@ impl OrbitApp {
                     _ => None,
                 })
                 .unwrap_or(Page::Todo),
-            selection: Selection::QuickView(QuickView::All),
+            selection,
             phase: Phase::Checking,
             error: None,
             service,
@@ -453,8 +518,12 @@ impl OrbitApp {
             show_new_project: false,
             collapsed: HashSet::new(),
             collapsed_projects: HashSet::new(),
-            archived_open: false,
-            about_tab: AboutTab::Info,
+            archived_open,
+            edit_project: None,
+            status_filter: None,
+            priority_filter: None,
+            label_filter: None,
+            about_tab,
             trash: Vec::new(),
             trash_retention: 0,
             trash_loaded: false,
@@ -473,6 +542,7 @@ impl OrbitApp {
             search,
             quick_add,
             new_project,
+            edit_project_title,
             detail_title,
             detail_desc,
             search_overlay,
@@ -562,9 +632,28 @@ impl OrbitApp {
             &this.search_overlay,
             window,
             |this, _, event: &SearchEvent, window, cx| match event {
-                SearchEvent::OpenTask(id) => {
-                    eprintln!("[wire] search open task {id}");
-                    this.reveal_task(*id, window, cx);
+                SearchEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
+                SearchEvent::OpenProject(id) => {
+                    this.selection = Selection::Project(*id);
+                    this.active_filter = None;
+                    this.status_filter = None;
+                    this.priority_filter = None;
+                    this.label_filter = None;
+                    this.page = Page::Todo;
+                    this.selected_task = None;
+                    cx.notify();
+                }
+                SearchEvent::OpenLabel(id) => {
+                    // 标签结果落到列表的标签筛选；选中态回到「全部任务」，
+                    // 与 Tauri 全局搜索选中标签后的落点同语义。
+                    this.selection = Selection::QuickView(QuickView::All);
+                    this.active_filter = None;
+                    this.status_filter = None;
+                    this.priority_filter = None;
+                    this.label_filter = Some(*id);
+                    this.page = Page::Todo;
+                    this.selected_task = None;
+                    cx.notify();
                 }
                 SearchEvent::Closed => cx.notify(),
             },
@@ -1591,6 +1680,89 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 打开项目编辑弹层：写回名称输入框并聚焦（Tauri 项目编辑对话框同字段）。
+    fn open_project_edit(
+        &mut self,
+        project: &TodoProject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_project = Some(EditProjectState {
+            id: project.id,
+            hex_color: project.hex_color.clone(),
+            parent_uuid: project.parent_uuid.clone(),
+            review_days: project.review_interval_days.unwrap_or(0),
+            error: None,
+        });
+        self.edit_project_title.update(cx, |input, cx| {
+            input.set_value(project.title.clone(), window, cx)
+        });
+        let handle = self.edit_project_title.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 保存项目编辑：名称/颜色/上级一次写回，回顾节奏走 review API。
+    fn save_project_edit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.edit_project.clone() else {
+            return;
+        };
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let title = self.edit_project_title.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            if let Some(edit) = self.edit_project.as_mut() {
+                edit.error = Some("项目名称不能为空".into());
+            }
+            cx.notify();
+            return;
+        }
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let project_id = state.id;
+            let parent = state.parent_uuid.clone();
+            let days = state.review_days;
+            let result = handle
+                .spawn(async move {
+                    let input = TodoProjectUpdateInput {
+                        title: Some(title),
+                        hex_color: Some(state.hex_color),
+                        parent_uuid: Some(parent),
+                        ..Default::default()
+                    };
+                    business_api::update_todo_project(&pool, project_id, &input)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    orbit_core::api::project_review_api::set_project_review_interval(
+                        &pool,
+                        project_id,
+                        (days > 0).then_some(days),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    Ok::<(), String>(())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.edit_project = None;
+                    this.notice = Some("项目已更新".into());
+                    this.reload(cx);
+                }
+                Err(error) => {
+                    if let Some(edit) = this.edit_project.as_mut() {
+                        edit.error = Some(error);
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 删除项目前先查未完成任务数：有未完成任务时只提示、不进确认。
     ///
     /// 与 React 版「项目删除保护」同口径——确认区只告知无法删除，不给确认钮。
@@ -2409,6 +2581,9 @@ impl OrbitApp {
             && cached.today_zero == today_zero
             && cached.now_bucket == now_bucket
             && cached.active_filter == active_key
+            && cached.status_filter == self.status_filter
+            && cached.priority_filter == self.priority_filter
+            && cached.label_filter == self.label_filter
         {
             return cached.rows.clone();
         }
@@ -2440,6 +2615,35 @@ impl OrbitApp {
         } else {
             &snapshot.tasks
         };
+        // 工具栏筛选：状态/优先级/标签与保存筛选器叠加（先两者过滤再分组）。
+        let quick_filtered: Vec<TodoTaskListItem>;
+        let tasks = if self.status_filter.is_some()
+            || self.priority_filter.is_some()
+            || self.label_filter.is_some()
+        {
+            quick_filtered = tasks
+                .iter()
+                .filter(|task| {
+                    let status_ok = self
+                        .status_filter
+                        .is_none_or(|status| status_name(status) == task.status);
+                    let priority_ok = self
+                        .priority_filter
+                        .is_none_or(|priority| task.priority == priority);
+                    let label_ok = self.label_filter.is_none_or(|label_id| {
+                        snapshot
+                            .task_label_index
+                            .get(&task.id)
+                            .is_some_and(|ids| ids.contains(&label_id))
+                    });
+                    status_ok && priority_ok && label_ok
+                })
+                .cloned()
+                .collect();
+            quick_filtered.as_slice()
+        } else {
+            tasks
+        };
         let rows = std::rc::Rc::new(logic::build_list_rows(
             tasks,
             self.selection,
@@ -2456,6 +2660,9 @@ impl OrbitApp {
             today_zero,
             now_bucket,
             active_filter: active_key,
+            status_filter: self.status_filter,
+            priority_filter: self.priority_filter,
+            label_filter: self.label_filter,
             rows: rows.clone(),
         });
         rows
@@ -2778,6 +2985,17 @@ impl OrbitApp {
             .as_ref()
             .map(|snapshot| snapshot.templates.clone())
             .unwrap_or_default();
+        let status_current = self.status_filter;
+        let priority_current = self.priority_filter;
+        let label_filter_name = self.snapshot.as_ref().and_then(|snapshot| {
+            self.label_filter.and_then(|id| {
+                snapshot
+                    .labels
+                    .iter()
+                    .find(|label| label.id == id)
+                    .map(|label| label.title.clone())
+            })
+        });
         let entity = cx.entity();
 
         Button::new("page-more")
@@ -2879,6 +3097,68 @@ impl OrbitApp {
                             direction.update(cx, |this, cx| this.toggle_sort_dir(cx));
                         }),
                     );
+
+                    // 工具栏筛选：状态/优先级/标签（与 Tauri 工具栏筛选同语义）。
+                    let status_text = match status_current {
+                        Some(status) => format!("状态筛选：{} → 下一档", status_label(status)),
+                        None => "状态筛选：不限 → 待处理".to_string(),
+                    };
+                    let status = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(status_text)
+                            .icon(widgets::icon(icons::FILTER, 16., p.muted))
+                            .on_click(move |_, _window, cx| {
+                                status.update(cx, |this, cx| {
+                                    this.status_filter = match this.status_filter {
+                                        None => Some(0),
+                                        Some(0) => Some(1),
+                                        Some(1) => Some(2),
+                                        _ => None,
+                                    };
+                                    cx.notify();
+                                });
+                            }),
+                    );
+
+                    let priority_text = match priority_current {
+                        Some(priority) => format!(
+                            "优先级筛选：{} → 下一档",
+                            state::PRIORITY_LABELS
+                                .get(priority as usize)
+                                .copied()
+                                .unwrap_or("无")
+                        ),
+                        None => "优先级筛选：不限 → 无".to_string(),
+                    };
+                    let priority = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(priority_text)
+                            .icon(widgets::icon(icons::FILTER, 16., p.muted))
+                            .on_click(move |_, _window, cx| {
+                                priority.update(cx, |this, cx| {
+                                    this.priority_filter = match this.priority_filter {
+                                        None => Some(0),
+                                        Some(priority) if priority < 5 => Some(priority + 1),
+                                        _ => None,
+                                    };
+                                    cx.notify();
+                                });
+                            }),
+                    );
+
+                    if let Some(label_name) = label_filter_name.clone() {
+                        let label = entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(format!("清除标签筛选：{label_name}")).on_click(
+                                move |_, _window, cx| {
+                                    label.update(cx, |this, cx| {
+                                        this.label_filter = None;
+                                        cx.notify();
+                                    });
+                                },
+                            ),
+                        );
+                    }
 
                     menu = menu.item(PopupMenuItem::separator());
 
@@ -3312,7 +3592,17 @@ impl OrbitApp {
         row.context_menu({
             let entity = cx.entity();
             let project_title = project.title.clone();
+            let project_for_edit = project.clone();
             move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+                let edit = entity.clone();
+                let edit_target = project_for_edit.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("编辑项目…").on_click(move |_, window, cx| {
+                        edit.update(cx, |this, cx| {
+                            this.open_project_edit(&edit_target, window, cx)
+                        });
+                    }),
+                );
                 let open = entity.clone();
                 menu = menu.item(
                     PopupMenuItem::new("归档项目").on_click(move |_, _window, cx| {
@@ -3750,27 +4040,15 @@ impl OrbitApp {
 
     fn card_header(&self, p: &Palette, cx: &mut Context<Self>, extra: Vec<AnyElement>) -> Div {
         let p = *p;
-        // 计数取「选中态下全部匹配任务」，不能数已渲染行：列表的逾期段有
-        // 200 条上限（React OVERDUE_PAGE_LIMIT），数行会把 39k 库显示成 28k。
-        let today_zero = date_utils::start_of_day(self.now_ms());
+        // 计数取派生行缓存（已含选中态/关键词/保存筛选器/工具栏筛选），
+        // 不能再按 snapshot 全量过滤，否则筛选后标题计数与实际行数不一致。
         let (count, done) = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                let visible = snapshot.tasks.iter().filter(|task| {
-                    logic::is_visible(task, self.selection, &self.prefs, &self.keyword, today_zero)
-                });
-                let mut count = 0;
-                let mut done = 0;
-                for task in visible {
-                    count += 1;
-                    if task.done != 0 {
-                        done += 1;
-                    }
-                }
-                (count, done)
-            })
-            .unwrap_or((0, 0));
+            .visible_rows()
+            .iter()
+            .fold((0i64, 0i64), |(count, done), row| match row {
+                ListRow::Task(task) => (count + 1, done + i64::from(task.done != 0)),
+                _ => (count, done),
+            });
 
         let mut header = div()
             .flex()
@@ -3808,6 +4086,50 @@ impl OrbitApp {
                 p.accent.opacity(0.12),
                 p.accent,
             ));
+        }
+
+        let mut filter_parts: Vec<String> = Vec::new();
+        if let Some(status) = self.status_filter {
+            filter_parts.push(format!("状态 {}", status_label(status)));
+        }
+        if let Some(priority) = self.priority_filter {
+            let name = state::PRIORITY_LABELS
+                .get(priority as usize)
+                .copied()
+                .unwrap_or("无");
+            filter_parts.push(format!("优先级 {name}"));
+        }
+        if let Some(label_id) = self.label_filter {
+            let name = self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .labels
+                        .iter()
+                        .find(|label| label.id == label_id)
+                        .map(|label| label.title.clone())
+                })
+                .unwrap_or_else(|| "标签".to_string());
+            filter_parts.push(format!("标签 {name}"));
+        }
+        if !filter_parts.is_empty() {
+            header = header.child(
+                div()
+                    .id("clear-task-filters")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.status_filter = None;
+                        this.priority_filter = None;
+                        this.label_filter = None;
+                        cx.notify();
+                    }))
+                    .child(widgets::pill(
+                        format!("筛选：{} ×", filter_parts.join(" · ")),
+                        p.accent.opacity(0.12),
+                        p.accent,
+                    )),
+            );
         }
 
         header = header.child(div().flex_1());
@@ -7629,6 +7951,246 @@ impl OrbitApp {
             )
             .into_any_element()
     }
+
+    /// 项目编辑弹层：名称 / 颜色 / 上级文件夹 / 回顾节奏（Tauri 项目编辑同字段）。
+    fn project_edit_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(state) = self.edit_project.clone() else {
+            return div().into_any_element();
+        };
+        let projects = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.clone())
+            .unwrap_or_default();
+        let parent_title = state
+            .parent_uuid
+            .as_ref()
+            .and_then(|uuid| {
+                projects
+                    .iter()
+                    .find(|project| &project.uuid == uuid)
+                    .map(|project| project.title.clone())
+            })
+            .unwrap_or_else(|| "顶层".to_string());
+
+        let mut card = div()
+            .id("edit-project-card")
+            .w(px(420.))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke_strong)
+            .bg(p.flyout)
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .child(
+                div()
+                    .text_size(px(FONT_MD))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("编辑项目"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(widgets::section_label(p, "名称"))
+                    .child(
+                        div()
+                            .h(px(CONTROL_HEIGHT))
+                            .px(px(8.))
+                            .rounded(px(RADIUS))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.control)
+                            .flex()
+                            .items_center()
+                            .child(
+                                Input::new(&self.edit_project_title)
+                                    .appearance(false)
+                                    .bordered(false),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(widgets::section_label(p, "颜色"))
+                    .child({
+                        let mut swatches = div().flex().items_center().gap(px(6.));
+                        for (index, color) in PROJECT_COLORS.iter().enumerate() {
+                            let selected = state.hex_color.eq_ignore_ascii_case(color);
+                            swatches = swatches.child(
+                                div()
+                                    .id(("project-color", index))
+                                    .size(px(22.))
+                                    .rounded(px(RADIUS))
+                                    .border_2()
+                                    .border_color(if selected { p.accent } else { p.stroke })
+                                    .bg(project_color(color))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            if let Some(edit) = this.edit_project.as_mut() {
+                                                edit.hex_color = color.to_string();
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                            );
+                        }
+                        swatches
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(widgets::section_label(p, "上级文件夹"))
+                    .child(
+                        Button::new("edit-project-parent")
+                            .ghost()
+                            .compact()
+                            .rounded(px(RADIUS))
+                            .label(parent_title)
+                            .icon(widgets::icon(icons::CHEVRON_DOWN, 12., p.muted))
+                            .dropdown_menu({
+                                let entity = cx.entity();
+                                let self_id = state.id;
+                                let current_parent = state.parent_uuid.clone();
+                                let parent_projects = projects.clone();
+                                move |mut menu: PopupMenu, _window, _cx| {
+                                    let top = entity.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new("顶层")
+                                            .checked(current_parent.is_none())
+                                            .on_click(move |_, _, cx| {
+                                                top.update(cx, |this, cx| {
+                                                    if let Some(edit) = this.edit_project.as_mut() {
+                                                        edit.parent_uuid = None;
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    );
+                                    for project in parent_projects
+                                        .iter()
+                                        .filter(|project| project.id != self_id)
+                                    {
+                                        let parent = entity.clone();
+                                        let uuid = project.uuid.clone();
+                                        let checked = current_parent
+                                            .as_deref()
+                                            .is_some_and(|current| current == project.uuid);
+                                        menu = menu.item(
+                                            PopupMenuItem::new(project.title.clone())
+                                                .checked(checked)
+                                                .on_click(move |_, _, cx| {
+                                                    parent.update(cx, |this, cx| {
+                                                        if let Some(edit) =
+                                                            this.edit_project.as_mut()
+                                                        {
+                                                            edit.parent_uuid = Some(uuid.clone());
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(widgets::section_label(p, "回顾节奏"))
+                    .child({
+                        let mut choices = div().flex().items_center().gap(px(4.));
+                        for (days, label) in REVIEW_CHOICES {
+                            let selected = state.review_days == days;
+                            choices = choices.child(
+                                div()
+                                    .id(("review-choice", days as usize))
+                                    .h(px(26.))
+                                    .px(px(10.))
+                                    .rounded(px(RADIUS))
+                                    .border_1()
+                                    .border_color(if selected { p.accent } else { p.stroke })
+                                    .bg(if selected { p.accent_soft() } else { p.control })
+                                    .text_size(px(FONT_XS))
+                                    .text_color(if selected { p.accent } else { p.muted })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            if let Some(edit) = this.edit_project.as_mut() {
+                                                edit.review_days = days;
+                                                cx.notify();
+                                            }
+                                        },
+                                    ))
+                                    .child(label),
+                            );
+                        }
+                        choices
+                    }),
+            );
+
+        if let Some(error) = &state.error {
+            card = card.child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .child(error.clone()),
+            );
+        }
+        card = card.child(
+            div()
+                .mt(px(4.))
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    widgets::button(p, "edit-project-cancel", "取消", ButtonKind::Secondary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.edit_project = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    widgets::button(p, "edit-project-save", "保存", ButtonKind::Primary).on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.save_project_edit(window, cx)
+                        }),
+                    ),
+                ),
+        );
+
+        div()
+            .id("edit-project-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.scrim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.edit_project = None;
+                cx.notify();
+            }))
+            .child(card)
+            .into_any_element()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7722,6 +8284,7 @@ impl Render for OrbitApp {
         }
         root_children.push(shell_body);
         root_children.push(confirm);
+        root_children.push(self.project_edit_overlay(&p, cx));
         if self.phase == Phase::Ready {
             root_children.push(self.search_overlay.clone().into_any_element());
             if let Some(create) = self.create_view.clone() {
