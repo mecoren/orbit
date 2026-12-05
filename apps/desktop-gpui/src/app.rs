@@ -8206,11 +8206,16 @@ impl Render for OrbitApp {
         if !self.geometry_probed && std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some() {
             self.geometry_probed = true;
             let bounds = window.bounds();
+            let first_frame_ms = crate::PROCESS_START
+                .get()
+                .map(|start| start.elapsed().as_millis())
+                .unwrap_or(0);
             log::info!(
                 target: "orbit::geometry",
-                "window={}x{} titlebar={} tabs={} status={} nav={} details={} row={} group_header={}",
+                "window={}x{} first_frame_ms={} titlebar={} tabs={} status={} nav={} details={} row={} group_header={}",
                 bounds.size.width,
                 bounds.size.height,
+                first_frame_ms,
                 theme::TOOLBAR_HEIGHT,
                 theme::TAB_BAR_HEIGHT,
                 theme::STATUS_HEIGHT,

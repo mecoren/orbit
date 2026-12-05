@@ -22,6 +22,9 @@ use gpui_kit::{
 };
 
 fn main() {
+    orbit_gpui::PROCESS_START
+        .set(std::time::Instant::now())
+        .ok();
     let _ = env_logger::try_init();
 
     // 单实例：第二个实例把已有窗口提到前台后直接退出（与 Tauri 壳 single_instance 插件同口径）。

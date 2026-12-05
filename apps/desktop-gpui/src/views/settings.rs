@@ -321,6 +321,13 @@ pub struct SettingsPage {
     engine: Option<orbit_core::cloud_sync::engine::SyncEngine>,
     record: Option<SyncConfigRecord>,
     sync_status: (bool, bool),
+    /// 同步附加开关（Tauri 同步分区同字段）：自动同步 / 随改同步 / 跳过 TLS。
+    auto_sync: bool,
+    sync_on_change: bool,
+    skip_tls_verify: bool,
+    /// 同步超时秒数与会话令牌（令牌留空沿用已存值，不回显）。
+    timeout_input: Entity<InputState>,
+    session_input: Entity<InputState>,
     sync_message: Option<String>,
     /// 增量同步历史（最近 20 条）。
     sync_history: Vec<orbit_core::models::business::SyncHistory>,
@@ -414,6 +421,12 @@ impl SettingsPage {
         });
         let base_path_input = text("云端根路径（默认 orbit）", window, cx);
         let interval_input = text("自动同步间隔（分钟，0=关闭）", window, cx);
+        let timeout_input = text("超时秒数（默认 30）", window, cx);
+        let session_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("会话令牌（留空沿用）")
+                .masked(true)
+        });
         let sync_password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("同步密码")
@@ -513,6 +526,11 @@ impl SettingsPage {
             password_input,
             base_path_input,
             interval_input,
+            timeout_input,
+            session_input,
+            auto_sync: true,
+            sync_on_change: false,
+            skip_tls_verify: false,
             sync_password,
             old_password,
             new_password,
@@ -1446,6 +1464,11 @@ impl SettingsPage {
                             .as_ref()
                             .map(|record| record.protocol.clone())
                             .unwrap_or_else(|| "webdav".to_string());
+                        if let Some(record) = &record {
+                            this.auto_sync = record.is_auto_sync != 0;
+                            this.sync_on_change = record.sync_on_change != 0;
+                            this.skip_tls_verify = record.skip_tls_verify != 0;
+                        }
                         this.record = record;
                     }
                     Err(error) => this.sync_message = Some(error),
@@ -1523,13 +1546,27 @@ impl SettingsPage {
             max_update_age_hours: 0,
             is_encrypted: 1,
             is_active: 1,
-            is_auto_sync: record.as_ref().map(|r| r.is_auto_sync).unwrap_or(1),
+            is_auto_sync: i64::from(self.auto_sync),
             sync_interval: interval.clamp(0, 24 * 60),
-            sync_on_change: record.as_ref().map(|r| r.sync_on_change).unwrap_or(0),
+            sync_on_change: i64::from(self.sync_on_change),
             concurrent_reqs: 8,
-            timeout: record.as_ref().map(|r| r.timeout).unwrap_or(30),
-            skip_tls_verify: record.as_ref().map(|r| r.skip_tls_verify).unwrap_or(0),
-            session_token: String::new(),
+            timeout: text(&self.timeout_input, cx)
+                .parse::<i64>()
+                .ok()
+                .filter(|timeout| *timeout > 0)
+                .unwrap_or_else(|| record.as_ref().map(|r| r.timeout).unwrap_or(30)),
+            skip_tls_verify: i64::from(self.skip_tls_verify),
+            session_token: {
+                let token = text(&self.session_input, cx);
+                if token.is_empty() {
+                    record
+                        .as_ref()
+                        .map(|r| r.session_token.clone())
+                        .unwrap_or_default()
+                } else {
+                    token
+                }
+            },
             targets: "todo".to_string(),
             local_path: None,
             schedule_type: "interval".to_string(),
@@ -4376,6 +4413,65 @@ impl SettingsPage {
             .child(self.input_row(p, "密码", &self.password_input, false))
             .child(self.input_row(p, "根路径", &self.base_path_input, false))
             .child(self.input_row(p, "间隔(分钟)", &self.interval_input, false))
+            .child(
+                row_frame(p, false).child(label_cell(p, "自动同步")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("按间隔后台同步"))
+                        .child(
+                            Switch::new("sync-auto")
+                                .checked(self.auto_sync)
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    this.auto_sync = *checked;
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "随改同步")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("本地改动后 5 秒内推送"))
+                        .child(
+                            Switch::new("sync-on-change")
+                                .checked(self.sync_on_change)
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    this.sync_on_change = *checked;
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            )
+            .child(self.input_row(p, "超时(秒)", &self.timeout_input, false))
+            .child(
+                row_frame(p, false).child(label_cell(p, "跳过 TLS 校验")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("仅自签名证书时开启"))
+                        .child(
+                            Switch::new("sync-skip-tls")
+                                .checked(self.skip_tls_verify)
+                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                    this.skip_tls_verify = *checked;
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            )
+            .child(self.input_row(p, "会话令牌", &self.session_input, false))
             .child(
                 row_frame(p, true).child(label_cell(p, "操作")).child(
                     div()
