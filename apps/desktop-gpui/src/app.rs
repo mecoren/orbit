@@ -4077,7 +4077,12 @@ impl OrbitApp {
                 div()
                     .text_size(px(FONT_TINY))
                     .text_color(p.faint)
-                    .child(format!("已完成 {done}")),
+                    // 已完成视图的 count 本身就是完成数，再写「已完成 N」会重复。
+                    .child(if self.selection.quick_view() == Some(QuickView::Done) {
+                        format!("共 {count} 条")
+                    } else {
+                        format!("已完成 {done}")
+                    }),
             );
 
         if !self.keyword.is_empty() {

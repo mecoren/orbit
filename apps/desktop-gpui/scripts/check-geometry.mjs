@@ -63,7 +63,7 @@ const timer = setTimeout(() => {
 function onData(chunk) {
   buffer += chunk.toString();
   const match = buffer.match(
-    /window=(\d+)(?:px)?x(\d+)(?:px)? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+)/,
+    /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=[\d.]+)? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+)/,
   );
   if (!match) return;
   const actual = {
