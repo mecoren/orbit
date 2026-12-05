@@ -135,14 +135,26 @@
 | 阶段 | 状态 | 证据 / 备注 |
 |---|---|---|
 | P0 | ✅ 已完成 | `build_gpui.bat` 改成本机自适应 + 仓库内 `target/`（机器级 `CARGO_TARGET_DIR=C:\wt` 与其他 checkout 抢锁）；`cargo check --all-targets` 待出结果 |
-| P1 | 🟡 代码完成 | `src/lunar.rs` + `src/lunar_terms.rs`（表由 Dart 源自动生成）；月/周格副标签、年档干支、当日面板农历；单测 6 组（春节/闰月/1933 校准/节气/优先级/干支） |
-| P2 | 🟡 代码完成 | `service::attachments_dir`；详情「附件」区（rfd 选择文件、core 路径直传、图片 ≤12MB 应用内预览、其余导出到 cache 交系统打开、删除内联确认）；设置·数据「附件缓存」扫描/清理未引用附件 |
-| P3 | 🟡 代码完成 | 模板 payload 解析 + 新建抽屉预填 + 工具栏 ⋯「模板：名称」；保存筛选器侧栏分组（应用/高亮）14 键条件本地过滤 + 单测 |
-| P4 | 🟡 代码完成 | 列表手动档行拖拽（中点 position、上/下半区）+ 看板跨列拖拽（项目/状态/优先级/标签/截止桶代表时刻）；midpoint 单测 |
-| P5 | 🟡 代码完成 | 回收站多选（Shift 区间）/批量恢复/批量彻底删除/清理已过期 + 过期高亮；设置新增「冲突记录」分区（恢复/忽略/清空）、设置导航搜索、未引用附件清理 |
-| P6 | 🟡 代码完成 | 侧导航/任务行补 `Role::Button` + aria_label；`ORBIT_GEOMETRY_PROBE=1` 打印窗口尺寸与标题栏/页签/状态栏/侧栏/详情/行高常量；完整日期时间选择器（月历 + 时/分步进 + 清除/取消/确定）接入新建与详情「自定义…」 |
-| P7 | ✅ 已完成 | 列表虚拟化 + 派生缓存；看板每列 60 / 矩阵每格 40（与 React 上限一致）；debug 实测启动 944ms / 常驻 86MB / 空闲 CPU≈1.6% |
-| P8 | 🟡 进行中 | 已提交 68f011b + 15be9fa；release 构建绿（564ms / 61.8MB）；clippy 被同机其他 cargo 会话的目录锁排队，待完成后回填 |
+| P1 | ✅ 已完成 | `src/lunar.rs` + `src/lunar_terms.rs`（表由 Dart 源自动生成）；月/周格副标签、年档干支、当日面板农历；单测 6 组（春节/闰月/1933 校准/节气/优先级/干支）；2026-12-05 截图 `06/07/09` 复验 |
+| P2 | ✅ 已完成 | `service::attachments_dir`；详情「附件」区（rfd 选择文件、core 路径直传、图片 ≤12MB 应用内预览、其余导出到 cache 交系统打开、删除内联确认）；设置·数据「附件缓存」扫描/清理未引用附件 |
+| P3 | ✅ 已完成 | 模板 payload 解析 + 新建抽屉预填 + 工具栏 ⋯「模板：名称」；保存筛选器侧栏分组（应用/高亮）14 键条件本地过滤 + 单测；2026-12-05 补设置内模板 CRUD |
+| P4 | ✅ 已完成 | 列表手动档行拖拽（中点 position、上/下半区）+ 看板跨列拖拽（项目/状态/优先级/标签/截止桶代表时刻）；midpoint 单测 |
+| P5 | ✅ 已完成 | 回收站多选（Shift 区间）/批量恢复/批量彻底删除/清理已过期 + 过期高亮；设置新增「冲突记录」分区（恢复/忽略/清空）、设置导航搜索、未引用附件清理 |
+| P6 | ✅ 已完成 | 侧导航/任务行/按钮补 `Role::Button` + aria_label；`ORBIT_GEOMETRY_PROBE=1` + `scripts/check-geometry.mjs` 自动断言；完整日期时间选择器接入新建与详情「自定义…」；详情 Esc 分层回退 |
+| P7 | ✅ 已完成 | 列表虚拟化 + 派生缓存；看板每列 60 / 矩阵每格 40（与 React 上限一致）；20k 库 release 二次启动 415ms / 工作集 88.6MB / 空闲 CPU 0.094s/5s（16 核） |
+| P8 | ✅ 已完成 | 2026-12-05 收尾：F1–F7 全部通过；release 重建绿；28 张验收截图入库；`pure_logic` 30 passed；几何脚本退出码 0；AX 树 59 元素 / 14 条任务行可读 |
+
+### 5.1 F1–F7 收尾台账（2026-12-05）
+
+| 阶段 | 状态 | 证据 |
+|---|---|---|
+| F1 基线冻结 | ✅ | `fmt --check` / `check` / `clippy --lib -D warnings` / `pure_logic` 全绿 |
+| F2 同步恢复 | ✅ | 密钥包导出/导入、v1→v2 升级、rekey、KeyMismatch 恢复浮层；bundle 解析单测 |
+| F3 设置长尾一 | ✅ | 回收站保留/每日摘要/描述预览/持续提醒 + 模板 CRUD；payload 纯函数单测 |
+| F4 设置长尾二 | ✅ | 明文导出 JSON/CSV、CSV/ICS 导入预览、数据库维护、自动备份偏好、云端孤儿附件 |
+| F5 交互/可访问性 | ✅ | 详情 Esc 分层回退、按钮原语 Role/aria、几何断言脚本（`node scripts/check-geometry.mjs` → 0） |
+| F6 性能 | ✅ | `examples/seed.rs` 20k 库：二次启动 415ms / 88.6MB / 空闲 0.094s/5s；空库 417ms / 67.8MB |
+| F7 验收 | ✅ | 28 张截图 + AX 树 + release 冒烟；主密码启用/清除全链路测试通过（含 core 迁移连接级修复） |
 
 ---
 
@@ -212,3 +224,39 @@
 | `font_family` 选择 | 不做 | Tauri 有存储键但无 UI，不凭空造需求 |
 | 看板/矩阵虚拟化 | 保留 React 同款上限（每列 60 / 每格 40） | 与 Tauri 行为一致；超过上限在 React 也不渲染 |
 
+
+---
+
+## 8. 2026-12-05 最终验收证据
+
+### 8.1 构建与测试
+
+- `build_gpui.bat check`：`Finished dev profile … in 6.7s`，0 error。
+- `build_gpui.bat clippy --lib -- -D warnings`：`Finished dev profile … in 7.5s`，0 warning。
+- `build_gpui.bat fmt --check`：退出码 0。
+- `build_gpui.bat test --test pure_logic`：`30 passed; 0 failed`（含新增：密钥包解析、模板 payload、主密码启用→解锁→清除全链路）。
+- release：`build_gpui.bat build --release` → `Finished release profile … in 7m 31s`，产物 `target/release/orbit-gpui.exe`。
+
+### 8.2 功能与视觉验收
+
+- 截图目录：`docs/screenshots/gpui/2026-12-05-final/`，28 张（亮/暗列表、看板、表格、矩阵、日历五档、统计、回收站、新建、详情、关于、设置 13 分区）。
+  采集脚本 `apps/desktop-gpui/scripts/capture-screens.ps1`（锁屏会话下 PrintWindow + `ORBIT_OPAQUE_WINDOW=1` 可用）。
+- 几何断言：`node apps/desktop-gpui/scripts/check-geometry.mjs` →
+  `[geometry] OK window=1280x832 titlebar=48 tabs=32 status=24 nav=184 details=348 row=36 group_header=30`，退出码 0。
+- AX 树（UIAutomation）：设置页 31 元素 / 26 named / 29 Button + 2 Edit；任务列表 59 元素，14 条可见任务行均以标题命名。
+- 本机可复现修复：
+  1. 设置页以 `ORBIT_START_PAGE/SETTINGS_SECTION` 直达时补懒加载（模板/备份/回收站/统计不再停在“加载中/永久保留”）。
+  2. 详情子任务计数胶囊 `bg/text` 同色导致不可读 → 复用 `count_pill`。
+  3. 表格视图固定列过宽，弹性标题列被详情面板挤成 0 → 收窄列宽（项目 112 / 优先级 62 / 状态 62 / 截止 86 / 开始 86 / 操作 28）。
+  4. 统计热力图补周一/周三/周五行标（与 Tauri 像素规格同源）。
+  5. **core 迁移修复**：`migrate_to_plaintext/encrypted` 的 ATTACH 是连接级状态，原实现跨池连接执行会报 `unknown database enc`；改为单连接内完成 ATTACH + `sqlcipher_export` + DETACH。主密码启用/清除链路测试从失败转通过。
+
+### 8.3 性能（release，1280×832，ORBIT_OPAQUE_WINDOW=1）
+
+| 场景 | 启动到窗口可见 | 工作集 | 私有内存 | 空闲 CPU |
+| --- | --- | --- | --- | --- |
+| 空库 | 417 ms | 67.8 MB | 62.5 MB | — |
+| 20k 任务（二次启动） | 415 ms | 88.6 MB | 83.1 MB | 0.094 s / 5s（16 核，≈0.12% 全核） |
+
+- 首次 20k 启动 2957ms 是一次性拼音索引重建（`dev_seed` 置脏），二次启动 415ms。
+- 测试数据生成：`cargo run --example seed -- target/tmp/perf-20k 20000`（core `dev_seed_api`，约 28s）。

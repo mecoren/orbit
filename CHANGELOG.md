@@ -25,6 +25,28 @@
 
 ## [Unreleased]
 
+### 新增：GPUI 桌面壳最终交付收口（2026-12-05）
+
+- 同步恢复闭环：密钥包导出/导入、v1→v2 升级、云端 rekey，以及 `[key_mismatch]`
+  同步失败时自动展开的三路恢复浮层（密码解锁 / 导入密钥包 / 以本机为准）。
+- 设置长尾补齐：回收站保留 7/30/90/永久、每日摘要开关与时刻、描述预览开关/延迟、
+  持续提醒默认间隔、模板新建/编辑/删除、明文导出 JSON/CSV、CSV/ICS 导入预览、
+  数据库维护（附件 GC + 日志 TTL + ANALYZE + VACUUM）、自动备份偏好、云端孤儿附件。
+- 安全分区支持首次启用加密与清除主密码（整体库迁移，完成后提示重启）。
+- 交互/AX：按钮原语统一 `Role::Button` + aria_label，详情 Esc 分层回退；
+  新增 `scripts/check-geometry.mjs`（Argus 几何逐项断言）与
+  `scripts/capture-screens.ps1`（锁屏会话 PrintWindow 截图）。
+- 验收证据：28 张截图入库 `docs/screenshots/gpui/2026-12-05-final/`；
+  20k 任务库 release 二次启动 415ms / 工作集 88.6MB / 空闲 CPU 0.094s/5s。
+
+### 修复：主密码启用/清除的数据库迁移在连接池多连接下失败（2026-12-05）
+
+- `migrate_to_plaintext` / `migrate_to_encrypted` 的 `ATTACH DATABASE` 是连接级
+  状态；原实现经 `SqlitePool` 分多次执行，`sqlcipher_export` 可能落到另一条连接，
+  报 `unknown database enc`。改为在单条池连接内完成
+  `CHECKPOINT → ATTACH → sqlcipher_export → DETACH`，并补主密码全链路测试
+  （启用加密 → 重启进解锁页 → 解锁 → 清除密码 → 回到明文库）。
+
 ## [0.1.4] - 2026-11-28
 
 ### 修复：关窗驻留回收后主窗建出来却打不开（2026-11-28）
