@@ -291,11 +291,17 @@ struct StatsData {
     priority_counts: [i64; 6],
 }
 
-/// 删除后的撤销条：5 秒内可把软删任务恢复到原处。
+/// 撤销条内容：列表软删（撤销 = 恢复）与回收站彻底删除（5 秒后才落库，
+/// 撤销 = 取消提交）共用同一条单槽位窗口，对齐 Tauri `useUndoableDeleteAction`。
 #[derive(Clone)]
-struct UndoDelete {
-    id: i64,
-    title: String,
+enum UndoKind {
+    RestoreTask { id: i64, title: String },
+    Purge { ids: Vec<i64>, all: bool, label: String },
+}
+
+#[derive(Clone)]
+struct UndoEntry {
+    kind: UndoKind,
     token: u64,
 }
 
@@ -358,7 +364,7 @@ pub struct OrbitApp {
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
     /// 删除撤销条（5 秒后自动清）。
-    undo_delete: Option<UndoDelete>,
+    undo_delete: Option<UndoEntry>,
     undo_seq: u64,
     calendar_month: i64,
     calendar_day: Option<i64>,
@@ -1654,7 +1660,10 @@ impl OrbitApp {
     fn arm_undo(&mut self, id: i64, title: String, cx: &mut Context<Self>) {
         self.undo_seq += 1;
         let token = self.undo_seq;
-        self.undo_delete = Some(UndoDelete { id, title, token });
+        self.undo_delete = Some(UndoEntry {
+            kind: UndoKind::RestoreTask { id, title },
+            token,
+        });
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
@@ -1668,6 +1677,107 @@ impl OrbitApp {
                     this.undo_delete = None;
                     cx.notify();
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 回收站彻底删除：先乐观隐藏行并挂 5 秒撤销条，到期才真正物理删除
+    /// （对齐 Tauri `useUndoableDeleteAction`）。窗口内又发起一次删除时，先把
+    /// 上一笔立即提交——撤销条只有一个槽位，不提交会让上一笔永远悬空。
+    fn arm_purge_undo(&mut self, ids: Vec<i64>, all: bool, label: String, cx: &mut Context<Self>) {
+        if ids.is_empty() && !all {
+            return;
+        }
+        self.flush_pending_purge(cx);
+        self.trash.retain(|task| !ids.contains(&task.id));
+        self.trash_selected.clear();
+        self.undo_seq += 1;
+        let token = self.undo_seq;
+        self.undo_delete = Some(UndoEntry {
+            kind: UndoKind::Purge {
+                ids: ids.clone(),
+                all,
+                label,
+            },
+            token,
+        });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            this.update(cx, |this, cx| {
+                let current = this
+                    .undo_delete
+                    .as_ref()
+                    .is_some_and(|entry| entry.token == token);
+                if !current {
+                    return;
+                }
+                this.undo_delete = None;
+                this.commit_purge(ids, all, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 立即提交上一笔尚未到期的彻底删除（被新删除顶掉时调用）。
+    fn flush_pending_purge(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.undo_delete.take() else {
+            return;
+        };
+        if let UndoKind::Purge { ids, all, .. } = entry.kind {
+            self.commit_purge(ids, all, cx);
+        }
+    }
+
+    /// 真正落库的彻底删除：批量逐条 `purge_task`，清空走 `purge_all_tasks`。
+    fn commit_purge(&mut self, ids: Vec<i64>, all: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        if ids.is_empty() && !all {
+            return;
+        }
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = if all {
+                handle
+                    .spawn(async move { service::purge_all_tasks(&pool).await })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+                    .map(|count| format!("已清空回收站（{count} 条）"))
+            } else {
+                let total = ids.len();
+                let mut failed = 0usize;
+                for id in ids {
+                    let result = handle
+                        .spawn({
+                            let pool = pool.clone();
+                            async move { service::purge_task(&pool, id).await }
+                        })
+                        .await;
+                    if !matches!(result, Ok(Ok(()))) {
+                        failed += 1;
+                    }
+                }
+                if failed == 0 {
+                    Ok(format!("已彻底删除 {total} 项"))
+                } else {
+                    Err(format!("有 {failed} 条删除失败"))
+                }
+            };
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(message) => this.notice = Some(message.into()),
+                    Err(message) => this.notice = Some(message.into()),
+                }
+                this.refresh_trash(cx);
+                cx.notify();
             })
             .ok();
         })
@@ -1868,12 +1978,19 @@ impl OrbitApp {
     }
 
     fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(undo) = self.undo_delete.clone() else {
+        let Some(entry) = self.undo_delete.take() else {
             return;
         };
-        self.undo_delete = None;
-        self.notice = Some(format!("已恢复「{}」", undo.title).into());
-        self.restore_trash(undo.id, cx);
+        match entry.kind {
+            UndoKind::RestoreTask { id, title } => {
+                self.notice = Some(format!("已恢复「{title}」").into());
+                self.restore_trash(id, cx);
+            }
+            UndoKind::Purge { label, .. } => {
+                self.notice = Some(format!("已取消彻底删除 {label}").into());
+                self.refresh_trash(cx);
+            }
+        }
         cx.notify();
     }
 
@@ -2107,40 +2224,13 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 彻底删除选中项：延迟 5 秒提交，撤销条可取消（Tauri 批量删除同口径）。
     fn purge_many(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
         if ids.is_empty() {
             return;
         }
-        let Some(pool) = self.db.clone() else {
-            return;
-        };
-        let handle = self.service.handle();
-        self.trash_selected.clear();
-        cx.spawn(async move |this, cx| {
-            let mut failed = 0usize;
-            for id in ids {
-                let result = handle
-                    .spawn({
-                        let pool = pool.clone();
-                        async move { service::purge_task(&pool, id).await }
-                    })
-                    .await;
-                if !matches!(result, Ok(Ok(()))) {
-                    failed += 1;
-                }
-            }
-            this.update(cx, |this, cx| {
-                this.notice = if failed == 0 {
-                    Some("已彻底删除选中项".into())
-                } else {
-                    Some(format!("有 {failed} 条删除失败").into())
-                };
-                this.refresh_trash(cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        let label = format!("{} 项", ids.len());
+        self.arm_purge_undo(ids, false, label, cx);
     }
 
     fn restore_trash(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -2174,64 +2264,38 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 彻底删除单条：同样延迟 5 秒，撤销条可取消。
     fn purge_task(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(pool) = self.db.clone() else {
-            return;
-        };
-        let handle = self.service.handle();
-        cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move { service::purge_task(&pool, id).await })
-                .await;
-            match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(()) => {
-                    this.update(cx, |this, cx| {
-                        this.notice = Some("已彻底删除".into());
-                        this.refresh_trash(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(error) => {
-                    this.update(cx, |this, cx| {
-                        this.notice = Some(format!("删除失败：{error}").into());
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
-        })
-        .detach();
+        let title = self
+            .trash
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| task.title.clone())
+            .unwrap_or_else(|| format!("#{id}"));
+        self.arm_purge_undo(vec![id], false, format!("「{title}」"), cx);
     }
 
+    /// 清理全部回收站：ids 同时用于乐观隐藏，提交时走单条 SQL `purge_all_tasks`。
     fn purge_all(&mut self, cx: &mut Context<Self>) {
-        let Some(pool) = self.db.clone() else {
+        let ids: Vec<i64> = self.trash.iter().map(|task| task.id).collect();
+        if ids.is_empty() {
+            self.notice = Some("回收站已是空的".into());
+            cx.notify();
             return;
-        };
-        let handle = self.service.handle();
-        cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move { service::purge_all_tasks(&pool).await })
-                .await;
-            match result.unwrap_or_else(|error| Err(error.to_string())) {
-                Ok(count) => {
-                    this.update(cx, |this, cx| {
-                        this.notice = Some(format!("已清空回收站（{count} 条）").into());
-                        this.refresh_trash(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(error) => {
-                    this.update(cx, |this, cx| {
-                        this.notice = Some(format!("清空失败：{error}").into());
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
-        })
-        .detach();
+        }
+        let label = format!("全部 {} 项", ids.len());
+        self.arm_purge_undo(ids, true, label, cx);
+    }
+
+    /// 清理过期项：id 集合取当下已过保留期的条目，更新设置页计数提示口径。
+    fn purge_expired(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            self.notice = Some("没有过期任务可清理".into());
+            cx.notify();
+            return;
+        }
+        let label = format!("{} 条过期任务", ids.len());
+        self.arm_purge_undo(ids, false, label, cx);
     }
 
     fn set_my_day(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -7987,7 +8051,7 @@ impl OrbitApp {
                                                 }
                                                 ConfirmKind::PurgeExpired => {
                                                     let ids = this.expired_trash_ids();
-                                                    this.purge_many(ids, cx);
+                                                    this.purge_expired(ids, cx);
                                                 }
                                                 ConfirmKind::DeleteProject(id) => {
                                                     this.delete_project_confirmed(id, cx)
@@ -8367,6 +8431,10 @@ impl Render for OrbitApp {
                 root_children.push(command.into_any_element());
             }
             if let Some(undo) = self.undo_delete.clone() {
+                let text = match &undo.kind {
+                    UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
+                    UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
+                };
                 root_children.push(
                     div()
                         .absolute()
@@ -8385,7 +8453,7 @@ impl Render for OrbitApp {
                             div()
                                 .text_size(px(FONT_XS))
                                 .text_color(p.ink)
-                                .child(format!("已删除「{}」", undo.title)),
+                                .child(text),
                         )
                         .child(
                             widgets::button(&p, "undo-delete", "撤销", ButtonKind::Primary)
