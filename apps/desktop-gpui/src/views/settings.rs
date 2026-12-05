@@ -2782,11 +2782,9 @@ impl SettingsPage {
     /// 全选/取消全选未引用附件。
     fn select_all_unused(&mut self, selected: bool, cx: &mut Context<Self>) {
         self.unused_selected.clear();
-        if selected {
-            if let Some(rows) = &self.unused_attachments {
-                self.unused_selected
-                    .extend(rows.iter().map(|row| row.hash.clone()));
-            }
+        if selected && let Some(rows) = &self.unused_attachments {
+            self.unused_selected
+                .extend(rows.iter().map(|row| row.hash.clone()));
         }
         cx.notify();
     }

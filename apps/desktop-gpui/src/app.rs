@@ -6931,10 +6931,10 @@ impl OrbitApp {
                 column = column
                     .child(self.timeline_block(task, block, day, *lane, lane_count, color, &p, cx));
             }
-            if let Some(preview) = self.timeline_preview.as_ref() {
-                if preview.day_index == index {
-                    column = column.child(self.timeline_preview_block(preview, day, &p));
-                }
+            if let Some(preview) = self.timeline_preview.as_ref()
+                && preview.day_index == index
+            {
+                column = column.child(self.timeline_preview_block(preview, day, &p));
             }
             columns = columns.child(column);
         }
