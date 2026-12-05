@@ -15,6 +15,7 @@ use orbit_core::api::business_api;
 use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
 use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
+use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
     ListFilter, TodoLabel, TodoProject, TodoProjectCreateInput, TodoSavedFilter,
     TodoTaskCreateInput, TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
@@ -903,7 +904,6 @@ pub async fn update_task_patch(
 // 同步配置只落 DB（`sync_configs`），不写 CEK 加密文件（桌面钥匙串在本壳
 // 不作为必需依赖，DB 是双端同源真值）。
 
-use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
 
 /// 读取激活同步配置（未配置返回 None）。
@@ -1025,6 +1025,167 @@ pub fn sync_upgrade_v2(
     svc.upgrade_to_v2(password)
         .map(|_| ())
         .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 锁定同步加密：清除内存 Data Key 与引擎密码；本机 meta 保留，可再次解锁。
+pub fn sync_lock(
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+) {
+    svc.lock();
+    engine.clear_sync_password();
+}
+
+/// 修改同步密码。
+///
+/// v1：只重新包装 Data Key（Key 不变，云端无需重传）。
+/// v2：密码即密钥，改密后必须 rekey 全量重传；失败回滚本机密码，保证
+/// 本机与云端 Key 一致（与 Tauri `sync_crypto_change_password` 同口径）。
+pub async fn sync_change_password(
+    pool: &SqlitePool,
+    svc: &orbit_core::sync_crypto::SyncCryptoService,
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    old_password: &str,
+    new_password: &str,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+
+    let is_v2 = svc.meta_version().ok().flatten().as_deref()
+        == Some(orbit_core::sync_crypto::KEY_DERIVATION_V2);
+    if !is_v2 {
+        svc.change_sync_password(old_password, new_password)
+            .map_err(|error| format!("[sync_crypto] {error}"))?;
+        engine.set_sync_password(new_password.to_string());
+        return Ok("同步密码已修改（v1：仅重新包装 Data Key，无需重传）".to_string());
+    }
+
+    let record = sync_config_record(pool)
+        .await?
+        .ok_or_else(|| "[config] v2 改密需要重传云端数据：尚未配置云同步".to_string())?;
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+    else {
+        return Err("[config] v2 改密需要重传云端数据：当前为本地同步配置".to_string());
+    };
+
+    svc.change_sync_password(old_password, new_password)
+        .map_err(|error| format!("[sync_crypto] {error}"))?;
+    engine.set_sync_password(new_password.to_string());
+
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = attachments_dir();
+    match cloud_sync_api::rekey_cloud(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    {
+        Ok(result) => Ok(format!(
+            "同步密码已修改并全量重传：模块 {} / 附件 {} / {}ms",
+            result.pushed_modules, result.uploaded_attachments, result.duration_ms
+        )),
+        Err(error) => {
+            let rollback = svc.change_sync_password(new_password, old_password);
+            if rollback.is_ok() {
+                engine.set_sync_password(old_password.to_string());
+            }
+            Err(format!(
+                "[{}] v2 改密后全量重传失败：{}{}",
+                error.category_tag(),
+                error,
+                if rollback.is_ok() {
+                    "（已回滚本机密码）"
+                } else {
+                    "；本机回滚也失败，请在恢复页「以本机为准」重置云端"
+                }
+            ))
+        }
+    }
+}
+
+/// 测试连接参数（设置页表单；凭据留空时从已存激活配置回填）。
+pub struct ConnectionProbe {
+    pub engine: String,
+    pub endpoint: String,
+    pub bucket: String,
+    pub region: String,
+    pub username: String,
+    pub password: String,
+    pub timeout_secs: i64,
+    pub skip_tls_verify: bool,
+    pub session_token: String,
+}
+
+/// 测试连接（不落盘）：validate → 建适配器 → list 探测，返回根目录条目数。
+pub async fn sync_test_connection(
+    pool: &SqlitePool,
+    probe: ConnectionProbe,
+) -> Result<u32, String> {
+    let engine = probe.engine.to_lowercase();
+    if engine != "webdav" && engine != "s3" {
+        return Err("[config] 不支持的引擎类型，仅支持 webdav/s3".to_string());
+    }
+    let mut username = probe.username.trim().to_string();
+    let mut password = probe.password.trim().to_string();
+    if (username.is_empty() || password.is_empty())
+        && let Some(saved) = sync_config_record(pool).await?
+        && saved.protocol.eq_ignore_ascii_case(&engine)
+    {
+        if username.is_empty() {
+            username = saved.device_id.clone();
+        }
+        if password.is_empty() {
+            password = saved.credential.clone();
+        }
+    }
+    if username.is_empty() || password.is_empty() {
+        return Err("[config] 请填写用户名与密码".to_string());
+    }
+
+    let config = orbit_core::sync::engine::SyncConfig {
+        adapter_type: engine,
+        endpoint: probe.endpoint.trim().to_string(),
+        bucket: probe.bucket.trim().to_string(),
+        region: probe.region.trim().to_string(),
+        access_key: username,
+        secret_key: password,
+        base_path: String::new(),
+        device_id: "test-device".to_string(),
+        device_name: "test".to_string(),
+        timeout_secs: probe.timeout_secs.max(0) as u64,
+        skip_tls_verify: probe.skip_tls_verify,
+        session_token: probe.session_token,
+    };
+    orbit_core::sync::engine::validate_config(&config)
+        .map_err(|error| format!("[config] {error}"))?;
+    let adapter = orbit_core::sync::engine::create_adapter(&config)
+        .map_err(|error| format!("[network] {error}"))?;
+    let files = adapter
+        .list_all_files("")
+        .await
+        .map_err(|error| format!("[network] 连接失败: {error}"))?;
+    Ok(files.len() as u32)
+}
+
+/// 断开云同步：软删激活配置 + 清空本地同步状态账本；保留云端数据与 crypto meta。
+pub async fn sync_disconnect(pool: &SqlitePool, data_dir: &Path) -> Result<(), String> {
+    let repo = SyncConfigRepo::new(pool.clone());
+    if let Some(record) = repo
+        .get_active_config()
+        .await
+        .map_err(|error| format!("[database] 读取配置失败：{error}"))?
+    {
+        repo.soft_delete_config(record.id)
+            .await
+            .map_err(|error| format!("[database] 断开失败：{error}"))?;
+    }
+    orbit_core::cloud_sync::state::SyncStateStore::new(data_dir)
+        .clear()
+        .map_err(|error| format!("[other] 清空同步状态失败：{error}"))?;
+    Ok(())
 }
 
 /// 以本机 Data Key 为准全量重加密云端（rekey）。

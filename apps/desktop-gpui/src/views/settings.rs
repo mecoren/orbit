@@ -348,6 +348,12 @@ pub struct SettingsPage {
     confirm_rekey: bool,
     /// v1 → v2 升级的破坏性确认态。
     confirm_upgrade: bool,
+    /// 修改同步密码：展开态与旧/新密码输入框。
+    sync_change_open: bool,
+    sync_old_password: Entity<InputState>,
+    sync_new_password: Entity<InputState>,
+    /// 断开云同步的行内确认态。
+    confirm_disconnect: bool,
     /// 本地备份列表与恢复确认。
     backups: Vec<BackupEntry>,
     backups_loaded: bool,
@@ -432,6 +438,16 @@ impl SettingsPage {
                 .placeholder("同步密码")
                 .masked(true)
         });
+        let sync_old_password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("当前同步密码")
+                .masked(true)
+        });
+        let sync_new_password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("新同步密码")
+                .masked(true)
+        });
         let old_password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("当前主密码")
@@ -505,6 +521,10 @@ impl SettingsPage {
             sync_status: (false, false),
             sync_message: None,
             sync_history: Vec::new(),
+            sync_change_open: false,
+            sync_old_password,
+            sync_new_password,
+            confirm_disconnect: false,
             crypto_version: None,
             recovery_open: false,
             recovery_password,
@@ -1639,6 +1659,170 @@ impl SettingsPage {
                     });
                 }
                 Err(error) => this.sync_message = Some(error),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 锁定同步加密：清除内存 Data Key 与引擎密码，本机 meta 保留。
+    fn lock_sync(&mut self, cx: &mut Context<Self>) {
+        let (Some(crypto), Some(engine)) = (self.crypto.clone(), self.engine.clone()) else {
+            self.sync_message = Some("同步服务未就绪".into());
+            cx.notify();
+            return;
+        };
+        service::sync_lock(&crypto, &engine);
+        self.sync_status.1 = false;
+        self.sync_message = Some("同步已锁定：内存 Data Key 已清除".into());
+        cx.notify();
+    }
+
+    /// 忘记会话：锁定并清空密码输入（本壳不写系统钥匙串，没有持久会话）。
+    fn forget_sync_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.lock_sync(cx);
+        self.sync_password
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.sync_message = Some("已清除本机会话：同步密码与内存密钥均已清空".into());
+        cx.notify();
+    }
+
+    /// 修改同步密码：v1 只重包装；v2 改密后全量重传，失败自动回滚。
+    fn change_sync_password(&mut self, cx: &mut Context<Self>) {
+        let (Some(crypto), Some(engine), Some(pool)) =
+            (self.crypto.clone(), self.engine.clone(), self.pool.clone())
+        else {
+            self.sync_message = Some("同步服务未就绪".into());
+            cx.notify();
+            return;
+        };
+        let old_password = self.sync_old_password.read(cx).value().to_string();
+        let new_password = self.sync_new_password.read(cx).value().to_string();
+        if old_password.is_empty() || new_password.is_empty() {
+            self.sync_message = Some("请填写当前与新同步密码".into());
+            cx.notify();
+            return;
+        }
+        let handle = self.service.clone();
+        self.sync_message = Some(if self.crypto_version.as_deref() == Some("v2") {
+            "正在修改同步密码并全量重传云端…".into()
+        } else {
+            "正在修改同步密码…".into()
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    service::sync_change_password(
+                        &pool,
+                        &crypto,
+                        &engine,
+                        &old_password,
+                        &new_password,
+                    )
+                    .await
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(message) => {
+                        this.sync_change_open = false;
+                        this.sync_status = (true, true);
+                        this.sync_message = Some(message);
+                    }
+                    Err(error) => this.sync_message = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 测试连接（不落盘）：凭据留空时沿用已存激活配置。
+    fn test_sync_connection(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            self.sync_message = Some("数据库未初始化".into());
+            cx.notify();
+            return;
+        };
+        let text = |entity: &Entity<InputState>, cx: &Context<Self>| {
+            entity.read(cx).value().trim().to_string()
+        };
+        let record_token = self
+            .record
+            .as_ref()
+            .map(|record| record.session_token.clone())
+            .unwrap_or_default();
+        let session_token = {
+            let token = text(&self.session_input, cx);
+            if token.is_empty() {
+                record_token
+            } else {
+                token
+            }
+        };
+        let probe = service::ConnectionProbe {
+            engine: self.engine_choice.clone(),
+            endpoint: text(&self.endpoint_input, cx),
+            bucket: text(&self.bucket_input, cx),
+            region: text(&self.region_input, cx),
+            username: text(&self.username_input, cx),
+            password: text(&self.password_input, cx),
+            timeout_secs: text(&self.timeout_input, cx).parse::<i64>().unwrap_or(30),
+            skip_tls_verify: self.skip_tls_verify,
+            session_token,
+        };
+        let handle = self.service.clone();
+        self.sync_message = Some("正在测试连接…".into());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::sync_test_connection(&pool, probe).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.sync_message = Some(match result {
+                    Ok(count) => format!("连接成功：云端根目录 {count} 个对象"),
+                    Err(error) => error,
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 断开云同步：软删激活配置 + 清空同步状态账本；云端数据与 crypto meta 保留。
+    fn disconnect_sync(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            self.sync_message = Some("数据库未初始化".into());
+            cx.notify();
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::sync_disconnect(&pool, &data_dir).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.record = None;
+                        this.confirm_disconnect = false;
+                        this.sync_message = Some("已断开云同步：本地与云端数据均保留".into());
+                        this.sync_status = this
+                            .crypto
+                            .as_ref()
+                            .map(service::sync_crypto_status)
+                            .unwrap_or((false, false));
+                    }
+                    Err(error) => this.sync_message = Some(error),
+                }
+                cx.notify();
             })
             .ok();
         })
@@ -4191,9 +4375,96 @@ impl SettingsPage {
                                     this.unlock_sync(cx)
                                 }),
                             ),
+                        )
+                        .when(unlocked, |row| {
+                            row.child(
+                                widgets::button(p, "sync-lock", "锁定", ButtonKind::Ghost)
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| this.lock_sync(cx),
+                                    )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "sync-forget",
+                                    "忘记会话",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, window, cx| {
+                                        this.forget_sync_session(window, cx)
+                                    },
+                                )),
+                            )
+                        }),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "修改同步密码")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(
+                            widgets::button(
+                                p,
+                                "sync-change-toggle",
+                                if self.sync_change_open {
+                                    "收起"
+                                } else {
+                                    "修改…"
+                                },
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.sync_change_open = !this.sync_change_open;
+                                    cx.notify();
+                                },
+                            )),
                         ),
                 ),
             )
+            .when(self.sync_change_open, |card| {
+                card.child(self.input_row(p, "当前密码", &self.sync_old_password, false))
+                    .child(self.input_row(p, "新密码", &self.sync_new_password, false))
+                    .child(
+                        row_frame(p, false).child(label_cell(p, "确认")).child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    div()
+                                        .text_size(px(FONT_TINY))
+                                        .text_color(p.muted)
+                                        .child(if self.crypto_version.as_deref()
+                                            == Some("v2")
+                                        {
+                                            "v2 改密会全量重传云端，失败自动回滚"
+                                        } else {
+                                            "v1 改密只重包装，云端无需重传"
+                                        }),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "sync-change-confirm",
+                                        "确认修改",
+                                        ButtonKind::Primary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.change_sync_password(cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                    )
+            })
             .child(segmented_row(
                 p,
                 "协议",
@@ -4480,6 +4751,12 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(SPACE_MD))
                         .child(
+                            widgets::button(p, "sync-test", "测试连接", ButtonKind::Ghost)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.test_sync_connection(cx)
+                                })),
+                        )
+                        .child(
                             widgets::button(p, "sync-save", "保存配置", ButtonKind::Secondary)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                     this.save_sync(cx)
@@ -4490,9 +4767,62 @@ impl SettingsPage {
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.run_sync_now(window, cx)
                                 })),
-                        ),
+                        )
+                        .when(self.record.is_some(), |row| {
+                            row.child(
+                                widgets::button(
+                                    p,
+                                    "sync-disconnect",
+                                    if self.confirm_disconnect {
+                                        "取消断开"
+                                    } else {
+                                        "断开云同步"
+                                    },
+                                    ButtonKind::DangerGhost,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_disconnect = !this.confirm_disconnect;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        }),
                 ),
             )
+            .when(self.confirm_disconnect, |card| {
+                card.child(
+                    row_frame(p, false)
+                        .child(label_cell(p, "确认断开"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    div()
+                                        .text_size(px(FONT_TINY))
+                                        .text_color(p.muted)
+                                        .child("停止同步并清除本地账本；云端与本地数据保留"),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "sync-disconnect-confirm",
+                                        "确认断开",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.disconnect_sync(cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                )
+            })
             .child(card_footer(p, record_hint));
         if !self.sync_history.is_empty() {
             card = card.child(section_subtitle(p, "同步历史"));
