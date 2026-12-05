@@ -1298,3 +1298,61 @@ pub fn change_master_password(
         .map_err(|error| error.to_string())?;
     orbit_core::db::lifecycle::save_master_auth(dir, &new_meta).map_err(|error| error.to_string())
 }
+
+/// 首次设置主密码：生成 DB Key → 明文库迁移为 SQLCipher 加密库。
+///
+/// 迁移完成后当前连接池已 `close()`，调用方必须提示用户重启应用（与 Tauri
+/// 壳同口径；重启后 `boot_dir` 会看到 master_auth 并进入解锁页）。
+pub async fn setup_master_password(
+    pool: &SqlitePool,
+    dir: &Path,
+    password: &str,
+) -> Result<(), String> {
+    use orbit_core::crypto::master_auth::{db_key_to_hex, init_master_auth};
+    use orbit_core::db::{lifecycle, migrate};
+
+    if lifecycle::has_master_auth(dir) {
+        return Err("已设置主密码，请使用「修改主密码」".to_string());
+    }
+    if password.len() < 8 {
+        return Err("主密码至少 8 位".to_string());
+    }
+    let (meta, db_key) = init_master_auth(password).map_err(|error| error.to_string())?;
+    let db_path = lifecycle::db_path(dir);
+    migrate::migrate_to_encrypted(pool, &db_path, &db_key_to_hex(&db_key))
+        .await
+        .map_err(|error| format!("数据库加密迁移失败：{error}"))?;
+    pool.close().await;
+    migrate::finalize_encrypted_migration(&db_path)
+        .map_err(|error| format!("加密库文件替换失败：{error}"))?;
+    lifecycle::save_master_auth(dir, &meta).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// 清除主密码：验证旧密码 → 加密库迁移为明文 → 删除 master_auth。
+///
+/// 迁移后连接池已关闭，调用方必须提示重启；重启后进入明文库。
+pub async fn clear_master_password(
+    pool: &SqlitePool,
+    dir: &Path,
+    password: &str,
+) -> Result<(), String> {
+    use orbit_core::crypto::master_auth::verify_master_auth;
+    use orbit_core::db::{lifecycle, migrate};
+
+    let meta = lifecycle::load_master_auth(dir)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "未设置主密码".to_string())?;
+    if !verify_master_auth(password, &meta) {
+        return Err("[password] 主密码错误".to_string());
+    }
+    let db_path = lifecycle::db_path(dir);
+    migrate::migrate_to_plaintext(pool, &db_path)
+        .await
+        .map_err(|error| format!("数据库解密迁移失败：{error}"))?;
+    pool.close().await;
+    migrate::finalize_migration(&db_path)
+        .map_err(|error| format!("明文库文件替换失败：{error}"))?;
+    lifecycle::clear_master_auth(dir).map_err(|error| error.to_string())?;
+    Ok(())
+}

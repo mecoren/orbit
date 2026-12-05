@@ -446,3 +446,41 @@ fn template_payload_builder_matches_tauri_shape() {
     );
     assert!(build_template_payload_json("", "", 0, "abc", "").is_err());
 }
+
+#[test]
+fn master_password_setup_unlock_and_clear_roundtrip() {
+    // 验证「启用加密 → 重启进解锁页 → 解锁 → 清除密码 → 回到明文库」全链路。
+    // 用独立临时目录，避免污染开发库；PBKDF2 600k 两轮约 1~2s。
+    use orbit_gpui::service::{self, BootOutcome};
+    let dir =
+        std::env::temp_dir().join(format!("orbit-gpui-master-pw-test-{}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let outcome = service::boot_dir(dir.clone()).await.expect("首次建库");
+        let BootOutcome::Ready { pool, .. } = outcome else {
+            panic!("全新目录不应要求解锁");
+        };
+        service::setup_master_password(&pool, &dir, "password123")
+            .await
+            .expect("启用加密");
+        let outcome = service::boot_dir(dir.clone()).await.expect("重启建库");
+        assert!(matches!(outcome, BootOutcome::UnlockRequired));
+
+        let (pool, _) = service::unlock_dir(dir.clone(), "password123".into())
+            .await
+            .expect("解锁加密库");
+        service::clear_master_password(&pool, &dir, "password123")
+            .await
+            .expect("清除主密码");
+        let outcome = service::boot_dir(dir.clone()).await.expect("再次建库");
+        assert!(matches!(outcome, BootOutcome::Ready { .. }));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

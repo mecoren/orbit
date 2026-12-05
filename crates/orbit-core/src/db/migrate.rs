@@ -31,9 +31,14 @@ pub async fn migrate_to_plaintext(pool: &SqlitePool, db_path: &Path) -> CoreResu
         std::fs::remove_file(&tmp_path)?;
     }
 
+    // ATTACH 是**连接级**状态：池里多次 execute 可能落到不同连接，EXPORT
+    // 会报 `unknown database plain`（2026-12-05 主密码启用链路实测）。整段
+    // 迁移必须在同一连接上完成。
+    let mut conn = pool.acquire().await?;
+
     // 1. WAL checkpoint 确保数据完整
     sqlx::query("PRAGMA wal_checkpoint(FULL)")
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
 
     // 2-4. ATTACH + sqlcipher_export + DETACH
@@ -46,15 +51,18 @@ pub async fn migrate_to_plaintext(pool: &SqlitePool, db_path: &Path) -> CoreResu
     // /注入面——而这条路径服务于「清除主密码」，失败会留下半成品明文副本。
     let tmp_path_sql = tmp_path_str.replace('\'', "''");
     let attach_sql = format!("ATTACH DATABASE '{tmp_path_sql}' AS plain KEY ''");
-    sqlx::query(&attach_sql).execute(pool).await?;
+    sqlx::query(&attach_sql).execute(&mut *conn).await?;
 
     // sqlcipher_export 是 SQLCipher 内置函数，导出全部表结构 + 数据到指定数据库
     let result = sqlx::query("SELECT sqlcipher_export('plain')")
-        .execute(pool)
+        .execute(&mut *conn)
         .await;
 
     // 无论成功失败都尝试 DETACH
-    let _ = sqlx::query("DETACH DATABASE plain").execute(pool).await;
+    let _ = sqlx::query("DETACH DATABASE plain")
+        .execute(&mut *conn)
+        .await;
+    drop(conn);
 
     // F80（2026-10-01 第六轮）：导出失败必须清掉半成品 tmp——plain_tmp 是
     // **整库明文副本**，残留在磁盘上等于加密库旁边躺一分明文。成功路径由
@@ -109,9 +117,12 @@ pub async fn migrate_to_encrypted(
         std::fs::remove_file(&tmp_path)?;
     }
 
+    // 同 migrate_to_plaintext：ATTACH 是连接级状态，整段必须固定在一个连接。
+    let mut conn = pool.acquire().await?;
+
     // 1. WAL checkpoint 确保数据完整
     sqlx::query("PRAGMA wal_checkpoint(FULL)")
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
 
     let tmp_path_str = tmp_path
@@ -120,16 +131,15 @@ pub async fn migrate_to_encrypted(
 
     // hex 格式 key → SQLCipher 的 x'...' 格式（key 只含 hex，路径同 plain 侧转义）
     let tmp_path_sql = tmp_path_str.replace('\'', "''");
-    let attach_sql = format!(
-        "ATTACH DATABASE '{tmp_path_sql}' AS enc KEY \"x'{db_key_hex}'\""
-    );
-    sqlx::query(&attach_sql).execute(pool).await?;
+    let attach_sql = format!("ATTACH DATABASE '{tmp_path_sql}' AS enc KEY \"x'{db_key_hex}'\"");
+    sqlx::query(&attach_sql).execute(&mut *conn).await?;
 
     let result = sqlx::query("SELECT sqlcipher_export('enc')")
-        .execute(pool)
+        .execute(&mut *conn)
         .await;
 
-    let _ = sqlx::query("DETACH DATABASE enc").execute(pool).await;
+    let _ = sqlx::query("DETACH DATABASE enc").execute(&mut *conn).await;
+    drop(conn);
 
     // F80：同 plain_tmp——失败清理半成品 enc_tmp（不留可被 ATTACH 冲突的旧文件）
     if let Err(e) = result {
@@ -174,16 +184,52 @@ pub fn cleanup_orphan_migration_tmp(db_path: &Path) -> CoreResult<()> {
 /// 公共替换逻辑：移除旧 WAL/SHM 后用临时文件原子替换主库文件
 fn replace_db_file(tmp_path: &Path, db_path: &Path) -> CoreResult<()> {
     // 删除旧的 -wal/-shm 文件（与旧主库配套的 WAL 不适用于新文件）
-    let wal_path = db_path.with_extension("db-wal");
-    let shm_path = db_path.with_extension("db-shm");
-    if wal_path.exists() {
-        std::fs::remove_file(&wal_path)?;
-    }
-    if shm_path.exists() {
-        std::fs::remove_file(&shm_path)?;
+    // -wal/-shm 句柄可能比主库晚一步释放（sqlx close 返回后 Windows 仍可能
+    // 短暂持有），删除同样需要重试；任何一侧失败都不能继续 rename，否则
+    // 旧 WAL 会被新库误用。
+    for path in [
+        db_path.with_extension("db-wal"),
+        db_path.with_extension("db-shm"),
+    ] {
+        remove_with_retry(&path, 100)?;
     }
 
-    std::fs::rename(tmp_path, db_path)?;
+    // Windows 上 `pool.close()` 返回后，杀毒/索引器或尚未回收的句柄仍可能
+    // 短暂占用目标文件，rename 报 sharing violation（os error 32）。迁移是
+    // 低频破坏性操作，重试 5s 比让用户看到「另一个程序正在使用此文件」更好；
+    // 超时仍失败则原文件保持不动，调用方提示重启重试。
+    let mut last_error = None;
+    for _ in 0..100 {
+        match std::fs::rename(tmp_path, db_path) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    Err(last_error
+        .map(Into::into)
+        .unwrap_or_else(|| CoreError::Other("数据库文件替换失败".to_string())))
+}
 
-    Ok(())
+/// 删除文件并对 Windows sharing violation 做短暂重试（50ms × attempts）。
+fn remove_with_retry(path: &Path, attempts: usize) -> CoreResult<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut last_error = None;
+    for _ in 0..attempts {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    Err(last_error
+        .map(Into::into)
+        .unwrap_or_else(|| CoreError::Other(format!("无法删除文件: {}", path.display()))))
 }

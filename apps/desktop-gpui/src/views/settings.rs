@@ -355,6 +355,10 @@ pub struct SettingsPage {
     old_password: Entity<InputState>,
     new_password: Entity<InputState>,
     confirm_password: Entity<InputState>,
+    /// 清除主密码的校验输入与两段式确认态。
+    clear_password: Entity<InputState>,
+    confirm_setup_password: bool,
+    confirm_clear_password: bool,
     // === 日历 / 模板 / 通知 / 诊断四区的 core 数据（每区首次进入时懒加载）===
     /// 日历：core 节假日元数据（上次更新/失败次数/自动更新开关）。
     holiday: Option<orbit_core::api::holiday_api::HolidayMeta>,
@@ -437,6 +441,11 @@ impl SettingsPage {
                 .placeholder("加密云端的设备使用的同步密码")
                 .masked(true)
         });
+        let clear_password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("当前主密码")
+                .masked(true)
+        });
         let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let backup_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let template_name = cx.new(|cx| InputState::new(window, cx).placeholder("模板名称"));
@@ -503,6 +512,9 @@ impl SettingsPage {
             old_password,
             new_password,
             confirm_password,
+            clear_password,
+            confirm_setup_password: false,
+            confirm_clear_password: false,
             holiday: None,
             holiday_loaded: false,
             holiday_builtin: orbit_core::api::holiday_api::builtin_holidays().len(),
@@ -557,8 +569,17 @@ impl SettingsPage {
     pub fn set_pool(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         self.pool = Some(pool);
         self.refresh_sync(cx);
-        if matches!(self.section, SettingsSection::Data | SettingsSection::Todo) {
-            self.load_todo_prefs(cx);
+        // 直接用 `ORBIT_START_SETTINGS_SECTION` 打开非默认分区时，首次进入
+        // 不会走 `select_section`；这里补一次与点击相同的懒加载。
+        match self.section {
+            SettingsSection::Data | SettingsSection::Todo => self.load_todo_prefs(cx),
+            SettingsSection::Calendar => self.load_holidays(cx),
+            SettingsSection::Templates => self.load_templates(cx),
+            SettingsSection::SyncConflicts => self.load_conflicts(cx),
+            SettingsSection::Notifications => self.load_notifications(cx),
+            SettingsSection::Diagnostics => self.load_diagnostics(cx),
+            SettingsSection::Backup => self.load_backups(cx),
+            _ => {}
         }
     }
 
@@ -1356,7 +1377,6 @@ impl SettingsPage {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.diagnostics_loaded = true;
         let attachments = self
             .data_dir
             .join("attachments")
@@ -1373,7 +1393,10 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, _cx| match loaded {
-                Ok(snapshot) => this.diagnostics = Some(snapshot),
+                Ok(snapshot) => {
+                    this.diagnostics = Some(snapshot);
+                    this.diagnostics_loaded = true;
+                }
                 Err(error) => {
                     this.diagnostics_loaded = false;
                     this.section_message = Some(format!("采集诊断快照失败：{error}"));
@@ -2076,6 +2099,80 @@ impl SettingsPage {
                     Ok(()) => "主密码已修改，下次启动使用新密码".into(),
                     Err(error) => error,
                 });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 首次启用数据库加密：设置主密码并把明文库迁移成 SQLCipher 库。
+    fn setup_master_password(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            self.sync_message = Some("数据库未初始化".into());
+            cx.notify();
+            return;
+        };
+        let password = self.new_password.read(cx).value().to_string();
+        let confirm = self.confirm_password.read(cx).value().to_string();
+        if password.len() < 8 {
+            self.sync_message = Some("主密码至少 8 位".into());
+            cx.notify();
+            return;
+        }
+        if password != confirm {
+            self.sync_message = Some("两次输入的主密码不一致".into());
+            cx.notify();
+            return;
+        }
+        let dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        self.confirm_setup_password = false;
+        self.sync_message = Some("正在把数据库迁移为加密库…".into());
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::setup_master_password(&pool, &dir, &password).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.sync_message = Some(match result {
+                    Ok(()) => "已启用主密码并完成加密迁移；请重启应用后解锁".into(),
+                    Err(error) => error,
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 清除主密码：校验当前密码后把加密库迁移回明文库。
+    fn clear_master_password(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            self.sync_message = Some("数据库未初始化".into());
+            cx.notify();
+            return;
+        };
+        let password = self.clear_password.read(cx).value().to_string();
+        if password.is_empty() {
+            self.sync_message = Some("请输入当前主密码".into());
+            cx.notify();
+            return;
+        }
+        let dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        self.confirm_clear_password = false;
+        self.sync_message = Some("正在把数据库迁移为明文库…".into());
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::clear_master_password(&pool, &dir, &password).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.sync_message = Some(match result {
+                    Ok(()) => "已清除主密码；请重启应用以明文模式打开".into(),
+                    Err(error) => error,
+                });
+                cx.notify();
             })
             .ok();
         })
@@ -3764,7 +3861,11 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// 安全分区：主密码状态与修改（与 Tauri 壳共用 `master_auth.json`）。
+    /// 安全分区：未设置 → 首次启用加密；已设置 → 修改 / 清除主密码。
+    ///
+    /// 首次启用与清除都会把数据库整体迁移（明文↔SQLCipher），完成后必须重启；
+    /// 当前连接池在迁移尾部已关闭，页面只保留只读快照，写操作会失败——这是
+    /// 刻意让用户感知「需要重启」而不是静默半死。
     fn security_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let has = service::master_auth_has(&self.data_dir);
         let status = if has {
@@ -3774,7 +3875,7 @@ impl SettingsPage {
         };
         let mut card = widgets::card(p).child(card_header(p, "安全", status));
         card = card.child(
-            row_frame(p, true).child(label_cell(p, "主密码")).child(
+            row_frame(p, false).child(label_cell(p, "主密码")).child(
                 div()
                     .flex_1()
                     .text_size(px(FONT_SM))
@@ -3782,13 +3883,14 @@ impl SettingsPage {
                     .child(if has { "已启用" } else { "未启用" }),
             ),
         );
+
         if has {
             card = card
                 .child(self.input_row(p, "当前密码", &self.old_password, false))
                 .child(self.input_row(p, "新密码", &self.new_password, false))
                 .child(self.input_row(p, "确认新密码", &self.confirm_password, false))
                 .child(
-                    row_frame(p, true).child(label_cell(p, "修改")).child(
+                    row_frame(p, false).child(label_cell(p, "修改")).child(
                         div().flex_1().flex().justify_end().child(
                             widgets::button(
                                 p,
@@ -3801,11 +3903,152 @@ impl SettingsPage {
                             )),
                         ),
                     ),
+                )
+                .child(
+                    row_frame(p, false)
+                        .child(label_cell(p, "清除主密码"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    div()
+                                        .w(px(180.))
+                                        .h(px(32.))
+                                        .px(px(SPACE_SM))
+                                        .rounded(px(theme::RADIUS_SM))
+                                        .border_1()
+                                        .border_color(p.stroke)
+                                        .bg(p.control)
+                                        .child(
+                                            div().flex().items_center().h_full().child(
+                                                Input::new(&self.clear_password)
+                                                    .appearance(false)
+                                                    .bordered(false),
+                                            ),
+                                        ),
+                                )
+                                .when(self.confirm_clear_password, |row| {
+                                    row.child(
+                                        widgets::button(
+                                            p,
+                                            "security-clear-cancel",
+                                            "取消",
+                                            ButtonKind::Ghost,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.confirm_clear_password = false;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        widgets::button(
+                                            p,
+                                            "security-clear-confirm",
+                                            "确认清除",
+                                            ButtonKind::Danger,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.clear_master_password(cx)
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .when(!self.confirm_clear_password, |row| {
+                                    row.child(
+                                        widgets::button(
+                                            p,
+                                            "security-clear",
+                                            "清除",
+                                            ButtonKind::DangerGhost,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.confirm_clear_password = true;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        ),
+                );
+        } else {
+            card = card
+                .child(self.input_row(p, "新密码", &self.new_password, false))
+                .child(self.input_row(p, "确认新密码", &self.confirm_password, false))
+                .child(
+                    row_frame(p, false).child(label_cell(p, "启用加密")).child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                div()
+                                    .text_size(px(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child("明文库将迁移为 SQLCipher 加密库"),
+                            )
+                            .when(self.confirm_setup_password, |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "security-setup-cancel",
+                                        "取消",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_setup_password = false;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "security-setup-confirm",
+                                        "确认启用",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.setup_master_password(cx)
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(!self.confirm_setup_password, |row| {
+                                row.child(
+                                    widgets::button(
+                                        p,
+                                        "security-setup",
+                                        "启用加密",
+                                        ButtonKind::Primary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_setup_password = true;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    ),
                 );
         }
+
         card = card.child(card_footer(
             p,
-            "主密码同时用于 SQLCipher 数据库解锁；修改后下次启动使用新密码，数据无需重加密。",
+            "主密码同时用于 SQLCipher 数据库解锁；修改密码不重加密，启用/清除会整体迁移并要求重启。",
         ));
         if let Some(message) = &self.sync_message {
             card = card.child(message_line(p, message));
