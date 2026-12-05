@@ -11,6 +11,7 @@
 // recursion limit；bin 里也有同名设置，但 lib 是独立的编译单元，必须各配一份。
 #![recursion_limit = "4096"]
 
+pub mod about_data;
 pub mod app;
 pub mod assets;
 pub mod aumid;

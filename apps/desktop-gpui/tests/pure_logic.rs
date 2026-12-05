@@ -463,6 +463,25 @@ fn logbook_groups_done_by_day_desc() {
 }
 
 #[test]
+fn about_lists_cover_gpui_dependencies() {
+    use orbit_gpui::about_data::{COMPONENTS, LICENSES};
+    assert!(LICENSES.len() >= 10, "开源许可清单不应为空");
+    assert!(COMPONENTS.len() >= 15, "开源组件清单不应为空");
+    for row in LICENSES {
+        assert!(!row.name.is_empty() && !row.license.is_empty());
+        assert!(row.homepage.starts_with("https://"));
+    }
+    assert!(
+        COMPONENTS.iter().any(|row| row.name == "gpui-kit"),
+        "清单必须包含实际渲染组件库"
+    );
+    assert!(
+        COMPONENTS.iter().any(|row| row.name == "orbit-core"),
+        "清单必须包含业务核心"
+    );
+}
+
+#[test]
 fn midpoint_positions() {
     use orbit_gpui::logic::midpoint;
     assert_eq!(midpoint(None, None), 50_000.0);
