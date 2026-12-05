@@ -246,6 +246,8 @@ pub enum SettingsEvent {
     Closed,
     /// 数据被整体替换（备份恢复）——宿主必须重载快照。
     DataChanged,
+    /// 待办本机偏好变化（描述预览开关/延迟、持续提醒默认间隔）。
+    TodoPrefsChanged,
 }
 
 /// 设置页实体。
@@ -3760,6 +3762,7 @@ impl SettingsPage {
                                 .on_click(cx.listener(|this, checked: &bool, _window, cx| {
                                     this.settings.desc_preview_enabled = *checked;
                                     this.persist(cx);
+                                    cx.emit(SettingsEvent::TodoPrefsChanged);
                                 })),
                         ),
                 ),
@@ -3774,6 +3777,7 @@ impl SettingsPage {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.settings.desc_preview_delay_ms = value.parse().unwrap_or(800);
                         this.persist(cx);
+                        cx.emit(SettingsEvent::TodoPrefsChanged);
                     }))
                 },
                 false,
@@ -3788,6 +3792,7 @@ impl SettingsPage {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.settings.constant_interval_ms = value.parse().unwrap_or(300_000);
                         this.persist(cx);
+                        cx.emit(SettingsEvent::TodoPrefsChanged);
                     }))
                 },
                 false,

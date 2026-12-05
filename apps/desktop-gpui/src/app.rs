@@ -226,6 +226,9 @@ struct UndoDelete {
 pub struct OrbitApp {
     dark: bool,
     theme_mode: String,
+    /// 描述悬浮预览（本机偏好；设置页改动经 `TodoPrefsChanged` 即时生效）。
+    desc_preview_enabled: bool,
+    desc_preview_delay_ms: u64,
     page: Page,
     selection: Selection,
     phase: Phase,
@@ -376,6 +379,8 @@ impl OrbitApp {
         let mut this = Self {
             dark,
             theme_mode: settings.theme_mode.clone(),
+            desc_preview_enabled: settings.desc_preview_enabled,
+            desc_preview_delay_ms: u64::from(settings.desc_preview_delay_ms),
             page: std::env::var("ORBIT_START_PAGE")
                 .ok()
                 .and_then(|value| match value.as_str() {
@@ -564,6 +569,12 @@ impl OrbitApp {
                 SettingsEvent::DataChanged => {
                     this.reload(cx);
                     this.trash_loaded = false;
+                }
+                SettingsEvent::TodoPrefsChanged => {
+                    let prefs = crate::settings::load();
+                    this.desc_preview_enabled = prefs.desc_preview_enabled;
+                    this.desc_preview_delay_ms = u64::from(prefs.desc_preview_delay_ms);
+                    cx.notify();
                 }
                 SettingsEvent::Closed => cx.notify(),
             },
@@ -4342,13 +4353,29 @@ impl OrbitApp {
                     );
 
                 // 行元信息：描述/重复/时长/主标签（React 行内 chips 的精简档，
-                // 只读快照字段，不额外查库）。
-                if task
+                // 只读快照字段，不额外查库）。描述图标开启悬浮预览时按本机
+                // 延迟弹出完整描述（设置页「描述预览」开关/延迟即时生效）。
+                if let Some(description) = task
                     .description
                     .as_deref()
-                    .is_some_and(|text| !text.trim().is_empty())
+                    .filter(|text| !text.trim().is_empty())
                 {
-                    cell = cell.child(widgets::icon(icons::WRAP, 12., p.faint));
+                    if self.desc_preview_enabled {
+                        cell = cell.child(
+                            Button::new(("desc-preview", id as usize))
+                                .ghost()
+                                .compact()
+                                .w(px(14.))
+                                .h(px(14.))
+                                .icon(widgets::icon(icons::WRAP, 12., p.faint))
+                                .tooltip(SharedString::from(description.to_string()))
+                                .tooltip_show_delay(std::time::Duration::from_millis(
+                                    self.desc_preview_delay_ms,
+                                )),
+                        );
+                    } else {
+                        cell = cell.child(widgets::icon(icons::WRAP, 12., p.faint));
+                    }
                 }
                 if task.repeat_mode > 0 {
                     cell = cell.child(widgets::icon("icons/repeat.svg", 12., p.faint));
