@@ -4980,7 +4980,7 @@ impl SettingsPage {
 
         card.child(card_footer(
             p,
-            "构建信息取自 Cargo.toml；更新日志与 Tauri / 移动端同源（core models::changelog），应用不上报任何遥测数据。",
+            "版本信息取自应用清单；更新日志与移动端同源，应用不上报任何遥测数据。",
         ))
         .into_any_element()
     }
@@ -5849,7 +5849,12 @@ fn segmented_row<T: Copy + PartialEq + 'static>(
     )
 }
 
-/// 分段选择器：accent 实底表示当前档，其余档 hover 变灰。
+/// 分段选择器（Argus `.segmented`）：layer 底 + 1px stroke 的轨道，
+/// 选中档是 `control_checked` 浮起胶囊（1px stroke + 亮色 0 1 2 阴影），
+/// 未选中档 hover 灰底并把文字转到 ink。
+///
+/// 不复用 accent 实底：Argus 的分段控件是 Fluent 的「浮起选中面」，
+/// 强调色实底属于主按钮语义，混用会让设置页出现两套主操作色。
 fn segmented<T: Copy + PartialEq + 'static>(
     p: &Palette,
     group_id: &'static str,
@@ -5864,8 +5869,8 @@ fn segmented<T: Copy + PartialEq + 'static>(
         .p(px(SPACE_XXS))
         .rounded(px(RADIUS_MENU))
         .border_1()
-        .border_color(p.control_edge)
-        .bg(p.background);
+        .border_color(p.stroke)
+        .bg(p.layer);
     for (index, (value, label)) in options.iter().enumerate() {
         let active = *value == current;
         let mut segment = div()
@@ -5879,9 +5884,25 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .child(*label);
         if active {
             segment = segment
-                .bg(p.accent)
-                .text_color(p.on_accent)
+                .border_1()
+                .border_color(p.stroke)
+                .bg(p.control_checked)
+                .text_color(p.ink)
                 .font_weight(FontWeight::MEDIUM);
+            // 深色档 control_checked 是半透明白，投影会透出成一块脏底；
+            // Argus 只在亮色（不透明选中面）挂 0 1 2 阴影。
+            if p.control_checked.a >= 1. {
+                segment = segment.shadow(vec![BoxShadow {
+                    color: Hsla {
+                        a: 0.08,
+                        ..Hsla::from(rgb(0x000000))
+                    },
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }]);
+            }
         } else {
             segment = segment.text_color(p.muted);
         }
@@ -5890,7 +5911,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
         let segment = if active {
             segment
         } else {
-            segment.hover(|style| style.bg(p.hover))
+            segment.hover(|style| style.bg(p.hover).text_color(p.ink))
         };
         group = group.child(segment.on_click(on_select(*value, index)));
     }
@@ -5996,12 +6017,15 @@ fn empty_row(p: &Palette, text: &str) -> Div {
 
 /// 快捷键分区：与 React 版同一张只读清单（全局 / 任务列表 / 任务详情三组）。
 fn shortcuts_card(p: &Palette) -> AnyElement {
-    const GLOBAL: [(&str, &str); 6] = [
+    const GLOBAL: [(&str, &str); 9] = [
+        ("Ctrl+P", "命令面板（搜索或跳转）"),
         ("Ctrl+K", "全局搜索"),
+        ("Ctrl+Z", "撤销最近的删除"),
         ("Ctrl+F", "聚焦搜索框"),
         ("Ctrl+N", "新建任务"),
         ("Ctrl+R", "重新载入数据"),
         ("Ctrl+,", "打开设置"),
+        ("?", "打开快捷键帮助"),
         ("Esc", "关闭浮层 / 清空搜索"),
     ];
     const LIST: [(&str, &str); 7] = [
@@ -6023,7 +6047,7 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
     let mut card = widgets::card(p).child(card_header(
         p,
         "快捷键",
-        "以下为当前生效的键位（只读）；GPUI 壳暂不提供录制与冲突检测。",
+        "全局命令与列表导航键位一览；任意页面按 ? 可随时呼出速查面板。",
     ));
     let groups: [(&str, &[(&str, &str)]); 3] = [
         ("全局", &GLOBAL),

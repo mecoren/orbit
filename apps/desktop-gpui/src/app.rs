@@ -3496,7 +3496,11 @@ impl OrbitApp {
                     .text_size(px(FONT_TINY))
                     .text_color(p.muted)
                     .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(p.accent))
-                    .child("GPUI · Argus 视觉基线"),
+                    .child(if service::master_auth_has(&self.service.data_dir) {
+                        "GPUI · SQLCipher"
+                    } else {
+                        "GPUI · SQLite"
+                    }),
             );
 
         div()
