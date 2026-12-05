@@ -29,6 +29,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::activity_log_api::{self, ActivityLogRow};
@@ -126,6 +127,28 @@ fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
         .map(|dt| dt.timestamp_millis())
         .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
 }
+
+/// 解析 `YYYY-MM-DD HH:mm`（本地时区）为绝对毫秒。
+fn parse_local_minute(raw: &str) -> Option<i64> {
+    use chrono::{NaiveDateTime, TimeZone as _};
+    NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M")
+        .ok()
+        .and_then(|datetime| chrono::Local.from_local_datetime(&datetime).single())
+        .map(|datetime| datetime.timestamp_millis())
+}
+
+/// 持续提醒间隔文案（与 Tauri `formatConstantInterval` 同口径：分钟/小时）。
+fn format_constant_interval(ms: i64) -> String {
+    let minutes = (ms / 60_000).max(1);
+    if minutes % 60 == 0 {
+        format!("每 {} 小时", minutes / 60)
+    } else {
+        format!("每 {} 分钟", minutes)
+    }
+}
+
+/// 持续提醒间隔档位（与 Tauri `reminder-constant-fields.tsx` 同序）。
+const REMINDER_INTERVAL_CHOICES: [i64; 6] = [1, 5, 10, 15, 30, 60];
 
 /// 活动动作 → 中文文案（core 的 `log_activity` action 集合；未知动作原样显示）。
 fn activity_label(action: &str) -> String {
@@ -353,6 +376,15 @@ pub struct DetailDrawer {
     subtask_input: Entity<InputState>,
     /// 自定义提醒时间（`YYYY-MM-DD HH:mm`，本地时区）。
     reminder_at_input: Entity<InputState>,
+    /// 正在行内编辑的提醒 id（None = 不在编辑态）。
+    reminder_edit: Option<i64>,
+    /// 提醒编辑草稿（`YYYY-MM-DD HH:mm`）。
+    reminder_edit_input: Entity<InputState>,
+    /// 提醒编辑里的「持续提醒」开关与间隔（分钟）。
+    reminder_constant: bool,
+    reminder_interval_min: i64,
+    /// 待删除提醒的行内二次确认（None = 无）。
+    reminder_confirm: Option<i64>,
     comment_input: Entity<InputState>,
     comment_sub: Option<Subscription>,
     /// 单任务活动流（最近 30 条；core `list_task_activity` 倒序）。
@@ -397,10 +429,11 @@ impl DetailDrawer {
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
         let reminder_at_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("自定义提醒：YYYY-MM-DD HH:mm"));
+        let reminder_edit_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD HH:mm"));
         let comment_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
-        let relation_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
+        let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
         let date_picker = cx.new(DatePicker::new);
         let mut this = Self {
             handle,
@@ -425,6 +458,11 @@ impl DetailDrawer {
             desc_sub: None,
             subtask_input,
             reminder_at_input,
+            reminder_edit: None,
+            reminder_edit_input,
+            reminder_constant: false,
+            reminder_interval_min: 5,
+            reminder_confirm: None,
             comment_input,
             comment_sub: None,
             activity: Vec::new(),
@@ -542,6 +580,10 @@ impl DetailDrawer {
         self.title_sub = None;
         self.desc_input = None;
         self.desc_sub = None;
+        self.reminder_edit = None;
+        self.reminder_confirm = None;
+        self.reminder_constant = false;
+        self.reminder_interval_min = 5;
 
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
@@ -1033,8 +1075,222 @@ impl DetailDrawer {
         });
     }
 
-    /// 提交评论（Enter；输入框内容非空才写库）。
+    /// 进入提醒编辑态：回填草稿/持续设置并聚焦输入框。
+    fn begin_reminder_edit(
+        &mut self,
+        id: i64,
+        remind_at: i64,
+        is_constant: i32,
+        interval_ms: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reminder_edit = Some(id);
+        self.reminder_constant = is_constant != 0;
+        self.reminder_interval_min = (interval_ms / 60_000).clamp(1, 1440);
+        self.reminder_confirm = None;
+        let draft = format_full(remind_at);
+        self.reminder_edit_input
+            .update(cx, |state, cx| state.set_value(draft, window, cx));
+        let handle = self.reminder_edit_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
 
+    fn cancel_reminder_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reminder_edit = None;
+        self.reminder_edit_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// 保存提醒编辑：core 无 update 路径，编辑=删旧建新（Tauri 04 §3.4 同口径）。
+    fn save_reminder_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old_id) = self.reminder_edit else {
+            return;
+        };
+        let raw = self.reminder_edit_input.read(cx).value().trim().to_string();
+        let Some(remind_at) = parse_local_minute(&raw) else {
+            self.error = Some("提醒时间格式应为 YYYY-MM-DD HH:mm".to_string());
+            cx.notify();
+            return;
+        };
+        self.reminder_edit = None;
+        self.reminder_edit_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let task_id = self.task_id;
+        let is_constant = i32::from(self.reminder_constant);
+        let constant_interval_ms = self.reminder_interval_min * 60_000;
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_reminder(&pool, old_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            business_api::create_todo_reminder(
+                &pool,
+                &TodoReminderCreateInput {
+                    task_id,
+                    remind_at,
+                    is_constant,
+                    constant_interval_ms,
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 行内「持续」徽标点击：无 update 路径，删旧建新（时刻与间隔保留）。
+    fn toggle_reminder_constant(
+        &mut self,
+        id: i64,
+        remind_at: i64,
+        is_constant: i32,
+        interval_ms: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let task_id = self.task_id;
+        let next = if is_constant == 0 { 1 } else { 0 };
+        let constant_interval_ms = interval_ms.clamp(60_000, 86_400_000);
+        self.spawn_write(cx, move |pool| async move {
+            business_api::delete_todo_reminder(&pool, id)
+                .await
+                .map_err(|error| error.to_string())?;
+            business_api::create_todo_reminder(
+                &pool,
+                &TodoReminderCreateInput {
+                    task_id,
+                    remind_at,
+                    is_constant: next,
+                    constant_interval_ms,
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 提醒行内编辑器（时间草稿 + 持续提醒开关/间隔档 + 取消/保存）。
+    fn reminder_editor(&self, p: &Palette, id: i64, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        let interval_label = format_constant_interval(self.reminder_interval_min * 60_000);
+        let mut editor = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .p(px(SPACE_SM))
+            .rounded(px(theme::RADIUS_SM))
+            .border_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .h(px(28.))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .pl(px(SPACE_SM))
+                    .pr(px(SPACE_XS))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.reminder_edit_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        Switch::new(("reminder-constant", id as usize))
+                            .checked(self.reminder_constant)
+                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                this.reminder_constant = *checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("持续提醒（未完成则按间隔再提醒）"),
+                    ),
+            );
+        if self.reminder_constant {
+            let interval = self.reminder_interval_min;
+            let entity = entity.clone();
+            editor = editor.child(
+                Button::new(("reminder-interval", id as usize))
+                    .secondary()
+                    .compact()
+                    .rounded(px(theme::RADIUS_SM))
+                    .label(interval_label)
+                    .dropdown_menu(
+                        move |mut menu: PopupMenu,
+                              _window: &mut Window,
+                              _cx: &mut Context<PopupMenu>| {
+                            for minutes in REMINDER_INTERVAL_CHOICES {
+                                let selected = minutes == interval;
+                                let entity = entity.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(format!("{minutes} 分钟"))
+                                        .checked(selected)
+                                        .on_click(move |_, _window, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.reminder_interval_min = minutes;
+                                                cx.notify();
+                                            });
+                                        }),
+                                );
+                            }
+                            menu
+                        },
+                    ),
+            );
+        }
+        editor
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(SPACE_XS))
+                    .child(
+                        widgets::button(
+                            p,
+                            ("reminder-cancel", id as usize),
+                            "取消",
+                            ButtonKind::Ghost,
+                        )
+                        .h(px(24.))
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| {
+                                this.cancel_reminder_edit(window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            ("reminder-save", id as usize),
+                            "保存",
+                            ButtonKind::Primary,
+                        )
+                        .h(px(24.))
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| this.save_reminder_edit(window, cx),
+                        )),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 提交评论（Enter；输入框内容非空才写库）。
     fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.comment_input.read(cx).value().trim().to_string();
         if content.is_empty() {
@@ -2535,7 +2791,9 @@ impl DetailDrawer {
         };
         let now_ms = chrono::Local::now().timestamp_millis();
 
-        // 提醒：快捷档（1 小时后 / 今晚 18:00 / 明早 09:00）+ 每条可删。
+        // 提醒：快捷档（1 小时后 / 今晚 18:00 / 明早 09:00）+ 每条可编辑/删。
+        // 编辑态=删旧建新（core 无 update 路径，Tauri 04 §3.4 同口径），时间/持续开关/
+        // 间隔档都在行内改；删除走行内二次确认（与附件行同款）。
         let reminder_menu = {
             let entity = cx.entity();
             let options = [
@@ -2575,65 +2833,160 @@ impl DetailDrawer {
             "提醒",
             Some(reminder_menu),
         ));
-        if detail.reminders.is_empty() {
+        if detail.reminders.is_empty() && self.reminder_edit.is_none() {
             reminders = reminders.child(Self::muted_hint(p, "无提醒"));
         }
         if !detail.reminders.is_empty() {
             reminders = reminders.child(div());
         }
-        reminders = reminders.child(
-            div()
+        for reminder in &detail.reminders {
+            let id = reminder.id;
+            let remind_at = reminder.remind_at;
+            let is_constant = reminder.is_constant;
+            let interval_ms = reminder.constant_interval_ms;
+            if self.reminder_edit == Some(id) {
+                reminders = reminders.child(self.reminder_editor(p, id, cx));
+                continue;
+            }
+            if self.reminder_confirm == Some(id) {
+                reminders = reminders.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .py(px(2.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.ink)
+                                .child(format!("删除 {} 的提醒？", format_full(remind_at))),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                ("reminder-confirm-cancel", id as usize),
+                                "取消",
+                                ButtonKind::Ghost,
+                            )
+                            .h(px(22.))
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.reminder_confirm = None;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                ("reminder-confirm-delete", id as usize),
+                                "删除",
+                                ButtonKind::Danger,
+                            )
+                            .h(px(22.))
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.reminder_confirm = None;
+                                    this.delete_reminder(id, cx);
+                                },
+                            )),
+                        ),
+                );
+                continue;
+            }
+            let fired = detail.task.done == 0 && remind_at <= now_ms;
+            let mut row = div()
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
-                .h(px(30.))
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(p.stroke)
-                .pl(px(SPACE_SM))
-                .pr(px(SPACE_XS))
+                .py(px(2.))
+                .child(widgets::icon(
+                    "icons/bell.svg",
+                    12.,
+                    if fired { p.danger } else { p.muted },
+                ))
                 .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&self.reminder_at_input)
-                            .appearance(false)
-                            .bordered(false),
-                    ),
-                )
-                .child(
-                    widgets::button(p, "reminder-custom-add", "添加", ButtonKind::Ghost)
-                        .h(px(22.))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.add_reminder_custom(window, cx)
+                    div()
+                        .id(("edit-reminder", id as usize))
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(if fired { p.danger } else { p.ink })
+                        .child(format_full(remind_at))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.begin_reminder_edit(
+                                id,
+                                remind_at,
+                                is_constant,
+                                interval_ms,
+                                window,
+                                cx,
+                            )
                         })),
-                ),
-        );
-        for reminder in &detail.reminders {
-            let id = reminder.id;
+                );
+            if is_constant != 0 {
+                row = row.child(
+                    div()
+                        .id(("toggle-reminder-constant", id as usize))
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(p.control)
+                        .text_size(px(10.))
+                        .text_color(p.warn)
+                        .child(format!("持续 · {}", format_constant_interval(interval_ms)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.toggle_reminder_constant(
+                                id,
+                                remind_at,
+                                is_constant,
+                                interval_ms,
+                                cx,
+                            )
+                        })),
+                );
+            }
+            row = row.child(
+                widgets::icon_button(
+                    p,
+                    ("del-reminder", id as usize),
+                    widgets::icons::X,
+                    20.,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.reminder_confirm = Some(id);
+                    cx.notify();
+                })),
+            );
+            reminders = reminders.child(row);
+        }
+        if self.reminder_edit.is_none() {
             reminders = reminders.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
-                    .py(px(2.))
-                    .child(widgets::icon("icons/bell.svg", 12., p.muted))
+                    .h(px(30.))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .pl(px(SPACE_SM))
+                    .pr(px(SPACE_XS))
                     .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .text_color(p.ink)
-                            .child(format_full(reminder.remind_at)),
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.reminder_at_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
                     )
                     .child(
-                        widgets::icon_button(
-                            p,
-                            ("del-reminder", id as usize),
-                            widgets::icons::X,
-                            20.,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| this.delete_reminder(id, cx),
-                        )),
+                        widgets::button(p, "reminder-custom-add", "添加", ButtonKind::Ghost)
+                            .h(px(22.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.add_reminder_custom(window, cx)
+                            })),
                     ),
             );
         }
@@ -2661,9 +3014,9 @@ impl DetailDrawer {
             let picker_entity = cx.entity();
             Popover::new("relation-picker")
                 .open(self.relation_open)
-                .on_open_change(cx.listener(
-                    |this, open: &bool, window, cx| this.set_relation_open(*open, window, cx),
-                ))
+                .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                    this.set_relation_open(*open, window, cx)
+                }))
                 .trigger(
                     Button::new("add-relation")
                         .ghost()
@@ -2685,7 +3038,9 @@ impl DetailDrawer {
                             .border_color(picker_palette.stroke)
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(&relation_input).appearance(false).bordered(false),
+                                    Input::new(&relation_input)
+                                        .appearance(false)
+                                        .bordered(false),
                                 ),
                             ),
                     );
