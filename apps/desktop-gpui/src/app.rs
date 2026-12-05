@@ -6635,7 +6635,7 @@ impl OrbitApp {
 
     // ───────────────────────────── 渲染：设置 / 关于 ─────────────────────────────
 
-    fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn about_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
         let mut features: Vec<AnyElement> = Vec::new();
         for (icon, title, desc) in [
@@ -6715,6 +6715,21 @@ impl OrbitApp {
                 p.accent.opacity(0.12),
                 p.accent,
             ))
+            .child(
+                widgets::button(
+                    &p,
+                    "about-open-changelog",
+                    "更新日志与更新",
+                    ButtonKind::Secondary,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.page = Page::Settings;
+                    this.ensure_settings(cx);
+                    let view = this.settings_view.clone();
+                    view.update(cx, |page, cx| page.open_about_section(cx));
+                    cx.notify();
+                })),
+            )
             .child(
                 widgets::card(&p)
                     .w_full()

@@ -1243,6 +1243,15 @@ pub async fn backup_list(
         .map_err(|error| format!("[backup] 列出备份失败：{error}"))
 }
 
+/// 增量同步历史（sync_history 表最近 N 条；只读聚合，不触发事件）。
+pub async fn sync_history(
+    pool: &SqlitePool,
+) -> Result<Vec<orbit_core::models::business::SyncHistory>, String> {
+    orbit_core::api::cloud_sync_api::incremental_history(pool, "all", 20)
+        .await
+        .map_err(|error| format!("[sync] 读取同步历史失败：{error}"))
+}
+
 /// 读取自动备份偏好。
 pub async fn backup_prefs(
     data_dir: &Path,

@@ -322,6 +322,8 @@ pub struct SettingsPage {
     record: Option<SyncConfigRecord>,
     sync_status: (bool, bool),
     sync_message: Option<String>,
+    /// 增量同步历史（最近 20 条）。
+    sync_history: Vec<orbit_core::models::business::SyncHistory>,
     /// 当前同步密钥方案（None = 未设置；v1 存量设备可升级）。
     crypto_version: Option<String>,
     /// KeyMismatch 恢复浮层：打开状态、密码输入、结果文案与忙碌标记。
@@ -489,6 +491,7 @@ impl SettingsPage {
             record: None,
             sync_status: (false, false),
             sync_message: None,
+            sync_history: Vec::new(),
             crypto_version: None,
             recovery_open: false,
             recovery_password,
@@ -615,6 +618,13 @@ impl SettingsPage {
     /// 请求关闭设置页：只发事件，是否真的关闭由宿主决定。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(SettingsEvent::Closed);
+    }
+
+    /// 宿主从「关于」页跳转到设置·关于与更新分区。
+    pub fn open_about_section(&mut self, cx: &mut Context<Self>) {
+        self.section = SettingsSection::About;
+        self.section_message = None;
+        cx.notify();
     }
 
     /// 当前分区。
@@ -1420,19 +1430,30 @@ impl SettingsPage {
         };
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
+            let record_pool = pool.clone();
             let loaded = handle
-                .spawn(async move { service::sync_config_record(&pool).await })
+                .spawn(async move { service::sync_config_record(&record_pool).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| match loaded {
-                Ok(record) => {
-                    this.engine_choice = record
-                        .as_ref()
-                        .map(|record| record.protocol.clone())
-                        .unwrap_or_else(|| "webdav".to_string());
-                    this.record = record;
+            let history = handle
+                .spawn(async move { service::sync_history(&pool).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(record) => {
+                        this.engine_choice = record
+                            .as_ref()
+                            .map(|record| record.protocol.clone())
+                            .unwrap_or_else(|| "webdav".to_string());
+                        this.record = record;
+                    }
+                    Err(error) => this.sync_message = Some(error),
                 }
-                Err(error) => this.sync_message = Some(error),
+                if let Ok(history) = history {
+                    this.sync_history = history;
+                }
+                cx.notify();
             })
             .ok();
         })
@@ -4377,6 +4398,57 @@ impl SettingsPage {
                 ),
             )
             .child(card_footer(p, record_hint));
+        if !self.sync_history.is_empty() {
+            card = card.child(section_subtitle(p, "同步历史"));
+            for (index, row) in self.sync_history.iter().take(8).enumerate() {
+                let color = match row.status.as_str() {
+                    "ok" | "success" => p.ok,
+                    "failed" => p.danger,
+                    _ => p.muted,
+                };
+                let time = chrono::DateTime::from_timestamp_millis(row.started_at)
+                    .map(|dt| {
+                        dt.with_timezone(&chrono::Local)
+                            .format("%m-%d %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                let kind = match row.sync_type.as_str() {
+                    "sync_now" => "完整同步",
+                    "push_only" => "即时推送",
+                    "pull_then_push" => "拉后推",
+                    other => other,
+                };
+                let error = row
+                    .error_message
+                    .as_deref()
+                    .map(|message| format!(" · {message}"))
+                    .unwrap_or_default();
+                card = card.child(
+                    row_frame(p, index + 1 == self.sync_history.len().min(8))
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .flex_shrink_0()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.muted)
+                                .child(time),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_XS))
+                                .text_color(color)
+                                .child(SharedString::from(format!(
+                                    "{kind} · ↑{} ↓{} · 冲突 {}{error}",
+                                    row.pushed_count, row.pulled_count, row.conflict_count
+                                ))),
+                        ),
+                );
+            }
+        }
         if let Some(message) = &self.sync_message {
             card = card.child(message_line(p, message));
         }
