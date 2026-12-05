@@ -677,6 +677,24 @@ pub async fn list_todo_task_labels(
 pub async fn get_todo_task_label(pool: &SqlitePool, id: i64) -> CoreResult<TodoTaskLabel> {
     generic_repo::get_by_id(pool, "todo_task_labels", id).await
 }
+
+/// 按（任务, 标签）查关联行——右键「修改标签」卸载标签时要拿关联行 id 才能软删。
+/// 没有对应行（已卸/从未挂）返回 `None`，由壳层忽略即可。
+pub async fn find_todo_task_label(
+    pool: &SqlitePool,
+    task_id: i64,
+    label_id: i64,
+) -> CoreResult<Option<TodoTaskLabel>> {
+    let row = sqlx::query_as::<_, TodoTaskLabel>(
+        "SELECT * FROM todo_task_labels \
+         WHERE task_id = ? AND label_id = ? AND is_deleted = 0 LIMIT 1",
+    )
+    .bind(task_id)
+    .bind(label_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
 pub async fn create_todo_task_label(
     pool: &SqlitePool,
     input: &TodoTaskLabelCreateInput,

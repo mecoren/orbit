@@ -17,8 +17,9 @@ use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
 use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
-    ListFilter, TodoLabel, TodoProject, TodoProjectCreateInput, TodoSavedFilter,
-    TodoTaskCreateInput, TodoTaskListItem, TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
+    ListFilter, TodoCommentCreateInput, TodoLabel, TodoProject, TodoProjectCreateInput,
+    TodoReminderCreateInput, TodoSavedFilter, TodoTaskCreateInput, TodoTaskListItem,
+    TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Runtime;
@@ -504,6 +505,67 @@ pub async fn attach_label(pool: &SqlitePool, task_id: i64, label_id: i64) -> Res
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// 右键「修改标签」：`linked` 为当前是否已挂——已挂则软删关联行，否则新建。
+pub async fn toggle_task_label(
+    pool: &SqlitePool,
+    task_id: i64,
+    label_id: i64,
+    linked: bool,
+) -> Result<(), String> {
+    if !linked {
+        return attach_label(pool, task_id, label_id).await;
+    }
+    let Some(row) = business_api::find_todo_task_label(pool, task_id, label_id)
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(());
+    };
+    business_api::delete_todo_task_label(pool, row.id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 复制任务（右键「复制任务」）：字段与子任务由 core 克隆，完成态重置。
+pub async fn duplicate_task(pool: &SqlitePool, id: i64) -> Result<i64, String> {
+    orbit_core::api::todo_api::duplicate_todo_task(pool, id)
+        .await
+        .map(|task| task.id)
+        .map_err(|e| e.to_string())
+}
+
+/// 给任务设置一条一次性提醒（右键「设置提醒」）。
+pub async fn create_reminder(
+    pool: &SqlitePool,
+    task_id: i64,
+    remind_at: i64,
+) -> Result<i64, String> {
+    business_api::create_todo_reminder(
+        pool,
+        &TodoReminderCreateInput {
+            task_id,
+            remind_at,
+            is_constant: 0,
+            constant_interval_ms: 300_000,
+        },
+    )
+    .await
+    .map(|row| row.id)
+    .map_err(|e| e.to_string())
+}
+
+/// 给任务追加一条评论（右键「添加评论」）。
+pub async fn create_comment(
+    pool: &SqlitePool,
+    task_id: i64,
+    content: String,
+) -> Result<(), String> {
+    business_api::create_todo_comment(pool, &TodoCommentCreateInput { task_id, content })
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// 软删任务（右键菜单「删除任务」；5 秒撤销留给后续批次）。

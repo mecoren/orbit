@@ -625,3 +625,155 @@ fn master_password_setup_unlock_and_clear_roundtrip() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ===== 时间轴时间块（logic.rs 的对标纯函数）=====
+use chrono::{Local, TimeZone};
+use orbit_core::models::business::TodoTaskListItem;
+
+fn timeline_task(
+    id: i64,
+    start: Option<i64>,
+    due: Option<i64>,
+    duration: Option<i64>,
+) -> TodoTaskListItem {
+    TodoTaskListItem {
+        id,
+        title: format!("任务{id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "todo".into(),
+        done: 0,
+        done_at: None,
+        due_date: due,
+        start_date: start,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: 0.0,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: duration,
+        is_deleted: 0,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+#[test]
+fn timeline_has_time_part_uses_local_wall_clock() {
+    assert!(!logic::has_time_part(None));
+    assert!(!logic::has_time_part(Some(local_ms(2026, 1, 5, 0, 0))));
+    assert!(logic::has_time_part(Some(local_ms(2026, 1, 5, 9, 30))));
+}
+
+#[test]
+fn timeline_block_prefers_explicit_start_then_due_minus_duration() {
+    let explicit = timeline_task(1, Some(local_ms(2026, 1, 5, 9, 0)), None, Some(45));
+    let block = logic::task_time_block(&explicit).expect("显式 start 应成块");
+    assert_eq!(block.duration_min, 45);
+    assert_eq!(block.start_ms, local_ms(2026, 1, 5, 9, 0));
+
+    let derived = timeline_task(2, None, Some(local_ms(2026, 1, 5, 10, 30)), None);
+    let block = logic::task_time_block(&derived).expect("带时刻 due 应倒推成块");
+    assert_eq!(block.duration_min, logic::DEFAULT_BLOCK_MINUTES);
+    assert_eq!(block.start_ms, local_ms(2026, 1, 5, 10, 30) - 30 * 60_000);
+
+    let date_only = timeline_task(
+        3,
+        Some(local_ms(2026, 1, 5, 0, 0)),
+        Some(local_ms(2026, 1, 6, 0, 0)),
+        None,
+    );
+    assert!(
+        logic::task_time_block(&date_only).is_none(),
+        "纯日期任务不进时间轴"
+    );
+}
+
+#[test]
+fn timeline_layout_clamps_to_day_and_assigns_lanes() {
+    let day = logic::day_start(local_ms(2026, 1, 5, 12, 0));
+    let block = logic::TaskTimeBlock {
+        task_id: 1,
+        title: "跨夜".into(),
+        start_ms: day - 30 * 60_000,
+        duration_min: 60,
+        done: false,
+        day_start_ms: day,
+    };
+    let (top, height) = logic::layout_time_block(&block, day);
+    assert_eq!(top, 0.0, "起点早于当日零点贴顶");
+    assert!((height - 0.5 / 24.0).abs() < 1e-9, "视觉截断到前 30 分钟");
+
+    let lanes = logic::assign_lanes(&[(0.0, 0.4), (0.2, 0.6), (0.5, 0.9)]);
+    assert_eq!(lanes, vec![0, 1, 0], "重叠块贪心复用最早空闲车道");
+    let lanes = logic::assign_lanes(&[]);
+    assert!(lanes.is_empty());
+}
+
+#[test]
+fn timeline_snap_and_move_respect_grid() {
+    assert_eq!(logic::snap_minutes_delta(0.0, 48.0), 0);
+    assert_eq!(logic::snap_minutes_delta(48.0, 48.0), 60, "一小时对应 48px");
+    assert_eq!(
+        logic::snap_minutes_delta(5.0, 48.0),
+        0,
+        "不足 7.5 分钟吸附回原处"
+    );
+    assert_eq!(
+        logic::snap_minutes_delta(8.0, 48.0),
+        15,
+        "8px 吸附到 15 分钟"
+    );
+    assert_eq!(logic::snap_day_delta(100.0, 100.0, 7, 3), 1);
+    assert_eq!(
+        logic::snap_day_delta(-1000.0, 100.0, 7, 1),
+        -1,
+        "越界夹回边界列"
+    );
+
+    let task = timeline_task(1, Some(local_ms(2026, 1, 5, 10, 0)), None, Some(60));
+    let block = logic::task_time_block(&task).unwrap();
+    let (start, column) = logic::resolve_timeslot_move(&block, 0, 7, 100.0, 48.0, 48.0, 100.0);
+    assert_eq!(column, 1, "右移一列");
+    assert_eq!(start, local_ms(2026, 1, 6, 11, 0), "次日同时刻 +1 小时");
+
+    let (start, column) = logic::resolve_timeslot_move(&block, 0, 7, 0.0, -100_000.0, 48.0, 100.0);
+    assert_eq!(column, 0);
+    assert_eq!(start, local_ms(2026, 1, 5, 0, 0), "上越界夹到当日零点");
+}
+
+#[test]
+fn timeline_resize_clamps_to_quarter_hour_and_day() {
+    assert_eq!(logic::resolve_timeslot_resize(30, 48.0, 48.0), 90);
+    assert_eq!(
+        logic::resolve_timeslot_resize(30, -100_000.0, 48.0),
+        logic::MIN_SLOT_MINUTES
+    );
+    assert_eq!(
+        logic::resolve_timeslot_resize(1440, 100_000.0, 48.0),
+        logic::MAX_SLOT_MINUTES
+    );
+}
+
+#[test]
+fn timeline_patch_matches_react_semantics() {
+    let explicit = timeline_task(1, Some(local_ms(2026, 1, 5, 10, 0)), None, Some(60));
+    let patch = logic::timeslot_patch(&explicit, local_ms(2026, 1, 5, 11, 0), 60)
+        .expect("移动显式排程应写 start_date");
+    assert_eq!(patch.start_date, Some(local_ms(2026, 1, 5, 11, 0)));
+    assert_eq!(patch.due_date, None);
+    assert_eq!(patch.duration_minutes, None);
+    assert!(logic::timeslot_patch(&explicit, local_ms(2026, 1, 5, 10, 0), 60).is_none());
+
+    let derived = timeline_task(2, None, Some(local_ms(2026, 1, 5, 11, 0)), Some(60));
+    let patch =
+        logic::timeslot_patch(&derived, local_ms(2026, 1, 5, 9, 0), 60).expect("倒推块应只写 due");
+    assert_eq!(patch.start_date, None, "不得种 start");
+    assert_eq!(patch.due_date, Some(local_ms(2026, 1, 5, 10, 0)));
+
+    let patch = logic::timeslot_patch(&derived, local_ms(2026, 1, 5, 10, 0), 90)
+        .expect("改时长必须平移 due");
+    assert_eq!(patch.due_date, Some(local_ms(2026, 1, 5, 11, 30)));
+    assert_eq!(patch.duration_minutes, Some(90));
+}

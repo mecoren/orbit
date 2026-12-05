@@ -871,3 +871,215 @@ pub fn matches_saved_filter(
 pub fn midpoint(prev: Option<f64>, next: Option<f64>) -> f64 {
     (prev.unwrap_or(0.0) + next.unwrap_or(100_000.0)) / 2.0
 }
+
+// ===== 时间轴时间块与拖拽（口径对齐 React shared/time-block.ts / timeslot-drag.ts）=====
+
+/// 每小时行高（px）：30 分钟块约 24px，可容一行截断标题。
+pub const HOUR_PX: f32 = 48.0;
+/// 未设时长任务的默认块长（分钟）。
+pub const DEFAULT_BLOCK_MINUTES: i64 = 30;
+/// 拖拽吸附粒度（分钟）——15 分钟是日程软件事实标准。
+pub const SNAP_MINUTES: i64 = 15;
+pub const MIN_SLOT_MINUTES: i64 = 15;
+pub const MAX_SLOT_MINUTES: i64 = 24 * 60;
+
+/// 时间轴块（任务 + 真实起点 + 时长）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskTimeBlock {
+    pub task_id: i64,
+    pub title: String,
+    pub start_ms: i64,
+    pub duration_min: i64,
+    pub done: bool,
+    /// 起点所在本地日 0 点。
+    pub day_start_ms: i64,
+}
+
+/// 时间戳是否带本地时刻（时分秒非零）——与 React hasTimePart 同口径，
+/// 不能用 epoch 取模判定（本地零点在 UTC+8 对应前日 16:00）。
+pub fn has_time_part(ms: Option<i64>) -> bool {
+    let Some(dt) = ms.and_then(|value| Local.timestamp_millis_opt(value).single()) else {
+        return false;
+    };
+    dt.hour() != 0 || dt.minute() != 0 || dt.second() != 0 || dt.timestamp_subsec_millis() != 0
+}
+
+/// 任务 → 时间块：显式 start 带时刻优先；否则带时刻的 due 向截止收拢
+/// （起点 = due − 时长）；两者都无时刻 → None（属月/周日格，不进时间轴）。
+pub fn task_time_block(task: &TodoTaskListItem) -> Option<TaskTimeBlock> {
+    let duration_min = task
+        .duration_minutes
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_BLOCK_MINUTES);
+    let start_ms = if has_time_part(task.start_date) {
+        task.start_date?
+    } else if has_time_part(task.due_date) {
+        task.due_date? - duration_min * 60_000
+    } else {
+        return None;
+    };
+    Some(TaskTimeBlock {
+        task_id: task.id,
+        title: task.title.clone(),
+        start_ms,
+        duration_min,
+        done: task.done != 0,
+        day_start_ms: day_start(start_ms),
+    })
+}
+
+/// 块在某一日的渲染比例（起止 clamp 到该日 [00:00, 24:00]）：
+/// 返回 (top_ratio, height_ratio)。
+pub fn layout_time_block(block: &TaskTimeBlock, day_start_ms: i64) -> (f64, f64) {
+    let rel_start = (block.start_ms - day_start_ms) as f64;
+    let rel_end = rel_start + block.duration_min as f64 * 60_000.0;
+    let top = rel_start.clamp(0.0, DAY_MS as f64);
+    let bottom = rel_end.clamp(top, DAY_MS as f64);
+    (top / DAY_MS as f64, (bottom - top) / DAY_MS as f64)
+}
+
+/// 块落在锚点起第几列（0 基）；面板外返回 None。
+pub fn block_day_index(block: &TaskTimeBlock, anchor_ms: i64, day_count: i64) -> Option<i64> {
+    if day_count <= 0 {
+        return None;
+    }
+    let delta = block.day_start_ms - day_start(anchor_ms);
+    let index = (delta as f64 / DAY_MS as f64).round() as i64;
+    (0..day_count).contains(&index).then_some(index)
+}
+
+/// 同列重叠分车道：按「起点已排序」的区间贪心复用最早空闲车道，
+/// 返回每块车道号（调用方取 max+1 作车道数）。
+pub fn assign_lanes(intervals: &[(f64, f64)]) -> Vec<usize> {
+    let mut lane_ends: Vec<f64> = Vec::new();
+    let mut lanes = Vec::with_capacity(intervals.len());
+    for (start, end) in intervals {
+        match lane_ends.iter().position(|lane_end| *lane_end <= *start) {
+            Some(index) => {
+                lane_ends[index] = *end;
+                lanes.push(index);
+            }
+            None => {
+                lane_ends.push(*end);
+                lanes.push(lane_ends.len() - 1);
+            }
+        }
+    }
+    lanes
+}
+
+/// 纵向像素位移（正 = 向下 = 更晚）→ 吸附后的分钟增量。
+pub fn snap_minutes_delta(delta_px: f64, hour_px: f64) -> i64 {
+    if !delta_px.is_finite() || !hour_px.is_finite() || hour_px <= 0.0 {
+        return 0;
+    }
+    let raw = (delta_px / hour_px) * 60.0;
+    (raw / SNAP_MINUTES as f64).round() as i64 * SNAP_MINUTES
+}
+
+/// 横向像素位移 → 列偏移（吸附到整列并夹在面板边界内）。
+pub fn snap_day_delta(
+    delta_px: f64,
+    column_width_px: f64,
+    day_count: i64,
+    from_day_index: i64,
+) -> i64 {
+    if !delta_px.is_finite()
+        || !column_width_px.is_finite()
+        || column_width_px <= 0.0
+        || day_count <= 0
+    {
+        return 0;
+    }
+    let cols = (delta_px / column_width_px).round() as i64;
+    (from_day_index + cols).clamp(0, day_count - 1) - from_day_index
+}
+
+/// 移动落点：块 + 指针像素位移 + 网格几何 → (新起点毫秒, 落点列序)。
+/// 起点不早于落点列 00:00，且 起点+时长 ≤ 落点列 24:00（跨日排程由多列表达）。
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_timeslot_move(
+    block: &TaskTimeBlock,
+    from_day_index: i64,
+    day_count: i64,
+    delta_x: f64,
+    delta_y: f64,
+    hour_px: f64,
+    column_width_px: f64,
+) -> (i64, i64) {
+    let day_delta = snap_day_delta(delta_x, column_width_px, day_count, from_day_index);
+    let day_index = from_day_index + day_delta;
+    let Some(orig) = Local.timestamp_millis_opt(block.start_ms).single() else {
+        return (block.start_ms, day_index);
+    };
+    let target_date = orig.date_naive() + chrono::Duration::days(day_delta);
+    let minutes =
+        orig.hour() as i64 * 60 + orig.minute() as i64 + snap_minutes_delta(delta_y, hour_px);
+    let midnight = Local
+        .from_local_datetime(&target_date.and_hms_opt(0, 0, 0).unwrap_or_default())
+        .single()
+        .map(|value| value.timestamp_millis())
+        .unwrap_or_else(|| day_start(block.start_ms + day_delta * DAY_MS));
+    let latest = midnight + DAY_MS - block.duration_min * 60_000;
+    let start = (midnight + minutes * 60_000).clamp(midnight, latest.max(midnight));
+    (start, day_index)
+}
+
+/// 改时长：只改长度、起点不动；吸附并夹到 [15, 1440] 分钟。
+pub fn resolve_timeslot_resize(duration_min: i64, delta_px: f64, hour_px: f64) -> i64 {
+    (duration_min + snap_minutes_delta(delta_px, hour_px)).clamp(MIN_SLOT_MINUTES, MAX_SLOT_MINUTES)
+}
+
+/// 拖拽结果 → 写库字段（None = 无变化）。
+///
+/// 落库口径（与 React timeslotDropPatch 一致）：
+/// - 显式排程（start 带时刻）：写 start_date；
+/// - 截止倒推块（due 带时刻）：只写 due_date（= 起点+时长），**不种 start**；
+/// - 时长变化一律写 duration_minutes。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TimeslotPatch {
+    pub start_date: Option<i64>,
+    pub due_date: Option<i64>,
+    pub duration_minutes: Option<i64>,
+}
+
+impl TimeslotPatch {
+    pub fn is_empty(&self) -> bool {
+        self.start_date.is_none() && self.due_date.is_none() && self.duration_minutes.is_none()
+    }
+}
+
+pub fn timeslot_patch(
+    task: &TodoTaskListItem,
+    next_start_ms: i64,
+    next_duration_min: i64,
+) -> Option<TimeslotPatch> {
+    let explicit_start = has_time_part(task.start_date);
+    let derived_from_due = !explicit_start && has_time_part(task.due_date);
+    let duration_min = task
+        .duration_minutes
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_BLOCK_MINUTES);
+    let duration_changed = duration_min != next_duration_min;
+    let block_start = task_time_block(task).map(|block| block.start_ms);
+    let start_changed = block_start != Some(next_start_ms);
+
+    if derived_from_due {
+        if !duration_changed && !start_changed {
+            return None;
+        }
+        return Some(TimeslotPatch {
+            start_date: None,
+            due_date: Some(next_start_ms + next_duration_min * 60_000),
+            duration_minutes: duration_changed.then_some(next_duration_min),
+        });
+    }
+    if !duration_changed && !start_changed {
+        return None;
+    }
+    Some(TimeslotPatch {
+        start_date: (explicit_start && start_changed).then_some(next_start_ms),
+        due_date: None,
+        duration_minutes: duration_changed.then_some(next_duration_min),
+    })
+}

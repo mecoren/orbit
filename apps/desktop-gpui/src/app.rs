@@ -20,7 +20,7 @@ use std::rc::Rc;
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui_kit::base::v_virtual_list;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -45,6 +45,7 @@ use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
 use crate::views::command_palette::{Command, CommandEvent, CommandPalette};
 use crate::views::create::CreateDrawer;
+use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use crate::views::detail::DetailDrawer;
 use crate::views::label_manager::{LabelManager, LabelManagerEvent};
 use crate::views::plan_day::{PlanDayDialog, PlanDayEvent};
@@ -181,6 +182,45 @@ struct KanbanDrag {
     group_by: kanban_group::GroupBy,
 }
 
+/// 时间轴块拖拽载荷：块体 = 移动（起点/换日），底部热区 = 改时长。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimelineDragKind {
+    Move,
+    Resize,
+}
+
+#[derive(Clone, Copy)]
+struct TimelineDrag {
+    task_id: i64,
+    kind: TimelineDragKind,
+}
+
+/// 拖拽浮层（GPUI 要求 Entity<impl Render>）。
+struct TimelineDragGhost;
+
+/// 吸附后的落点预览（松手前不落库；只画目标列上的虚线块）。
+#[derive(Clone, PartialEq)]
+struct TimelinePreview {
+    task_id: i64,
+    day_index: i64,
+    start_ms: i64,
+    duration_min: i64,
+    title: String,
+    done: bool,
+    color: Hsla,
+}
+
+impl Render for TimelineDragGhost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current(cx);
+        div()
+            .w(px(64.))
+            .h(px(18.))
+            .rounded(px(4.))
+            .bg(p.accent.opacity(0.55))
+    }
+}
+
 impl Render for CalendarDragPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
@@ -295,14 +335,28 @@ struct StatsData {
 /// 撤销 = 取消提交）共用同一条单槽位窗口，对齐 Tauri `useUndoableDeleteAction`。
 #[derive(Clone)]
 enum UndoKind {
-    RestoreTask { id: i64, title: String },
-    Purge { ids: Vec<i64>, all: bool, label: String },
+    RestoreTask {
+        id: i64,
+        title: String,
+    },
+    Purge {
+        ids: Vec<i64>,
+        all: bool,
+        label: String,
+    },
 }
 
 #[derive(Clone)]
 struct UndoEntry {
     kind: UndoKind,
     token: u64,
+}
+
+/// 根级日期选择器本次要写回的目标（任务截止日期 / 任务提醒时间）。
+#[derive(Clone, Copy)]
+enum PickerTarget {
+    TaskDue(i64),
+    TaskReminder(i64),
 }
 
 pub struct OrbitApp {
@@ -370,6 +424,14 @@ pub struct OrbitApp {
     calendar_day: Option<i64>,
     /// 日历密度档（月/周/时间轴/年/议程）。
     calendar_sub_mode: CalendarSubMode,
+    /// 时间轴跨度（1/3/7/14 天，对标 React TIMELINE_SPANS）。
+    calendar_span: i64,
+    /// 时间轴纵向滚动位置（默认 07:00，切档复用）。
+    timeline_scroll: ScrollHandle,
+    /// 时间轴拖拽落点预览（松手清空）。
+    timeline_preview: Option<TimelinePreview>,
+    /// 时间轴拖拽起点（task_id, 指针坐标, 原始起点, 原始时长）。
+    timeline_drag_origin: Option<(i64, Point<Pixels>, i64, i64)>,
     focus: FocusHandle,
     password: Entity<InputState>,
     search: Entity<InputState>,
@@ -403,6 +465,12 @@ pub struct OrbitApp {
     trash_anchor: Option<i64>,
     /// 几何探针只打印一次（`ORBIT_GEOMETRY_PROBE=1` 时）。
     geometry_probed: bool,
+    /// 根级日期/时间选择器（任务截止日期、任务提醒共用）。
+    date_picker: Entity<DatePicker>,
+    picker_target: Option<PickerTarget>,
+    /// 右键「添加评论」的弹层：目标任务 + 多行输入。
+    comment_target: Option<i64>,
+    comment_input: Entity<TextareaState>,
     /// 周回顾弹层。
     review_view: Option<Entity<ReviewCenter>>,
     /// 分诊弹层。
@@ -486,6 +554,10 @@ impl OrbitApp {
         let edit_project_title = cx.new(|cx| InputState::new(window, cx).placeholder("项目名称…"));
         let detail_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题…"));
         let detail_desc = cx.new(|cx| TextareaState::new(window, cx).placeholder("补充描述…"));
+        let date_picker = cx.new(DatePicker::new);
+        let timeline_scroll = ScrollHandle::new();
+        timeline_scroll.set_offset(point(px(0.), px(7.0 * logic::HOUR_PX)));
+        let comment_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("写点什么…"));
 
         let search_overlay = cx.new(|cx| SearchOverlay::new(service.handle(), dark, window, cx));
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
@@ -546,6 +618,10 @@ impl OrbitApp {
             calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_day: Some(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_sub_mode,
+            calendar_span: 7,
+            timeline_scroll,
+            timeline_preview: None,
+            timeline_drag_origin: None,
             focus,
             password,
             search,
@@ -568,6 +644,10 @@ impl OrbitApp {
             trash_selected: HashSet::new(),
             trash_anchor: None,
             geometry_probed: false,
+            date_picker,
+            picker_target: None,
+            comment_target: None,
+            comment_input,
             review_view: None,
             triage_view: None,
             weekly_review_view: None,
@@ -666,6 +746,18 @@ impl OrbitApp {
                     cx.notify();
                 }
                 SearchEvent::Closed => cx.notify(),
+            },
+        ));
+
+        this._subs.push(cx.subscribe_in(
+            &this.date_picker,
+            window,
+            |this, _, event: &DatePickerEvent, _window, cx| match event {
+                DatePickerEvent::Picked(value) => this.apply_picked_date(*value, cx),
+                DatePickerEvent::Closed => {
+                    this.picker_target = None;
+                    cx.notify();
+                }
             },
         ));
 
@@ -2427,42 +2519,223 @@ impl OrbitApp {
         .detach();
     }
 
-    /// 项目循环切换：无 → 第一个项目 → … → 末项 → 无。
-    fn cycle_project(&mut self, id: i64, cx: &mut Context<Self>) {
-        let current = self
+    /// 右键「选择日期…」：打开根级日期选择器，结果经 `apply_picked_date` 写回。
+    fn open_due_picker(&mut self, id: i64, current: Option<i64>, cx: &mut Context<Self>) {
+        self.picker_target = Some(PickerTarget::TaskDue(id));
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(current, "截止日期", cx));
+        cx.notify();
+    }
+
+    /// 右键「设置提醒」：同一选择器换标题，确认后写入一条一次性提醒。
+    fn open_reminder_picker(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.picker_target = Some(PickerTarget::TaskReminder(id));
+        let now = self.now_ms();
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(Some(now), "提醒时间", cx));
+        cx.notify();
+    }
+
+    fn apply_picked_date(&mut self, value: Option<i64>, cx: &mut Context<Self>) {
+        let Some(target) = self.picker_target.take() else {
+            return;
+        };
+        match target {
+            PickerTarget::TaskDue(id) => {
+                if value.is_some() {
+                    self.patch_task(
+                        id,
+                        serde_json::json!({ "due_date": value }),
+                        "已更新截止日期",
+                        cx,
+                    );
+                } else {
+                    self.clear_due(id, cx);
+                }
+            }
+            PickerTarget::TaskReminder(id) => {
+                let Some(remind_at) = value else {
+                    return;
+                };
+                let Some(pool) = self.db.clone() else {
+                    return;
+                };
+                let handle = self.service.handle();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move { service::create_reminder(&pool, id, remind_at).await })
+                        .await;
+                    match result.unwrap_or_else(|error| Err(error.to_string())) {
+                        Ok(_) => {
+                            this.update(cx, |this, cx| {
+                                this.notice = Some("已设置提醒".into());
+                                this.reload(cx);
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                        Err(error) => {
+                            this.update(cx, |this, cx| {
+                                this.notice = Some(format!("设置提醒失败：{error}").into());
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// 右键「复制任务」：core 克隆字段与子任务，完成态重置。
+    fn duplicate_task(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let title = self
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
-            .and_then(|task| task.project_id);
-        let projects: Vec<i64> = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.projects.iter().map(|project| project.id).collect())
-            .unwrap_or_default();
-        let next = match current {
-            None => projects.first().copied(),
-            Some(current) => projects
-                .iter()
-                .position(|project| *project == current)
-                .and_then(|index| projects.get(index + 1))
-                .copied(),
-        };
-        let patch = match next {
-            Some(project_id) => serde_json::json!({ "project_id": project_id }),
-            None => serde_json::json!({ "project_id": null }),
-        };
-        self.patch_task(id, patch, "已更新项目", cx);
+            .map(|task| task.title.clone())
+            .unwrap_or_else(|| "任务".to_string());
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::duplicate_task(&pool, id).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(_) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("已复制为「{title}」").into());
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("复制失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
     }
 
-    /// 优先级循环：无 → 低 → 中 → 高 → 紧急 → 最高 → 无。
-    fn cycle_priority(&mut self, id: i64, current: i32, cx: &mut Context<Self>) {
-        let next = (current.clamp(0, 5) + 1) % 6;
-        self.patch_task(
-            id,
-            serde_json::json!({ "priority": next }),
-            "已更新优先级",
-            cx,
-        );
+    fn toggle_task_label(
+        &mut self,
+        task_id: i64,
+        label_id: i64,
+        linked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result =
+                handle
+                    .spawn(async move {
+                        service::toggle_task_label(&pool, task_id, label_id, linked).await
+                    })
+                    .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(()) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(
+                            if linked {
+                                "已移除标签"
+                            } else {
+                                "已添加标签"
+                            }
+                            .into(),
+                        );
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("标签更新失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 「我的一天」切换：已在今天则移出，否则加入。
+    fn toggle_my_day(&mut self, id: i64, in_my_day: bool, cx: &mut Context<Self>) {
+        if in_my_day {
+            self.patch_task(
+                id,
+                serde_json::json!({ "my_day_date": null }),
+                "已移出我的一天",
+                cx,
+            );
+        } else {
+            self.set_my_day(id, cx);
+        }
+    }
+
+    /// 右键「添加评论」：打开多行输入弹层。
+    fn open_comment(&mut self, task_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment_target = Some(task_id);
+        self.comment_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let handle = self.comment_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    fn close_comment(&mut self, cx: &mut Context<Self>) {
+        self.comment_target = None;
+        cx.notify();
+    }
+
+    fn save_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(task_id) = self.comment_target else {
+            return;
+        };
+        let content = self.comment_input.read(cx).value().trim().to_string();
+        if content.is_empty() {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::create_comment(&pool, task_id, content).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(()) => {
+                    this.update(cx, |this, cx| {
+                        this.comment_target = None;
+                        this.notice = Some("评论已添加".into());
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("评论保存失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
     }
 
     /// 日历拖拽改期：保留原时分（零点/无截止归一到目标日 18:00），同日不动。
@@ -5125,61 +5398,113 @@ impl OrbitApp {
                 );
         }
 
-        row.child(
-            widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
-                .when(favorite, |style| {
-                    style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.set_favorite(id, !favorite, cx)
-                })),
-        )
-        .when(self.prefs.sort_key == SortKey::Manual, {
-            let drag_entity = drag_entity.clone();
-            let title = task.title.clone();
-            move |row| {
-                let hover_entity = drag_entity.clone();
-                let drop_entity = drag_entity.clone();
-                row.on_drag(
-                    ListDrag {
-                        task_id: id,
-                        title: title.clone(),
-                    },
-                    move |drag, _, _, cx| {
-                        let title = drag.title.clone();
-                        cx.new(move |_| CalendarDragPreview { title })
-                    },
-                )
-                .drag_over::<ListDrag>(move |style, _, _, _| style.bg(p.accent_soft()))
-                .on_drag_move::<ListDrag>(move |event: &DragMoveEvent<ListDrag>, _window, cx| {
-                    let middle = event.bounds.origin.y + event.bounds.size.height / 2.0;
-                    let above = event.event.position.y < middle;
-                    let hover = Some((id, above));
-                    hover_entity.update(cx, |this, _cx| {
-                        if this.drag_hover != hover {
-                            this.drag_hover = hover;
-                        }
-                    });
-                })
-                .on_drop(move |drag: &ListDrag, _window, cx| {
-                    let dragged = drag.task_id;
-                    drop_entity.update(cx, |this, cx| {
-                        let above = this
-                            .drag_hover
-                            .filter(|(hover_id, _)| *hover_id == id)
-                            .map(|(_, above)| above)
-                            .unwrap_or(true);
-                        this.drag_hover = None;
-                        this.drop_task_row(dragged, id, above, cx);
-                    });
-                })
-            }
-        })
-        .context_menu({
+        row = row
+            .child(
+                widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
+                    .when(favorite, |style| {
+                        style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_favorite(id, !favorite, cx)
+                    })),
+            )
+            .when(self.prefs.sort_key == SortKey::Manual, {
+                let drag_entity = drag_entity.clone();
+                let title = task.title.clone();
+                move |row| {
+                    let hover_entity = drag_entity.clone();
+                    let drop_entity = drag_entity.clone();
+                    row.on_drag(
+                        ListDrag {
+                            task_id: id,
+                            title: title.clone(),
+                        },
+                        move |drag, _, _, cx| {
+                            let title = drag.title.clone();
+                            cx.new(move |_| CalendarDragPreview { title })
+                        },
+                    )
+                    .drag_over::<ListDrag>(move |style, _, _, _| style.bg(p.accent_soft()))
+                    .on_drag_move::<ListDrag>(
+                        move |event: &DragMoveEvent<ListDrag>, _window, cx| {
+                            let middle = event.bounds.origin.y + event.bounds.size.height / 2.0;
+                            let above = event.event.position.y < middle;
+                            let hover = Some((id, above));
+                            hover_entity.update(cx, |this, _cx| {
+                                if this.drag_hover != hover {
+                                    this.drag_hover = hover;
+                                }
+                            });
+                        },
+                    )
+                    .on_drop(move |drag: &ListDrag, _window, cx| {
+                        let dragged = drag.task_id;
+                        drop_entity.update(cx, |this, cx| {
+                            let above = this
+                                .drag_hover
+                                .filter(|(hover_id, _)| *hover_id == id)
+                                .map(|(_, above)| above)
+                                .unwrap_or(true);
+                            this.drag_hover = None;
+                            this.drop_task_row(dragged, id, above, cx);
+                        });
+                    })
+                }
+            });
+        // 右键菜单数据快照：标签/项目子菜单在弹出时一次性构建，渲染路径不查库。
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let in_my_day = task.my_day_date == Some(today_zero);
+        let current_project = task.project_id;
+        let task_due = task.due_date;
+        let project_options: Vec<(i64, String, Hsla)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .projects
+                    .iter()
+                    .map(|project| {
+                        (
+                            project.id,
+                            project.title.clone(),
+                            theme::project_color(&project.hex_color),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let label_options: Vec<(i64, String, bool, Hsla)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                let linked = snapshot
+                    .task_label_index
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default();
+                snapshot
+                    .labels
+                    .iter()
+                    .map(|label| {
+                        (
+                            label.id,
+                            label.title.clone(),
+                            linked.contains(&label.id),
+                            theme::project_color(&label.hex_color),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let menu_palette = p;
+
+        let row = row.context_menu({
             let entity = cx.entity();
             let task_priority = task.priority;
             let priority_name = crate::state::PRIORITY_LABELS[task_priority.clamp(0, 5) as usize];
-            move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+            let project_options = project_options.clone();
+            let label_options = label_options.clone();
+            move |mut menu: PopupMenu, window: &mut Window, _cx: &mut Context<PopupMenu>| {
                 let open = entity.clone();
                 menu = menu.item(
                     PopupMenuItem::new("打开详情").on_click(move |_, window, cx| {
@@ -5205,42 +5530,202 @@ impl OrbitApp {
                     ),
                 );
                 let my_day = entity.clone();
-                menu = menu.item(PopupMenuItem::new("加入我的一天").on_click(
-                    move |_, _window, cx| {
-                        my_day.update(cx, |app, cx| app.set_my_day(id, cx));
-                    },
-                ));
-                menu = menu.item(PopupMenuItem::separator());
-                for (label, offset) in [("今天到期", 0i64), ("明天到期", 1)] {
-                    let due_entity = entity.clone();
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
-                        due_entity.update(cx, |app, cx| app.set_due_offset(id, offset, cx));
-                    }));
-                }
-                if has_due {
-                    let clear = entity.clone();
-                    menu = menu.item(PopupMenuItem::new("清除截止日期").on_click(
-                        move |_, _window, cx| {
-                            clear.update(cx, |app, cx| app.clear_due(id, cx));
-                        },
-                    ));
-                }
-                menu = menu.item(PopupMenuItem::separator());
-                let project_entity = entity.clone();
-                menu = menu.item(PopupMenuItem::new("切换所属项目").on_click(
-                    move |_, _window, cx| {
-                        project_entity.update(cx, |app, cx| app.cycle_project(id, cx));
-                    },
-                ));
-                let priority_entity = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(format!("优先级：{priority_name} → 下一档")).on_click(
-                        move |_, _window, cx| {
-                            priority_entity
-                                .update(cx, |app, cx| app.cycle_priority(id, task_priority, cx));
-                        },
-                    ),
+                    PopupMenuItem::new(if in_my_day {
+                        "移出我的一天"
+                    } else {
+                        "加入我的一天"
+                    })
+                    .on_click(move |_, _window, cx| {
+                        my_day.update(cx, |app, cx| app.toggle_my_day(id, in_my_day, cx));
+                    }),
                 );
+                let duplicate = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("复制任务")
+                        .icon(widgets::glyph(icons::COPY, 14.))
+                        .on_click(move |_, _window, cx| {
+                            duplicate.update(cx, |app, cx| app.duplicate_task(id, cx));
+                        }),
+                );
+                menu = menu.item(PopupMenuItem::separator());
+
+                // 日期：快捷档 + 选择日期和时间… + 清除截止日期
+                let due_entity = entity.clone();
+                menu = menu.submenu_with_icon(
+                    Some(widgets::glyph(icons::CALENDAR, 14.)),
+                    "日期",
+                    window,
+                    _cx,
+                    move |menu, _, _| {
+                        let mut menu = menu;
+                        for (label, offset) in [("今天", 0i64), ("明天", 1), ("+7 天", 7)] {
+                            let entity = due_entity.clone();
+                            menu = menu.item(PopupMenuItem::new(label).on_click(
+                                move |_, _window, cx| {
+                                    entity.update(cx, |app, cx| app.set_due_offset(id, offset, cx));
+                                },
+                            ));
+                        }
+                        let pick = due_entity.clone();
+                        menu = menu.item(PopupMenuItem::new("选择日期和时间…").on_click(
+                            move |_, _window, cx| {
+                                pick.update(cx, |app, cx| app.open_due_picker(id, task_due, cx));
+                            },
+                        ));
+                        if has_due {
+                            let clear = due_entity.clone();
+                            menu = menu.item(PopupMenuItem::new("清除截止日期").on_click(
+                                move |_, _window, cx| {
+                                    clear.update(cx, |app, cx| app.clear_due(id, cx));
+                                },
+                            ));
+                        }
+                        menu
+                    },
+                );
+
+                // 优先级：六档，当前档打勾
+                let priority_entity = entity.clone();
+                menu = menu.submenu_with_icon(
+                    Some(widgets::glyph(icons::CLOCK, 14.)),
+                    format!("优先级：{priority_name}"),
+                    window,
+                    _cx,
+                    move |menu, _, _| {
+                        let mut menu = menu;
+                        for level in 0..6i32 {
+                            let entity = priority_entity.clone();
+                            let label = crate::state::PRIORITY_LABELS[level as usize];
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .icon(widgets::icon(
+                                        "icons/flag.svg",
+                                        13.,
+                                        theme::priority_color(level),
+                                    ))
+                                    .checked(level == task_priority)
+                                    .on_click(move |_, _window, cx| {
+                                        entity.update(cx, |app, cx| {
+                                            app.patch_task(
+                                                id,
+                                                serde_json::json!({ "priority": level }),
+                                                "已更新优先级",
+                                                cx,
+                                            )
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    },
+                );
+
+                // 修改标签：已挂打勾，点击挂/卸
+                let label_entity = entity.clone();
+                let labels = label_options.clone();
+                menu = menu.submenu_with_icon(
+                    Some(widgets::glyph(icons::TAG, 14.)),
+                    "修改标签",
+                    window,
+                    _cx,
+                    move |menu, _, _| {
+                        let mut menu = menu;
+                        if labels.is_empty() {
+                            menu = menu.item(PopupMenuItem::new("还没有标签").disabled(true));
+                        }
+                        for (label_id, title, linked, color) in labels.iter() {
+                            let entity = label_entity.clone();
+                            let (label_id, linked) = (*label_id, *linked);
+                            menu = menu.item(
+                                PopupMenuItem::new(title.clone())
+                                    .icon(widgets::icon(icons::TAG, 13., *color))
+                                    .checked(linked)
+                                    .on_click(move |_, _window, cx| {
+                                        entity.update(cx, |app, cx| {
+                                            app.toggle_task_label(id, label_id, linked, cx)
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    },
+                );
+
+                // 更换项目：未分组 + 各项目，当前项 disabled
+                let project_entity = entity.clone();
+                let projects = project_options.clone();
+                let palette = menu_palette;
+                menu = menu.submenu_with_icon(
+                    Some(widgets::glyph(icons::FOLDER, 14.)),
+                    "更换项目",
+                    window,
+                    _cx,
+                    move |menu, _, _| {
+                        let mut menu = menu;
+                        let entity = project_entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new("未分组")
+                                .icon(widgets::icon(icons::INBOX, 13., palette.muted))
+                                .checked(current_project.is_none())
+                                .disabled(current_project.is_none())
+                                .on_click(move |_, _window, cx| {
+                                    entity.update(cx, |app, cx| {
+                                        app.patch_task(
+                                            id,
+                                            serde_json::json!({ "project_id": null }),
+                                            "已更新所属项目",
+                                            cx,
+                                        )
+                                    });
+                                }),
+                        );
+                        for (project_id, title, color) in projects.iter() {
+                            let entity = project_entity.clone();
+                            let (project_id, is_current) =
+                                (*project_id, current_project == Some(*project_id));
+                            menu = menu.item(
+                                PopupMenuItem::new(title.clone())
+                                    .icon(widgets::icon(icons::FOLDER, 13., *color))
+                                    .checked(is_current)
+                                    .disabled(is_current)
+                                    .on_click(move |_, _window, cx| {
+                                        entity.update(cx, |app, cx| {
+                                            app.patch_task(
+                                                id,
+                                                serde_json::json!({ "project_id": project_id }),
+                                                "已更新所属项目",
+                                                cx,
+                                            )
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    },
+                );
+
+                menu = menu.item(PopupMenuItem::separator());
+                let reminder = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("设置提醒")
+                        .icon(widgets::glyph("icons/calendar-clock.svg", 14.))
+                        .on_click(move |_, _window, cx| {
+                            reminder.update(cx, |app, cx| app.open_reminder_picker(id, cx));
+                        }),
+                );
+                let comment = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("添加评论")
+                        .icon(widgets::glyph(icons::MESSAGE, 14.))
+                        .on_click(move |_, window, cx| {
+                            comment.update(cx, |app, cx| app.open_comment(id, window, cx));
+                        }),
+                );
+                let select = entity.clone();
+                menu = menu.item(PopupMenuItem::new("多选").on_click(move |_, _window, cx| {
+                    select.update(cx, |app, cx| app.toggle_selected(id, cx));
+                }));
                 menu = menu.item(PopupMenuItem::separator());
                 let remove = entity.clone();
                 menu.item(
@@ -5248,7 +5733,7 @@ impl OrbitApp {
                         remove.update(cx, |app, cx| {
                             app.confirm = Some(Confirm {
                                 title: "删除任务",
-                                message: "任务会移入回收站，可在回收站恢复。确定删除？".into(),
+                                message: "任务会移入回收站，5 秒内可撤销。确定删除？".into(),
                                 label: "删除",
                                 kind: ConfirmKind::DeleteTask(id),
                             });
@@ -5257,8 +5742,8 @@ impl OrbitApp {
                     }),
                 )
             }
-        })
-        .into_any_element()
+        });
+        row.into_any_element()
     }
 
     // ───────────────────────────── 渲染：看板 / 日历 / 矩阵 ─────────────────────────────
@@ -6228,156 +6713,260 @@ impl OrbitApp {
             .into_any_element()
     }
 
-    /// 时间轴档：7 天 × 24 小时网格，任务按 due 小时落坑。
+    /// 时间轴档（对标 React `TimelinePanel`）：N 天 × 24 小时网格（默认一周）。
+    ///
+    /// 任务按「显式 start 带时刻，否则带时刻的 due 向截止收拢」渲染为绝对定位块；
+    /// 拖块体改起点/换日、拖底边改时长（15 分钟吸附），松手才落库——
+    /// 纯几何口径在 [`logic::resolve_timeslot_move`] / [`logic::resolve_timeslot_resize`]。
     fn calendar_timeline_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let today = date_utils::start_of_day(self.now_ms());
         let selected_day = self.calendar_day.unwrap_or(today);
-        let week_start = date_utils::start_of_week(selected_day);
-        let week_end = week_start + 6 * DAY_MS;
+        let day_count = self.calendar_span.max(1);
+        let range_anchor = date_utils::start_of_week(selected_day);
+        let range_end = range_anchor + (day_count - 1) * DAY_MS;
+
         let tasks = self.visible_tasks();
-        let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
+        let mut by_day: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> =
+            HashMap::new();
         for task in tasks {
-            if let Some(due) = task.due_date {
-                by_day
-                    .entry(date_utils::day_key(due))
-                    .or_default()
-                    .push(task);
-            }
+            let Some(block) = logic::task_time_block(&task) else {
+                continue;
+            };
+            let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
+                continue;
+            };
+            by_day
+                .entry(range_anchor + index * DAY_MS)
+                .or_default()
+                .push((task, block));
         }
-        let timeline_count: usize = (0..7)
-            .map(|index| {
-                by_day
-                    .get(&date_utils::day_key(week_start + index * DAY_MS))
-                    .map_or(0, Vec::len)
-            })
-            .sum();
+        let timeline_count: usize = by_day.values().map(Vec::len).sum();
+
         let header = self.calendar_nav_header(
             &p,
-            date_utils::week_range_label(week_start, week_end),
+            date_utils::week_range_label(range_anchor, range_end),
             timeline_count,
-            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.calendar_day = Some(
-                    this.calendar_day
-                        .unwrap_or_else(|| date_utils::start_of_day(this.now_ms()))
-                        - 7 * DAY_MS,
-                );
-                cx.notify();
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.shift_calendar_range(-7, cx);
             }),
             cx.listener(|this, _: &ClickEvent, _window, cx| {
                 let today = date_utils::start_of_day(this.now_ms());
                 this.calendar_day = Some(today);
                 this.calendar_month = month_start(today);
+                this.timeline_preview = None;
+                this.timeline_drag_origin = None;
                 cx.notify();
             }),
-            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.calendar_day = Some(
-                    this.calendar_day
-                        .unwrap_or_else(|| date_utils::start_of_day(this.now_ms()))
-                        + 7 * DAY_MS,
-                );
-                cx.notify();
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.shift_calendar_range(7, cx);
             }),
             cx,
         );
 
-        let mut columns = div().flex().gap(px(2.)).flex_1().min_h_0();
-        for index in 0..7 {
-            let day = week_start + index * DAY_MS;
+        // 跨度档：日 / 三日 / 周 / 两周（对标 calendar-view 的 TIMELINE_SPANS）。
+        let mut span_bar = div().flex().items_center().gap(px(4.));
+        for (span, label) in [(1i64, "日"), (3, "三日"), (7, "周"), (14, "两周")] {
+            let active = self.calendar_span == span;
+            span_bar = span_bar.child(
+                div()
+                    .id(SharedString::from(format!("cal-span-{span}")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(22.))
+                    .px(px(9.))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(if active { p.accent } else { p.stroke })
+                    .bg(if active { p.accent } else { p.card() })
+                    .text_size(px(FONT_TINY))
+                    .text_color(if active { p.on_accent } else { p.muted })
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.calendar_span = span;
+                        this.timeline_preview = None;
+                        this.timeline_drag_origin = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        let span_bar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(34.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("跨度"),
+            )
+            .child(span_bar);
+
+        let now_minutes = Local
+            .timestamp_millis_opt(self.now_ms())
+            .single()
+            .map(|dt| dt.hour() as f64 * 60.0 + dt.minute() as f64 + dt.second() as f64 / 60.0)
+            .unwrap_or(0.0);
+        let grid_height = 24.0 * logic::HOUR_PX;
+
+        // 左侧刻度列：每整点一行，绝对定位到该小时高度处。
+        let mut scale = div()
+            .relative()
+            .w(px(44.))
+            .h(px(grid_height))
+            .flex_shrink_0();
+        for hour in 0..24 {
+            scale = scale.child(
+                div()
+                    .absolute()
+                    .top(px(hour as f32 * logic::HOUR_PX - 7.))
+                    .right(px(6.))
+                    .text_size(px(10.))
+                    .text_color(p.faint)
+                    .child(format!("{hour:02}:00")),
+            );
+        }
+
+        let mut day_header = div().flex().items_center().h(px(26.)).pl(px(44.));
+        let mut columns = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .h(px(grid_height))
+            .min_w_0()
+            .on_drag_move::<TimelineDrag>(cx.listener(
+                move |this, event: &DragMoveEvent<TimelineDrag>, _window, cx| {
+                    this.update_timeline_preview(event, range_anchor, day_count, cx);
+                },
+            ))
+            .on_drop::<TimelineDrag>(cx.listener(|this, _drag: &TimelineDrag, _window, cx| {
+                this.commit_timeline_drag(cx);
+            }));
+
+        for index in 0..day_count {
+            let day = range_anchor + index * DAY_MS;
             let dt = Local
                 .timestamp_millis_opt(day)
                 .single()
                 .unwrap_or_else(Local::now)
                 .date_naive();
-            let day_tasks = by_day
-                .get(&date_utils::day_key(day))
-                .cloned()
-                .unwrap_or_default();
-            let mut hours: HashMap<i64, Vec<TodoTaskListItem>> = HashMap::new();
-            for task in day_tasks {
-                if let Some(due) = task.due_date
-                    && let Some(task_dt) = Local.timestamp_millis_opt(due).single()
-                {
-                    hours.entry(task_dt.hour() as i64).or_default().push(task);
-                }
-            }
-            let mut grid = div().flex().flex_col();
-            for hour in 0..24i64 {
-                let mut cell = div()
-                    .h(px(22.))
-                    .border_b_1()
-                    .border_color(p.stroke.opacity(0.5))
+            let is_today = day == today;
+            let weekday = ["一", "二", "三", "四", "五", "六", "日"]
+                [dt.weekday().num_days_from_monday() as usize];
+            day_header = day_header.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
                     .px(px(4.))
                     .flex()
                     .items_center()
-                    .gap(px(4.));
-                if hour % 3 == 0 {
-                    cell = cell.child(
-                        div()
-                            .w(px(26.))
-                            .flex_shrink_0()
-                            .text_size(px(9.))
-                            .text_color(p.faint)
-                            .child(format!("{hour:02}:00")),
-                    );
-                }
-                if let Some(items) = hours.get(&hour) {
-                    if let Some(task) = items.first() {
-                        cell = cell.child(self.calendar_chip(
-                            task.id,
-                            &task.title,
-                            task.done != 0,
-                            &p,
-                            cx,
-                        ));
-                    }
-                    if items.len() > 1 {
-                        cell = cell.child(
-                            div()
-                                .text_size(px(9.))
-                                .text_color(p.faint)
-                                .child(format!("+{}", items.len() - 1)),
-                        );
-                    }
-                }
-                grid = grid.child(cell);
-            }
-            columns = columns.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .border_1()
-                    .border_color(p.stroke)
-                    .child(
-                        div()
-                            .h(px(24.))
-                            .px(px(4.))
-                            .flex()
-                            .items_center()
-                            .text_size(px(FONT_TINY))
-                            .text_color(if day == today { p.accent } else { p.ink })
-                            .child(format!("{} 日", dt.day())),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .id(SharedString::from(format!("timeline-{index}")))
-                            .overflow_y_scroll()
-                            .child(grid),
-                    ),
+                    .gap(px(4.))
+                    .text_size(px(FONT_TINY))
+                    .text_color(if is_today { p.accent } else { p.muted })
+                    .child(format!("{} {}日", weekday, dt.day())),
             );
+
+            let mut day_blocks = by_day.get(&day).cloned().unwrap_or_default();
+            day_blocks.sort_by_key(|(_, block)| block.start_ms);
+            let layouts: Vec<(f64, f64)> = day_blocks
+                .iter()
+                .map(|(_, block)| logic::layout_time_block(block, day))
+                .collect();
+            let lanes = logic::assign_lanes(&layouts);
+            let lane_count = lanes.iter().copied().max().unwrap_or(0) + 1;
+
+            let mut column = div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .border_l_1()
+                .border_color(p.stroke)
+                .when(is_today, |style| style.bg(p.accent_soft()));
+            for hour in 1..24 {
+                column = column.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .top(px(hour as f32 * logic::HOUR_PX))
+                        .h(px(1.))
+                        .bg(p.stroke.opacity(0.6)),
+                );
+            }
+            if is_today {
+                column = column.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .top(relative((now_minutes / 1440.0) as f32))
+                        .h(px(1.))
+                        .bg(p.danger),
+                );
+            }
+            for ((task, block), lane) in day_blocks.iter().zip(lanes.iter()) {
+                if self
+                    .timeline_preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.task_id == task.id)
+                {
+                    continue;
+                }
+                let color = task
+                    .project_id
+                    .and_then(|id| {
+                        self.snapshot.as_ref().and_then(|snapshot| {
+                            snapshot.projects.iter().find(|project| project.id == id)
+                        })
+                    })
+                    .map(|project| project_color(&project.hex_color))
+                    .unwrap_or(p.accent);
+                column = column
+                    .child(self.timeline_block(task, block, day, *lane, lane_count, color, &p, cx));
+            }
+            if let Some(preview) = self.timeline_preview.as_ref() {
+                if preview.day_index == index {
+                    column = column.child(self.timeline_preview_block(preview, day, &p));
+                }
+            }
+            columns = columns.child(column);
         }
+
+        let scroll = div()
+            .flex_1()
+            .min_h_0()
+            .id("timeline-scroll")
+            .track_scroll(&self.timeline_scroll)
+            .overflow_y_scroll()
+            .child(div().flex().h(px(grid_height)).child(scale).child(columns));
+
         let card = widgets::card(&p)
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.timeline_preview.is_some() || this.timeline_drag_origin.is_some() {
+                        this.timeline_preview = None;
+                        this.timeline_drag_origin = None;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(header)
-            .child(div().flex_1().min_h_0().p(px(8.)).child(columns));
+            .child(span_bar)
+            .child(day_header)
+            .child(scroll);
 
         div()
             .flex()
@@ -6388,6 +6977,251 @@ impl OrbitApp {
             .child(card)
             .child(self.calendar_day_panel(&p, cx))
             .into_any_element()
+    }
+
+    /// 前/后翻时间轴范围（7 天步进，与页头左右箭头一致）。
+    fn shift_calendar_range(&mut self, days: i64, cx: &mut Context<Self>) {
+        let fallback = date_utils::start_of_day(self.now_ms());
+        self.calendar_day = Some(self.calendar_day.unwrap_or(fallback) + days * DAY_MS);
+        self.timeline_preview = None;
+        self.timeline_drag_origin = None;
+        cx.notify();
+    }
+
+    /// 时间轴块：绝对定位到「列 × 时刻 × 车道」；块体拖动移动，底边热区拖动改时长。
+    #[allow(clippy::too_many_arguments)]
+    fn timeline_block(
+        &self,
+        task: &TodoTaskListItem,
+        block: &logic::TaskTimeBlock,
+        day_start: i64,
+        lane: usize,
+        lane_count: usize,
+        color: Hsla,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (top, height) = logic::layout_time_block(block, day_start);
+        let task_id = task.id;
+        let title = task.title.clone();
+        let done = block.done;
+        let top_px = (top * 24.0 * f64::from(logic::HOUR_PX)) as f32;
+        let height_px = ((height * 24.0 * f64::from(logic::HOUR_PX)) as f32).max(18.0);
+        let mut el = div()
+            .id(SharedString::from(format!("timeline-block-{task_id}")))
+            .absolute()
+            .top(px(top_px))
+            .left(relative(lane as f32 / lane_count as f32))
+            .w(relative(1.0 / lane_count as f32))
+            .h(px(height_px))
+            .rounded(px(4.))
+            .border_l_3()
+            .border_color(color)
+            .bg(color.opacity(if done { 0.08 } else { 0.16 }))
+            .px(px(4.))
+            .py(px(2.))
+            .overflow_hidden()
+            .cursor_pointer()
+            .text_size(px(11.))
+            .text_color(if done { p.faint } else { color })
+            .when(done, |style| style.line_through())
+            .child(div().truncate().child(title))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_detail(task_id, window, cx);
+            }))
+            .on_drag(
+                TimelineDrag {
+                    task_id,
+                    kind: TimelineDragKind::Move,
+                },
+                |_drag, _offset, _window, cx| cx.new(|_| TimelineDragGhost),
+            );
+
+        // 底边 6px 热区：拖拽改时长（块体其余部分负责移动）。
+        if height_px >= 22.0 {
+            el = el.child(
+                div()
+                    .id(SharedString::from(format!("timeline-resize-{task_id}")))
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .h(px(6.))
+                    .on_drag(
+                        TimelineDrag {
+                            task_id,
+                            kind: TimelineDragKind::Resize,
+                        },
+                        |_drag, _offset, _window, cx| cx.new(|_| TimelineDragGhost),
+                    ),
+            );
+        }
+        el.into_any_element()
+    }
+
+    /// 拖拽中的落点预览块（已吸附；松手前不落库）。
+    fn timeline_preview_block(
+        &self,
+        preview: &TimelinePreview,
+        day_start: i64,
+        p: &Palette,
+    ) -> AnyElement {
+        let rel_start = (preview.start_ms - day_start) as f64;
+        let rel_end = rel_start + preview.duration_min as f64 * 60_000.0;
+        let top = rel_start.clamp(0.0, DAY_MS as f64) / DAY_MS as f64;
+        let bottom = rel_end.clamp(0.0, DAY_MS as f64) / DAY_MS as f64;
+        let top_px = (top * 24.0 * f64::from(logic::HOUR_PX)) as f32;
+        let height_px =
+            (((bottom - top).max(0.0) * 24.0 * f64::from(logic::HOUR_PX)) as f32).max(18.0);
+        div()
+            .absolute()
+            .top(px(top_px))
+            .left(px(0.))
+            .right(px(0.))
+            .h(px(height_px))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(preview.color)
+            .bg(preview.color.opacity(0.24))
+            .px(px(4.))
+            .py(px(2.))
+            .overflow_hidden()
+            .text_size(px(11.))
+            .text_color(if preview.done { p.faint } else { preview.color })
+            .when(preview.done, |style| style.line_through())
+            .child(div().truncate().child(preview.title.clone()))
+            .into_any_element()
+    }
+
+    /// 记录拖拽起点（首个 drag_move）并把当前吸附落点写入预览。
+    fn update_timeline_preview(
+        &mut self,
+        event: &DragMoveEvent<TimelineDrag>,
+        anchor_ms: i64,
+        day_count: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = *event.drag(cx);
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let Some(task) = snapshot.tasks.iter().find(|task| task.id == drag.task_id) else {
+            return;
+        };
+        let Some(block) = logic::task_time_block(task) else {
+            return;
+        };
+        let Some(from_index) = logic::block_day_index(&block, anchor_ms, day_count) else {
+            return;
+        };
+        let position = event.event.position;
+        let (origin_position, origin_start, origin_duration) = match self.timeline_drag_origin {
+            Some((task_id, start, start_ms, duration)) if task_id == drag.task_id => {
+                (start, start_ms, duration)
+            }
+            _ => {
+                self.timeline_drag_origin =
+                    Some((drag.task_id, position, block.start_ms, block.duration_min));
+                (position, block.start_ms, block.duration_min)
+            }
+        };
+        let delta_x = f32::from(position.x - origin_position.x) as f64;
+        let delta_y = f32::from(position.y - origin_position.y) as f64;
+        let column_width = f32::from(event.bounds.size.width) as f64 / day_count.max(1) as f64;
+
+        let (start_ms, duration_min) = match drag.kind {
+            TimelineDragKind::Move => {
+                let (start, _) = logic::resolve_timeslot_move(
+                    &block,
+                    from_index,
+                    day_count,
+                    delta_x,
+                    delta_y,
+                    logic::HOUR_PX as f64,
+                    column_width,
+                );
+                (start, origin_duration)
+            }
+            TimelineDragKind::Resize => (
+                origin_start,
+                logic::resolve_timeslot_resize(origin_duration, delta_y, logic::HOUR_PX as f64),
+            ),
+        };
+        let moved = logic::TaskTimeBlock {
+            start_ms,
+            duration_min,
+            ..block.clone()
+        };
+        let day_index = logic::block_day_index(&moved, anchor_ms, day_count).unwrap_or(from_index);
+        let color = task
+            .project_id
+            .and_then(|id| {
+                snapshot
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)
+                    .map(|project| project_color(&project.hex_color))
+            })
+            .unwrap_or_else(|| Palette::current(cx).accent);
+        let next = TimelinePreview {
+            task_id: drag.task_id,
+            day_index,
+            start_ms,
+            duration_min,
+            title: task.title.clone(),
+            done: task.done != 0,
+            color,
+        };
+        if self.timeline_preview.as_ref() != Some(&next) {
+            self.timeline_preview = Some(next);
+            cx.notify();
+        }
+    }
+
+    /// 松手：把预览落点折算成写库字段（已吸附），无变化则什么都不做。
+    fn commit_timeline_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = self.timeline_preview.take() else {
+            self.timeline_drag_origin = None;
+            return;
+        };
+        self.timeline_drag_origin = None;
+        let Some(task) = self.snapshot.as_ref().and_then(|snapshot| {
+            snapshot
+                .tasks
+                .iter()
+                .find(|task| task.id == preview.task_id)
+                .cloned()
+        }) else {
+            cx.notify();
+            return;
+        };
+        let Some(patch) = logic::timeslot_patch(&task, preview.start_ms, preview.duration_min)
+        else {
+            self.notice = Some("时段没有变化".into());
+            cx.notify();
+            return;
+        };
+        let mut payload = serde_json::Map::new();
+        if let Some(value) = patch.start_date {
+            payload.insert("start_date".to_string(), value.into());
+        }
+        if let Some(value) = patch.due_date {
+            payload.insert("due_date".to_string(), value.into());
+        }
+        if let Some(value) = patch.duration_minutes {
+            payload.insert("duration_minutes".to_string(), value.into());
+        }
+        let message = if patch.due_date.is_some() {
+            "时段已调整（截止时刻同步）"
+        } else {
+            "时段已调整"
+        };
+        self.patch_task(
+            preview.task_id,
+            serde_json::Value::Object(payload),
+            message,
+            cx,
+        );
     }
 
     /// 年档：12 个迷你月历（3×4），点日切回月档。
@@ -7967,6 +8801,78 @@ impl OrbitApp {
             .into_any_element()
     }
 
+    /// 右键「添加评论」弹层（多行输入 + 取消/保存）。
+    fn comment_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.comment_target.is_none() {
+            return div().into_any_element();
+        }
+        let input = self.comment_input.clone();
+        div()
+            .id("comment-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.scrim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_comment(cx)))
+            .child(
+                div()
+                    .id("comment-card")
+                    .w(px(420.))
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .rounded(px(RADIUS_CARD))
+                    .border_1()
+                    .border_color(p.stroke_strong)
+                    .bg(p.flyout)
+                    .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+                    .child(
+                        div()
+                            .text_size(px(FONT_SM))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("添加评论"),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(RADIUS))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .p(px(8.))
+                            .child(
+                                Textarea::new(&input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .text_size(px(FONT_SM))
+                                    .h(px(96.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.))
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                widgets::button(p, "comment-cancel", "取消", ButtonKind::Secondary)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.close_comment(cx)
+                                    })),
+                            )
+                            .child(
+                                widgets::button(p, "comment-save", "保存", ButtonKind::Primary)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.save_comment(cx)
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn confirm_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(confirm) = &self.confirm else {
             return div().into_any_element();
@@ -8449,12 +9355,7 @@ impl Render for OrbitApp {
                         .border_1()
                         .border_color(p.stroke)
                         .bg(p.layer)
-                        .child(
-                            div()
-                                .text_size(px(FONT_XS))
-                                .text_color(p.ink)
-                                .child(text),
-                        )
+                        .child(div().text_size(px(FONT_XS)).text_color(p.ink).child(text))
                         .child(
                             widgets::button(&p, "undo-delete", "撤销", ButtonKind::Primary)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -8465,6 +9366,8 @@ impl Render for OrbitApp {
                 );
             }
             root_children.push(self.shortcut_help_overlay(&p, cx));
+            root_children.push(self.date_picker.clone().into_any_element());
+            root_children.push(self.comment_overlay(&p, cx));
         }
 
         div()
