@@ -48,11 +48,11 @@
 | G12 | 项目不可编辑（重命名/改色/上级/回顾节奏），也无拖拽排序/改父 | Tauri `project-sidebar.tsx:887-1050`；GPUI 右键只有归档/删除 | H1 | P1 | ✅ `83f093e`（编辑弹层：名称/颜色/上级/回顾节奏；拖拽 TODO） |
 | G13 | 工具栏无状态/优先级筛选 | Tauri `toolbar-menus.tsx:244-291` | H1 | P1 | ✅ `83f093e`（状态/优先级/标签筛选 + 清除胶囊） |
 | G14 | 同步配置附加字段不可编辑：自动同步/随改同步/超时/跳过 TLS/S3 会话令牌 | Tauri `sync-section.tsx:381-425` | H2 | P1 | ✅ `31b0609` |
-| G15 | 同步会话管理缺失：锁定/改同步密码/忘记会话/测试连接/断开 | Tauri `sync-section.tsx:552-590,230-267` | — | P1 | ⬜ 下一批（core 已有 lock/change/rekey；接线需要钥匙串/引擎联动） |
-| G16 | 云备份上传/外部备份导入/恢复预览/设备信息缺失 | Tauri `sync-section.tsx:1893-1901,1648-1696` | — | P1 | ⬜ 下一批 |
-| G17 | 任务级「周回顾」向导缺失；菜单「周回顾」实际打开项目回顾中心 | Tauri `weekly-review-dialog.tsx`；GPUI `app.rs` → `open_review` | — | P1 | ⬜ 下一批 |
-| G18 | 保存筛选器只能存名称，14 键条件不可编辑 | Tauri `saved-filter-dialog.tsx:281-506`；GPUI `views/saved_filter.rs` | — | P1 | ⬜ 下一批 |
-| G19 | 长尾（评论搜索/云同步进度与取消/计划偏好持久化/分诊完整动作/时间轴拖拽/统计双分布/诊断增强/附件选择清理/ICS 导出/自定义提醒/子任务删除上提/关联搜索/回收站延迟清理撤销/右键菜单长尾/冲突 diff） | 功能审计 P2 清单 | — | P2 | ⬜ 登记为 19 批 backlog |
+| G15 | 同步会话管理缺失：锁定/改同步密码/忘记会话/测试连接/断开 | Tauri `sync-section.tsx:552-590,230-267` | — | P1 | ✅ `ef2d6fe` |
+| G16 | 云备份上传/外部备份导入/恢复预览/设备信息缺失 | Tauri `sync-section.tsx:1893-1901,1648-1696` | — | P1 | ✅ `107f354` |
+| G17 | 任务级「周回顾」向导缺失；菜单「周回顾」实际打开项目回顾中心 | Tauri `weekly-review-dialog.tsx`；GPUI `app.rs` → `open_review` | — | P1 | ✅ `15de0ef`（菜单同时保留「项目回顾」） |
+| G18 | 保存筛选器只能存名称，14 键条件不可编辑 | Tauri `saved-filter-dialog.tsx:281-506`；GPUI `views/saved_filter.rs` | — | P1 | ✅ 本批（14 键表单 + 已存条件编辑） |
+| G19 | 长尾（评论搜索/云同步进度与取消/计划偏好持久化/分诊完整动作/时间轴拖拽/统计双分布/诊断增强/附件选择清理/ICS 导出/自定义提醒/子任务删除上提/关联搜索/回收站延迟清理撤销/右键菜单长尾/冲突 diff） | 功能审计 P2 清单 | — | P2 | 🟡 第一批：统计双分布/ICS+含墓碑开关/取消同步/子任务删除上提/计划偏好/分诊四动作/冲突 diff/自定义提醒；剩余：评论搜索、时间轴拖拽/缩放、诊断日志入口、附件逐项清理、关联搜索、回收站延迟清理撤销、右键菜单长尾 |
 
 > 审计代理（Tauri 命令面 105 项对照 / Argus 令牌逐项对照）若再报 P0/P1，追加本表并纳入
 > 对应阶段；P2 且无用户可见影响的不打断本批节奏。
@@ -169,3 +169,26 @@
 `docs/screenshots/gpui/2026-12-05-final/`：原 28 张复采 + 新增
 `29-logbook` / `30-archived-projects` / `31-about-changelog` / `32-about-licenses` /
 `33-about-components`。
+
+### 5.6 第三轮（G15–G19）验收
+
+| 缺口 | commit | 验收 |
+| --- | --- | --- |
+| G15 同步会话管理 | `ef2d6fe` | 锁定/忘记会话/改密/测试连接/断开；service 编译经 check |
+| G16 备份闭环 | `107f354` | 云端列表/恢复、外部导入、预览、设备 ID；check 绿 |
+| G17 周回顾向导 | `15de0ef` | `pure_logic::weekly_review_collects_overdue_undated_stalled`；33 passed |
+| G18 筛选器 14 键 | `7fe024a` | check + clippy 绿；条件 JSON 单测扩展 |
+| G19 第一批 | `ae63e20` | 统计双分布/ICS/取消同步/子任务/计划偏好/分诊/冲突 diff/自定义提醒；check + clippy 绿 |
+
+- 终局 `build_gpui.bat check`：退出码 0（`Finished dev profile in 5.96s`）。
+- `clippy --lib -- -D warnings`：退出码 0（清零 `needless_borrow`）。
+- `test --test pure_logic`：`33 passed; 0 failed`。
+- `fmt --check`：退出码 0。
+- release 重建：`Finished release profile in 8m 21s`；新 exe 首帧几何断言 ×2 均
+  `exit 0`；33 张截图复采成功（`11-stats` 新增的优先级/星期分布卡在首屏折线下方，
+  需滚动查看）。
+- 20k 性能基线沿用 §5.4（首帧 315/324/348ms、工作集 100.5MB、空闲 0.165–0.187s/5s）。
+
+G19 剩余（下一批）：评论搜索、时间轴拖拽/缩放、诊断日志文件入口（GPUI 目前只写
+stderr，无文件日志）、附件逐项选择清理、关联任务关键字搜索、回收站延迟清理撤销、
+右键菜单长尾、提醒编辑/贪睡。
