@@ -11,7 +11,7 @@
 // gpui-kit 的 test-support 宏会展开出较深的派生链；`#[test]` 的属性宏展开
 // 在 2048 层仍会撞限（实测 0.11 + Rust 1.96，位置随测试数量增长前移），
 // 提到 4096 留出余量。
-#![recursion_limit = "4096"]
+#![recursion_limit = "8192"]
 use orbit_gpui::{
     app, assets, aumid, autostart, hotkey, i18n, single_instance, theme, tray, window_state,
 };

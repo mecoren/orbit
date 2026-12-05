@@ -9,7 +9,7 @@
 
 // `#[test]` 的属性宏展开在 gpui-kit 0.11 + Rust 1.96 下会撞到默认 128 层
 // recursion limit；bin 里也有同名设置，但 lib 是独立的编译单元，必须各配一份。
-#![recursion_limit = "4096"]
+#![recursion_limit = "8192"]
 
 /// 进程启动时刻（`main` 第一行写入）。仅用于 `ORBIT_GEOMETRY_PROBE` 的
 /// 「进程创建 → 首帧」耗时口径；生产环境不读它。
