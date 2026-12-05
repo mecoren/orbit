@@ -93,6 +93,10 @@ pub fn button(
         .h(px(CONTROL_HEIGHT))
         .px(px(SPACE_LG))
         .rounded(px(RADIUS))
+        .when(kind == ButtonKind::Secondary, |style| {
+            // Fluent `Tone::Plain`：控件面 + 1px 描边；主/危险/幽灵档不描边。
+            style.border_1().border_color(palette.stroke)
+        })
         .bg(bg)
         .text_color(fg)
         .text_size(px(FONT_SM))
@@ -211,24 +215,29 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
         .child(label)
 }
 
-/// 圆形勾选框：未完成 = 优先级色描边圆环；完成 = 强调色实心 + 白勾。
+/// 方形勾选框：20×20 / 4 圆角 / 2px 描边，与 Tauri 列表行同口径。
+///
+/// 未完成 = 优先级色描边；完成 = 弱化灰实底 + 背景色勾（与移动端
+/// `OrbitCheckbox` 的完成态同语义，不保留待办蓝）。表格视图的复选框
+/// 必须与这里保持同一尺寸/圆角，否则两个视图切换时行首会跳一下。
 pub fn checkbox(palette: &Palette, done: bool, ring: Hsla) -> Div {
-    let size = 18.;
+    let size = 20.;
     let mut base = div()
         .flex()
         .items_center()
         .justify_center()
         .size(px(size))
-        .rounded(px(RADIUS_PILL));
+        .rounded(px(RADIUS))
+        .border_2();
 
     if done {
         base = base
-            .bg(palette.accent)
-            .text_color(palette.on_accent)
-            .child(glyph("icons/check.svg", 12.));
+            .border_color(palette.muted)
+            .bg(palette.muted)
+            .text_color(palette.background)
+            .child(glyph("icons/check.svg", 13.));
     } else {
         base = base
-            .border_1()
             .border_color(ring)
             .bg(palette.card())
             .hover(move |style| style.border_color(palette.accent));
