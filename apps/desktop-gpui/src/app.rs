@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui_kit::base::v_virtual_list;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
@@ -388,6 +388,8 @@ pub struct OrbitApp {
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
     stats_cache: std::cell::RefCell<Option<(u64, i64, i64, StatsData)>>,
+    /// 快捷视图计数缓存（MyDay/Planned 需扫全量）：键 = (snapshot_rev, today_zero)。
+    quick_counts_cache: std::cell::RefCell<Option<(u64, i64, [i64; 8])>>,
     prefs: Prefs,
     keyword: String,
     search_focused: bool,
@@ -424,9 +426,14 @@ pub struct OrbitApp {
     trash_retention: i64,
     trash_loaded: bool,
     confirm: Option<Confirm>,
+    /// 确认弹层焦点：打开时移到卡片，Enter 确认 / Esc 取消（键盘可用）。
+    confirm_focus: FocusHandle,
+    confirm_was_open: bool,
     /// 快捷键帮助面板（`?` 呼出）。
     help_open: bool,
     notice: Option<SharedString>,
+    /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
+    search_seq: u64,
     /// 右下角操作反馈（Argus Toast 栈；`notice` 在下一帧转成条目）。
     toasts: Vec<crate::ui::toast::ToastEntry>,
     toast_seq: u64,
@@ -436,6 +443,9 @@ pub struct OrbitApp {
     toast_probed: bool,
     /// 验收探针：0 未开始 / 1 等下一帧 / 2 已发 Tab。
     focus_probe: u8,
+    /// 验收探针：批量条 / 确认弹层各只开一次。
+    batch_probed: bool,
+    confirm_probed: bool,
     /// 键盘光标行（j/k 移动；与详情选中态分开，避免每移一格都拉详情）。
     cursor: Option<i64>,
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
@@ -580,6 +590,7 @@ impl OrbitApp {
         };
         let archived_open = std::env::var_os("ORBIT_START_ARCHIVED_OPEN").is_some();
         let focus = cx.focus_handle();
+        let confirm_focus = cx.focus_handle();
 
         let service = CoreService::new();
         let password = cx.new(|cx| {
@@ -635,6 +646,7 @@ impl OrbitApp {
             snapshot_rev: 0,
             rows_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
+            quick_counts_cache: std::cell::RefCell::new(None),
             prefs,
             keyword: String::new(),
             search_focused: false,
@@ -659,13 +671,18 @@ impl OrbitApp {
             trash_retention: 0,
             trash_loaded: false,
             confirm: None,
+            confirm_focus,
+            confirm_was_open: false,
             help_open: false,
             notice: None,
+            search_seq: 0,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_ticker: false,
             toast_probed: false,
             focus_probe: 0,
+            batch_probed: false,
+            confirm_probed: false,
             cursor: None,
             selected_ids: HashSet::new(),
             undo_delete: None,
@@ -723,9 +740,28 @@ impl OrbitApp {
             window,
             |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
-                    this.keyword = this.search.read(cx).value().to_string();
-                    this.sync_views(cx);
-                    cx.notify();
+                    // 150ms 防抖：输入过程只更新文本框；旧 timer 按代次丢弃。
+                    this.search_seq += 1;
+                    let seq = this.search_seq;
+                    let value = this.search.read(cx).value().to_string();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(150))
+                            .await;
+                        this.update(cx, |this, cx| {
+                            if this.search_seq != seq {
+                                return;
+                            }
+                            this.keyword = value;
+                            // 表格是独立 Entity，只有它可见时才需要推数据。
+                            if this.prefs.view_mode == ViewMode::Table {
+                                this.sync_views(cx);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
                 }
                 InputEvent::Focus => {
                     this.search_focused = true;
@@ -1883,18 +1919,7 @@ impl OrbitApp {
 
     /// Toast 倒计时 tick：悬停暂停；停留 3s 后 167ms 退场，再移除。
     fn tick_toasts(&mut self) {
-        for toast in &mut self.toasts {
-            if toast.leaving {
-                toast.leave_ms = toast.leave_ms.saturating_sub(250);
-            } else if !toast.hovered {
-                toast.remaining_ms = toast.remaining_ms.saturating_sub(250);
-                if toast.remaining_ms == 0 {
-                    toast.leaving = true;
-                }
-            }
-        }
-        self.toasts
-            .retain(|toast| !(toast.leaving && toast.leave_ms == 0));
+        crate::ui::toast::advance(&mut self.toasts, 250);
     }
 
     /// 悬停暂停；移开后重新留 2.5 秒（Argus 同口径）。
@@ -3075,6 +3100,12 @@ impl OrbitApp {
             return [0; 8];
         };
         let today_zero = date_utils::start_of_day(self.now_ms());
+        if let Some((rev, day, counts)) = *self.quick_counts_cache.borrow()
+            && rev == self.snapshot_rev
+            && day == today_zero
+        {
+            return counts;
+        }
         let mut counts = [0i64; 8];
         for (index, view) in QuickView::ALL.iter().enumerate() {
             counts[index] = match view {
@@ -3091,7 +3122,40 @@ impl OrbitApp {
                     .count() as i64,
             };
         }
+        *self.quick_counts_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, counts));
         counts
+    }
+
+    /// 项目视图作用域：自身 + 全部后代项目 id（Tauri `projectIdsWithDescendants`）。
+    fn project_scope_ids(&self, root: i64) -> HashSet<i64> {
+        let mut ids: HashSet<i64> = HashSet::from([root]);
+        let Some(snapshot) = &self.snapshot else {
+            return ids;
+        };
+        let id_by_uuid: std::collections::HashMap<&str, i64> = snapshot
+            .projects
+            .iter()
+            .map(|project| (project.uuid.as_str(), project.id))
+            .collect();
+        loop {
+            let before = ids.len();
+            for project in &snapshot.projects {
+                let Some(parent) =
+                    crate::project_tree::normalize_parent_uuid(project.parent_uuid.as_deref())
+                else {
+                    continue;
+                };
+                if let Some(parent_id) = id_by_uuid.get(parent.as_str())
+                    && ids.contains(parent_id)
+                {
+                    ids.insert(project.id);
+                }
+            }
+            if ids.len() == before {
+                break;
+            }
+        }
+        ids
     }
 
     fn visible_rows(&self) -> std::rc::Rc<Vec<ListRow>> {
@@ -3178,9 +3242,30 @@ impl OrbitApp {
         } else {
             tasks
         };
+        // 项目视图聚合子项目任务（Tauri `projectIdsWithDescendants`）：
+        // 先按自身+后代 id 收窄，再让分组按「全量视图」放行（否则根项目条件会滤掉子项）。
+        let scoped_tasks: Vec<TodoTaskListItem>;
+        let tasks = if let Selection::Project(root) = self.selection {
+            let scope = self.project_scope_ids(root);
+            scoped_tasks = tasks
+                .iter()
+                .filter(|task| {
+                    task.project_id
+                        .is_some_and(|project_id| scope.contains(&project_id))
+                })
+                .cloned()
+                .collect();
+            scoped_tasks.as_slice()
+        } else {
+            tasks
+        };
+        let rows_selection = match self.selection {
+            Selection::Project(_) => Selection::QuickView(QuickView::All),
+            selection => selection,
+        };
         let rows = std::rc::Rc::new(logic::build_list_rows(
             tasks,
-            self.selection,
+            rows_selection,
             &self.prefs,
             &self.keyword,
             &self.collapsed,
@@ -3381,16 +3466,16 @@ impl OrbitApp {
                 if filled { p.accent } else { p.muted },
             ))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(0.))
-                    .child(Input::new(&self.search).appearance(false).bordered(false)),
+                div().flex_1().min_w_0().ml(px(0.)).child(
+                    crate::ui::field::input(&self.search)
+                        .appearance(false)
+                        .bordered(false),
+                ),
             );
-        if !filled {
+        if !filled && !self.search_focused {
             field = field.child(widgets::kbd(&p, "Ctrl+F"));
         }
-        // 聚焦 2px / 过滤 1px 强调底线。
+        // 聚焦 2px / 过滤 1px 强调底线；空闲画 1px control_edge（Argus 搜索框口径）。
         if self.search_focused {
             field = field.child(crate::ui::field::accent_edge(&p));
         } else if filled {
@@ -3403,6 +3488,8 @@ impl OrbitApp {
                     .h(px(1.))
                     .bg(p.accent),
             );
+        } else {
+            field = field.child(crate::ui::field::control_edge(&p));
         }
 
         let mut actions = div().flex().items_center().gap(px(2.)).pr(px(4.));
@@ -4033,7 +4120,7 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .child(
-                        Input::new(&self.new_project)
+                        crate::ui::field::input(&self.new_project)
                             .appearance(false)
                             .bordered(false),
                     )
@@ -4226,10 +4313,16 @@ impl OrbitApp {
         let id = project.id;
         let selected = self.selection == Selection::Project(id);
         let color = project_color(&project.hex_color);
+        // 父项目计数含全部后代（与列表聚合同口径）。
         let count = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.project_undone.get(&id).copied())
+            .map(|snapshot| {
+                self.project_scope_ids(id)
+                    .iter()
+                    .filter_map(|project_id| snapshot.project_undone.get(project_id))
+                    .sum::<i64>()
+            })
             .unwrap_or(0);
         let fg = if selected { p.ink } else { p.muted };
 
@@ -4447,7 +4540,6 @@ impl OrbitApp {
 
     fn sidebar_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
-        let counts = self.quick_counts();
         let mut children: Vec<AnyElement> = Vec::new();
         for (index, view) in QuickView::ALL.iter().enumerate() {
             let selected = self.selection == Selection::QuickView(*view);
@@ -4466,7 +4558,6 @@ impl OrbitApp {
                     )))
                     .into_any_element(),
             );
-            let _ = counts;
         }
         div()
             .w(px(theme::NAV_RAIL))
@@ -4567,8 +4658,6 @@ impl OrbitApp {
             .pt(px(6.))
             .pb(px(8.))
             .bg(p.background)
-            .border_t_1()
-            .border_color(p.stroke)
             .child(left)
             .child(right)
     }
@@ -4640,7 +4729,8 @@ impl OrbitApp {
             body = body.child(self.details_pane(&p, px(details_width), cx));
         }
 
-        div()
+        let mut page = div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -4651,8 +4741,11 @@ impl OrbitApp {
             .pt(px(12.))
             .pb(px(12.))
             .child(vitals)
-            .child(body)
-            .into_any_element()
+            .child(body);
+        if let Some(bar) = self.batch_bar(&p, cx) {
+            page = page.child(bar);
+        }
+        page.into_any_element()
     }
 
     fn vitals_row(&self, p: &Palette, stats: &StatsData) -> Div {
@@ -4991,7 +5084,7 @@ impl OrbitApp {
             .child(widgets::icon(icons::PLUS, 14., p.faint))
             .child(
                 div().flex_1().min_w_0().child(
-                    Input::new(&self.quick_add)
+                    crate::ui::field::input(&self.quick_add)
                         .appearance(false)
                         .bordered(false),
                 ),
@@ -5286,7 +5379,6 @@ impl OrbitApp {
             div().flex_1().min_h_0().child(list).into_any_element()
         };
 
-        let batch_bar = self.batch_bar(&p, cx);
         let mut card = widgets::card(&p)
             .flex()
             .flex_col()
@@ -5303,59 +5395,446 @@ impl OrbitApp {
                         .into_any_element()],
             ));
         card = card.child(self.today_strip(&p));
-        if let Some(bar) = batch_bar {
-            card = card.child(bar);
-        }
         card.child(self.column_header(&p, TableLayout::List))
             .child(body)
             .into_any_element()
     }
 
-    /// 多选工具条（x / Ctrl+点击 / Shift+点击出线）。
+    /// 逾期一键顺延（Tauri `rolloverOverdueTasks`）：有具体时刻保留时分，
+    /// 零点按 18:00 落；目标 = 今天/明天。
+    fn rollover_overdue(&mut self, to_today: bool, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let now = self.now_ms();
+        let today_zero = date_utils::start_of_day(now);
+        let ids: Vec<(i64, i64)> = self
+            .visible_tasks()
+            .iter()
+            .filter(|task| task.done == 0 && task.due_date.is_some_and(|due| due < now))
+            .filter_map(|task| task.due_date.map(|due| (task.id, due)))
+            .collect();
+        if ids.is_empty() {
+            self.push_toast("没有逾期任务可顺延", crate::ui::toast::ToastKind::Info, cx);
+            return;
+        }
+        let count = ids.len();
+        let target_zero = if to_today {
+            today_zero
+        } else {
+            date_utils::add_days(today_zero, 1)
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    for (id, due) in ids {
+                        let target = logic::rollover_due(due, target_zero);
+                        service::set_task_due(&pool, id, Some(target)).await?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result.unwrap_or_else(|error| Err(error.to_string())) {
+                    Ok(()) => {
+                        this.push_toast(
+                            format!(
+                                "已顺延 {count} 条逾期任务到{}",
+                                if to_today { "今天" } else { "明天" }
+                            ),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
+                        this.reload(cx);
+                    }
+                    Err(error) => this.push_toast(
+                        format!("顺延失败：{error}"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 批量写同一 patch：一次 runtime 内逐条写库，完成后只 reload 一次。
+    fn batch_patch(
+        &mut self,
+        patch: TodoTaskUpdateInput,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let ids: Vec<i64> = self.selected_ids.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    for id in ids {
+                        business_api::update_todo_task(&pool, id, &patch)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result.unwrap_or_else(|error| Err(error.to_string())) {
+                    Ok(()) => {
+                        this.selected_ids.clear();
+                        this.push_toast(
+                            format!("已{label} {count} 条"),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
+                        this.reload(cx);
+                    }
+                    Err(error) => this.push_toast(
+                        format!("{label}失败：{error}"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn selected_all_done(&self) -> bool {
+        let Some(snapshot) = &self.snapshot else {
+            return false;
+        };
+        !self.selected_ids.is_empty()
+            && self.selected_ids.iter().all(|id| {
+                snapshot
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == *id)
+                    .is_some_and(|task| task.done != 0)
+            })
+    }
+
+    /// 批量完成/取消完成：完成走引擎（重复任务续排），取消只清标记。
+    fn batch_toggle_complete(&mut self, cx: &mut Context<Self>) {
+        if self.selected_all_done() {
+            let mut patch = service::empty_task_update();
+            patch.status = Some("pending".into());
+            patch.done = Some(0);
+            patch.done_at = Some(None);
+            self.batch_patch(patch, "移回待办", cx);
+        } else {
+            self.complete_selected(cx);
+        }
+    }
+
+    fn batch_set_status(&mut self, status: &str, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.status = Some(status.to_string());
+        patch.done = Some(0);
+        patch.done_at = Some(None);
+        self.batch_patch(
+            patch,
+            if status == "doing" {
+                "移入进行中"
+            } else {
+                "移回待办"
+            },
+            cx,
+        );
+    }
+
+    fn batch_set_my_day(&mut self, cx: &mut Context<Self>) {
+        let today = date_utils::start_of_day(self.now_ms());
+        let mut patch = service::empty_task_update();
+        patch.my_day_date = Some(Some(today));
+        self.batch_patch(patch, "加入我的一天", cx);
+    }
+
+    fn batch_set_favorite(&mut self, value: bool, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.is_favorite = Some(i32::from(value));
+        self.batch_patch(patch, if value { "收藏" } else { "取消收藏" }, cx);
+    }
+
+    fn batch_set_priority(&mut self, priority: i32, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.priority = Some(priority.clamp(0, 5));
+        self.batch_patch(patch, "设置优先级", cx);
+    }
+
+    fn batch_set_due(&mut self, due: Option<i64>, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.due_date = Some(due);
+        self.batch_patch(
+            patch,
+            if due.is_some() {
+                "批量改期"
+            } else {
+                "清除截止"
+            },
+            cx,
+        );
+    }
+
+    fn batch_set_project(&mut self, project_id: Option<i64>, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.project_id = Some(project_id);
+        self.batch_patch(patch, "移动到项目", cx);
+    }
+
+    /// 多选工具条（Tauri `task-list-view.tsx` 同款）：底部居中浮动，
+    /// 计数 + 图标动作 + 优先级/改期/项目三档菜单 + 删除 + 退出。
     fn batch_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = self.selected_ids.len();
         if count == 0 {
             return None;
         }
+        let p = *p;
+        let all_done = self.selected_all_done();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.flyout)
+            .shadow(motion::dialog_shadow(p.dark))
+            .child(
+                div()
+                    .px(px(8.))
+                    .text_size(px(FONT_SM))
+                    .text_color(p.muted)
+                    .child(format!("已选 {count} 条")),
+            )
+            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(p.stroke));
+        macro_rules! tip_button {
+            ($id:expr, $text:expr, $button:expr $(,)?) => {{
+                let button = $button;
+                crate::ui::tooltip::trigger($id, $text, button, cx)
+            }};
+        }
+        bar = bar
+            .child(tip_button!(
+                "batch-tip-complete",
+                if all_done {
+                    "标记未完成"
+                } else {
+                    "标记完成"
+                },
+                widgets::icon_button(
+                    &p,
+                    "batch-complete",
+                    if all_done {
+                        icons::CIRCLE_DOT
+                    } else {
+                        icons::CIRCLE_CHECK
+                    },
+                    32.,
+                    false,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.batch_toggle_complete(cx)
+                })),
+            ))
+            .child(tip_button!(
+                "batch-tip-status",
+                if all_done {
+                    "移回待办"
+                } else {
+                    "移入进行中"
+                },
+                widgets::icon_button(&p, "batch-status", icons::CIRCLE_DOT, 32., false).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.batch_set_status(if all_done { "pending" } else { "doing" }, cx)
+                    }),
+                ),
+            ))
+            .child(tip_button!(
+                "batch-tip-myday",
+                "加入我的一天",
+                widgets::icon_button(&p, "batch-myday", icons::SUNRISE, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.batch_set_my_day(cx)),
+                ),
+            ))
+            .child(tip_button!(
+                "batch-tip-fav",
+                "收藏",
+                widgets::icon_button(&p, "batch-fav", icons::STAR, 32., false).on_click(
+                    cx.listener(
+                        |this, _: &ClickEvent, _window, cx| this.batch_set_favorite(true, cx)
+                    ),
+                ),
+            ))
+            .child(tip_button!(
+                "batch-tip-unfav",
+                "取消收藏",
+                widgets::icon_button(&p, "batch-unfav", icons::STAR, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.batch_set_favorite(false, cx)
+                    }),
+                ),
+            ));
+        // 优先级六档菜单。
+        let entity = cx.entity().downgrade();
+        let priority_items: Vec<OrbitMenuItem> = crate::state::PRIORITY_LABELS
+            .iter()
+            .enumerate()
+            .map(|(level, label)| {
+                let owner = entity.clone();
+                OrbitMenuItem::new(*label)
+                    .icon("icons/flag.svg", theme::priority_color(level as i32))
+                    .on_click(move |_window, cx| {
+                        owner
+                            .update(cx, |this, cx| this.batch_set_priority(level as i32, cx))
+                            .ok();
+                    })
+            })
+            .collect();
+        bar = bar.child(tip_button!(
+            "batch-tip-priority",
+            "设置优先级",
+            widgets::icon_button(&p, "batch-priority", "icons/flag.svg", 32., false).on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        priority_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),
+            ),
+        ));
+        // 改期：今天 / 明天 / 下周一 / 清除（零点归 18:00，与 React 同口径）。
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let at18 = |day_zero: i64| day_zero + 18 * 3_600_000;
+        let entity = cx.entity().downgrade();
+        let due_today = entity.clone();
+        let due_tomorrow = entity.clone();
+        let due_monday = entity.clone();
+        let due_clear = entity.clone();
+        let due_items = vec![
+            OrbitMenuItem::new("今天").on_click(move |_window, cx| {
+                due_today
+                    .update(cx, |this, cx| {
+                        this.batch_set_due(Some(at18(today_zero)), cx)
+                    })
+                    .ok();
+            }),
+            OrbitMenuItem::new("明天").on_click(move |_window, cx| {
+                due_tomorrow
+                    .update(cx, |this, cx| {
+                        this.batch_set_due(Some(at18(date_utils::add_days(today_zero, 1))), cx)
+                    })
+                    .ok();
+            }),
+            OrbitMenuItem::new("下周一").on_click(move |_window, cx| {
+                due_monday
+                    .update(cx, |this, cx| {
+                        let monday = date_utils::start_of_week(today_zero) + 7 * DAY_MS;
+                        this.batch_set_due(Some(at18(monday)), cx)
+                    })
+                    .ok();
+            }),
+            OrbitMenuItem::separator(),
+            OrbitMenuItem::new("清除截止").on_click(move |_window, cx| {
+                due_clear
+                    .update(cx, |this, cx| this.batch_set_due(None, cx))
+                    .ok();
+            }),
+        ];
+        bar = bar.child(tip_button!(
+            "batch-tip-due",
+            "批量改期",
+            widgets::icon_button(&p, "batch-due", icons::CALENDAR_CLOCK, 32., false).on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        due_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),
+            ),
+        ));
+        // 移动到项目（未分组 + 全部活跃项目）。
+        let entity = cx.entity().downgrade();
+        let mut project_items = vec![OrbitMenuItem::new("未分组").on_click(move |_window, cx| {
+            entity
+                .update(cx, |this, cx| this.batch_set_project(None, cx))
+                .ok();
+        })];
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                let owner = cx.entity().downgrade();
+                let id = project.id;
+                project_items.push(
+                    OrbitMenuItem::new(project.title.clone())
+                        .icon(icons::FOLDER, project_color(&project.hex_color))
+                        .on_click(move |_window, cx| {
+                            owner
+                                .update(cx, |this, cx| this.batch_set_project(Some(id), cx))
+                                .ok();
+                        }),
+                );
+            }
+        }
+        bar = bar.child(tip_button!(
+            "batch-tip-project",
+            "移动到项目",
+            widgets::icon_button(&p, "batch-project", icons::FOLDER, 32., false).on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        project_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),
+            ),
+        ));
+        bar = bar
+            .child(tip_button!(
+                "batch-tip-delete",
+                "删除",
+                widgets::icon_button(&p, "batch-delete", icons::TRASH, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.request_batch_delete(cx)),
+                ),
+            ))
+            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(p.stroke))
+            .child(tip_button!(
+                "batch-tip-exit",
+                "退出多选",
+                widgets::icon_button(&p, "batch-clear", icons::X, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }),
+                ),
+            ));
         Some(
             div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(16.))
                 .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(40.))
-                .px(px(12.))
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(p.stroke)
-                .bg(p.accent_soft())
-                .child(
-                    div()
-                        .text_size(px(FONT_XS))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.accent)
-                        .child(format!("已选 {count} 项")),
-                )
-                .child(div().flex_1())
-                .child(
-                    widgets::button(p, "batch-complete", "完成", ButtonKind::Ghost).on_click(
-                        cx.listener(|this, _: &ClickEvent, _window, cx| this.complete_selected(cx)),
-                    ),
-                )
-                .child(
-                    widgets::button(p, "batch-delete", "删除", ButtonKind::DangerGhost).on_click(
-                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.request_batch_delete(cx)
-                        }),
-                    ),
-                )
-                .child(
-                    widgets::icon_button(p, "batch-clear", icons::X, 24., false).on_click(
-                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.selected_ids.clear();
-                            cx.notify();
-                        }),
-                    ),
-                )
+                .justify_center()
+                .child(bar)
                 .into_any_element(),
         )
     }
@@ -5426,9 +5905,9 @@ impl OrbitApp {
         let cell = |label: &'static str, width: f32| {
             div()
                 .w(px(width))
-                .text_size(px(FONT_CAPTION))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.faint)
+                .text_size(px(FONT_XS))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(p.muted)
                 .child(label)
         };
         let mut row = div()
@@ -5445,9 +5924,9 @@ impl OrbitApp {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(FONT_CAPTION))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.faint)
+                    .text_size(px(FONT_XS))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(p.muted)
                     .child("任务名称"),
             )
             .child(cell("截止", 120.))
@@ -5471,7 +5950,7 @@ impl OrbitApp {
         let open = !self.collapsed.contains(key);
         let color = if overdue { p.danger } else { p.accent };
         let key_owned = key.to_string();
-        div()
+        let mut head = div()
             .id(format!("group-{key}"))
             .flex()
             .items_center()
@@ -5482,11 +5961,18 @@ impl OrbitApp {
             .bg(if overdue {
                 p.danger.opacity(0.08)
             } else {
-                p.accent_soft()
+                p.accent.opacity(0.08)
             })
             .border_b_1()
             .border_color(p.stroke)
             .cursor_pointer()
+            .hover(move |style| {
+                style.bg(if overdue {
+                    p.danger.opacity(0.12)
+                } else {
+                    p.accent.opacity(0.12)
+                })
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 if this.collapsed.contains(&key_owned) {
                     this.collapsed.remove(&key_owned);
@@ -5508,7 +5994,7 @@ impl OrbitApp {
                 div()
                     .text_size(px(FONT_XS))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
+                    .text_color(color)
                     .child(label.to_string()),
             )
             .child(
@@ -5516,8 +6002,51 @@ impl OrbitApp {
                     .text_size(px(FONT_TINY))
                     .text_color(p.faint)
                     .child(format!("{count}")),
-            )
-            .into_any_element()
+            );
+        if overdue {
+            // 逾期处置条「顺延」：今天 / 明天两档（点选即执行，不折叠分组）。
+            let entity = cx.entity().downgrade();
+            let today_entity = entity.clone();
+            let tomorrow_entity = entity;
+            let items = vec![
+                OrbitMenuItem::new("顺延到今天").on_click(move |_window, cx| {
+                    today_entity
+                        .update(cx, |this, cx| this.rollover_overdue(true, cx))
+                        .ok();
+                }),
+                OrbitMenuItem::new("顺延到明天").on_click(move |_window, cx| {
+                    tomorrow_entity
+                        .update(cx, |this, cx| this.rollover_overdue(false, cx))
+                        .ok();
+                }),
+            ];
+            head = head.child(div().flex_1()).child(
+                div()
+                    .id("group-rollover")
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(RADIUS))
+                    .text_size(px(FONT_XS))
+                    .text_color(p.danger)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.danger.opacity(0.1)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_menu_at(
+                            MenuAnchor::Point(window.mouse_position()),
+                            items.clone(),
+                            window,
+                            cx,
+                        );
+                    }))
+                    .child(widgets::icon(icons::CALENDAR_CLOCK, 12., p.danger))
+                    .child("顺延"),
+            );
+        }
+        head.into_any_element()
     }
 
     /// Logbook 完成日头：勾选图标 + 日期（今天为强调色胶囊）+ N 条 + 分隔线。
@@ -5713,15 +6242,15 @@ impl OrbitApp {
                 }
             }))
             .when(selected, move |row| {
-                // 选中行左 3px 强调条（Argus 表格选中态）。
+                // 选中行左 3px 强调条（Argus 表格选中态：上下各让 8、圆角 2）。
                 row.child(
                     div()
                         .absolute()
                         .left(px(0.))
-                        .top(px(6.))
-                        .bottom(px(6.))
+                        .top(px(8.))
+                        .bottom(px(8.))
                         .w(px(3.))
-                        .rounded(px(RADIUS_PILL))
+                        .rounded(px(2.))
                         .bg(p.accent),
                 )
             })
@@ -6292,20 +6821,27 @@ impl OrbitApp {
                                 .strip_prefix("status:")
                                 .unwrap_or("pending")
                                 .to_string();
-                            let is_done = status == "done";
-                            business_api::update_todo_task(
-                                &pool,
-                                task_id,
-                                &TodoTaskUpdateInput {
-                                    status: Some(status),
-                                    done: Some(if is_done { 1 } else { 0 }),
-                                    done_at: Some(if is_done { Some(now) } else { None }),
-                                    ..service::empty_task_update()
-                                },
-                            )
-                            .await
-                            .map(|_| ())
-                            .map_err(|error| error.to_string())
+                            if status == "done" {
+                                // 拖入「已完成」列必须走完成引擎（重复任务滚下一期）。
+                                orbit_core::api::todo_api::complete_todo_task(&pool, task_id)
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|error| error.to_string())
+                            } else {
+                                business_api::update_todo_task(
+                                    &pool,
+                                    task_id,
+                                    &TodoTaskUpdateInput {
+                                        status: Some(status),
+                                        done: Some(0),
+                                        done_at: Some(None),
+                                        ..service::empty_task_update()
+                                    },
+                                )
+                                .await
+                                .map(|_| ())
+                                .map_err(|error| error.to_string())
+                            }
                         }
                         GroupBy::Priority => {
                             let priority = to_key
@@ -9158,7 +9694,11 @@ impl OrbitApp {
                 .px(px(8.))
                 .flex()
                 .items_center()
-                .child(Input::new(&self.password).appearance(false).bordered(false))
+                .child(
+                    crate::ui::field::input(&self.password)
+                        .appearance(false)
+                        .bordered(false),
+                )
                 .into_any_element(),
         ];
         if let Some(error) = &self.error {
@@ -9405,6 +9945,27 @@ impl OrbitApp {
             .into_any_element()
     }
 
+    /// 执行确认动作（按钮与 Enter 共用）。
+    fn run_confirm(&mut self, kind: ConfirmKind, cx: &mut Context<Self>) {
+        self.confirm = None;
+        match kind {
+            ConfirmKind::DeleteTask(id) => self.delete_task(id, cx),
+            ConfirmKind::DeleteSelected => self.delete_selected(cx),
+            ConfirmKind::Purge(id) => self.purge_task(id, cx),
+            ConfirmKind::PurgeAll => self.purge_all(cx),
+            ConfirmKind::PurgeSelected => {
+                let ids: Vec<i64> = self.trash_selected.iter().copied().collect();
+                self.purge_many(ids, cx);
+            }
+            ConfirmKind::PurgeExpired => {
+                let ids = self.expired_trash_ids();
+                self.purge_expired(ids, cx);
+            }
+            ConfirmKind::DeleteProject(id) => self.delete_project_confirmed(id, cx),
+        }
+        cx.notify();
+    }
+
     fn confirm_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(confirm) = &self.confirm else {
             return div().into_any_element();
@@ -9419,70 +9980,84 @@ impl OrbitApp {
             Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_out()),
             |layer, delta| layer.opacity(delta),
         );
+        // Argus 对话框：420 宽，正文 pt22/px24/pb20/gap10，标题 20 display/500，
+        // body 13；footer px24/py16 + 上边框 + layer 底；主按钮在前。
         let card = div()
             .id("confirm-card")
-            .w(px(360.))
-            .p(px(20.))
+            .relative()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .w(px(420.))
+            .overflow_hidden()
             .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
             .shadow(motion::dialog_shadow(p.dark))
+            .track_focus(&self.confirm_focus)
             .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        this.confirm = None;
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    "enter" => {
+                        this.run_confirm(kind, cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }))
             .child(
                 div()
-                    .text_size(px(FONT_SM))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(FONT_XS))
-                    .text_color(p.muted)
-                    .child(message),
-            )
-            .child(
-                div()
-                    .mt(px(8.))
                     .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .pt(px(22.))
+                    .px(px(24.))
+                    .pb(px(20.))
+                    .child(
+                        div()
+                            .font(theme::fonts::display_font())
+                            .text_size(px(FONT_XXL))
+                            .font_weight(FontWeight(500.))
+                            .text_color(p.ink)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FONT_SM))
+                            .text_color(p.muted)
+                            .child(message),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
                     .justify_end()
                     .gap(px(8.))
+                    .px(px(24.))
+                    .py(px(16.))
+                    .border_t_1()
+                    .border_color(p.stroke)
+                    .bg(p.layer)
+                    .child(
+                        widgets::button(p, "confirm-ok", label, ButtonKind::Danger)
+                            .min_w(px(96.))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.run_confirm(kind, cx)
+                            })),
+                    )
                     .child(
                         widgets::button(p, "confirm-cancel", "取消", ButtonKind::Secondary)
+                            .min_w(px(96.))
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.confirm = None;
                                 cx.notify();
                             })),
-                    )
-                    .child(
-                        widgets::button(p, "confirm-ok", label, ButtonKind::Danger).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.confirm = None;
-                                match kind {
-                                    ConfirmKind::DeleteTask(id) => this.delete_task(id, cx),
-                                    ConfirmKind::DeleteSelected => this.delete_selected(cx),
-                                    ConfirmKind::Purge(id) => this.purge_task(id, cx),
-                                    ConfirmKind::PurgeAll => this.purge_all(cx),
-                                    ConfirmKind::PurgeSelected => {
-                                        let ids: Vec<i64> =
-                                            this.trash_selected.iter().copied().collect();
-                                        this.purge_many(ids, cx);
-                                    }
-                                    ConfirmKind::PurgeExpired => {
-                                        let ids = this.expired_trash_ids();
-                                        this.purge_expired(ids, cx);
-                                    }
-                                    ConfirmKind::DeleteProject(id) => {
-                                        this.delete_project_confirmed(id, cx)
-                                    }
-                                }
-                                cx.notify();
-                            }),
-                        ),
                     ),
             )
             .with_animation(
@@ -9604,7 +10179,7 @@ impl OrbitApp {
                             .flex()
                             .items_center()
                             .child(
-                                Input::new(&self.edit_project_title)
+                                crate::ui::field::input(&self.edit_project_title)
                                     .appearance(false)
                                     .bordered(false),
                             ),
@@ -9786,6 +10361,16 @@ impl Render for OrbitApp {
         }
         // 历史 `notice = Some(…)` 统一转成右下 Toast：文案归类 + 下一帧出现，
         // 不再常驻状态栏（旧文案不会自动消失，读起来像当前状态）。
+        // 确认弹层打开：焦点交给卡片（Enter 确认 / Esc 取消），关闭后归还根。
+        if self.confirm.is_some() != self.confirm_was_open {
+            self.confirm_was_open = self.confirm.is_some();
+            if self.confirm.is_some() {
+                let handle = self.confirm_focus.clone();
+                window.on_next_frame(move |window, cx| {
+                    window.focus(&handle, cx);
+                });
+            }
+        }
         if let Some(text) = self.notice.take() {
             let kind = crate::ui::toast::classify(&text);
             self.push_toast(text, kind, cx);
@@ -9819,6 +10404,36 @@ impl Render for OrbitApp {
                     window.dispatch_keystroke(keystroke, cx);
                 });
                 cx.notify();
+            }
+            // 验收探针：批量工具条（选中前 3 条）与 Argus 确认弹层各采一张。
+            if !self.batch_probed
+                && std::env::var("ORBIT_START_BATCH").is_ok_and(|value| value == "1")
+            {
+                self.batch_probed = true;
+                self.selected_ids = self
+                    .visible_tasks()
+                    .iter()
+                    .take(3)
+                    .map(|task| task.id)
+                    .collect();
+                cx.notify();
+            }
+            if !self.confirm_probed
+                && std::env::var("ORBIT_START_CONFIRM").is_ok_and(|value| value == "1")
+            {
+                self.confirm_probed = true;
+                if let Some(task) = self.visible_tasks().first().cloned() {
+                    self.confirm = Some(Confirm {
+                        title: "删除任务",
+                        message: format!(
+                            "「{}」会移入回收站，可在回收站恢复。确定删除？",
+                            task.title
+                        ),
+                        label: "删除",
+                        kind: ConfirmKind::DeleteTask(task.id),
+                    });
+                    cx.notify();
+                }
             }
         }
         if !self.menu_probed
@@ -9964,7 +10579,7 @@ impl Render for OrbitApp {
                     UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
                 };
                 // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
-                // 无投影；进 250ms 上移淡入。
+                // 无投影；pl12/pr8/py10、gap10、13px、图标 16；进 250ms 上移淡入。
                 let base_bottom = theme::STATUS_HEIGHT + 9.;
                 root_children.push(
                     div()
@@ -9974,25 +10589,26 @@ impl Render for OrbitApp {
                         .w(px(380.))
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .px(px(12.))
-                        .pt(px(8.))
-                        .pb(px(10.))
+                        .gap(px(10.))
+                        .pl(px(12.))
+                        .pr(px(8.))
+                        .py(px(10.))
                         .rounded(px(RADIUS_CARD))
                         .border_1()
                         .border_color(p.stroke_strong)
                         .bg(p.flyout.opacity(1.))
+                        .child(widgets::icon(icons::CHECK, 16., p.accent))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_XS))
+                                .text_size(px(FONT_SM))
                                 .text_color(p.ink)
                                 .child(text),
                         )
                         .child(
-                            widgets::button(&p, "undo-delete", "撤销", ButtonKind::Primary)
+                            widgets::button_small(&p, "undo-delete", "撤销", ButtonKind::Secondary)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                     this.undo_last_delete(cx)
                                 })),
@@ -10029,6 +10645,8 @@ impl Render for OrbitApp {
             .text_color(p.ink)
             .font(theme::fonts::ui_font())
             .text_size(px(FONT_SM))
+            // Argus 基线行高 1.4（GPUI 默认 1.618 会让多行正文高 23%）。
+            .line_height(relative(theme::LINE_HEIGHT))
             .track_focus(&self.focus)
             .on_mouse_up(
                 MouseButton::Left,
@@ -10037,6 +10655,11 @@ impl Render for OrbitApp {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = &event.keystroke.modifiers;
+                // 菜单/确认弹层独占键盘：根层不再执行全局快捷键或列表导航，
+                // 否则菜单开着按 Ctrl+N/P/F 会叠出抽屉。
+                if this.confirm.is_some() || this.menu_host.read(cx).is_open() {
+                    return;
+                }
                 if this.help_open && key == "escape" {
                     this.help_open = false;
                     cx.notify();

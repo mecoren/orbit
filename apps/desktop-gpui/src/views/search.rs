@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -549,7 +549,7 @@ impl SearchOverlay {
                     .child(widgets::icon(widgets::icons::SEARCH, ICON_MD, p.faint))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.input)
+                            crate::ui::field::input(&self.input)
                                 .appearance(false)
                                 .bordered(false)
                                 .text_size(px(FONT_MD)),

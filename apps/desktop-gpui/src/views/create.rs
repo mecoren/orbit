@@ -25,7 +25,7 @@ use crate::ui::tokens::{
 use crate::ui::widgets;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
@@ -419,12 +419,19 @@ impl CreateDrawer {
             let text = self.description.read(cx).value().trim().to_string();
             if text.is_empty() { None } else { Some(text) }
         };
+        // 「已完成」必须走完成引擎（写 done/done_at、重复任务滚下一期）；
+        // 先按 pending 建任务，建完再 complete（与 Tauri 创建抽屉同口径）。
+        let complete_after = self.status == "done";
         let input = TodoTaskCreateInput {
             title,
             description,
             project_id: self.project_id,
             priority: Some(self.priority),
-            status: Some(self.status.clone()),
+            status: Some(if complete_after {
+                "pending".to_string()
+            } else {
+                self.status.clone()
+            }),
             due_date: self.due_date,
             start_date: self.start_date,
             duration_minutes: parse_duration_minutes(&self.duration.read(cx).value()),
@@ -486,6 +493,11 @@ impl CreateDrawer {
                         )
                         .await
                         .map_err(|error| error.to_string())?;
+                    }
+                    if complete_after {
+                        orbit_core::api::todo_api::complete_todo_task(&pool, task.id)
+                            .await
+                            .map_err(|error| error.to_string())?;
                     }
                     Ok::<(), String>(())
                 })
@@ -761,7 +773,7 @@ impl CreateDrawer {
                     )
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.title)
+                            crate::ui::field::input(&self.title)
                                 .appearance(false)
                                 .bordered(false)
                                 .text_size(px(FONT_LG))
@@ -1001,7 +1013,7 @@ impl CreateDrawer {
                 .gap(px(SPACE_XS))
                 .child(
                     div().w(px(52.)).child(
-                        Input::new(&self.duration)
+                        crate::ui::field::input(&self.duration)
                             .appearance(false)
                             .bordered(false)
                             .text_size(px(13.))
@@ -1235,7 +1247,7 @@ impl CreateDrawer {
                     .bg(p.control)
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.subtask_input)
+                            crate::ui::field::input(&self.subtask_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),

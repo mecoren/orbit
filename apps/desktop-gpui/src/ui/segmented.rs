@@ -15,9 +15,7 @@ use gpui_kit::*;
 
 use crate::theme::Palette;
 
-use super::tokens::{
-    FONT_SM, ICON_MD, RADIUS, SPACE_SM, SPACE_XXL, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
-};
+use super::tokens::{FONT_SM, ICON_MD, RADIUS, SPACE_SM, SPACE_XXL};
 use super::widgets;
 use crate::ui::motion;
 
@@ -149,11 +147,6 @@ pub fn segments(
             .w(px(widths[index]))
             .rounded(px(RADIUS))
             .text_size(px(FONT_SM))
-            .font_weight(FontWeight(if chosen {
-                WEIGHT_SEMIBOLD
-            } else {
-                WEIGHT_MEDIUM
-            }))
             .text_color(color)
             .role(Role::Tab)
             .aria_label(item.label.clone())

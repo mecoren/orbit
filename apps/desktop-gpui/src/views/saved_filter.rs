@@ -11,7 +11,7 @@
 
 use serde_json::json;
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, SharedString,
@@ -730,7 +730,11 @@ impl SavedFilterDialog {
                         .bg(p.control)
                         .flex()
                         .items_center()
-                        .child(Input::new(input).appearance(false).bordered(false)),
+                        .child(
+                            crate::ui::field::input(input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
                 )
         };
         form = form
@@ -955,7 +959,7 @@ impl Render for SavedFilterDialog {
                         .flex()
                         .items_center()
                         .child(
-                            Input::new(&self.name_input)
+                            crate::ui::field::input(&self.name_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),

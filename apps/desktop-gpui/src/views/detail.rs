@@ -27,7 +27,7 @@ use crate::ui::tokens::{
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -755,8 +755,22 @@ impl DetailDrawer {
     }
 
     fn set_status(&mut self, status: &str, cx: &mut Context<Self>) {
+        if status == "done" {
+            // 完成状态走完成引擎：done/done_at/续排下一期；只写 status 会脏行。
+            let task_id = self.task_id;
+            self.spawn_write(cx, move |pool| async move {
+                todo_api::complete_todo_task(&pool, task_id)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            });
+            return;
+        }
         let mut input = empty_update();
         input.status = Some(status.to_string());
+        // 从「已完成」切回其它状态：清完成标记（Tauri 同口径）。
+        input.done = Some(0);
+        input.done_at = Some(None);
         self.update_task(input, cx);
     }
 
@@ -1201,7 +1215,7 @@ impl DetailDrawer {
                     .pr(px(SPACE_XS))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.reminder_edit_input)
+                            crate::ui::field::input(&self.reminder_edit_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),
@@ -2133,7 +2147,7 @@ impl DetailDrawer {
                 .flex_1()
                 .min_w_0()
                 .child(
-                    Input::new(&state)
+                    crate::ui::field::input(&state)
                         .appearance(false)
                         .bordered(false)
                         .text_size(px(FONT_LG))
@@ -2805,7 +2819,7 @@ impl DetailDrawer {
                         .child(widgets::glyph("icons/plus.svg", 13.)),
                 )
                 .child(
-                    Input::new(&self.subtask_input)
+                    crate::ui::field::input(&self.subtask_input)
                         .appearance(false)
                         .bordered(false)
                         .text_size(px(13.))
@@ -3128,7 +3142,7 @@ impl DetailDrawer {
                     .pr(px(SPACE_XS))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.reminder_at_input)
+                            crate::ui::field::input(&self.reminder_at_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),
@@ -3192,7 +3206,7 @@ impl DetailDrawer {
                             .border_color(picker_palette.stroke)
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(&relation_input)
+                                    crate::ui::field::input(&relation_input)
                                         .appearance(false)
                                         .bordered(false),
                                 ),
@@ -3364,7 +3378,7 @@ impl DetailDrawer {
                 .bg(p.control)
                 .child(
                     div().flex_1().min_w_0().child(
-                        Input::new(&self.comment_input)
+                        crate::ui::field::input(&self.comment_input)
                             .appearance(false)
                             .bordered(false),
                     ),

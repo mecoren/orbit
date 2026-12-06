@@ -14,7 +14,7 @@ use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
 
 use super::tokens::{
     CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_LG, ICON_MD,
-    ICON_SM, RADIUS_MENU, SPACE_LG, SPACE_MD, SPACE_SM, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    ICON_SM, RADIUS_MENU, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 
 /// 固定色图标（lucide 路径 + 尺寸 + 颜色）。
@@ -59,7 +59,7 @@ pub fn keyboard_focus(mut element: Stateful<Div>, accent: Hsla) -> Stateful<Div>
     element
 }
 
-/// 按钮：32 高、水平内边距 12、圆角 4、13px/500。
+/// 按钮：32 高、水平内边距 12、圆角 4、13px/400。
 pub fn button(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -73,7 +73,7 @@ pub fn button(
             palette.accent,
             palette.on_accent,
             crate::theme::brighter(palette.accent),
-            crate::theme::mix(palette.accent, palette.on_accent, 0.16),
+            palette.accent.opacity(0.9),
         ),
         ButtonKind::Secondary => (
             palette.control,
@@ -91,7 +91,7 @@ pub fn button(
             palette.danger,
             palette.on_danger,
             crate::theme::brighter(palette.danger),
-            crate::theme::mix(palette.danger, palette.on_danger, 0.18),
+            palette.danger.opacity(0.9),
         ),
         ButtonKind::DangerGhost => (
             palette.control.opacity(0.),
@@ -99,6 +99,11 @@ pub fn button(
             palette.danger.opacity(0.1),
             palette.danger.opacity(0.16),
         ),
+    };
+    // 按下时 Plain/Ghost 文字转 muted（Argus `.btn:active`）。
+    let press_text = match kind {
+        ButtonKind::Primary | ButtonKind::Danger | ButtonKind::DangerGhost => fg,
+        ButtonKind::Secondary | ButtonKind::Ghost => palette.muted,
     };
 
     keyboard_focus(
@@ -118,20 +123,19 @@ pub fn button(
             .bg(bg)
             .text_color(fg)
             .text_size(px(FONT_SM))
-            .font_weight(FontWeight(WEIGHT_MEDIUM))
             .role(Role::Button)
             .aria_label(accessible_label)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(active))
+            .active(move |style| style.bg(active).text_color(press_text))
             .child(label)
             .when(kind == ButtonKind::Secondary, |style| {
                 style.child(
                     div()
                         .absolute()
-                        .left(px(1.))
-                        .right(px(1.))
-                        .bottom_0()
+                        .left(px(3.))
+                        .right(px(3.))
+                        .bottom(px(-1.))
                         .h(px(1.))
                         .bg(palette.control_edge),
                 )
@@ -149,6 +153,53 @@ pub fn button_with_icon(
     kind: ButtonKind,
 ) -> Stateful<Div> {
     button(palette, id, label, kind).child(glyph(icon_path, ICON_SM))
+}
+
+/// 小按钮（Argus `.btn.small`）：24 高、px8、12px、圆角 4。
+///
+/// Toast 动作、撤销条等紧凑场景用；主档无描边，其余走控件面 + 1px stroke。
+pub fn button_small(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    let accessible = label.clone();
+    let (bg, fg, hover) = match kind {
+        ButtonKind::Primary => (
+            palette.accent,
+            palette.on_accent,
+            crate::theme::brighter(palette.accent),
+        ),
+        ButtonKind::Danger => (palette.danger, palette.on_danger, palette.danger),
+        _ => (palette.control, palette.ink, palette.control_hover),
+    };
+    keyboard_focus(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(SPACE_XS))
+            .h(px(CONTROL_SMALL))
+            .px(px(SPACE_MD))
+            .rounded(px(RADIUS))
+            .when(
+                kind != ButtonKind::Primary && kind != ButtonKind::Danger,
+                |style| style.border_1().border_color(palette.stroke),
+            )
+            .bg(bg)
+            .text_color(fg)
+            .text_size(px(FONT_XS))
+            .role(Role::Button)
+            .aria_label(accessible)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(palette.press))
+            .child(label),
+        palette.accent,
+    )
 }
 
 /// 图标按钮：24 或 28 方形命中区、圆角 4、悬停出 ink 遮罩。

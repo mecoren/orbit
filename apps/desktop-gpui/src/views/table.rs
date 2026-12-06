@@ -73,6 +73,8 @@ pub struct TableView {
     #[allow(dead_code)]
     palette: PaletteId,
     rows: Rc<Vec<TableRow>>,
+    /// 行尺寸与 rows 同生命周期：render 只 clone `Rc`，不在每帧重建 20k `Size`。
+    sizes: Rc<Vec<Size<Pixels>>>,
     scroll: VirtualListScrollHandle,
     /// 当前排序（宿主偏好同步过来；表头点列切换）。
     sort_key: SortKey,
@@ -90,6 +92,7 @@ impl TableView {
             app,
             palette,
             rows: Rc::new(Vec::new()),
+            sizes: Rc::new(Vec::new()),
             scroll: VirtualListScrollHandle::new(),
             sort_key: SortKey::Manual,
             sort_dir: SortDir::Asc,
@@ -112,6 +115,11 @@ impl TableView {
         cx: &mut Context<Self>,
     ) {
         self.rows = Rc::new(build_rows(&tasks, &projects));
+        self.sizes = Rc::new(
+            (0..self.rows.len())
+                .map(|_| size(px(1280.), px(ROW_HEIGHT)))
+                .collect(),
+        );
         cx.notify();
     }
 
@@ -305,15 +313,10 @@ impl Render for TableView {
         let body: AnyElement = if self.rows.is_empty() {
             empty_state(&p)
         } else {
-            let sizes: Vec<Size<Pixels>> = self
-                .rows
-                .iter()
-                .map(|_| size(px(1280.), px(ROW_HEIGHT)))
-                .collect();
             let list = v_virtual_list(
                 cx.entity(),
                 "table-rows",
-                Rc::new(sizes),
+                self.sizes.clone(),
                 move |this, range, window, cx| {
                     range
                         .map(|index| this.render_row(index, window, cx))
@@ -352,8 +355,8 @@ impl TableView {
             .border_b_1()
             .border_color(p.stroke)
             .text_size(px(FONT_XS))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.faint)
+            .font_weight(FontWeight::NORMAL)
+            .text_color(p.muted)
             .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx))
             .child(header_cell("项目", COL_PROJECT))
             .child(self.sort_cell(p, "优先级", Some(COL_PRIORITY), SortKey::Priority, 0., cx))

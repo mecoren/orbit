@@ -317,7 +317,7 @@ impl Render for PlanDayDialog {
                         .flex()
                         .items_center()
                         .child(
-                            gpui_kit::component::input::Input::new(&self.start_input)
+                            crate::ui::field::input(&self.start_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),
@@ -335,7 +335,7 @@ impl Render for PlanDayDialog {
                         .flex()
                         .items_center()
                         .child(
-                            gpui_kit::component::input::Input::new(&self.end_input)
+                            crate::ui::field::input(&self.end_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),

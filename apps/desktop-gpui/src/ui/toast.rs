@@ -87,6 +87,23 @@ pub fn classify(text: &str) -> ToastKind {
 /// 悬停回调（多张卡共享同一实例）：`(id, hovered)`。
 pub type HoverHandler = std::rc::Rc<dyn Fn(u64, bool, &mut Window, &mut App)>;
 
+/// 按 `dt_ms` 推进队列：悬停暂停；停留结束进入 167ms 退场，退场结束移除。
+///
+/// 纯函数（时钟由壳层注入），单测覆盖停留/悬停/退场三条路径。
+pub fn advance(entries: &mut Vec<ToastEntry>, dt_ms: u32) {
+    for toast in entries.iter_mut() {
+        if toast.leaving {
+            toast.leave_ms = toast.leave_ms.saturating_sub(dt_ms);
+        } else if !toast.hovered {
+            toast.remaining_ms = toast.remaining_ms.saturating_sub(dt_ms);
+            if toast.remaining_ms == 0 {
+                toast.leaving = true;
+            }
+        }
+    }
+    entries.retain(|toast| !(toast.leaving && toast.leave_ms == 0));
+}
+
 /// 单条 Toast 卡面。`on_hover` 收到 `(id, hovered)`，由壳层暂停/恢复倒计时。
 pub fn card(palette: &Palette, entry: &ToastEntry, on_hover: HoverHandler) -> AnyElement {
     let p = *palette;

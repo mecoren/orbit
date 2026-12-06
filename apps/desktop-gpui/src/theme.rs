@@ -569,7 +569,8 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     tokens.colors.secondary = p.control;
     tokens.colors.secondary_foreground = p.ink;
     tokens.colors.muted = p.layer;
-    tokens.colors.muted_foreground = p.muted;
+    // 库内输入占位/次级文案取 ink-3（Argus `--ink-3` = faint）。
+    tokens.colors.muted_foreground = p.faint;
     tokens.colors.accent = p.hover;
     tokens.colors.accent_foreground = p.ink;
     tokens.colors.destructive = p.danger;

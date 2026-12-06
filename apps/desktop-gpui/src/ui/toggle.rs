@@ -22,10 +22,11 @@ pub fn toggle(
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    // Argus 开关拇指：167ms `ease_move`（与指示条同曲线）。
     let offset = gpui_kit::base::motion::transition(
         (ElementId::Name(id.clone()), "toggle-thumb"),
         if value { 20. } else { 0. },
-        motion::transition(),
+        motion::transition_ms(167, motion::ease_move()),
         window,
         cx,
     );

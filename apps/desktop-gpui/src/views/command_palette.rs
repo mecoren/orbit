@@ -8,7 +8,7 @@
 //! 3. **最近使用**只记最近 5 条命令 id，存在面板内存里（会话级）；跨会话记忆
 //!    要写 settings.json，属独立改动，先不做。
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     ClickEvent, Context, Entity, EventEmitter, FocusHandle, Subscription, Window, div, px,
@@ -448,7 +448,9 @@ impl Render for CommandPalette {
                             .child(widgets::icon(widgets::icons::SEARCH, 16., p.faint))
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(&self.input).appearance(false).bordered(false),
+                                    crate::ui::field::input(&self.input)
+                                        .appearance(false)
+                                        .bordered(false),
                                 ),
                             )
                             .child(widgets::kbd(&p, "Esc")),

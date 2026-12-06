@@ -100,7 +100,9 @@ $scenarios = @(
     @{ Name = "43-tooltip"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_TOOLTIP = "1" } },
     @{ Name = "44-toast"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_TOAST = "1" } },
     @{ Name = "45-toast-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_TOAST = "1"; ORBIT_THEME = "dark" } },
-    @{ Name = "46-focus"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_FOCUS = "1" } }
+    @{ Name = "46-focus"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_FOCUS = "1" } },
+    @{ Name = "47-batch-bar"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_BATCH = "1" } },
+    @{ Name = "48-confirm"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_CONFIRM = "1" } }
 )
 
 $ok = 0
@@ -109,7 +111,7 @@ foreach ($scenario in $scenarios) {
     if ($Only -ne "" -and -not $scenario.Name.StartsWith($Only)) { continue }
     Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 700
-    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_START_MENU, Env:\ORBIT_START_TOOLTIP, Env:\ORBIT_START_TOAST, Env:\ORBIT_START_FOCUS, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
+    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_START_MENU, Env:\ORBIT_START_TOOLTIP, Env:\ORBIT_START_TOAST, Env:\ORBIT_START_FOCUS, Env:\ORBIT_START_BATCH, Env:\ORBIT_START_CONFIRM, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
     $env:ORBIT_DATA_DIR = $dataPath
     $env:ORBIT_OPAQUE_WINDOW = "1"
     $env:RUST_LOG = "error"

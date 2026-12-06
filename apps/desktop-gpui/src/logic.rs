@@ -81,6 +81,16 @@ fn local_day_index(ms: i64) -> Option<i64> {
         .map(|dt| dt.date_naive().num_days_from_ce() as i64)
 }
 
+/// 逾期顺延目标：原任务有具体时刻则保留时分；零点按 18:00 落（React 同口径）。
+pub fn rollover_due(due: i64, target_zero: i64) -> i64 {
+    let offset = if crate::date_utils::has_time_part(Some(due)) {
+        due - crate::date_utils::start_of_day(due)
+    } else {
+        18 * 3_600_000
+    };
+    target_zero + offset
+}
+
 /// 任务是否属于该快捷视图（`today_zero` 由调用方注入，避免逐行取时钟）。
 pub fn matches_quick_view(task: &TodoTaskListItem, view: QuickView, today_zero: i64) -> bool {
     let done = task.done != 0;

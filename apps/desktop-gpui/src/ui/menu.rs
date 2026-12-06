@@ -294,9 +294,6 @@ impl MenuHost {
             size(layout.width, layout.height),
             window.viewport_size(),
         );
-        let first = items
-            .iter()
-            .position(|item| !item.separator && !item.disabled);
         self.state = Some(MenuState {
             anchor,
             items,
@@ -304,7 +301,8 @@ impl MenuHost {
             origin,
             opened: std::time::Instant::now(),
             seq: self.seq,
-            active: first,
+            // Argus 打开时不预亮首项：鼠标刚打开菜单，首项不应像已选中。
+            active: None,
             sub_active: None,
             sub: None,
             sub_pending: None,
@@ -472,7 +470,10 @@ impl MenuHost {
         if len == 0 {
             return;
         }
-        let mut index = state.active.unwrap_or(0) as i32;
+        let mut index = state
+            .active
+            .map(|value| value as i32)
+            .unwrap_or(if delta > 0 { -1 } else { len as i32 });
         for _ in 0..len {
             index = (index + delta).rem_euclid(len as i32);
             if let Some(item) = state.items.get(index as usize)
@@ -492,7 +493,19 @@ impl MenuHost {
             return;
         }
         match event.keystroke.key.as_str() {
-            "escape" => self.close(cx),
+            "escape" => {
+                // 子菜单先退回上级，再按一次才关整个菜单（Argus 层级行为）。
+                if let Some(state) = &mut self.state
+                    && state.sub.is_some()
+                {
+                    state.sub = None;
+                    state.sub_pending = None;
+                    self.sub_token += 1;
+                    cx.notify();
+                } else {
+                    self.close(cx);
+                }
+            }
             "down" => self.move_active(1, cx),
             "up" => self.move_active(-1, cx),
             "right" => {
@@ -582,7 +595,6 @@ impl MenuHost {
                 .text_color(color)
                 .whitespace_nowrap()
                 .when(lit, |row| row.bg(p.hover))
-                .when(item.disabled, |row| row.opacity(0.55))
                 .when(!item.disabled, |row| row.cursor_pointer())
                 .child(
                     div()
@@ -724,17 +736,24 @@ impl Render for MenuHost {
             .id("orbit-menu-overlay")
             .absolute()
             .inset_0()
-            .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.close(cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, _, cx| this.close(cx)),
-            );
+            // Argus：点菜单外关闭且**同一次点击**落到下方控件（不 occlude）。
+            .on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                let Some(state) = &this.state else {
+                    return;
+                };
+                let origin = state.origin;
+                let width = state.layout.width;
+                let height = state.layout.height;
+                let inside = event.position.x >= origin.x
+                    && event.position.x <= origin.x + width
+                    && event.position.y >= origin.y
+                    && event.position.y <= origin.y + height;
+                if !inside {
+                    this.close(cx);
+                }
+            }));
         layer = layer.child(self.card(
             &p,
             &state.items,

@@ -7,6 +7,7 @@
 //! 页面只传 `gpui-component` 的 `Input`（`appearance(false).bordered(false)`），
 //! 面与焦点态统一在这里绘制。
 
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -14,6 +15,13 @@ use crate::theme::Palette;
 
 use super::tokens::{RADIUS, SPACE_TEN};
 use super::widgets;
+
+/// 统一输入框：库默认 Medium 档是 14px，Argus 输入文字是 13px。
+///
+/// 所有页面用这个入口建 `Input`，不要再裸调 `Input::new`（会漏字号）。
+pub fn input(state: &Entity<InputState>) -> Input {
+    Input::new(state).text_size(px(crate::theme::FONT_BASE))
+}
 
 /// 输入框形态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +32,7 @@ pub enum FieldKind {
     Bare,
 }
 
-/// 输入框外框：`content` 通常是 `Input::new(&state).appearance(false).bordered(false)`。
+/// 输入框外框：`content` 通常是 `crate::ui::field::input(&state).appearance(false).bordered(false)`。
 pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focused: bool) -> Div {
     let (height, pad) = match kind {
         FieldKind::Boxed => (32., SPACE_TEN),

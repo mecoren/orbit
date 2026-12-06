@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::ui::motion;
 use crate::ui::toggle::toggle as orbit_toggle;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{
@@ -4714,7 +4714,7 @@ impl SettingsPage {
                                 .bg(p.control)
                                 .child(
                                     div().flex().items_center().h_full().child(
-                                        Input::new(&self.digest_time)
+                                        crate::ui::field::input(&self.digest_time)
                                             .appearance(false)
                                             .bordered(false),
                                     ),
@@ -4805,7 +4805,7 @@ impl SettingsPage {
                                         .bg(p.control)
                                         .child(
                                             div().flex().items_center().h_full().child(
-                                                Input::new(&self.clear_password)
+                                                crate::ui::field::input(&self.clear_password)
                                                     .appearance(false)
                                                     .bordered(false),
                                             ),
@@ -4990,7 +4990,7 @@ impl SettingsPage {
                                 .bg(p.control)
                                 .child(
                                     div().flex().items_center().h_full().child(
-                                        Input::new(&self.sync_password)
+                                        crate::ui::field::input(&self.sync_password)
                                             .appearance(false)
                                             .bordered(false),
                                     ),
@@ -5588,7 +5588,7 @@ impl SettingsPage {
                             .bg(p.control)
                             .child(
                                 div().flex().items_center().h_full().child(
-                                    Input::new(&self.backup_time)
+                                    crate::ui::field::input(&self.backup_time)
                                         .appearance(false)
                                         .bordered(false),
                                 ),
@@ -5956,12 +5956,16 @@ impl SettingsPage {
     ) -> AnyElement {
         row_frame(p, last)
             .child(label_cell(p, label))
-            .child(div().flex_1().min_w_0().child(crate::ui::field::field(
-                p,
-                Input::new(input).appearance(false).bordered(false),
-                crate::ui::field::FieldKind::Boxed,
-                false,
-            )))
+            .child(
+                div().flex_1().min_w_0().child(crate::ui::field::field(
+                    p,
+                    crate::ui::field::input(input)
+                        .appearance(false)
+                        .bordered(false),
+                    crate::ui::field::FieldKind::Boxed,
+                    false,
+                )),
+            )
             .into_any_element()
     }
     /// 关于分区：版本 / 渲染引擎 / 检查更新 + 更新日志（core `models::changelog`）。
@@ -6510,7 +6514,7 @@ impl SettingsPage {
                         .bg(p.control)
                         .child(
                             div().flex().items_center().h_full().child(
-                                Input::new(&self.recovery_password)
+                                crate::ui::field::input(&self.recovery_password)
                                     .appearance(false)
                                     .bordered(false),
                             ),
@@ -6803,7 +6807,7 @@ impl Render for SettingsPage {
                     .flex()
                     .items_center()
                     .child(
-                        Input::new(&self.section_search)
+                        crate::ui::field::input(&self.section_search)
                             .appearance(false)
                             .bordered(false),
                     ),

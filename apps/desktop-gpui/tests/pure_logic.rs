@@ -805,3 +805,63 @@ fn argus_source_geometry_constants() {
     assert_eq!(theme::TAB_BAR_HEIGHT, 32.);
     assert_eq!(theme::DETAILS_WIDTH, 348.);
 }
+
+#[test]
+fn toast_classify_maps_error_success_and_info() {
+    use orbit_gpui::ui::toast::{ToastKind, classify};
+    assert_eq!(classify("云同步失败：网络不可达"), ToastKind::Error);
+    assert_eq!(classify("已复制任务"), ToastKind::Success);
+    assert_eq!(classify("已过撤销窗口"), ToastKind::Success);
+    assert_eq!(classify("本地优先 · 无遥测"), ToastKind::Info);
+}
+
+#[test]
+fn toast_advance_dwell_then_leave_then_gone() {
+    use orbit_gpui::ui::toast::{ToastEntry, ToastKind, advance};
+    let mut entries = vec![ToastEntry::new(1, "已保存", ToastKind::Success)];
+    // 停留 3s 后进入退场，但本帧仍保留（播放 167ms 淡出）。
+    advance(&mut entries, 3000);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].leaving);
+    // 退场结束移除。
+    advance(&mut entries, 250);
+    assert!(entries.is_empty());
+}
+
+#[test]
+fn toast_hover_pauses_countdown_and_resumes() {
+    use orbit_gpui::ui::toast::{ToastEntry, ToastKind, advance};
+    let mut entries = vec![ToastEntry::new(1, "已保存", ToastKind::Success)];
+    entries[0].hovered = true;
+    advance(&mut entries, 5000);
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].leaving, "悬停期间不得退场");
+    assert_eq!(entries[0].remaining_ms, 3000, "悬停不消耗停留时长");
+    entries[0].hovered = false;
+    advance(&mut entries, 3000);
+    assert!(entries[0].leaving);
+}
+
+#[test]
+fn rollover_due_preserves_time_of_day() {
+    let zero = date_utils::start_of_day(1_700_000_000_000);
+    let due = zero + 9 * 3_600_000 + 30 * 60_000;
+    assert_eq!(logic::rollover_due(due, zero), due);
+}
+
+#[test]
+fn rollover_due_midnight_becomes_eighteen() {
+    let zero = date_utils::start_of_day(1_700_000_000_000);
+    assert_eq!(logic::rollover_due(zero, zero), zero + 18 * 3_600_000);
+}
+
+#[test]
+fn rollover_due_to_next_day_keeps_offset() {
+    let zero = date_utils::start_of_day(1_700_000_000_000);
+    let tomorrow = date_utils::add_days(zero, 1);
+    let due = zero + 20 * 3_600_000;
+    assert_eq!(
+        logic::rollover_due(due, tomorrow),
+        tomorrow + 20 * 3_600_000
+    );
+}

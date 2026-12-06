@@ -7,7 +7,7 @@
 //!    （自由取色只在「外观 → 自定义主题」出现）。
 //! 3. **不做批量操作**：标签量级小，逐行编辑即可。
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, Hsla, SharedString, Window,
@@ -318,7 +318,7 @@ impl Render for LabelManager {
                         .flex()
                         .items_center()
                         .child(
-                            Input::new(&self.title_input)
+                            crate::ui::field::input(&self.title_input)
                                 .appearance(false)
                                 .bordered(false),
                         ),

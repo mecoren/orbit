@@ -97,15 +97,15 @@ impl Render for TooltipHost {
             .chars()
             .map(|ch| if ch.is_ascii() { 6.2 } else { 12. })
             .sum();
-        let width = (text_width + 14.).clamp(24., 280.);
-        let height = 4. / 3. * 12. + 8.;
+        let width = (text_width + 16.).clamp(24., 280.);
+        let height = 4. / 3. * 12. + 4.;
         let center = state.anchor.center().x;
         let x = (center - px(width / 2.))
-            .max(px(8.))
-            .min(viewport.width - px(width) - px(8.));
-        let below = state.anchor.origin.y + state.anchor.size.height + px(6.);
-        let y = if below + px(height) > viewport.height - px(8.) {
-            (state.anchor.origin.y - px(height) - px(6.)).max(px(8.))
+            .max(px(12.))
+            .min(viewport.width - px(width) - px(12.));
+        let below = state.anchor.origin.y + state.anchor.size.height + px(12.);
+        let y = if below + px(height) > viewport.height - px(12.) {
+            (state.anchor.origin.y - px(height) - px(12.)).max(px(12.))
         } else {
             below
         };
@@ -114,12 +114,12 @@ impl Render for TooltipHost {
             .left(x)
             .top(y)
             .w(px(width))
-            .px(px(6.))
-            .py(px(4.))
+            .px(px(8.))
+            .py(px(2.))
             .rounded(px(6.))
             .border_1()
             .border_color(p.stroke)
-            .bg(p.tip)
+            .bg(p.flyout)
             .font(theme::fonts::tooltip_font())
             .text_size(px(12.))
             .line_height(relative(4. / 3.))
