@@ -1093,3 +1093,130 @@ pub fn timeslot_patch(
         duration_minutes: duration_changed.then_some(next_duration_min),
     })
 }
+
+// ── 重复规则摘要（18l R6，与 Tauri `shared/repeat.ts::repeatLabel` 同口径）──
+
+/// 重复规则摘要输入（字段名与 `TodoTask` 同口径）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RepeatLabelInput {
+    pub mode: i32,
+    pub after: i64,
+    pub weekdays: i32,
+    /// 0 = 永不，1 = 截止日期，2 = 次数。
+    pub end_type: i32,
+    /// end_type=1 时是本地毫秒时间戳，=2 时是剩余次数。
+    pub end_param: i64,
+    pub from_done: i32,
+    /// 0 = 按日号，1 = 第 N 个星期 X（仅月档）。
+    pub month_mode: i32,
+    pub nth_week: i32,
+}
+
+/// 星期掩码 → 「一三五」短标签（bit0 = 周一 … bit6 = 周日）。
+pub fn weekday_mask_label(mask: i32) -> String {
+    let names = ["一", "二", "三", "四", "五", "六", "日"];
+    let mut out = String::new();
+    for (bit, name) in names.iter().enumerate() {
+        if mask & (1 << bit) != 0 {
+            out.push_str(name);
+        }
+    }
+    out
+}
+
+/// 月序数标签：1..=5 → 「第 N 个」，6 → 「最后一个」。
+pub fn nth_week_label(nth: i32) -> Option<&'static str> {
+    match nth {
+        1 => Some("第 1 个"),
+        2 => Some("第 2 个"),
+        3 => Some("第 3 个"),
+        4 => Some("第 4 个"),
+        5 => Some("第 5 个"),
+        6 => Some("最后一个"),
+        _ => None,
+    }
+}
+
+/// 重复规则中文摘要：属性行 / 新建表单 / 预览共用。
+pub fn repeat_label(input: RepeatLabelInput) -> String {
+    let n = input.after.max(1);
+    let base = match input.mode {
+        1 => {
+            if n == 1 {
+                "每天".to_string()
+            } else {
+                format!("每 {n} 天")
+            }
+        }
+        2 => {
+            let days = weekday_mask_label(input.weekdays);
+            if days.is_empty() {
+                if n == 1 {
+                    "每周".into()
+                } else {
+                    format!("每 {n} 周")
+                }
+            } else if n == 1 {
+                format!("每周{days}")
+            } else {
+                format!("每 {n} 周{days}")
+            }
+        }
+        3 => {
+            let nth_on = input.month_mode == 1;
+            let nth = nth_week_label(input.nth_week);
+            let weekday = if input.weekdays.count_ones() == 1 {
+                weekday_mask_label(input.weekdays)
+            } else {
+                String::new()
+            };
+            match (nth_on, nth, weekday.is_empty()) {
+                (true, Some(nth), false) => {
+                    if n == 1 {
+                        format!("每月{nth}周{weekday}")
+                    } else {
+                        format!("每 {n} 个月{nth}周{weekday}")
+                    }
+                }
+                _ => {
+                    if n == 1 {
+                        "每月".into()
+                    } else {
+                        format!("每 {n} 个月")
+                    }
+                }
+            }
+        }
+        4 => {
+            if n == 1 {
+                "每年".to_string()
+            } else {
+                format!("每 {n} 年")
+            }
+        }
+        _ => return "不重复".to_string(),
+    };
+
+    let mut suffix: Vec<String> = Vec::new();
+    if input.from_done != 0 {
+        suffix.push("按完成日".into());
+    }
+    if input.end_type == 2 && input.end_param > 0 {
+        suffix.push(format!("剩 {} 次", input.end_param));
+    }
+    if input.end_type == 1 && input.end_param > 0 {
+        let date = chrono::Local
+            .timestamp_millis_opt(input.end_param)
+            .single()
+            .map(|dt| dt.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        if !date.is_empty() {
+            suffix.push(format!("至 {date}"));
+        }
+    }
+    if suffix.is_empty() {
+        base
+    } else {
+        format!("{base}（{}）", suffix.join("，"))
+    }
+}

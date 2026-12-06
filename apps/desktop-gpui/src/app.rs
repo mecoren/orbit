@@ -453,6 +453,8 @@ pub struct OrbitApp {
     qa_priority: Option<i32>,
     qa_project: Option<i64>,
     qa_reminder: Option<i64>,
+    /// 快速添加预览 chips 的逐项取消集合（due/priority/project/label/duration/repeat/reminder）。
+    qa_dismissed: HashSet<String>,
     selected_task: Option<i64>,
     details_open: bool,
     /// 详情面板宽度（Argus 可拖 248–520；默认 348，落盘 settings.json）。
@@ -722,6 +724,7 @@ impl OrbitApp {
             qa_priority: None,
             qa_project: None,
             qa_reminder: None,
+            qa_dismissed: HashSet::new(),
             selected_task: None,
             details_open: true,
             details_width: theme::clamp_details_width(settings.details_width),
@@ -855,6 +858,9 @@ impl OrbitApp {
             |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = event {
                     this.submit_quick_add(window, cx);
+                } else if let InputEvent::Change = event {
+                    this.qa_dismissed.clear();
+                    cx.notify();
                 }
             },
         ));
@@ -1597,6 +1603,9 @@ impl OrbitApp {
             Selection::Project(id) => Some(id),
             _ => None,
         };
+        // 视图默认：显式日期（日历右键）优先，其余按当前快捷视图补（Tauri 同序）。
+        let (view_due, view_my_day, view_favorite) = self.view_create_defaults();
+        let default_due = default_due.or(view_due);
         view.update(cx, |drawer, cx| {
             drawer.open(
                 pool,
@@ -1605,6 +1614,8 @@ impl OrbitApp {
                 default_project,
                 default_due,
                 default_start,
+                view_my_day,
+                view_favorite,
                 preset,
                 window,
                 cx,
@@ -2433,6 +2444,143 @@ impl OrbitApp {
         cx.notify();
     }
 
+    /// 当前视图新建默认值（截止 / 我的一天 / 收藏）；纯逻辑在 `state::quick_view_create_defaults`。
+    fn view_create_defaults(&self) -> (Option<i64>, Option<i64>, bool) {
+        match self.selection {
+            Selection::QuickView(view) => state::quick_view_create_defaults(view, self.now_ms()),
+            _ => (None, None, false),
+        }
+    }
+
+    /// 快速添加预览 chips（解析结果 + 手动弹层 + 视图默认）。
+    ///
+    /// 每枚 chip 的 × 只把对应字段加入 `qa_dismissed`（提交时按 None/空处理），
+    /// 不重写输入框文本；继续输入会清空取消集合（重新按当前文本解析）。
+    fn quick_add_chips(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let raw = self.quick_add.read(cx).value().to_string();
+        if raw.trim().is_empty() {
+            return None;
+        }
+        let snapshot = self.snapshot.as_ref()?;
+        let projects: Vec<quick_add::ProjectRef> = snapshot
+            .projects
+            .iter()
+            .map(|project| quick_add::ProjectRef {
+                id: project.id,
+                title: project.title.clone(),
+            })
+            .collect();
+        let labels: Vec<quick_add::LabelRef> = snapshot
+            .labels
+            .iter()
+            .map(|label| quick_add::LabelRef {
+                id: label.id,
+                title: label.title.clone(),
+            })
+            .collect();
+        let parsed = quick_add::parse_quick_input(
+            &raw,
+            &QuickInputContext {
+                projects: &projects,
+                labels: &labels,
+                now_ms: self.now_ms(),
+            },
+        );
+        let (view_due, _, _) = self.view_create_defaults();
+        let mut chips: Vec<(&'static str, String)> = Vec::new();
+        if !self.qa_dismissed.contains("due")
+            && let Some(due) = parsed.due_date.or(self.qa_due).or(view_due)
+        {
+            chips.push(("due", date_utils::format_due_label(due, self.now_ms())));
+        }
+        let priority = if parsed.priority > 0 {
+            Some(parsed.priority)
+        } else {
+            self.qa_priority
+        };
+        if !self.qa_dismissed.contains("priority")
+            && let Some(priority) = priority
+        {
+            chips.push((
+                "priority",
+                crate::state::PRIORITY_LABELS[priority.clamp(0, 5) as usize].to_string(),
+            ));
+        }
+        if !self.qa_dismissed.contains("project")
+            && let Some(project_id) = parsed.project_id.or(self.qa_project)
+            && let Some(project) = snapshot.projects.iter().find(|p| p.id == project_id)
+        {
+            chips.push(("project", project.title.clone()));
+        }
+        if !self.qa_dismissed.contains("label") && !parsed.label_ids.is_empty() {
+            let names: Vec<&str> = parsed
+                .label_ids
+                .iter()
+                .filter_map(|id| {
+                    snapshot
+                        .labels
+                        .iter()
+                        .find(|label| label.id == *id)
+                        .map(|label| label.title.as_str())
+                })
+                .collect();
+            if !names.is_empty() {
+                chips.push(("label", names.join("、")));
+            }
+        }
+        if !self.qa_dismissed.contains("duration")
+            && let Some(minutes) = parsed.duration_minutes
+        {
+            chips.push(("duration", format!("{minutes} 分钟")));
+        }
+        if !self.qa_dismissed.contains("repeat")
+            && let Some(repeat) = parsed.repeat
+        {
+            chips.push((
+                "repeat",
+                logic::repeat_label(logic::RepeatLabelInput {
+                    mode: repeat.mode,
+                    after: repeat.after as i64,
+                    weekdays: repeat.weekdays,
+                    ..Default::default()
+                }),
+            ));
+        }
+        if !self.qa_dismissed.contains("reminder")
+            && let Some(remind_at) = self.qa_reminder
+            && let Some(dt) = Local.timestamp_millis_opt(remind_at).single()
+        {
+            chips.push(("reminder", format!("提醒 {}", dt.format("%m-%d %H:%M"))));
+        }
+        if chips.is_empty() {
+            return None;
+        }
+        let mut row = div().flex().items_center().gap(px(4.)).h(px(22.));
+        for (key, label) in chips {
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("qa-chip-{key}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .h(px(20.))
+                    .px(px(6.))
+                    .rounded(px(4.))
+                    .bg(p.accent_soft())
+                    .text_size(px(FONT_TINY))
+                    .text_color(p.accent)
+                    .cursor_pointer()
+                    .child(label)
+                    .child(widgets::icon(icons::X, 10., p.accent))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.qa_dismissed.insert(key.to_string());
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(row.into_any_element())
+    }
+
     fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.quick_add.read(cx).value().to_string();
         let raw = raw.trim().to_string();
@@ -2472,24 +2620,53 @@ impl OrbitApp {
             cx.notify();
             return;
         }
-        // 快速添加里的项目命中优先；未命中且当前选中项目时落回当前项目；
-        // 再退到手动弹层选择（NLP > 弹层 > 视图默认）。
+        // 注入优先级：NLP 显式值 > 手动弹层 > 当前视图默认（Tauri
+        // `view-create-defaults.ts` 同口径；避免新建后立刻从当前视图消失）。
+        let (view_due, view_my_day, view_favorite) = self.view_create_defaults();
+        let dismissed = self.qa_dismissed.clone();
         let fallback_project = match self.selection {
             Selection::Project(id) => Some(id),
             _ => None,
         };
-        let project_id = parsed.project_id.or(self.qa_project).or(fallback_project);
-        let due_date = parsed.due_date.or(self.qa_due);
-        let priority = if parsed.priority > 0 {
+        let project_id = if dismissed.contains("project") {
+            None
+        } else {
+            parsed.project_id.or(self.qa_project).or(fallback_project)
+        };
+        let due_date = if dismissed.contains("due") {
+            None
+        } else {
+            parsed.due_date.or(self.qa_due).or(view_due)
+        };
+        let priority = if dismissed.contains("priority") {
+            0
+        } else if parsed.priority > 0 {
             parsed.priority
         } else {
             self.qa_priority.unwrap_or(0)
         };
-        let reminder_at = self.qa_reminder;
-        let repeat = parsed
-            .repeat
-            .map(|repeat| (repeat.mode, repeat.after, repeat.weekdays));
-        let label_ids = parsed.label_ids.clone();
+        let reminder_at = if dismissed.contains("reminder") {
+            None
+        } else {
+            self.qa_reminder
+        };
+        let repeat = if dismissed.contains("repeat") {
+            None
+        } else {
+            parsed
+                .repeat
+                .map(|repeat| (repeat.mode, repeat.after, repeat.weekdays))
+        };
+        let duration_minutes = if dismissed.contains("duration") {
+            None
+        } else {
+            parsed.duration_minutes
+        };
+        let label_ids = if dismissed.contains("label") {
+            Vec::new()
+        } else {
+            parsed.label_ids.clone()
+        };
 
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
@@ -2502,8 +2679,10 @@ impl OrbitApp {
                         due_date,
                         None,
                         if priority > 0 { Some(priority) } else { None },
-                        parsed.duration_minutes,
+                        duration_minutes,
                         repeat,
+                        view_my_day,
+                        view_favorite,
                     )
                     .await?;
                     for label_id in label_ids {
@@ -2534,6 +2713,7 @@ impl OrbitApp {
                         this.qa_priority = None;
                         this.qa_project = None;
                         this.qa_reminder = None;
+                        this.qa_dismissed.clear();
                         this.notice = Some("已添加任务".into());
                         this.reload(cx);
                         cx.notify();
@@ -4494,6 +4674,17 @@ impl OrbitApp {
                     .sum::<i64>()
             })
             .unwrap_or(0);
+        // 待回顾角标（与 core `review_due_day_index` 同口径；暂缓只往后推）。
+        let today_index = Local
+            .timestamp_millis_opt(self.now_ms())
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive()
+            .num_days_from_ce() as i64
+            - 719_163;
+        let review_due =
+            orbit_core::api::project_review_api::review_due_day_index(project, today_index)
+                .is_some_and(|due| due <= today_index);
         let fg = if selected { p.ink } else { p.muted };
 
         let mut row = div()
@@ -4565,6 +4756,9 @@ impl OrbitApp {
                 .truncate()
                 .child(project.title.clone()),
         );
+        if review_due {
+            row = row.child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(p.accent));
+        }
         if count > 0 {
             row = row.child(
                 div()
@@ -5367,7 +5561,14 @@ impl OrbitApp {
             .child(self.quick_add_tools(&p, cx))
             .child(widgets::kbd(&p, "Enter"));
         header = header.child(quick);
-        header.children(extra)
+        let header = header.children(extra);
+        let chips = self.quick_add_chips(&p, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(header)
+            .when_some(chips, |column, chips| column.child(chips))
     }
 
     /// 快速添加右侧四个弹层（日期 / 提醒 / 优先级 / 项目）。
@@ -9486,10 +9687,20 @@ impl OrbitApp {
                         .w(px(150.))
                         .text_size(px(FONT_TINY))
                         .text_color(if expired { p.danger } else { p.faint })
-                        .child(if expired {
+                        .child(if self.trash_retention <= 0 {
+                            deleted
+                        } else if expired {
                             format!("{deleted} · 已过期")
                         } else {
-                            deleted
+                            let remaining = task
+                                .deleted_at
+                                .map(|at| self.trash_retention - (self.now_ms() - at) / DAY_MS);
+                            match remaining {
+                                Some(days) if days > 0 => {
+                                    format!("{deleted} · 剩 {days} 天")
+                                }
+                                _ => deleted,
+                            }
                         }),
                 )
                 .child(

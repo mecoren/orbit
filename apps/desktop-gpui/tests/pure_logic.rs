@@ -961,3 +961,115 @@ fn plan_project_drop_rejects_empty_uuid_parent_and_self() {
     assert!(project_tree::plan_project_drop(&projects, 1, 1, 0.).is_none());
     assert!(project_tree::plan_project_drop(&projects, 1, 99, 0.).is_none());
 }
+
+// ── R6 重复规则摘要（18l）──────────────────────────────────────────────
+
+fn repeat_label(input: logic::RepeatLabelInput) -> String {
+    logic::repeat_label(input)
+}
+
+#[test]
+fn repeat_label_covers_all_modes_and_extensions() {
+    assert_eq!(repeat_label(logic::RepeatLabelInput::default()), "不重复");
+    assert_eq!(
+        repeat_label(logic::RepeatLabelInput {
+            mode: 1,
+            after: 1,
+            ..Default::default()
+        }),
+        "每天"
+    );
+    assert_eq!(
+        repeat_label(logic::RepeatLabelInput {
+            mode: 1,
+            after: 3,
+            ..Default::default()
+        }),
+        "每 3 天"
+    );
+    assert_eq!(
+        repeat_label(logic::RepeatLabelInput {
+            mode: 2,
+            after: 1,
+            weekdays: 0b000101,
+            ..Default::default()
+        }),
+        "每周一三"
+    );
+    assert_eq!(
+        repeat_label(logic::RepeatLabelInput {
+            mode: 3,
+            after: 1,
+            weekdays: 1,
+            month_mode: 1,
+            nth_week: 2,
+            ..Default::default()
+        }),
+        "每月第 2 个周一"
+    );
+    assert_eq!(
+        repeat_label(logic::RepeatLabelInput {
+            mode: 4,
+            after: 2,
+            ..Default::default()
+        }),
+        "每 2 年"
+    );
+}
+
+#[test]
+fn repeat_label_appends_end_and_from_done_suffix() {
+    assert_eq!(
+        repeat_label(logic::RepeatLabelInput {
+            mode: 1,
+            after: 1,
+            end_type: 2,
+            end_param: 5,
+            from_done: 1,
+            ..Default::default()
+        }),
+        "每天（按完成日，剩 5 次）"
+    );
+}
+
+// ── R7 视图新建默认值（18l）──────────────────────────────────────────
+
+#[test]
+fn quick_view_create_defaults_match_tauri() {
+    let now = date_utils::start_of_day(1_700_000_000_000) + 10 * 3_600_000;
+    let midnight = date_utils::start_of_day(now);
+    assert_eq!(
+        state::quick_view_create_defaults(state::QuickView::MyDay, now),
+        (None, Some(midnight), false)
+    );
+    assert_eq!(
+        state::quick_view_create_defaults(state::QuickView::Today, now),
+        (Some(midnight + 18 * 3_600_000), None, false)
+    );
+    assert_eq!(
+        state::quick_view_create_defaults(state::QuickView::Planned, now),
+        (Some(midnight + 18 * 3_600_000), None, false)
+    );
+    assert_eq!(
+        state::quick_view_create_defaults(state::QuickView::Favorite, now),
+        (None, None, true)
+    );
+    assert_eq!(
+        state::quick_view_create_defaults(state::QuickView::All, now),
+        (None, None, false)
+    );
+    // 周视图：周一~周五锚当周周五，周末锚周日，时刻统一 18:00。
+    let monday = date_utils::start_of_week(now);
+    let (week_due, _, _) = state::quick_view_create_defaults(state::QuickView::Week, now);
+    let week_due = week_due.unwrap();
+    assert!(week_due >= monday + 4 * 86_400_000);
+    assert_eq!(
+        chrono::Local
+            .timestamp_millis_opt(week_due)
+            .single()
+            .unwrap()
+            .format("%H:%M")
+            .to_string(),
+        "18:00"
+    );
+}

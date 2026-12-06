@@ -37,6 +37,7 @@ use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
+use crate::views::repeat_editor::{RepeatDraft, RepeatEditor, RepeatEditorEvent};
 
 /// 抽屉宽度：规格 max-w-xl = 576px，取 560 留出圆角观感（与详情抽屉同档）。
 const DRAWER_WIDTH: f32 = 560.0;
@@ -178,10 +179,21 @@ pub struct CreateDrawer {
     status: String,
     due_date: Option<i64>,
     start_date: Option<i64>,
+    /// 视图默认注入：我的一天日期 / 收藏标记（Tauri view-create-defaults 同口径）。
+    my_day_date: Option<i64>,
+    is_favorite: bool,
     /// 重复规则：mode 0=不重复 / 1=天 / 2=周 / 3=月 / 4=年；weekdays 仅每周档。
     repeat_mode: i32,
     repeat_after: i64,
     repeat_weekdays: i32,
+    repeat_end_type: i32,
+    repeat_end_param: i64,
+    repeat_from_done: i32,
+    repeat_month_mode: i32,
+    repeat_nth_week: i32,
+    /// 完整重复规则编辑器（内联卡片；与详情共用）。
+    repeat_editor: Entity<RepeatEditor>,
+    repeat_open: bool,
     submitting: bool,
     error: Option<String>,
     confirm_discard: bool,
@@ -202,6 +214,7 @@ impl CreateDrawer {
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
         let date_picker = cx.new(DatePicker::new);
+        let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
 
         let mut this = Self {
             handle,
@@ -226,9 +239,18 @@ impl CreateDrawer {
             status: "pending".to_string(),
             due_date: None,
             start_date: None,
+            my_day_date: None,
+            is_favorite: false,
             repeat_mode: 0,
             repeat_after: 1,
             repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            repeat_editor: repeat_editor.clone(),
+            repeat_open: false,
             submitting: false,
             error: None,
             confirm_discard: false,
@@ -268,6 +290,18 @@ impl CreateDrawer {
             },
         );
         this.subscriptions.push(picker_sub);
+        let repeat_sub = cx.subscribe_in(
+            &repeat_editor,
+            window,
+            |this, _, event: &RepeatEditorEvent, _window, cx| {
+                this.repeat_open = false;
+                if let RepeatEditorEvent::Applied(draft) = event {
+                    this.set_repeat_full(*draft, cx);
+                }
+                cx.notify();
+            },
+        );
+        this.subscriptions.push(repeat_sub);
         this
     }
 
@@ -282,6 +316,8 @@ impl CreateDrawer {
         default_project: Option<i64>,
         default_due: Option<i64>,
         default_start: Option<i64>,
+        default_my_day: Option<i64>,
+        default_favorite: bool,
         preset: Option<logic::TemplatePayload>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -293,11 +329,19 @@ impl CreateDrawer {
         self.project_id = default_project;
         self.due_date = default_due;
         self.start_date = default_start.or_else(|| Some(logic::today_zero()));
+        self.my_day_date = default_my_day;
+        self.is_favorite = default_favorite;
         self.priority = 0;
         self.status = "pending".to_string();
         self.repeat_mode = 0;
         self.repeat_after = 1;
         self.repeat_weekdays = 0;
+        self.repeat_end_type = 0;
+        self.repeat_end_param = 0;
+        self.repeat_from_done = 0;
+        self.repeat_month_mode = 0;
+        self.repeat_nth_week = 0;
+        self.repeat_open = false;
         self.selected_labels.clear();
         self.subtasks.clear();
         self.reminder_at = None;
@@ -438,7 +482,15 @@ impl CreateDrawer {
             duration_minutes: parse_duration_minutes(&self.duration.read(cx).value()),
             repeat_mode: (self.repeat_mode != 0).then_some(self.repeat_mode),
             repeat_after: (self.repeat_mode != 0).then_some(self.repeat_after.max(1)),
-            repeat_weekdays: (self.repeat_mode == 2).then_some(self.repeat_weekdays),
+            repeat_weekdays: (self.repeat_mode == 2 || self.repeat_mode == 3)
+                .then_some(self.repeat_weekdays),
+            repeat_end_type: (self.repeat_mode != 0).then_some(self.repeat_end_type),
+            repeat_end_param: (self.repeat_mode != 0).then_some(self.repeat_end_param),
+            repeat_from_done: (self.repeat_mode != 0).then_some(self.repeat_from_done),
+            repeat_month_mode: (self.repeat_mode == 3).then_some(self.repeat_month_mode),
+            repeat_nth_week: (self.repeat_mode == 3).then_some(self.repeat_nth_week),
+            my_day_date: self.my_day_date,
+            is_favorite: self.is_favorite.then_some(1),
             ..Default::default()
         };
         let label_ids = self.selected_labels.clone();
@@ -560,9 +612,26 @@ impl CreateDrawer {
     /// 重复规则：mode 0=不重复 / 1=天 / 2=周 / 3=月 / 4=年，
     /// weekdays 是 bit0=周一 … bit6=周日的掩码（仅每周档）。
     fn set_repeat(&mut self, mode: i32, after: i64, weekdays: i32, cx: &mut Context<Self>) {
-        self.repeat_mode = mode;
-        self.repeat_after = after.max(1);
-        self.repeat_weekdays = weekdays;
+        self.set_repeat_full(
+            RepeatDraft {
+                mode,
+                after: after.max(1),
+                weekdays,
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
+    fn set_repeat_full(&mut self, draft: RepeatDraft, cx: &mut Context<Self>) {
+        self.repeat_mode = draft.mode;
+        self.repeat_after = draft.after.max(1);
+        self.repeat_weekdays = draft.weekdays;
+        self.repeat_end_type = draft.end_type;
+        self.repeat_end_param = draft.end_param;
+        self.repeat_from_done = draft.from_done;
+        self.repeat_month_mode = draft.month_mode;
+        self.repeat_nth_week = draft.nth_week;
         cx.notify();
     }
 
@@ -1027,6 +1096,16 @@ impl CreateDrawer {
 
         let repeat_mode = self.repeat_mode;
         let repeat_weekdays = self.repeat_weekdays;
+        let repeat_draft = RepeatDraft {
+            mode: self.repeat_mode,
+            after: self.repeat_after,
+            weekdays: self.repeat_weekdays,
+            end_type: self.repeat_end_type,
+            end_param: self.repeat_end_param,
+            from_done: self.repeat_from_done,
+            month_mode: self.repeat_month_mode,
+            nth_week: self.repeat_nth_week,
+        };
         let repeat_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (mode, label) in [
                 (0, "不重复"),
@@ -1065,16 +1144,20 @@ impl CreateDrawer {
                         }),
                 );
             }
+            menu = menu.item(OrbitMenuItem::separator());
+            let entity = entity.clone();
+            let draft = repeat_draft;
+            menu = menu.item(OrbitMenuItem::new("完整规则…").on_click(move |window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.repeat_open = true;
+                    let editor = this.repeat_editor.clone();
+                    editor.update(cx, |editor, cx| editor.set_draft(draft, window, cx));
+                    cx.notify();
+                });
+            }));
             menu
         };
-        let repeat_text = match repeat_mode {
-            1 => "每天",
-            2 if repeat_weekdays != 0 => "每周（指定星期）",
-            2 => "每周",
-            3 => "每月",
-            4 => "每年",
-            _ => "不重复",
-        };
+        let repeat_text = repeat_draft.label();
         let repeat_cell = Self::info_cell(
             p,
             "icons/repeat.svg",
@@ -1116,13 +1199,22 @@ impl CreateDrawer {
                     .child(start_cell)
                     .child(duration_cell),
             )
-            .child(
+            .child({
+                let editor = self.repeat_editor.clone();
+                let open = self.repeat_open;
                 div()
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap(px(SPACE_XS))
-                    .child(repeat_cell),
-            )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_XS))
+                            .child(repeat_cell),
+                    )
+                    .when(open, |col| col.child(editor))
+            })
             .into_any_element()
     }
 

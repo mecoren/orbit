@@ -519,6 +519,8 @@ pub async fn create_task_full(
     priority: Option<i32>,
     duration_minutes: Option<i64>,
     repeat: Option<(i32, i32, i32)>,
+    my_day_date: Option<i64>,
+    favorite: bool,
 ) -> Result<i64, String> {
     let input = TodoTaskCreateInput {
         title,
@@ -530,6 +532,8 @@ pub async fn create_task_full(
         repeat_mode: repeat.map(|(mode, _, _)| mode),
         repeat_after: repeat.map(|(_, after, _)| after as i64),
         repeat_weekdays: repeat.map(|(_, _, weekdays)| weekdays),
+        my_day_date,
+        is_favorite: favorite.then_some(1),
         ..Default::default()
     };
     let task = business_api::create_todo_task(pool, &input)

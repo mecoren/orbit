@@ -405,3 +405,33 @@ mod tests {
         assert_eq!(ViewMode::Matrix.next(), ViewMode::List);
     }
 }
+
+/// 快捷视图新建默认值（截止 / 我的一天 / 收藏），对齐 Tauri
+/// `shared/view-create-defaults.ts`：MyDay 只加标记；Today/Planned 落今天 18:00
+/// （否则建完即从视图消失）；Week 落当周周五 18:00（周末落周日 18:00）；
+/// Favorite 只加收藏标记。`now_ms` 为本机当前时刻。
+pub fn quick_view_create_defaults(
+    view: QuickView,
+    now_ms: i64,
+) -> (Option<i64>, Option<i64>, bool) {
+    use chrono::{Datelike as _, Local, TimeZone as _};
+    let day = 86_400_000;
+    let midnight = crate::date_utils::start_of_day(now_ms);
+    match view {
+        QuickView::MyDay => (None, Some(midnight), false),
+        QuickView::Today | QuickView::Planned => (Some(midnight + 18 * 3_600_000), None, false),
+        QuickView::Week => {
+            let weekday = Local
+                .timestamp_millis_opt(midnight)
+                .single()
+                .map(|dt| dt.weekday().num_days_from_monday())
+                .unwrap_or(0);
+            let offset = if weekday <= 4 { 4 } else { 6 };
+            let due =
+                crate::date_utils::start_of_week(midnight) + offset as i64 * day + 18 * 3_600_000;
+            (Some(due), None, false)
+        }
+        QuickView::Favorite => (None, None, true),
+        _ => (None, None, false),
+    }
+}

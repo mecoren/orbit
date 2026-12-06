@@ -111,9 +111,17 @@ impl Conditions {
         serde_json::Value::Object(map).to_string()
     }
 
-    /// 解析已存筛选器的 conditions JSON；损坏/缺键按「不过滤」降级。
-    fn from_json(raw: &str) -> Self {
-        let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    /// 严格解析：JSON 损坏/不是对象 → Err（编辑入口据此提示，不静默丢条件）。
+    fn parse_json(raw: &str) -> Result<Self, String> {
+        let value: serde_json::Value =
+            serde_json::from_str(raw).map_err(|error| format!("条件 JSON 损坏：{error}"))?;
+        if !value.is_object() {
+            return Err("条件 JSON 不是对象".to_string());
+        }
+        Ok(Self::from_value(&value))
+    }
+
+    fn from_value(value: &serde_json::Value) -> Self {
         let object = value.as_object();
         let number = |key: &str| object.and_then(|map| map.get(key)).and_then(|v| v.as_i64());
         let boolean = |key: &str| {
@@ -895,7 +903,21 @@ impl Render for SavedFilterDialog {
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| {
                                     this.renaming = Some(id);
-                                    this.conditions = Conditions::from_json(&conditions_raw);
+                                    match Conditions::parse_json(&conditions_raw) {
+                                        Ok(conditions) => {
+                                            this.conditions = conditions;
+                                            this.message = None;
+                                        }
+                                        Err(error) => {
+                                            this.conditions = Conditions::default();
+                                            this.message = Some(
+                                                format!(
+                                                    "{error}，已按空条件打开，保存后覆盖旧条件"
+                                                )
+                                                .into(),
+                                            );
+                                        }
+                                    }
                                     this.name_input.update(cx, |state, cx| {
                                         state.set_value(name.clone(), window, cx)
                                     });

@@ -26,6 +26,7 @@ use crate::ui::tokens::{
 };
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
+use crate::views::repeat_editor::{RepeatDraft, RepeatEditor, RepeatEditorEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::popover::Popover;
@@ -207,33 +208,19 @@ fn format_duration(minutes: Option<i64>) -> Option<String> {
 
 /// 重复规则摘要（属性行展示；编辑走同行下拉菜单）。
 fn repeat_summary(task: &TodoTask) -> Option<String> {
-    let names = ["一", "二", "三", "四", "五", "六", "日"];
-    let mut text = match task.repeat_mode {
-        1 => "每天".to_string(),
-        2 => {
-            let mut days = String::new();
-            for (bit, name) in names.iter().enumerate() {
-                if task.repeat_weekdays & (1 << bit) != 0 {
-                    if !days.is_empty() {
-                        days.push('、');
-                    }
-                    days.push_str(name);
-                }
-            }
-            if days.is_empty() {
-                "每周".to_string()
-            } else {
-                format!("每周{days}")
-            }
-        }
-        3 => "每月".to_string(),
-        4 => "每年".to_string(),
-        _ => return None,
-    };
-    if task.repeat_after > 0 {
-        text.push_str(&format!("（完成后 {} 天）", task.repeat_after));
+    if task.repeat_mode == 0 {
+        return None;
     }
-    Some(text)
+    Some(logic::repeat_label(logic::RepeatLabelInput {
+        mode: task.repeat_mode,
+        after: task.repeat_after,
+        weekdays: task.repeat_weekdays,
+        end_type: task.repeat_end_type,
+        end_param: task.repeat_end_param,
+        from_done: task.repeat_from_done,
+        month_mode: task.repeat_month_mode,
+        nth_week: task.repeat_nth_week,
+    }))
 }
 
 /// 快捷日期档（「自定义…」打开完整日期时间选择器）：今天/明天/下周 18:00 + 清除。
@@ -410,6 +397,10 @@ pub struct DetailDrawer {
     preview_image: Option<(String, Arc<gpui_kit::RenderImage>, u32, u32)>,
     /// 附件上传/预览进行中（防重入，按钮置灰）。
     attachment_busy: bool,
+    /// 重复规则完整编辑器（内联卡片；详情与新建共用同一实体实现）。
+    repeat_editor: Entity<RepeatEditor>,
+    /// 重复编辑器是否展开。
+    repeat_open: bool,
     /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
     date_picker: Entity<DatePicker>,
     picker_due: bool,
@@ -434,6 +425,7 @@ impl DetailDrawer {
             cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
         let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
         let date_picker = cx.new(DatePicker::new);
+        let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
         let mut this = Self {
             handle,
             app,
@@ -476,6 +468,8 @@ impl DetailDrawer {
             attachment_confirm: None,
             preview_image: None,
             attachment_busy: false,
+            repeat_editor: repeat_editor.clone(),
+            repeat_open: false,
             date_picker: date_picker.clone(),
             picker_due: true,
             subscriptions: Vec::new(),
@@ -525,6 +519,18 @@ impl DetailDrawer {
             },
         );
         this.subscriptions.push(picker_sub);
+        let repeat_sub = cx.subscribe_in(
+            &repeat_editor,
+            window,
+            |this, _, event: &RepeatEditorEvent, _window, cx| {
+                this.repeat_open = false;
+                if let RepeatEditorEvent::Applied(draft) = event {
+                    this.set_repeat_full(*draft, cx);
+                }
+                cx.notify();
+            },
+        );
+        this.subscriptions.push(repeat_sub);
         this
     }
 
@@ -580,6 +586,7 @@ impl DetailDrawer {
         self.reminder_confirm = None;
         self.reminder_constant = false;
         self.reminder_interval_min = 5;
+        self.repeat_open = false;
 
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
@@ -825,10 +832,33 @@ impl DetailDrawer {
     /// 重复规则：`mode` 0=不重复 / 1=天 / 2=周 / 3=月 / 4=年；
     /// `weekdays` 是 bit0=周一 … bit6=周日的掩码（仅每周档使用）。
     fn set_repeat(&mut self, mode: i32, after: i64, weekdays: i32, cx: &mut Context<Self>) {
+        // 快捷预设 = 基础语义：扩展字段清零（与 Tauri RepeatEditor.pick 同口径）。
+        self.set_repeat_full(
+            RepeatDraft {
+                mode,
+                after: after.max(1),
+                weekdays,
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
+    /// 完整重复规则写入（模式/间隔/星期/结束方式/按完成日/月高级语义）。
+    fn set_repeat_full(&mut self, draft: RepeatDraft, cx: &mut Context<Self>) {
         let mut input = empty_update();
-        input.repeat_mode = Some(mode);
-        input.repeat_after = Some(after.max(1));
-        input.repeat_weekdays = Some(weekdays);
+        input.repeat_mode = Some(draft.mode);
+        input.repeat_after = Some(if draft.mode == 0 {
+            0
+        } else {
+            draft.after.max(1)
+        });
+        input.repeat_weekdays = Some(draft.weekdays);
+        input.repeat_end_type = Some(draft.end_type);
+        input.repeat_end_param = Some(draft.end_param);
+        input.repeat_from_done = Some(draft.from_done);
+        input.repeat_month_mode = Some(draft.month_mode);
+        input.repeat_nth_week = Some(draft.nth_week);
         self.update_task(input, cx);
     }
 
@@ -2558,6 +2588,7 @@ impl DetailDrawer {
 
         let repeat_text = repeat_summary(&task).unwrap_or_else(|| "不重复".to_string());
         let repeat_mode = task.repeat_mode;
+        let repeat_editor_draft = RepeatDraft::from_task(&task);
         let repeat_cell = Self::info_cell(
             p,
             "icons/repeat.svg",
@@ -2607,6 +2638,19 @@ impl DetailDrawer {
                                 }),
                         );
                     }
+                    menu = menu.item(OrbitMenuItem::separator());
+                    let entity = entity.clone();
+                    menu =
+                        menu.item(OrbitMenuItem::new("完整规则…").on_click(move |window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.repeat_open = true;
+                                let editor = this.repeat_editor.clone();
+                                editor.update(cx, |editor, cx| {
+                                    editor.set_draft(repeat_editor_draft, window, cx)
+                                });
+                                cx.notify();
+                            });
+                        }));
                     menu
                 },
                 cx,
@@ -2629,6 +2673,9 @@ impl DetailDrawer {
             .child(progress_cell)
             .child(finished_cell)
             .child(repeat_cell)
+            .when(self.repeat_open, |card| {
+                card.child(self.repeat_editor.clone())
+            })
             .into_any_element()
     }
 

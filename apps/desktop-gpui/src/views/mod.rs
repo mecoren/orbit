@@ -6,6 +6,7 @@ pub mod kanban;
 pub mod label_manager;
 pub mod matrix;
 pub mod plan_day;
+pub mod repeat_editor;
 pub mod review;
 pub mod saved_filter;
 pub mod search;
