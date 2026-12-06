@@ -25,6 +25,26 @@
 
 ## [Unreleased]
 
+### 新增：GPUI 18j Argus 字面对齐（2026-12-06）
+
+- 组件原语按 Argus 源码重定：滚动条 10px 透明槽 + 4→6px 拇指；自绘弹出菜单
+  （行 30 / 圆角 8 / 最小宽 220 / 无投影 / 子菜单 250ms / 键鼠导航）替换全部
+  `PopupMenu`/`DropdownMenu`/`ContextMenu`；输入框承载、焦点环、40×20 开关、
+  12px tooltip 与 Plain 按钮底部强边。
+- 动效接线：页面切换 250ms 32px 滑入、页签指示条 250ms 滑动、菜单 167ms
+  scale .96、对话框 scrim/卡面淡入、撤销 toast 250ms 上移；全部走 reduced-motion。
+- 壳层几何切 Argus 源码值：列表/表格行 30、表头 34、状态栏 31（12px）、
+  侧导航行 36/圆角 4/`hover_strong`、页签指示条 16×3 距底 2；设置页导航 184。
+- 详情面板 248–520 可拖（双击复位、宽度落盘、开合 167ms 过渡）。
+- Tauri 功能长尾：详情 Ctrl+V 剪贴板图片、系统文件拖入附件区、列表 TodayStrip
+  （今日已达成/今日已排）、标题栏云同步状态入口。
+- 性能：统计卡/行高/行计数/DB 模式缓存；20k 任务滚动 render p50 0.67–1.15ms、
+  p95 1.95–2.06ms（优化前 14.6–18.8ms），WS 101.5MB，空闲 0.047–0.109s/5s；
+  新增 `scripts/perf-probe.ps1` 与 `ORBIT_FRAME_TRACE`。
+- 验收：纯逻辑 42 passed、clippy/fmt 绿、几何断言切新基线（status 31/row 30/
+  table_header 34）、42 场景亮暗截图。Argus release 在未提权会话需要管理员任务
+  管理器助手，同口径启动/内存不可测（已登记），滚动帧与其文档 2.3ms 同档。
+
 ### 新增：GPUI 桌面壳最终交付收口（2026-12-05 起，12-06 G19 收尾）
 
 - 同步恢复闭环：密钥包导出/导入、v1→v2 升级、云端 rekey，以及 `[key_mismatch]`

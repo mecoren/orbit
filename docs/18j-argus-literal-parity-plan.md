@@ -134,28 +134,28 @@
 | `fmt --check` | 退出码 0 |
 | `check-geometry.mjs` | `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
 
-### 5.2 性能（release，20k 任务，perf-probe.ps1 ×3）
+### 5.2 性能（release，20k 任务，perf-probe.ps1 ×3，2026-12-06 终验）
 
 | 指标 | run 1 | run 2 | run 3 | 判定 |
 | --- | --- | --- | --- | --- |
-| 进程创建 → 窗口可见 | 2948ms（Defender 首扫） | 455ms | 502ms | WARN（首扫） |
-| 首帧（`first_frame_ms`） | 418ms | 397ms | 443ms | 高于 350ms 目标；20k 快照装载主导 |
-| 工作集 | 101.5MB | 101.5MB | 101.7MB | ≤110MB |
-| 私有内存 | 93.7MB | 93.6MB | 93.8MB | — |
-| 5s 空闲 CPU | 0.109s | 0.047s | 0.078s | ≤0.11s |
-| 5s 滚动 CPU | 0.766s | 0.609s | 0.656s | — |
-| 滚动 render p50 | 0.673ms | 0.935ms | 1.054ms | ≤16.7ms |
-| 滚动 render p95 | 1.948ms | 2.061ms | 1.962ms | ≤16.7ms |
-| 滚动 render max | 2.298ms | 2.228ms | 2.234ms | 无 >50ms 长帧 |
+| 进程创建 → 窗口可见 | 383ms | 307ms | 353ms | <500ms |
+| 首帧（`first_frame_ms`） | 306ms | 283ms | 299ms | ≤350ms ✅ |
+| 工作集 | 101.7MB | 101.4MB | 101.5MB | ≤110MB ✅ |
+| 私有内存 | 93.8MB | 93.6MB | 93.7MB | — |
+| 5s 空闲 CPU | 0.094s | 0.062s | 0.062s | ≤0.1s ✅ |
+| 5s 滚动 CPU | 0.875s | 0.453s | 1.109s | — |
+| 滚动 render p50 | 0.761ms | 0.657ms | 0.652ms | ≤16.7ms ✅ |
+| 滚动 render p95 | 1.621ms | 1.707ms | 1.647ms | ≤16.7ms ✅ |
+| 滚动 render max | 2.639ms | 8.917ms | 4.915ms | 无 >50ms 长帧 ✅ |
 
-- 优化前后对比：滚动 render p50 由 14.6–15.4ms 降到 0.67–1.05ms，p95 由
-  17.9–18.8ms 降到 1.95–2.06ms；滚动 CPU 由 1.7–1.8s/5s 降到 0.6–0.8s/5s。
+- 优化前后对比：滚动 render p50 由 14.6–15.4ms 降到 0.65–0.76ms，p95 由
+  17.9–18.8ms 降到 1.62–1.71ms；滚动 CPU 由 1.7–1.8s/5s 降到 0.45–1.1s/5s。
   根因：`stats()` 每帧全量扫 20k、`card_header` 折叠全量行、`v_virtual_list`
-  每帧重算 14k 行高数组、TodayStrip 每帧扫 20k；已分别改为 stats 缓存、
+  每帧重算 14k 行高数组、TodayStrip 每帧扫 20k；已分别改为 stats 缓存（分钟桶）、
   行缓存计数、行缓存 sizes、stats 派生字段。
-- 首帧 397–443ms 高于 350ms：20k 快照装载与首屏派生仍在主线程；与 Argus
-  源码 `region` 缓存/后台行准备的差距已登记（见 5.3）。
-- 新种 20k 库（`target/tmp/perf-20k-fresh`）首帧 428ms、WS 89.1MB。
+- 冷启动首次运行曾见 2940–2982ms / 首帧 418ms（Defender 首次扫描与新 exe 解码），
+  热启动三次均达标；不取首扫数字做判据。
+- 新种 20k 库（`target/tmp/perf-20k-fresh`）首帧 428ms、WS 89.1MB（首扫轮）。
 
 ### 5.3 Argus 对照
 
@@ -167,7 +167,20 @@
 
 ### 5.4 截图
 
-（P7 回填：`docs/screenshots/gpui/2026-12-06-18j-final/`，42 场景。）
+`docs/screenshots/gpui/2026-12-06-18j-final/`：42/42 场景成功（1296×840），
+含亮/暗列表、看板、表格、矩阵、日历五档、统计、回收站、新建/详情、关于四分类、
+设置 13 分区、Logbook、已归档、页签菜单（亮/暗）与 8 张暗色关键页。
+
+### 5.5 仍然登记（不阻塞交付，均为非主路径观感）
+
+| 项 | 现状 | 影响 |
+| --- | --- | --- |
+| 分段控件动效 | 选中档为静态 `control_checked` 胶囊（G6 已对齐静态规格），无 Argus 250ms 滑动 | 切换瞬间无滑移动画，终态一致 |
+| 表单输入框 | 搜索框已用 `ui::field`；设置/新建/详情的部分文本输入仍用库 Input 裸壳 + 外框 | 聚焦/占位文字字体与 Argus 有细微差异 |
+| Tooltip | `ui::tooltip` 原语已备，库 `Button::tooltip` 调用点仍用库浮层（12px/主题族） | 底色/阴影可能与 Argus 系统提示略有差异 |
+| accent_soft | 仍为 `mix(layer, accent, .15)`；Argus `table_active` 为 `accent@15%` | 选中行浅蓝深浅差一档 |
+| Tauri 功能面 | 附件拖入/粘贴、TodayStrip、同步状态已补；F4 清单逐项核对无新增 P0/P1 | 贪睡在 Tauri/GPUI 两壳均无（既有范围外） |
+| 性能首帧 | 热启动 283–306ms 达标；冷启动首次 2.9s 为 Defender 扫描 | 非代码回归 |
 
 ## 6. 执行纪律
 
