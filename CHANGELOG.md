@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### 新增：GPUI 18k 复刻终验（2026-12-06）
+
+- 计划与基线：[`docs/18k-gpui-final-parity-plan.md`](docs/18k-gpui-final-parity-plan.md)
+  冻结 18j 之后剩余差距（分段控件、状态栏徽标、全局焦点环与 Tab、Toast 栈、
+  底部批量条与逾期顺延、项目拖拽），按 P0–P5 阶段施工；O1–O9 为完成判据。
+
 ### 新增：GPUI 18j Argus 字面对齐（2026-12-06）
 
 - 组件原语按 Argus 源码重定：滚动条 10px 透明槽 + 4→6px 拇指；自绘弹出菜单
