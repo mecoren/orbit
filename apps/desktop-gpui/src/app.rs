@@ -41,6 +41,7 @@ use crate::settings;
 use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode};
 use crate::theme::{self, Palette, mix};
 use crate::ui::menu::{MenuAnchor, MenuHost, MenuItem as OrbitMenuItem};
+use crate::ui::motion;
 use crate::ui::shell;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -367,6 +368,9 @@ pub struct OrbitApp {
     desc_preview_enabled: bool,
     desc_preview_delay_ms: u64,
     page: Page,
+    /// 页面切换序号/方向：驱动 250ms 32px 滑入动画（0 = 不播）。
+    page_seq: u64,
+    page_dir: f32,
     selection: Selection,
     phase: Phase,
     error: Option<SharedString>,
@@ -585,6 +589,8 @@ impl OrbitApp {
                     _ => None,
                 })
                 .unwrap_or(Page::Todo),
+            page_seq: 0,
+            page_dir: 1.,
             selection,
             phase: Phase::Checking,
             error: None,
@@ -3292,13 +3298,31 @@ impl OrbitApp {
             .child(shell::caption_buttons(&p, window.is_maximized()))
     }
 
-    fn page_bar(&self, cx: &mut Context<Self>) -> Div {
+    fn page_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = Palette::current(cx);
         let mut leading: Vec<AnyElement> = Vec::new();
-        for page in Page::ALL {
+        // Argus 指示条：16×3、页签间距 2、距底 2；按文本宽 + 水平 12 计算中心。
+        let mut widths: Vec<f32> = Vec::new();
+        let mut active_index = 0usize;
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            let width =
+                f32::from(theme::text_width(page.label(), px(FONT_SM), window, cx)) + 2. * SPACE_LG;
+            if self.page == page {
+                active_index = index;
+            }
+            widths.push(width);
             leading.push(
                 shell::tab(&p, page.id(), page.label(), self.page == page)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if this.page == page {
+                            return;
+                        }
+                        let old = Page::ALL
+                            .iter()
+                            .position(|candidate| *candidate == this.page)
+                            .unwrap_or(0) as f32;
+                        this.page_dir = if index as f32 >= old { 1. } else { -1. };
+                        this.page_seq += 1;
                         this.page = page;
                         if page == Page::Trash && !this.trash_loaded {
                             this.refresh_trash(cx);
@@ -3311,6 +3335,17 @@ impl OrbitApp {
                     .into_any_element(),
             );
         }
+        let indicator_x = widths[..active_index].iter().sum::<f32>()
+            + active_index as f32 * 2.
+            + widths[active_index] / 2.
+            - 8.;
+        let indicator_x = gpui_kit::base::motion::transition(
+            "page-tab-indicator",
+            indicator_x,
+            motion::transition_slow(),
+            window,
+            cx,
+        );
 
         let mut trailing: Vec<AnyElement> = Vec::new();
         if self.page == Page::Todo {
@@ -3359,7 +3394,24 @@ impl OrbitApp {
             .pl(px(12.))
             .pr(px(12.))
             .bg(p.background)
-            .child(div().flex().items_center().children(leading))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .children(leading)
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(indicator_x))
+                            .bottom(px(2.))
+                            .w(px(16.))
+                            .h(px(3.))
+                            .rounded(px(RADIUS_PILL))
+                            .bg(p.accent),
+                    ),
+            )
             .child(
                 div()
                     .flex_1()
@@ -8917,6 +8969,82 @@ impl OrbitApp {
         let message = confirm.message.clone();
         let label = confirm.label;
 
+        let scrim = div().absolute().inset_0().bg(p.scrim).with_animation(
+            "confirm-scrim-enter",
+            Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_out()),
+            |layer, delta| layer.opacity(delta),
+        );
+        let card = div()
+            .id("confirm-card")
+            .w(px(360.))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke_strong)
+            .bg(p.flyout)
+            .shadow(motion::dialog_shadow(p.dark))
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .child(
+                div()
+                    .text_size(px(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_XS))
+                    .text_color(p.muted)
+                    .child(message),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        widgets::button(p, "confirm-cancel", "取消", ButtonKind::Secondary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.confirm = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        widgets::button(p, "confirm-ok", label, ButtonKind::Danger).on_click(
+                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.confirm = None;
+                                match kind {
+                                    ConfirmKind::DeleteTask(id) => this.delete_task(id, cx),
+                                    ConfirmKind::DeleteSelected => this.delete_selected(cx),
+                                    ConfirmKind::Purge(id) => this.purge_task(id, cx),
+                                    ConfirmKind::PurgeAll => this.purge_all(cx),
+                                    ConfirmKind::PurgeSelected => {
+                                        let ids: Vec<i64> =
+                                            this.trash_selected.iter().copied().collect();
+                                        this.purge_many(ids, cx);
+                                    }
+                                    ConfirmKind::PurgeExpired => {
+                                        let ids = this.expired_trash_ids();
+                                        this.purge_expired(ids, cx);
+                                    }
+                                    ConfirmKind::DeleteProject(id) => {
+                                        this.delete_project_confirmed(id, cx)
+                                    }
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .with_animation(
+                "confirm-card-enter",
+                Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
+                |card, delta| card.opacity(delta),
+            );
         div()
             .id("confirm-overlay")
             .absolute()
@@ -8924,86 +9052,12 @@ impl OrbitApp {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.confirm = None;
                 cx.notify();
             }))
-            .child(
-                div()
-                    .id("confirm-card")
-                    .w(px(360.))
-                    .p(px(20.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .rounded(px(RADIUS_CARD))
-                    .border_1()
-                    .border_color(p.stroke_strong)
-                    .bg(p.flyout)
-                    .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
-                    .child(
-                        div()
-                            .text_size(px(FONT_SM))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(FONT_XS))
-                            .text_color(p.muted)
-                            .child(message),
-                    )
-                    .child(
-                        div()
-                            .mt(px(8.))
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                widgets::button(p, "confirm-cancel", "取消", ButtonKind::Secondary)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.confirm = None;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                widgets::button(p, "confirm-ok", label, ButtonKind::Danger)
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _window, cx| {
-                                            this.confirm = None;
-                                            match kind {
-                                                ConfirmKind::DeleteTask(id) => {
-                                                    this.delete_task(id, cx)
-                                                }
-                                                ConfirmKind::DeleteSelected => {
-                                                    this.delete_selected(cx)
-                                                }
-                                                ConfirmKind::Purge(id) => this.purge_task(id, cx),
-                                                ConfirmKind::PurgeAll => this.purge_all(cx),
-                                                ConfirmKind::PurgeSelected => {
-                                                    let ids: Vec<i64> = this
-                                                        .trash_selected
-                                                        .iter()
-                                                        .copied()
-                                                        .collect();
-                                                    this.purge_many(ids, cx);
-                                                }
-                                                ConfirmKind::PurgeExpired => {
-                                                    let ids = this.expired_trash_ids();
-                                                    this.purge_expired(ids, cx);
-                                                }
-                                                ConfirmKind::DeleteProject(id) => {
-                                                    this.delete_project_confirmed(id, cx)
-                                                }
-                                            }
-                                            cx.notify();
-                                        },
-                                    )),
-                            ),
-                    ),
-            )
+            .child(scrim)
+            .child(card)
             .into_any_element()
     }
 
@@ -9319,12 +9373,33 @@ impl Render for OrbitApp {
                     }
                     Page::About => self.about_page(cx),
                 };
+                // Argus 页面入场：250ms、32px 横移、无淡入；用相对 left 偏移
+                // （不改兄弟布局），切页序号为 0 时不播（首帧不进动画）。
+                let content: AnyElement = if self.page_seq == 0 {
+                    content
+                } else {
+                    let direction = self.page_dir;
+                    content
+                        .with_animation(
+                            ("page-enter", self.page_seq),
+                            Animation::new(motion::duration(motion::SLOW))
+                                .with_easing(motion::ease_enter()),
+                            move |element, progress| {
+                                div()
+                                    .relative()
+                                    .left(px((1. - progress) * theme::PAGE_ENTER_SHIFT * direction))
+                                    .child(element)
+                                    .into_any_element()
+                            },
+                        )
+                        .into_any_element()
+                };
                 let right = div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(self.page_bar(cx))
+                    .child(self.page_bar(window, cx))
                     .child(content);
                 div()
                     .flex()
@@ -9390,26 +9465,49 @@ impl Render for OrbitApp {
                     UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
                     UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
                 };
+                // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
+                // 无投影；进 250ms 上移淡入。
+                let base_bottom = theme::STATUS_HEIGHT + 9.;
                 root_children.push(
                     div()
                         .absolute()
-                        .right(px(16.))
-                        .bottom(px(theme::STATUS_HEIGHT + 10.))
+                        .right(px(20.))
+                        .bottom(px(base_bottom))
+                        .w(px(380.))
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .px(px(14.))
-                        .py(px(10.))
+                        .px(px(12.))
+                        .pt(px(8.))
+                        .pb(px(10.))
                         .rounded(px(RADIUS_CARD))
                         .border_1()
-                        .border_color(p.stroke)
-                        .bg(p.layer)
-                        .child(div().text_size(px(FONT_XS)).text_color(p.ink).child(text))
+                        .border_color(p.stroke_strong)
+                        .bg(p.flyout.opacity(1.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(FONT_XS))
+                                .text_color(p.ink)
+                                .child(text),
+                        )
                         .child(
                             widgets::button(&p, "undo-delete", "撤销", ButtonKind::Primary)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                     this.undo_last_delete(cx)
                                 })),
+                        )
+                        .with_animation(
+                            ("undo-enter", undo.token),
+                            Animation::new(motion::duration(motion::SLOW))
+                                .with_easing(motion::ease_out()),
+                            move |toast, delta| {
+                                toast
+                                    .bottom(px(base_bottom + (1. - delta) * 16.))
+                                    .opacity(delta)
+                            },
                         )
                         .into_any_element(),
                 );

@@ -83,7 +83,10 @@ fn window_control(
         .into_any_element()
 }
 
-/// 页签：32 高、水平 12、13px；选中文字 ink + 底部 3px 强调条。
+/// 页签：32 高、水平 12、13px；选中文字 ink。
+///
+/// 底部 16×3 指示条由 `page_bar` 统一绘制（单条 250ms 滑动），页签本身
+/// 不再各画一份，否则切页时会出现两条指示条交叠。
 pub fn tab(
     palette: &Palette,
     id: &'static str,
@@ -96,7 +99,7 @@ pub fn tab(
     } else {
         palette.hover
     };
-    let mut root = div()
+    div()
         .id(id)
         .relative()
         .flex()
@@ -110,29 +113,7 @@ pub fn tab(
         .text_color(text_color)
         .hover(move |style| style.bg(hover_bg).text_color(palette.ink))
         .active(move |style| style.bg(palette.press))
-        .child(label);
-
-    if active {
-        // Argus `navigationIndicatorWidth` = 16：选中条只占页签中心 16px，
-        // 不是整宽下划线（layout.rs 的 page-navigation-indicator）。
-        root = root.child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .bottom(px(0.))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(16.))
-                        .h(px(3.))
-                        .rounded(px(RADIUS_PILL))
-                        .bg(palette.accent),
-                ),
-        );
-    }
-    root
+        .child(label)
 }
 
 /// 侧导航行：30 高、圆角 6；选中 accent_soft + 左 3px 强调条。

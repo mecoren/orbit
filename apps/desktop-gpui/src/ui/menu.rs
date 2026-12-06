@@ -639,10 +639,18 @@ impl MenuHost {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .children(rows);
+        // Argus `flyout-in`：167ms，scale .96 → 1 + 淡入。卡面按缩放尺寸画，
+        // 与 Argus 一致（位置按最终尺寸计算，打开时略向锚点收缩）。
+        let (width, height) = (layout.width, layout.height);
         card.with_animation(
             ("orbit-menu-enter", seq),
             Animation::new(Duration::from_millis(ENTER_MS)).with_easing(motion::ease_out()),
-            |card, delta| card.opacity(delta),
+            move |card, delta| {
+                let scale = 0.96 + 0.04 * delta;
+                card.w(px(f32::from(width) * scale))
+                    .h(px(f32::from(height) * scale))
+                    .opacity(delta)
+            },
         )
         .into_any_element()
     }
