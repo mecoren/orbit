@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
-use gpui_kit::base::v_virtual_list;
+use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -448,6 +448,8 @@ pub struct OrbitApp {
     confirm_probed: bool,
     /// 键盘光标行（j/k 移动；与详情选中态分开，避免每移一格都拉详情）。
     cursor: Option<i64>,
+    /// 主列表虚拟滚动句柄：键盘移动时把选中行滚进视野。
+    list_scroll: VirtualListScrollHandle,
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
     /// 删除撤销条（5 秒后自动清）。
@@ -684,6 +686,7 @@ impl OrbitApp {
             batch_probed: false,
             confirm_probed: false,
             cursor: None,
+            list_scroll: VirtualListScrollHandle::new(),
             selected_ids: HashSet::new(),
             undo_delete: None,
             undo_seq: 0,
@@ -1303,24 +1306,11 @@ impl OrbitApp {
             Command::ViewKanban => self.set_view_mode(ViewMode::Kanban, cx),
             Command::ViewCalendar => self.set_view_mode(ViewMode::Calendar, cx),
             Command::ViewMatrix => self.set_view_mode(ViewMode::Matrix, cx),
-            Command::PageTodo => {
-                self.page = Page::Todo;
-            }
-            Command::PageStats => {
-                self.page = Page::Stats;
-            }
-            Command::PageTrash => {
-                self.page = Page::Trash;
-                if !self.trash_loaded {
-                    self.refresh_trash(cx);
-                }
-            }
-            Command::PageSettings => {
-                self.page = Page::Settings;
-            }
-            Command::PageAbout => {
-                self.page = Page::About;
-            }
+            Command::PageTodo => self.switch_page(Page::Todo, cx),
+            Command::PageStats => self.switch_page(Page::Stats, cx),
+            Command::PageTrash => self.switch_page(Page::Trash, cx),
+            Command::PageSettings => self.switch_page(Page::Settings, cx),
+            Command::PageAbout => self.switch_page(Page::About, cx),
             Command::ToggleTheme => {
                 let target = if self.dark { "light" } else { "dark" };
                 self.set_theme_mode(target, window, cx);
@@ -1819,12 +1809,45 @@ impl OrbitApp {
             None => ids.len() - 1,
         };
         self.cursor = Some(ids[next]);
+        self.scroll_cursor_into_view();
+        cx.notify();
+    }
+
+    /// 键盘光标滚进视野（虚拟列表按行索引，含分组头行）。
+    fn scroll_cursor_into_view(&self) {
+        let Some(cursor) = self.cursor else {
+            return;
+        };
+        let rows = self.visible_rows();
+        if let Some(index) = rows
+            .iter()
+            .position(|row| matches!(row, ListRow::Task(task) if task.id == cursor))
+        {
+            self.list_scroll
+                .scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+    }
+
+    /// Home / End：光标跳到可见任务首/末。
+    fn cursor_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = self.visible_tasks().iter().map(|task| task.id).collect();
+        let Some(id) = (if end { ids.last() } else { ids.first() }).copied() else {
+            return;
+        };
+        self.cursor = Some(id);
+        self.scroll_cursor_into_view();
         cx.notify();
     }
 
     /// 键盘动作：Enter 打开详情 / Space·x 勾选 / Delete 删除（带 5 秒撤销）。
-    fn keyboard_nav_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match key {
+    fn keyboard_nav_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let moved = match key {
             "j" | "down" => {
                 self.move_cursor(1, cx);
                 true
@@ -1833,8 +1856,33 @@ impl OrbitApp {
                 self.move_cursor(-1, cx);
                 true
             }
+            "pagedown" => {
+                self.move_cursor(10, cx);
+                true
+            }
+            "pageup" => {
+                self.move_cursor(-10, cx);
+                true
+            }
+            "home" => {
+                self.cursor_to_edge(false, cx);
+                true
+            }
+            "end" => {
+                self.cursor_to_edge(true, cx);
+                true
+            }
             _ => self.keyboard_act(key, window, cx),
+        };
+        // Shift + 方向键 = 连选（每步把光标行并入多选）。
+        if shift
+            && moved
+            && let Some(cursor) = self.cursor
+        {
+            self.selected_ids.insert(cursor);
+            cx.notify();
         }
+        moved
     }
 
     fn keyboard_act(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2982,6 +3030,32 @@ impl OrbitApp {
         self.set_theme_mode(mode, window, cx);
     }
 
+    /// 切页：所有入口（页签/侧栏/状态栏/快捷键/命令面板）统一走这里，
+    /// 方向 + 序号驱动 250ms 入场；页签点击与侧栏/快捷键不再两种观感。
+    fn switch_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page == page {
+            return;
+        }
+        let old = Page::ALL
+            .iter()
+            .position(|candidate| *candidate == self.page)
+            .unwrap_or(0) as f32;
+        let new = Page::ALL
+            .iter()
+            .position(|candidate| *candidate == page)
+            .unwrap_or(0) as f32;
+        self.page_dir = if new >= old { 1. } else { -1. };
+        self.page_seq += 1;
+        self.page = page;
+        if page == Page::Trash && !self.trash_loaded {
+            self.refresh_trash(cx);
+        }
+        if page != Page::Todo {
+            self.selected_task = None;
+        }
+        cx.notify();
+    }
+
     fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         self.prefs.view_mode = mode;
         self.prefs.save();
@@ -3519,7 +3593,7 @@ impl OrbitApp {
                 ))
                 .on_click(move |_, _window, cx: &mut App| {
                     sync.update(cx, |this, cx| {
-                        this.page = Page::Settings;
+                        this.switch_page(Page::Settings, cx);
                         this.ensure_settings(cx);
                         let view = this.settings_view.clone();
                         view.update(cx, |view, cx| view.open_sync_section(cx));
@@ -3655,23 +3729,7 @@ impl OrbitApp {
             leading.push(
                 shell::tab(&p, page.id(), page.label(), self.page == page)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        if this.page == page {
-                            return;
-                        }
-                        let old = Page::ALL
-                            .iter()
-                            .position(|candidate| *candidate == this.page)
-                            .unwrap_or(0) as f32;
-                        this.page_dir = if index as f32 >= old { 1. } else { -1. };
-                        this.page_seq += 1;
-                        this.page = page;
-                        if page == Page::Trash && !this.trash_loaded {
-                            this.refresh_trash(cx);
-                        }
-                        if page != Page::Todo {
-                            this.selected_task = None;
-                        }
-                        cx.notify();
+                        this.switch_page(page, cx);
                     }))
                     .into_any_element(),
             );
@@ -4255,8 +4313,7 @@ impl OrbitApp {
                     None,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.page = Page::Settings;
-                    cx.notify();
+                    this.switch_page(Page::Settings, cx);
                 })),
             )
             .child(
@@ -4270,8 +4327,7 @@ impl OrbitApp {
                     None,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.page = Page::About;
-                    cx.notify();
+                    this.switch_page(Page::About, cx);
                 })),
             );
 
@@ -4610,9 +4666,8 @@ impl OrbitApp {
                 .active(|style| style.bg(p.press))
                 .aria_label("版本与更新日志")
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.page = Page::About;
                     this.about_tab = AboutTab::Changelog;
-                    cx.notify();
+                    this.switch_page(Page::About, cx);
                 }))
                 .child(format!("v{VERSION}")),
         );
@@ -5373,6 +5428,7 @@ impl OrbitApp {
                         .collect::<Vec<_>>()
                 },
             )
+            .track_scroll(&self.list_scroll)
             .flex_1()
             .min_h_0()
             .w_full();
@@ -10334,6 +10390,9 @@ enum TableLayout {
 impl Render for OrbitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = std::time::Instant::now();
+        // 减少动效：Argus 全局闸门。GPUI 用该开关自动跳过 AnimationExt 动画；
+        // 自定义 motion::duration 也读同一开关（系统动画关闭/标记文件）。
+        cx.set_reduce_motion(theme::reduced_motion());
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
         if !self.geometry_probed && std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some() {
@@ -10672,7 +10731,7 @@ impl Render for OrbitApp {
                     && !modifiers.control
                     && !modifiers.alt
                     && this.keyboard_nav_ok(window, cx)
-                    && this.keyboard_nav_key(key, window, cx)
+                    && this.keyboard_nav_key(key, modifiers.shift, window, cx)
                 {
                     cx.stop_propagation();
                     return;
@@ -10697,9 +10756,34 @@ impl Render for OrbitApp {
                     this.reload(cx);
                     cx.stop_propagation();
                 } else if modifiers.control && key == "," {
-                    this.page = Page::Settings;
-                    cx.notify();
+                    this.switch_page(Page::Settings, cx);
                     cx.stop_propagation();
+                } else if modifiers.control && key == "tab" {
+                    // Argus/Ctrl+Tab：循环切页（Shift 反向）。
+                    let len = Page::ALL.len();
+                    let current = Page::ALL
+                        .iter()
+                        .position(|page| *page == this.page)
+                        .unwrap_or(0);
+                    let next = if modifiers.shift {
+                        (current + len - 1) % len
+                    } else {
+                        (current + 1) % len
+                    };
+                    this.switch_page(Page::ALL[next], cx);
+                    cx.stop_propagation();
+                } else if modifiers.control
+                    && !modifiers.shift
+                    && !modifiers.alt
+                    && key.len() == 1
+                    && key.as_bytes()[0].is_ascii_digit()
+                {
+                    // Ctrl+1..9 直达页签。
+                    let index = (key.as_bytes()[0] - b'1') as usize;
+                    if let Some(page) = Page::ALL.get(index).copied() {
+                        this.switch_page(page, cx);
+                        cx.stop_propagation();
+                    }
                 } else if (key == "?" || (key == "/" && modifiers.shift))
                     && !modifiers.control
                     && !modifiers.alt
