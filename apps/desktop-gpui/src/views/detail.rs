@@ -1508,6 +1508,119 @@ impl DetailDrawer {
         .detach();
     }
 
+    /// 剪贴板图片直接挂为附件（Tauri 详情 Ctrl+V 粘贴同语义）。
+    fn paste_clipboard_attachment(&mut self, cx: &mut Context<Self>) {
+        if self.attachment_busy {
+            return;
+        }
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        let Some(ClipboardEntry::Image(image)) = item
+            .entries
+            .into_iter()
+            .find(|entry| matches!(entry, ClipboardEntry::Image(_)))
+        else {
+            return;
+        };
+        let (extension, mime) = match image.format {
+            ImageFormat::Png => ("png", "image/png"),
+            ImageFormat::Jpeg => ("jpg", "image/jpeg"),
+            ImageFormat::Webp => ("webp", "image/webp"),
+            ImageFormat::Gif => ("gif", "image/gif"),
+            ImageFormat::Bmp => ("bmp", "image/bmp"),
+            _ => ("png", "image/png"),
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let task_id = self.task_id;
+        let handle = self.handle.clone();
+        let dir = crate::service::attachments_dir();
+        let name = format!(
+            "粘贴图片-{}.{}",
+            chrono::Local::now().format("%Y%m%d-%H%M%S"),
+            extension
+        );
+        let bytes = image.bytes;
+        self.attachment_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    asset_api::add_task_attachment(&pool, &dir, task_id, &name, mime, &bytes)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                this.attachment_busy = false;
+                if let Err(error) = result {
+                    this.error = Some(format!("粘贴图片失败：{error}"));
+                }
+                this.reload_detail(cx);
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 系统文件拖入附件区：逐个走内容寻址上传。
+    fn add_attachment_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.attachment_busy || paths.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let task_id = self.task_id;
+        let handle = self.handle.clone();
+        let dir = crate::service::attachments_dir();
+        self.attachment_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let mut result = Ok(());
+                    for path in paths {
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "附件".to_string());
+                        let mime = crate::logic::mime_from_name(&name).to_string();
+                        if let Err(error) = asset_api::add_task_attachment_from_path(
+                            &pool, &dir, task_id, &name, &mime, &path,
+                        )
+                        .await
+                        {
+                            result = Err(error.to_string());
+                            break;
+                        }
+                    }
+                    result
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, move |this, cx| {
+                this.attachment_busy = false;
+                if let Err(error) = result {
+                    this.error = Some(format!("拖入附件失败：{error}"));
+                }
+                this.reload_detail(cx);
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 打开附件：图片 ≤12MB 走应用内预览；其余（或超大图片）导出到数据目录
     /// cache 后交系统默认程序（与 React lightbox 阈值一致，避免大图顶穿内存）。
     fn open_attachment(&mut self, att: TaskAttachmentView, cx: &mut Context<Self>) {
@@ -1624,12 +1737,24 @@ impl DetailDrawer {
                 this.pick_attachment(cx);
             }),
         );
-        let mut section = div().flex().flex_col().child(Self::section_header(
-            p,
-            "icons/paperclip.svg",
-            "附件",
-            Some(add.into_any_element()),
-        ));
+        let drop_highlight = p.accent_soft();
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .on_drop(cx.listener(
+                |this, paths: &std::sync::Arc<gpui_kit::ExternalPaths>, _window, cx| {
+                    this.add_attachment_paths(paths.0.to_vec(), cx);
+                },
+            ))
+            .drag_over::<std::sync::Arc<gpui_kit::ExternalPaths>>(move |style, _, _, _| {
+                style.bg(drop_highlight)
+            })
+            .child(Self::section_header(
+                p,
+                "icons/paperclip.svg",
+                "附件",
+                Some(add.into_any_element()),
+            ));
 
         if self.attachments.is_empty() {
             section = section.child(Self::muted_hint(p, "暂无附件"));
@@ -3451,6 +3576,8 @@ impl Render for DetailDrawer {
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                     if event.keystroke.key == "escape" {
                         this.handle_escape(cx);
+                    } else if event.keystroke.modifiers.control && event.keystroke.key == "v" {
+                        this.paste_clipboard_attachment(cx);
                     }
                 }))
                 .child(panel)
@@ -3480,6 +3607,8 @@ impl Render for DetailDrawer {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" {
                     this.handle_escape(cx);
+                } else if event.keystroke.modifiers.control && event.keystroke.key == "v" {
+                    this.paste_clipboard_attachment(cx);
                 }
             }))
             .child(mask)

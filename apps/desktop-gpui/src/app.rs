@@ -493,6 +493,8 @@ pub struct OrbitApp {
     settings_loaded: bool,
     /// 根级 Argus 规格菜单宿主（独立 overlay，避免菜单 hover 重渲整页）。
     menu_host: Entity<MenuHost>,
+    /// 是否已配置云同步（标题栏云朵指示；启动后异步读取）。
+    sync_configured: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -673,6 +675,7 @@ impl OrbitApp {
             command_view: None,
             stats_loaded: false,
             settings_loaded: false,
+            sync_configured: false,
             menu_host,
             _subs: Vec::new(),
         };
@@ -892,7 +895,21 @@ impl OrbitApp {
                 // 首屏即把数据推给独立视图（表格虚拟列表）；漏这一步时
                 // 以表格视图启动会看到「暂无任务」，直到下一次 sync_views。
                 self.sync_views(cx);
+                let sync_pool = pool.clone();
                 self.start_event_pump(pool, cx);
+                cx.spawn(async move |this, cx| {
+                    let configured = service::sync_config_record(&sync_pool)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                    this.update(cx, |this, cx| {
+                        this.sync_configured = configured;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
                 // `ORBIT_START_PAGE` 直达非待办页时，补一次与点击页签相同的懒加载
                 // （否则回收站保留天数/统计页首屏停留在默认值）。
                 match self.page {
@@ -3221,6 +3238,39 @@ impl OrbitApp {
         {
             let entity = cx.entity();
 
+            let sync = entity.clone();
+            actions = actions.child(
+                Button::new("tb-sync")
+                    .ghost()
+                    .compact()
+                    .rounded(px(theme::RADIUS))
+                    .w(px(32.))
+                    .h(px(32.))
+                    .icon(widgets::icon(
+                        "icons/cloud.svg",
+                        18.,
+                        if self.sync_configured {
+                            p.accent
+                        } else {
+                            p.muted
+                        },
+                    ))
+                    .tooltip(if self.sync_configured {
+                        "云同步已配置"
+                    } else {
+                        "云同步设置"
+                    })
+                    .on_click(move |_, _window, cx: &mut App| {
+                        sync.update(cx, |this, cx| {
+                            this.page = Page::Settings;
+                            this.ensure_settings(cx);
+                            let view = this.settings_view.clone();
+                            view.update(cx, |view, cx| view.open_sync_section(cx));
+                            cx.notify();
+                        });
+                    }),
+            );
+
             let reload = entity.clone();
             actions = actions.child(
                 Button::new("tb-reload")
@@ -4563,6 +4613,53 @@ impl OrbitApp {
 
     // ───────────────────────────── 渲染：任务表 ─────────────────────────────
 
+    /// 今日条（Tauri `today-strip.tsx`）：今日已达成 / 今日已排；两者都空时隐藏。
+    fn today_strip(&self, p: &Palette) -> AnyElement {
+        let Some(snapshot) = &self.snapshot else {
+            return div().into_any_element();
+        };
+        let today = date_utils::start_of_day(self.now_ms());
+        let done = snapshot
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.done != 0
+                    && task
+                        .done_at
+                        .is_some_and(|at| date_utils::start_of_day(at) == today)
+            })
+            .count() as i64;
+        let mut planned = 0i64;
+        for task in &snapshot.tasks {
+            if task.done != 0 {
+                continue;
+            }
+            let planned_today = task
+                .due_date
+                .is_some_and(|due| date_utils::start_of_day(due) == today);
+            if planned_today {
+                planned += task.duration_minutes.unwrap_or(0);
+            }
+        }
+        if done == 0 && planned == 0 {
+            return div().into_any_element();
+        }
+        div()
+            .h(px(30.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .text_size(px(FONT_TINY))
+            .text_color(p.muted)
+            .child(widgets::icon(icons::CIRCLE_CHECK, 14., p.ok))
+            .child(format!("今日已达成 {done} 项"))
+            .child(format!("今日已排 {} 分钟", planned.max(0)))
+            .into_any_element()
+    }
+
     fn card_header(&self, p: &Palette, cx: &mut Context<Self>, extra: Vec<AnyElement>) -> Div {
         let p = *p;
         // 计数取派生行缓存（已含选中态/关键词/保存筛选器/工具栏筛选），
@@ -4993,6 +5090,7 @@ impl OrbitApp {
                         }))
                         .into_any_element()],
             ));
+        card = card.child(self.today_strip(&p));
         if let Some(bar) = batch_bar {
             card = card.child(bar);
         }

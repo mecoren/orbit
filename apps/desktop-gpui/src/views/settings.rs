@@ -706,6 +706,11 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// 宿主从标题栏进入同步分区。
+    pub fn open_sync_section(&mut self, cx: &mut Context<Self>) {
+        self.select_section(SettingsSection::Sync, cx);
+    }
+
     /// 当前分区。
     pub fn section(&self) -> SettingsSection {
         self.section
