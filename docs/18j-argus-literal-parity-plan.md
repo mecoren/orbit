@@ -41,38 +41,38 @@
 
 | # | 缺口 | Argus 源码值（证据） | orbit 现状 | 状态 |
 | --- | --- | --- | --- | --- |
-| V1 | 滚动条 | 槽 10px 透明、拇指 4px/inset3/r2 → hover 6px/inset2/r3、min 17、零进出门动画（`scrollbar.rs:7,688-730`） | 未覆盖 `ScrollbarTheme`，库默认 16px | ⬜ |
-| V2 | 弹出菜单 | 行 30、px10、gap10、icon16、卡 padding4、radius8、border `stroke_strong`、不透明 flyout、min 220、无投影、分隔 9、开 167ms scale .96、子菜单 250ms（`menus.rs:5-27,152-221,869-895`） | `PopupMenu` 行 26/r4/带投影 | ⬜ |
-| V3 | 动效 | 页面 250ms 横移 32px（paint-only）；页签指示条 250ms；分段 250ms；开关 167ms；下拉 167/83ms；菜单 167ms；对话框 250/167ms + scrim 167ms；toast 250/167ms；详情 167ms + 24px 滑入（§4.3） | 全仓 `with_animation` 零使用，仅 `motion::scrim` 一处 | ⬜ |
-| V4 | 详情面板 | 可拖 248–520，宽度 167ms 收敛、开合 24px 滑入/淡入 250ms（`pages.rs:42-80`、`pages/details.rs:139-190`） | 固定 348，`DETAILS_MIN/MAX` 无调用 | ⬜ |
-| V5 | 列表/表格行 | 行 30、表头 34、cell padding 10（`tables.rs:63-77`） | 行 36、表头 30 | ⬜ |
-| V6 | 状态栏 | 高 17+14=31、文字 12、px16、pt6/pb8、gap20、胶囊高 20（`layout.rs:1431-1565`） | 高 24、文字 11、px12 | ⬜ |
-| V7 | 侧导航 | 行 36、半径 4、选中 `hover_strong`、左 3×16 条（`layout.rs:440-467,542-552`） | 行 30、半径 6、选中 `accent_soft` | ⬜ |
-| V8 | 输入框/搜索 | 32px、px10、stroke + `control_edge`、聚焦 2px accent 底线；搜索宽 30% 视口 ≤480、图标 10、文字 34、Ctrl+F 键帽、过滤态 accent 55%/9%（`widgets.rs:789-843`、`layout.rs:724-853`） | 库 Input 裸壳，无 Field 原语 | ⬜ |
-| V9 | 开关 | 40×20、r10、12px 拇指、167ms、hover 14、press 17×14（`widgets.rs:953-1054`） | 库 `Switch` | ⬜ |
-| V10 | Tooltip | 12px、行高 1.333、tip 底 + 1px stroke、r6、500ms 延迟、无投影（`widgets.rs:441-535`） | 库 tooltip，规格未对齐 | ⬜ |
-| V11 | 对话框/toast | 对话框 r8 + `stroke_strong` + flyout 阴影 + scrim 167ms；toast 380 宽、右下 20/40、r8、无投影（`dialogs/frame.rs`、`dialogs/toasts.rs:219-330`） | 确认浮层手搓；undo 条非 Argus 规格 | ⬜ |
-| V12 | 按钮 | Plain 底部 `control_edge`、主/危险 hover L×1.08、禁用 .4；焦点环 2px 外扩 3px（`widgets.rs:356-371,845-941`） | 无底部边、hover 为混色近似、无焦点环 | ⬜ |
-| V13 | 颜色派生 | `table_active = accent@15%`；palette 按主题 memo（`theme.rs:104-127`） | `accent_soft = mix(layer, accent, .15)`；`Palette::of` 每帧重建 | ⬜ |
-| V14 | 标题栏/页签 | 三键 46×32 顶对齐、下留 16px 拖拽带；页签 gap2、指示条 16×3 距底 2px（`caption.rs`、`layout.rs:499-516`） | 三键垂直居中；页签 gap0、指示条距底 0 | ⬜ |
+| V1 | 滚动条 | 槽 10px 透明、拇指 4px/inset3/r2 → hover 6px/inset2/r3、min 17、零进出门动画（`scrollbar.rs:7,688-730`） | 未覆盖 `ScrollbarTheme`，库默认 16px | ✅ P1 `0e6a00f` |
+| V2 | 弹出菜单 | 行 30、px10、gap10、icon16、卡 padding4、radius8、border `stroke_strong`、不透明 flyout、min 220、无投影、分隔 9、开 167ms scale .96、子菜单 250ms（`menus.rs:5-27,152-221,869-895`） | `PopupMenu` 行 26/r4/带投影 | ✅ P1/P4 `0e6a00f`/`5e107bd` |
+| V3 | 动效 | 页面 250ms 横移 32px（paint-only）；页签指示条 250ms；分段 250ms；开关 167ms；下拉 167/83ms；菜单 167ms；对话框 250/167ms + scrim 167ms；toast 250/167ms；详情 167ms + 24px 滑入（§4.3） | 全仓 `with_animation` 零使用，仅 `motion::scrim` 一处 | 🟡 P2/P3 已接页面/页签/菜单/对话框/toast/详情；分段控件仍为静态胶囊 |
+| V4 | 详情面板 | 可拖 248–520，宽度 167ms 收敛、开合 24px 滑入/淡入 250ms（`pages.rs:42-80`、`pages/details.rs:139-190`） | 固定 348，`DETAILS_MIN/MAX` 无调用 | ✅ P3 `94fc1e8` |
+| V5 | 列表/表格行 | 行 30、表头 34、cell padding 10（`tables.rs:63-77`） | 行 36、表头 30 | ✅ P3 `94fc1e8` |
+| V6 | 状态栏 | 高 17+14=31、文字 12、px16、pt6/pb8、gap20、胶囊高 20（`layout.rs:1431-1565`） | 高 24、文字 11、px12 | ✅ P3 `94fc1e8` |
+| V7 | 侧导航 | 行 36、半径 4、选中 `hover_strong`、左 3×16 条（`layout.rs:440-467,542-552`） | 行 30、半径 6、选中 `accent_soft` | ✅ P3 `94fc1e8` |
+| V8 | 输入框/搜索 | 32px、px10、stroke + `control_edge`、聚焦 2px accent 底线；搜索宽 30% 视口 ≤480、图标 10、文字 34、Ctrl+F 键帽、过滤态 accent 55%/9%（`widgets.rs:789-843`、`layout.rs:724-853`） | 库 Input 裸壳，无 Field 原语 | 🟡 搜索框已接；其余表单 Input 仍走库裸壳 |
+| V9 | 开关 | 40×20、r10、12px 拇指、167ms、hover 14、press 17×14（`widgets.rs:953-1054`） | 库 `Switch` | ✅ P4 `5e107bd`（设置 10 处 + 详情 1 处） |
+| V10 | Tooltip | 12px、行高 1.333、tip 底 + 1px stroke、r6、500ms 延迟、无投影（`widgets.rs:441-535`） | 库 tooltip，规格未对齐 | 🟡 原语已备；调用点未全量替换 |
+| V11 | 对话框/toast | 对话框 r8 + `stroke_strong` + flyout 阴影 + scrim 167ms；toast 380 宽、右下 20/40、r8、无投影（`dialogs/frame.rs`、`dialogs/toasts.rs:219-330`） | 确认浮层手搓；undo 条非 Argus 规格 | ✅ P2 确认弹层/撤销条已接 |
+| V12 | 按钮 | Plain 底部 `control_edge`、主/危险 hover L×1.08、禁用 .4；焦点环 2px 外扩 3px（`widgets.rs:356-371,845-941`） | 无底部边、hover 为混色近似、无焦点环 | ✅ P1 `0e6a00f` |
+| V13 | 颜色派生 | `table_active = accent@15%`；palette 按主题 memo（`theme.rs:104-127`） | `accent_soft = mix(layer, accent, .15)`；`Palette::of` 每帧重建 | 🟡 palette 已缓存；accent_soft 仍为 layer+accent 混合 |
+| V14 | 标题栏/页签 | 三键 46×32 顶对齐、下留 16px 拖拽带；页签 gap2、指示条 16×3 距底 2px（`caption.rs`、`layout.rs:499-516`） | 三键垂直居中；页签 gap0、指示条距底 0 | ✅ P3 `94fc1e8` |
 
 ### 2.2 功能面（Tauri 为基准，只关用户可见缺口）
 
 | # | 缺口 | 证据 | 状态 |
 | --- | --- | --- | --- |
-| F1 | 附件拖拽/文件拖入/剪贴板图片 | Tauri `task-detail-drawer.tsx`；GPUI 详情仅文件对话框上传 | ⬜ |
-| F2 | TodayStrip（今日已达成 / 已排 / 预算） | Tauri `today-strip.tsx`；GPUI 无对应条 | ⬜ |
-| F3 | 标题栏同步状态入口 | Tauri `sync-status-button.tsx`；GPUI 标题栏为刷新/主题/侧栏 | ⬜ |
-| F4 | 其余功能清单逐项核对 | Tauri 审计 §11；提醒 snooze 已有需验证 | ⬜ |
+| F1 | 附件拖拽/文件拖入/剪贴板图片 | Tauri `task-detail-drawer.tsx`；GPUI 详情仅文件对话框上传 | ✅ P5 `139cdfe` 剪贴板图片 + 文件拖入 |
+| F2 | TodayStrip（今日已达成 / 已排 / 预算） | Tauri `today-strip.tsx`；GPUI 无对应条 | ✅ P5 `139cdfe` TodayStrip |
+| F3 | 标题栏同步状态入口 | Tauri `sync-status-button.tsx`；GPUI 标题栏为刷新/主题/侧栏 | ✅ P5 `139cdfe` 标题栏云同步状态 |
+| F4 | 其余功能清单逐项核对 | Tauri 审计 §11；提醒 snooze 已有需验证 | 🟡 逐项核对中；贪睡两壳均无 |
 
 ### 2.3 性能（Argus 模式对照）
 
 | # | 缺口 | 证据 | 状态 |
 | --- | --- | --- | --- |
-| P1 | 菜单/提示浮层触发整页重渲 | 菜单状态在 `OrbitApp`，hover/键盘 `cx.notify()` 会走整树 | ⬜ |
-| P2 | 每帧重复构造 30 色 Palette | `Palette::of` 在每次 render 调用 | ⬜ |
-| P3 | 状态栏每帧 `master_auth_has` 文件 stat | `app.rs:4171` | ⬜ |
-| P4 | 无帧耗时探针，滚动/交互性能不可复算 | 仅首帧 `first_frame_ms` | ⬜ |
+| P1 | 菜单/提示浮层触发整页重渲 | 菜单状态在 `OrbitApp`，hover/键盘 `cx.notify()` 会走整树 | ✅ P1 MenuHost 独立 overlay |
+| P2 | 每帧重复构造 30 色 Palette | `Palette::of` 在每次 render 调用 | ✅ P1 `0e6a00f` |
+| P3 | 状态栏每帧 `master_auth_has` 文件 stat | `app.rs:4171` | ✅ P6 `encrypted` 缓存 |
+| P4 | 无帧耗时探针，滚动/交互性能不可复算 | 仅首帧 `first_frame_ms` | 🟡 P6 render_us + perf-probe.ps1（滚动帧采样） |
 
 ## 3. 阶段计划（每阶段一个 commit）
 
@@ -124,7 +124,50 @@
 
 ## 5. 验收证据（施工后回填）
 
-（待 P7 回填：构建/测试/clippy/fmt、几何、截图目录、性能表、Argus 对照、commit 列表。）
+### 5.1 构建与测试（P7 复核）
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0 |
+| `test --test pure_logic` | 42 passed（新增详情/导航宽度夹取 + Argus 几何常量 3 项） |
+| `clippy --lib -- -D warnings` | 退出码 0 |
+| `fmt --check` | 退出码 0 |
+| `check-geometry.mjs` | `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
+
+### 5.2 性能（release，20k 任务，perf-probe.ps1 ×3）
+
+| 指标 | run 1 | run 2 | run 3 | 判定 |
+| --- | --- | --- | --- | --- |
+| 进程创建 → 窗口可见 | 2948ms（Defender 首扫） | 455ms | 502ms | WARN（首扫） |
+| 首帧（`first_frame_ms`） | 418ms | 397ms | 443ms | 高于 350ms 目标；20k 快照装载主导 |
+| 工作集 | 101.5MB | 101.5MB | 101.7MB | ≤110MB |
+| 私有内存 | 93.7MB | 93.6MB | 93.8MB | — |
+| 5s 空闲 CPU | 0.109s | 0.047s | 0.078s | ≤0.11s |
+| 5s 滚动 CPU | 0.766s | 0.609s | 0.656s | — |
+| 滚动 render p50 | 0.673ms | 0.935ms | 1.054ms | ≤16.7ms |
+| 滚动 render p95 | 1.948ms | 2.061ms | 1.962ms | ≤16.7ms |
+| 滚动 render max | 2.298ms | 2.228ms | 2.234ms | 无 >50ms 长帧 |
+
+- 优化前后对比：滚动 render p50 由 14.6–15.4ms 降到 0.67–1.05ms，p95 由
+  17.9–18.8ms 降到 1.95–2.06ms；滚动 CPU 由 1.7–1.8s/5s 降到 0.6–0.8s/5s。
+  根因：`stats()` 每帧全量扫 20k、`card_header` 折叠全量行、`v_virtual_list`
+  每帧重算 14k 行高数组、TodayStrip 每帧扫 20k；已分别改为 stats 缓存、
+  行缓存计数、行缓存 sizes、stats 派生字段。
+- 首帧 397–443ms 高于 350ms：20k 快照装载与首屏派生仍在主线程；与 Argus
+  源码 `region` 缓存/后台行准备的差距已登记（见 5.3）。
+- 新种 20k 库（`target/tmp/perf-20k-fresh`）首帧 428ms、WS 89.1MB。
+
+### 5.3 Argus 对照
+
+- Argus release `target/release/argus.exe` 构建成功；未提权会话启动直接 exit 0
+  （`admin::route` 任务管理器助手需要提权，`--argus-admin-fallback` 同样退出），
+  无法取得同口径启动/内存数字。
+- 可对照的源码指标：表格滚动 release 2.3ms/帧（`docs/architecture/frontend.md:168`）；
+  orbit 20k 列表 p95 1.95–2.06ms，已同档。Argus 无公开 20k 待办启动/WS 数据。
+
+### 5.4 截图
+
+（P7 回填：`docs/screenshots/gpui/2026-12-06-18j-final/`，42 场景。）
 
 ## 6. 执行纪律
 

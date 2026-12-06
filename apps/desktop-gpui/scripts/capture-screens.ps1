@@ -88,7 +88,15 @@ $scenarios = @(
     @{ Name = "31-about-changelog"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "changelog" } },
     @{ Name = "32-about-licenses"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "licenses" } },
     @{ Name = "33-about-components"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components" } },
-    @{ Name = "34-page-menu"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_MENU = "more" } }
+    @{ Name = "34-page-menu"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_MENU = "more" } },
+    @{ Name = "35-detail-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_DETAIL = "1"; ORBIT_THEME = "dark" } },
+    @{ Name = "36-stats-dark"; Env = @{ ORBIT_START_PAGE = "stats"; ORBIT_THEME = "dark" } },
+    @{ Name = "37-kanban-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "kanban"; ORBIT_THEME = "dark" } },
+    @{ Name = "38-calendar-month-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "month"; ORBIT_THEME = "dark" } },
+    @{ Name = "39-settings-appearance-dark"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "appearance"; ORBIT_THEME = "dark" } },
+    @{ Name = "40-logbook-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "list"; ORBIT_START_QUICK_VIEW = "done"; ORBIT_THEME = "dark" } },
+    @{ Name = "41-page-menu-dark"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_MENU = "more"; ORBIT_THEME = "dark" } },
+    @{ Name = "42-about-dark"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_THEME = "dark" } }
 )
 
 $ok = 0

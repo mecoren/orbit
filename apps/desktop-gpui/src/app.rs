@@ -15,7 +15,6 @@
 //! 业务全部走 `service`（orbit-core 薄桥），本文件只管装配与交互。
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui_kit::base::v_virtual_list;
@@ -316,9 +315,13 @@ const PROJECT_COLORS: [&str; 10] = [
 /// 项目回顾节奏档（天；0 = 关闭）。
 const REVIEW_CHOICES: [(i64, &str); 4] = [(0, "关闭"), (7, "每周"), (14, "每两周"), (30, "每月")];
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct StatsData {
     total: i64,
+    /// 今日已完成条数（done_at 本地日 = 今天）。
+    today_done: i64,
+    /// 今日待办任务的预计时长合计（分钟）。
+    today_planned_minutes: i64,
     undone: i64,
     done: i64,
     today: i64,
@@ -382,6 +385,8 @@ pub struct OrbitApp {
     /// （debug 实测），任何子视图重绘都会连带父视图重绘，不缓存会把
     /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
+    /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
+    stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
     prefs: Prefs,
     keyword: String,
     search_focused: bool,
@@ -495,6 +500,8 @@ pub struct OrbitApp {
     menu_host: Entity<MenuHost>,
     /// 是否已配置云同步（标题栏云朵指示；启动后异步读取）。
     sync_configured: bool,
+    /// 本地库是否 SQLCipher 加密（缓存，避免状态栏每帧 stat 主密码文件）。
+    encrypted: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -514,6 +521,11 @@ struct RowsCache {
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
+    /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
+    sizes: std::rc::Rc<Vec<Size<Pixels>>>,
+    /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
+    task_count: i64,
+    done_count: i64,
 }
 
 impl OrbitApp {
@@ -579,6 +591,7 @@ impl OrbitApp {
         let menu_host = cx.new(MenuHost::new);
         cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
 
+        let encrypted = service::master_auth_has(&service.data_dir);
         let mut this = Self {
             dark,
             theme_mode: settings.theme_mode.clone(),
@@ -605,6 +618,7 @@ impl OrbitApp {
             snapshot: None,
             snapshot_rev: 0,
             rows_cache: std::cell::RefCell::new(None),
+            stats_cache: std::cell::RefCell::new(None),
             prefs,
             keyword: String::new(),
             search_focused: false,
@@ -676,6 +690,7 @@ impl OrbitApp {
             stats_loaded: false,
             settings_loaded: false,
             sync_configured: false,
+            encrypted,
             menu_host,
             _subs: Vec::new(),
         };
@@ -824,6 +839,7 @@ impl OrbitApp {
                     cx.notify();
                 }
                 SettingsEvent::DataChanged => {
+                    this.encrypted = service::master_auth_has(&this.service.data_dir);
                     this.reload(cx);
                     this.trash_loaded = false;
                 }
@@ -897,10 +913,13 @@ impl OrbitApp {
                 self.sync_views(cx);
                 let sync_pool = pool.clone();
                 self.start_event_pump(pool, cx);
+                let sync_handle = self.service.handle();
                 cx.spawn(async move |this, cx| {
-                    let configured = service::sync_config_record(&sync_pool)
+                    let configured = sync_handle
+                        .spawn(async move { service::sync_config_record(&sync_pool).await })
                         .await
                         .ok()
+                        .and_then(|result| result.ok())
                         .flatten()
                         .is_some();
                     this.update(cx, |this, cx| {
@@ -3086,9 +3105,57 @@ impl OrbitApp {
             status_filter: self.status_filter,
             priority_filter: self.priority_filter,
             label_filter: self.label_filter,
+            sizes: std::rc::Rc::new(
+                rows.iter()
+                    .map(|row| {
+                        let height = match row {
+                            ListRow::Header { .. } | ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
+                            ListRow::Task(_) => ROW_HEIGHT,
+                        };
+                        size(px(1280.), px(height))
+                    })
+                    .collect(),
+            ),
+            task_count: rows
+                .iter()
+                .filter(|row| matches!(row, ListRow::Task(_)))
+                .count() as i64,
+            done_count: rows
+                .iter()
+                .filter_map(|row| match row {
+                    ListRow::Task(task) if task.done != 0 => Some(1i64),
+                    _ => None,
+                })
+                .sum(),
             rows: rows.clone(),
         });
         rows
+    }
+
+    /// 行缓存里的 (任务数, 已完成数)；未命中时先构建缓存。
+    fn visible_row_counts(&self) -> (i64, i64) {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return (cache.task_count, cache.done_count);
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| (cache.task_count, cache.done_count))
+            .unwrap_or_default()
+    }
+
+    /// 复用行缓存里的行高数组（不在每帧重算 14k Size）。
+    fn visible_row_sizes(&self) -> std::rc::Rc<Vec<Size<Pixels>>> {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.sizes.clone();
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.sizes.clone())
+            .unwrap_or_default()
     }
 
     fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
@@ -3106,9 +3173,17 @@ impl OrbitApp {
             return StatsData::default();
         };
         let today_zero = date_utils::start_of_day(self.now_ms());
+        if let Some((rev, day, stats)) = self.stats_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *day == today_zero
+        {
+            return stats.clone();
+        }
         let now = self.now_ms();
         let mut stats = StatsData {
             total: snapshot.all,
+            today_done: 0,
+            today_planned_minutes: 0,
             undone: snapshot.undone,
             done: snapshot.done,
             today: snapshot.today,
@@ -3168,6 +3243,7 @@ impl OrbitApp {
         }
         project_rows.sort_by_key(|row| std::cmp::Reverse(row.2));
         stats.project_rows = project_rows.into_iter().take(6).collect();
+        *self.stats_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, stats.clone()));
         stats
     }
 
@@ -3373,8 +3449,9 @@ impl OrbitApp {
         let mut widths: Vec<f32> = Vec::new();
         let mut active_index = 0usize;
         for (index, page) in Page::ALL.into_iter().enumerate() {
-            let width =
-                f32::from(theme::text_width(page.label(), px(FONT_SM), window, cx)) + 2. * SPACE_LG;
+            // CJK 全角字形在 13px 字阶下前进一步即 13px；用字数估算，
+            // 避免首帧为 5 个页签各跑一次 DirectWrite 布局（~50ms）。
+            let width = page.label().chars().count() as f32 * FONT_SM + 2. * SPACE_LG;
             if self.page == page {
                 active_index = index;
             }
@@ -4341,7 +4418,7 @@ impl OrbitApp {
                     .text_size(px(FONT_TINY))
                     .text_color(p.muted)
                     .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(p.accent))
-                    .child(if service::master_auth_has(&self.service.data_dir) {
+                    .child(if self.encrypted {
                         "GPUI · SQLCipher"
                     } else {
                         "GPUI · SQLite"
@@ -4615,32 +4692,12 @@ impl OrbitApp {
 
     /// 今日条（Tauri `today-strip.tsx`）：今日已达成 / 今日已排；两者都空时隐藏。
     fn today_strip(&self, p: &Palette) -> AnyElement {
-        let Some(snapshot) = &self.snapshot else {
+        if self.snapshot.is_none() {
             return div().into_any_element();
-        };
-        let today = date_utils::start_of_day(self.now_ms());
-        let done = snapshot
-            .tasks
-            .iter()
-            .filter(|task| {
-                task.done != 0
-                    && task
-                        .done_at
-                        .is_some_and(|at| date_utils::start_of_day(at) == today)
-            })
-            .count() as i64;
-        let mut planned = 0i64;
-        for task in &snapshot.tasks {
-            if task.done != 0 {
-                continue;
-            }
-            let planned_today = task
-                .due_date
-                .is_some_and(|due| date_utils::start_of_day(due) == today);
-            if planned_today {
-                planned += task.duration_minutes.unwrap_or(0);
-            }
         }
+        let stats = self.stats();
+        let done = stats.today_done;
+        let planned = stats.today_planned_minutes;
         if done == 0 && planned == 0 {
             return div().into_any_element();
         }
@@ -4664,13 +4721,7 @@ impl OrbitApp {
         let p = *p;
         // 计数取派生行缓存（已含选中态/关键词/保存筛选器/工具栏筛选），
         // 不能再按 snapshot 全量过滤，否则筛选后标题计数与实际行数不一致。
-        let (count, done) = self
-            .visible_rows()
-            .iter()
-            .fold((0i64, 0i64), |(count, done), row| match row {
-                ListRow::Task(task) => (count + 1, done + i64::from(task.done != 0)),
-                _ => (count, done),
-            });
+        let (count, done) = self.visible_row_counts();
 
         let mut header = div()
             .flex()
@@ -5046,22 +5097,12 @@ impl OrbitApp {
             )
             .into_any_element()
         } else {
-            let sizes: Vec<Size<Pixels>> = rows
-                .iter()
-                .map(|row| {
-                    let height = match row {
-                        ListRow::Header { .. } => GROUP_HEADER_HEIGHT,
-                        ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
-                        ListRow::Task(_) => ROW_HEIGHT,
-                    };
-                    size(px(1280.), px(height))
-                })
-                .collect();
             let rows_for_render = rows.clone();
+            let sizes = self.visible_row_sizes();
             let list = v_virtual_list(
                 cx.entity(),
                 "list-rows",
-                Rc::new(sizes),
+                sizes,
                 move |this, range, _window, cx| {
                     range
                         .map(|index| this.render_list_row(&rows_for_render, index, cx))
@@ -9545,6 +9586,7 @@ enum TableLayout {
 
 impl Render for OrbitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_start = std::time::Instant::now();
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
         if !self.geometry_probed && std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some() {
@@ -9755,7 +9797,7 @@ impl Render for OrbitApp {
             root_children.push(self.menu_host.clone().into_any_element());
         }
 
-        div()
+        let root = div()
             .id("orbit-root")
             .relative()
             .size_full()
@@ -9832,7 +9874,15 @@ impl Render for OrbitApp {
                     }
                 }
             }))
-            .children(root_children)
+            .children(root_children);
+        if std::env::var_os("ORBIT_FRAME_TRACE").is_some() {
+            log::info!(
+                target: "orbit::frame",
+                "render_us={}",
+                frame_start.elapsed().as_micros()
+            );
+        }
+        root
     }
 }
 
