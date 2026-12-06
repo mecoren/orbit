@@ -46,6 +46,8 @@ pub struct Settings {
     pub device_id: Option<String>,
     /// 详情面板宽度（Argus 可拖 248–520；默认 348）。
     pub details_width: f32,
+    /// 日历日期口径：`due`（默认）/ `start`（对齐 Tauri `todo_calendar_date_field`）。
+    pub calendar_date_field: String,
 }
 
 impl Default for Settings {
@@ -66,6 +68,7 @@ impl Default for Settings {
             constant_interval_ms: 5 * 60_000,
             device_id: None,
             details_width: crate::theme::DETAILS_WIDTH,
+            calendar_date_field: "due".into(),
         }
     }
 }

@@ -865,3 +865,99 @@ fn rollover_due_to_next_day_keeps_offset() {
         tomorrow + 20 * 3_600_000
     );
 }
+
+// ── R1 项目拖拽落点（18l）──────────────────────────────────────────────
+
+#[derive(Clone)]
+struct DropProject {
+    id: i64,
+    uuid: &'static str,
+    parent: Option<&'static str>,
+}
+
+impl project_tree::ProjectRef for DropProject {
+    fn project_id(&self) -> i64 {
+        self.id
+    }
+    fn project_uuid(&self) -> &str {
+        self.uuid
+    }
+    fn parent_uuid(&self) -> Option<&str> {
+        self.parent
+    }
+}
+
+fn drop_project(id: i64, uuid: &'static str, parent: Option<&'static str>) -> DropProject {
+    DropProject { id, uuid, parent }
+}
+
+#[test]
+fn plan_project_drop_reorders_down_and_up() {
+    let projects = vec![
+        drop_project(1, "a", None),
+        drop_project(2, "b", None),
+        drop_project(3, "c", None),
+        drop_project(4, "d", None),
+    ];
+    let down = project_tree::plan_project_drop(&projects, 1, 3, 0.).unwrap();
+    assert_eq!(down.kind, project_tree::ProjectDropKind::Reorder);
+    assert_eq!(down.order, vec![2, 3, 1, 4]);
+
+    let up = project_tree::plan_project_drop(&projects, 4, 2, 0.).unwrap();
+    assert_eq!(up.kind, project_tree::ProjectDropKind::Reorder);
+    assert_eq!(up.order, vec![1, 4, 2, 3]);
+    assert_eq!(up.parent_uuid, None);
+}
+
+#[test]
+fn plan_project_drop_nests_and_rejects_subtree_target() {
+    let projects = vec![
+        drop_project(1, "a", None),
+        drop_project(2, "b", None),
+        drop_project(3, "c", None),
+    ];
+    let nest =
+        project_tree::plan_project_drop(&projects, 3, 1, project_tree::DRAG_REPARENT_PX).unwrap();
+    assert_eq!(nest.kind, project_tree::ProjectDropKind::Nest);
+    assert_eq!(nest.parent_uuid.as_deref(), Some("a"));
+    assert_eq!(nest.order, vec![1, 3, 2]);
+
+    let parent_child = vec![drop_project(1, "a", None), drop_project(2, "b", Some("a"))];
+    let rejected =
+        project_tree::plan_project_drop(&parent_child, 1, 2, project_tree::DRAG_REPARENT_PX)
+            .unwrap();
+    assert_eq!(rejected.kind, project_tree::ProjectDropKind::Reorder);
+    assert_eq!(rejected.order, vec![1, 2]);
+}
+
+#[test]
+fn plan_project_drop_outdents_to_grandparent() {
+    let projects = vec![
+        drop_project(1, "a", None),
+        drop_project(2, "b", Some("a")),
+        drop_project(3, "c", Some("b")),
+        drop_project(4, "d", None),
+    ];
+    let plan =
+        project_tree::plan_project_drop(&projects, 3, 4, -project_tree::DRAG_REPARENT_PX).unwrap();
+    assert_eq!(plan.kind, project_tree::ProjectDropKind::Outdent);
+    assert_eq!(plan.parent_uuid.as_deref(), Some("a"));
+    assert_eq!(plan.order, vec![1, 2, 3, 4]);
+
+    let top_level =
+        project_tree::plan_project_drop(&projects, 2, 4, -project_tree::DRAG_REPARENT_PX).unwrap();
+    assert_eq!(top_level.kind, project_tree::ProjectDropKind::Outdent);
+    assert_eq!(top_level.parent_uuid, None);
+    assert_eq!(top_level.order, vec![1, 2, 3, 4]);
+}
+
+#[test]
+fn plan_project_drop_rejects_empty_uuid_parent_and_self() {
+    let projects = vec![drop_project(1, "a", None), drop_project(2, "  ", None)];
+    let plan =
+        project_tree::plan_project_drop(&projects, 1, 2, project_tree::DRAG_REPARENT_PX).unwrap();
+    assert_eq!(plan.kind, project_tree::ProjectDropKind::Reorder);
+    assert_eq!(plan.order, vec![2, 1]);
+    assert!(project_tree::plan_project_drop(&projects, 1, 1, 0.).is_none());
+    assert!(project_tree::plan_project_drop(&projects, 1, 99, 0.).is_none());
+}

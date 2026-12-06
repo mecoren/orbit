@@ -687,6 +687,33 @@ pub async fn update_project(
         .map_err(|e| e.to_string())
 }
 
+/// 项目拖拽落库：写 `sort_order` 与（可选）`parent_uuid`；其余字段不动。
+///
+/// 拖拽一次会对全量项目逐项调用（Tauri 同口径：重排后全序编号），
+/// 调用方在同一个 runtime 任务里顺序执行，完成后统一 reload。
+pub async fn update_project_layout(
+    pool: &SqlitePool,
+    id: i64,
+    sort_order: Option<f64>,
+    parent_uuid: Option<Option<String>>,
+) -> Result<(), String> {
+    let input = orbit_core::models::business::TodoProjectUpdateInput {
+        title: None,
+        description: None,
+        hex_color: None,
+        sort_order,
+        is_archived: None,
+        parent_uuid,
+        review_interval_days: None,
+        review_last_at: None,
+        review_snooze_until: None,
+    };
+    business_api::update_todo_project(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// 删除项目（软删进回收站）。
 pub async fn delete_project(pool: &SqlitePool, id: i64) -> Result<(), String> {
     business_api::delete_todo_project(pool, id)

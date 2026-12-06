@@ -281,6 +281,7 @@ impl CreateDrawer {
         labels: Vec<TodoLabel>,
         default_project: Option<i64>,
         default_due: Option<i64>,
+        default_start: Option<i64>,
         preset: Option<logic::TemplatePayload>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -291,7 +292,7 @@ impl CreateDrawer {
         self.labels = labels;
         self.project_id = default_project;
         self.due_date = default_due;
-        self.start_date = Some(logic::today_zero());
+        self.start_date = default_start.or_else(|| Some(logic::today_zero()));
         self.priority = 0;
         self.status = "pending".to_string();
         self.repeat_mode = 0;

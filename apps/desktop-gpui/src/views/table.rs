@@ -7,6 +7,7 @@
 //! `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏）。
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use chrono::TimeZone as _;
@@ -79,6 +80,9 @@ pub struct TableView {
     /// 当前排序（宿主偏好同步过来；表头点列切换）。
     sort_key: SortKey,
     sort_dir: SortDir,
+    /// 多选集合与键盘/点击光标（宿主同步；行高亮与批量条共用）。
+    selected: HashSet<i64>,
+    cursor: Option<i64>,
 }
 
 impl TableView {
@@ -96,6 +100,22 @@ impl TableView {
             scroll: VirtualListScrollHandle::new(),
             sort_key: SortKey::Manual,
             sort_dir: SortDir::Asc,
+            selected: HashSet::new(),
+            cursor: None,
+        }
+    }
+
+    /// 宿主同步多选态与光标（表格行高亮；批量条动作集在宿主侧）。
+    pub fn set_selection(
+        &mut self,
+        selected: HashSet<i64>,
+        cursor: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected != selected || self.cursor != cursor {
+            self.selected = selected;
+            self.cursor = cursor;
+            cx.notify();
         }
     }
 
@@ -142,10 +162,12 @@ impl TableView {
         let due_text = row.due_text.clone();
         let start_text = row.start_text.clone();
         let overdue = row.overdue;
+        let selected = self.selected.contains(&task_id) || self.cursor == Some(task_id);
 
         let app_toggle = self.app.clone();
-        let app_open = self.app.clone();
         let app_star = self.app.clone();
+        let app_click = self.app.clone();
+        let app_menu = self.app.clone();
 
         let checkbox_border = if done {
             p.muted
@@ -292,6 +314,7 @@ impl TableView {
             .border_b_1()
             .border_color(p.stroke.opacity(0.3))
             .cursor_pointer()
+            .when(selected, move |style| style.bg(p.accent_soft()))
             .hover(move |style| style.bg(p.hover.opacity(0.3)))
             .child(title_cell)
             .child(project_cell)
@@ -300,8 +323,25 @@ impl TableView {
             .child(due_cell)
             .child(start_cell)
             .child(action_cell)
-            .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
-                let _ = app_open.update(cx, |app, cx| app.open_detail(task_id, window, cx));
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
+                    let _ = app_menu.update(cx, |app, cx| {
+                        app.open_task_menu(task_id, event.position, window, cx)
+                    });
+                    cx.stop_propagation();
+                }),
+            )
+            .on_click(cx.listener(move |_this, event: &ClickEvent, window, cx| {
+                let (shift, control) = match event {
+                    ClickEvent::Mouse(click) => {
+                        (click.down.modifiers.shift, click.down.modifiers.control)
+                    }
+                    _ => (false, false),
+                };
+                let _ = app_click.update(cx, |app, cx| {
+                    app.row_click(task_id, shift, control, window, cx)
+                });
             }))
             .into_any_element()
     }
