@@ -1,0 +1,706 @@
+//! Argus 规格弹出菜单（替代 gpui-component `PopupMenu`）。
+//!
+//! 规格逐字取自 Argus `frontend/menus.rs`：
+//! - 行 30 高、水平 10、图标 16、图标/文字间距 10、行圆角 4；
+//! - 卡内边距 4、1px `stroke_strong`、圆角 8、不透明 `flyout`、最小宽 220、
+//!   **无投影**；分隔线 1px 上下各 4；
+//! - 打开 167ms（scale .96 + fade，退场立即）；子菜单悬停 250ms 展开；
+//! - 勾选项用 ✓ 顶替图标位；危险项红字；禁用项 faint 且键盘跳过。
+//!
+//! 菜单状态放在独立的 `MenuHost`（根级 absolute 层），打开/悬停/键盘只重渲染
+//! 这一层，不触发整页重渲——与 Argus 的浮层隔离同口径。
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::theme::{self, Palette, RADIUS_CARD};
+use crate::ui::tokens::FONT_XS;
+
+use super::motion;
+use super::widgets::{self, icons};
+
+const ROW: f32 = 30.;
+const GAP: f32 = 10.;
+const ICON: f32 = 16.;
+const CHEVRON: f32 = 12.;
+const INSET: f32 = 4.;
+const MIN_WIDTH: f32 = 220.;
+const SEPARATOR: f32 = 9.;
+const MARGIN: f32 = 8.;
+const ENTER_MS: u64 = 167;
+const SUBMENU_DELAY_MS: u64 = 250;
+
+/// 菜单项回调：拿窗口与 App（通常是 `WeakEntity<OrbitApp>` 包一层）。
+pub type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// 一个菜单项（叶子/子菜单/分隔线）。
+#[derive(Clone)]
+pub struct MenuItem {
+    label: SharedString,
+    icon: Option<(SharedString, f32, Hsla)>,
+    hint: Option<SharedString>,
+    checked: bool,
+    disabled: bool,
+    danger: bool,
+    separator: bool,
+    children: Vec<MenuItem>,
+    action: Option<MenuAction>,
+}
+
+impl MenuItem {
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            hint: None,
+            checked: false,
+            disabled: false,
+            danger: false,
+            separator: false,
+            children: Vec::new(),
+            action: None,
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self {
+            label: SharedString::default(),
+            icon: None,
+            hint: None,
+            checked: false,
+            disabled: false,
+            danger: false,
+            separator: true,
+            children: Vec::new(),
+            action: None,
+        }
+    }
+
+    pub fn icon(mut self, path: &'static str, color: Hsla) -> Self {
+        self.icon = Some((path.into(), ICON, color));
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub fn children(mut self, children: Vec<MenuItem>) -> Self {
+        self.children = children;
+        self
+    }
+
+    pub fn on_click(mut self, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+        self
+    }
+}
+
+/// 菜单锚点：右键/点击位置，或触发控件矩形（优先从下沿展开）。
+#[derive(Clone, Copy)]
+pub enum MenuAnchor {
+    Point(Point<Pixels>),
+    Bounds(Bounds<Pixels>),
+}
+
+/// 菜单布局（卡尺寸 + 每行在卡内的 y 起点）。
+struct MenuLayout {
+    width: Pixels,
+    height: Pixels,
+    tops: Vec<f32>,
+}
+
+fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
+    let text = px(13.);
+    let hint = px(12.);
+    let width = |value: &str, size: Pixels| f32::from(theme::text_width(value, size, window, cx));
+    let mut widest = MIN_WIDTH;
+    let mut y = 1. + INSET;
+    let mut tops = Vec::with_capacity(items.len());
+    for item in items {
+        tops.push(y);
+        if item.separator {
+            y += SEPARATOR;
+            continue;
+        }
+        let mut row = GAP + ICON + GAP + width(&item.label, text) + GAP;
+        if let Some(hint_text) = &item.hint {
+            row += GAP + width(hint_text, hint);
+        }
+        if !item.children.is_empty() {
+            row += GAP + CHEVRON;
+        }
+        widest = widest.max(row + 2. * (INSET + 1.));
+        y += ROW;
+    }
+    MenuLayout {
+        width: px(widest),
+        height: px(y + INSET + 1.),
+        tops,
+    }
+}
+
+fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -> Point<Pixels> {
+    let margin = px(MARGIN);
+    let (x, y) = match anchor {
+        MenuAnchor::Point(point) => (point.x, point.y),
+        MenuAnchor::Bounds(bounds) => (
+            bounds.origin.x,
+            bounds.origin.y + bounds.size.height + px(2.),
+        ),
+    };
+    let x = if x + size.width > viewport.width - margin {
+        (x - size.width).max(margin)
+    } else {
+        x
+    };
+    let y = if y + size.height > viewport.height - margin {
+        (y - size.height).max(margin)
+    } else {
+        y
+    };
+    point(x.max(px(0.)), y.max(px(0.)))
+}
+
+struct Submenu {
+    owner: usize,
+    layout: MenuLayout,
+    origin: Point<Pixels>,
+}
+
+struct MenuState {
+    anchor: MenuAnchor,
+    items: Vec<MenuItem>,
+    layout: MenuLayout,
+    origin: Point<Pixels>,
+    #[allow(dead_code)] // 动效阶段（P2）按打开时刻做 scale 采样。
+    opened: std::time::Instant,
+    seq: u64,
+    active: Option<usize>,
+    sub_active: Option<usize>,
+    sub: Option<Submenu>,
+    sub_pending: Option<usize>,
+    sub_token: u64,
+}
+
+/// 根级菜单宿主：独立实体，所有菜单共用一个 overlay。
+pub struct MenuHost {
+    focus: FocusHandle,
+    state: Option<MenuState>,
+    seq: u64,
+    sub_token: u64,
+}
+
+impl MenuHost {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            state: None,
+            seq: 0,
+            sub_token: 0,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.state.is_some()
+    }
+
+    pub fn open(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<MenuItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if items.iter().all(|item| item.separator) {
+            return;
+        }
+        self.seq += 1;
+        self.sub_token += 1;
+        let layout = measure(&items, window, cx);
+        let origin = menu_origin(
+            anchor,
+            size(layout.width, layout.height),
+            window.viewport_size(),
+        );
+        let first = items
+            .iter()
+            .position(|item| !item.separator && !item.disabled);
+        self.state = Some(MenuState {
+            anchor,
+            items,
+            layout,
+            origin,
+            opened: std::time::Instant::now(),
+            seq: self.seq,
+            active: first,
+            sub_active: None,
+            sub: None,
+            sub_pending: None,
+            sub_token: self.sub_token,
+        });
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.state.take().is_some() {
+            self.sub_token += 1;
+            cx.notify();
+        }
+    }
+
+    fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        let Some(item) = state.items.get(index) else {
+            return;
+        };
+        if item.disabled || item.separator {
+            return;
+        }
+        if !item.children.is_empty() {
+            self.open_submenu(index, window, cx);
+            return;
+        }
+        let action = item.action.clone();
+        self.close(cx);
+        if let Some(action) = action {
+            action(window, cx);
+        }
+    }
+
+    fn activate_submenu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        let Some(owner) = state
+            .sub
+            .as_ref()
+            .and_then(|sub| state.items.get(sub.owner))
+        else {
+            return;
+        };
+        let Some(item) = owner.children.get(index) else {
+            return;
+        };
+        if item.disabled || item.separator || !item.children.is_empty() {
+            return;
+        }
+        let action = item.action.clone();
+        self.close(cx);
+        if let Some(action) = action {
+            action(window, cx);
+        }
+    }
+
+    fn open_submenu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let Some(item) = state.items.get(index) else {
+            return;
+        };
+        if item.disabled || item.separator || item.children.is_empty() {
+            return;
+        }
+        let layout = measure(&item.children, window, cx);
+        let row_top = state.layout.tops.get(index).copied().unwrap_or(0.);
+        let viewport = window.viewport_size();
+        let mut x = state.origin.x + state.layout.width - px(1.);
+        if x + layout.width > viewport.width - px(MARGIN) {
+            x = state.origin.x - layout.width + px(1.);
+        }
+        let mut y = state.origin.y + px(row_top);
+        if y + layout.height > viewport.height - px(MARGIN) {
+            y = (viewport.height - layout.height - px(MARGIN)).max(px(MARGIN));
+        }
+        state.sub = Some(Submenu {
+            owner: index,
+            layout,
+            origin: point(x.max(px(0.)), y.max(px(0.))),
+        });
+        state.active = Some(index);
+        state.sub_active = state.items.get(index).and_then(|item| {
+            item.children
+                .iter()
+                .position(|child| !child.separator && !child.disabled)
+        });
+        cx.notify();
+    }
+
+    fn schedule_submenu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        let has_children = state
+            .items
+            .get(index)
+            .is_some_and(|item| !item.children.is_empty());
+        if !has_children {
+            state.sub = None;
+            state.sub_pending = None;
+            self.sub_token += 1;
+            cx.notify();
+            return;
+        }
+        if state.sub.as_ref().is_some_and(|sub| sub.owner == index) {
+            return;
+        }
+        self.sub_token += 1;
+        let token = self.sub_token;
+        if let Some(state) = &mut self.state {
+            state.sub_pending = Some(index);
+            state.sub = None;
+        }
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SUBMENU_DELAY_MS))
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if let Some(state) = &this.state
+                    && state.sub_pending == Some(index)
+                    && state.sub_token == token
+                {
+                    this.open_submenu(index, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn move_active(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        if let Some(sub) = &state.sub
+            && let Some(owner) = state.items.get(sub.owner)
+        {
+            let len = owner.children.len();
+            if len == 0 {
+                return;
+            }
+            let mut index = state.sub_active.unwrap_or(0) as i32;
+            for _ in 0..len {
+                index = (index + delta).rem_euclid(len as i32);
+                if let Some(item) = owner.children.get(index as usize)
+                    && !item.separator
+                    && !item.disabled
+                {
+                    state.sub_active = Some(index as usize);
+                    break;
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let len = state.items.len();
+        if len == 0 {
+            return;
+        }
+        let mut index = state.active.unwrap_or(0) as i32;
+        for _ in 0..len {
+            index = (index + delta).rem_euclid(len as i32);
+            if let Some(item) = state.items.get(index as usize)
+                && !item.separator
+                && !item.disabled
+            {
+                state.active = Some(index as usize);
+                state.sub = None;
+                break;
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.is_none() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => self.close(cx),
+            "down" => self.move_active(1, cx),
+            "up" => self.move_active(-1, cx),
+            "right" => {
+                if let Some(index) = self.state.as_ref().and_then(|state| state.active) {
+                    self.open_submenu(index, window, cx);
+                }
+            }
+            "left" => {
+                if let Some(state) = &mut self.state {
+                    state.sub = None;
+                    state.sub_pending = None;
+                }
+                self.sub_token += 1;
+                cx.notify();
+            }
+            "enter" | "space" => {
+                if let Some(state) = &self.state
+                    && state.sub.is_some()
+                    && let Some(index) = state.sub_active
+                {
+                    self.activate_submenu(index, window, cx);
+                } else if let Some(index) = self.state.as_ref().and_then(|state| state.active) {
+                    self.activate(index, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    #[allow(clippy::too_many_arguments)] // 行渲染需要菜单上下文，拆结构体反而更难读。
+    fn render_rows(
+        &self,
+        palette: &Palette,
+        items: &[MenuItem],
+        tops: &[f32],
+        active: Option<usize>,
+        sub_owner: Option<usize>,
+        submenu: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let p = *palette;
+        let mut rows = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            if item.separator {
+                rows.push(
+                    div()
+                        .h(px(1.))
+                        .mx(px(-INSET))
+                        .my(px(INSET))
+                        .bg(p.stroke)
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let lit =
+                !item.disabled && (active == Some(index) || (!submenu && sub_owner == Some(index)));
+            let color = if item.disabled {
+                p.faint
+            } else if item.danger {
+                p.danger
+            } else {
+                p.ink
+            };
+            let glyph = if item.checked {
+                Some(icons::CHECK)
+            } else {
+                item.icon.as_ref().map(|(path, _, _)| path.as_ref())
+            };
+            let icon_color = if item.disabled {
+                p.faint
+            } else {
+                item.icon
+                    .as_ref()
+                    .map(|(_, _, color)| *color)
+                    .unwrap_or(color)
+            };
+            let mut row = div()
+                .id(("menu-row", index))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .h(px(ROW))
+                .px(px(GAP))
+                .gap(px(GAP))
+                .rounded(px(theme::RADIUS))
+                .text_color(color)
+                .whitespace_nowrap()
+                .when(lit, |row| row.bg(p.hover))
+                .when(item.disabled, |row| row.opacity(0.55))
+                .when(!item.disabled, |row| row.cursor_pointer())
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .size(px(ICON))
+                        .when_some(glyph, |slot, glyph| {
+                            slot.child(widgets::icon(glyph, ICON, icon_color))
+                        }),
+                )
+                .child(item.label.clone())
+                .when_some(item.hint.clone(), |row, hint| {
+                    row.child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.faint)
+                            .child(hint),
+                    )
+                })
+                .when(!item.children.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .ml_auto()
+                            .flex_shrink_0()
+                            .text_color(p.faint)
+                            .child(widgets::glyph(icons::CHEVRON_RIGHT, CHEVRON)),
+                    )
+                })
+                .when(!item.disabled, |row| {
+                    if submenu {
+                        row.on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                            if *hovered && let Some(state) = &mut this.state {
+                                state.sub_active = Some(index);
+                                cx.notify();
+                            }
+                        }))
+                    } else {
+                        let owner = index;
+                        row.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            if !*hovered {
+                                return;
+                            }
+                            if let Some(state) = &mut this.state {
+                                state.active = Some(owner);
+                            }
+                            this.schedule_submenu(owner, window, cx);
+                            cx.notify();
+                        }))
+                    }
+                })
+                .when(!item.disabled, |row| {
+                    row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if submenu {
+                            this.activate_submenu(index, window, cx);
+                        } else {
+                            this.activate(index, window, cx);
+                        }
+                    }))
+                });
+            if let Some(_top) = tops.get(index) {
+                row = row.w_full();
+            }
+            rows.push(row.into_any_element());
+        }
+        rows
+    }
+
+    #[allow(clippy::too_many_arguments)] // 卡面渲染参数与 render_rows 同源。
+    fn card(
+        &self,
+        palette: &Palette,
+        items: &[MenuItem],
+        layout: &MenuLayout,
+        origin: Point<Pixels>,
+        active: Option<usize>,
+        sub_owner: Option<usize>,
+        seq: u64,
+        submenu: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = self.render_rows(palette, items, &layout.tops, active, sub_owner, submenu, cx);
+        let card = div()
+            .id(if submenu {
+                "orbit-submenu"
+            } else {
+                "orbit-menu"
+            })
+            .role(Role::Menu)
+            .absolute()
+            .left(origin.x)
+            .top(origin.y)
+            .w(layout.width)
+            .h(layout.height)
+            .flex()
+            .flex_col()
+            .p(px(INSET))
+            .border_1()
+            .border_color(palette.stroke_strong)
+            .rounded(px(RADIUS_CARD))
+            .bg(palette.flyout.opacity(1.))
+            .text_size(px(theme::FONT_BASE))
+            .text_color(palette.ink)
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .children(rows);
+        card.with_animation(
+            ("orbit-menu-enter", seq),
+            Animation::new(Duration::from_millis(ENTER_MS)).with_easing(motion::ease_out()),
+            |card, delta| card.opacity(delta),
+        )
+        .into_any_element()
+    }
+}
+
+impl Render for MenuHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(state) = &self.state else {
+            return div().into_any_element();
+        };
+        let p = Palette::current(cx);
+        let viewport = window.viewport_size();
+        let origin = menu_origin(
+            state.anchor,
+            size(state.layout.width, state.layout.height),
+            viewport,
+        );
+        let mut layer = div()
+            .id("orbit-menu-overlay")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| this.close(cx)),
+            );
+        layer = layer.child(self.card(
+            &p,
+            &state.items,
+            &state.layout,
+            origin,
+            state.active,
+            state.sub.as_ref().map(|sub| sub.owner),
+            state.seq,
+            false,
+            cx,
+        ));
+        if let Some(sub) = &state.sub
+            && let Some(item) = state.items.get(sub.owner)
+        {
+            layer = layer.child(self.card(
+                &p,
+                &item.children,
+                &sub.layout,
+                sub.origin,
+                state.sub_active,
+                None,
+                state.seq + (sub.owner as u64 + 1) * 1000,
+                true,
+                cx,
+            ));
+        }
+        layer.into_any_element()
+    }
+}

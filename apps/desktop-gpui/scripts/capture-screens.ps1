@@ -10,7 +10,9 @@ param(
     [string]$Exe = "target/release/orbit-gpui.exe",
     [string]$DataDir = "target/tmp/perf-20k",
     [string]$OutDir = "../../docs/screenshots/gpui/2026-12-05-final",
-    [int]$SettleMs = 2000
+    [int]$SettleMs = 2000,
+    # 只跑指定场景（名称前缀；空 = 全部）。P1/P4 目检单场景用。
+    [string]$Only = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -85,15 +87,17 @@ $scenarios = @(
     @{ Name = "30-archived-projects"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_ARCHIVED_OPEN = "1" } },
     @{ Name = "31-about-changelog"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "changelog" } },
     @{ Name = "32-about-licenses"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "licenses" } },
-    @{ Name = "33-about-components"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components" } }
+    @{ Name = "33-about-components"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components" } },
+    @{ Name = "34-page-menu"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_MENU = "more" } }
 )
 
 $ok = 0
 $failed = 0
 foreach ($scenario in $scenarios) {
+    if ($Only -ne "" -and -not $scenario.Name.StartsWith($Only)) { continue }
     Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 700
-    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
+    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_START_MENU, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
     $env:ORBIT_DATA_DIR = $dataPath
     $env:ORBIT_OPAQUE_WINDOW = "1"
     $env:RUST_LOG = "error"

@@ -40,6 +40,7 @@ use crate::service::{self, BootOutcome, CoreService, Snapshot};
 use crate::settings;
 use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode};
 use crate::theme::{self, Palette, mix};
+use crate::ui::menu::{MenuAnchor, MenuHost, MenuItem as OrbitMenuItem};
 use crate::ui::shell;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -465,6 +466,8 @@ pub struct OrbitApp {
     trash_anchor: Option<i64>,
     /// 几何探针只打印一次（`ORBIT_GEOMETRY_PROBE=1` 时）。
     geometry_probed: bool,
+    /// 截图辅助：`ORBIT_START_MENU=more` 启动后打开页签「⋯」菜单，只开一次。
+    menu_probed: bool,
     /// 根级日期/时间选择器（任务截止日期、任务提醒共用）。
     date_picker: Entity<DatePicker>,
     picker_target: Option<PickerTarget>,
@@ -481,6 +484,8 @@ pub struct OrbitApp {
     command_view: Option<Entity<CommandPalette>>,
     stats_loaded: bool,
     settings_loaded: bool,
+    /// 根级 Argus 规格菜单宿主（独立 overlay，避免菜单 hover 重渲整页）。
+    menu_host: Entity<MenuHost>,
     _subs: Vec<Subscription>,
 }
 
@@ -562,6 +567,7 @@ impl OrbitApp {
         let search_overlay = cx.new(|cx| SearchOverlay::new(service.handle(), dark, window, cx));
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
+        let menu_host = cx.new(MenuHost::new);
 
         let mut this = Self {
             dark,
@@ -644,6 +650,7 @@ impl OrbitApp {
             trash_selected: HashSet::new(),
             trash_anchor: None,
             geometry_probed: false,
+            menu_probed: false,
             date_picker,
             picker_target: None,
             comment_target: None,
@@ -654,6 +661,7 @@ impl OrbitApp {
             command_view: None,
             stats_loaded: false,
             settings_loaded: false,
+            menu_host,
             _subs: Vec::new(),
         };
 
@@ -3129,8 +3137,6 @@ impl OrbitApp {
         let filled = !self.keyword.is_empty();
         let border = if filled {
             p.accent.opacity(0.55)
-        } else if self.search_focused {
-            p.accent
         } else {
             p.stroke
         };
@@ -3141,29 +3147,50 @@ impl OrbitApp {
         } else {
             p.control
         };
+        // Argus 搜索框：30% 视口宽、上限 480；图标 10 内缩，文字 34 起。
+        let width = (f32::from(window.viewport_size().width) * 0.3).clamp(280., 480.);
 
         let mut field = div()
+            .relative()
             .flex()
             .items_center()
-            .w_full()
-            .max_w(px(480.))
+            .w(px(width))
             .h(px(32.))
             .rounded(px(RADIUS))
             .border_1()
             .border_color(border)
             .bg(bg)
-            .pl(px(8.))
+            .pl(px(10.))
             .pr(px(7.))
-            .gap(px(6.))
-            .child(widgets::icon(icons::SEARCH, 14., p.faint))
+            .gap(px(8.))
+            .child(widgets::icon(
+                icons::SEARCH,
+                16.,
+                if filled { p.accent } else { p.muted },
+            ))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .ml(px(0.))
                     .child(Input::new(&self.search).appearance(false).bordered(false)),
             );
         if !filled {
             field = field.child(widgets::kbd(&p, "Ctrl+F"));
+        }
+        // 聚焦 2px / 过滤 1px 强调底线。
+        if self.search_focused {
+            field = field.child(crate::ui::field::accent_edge(&p));
+        } else if filled {
+            field = field.child(
+                div()
+                    .absolute()
+                    .left(px(1.))
+                    .right(px(1.))
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(p.accent),
+            );
         }
 
         let mut actions = div().flex().items_center().gap(px(2.)).pr(px(4.));
@@ -3346,10 +3373,34 @@ impl OrbitApp {
         bar
     }
 
-    /// 页签栏右侧「⋯」：低频动作收进 Argus 同款溢出菜单。
-    /// 页签栏只留「新建 + 视图切换 + 详情开关」，与 Argus 的图标组 + ⋯ 一致。
+    /// 页签栏右侧「⋯」：低频动作收进 Argus 规格菜单。
+    /// 菜单内容在点击时按当前状态重建；宿主是独立 overlay，不重渲整页。
     fn page_overflow_menu(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
+        let entity = cx.entity().downgrade();
+        Button::new("page-more")
+            .ghost()
+            .compact()
+            .rounded(px(theme::RADIUS))
+            .icon(widgets::icon(icons::MORE, 16., p.ink))
+            .tooltip("更多")
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let items = this.page_more_items(&p, entity.clone());
+                let host = this.menu_host.clone();
+                host.update(cx, |host, cx| {
+                    host.open(
+                        MenuAnchor::Point(window.mouse_position()),
+                        items,
+                        window,
+                        cx,
+                    )
+                });
+            }))
+            .into_any_element()
+    }
+
+    /// 「⋯」菜单项（每次打开按当前筛选/排序/模板重建）。
+    fn page_more_items(&self, p: &Palette, entity: WeakEntity<Self>) -> Vec<OrbitMenuItem> {
         let now = self.now_ms();
         let sort_key = self.prefs.sort_key;
         let hide_done = self.prefs.hide_done;
@@ -3370,192 +3421,176 @@ impl OrbitApp {
                     .map(|label| label.title.clone())
             })
         });
-        let entity = cx.entity();
 
-        Button::new("page-more")
-            .ghost()
-            .compact()
-            .rounded(px(theme::RADIUS))
-            .icon(widgets::icon(icons::MORE, 16., p.ink))
-            .tooltip("更多")
-            .dropdown_menu({
-                let entity = entity.clone();
-                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    let triage = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("分诊收件箱")
-                            .icon(widgets::icon(icons::INBOX, 16., p.muted))
-                            .on_click(move |_, _window, cx| {
-                                triage.update(cx, |this, cx| this.open_triage(cx));
-                            }),
-                    );
+        let mut items = Vec::new();
+        let triage = entity.clone();
+        items.push(
+            OrbitMenuItem::new("分诊收件箱")
+                .icon(icons::INBOX, p.muted)
+                .on_click(move |_window, cx| {
+                    let _ = triage.update(cx, |this, cx| this.open_triage(cx));
+                }),
+        );
+        let weekly = entity.clone();
+        items.push(
+            OrbitMenuItem::new("周回顾")
+                .icon(icons::CLOCK, p.muted)
+                .on_click(move |_window, cx| {
+                    let _ = weekly.update(cx, |this, cx| this.open_weekly_review(cx));
+                }),
+        );
+        let review = entity.clone();
+        items.push(
+            OrbitMenuItem::new("项目回顾")
+                .icon("icons/folder-sync.svg", p.muted)
+                .on_click(move |_window, cx| {
+                    let _ = review.update(cx, |this, cx| this.open_review(cx));
+                }),
+        );
+        let plan = entity.clone();
+        items.push(
+            OrbitMenuItem::new("规划今天")
+                .icon(icons::CALENDAR_CLOCK, p.muted)
+                .on_click(move |window, cx| {
+                    let _ = plan.update(cx, |this, cx| {
+                        this.open_plan_day(now, window, cx);
+                    });
+                }),
+        );
 
-                    let weekly = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("周回顾")
-                            .icon(widgets::icon(icons::CLOCK, 16., p.muted))
-                            .on_click(move |_, _window, cx| {
-                                weekly.update(cx, |this, cx| this.open_weekly_review(cx));
-                            }),
-                    );
-                    let review = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("项目回顾")
-                            .icon(widgets::icon("icons/folder-sync.svg", 16., p.muted))
-                            .on_click(move |_, _window, cx| {
-                                review.update(cx, |this, cx| this.open_review(cx));
-                            }),
-                    );
+        items.push(OrbitMenuItem::separator());
+        let save_filter = entity.clone();
+        items.push(
+            OrbitMenuItem::new("保存当前筛选器")
+                .icon(icons::FILTER, p.muted)
+                .on_click(move |window, cx| {
+                    let _ = save_filter.update(cx, |this, cx| {
+                        this.open_saved_filter(window, cx);
+                    });
+                }),
+        );
+        for template in &templates {
+            let template_entity = entity.clone();
+            let template_id = template.id;
+            let template_name = template.name.clone();
+            items.push(
+                OrbitMenuItem::new(format!("模板：{template_name}"))
+                    .icon("icons/copy-plus.svg", p.muted)
+                    .on_click(move |window, cx| {
+                        let _ = template_entity.update(cx, |this, cx| {
+                            this.open_create_with_template(template_id, window, cx);
+                        });
+                    }),
+            );
+        }
+        if !templates.is_empty() {
+            items.push(OrbitMenuItem::separator());
+        }
 
-                    let plan = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("规划今天")
-                            .icon(widgets::icon(icons::CALENDAR_CLOCK, 16., p.muted))
-                            .on_click(move |_, window, cx| {
-                                plan.update(cx, |this, cx| this.open_plan_day(now, window, cx));
-                            }),
-                    );
+        let labels = entity.clone();
+        items.push(
+            OrbitMenuItem::new("标签管理")
+                .icon(icons::TAG, p.muted)
+                .on_click(move |window, cx| {
+                    let _ = labels.update(cx, |this, cx| {
+                        this.open_label_manager(window, cx);
+                    });
+                }),
+        );
+        items.push(OrbitMenuItem::separator());
 
-                    menu = menu.item(PopupMenuItem::separator());
-
-                    let save_filter = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("保存当前筛选器")
-                            .icon(widgets::icon(icons::FILTER, 16., p.muted))
-                            .on_click(move |_, window, cx| {
-                                save_filter
-                                    .update(cx, |this, cx| this.open_saved_filter(window, cx));
-                            }),
-                    );
-
-                    for template in &templates {
-                        let template_entity = entity.clone();
-                        let template_id = template.id;
-                        let template_name = template.name.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(format!("模板：{template_name}"))
-                                .icon(widgets::icon("icons/copy-plus.svg", 16., p.muted))
-                                .on_click(move |_, window, cx| {
-                                    template_entity.update(cx, |this, cx| {
-                                        this.open_create_with_template(template_id, window, cx);
-                                    });
-                                }),
-                        );
-                    }
-                    if !templates.is_empty() {
-                        menu = menu.item(PopupMenuItem::separator());
-                    }
-
-                    let labels = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("标签管理")
-                            .icon(widgets::icon(icons::TAG, 16., p.muted))
-                            .on_click(move |_, window, cx| {
-                                labels.update(cx, |this, cx| this.open_label_manager(window, cx));
-                            }),
-                    );
-
-                    menu = menu.item(PopupMenuItem::separator());
-
-                    for key in SortKey::ALL {
-                        let sort = entity.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(key.label())
-                                .icon(widgets::icon(icons::SORT, 16., p.muted))
-                                .checked(key == sort_key)
-                                .on_click(move |_, _window, cx| {
-                                    sort.update(cx, |this, cx| this.set_sort_key(key, cx));
-                                }),
-                        );
-                    }
-                    let direction = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(if ascending {
-                            "排序方向：升序 → 降序"
-                        } else {
-                            "排序方向：降序 → 升序"
-                        })
-                        .on_click(move |_, _window, cx| {
-                            direction.update(cx, |this, cx| this.toggle_sort_dir(cx));
-                        }),
-                    );
-
-                    // 工具栏筛选：状态/优先级/标签（与 Tauri 工具栏筛选同语义）。
-                    let status_text = match status_current {
-                        Some(status) => format!("状态筛选：{} → 下一档", status_label(status)),
-                        None => "状态筛选：不限 → 待处理".to_string(),
-                    };
-                    let status = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(status_text)
-                            .icon(widgets::icon(icons::FILTER, 16., p.muted))
-                            .on_click(move |_, _window, cx| {
-                                status.update(cx, |this, cx| {
-                                    this.status_filter = match this.status_filter {
-                                        None => Some(0),
-                                        Some(0) => Some(1),
-                                        Some(1) => Some(2),
-                                        _ => None,
-                                    };
-                                    cx.notify();
-                                });
-                            }),
-                    );
-
-                    let priority_text = match priority_current {
-                        Some(priority) => format!(
-                            "优先级筛选：{} → 下一档",
-                            state::PRIORITY_LABELS
-                                .get(priority as usize)
-                                .copied()
-                                .unwrap_or("无")
-                        ),
-                        None => "优先级筛选：不限 → 无".to_string(),
-                    };
-                    let priority = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(priority_text)
-                            .icon(widgets::icon(icons::FILTER, 16., p.muted))
-                            .on_click(move |_, _window, cx| {
-                                priority.update(cx, |this, cx| {
-                                    this.priority_filter = match this.priority_filter {
-                                        None => Some(0),
-                                        Some(priority) if priority < 5 => Some(priority + 1),
-                                        _ => None,
-                                    };
-                                    cx.notify();
-                                });
-                            }),
-                    );
-
-                    if let Some(label_name) = label_filter_name.clone() {
-                        let label = entity.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(format!("清除标签筛选：{label_name}")).on_click(
-                                move |_, _window, cx| {
-                                    label.update(cx, |this, cx| {
-                                        this.label_filter = None;
-                                        cx.notify();
-                                    });
-                                },
-                            ),
-                        );
-                    }
-
-                    menu = menu.item(PopupMenuItem::separator());
-
-                    let hidden = entity.clone();
-                    menu.item(
-                        PopupMenuItem::new("隐藏已完成")
-                            .icon(widgets::icon(icons::CIRCLE_CHECK, 16., p.muted))
-                            .checked(hide_done)
-                            .on_click(move |_, _window, cx| {
-                                hidden.update(cx, |this, cx| this.toggle_hide_done(cx));
-                            }),
-                    )
-                }
+        for key in SortKey::ALL {
+            let sort = entity.clone();
+            items.push(
+                OrbitMenuItem::new(key.label())
+                    .icon(icons::SORT, p.muted)
+                    .checked(key == sort_key)
+                    .on_click(move |_window, cx| {
+                        let _ = sort.update(cx, |this, cx| this.set_sort_key(key, cx));
+                    }),
+            );
+        }
+        let direction = entity.clone();
+        items.push(
+            OrbitMenuItem::new(if ascending {
+                "排序方向：升序 → 降序"
+            } else {
+                "排序方向：降序 → 升序"
             })
-            .into_any_element()
+            .on_click(move |_window, cx| {
+                let _ = direction.update(cx, |this, cx| this.toggle_sort_dir(cx));
+            }),
+        );
+
+        let status_text = match status_current {
+            Some(status) => format!("状态筛选：{} → 下一档", status_label(status)),
+            None => "状态筛选：不限 → 待处理".to_string(),
+        };
+        let status = entity.clone();
+        items.push(
+            OrbitMenuItem::new(status_text)
+                .icon(icons::FILTER, p.muted)
+                .on_click(move |_window, cx| {
+                    let _ = status.update(cx, |this, cx| {
+                        this.status_filter = match this.status_filter {
+                            None => Some(0),
+                            Some(0) => Some(1),
+                            Some(1) => Some(2),
+                            _ => None,
+                        };
+                        cx.notify();
+                    });
+                }),
+        );
+        let priority_text = match priority_current {
+            Some(priority) => format!(
+                "优先级筛选：{} → 下一档",
+                state::PRIORITY_LABELS
+                    .get(priority as usize)
+                    .copied()
+                    .unwrap_or("无")
+            ),
+            None => "优先级筛选：不限 → 无".to_string(),
+        };
+        let priority = entity.clone();
+        items.push(
+            OrbitMenuItem::new(priority_text)
+                .icon(icons::FILTER, p.muted)
+                .on_click(move |_window, cx| {
+                    let _ = priority.update(cx, |this, cx| {
+                        this.priority_filter = match this.priority_filter {
+                            None => Some(0),
+                            Some(priority) if priority < 5 => Some(priority + 1),
+                            _ => None,
+                        };
+                        cx.notify();
+                    });
+                }),
+        );
+        if let Some(label_name) = label_filter_name {
+            let label = entity.clone();
+            items.push(
+                OrbitMenuItem::new(format!("清除标签筛选：{label_name}")).on_click(
+                    move |_window, cx| {
+                        let _ = label.update(cx, |this, cx| {
+                            this.label_filter = None;
+                            cx.notify();
+                        });
+                    },
+                ),
+            );
+        }
+        items.push(OrbitMenuItem::separator());
+        let hidden = entity;
+        items.push(
+            OrbitMenuItem::new("隐藏已完成")
+                .icon(icons::CIRCLE_CHECK, p.muted)
+                .checked(hide_done)
+                .on_click(move |_window, cx| {
+                    let _ = hidden.update(cx, |this, cx| this.toggle_hide_done(cx));
+                }),
+        );
+        items
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -9245,6 +9280,20 @@ impl Render for OrbitApp {
                 GROUP_HEADER_HEIGHT,
             );
         }
+        if !self.menu_probed
+            && self.phase == Phase::Ready
+            && std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more")
+        {
+            self.menu_probed = true;
+            let p = Palette::current(cx);
+            let items = self.page_more_items(&p, cx.entity().downgrade());
+            let bounds = window.bounds();
+            let anchor = point(bounds.size.width - px(180.), px(72.));
+            let host = self.menu_host.clone();
+            host.update(cx, |host, cx| {
+                host.open(MenuAnchor::Point(anchor), items, window, cx)
+            });
+        }
         let p = Palette::current(cx);
         let shell_body: AnyElement = match self.phase {
             Phase::Checking => self.checking_view(cx),
@@ -9368,6 +9417,8 @@ impl Render for OrbitApp {
             root_children.push(self.shortcut_help_overlay(&p, cx));
             root_children.push(self.date_picker.clone().into_any_element());
             root_children.push(self.comment_overlay(&p, cx));
+            // 菜单最后挂：独立 overlay，盖住页面与对话框。
+            root_children.push(self.menu_host.clone().into_any_element());
         }
 
         div()

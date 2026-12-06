@@ -88,8 +88,8 @@ pub fn priority_color(level: i32) -> Hsla {
 /// 动效（Argus `--t-med/--t-slow`）。
 pub const MOTION_FAST: u64 = 167;
 pub const MOTION_SLOW: u64 = 250;
-/// 页面入场位移（px）。
-pub const PAGE_ENTER_SHIFT: f32 = 8.;
+/// 页面入场位移（px）：Argus 顶导航横向 32；侧导航纵向 24。
+pub const PAGE_ENTER_SHIFT: f32 = 32.;
 
 /// 减少动效：可执行文件同目录放 `reduced-motion` 空文件即视为开启
 /// （截图/评测固定动效），Windows 下再读系统「显示动画」开关。
@@ -219,6 +219,12 @@ pub mod fonts {
     pub fn mono_font() -> Font {
         build(mono(), true)
     }
+
+    /// 系统提示浮层字体（Argus `tooltip` 族序）。
+    pub fn tooltip_font() -> Font {
+        build(TOOLTIP.into(), false)
+    }
+
     /// 兼容旧名：界面正文字体。
     pub fn font() -> Font {
         ui_font()
@@ -267,7 +273,22 @@ impl Palette {
         Self::of(cx.theme().mode == ThemeMode::Dark)
     }
 
+    /// 按亮/暗缓存：调色板纯由 `dark` 派生，每帧重建 30 个 Hsla 只是浪费。
+    /// 与 Argus `Palette::current` 的线程局部缓存同口径。
     pub fn of(dark: bool) -> Self {
+        use std::cell::OnceCell;
+        thread_local! {
+            static LIGHT: OnceCell<Palette> = const { OnceCell::new() };
+            static DARK: OnceCell<Palette> = const { OnceCell::new() };
+        }
+        if dark {
+            DARK.with(|cell| *cell.get_or_init(|| Palette::build(true)))
+        } else {
+            LIGHT.with(|cell| *cell.get_or_init(|| Palette::build(false)))
+        }
+    }
+
+    fn build(dark: bool) -> Self {
         if dark {
             Self {
                 ink: rgb(0xf1f2f6).into(),
@@ -417,6 +438,33 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
     }
 }
 
+/// Argus 的 `brighter()`：HSL 亮度放大 8%，用于强调/危险按钮 hover。
+pub fn brighter(color: Hsla) -> Hsla {
+    Hsla {
+        l: (color.l * 1.08).min(1.),
+        ..color
+    }
+}
+
+/// 文本行宽（Argus `theme::text_width` 同口径）：菜单/页签测量用，
+/// 与渲染文本共用同一字体与 tabular 数字特性。
+pub fn text_width(text: &str, size: Pixels, window: &Window, _cx: &App) -> Pixels {
+    let mut font = fonts::ui_font();
+    font.weight = FontWeight::NORMAL;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .layout_line(text, size, &[run], None)
+        .width
+}
+
 /// 不透明色 `base` 与 `over` 按 `t` 混合（用于 Mica 上的浮层等效色）。
 pub fn blend(base: Rgba, over: Rgba, t: f32) -> Hsla {
     let mixed = mix(Hsla::from(base), Hsla::from(over), t);
@@ -454,6 +502,52 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         gpui_kit::base::input::CursorBlink::blinking(std::time::Duration::from_millis(500))
             .with_idle_timeout(std::time::Duration::from_secs(3));
     let p = Palette::of(dark);
+    // Argus `style_library`：10px 透明槽 + 4px 拇指（hover/press 6px），
+    // 始终显示、零进出门动画。不覆盖时库默认 16px 槽，观感明显更粗。
+    // 滚动条归 gpui-base 的全局 Theme 所有；组件 Theme 的同名 `scrollbar`
+    // 只是颜色 token，不能赋 ScrollbarTheme。
+    {
+        use gpui_kit::base::{ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme};
+        let clear = p.background.opacity(0.);
+        gpui_kit::base::Theme::global_mut(cx).scrollbar = ScrollbarTheme::new()
+            .with_mode(ScrollbarMode::Always)
+            .with_motion(
+                ScrollbarMotion::default()
+                    .with_enter(std::time::Duration::ZERO)
+                    .with_exit(std::time::Duration::ZERO)
+                    .with_expand(std::time::Duration::ZERO),
+            )
+            .with_styles(
+                ScrollbarStyles::default()
+                    .track(|track| track.bg(clear).border_color(clear).width(px(10.)))
+                    .track_hover(|track| track.bg(clear).border_color(clear).width(px(10.)))
+                    .track_active(|track| track.bg(clear).border_color(clear).width(px(10.)))
+                    .thumb(|thumb| {
+                        thumb
+                            .bg(p.scroll_thumb)
+                            .width(px(4.))
+                            .inset(px(3.))
+                            .radius(px(2.))
+                            .min_length(px(17.))
+                    })
+                    .thumb_hover(|thumb| {
+                        thumb
+                            .bg(p.scroll_thumb_hover)
+                            .width(px(6.))
+                            .inset(px(2.))
+                            .radius(px(3.))
+                            .min_length(px(17.))
+                    })
+                    .thumb_active(|thumb| {
+                        thumb
+                            .bg(p.scroll_thumb_hover)
+                            .width(px(6.))
+                            .inset(px(2.))
+                            .radius(px(3.))
+                            .min_length(px(17.))
+                    }),
+            );
+    }
     let theme = Theme::global_mut(cx);
     theme.font_family = fonts::sans();
     let mut tokens = theme.semantic_tokens();

@@ -4,9 +4,17 @@
 //! - [`tokens`] 尺寸与字号；
 //! - [`motion`] 时长/缓动/遮罩；
 //! - [`widgets`] 按钮/图标钮/胶囊/勾选框/卡片等基础控件；
+//! - [`field`] 输入框承载与焦点环；
+//! - [`menu`] Argus 规格弹出菜单（根级 MenuHost）；
+//! - [`toggle`] 40×20 开关；
+//! - [`tooltip`] 12px 系统提示浮层；
 //! - [`shell`] 窗口按钮、页签、导航行、状态栏片段。
 
+pub mod field;
+pub mod menu;
 pub mod motion;
 pub mod shell;
+pub mod toggle;
 pub mod tokens;
+pub mod tooltip;
 pub mod widgets;

@@ -55,7 +55,7 @@ pub fn button(
         ButtonKind::Primary => (
             palette.accent,
             palette.on_accent,
-            crate::theme::mix(palette.accent, palette.on_accent, 0.08),
+            crate::theme::brighter(palette.accent),
             crate::theme::mix(palette.accent, palette.on_accent, 0.16),
         ),
         ButtonKind::Secondary => (
@@ -73,7 +73,7 @@ pub fn button(
         ButtonKind::Danger => (
             palette.danger,
             palette.on_danger,
-            crate::theme::mix(palette.danger, palette.on_danger, 0.1),
+            crate::theme::brighter(palette.danger),
             crate::theme::mix(palette.danger, palette.on_danger, 0.18),
         ),
         ButtonKind::DangerGhost => (
@@ -94,8 +94,8 @@ pub fn button(
         .px(px(SPACE_LG))
         .rounded(px(RADIUS))
         .when(kind == ButtonKind::Secondary, |style| {
-            // Fluent `Tone::Plain`：控件面 + 1px 描边；主/危险/幽灵档不描边。
-            style.border_1().border_color(palette.stroke)
+            // Fluent `Tone::Plain`：控件面 + 1px 描边 + 底部强边；主/危险/幽灵档不描边。
+            style.relative().border_1().border_color(palette.stroke)
         })
         .bg(bg)
         .text_color(fg)
@@ -107,6 +107,17 @@ pub fn button(
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(active))
         .child(label)
+        .when(kind == ButtonKind::Secondary, |style| {
+            style.child(
+                div()
+                    .absolute()
+                    .left(px(1.))
+                    .right(px(1.))
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(palette.control_edge),
+            )
+        })
 }
 
 /// 带图标的按钮（图标 14px）。

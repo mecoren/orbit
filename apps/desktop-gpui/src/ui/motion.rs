@@ -1,14 +1,20 @@
-//! 动效档位：所有时长/缓动只在这里定义。
+//! 动效档位与缓动：全部时长/曲线只在这里定义。
 //!
-//! 取值来自 Argus `theme.json`：`--t-med` = 167ms、`--t-slow` = 250ms、
-//! `--ease-out` = cubic-bezier(0.1, 0.9, 0.2, 1)。视图里的
-//! `.with_animation(…)` 必须引用这里的档位；`reduced_motion()` 开启时归零。
-
-#![allow(dead_code)] // 动效档位成套保留，按页面接线逐项消费。
+//! 取值来自 Argus `src-gpui/src/frontend/theme.rs`：
+//! - `transition()` = 167ms（`--t-med`）；
+//! - `transition_slow()` = 250ms，`ease_move` 曲线（导航指示条/面板宽度）；
+//! - `ease_out` = cubic-bezier(.1,.9,.2,1)（Fluent 入场）；
+//! - `ease_enter` = cubic-bezier(.33,1,.68,1)（页面滑入）；
+//! - `ease_in` = cubic-bezier(.7,0,1,.5)（退场）；
+//! - `ease_move` = cubic-bezier(.33,0,.1,1)（位置移动）。
+//!
+//! 视图里的 `.with_animation(…)` / `base::motion::transition(…)` 必须引用
+//! 这里的档位；`reduced_motion()` 开启时全部归零。
 
 use std::time::Duration;
 
-use gpui_kit::{BoxShadow, Hsla, Pixels, ease_out_quint, px};
+use gpui_kit::base::motion::Transition;
+use gpui_kit::{BoxShadow, Hsla, Pixels, hsla, point, px};
 
 use crate::theme::{MOTION_FAST, MOTION_SLOW, PAGE_ENTER_SHIFT, reduced_motion};
 
@@ -21,7 +27,7 @@ pub const BASE: Duration = Duration::from_millis(MOTION_FAST);
 /// 页面切换、面板展开（250ms）。
 pub const SLOW: Duration = Duration::from_millis(MOTION_SLOW);
 
-/// 页面入场位移 8px。
+/// 页面入场位移（px）：顶导航横向 32；侧导航纵向 24。
 pub fn enter_shift() -> Pixels {
     px(PAGE_ENTER_SHIFT)
 }
@@ -35,21 +41,68 @@ pub fn duration(base: Duration) -> Duration {
     }
 }
 
-pub fn ease_out() -> impl Fn(f32) -> f32 {
-    ease_out_quint()
+fn bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 + 'static {
+    gpui_kit::base::animation::cubic_bezier(x1, y1, x2, y2)
 }
 
-pub fn ease_in_out() -> impl Fn(f32) -> f32 {
-    gpui_kit::ease_in_out
+/// Fluent 入场曲线。
+pub fn ease_out() -> impl Fn(f32) -> f32 + 'static {
+    bezier(0.1, 0.9, 0.2, 1.)
 }
 
-/// 浮层阴影：Argus 无投影，只给一条 1px 的边框替代；保留空向量给调用方。
+/// 页面滑入（先快后慢，无淡入）。
+pub fn ease_enter() -> impl Fn(f32) -> f32 + 'static {
+    bezier(0.33, 1., 0.68, 1.)
+}
+
+/// Fluent 退场。
+pub fn ease_in() -> impl Fn(f32) -> f32 + 'static {
+    bezier(0.7, 0., 1., 0.5)
+}
+
+/// 位置移动（导航指示条/面板宽度/开关拇指）。
+pub fn ease_move() -> impl Fn(f32) -> f32 + 'static {
+    bezier(0.33, 0., 0.1, 1.)
+}
+
+/// 167ms 过渡。
+pub fn transition() -> Transition {
+    Transition::new(duration(FAST)).ease(ease_out())
+}
+
+/// 250ms 过渡（`ease_move`）。
+pub fn transition_slow() -> Transition {
+    Transition::new(duration(SLOW)).ease(ease_move())
+}
+
+/// 指定时长的过渡。
+pub fn transition_ms(ms: u64, easing: impl Fn(f32) -> f32 + 'static) -> Transition {
+    Transition::new(duration(Duration::from_millis(ms))).ease(easing)
+}
+
+/// 浮层阴影：Argus 菜单/下拉/toast/tooltip 一律无投影。
 pub fn popover_shadow(_dark: bool) -> Vec<BoxShadow> {
     Vec::new()
 }
 
-pub fn dialog_shadow(_dark: bool) -> Vec<BoxShadow> {
-    Vec::new()
+/// 对话框阴影（Argus `flyout_shadow`）：只给对话框，不给菜单。
+pub fn dialog_shadow(dark: bool) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: hsla(0., 0., 0., if dark { 0.42 } else { 0.14 }),
+            offset: point(px(0.), px(if dark { 12. } else { 8. })),
+            blur_radius: px(if dark { 32. } else { 28. }),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: hsla(0., 0., 0., if dark { 0.25 } else { 0.06 }),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(if dark { 8. } else { 6. }),
+            spread_radius: px(0.),
+            inset: false,
+        },
+    ]
 }
 
 /// 遮罩色：Argus scrim。
