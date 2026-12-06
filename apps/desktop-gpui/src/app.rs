@@ -386,7 +386,7 @@ pub struct OrbitApp {
     /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
-    stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
+    stats_cache: std::cell::RefCell<Option<(u64, i64, i64, StatsData)>>,
     prefs: Prefs,
     keyword: String,
     search_focused: bool,
@@ -3173,9 +3173,11 @@ impl OrbitApp {
             return StatsData::default();
         };
         let today_zero = date_utils::start_of_day(self.now_ms());
-        if let Some((rev, day, stats)) = self.stats_cache.borrow().as_ref()
+        let now_bucket = self.now_ms() / 60_000;
+        if let Some((rev, day, bucket, stats)) = self.stats_cache.borrow().as_ref()
             && *rev == self.snapshot_rev
             && *day == today_zero
+            && *bucket == now_bucket
         {
             return stats.clone();
         }
@@ -3243,7 +3245,8 @@ impl OrbitApp {
         }
         project_rows.sort_by_key(|row| std::cmp::Reverse(row.2));
         stats.project_rows = project_rows.into_iter().take(6).collect();
-        *self.stats_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, stats.clone()));
+        *self.stats_cache.borrow_mut() =
+            Some((self.snapshot_rev, today_zero, now_bucket, stats.clone()));
         stats
     }
 
