@@ -437,6 +437,9 @@ pub struct OrbitApp {
     snapshot: Option<Snapshot>,
     /// 快照代次：reload 换入新快照时自增，列表派生缓存据此失效。
     snapshot_rev: u64,
+    /// 快照重拉单飞：在途时后续请求折叠为一次 pending（R14）。
+    reload_inflight: bool,
+    reload_pending: bool,
     /// 列表派生缓存。39k 任务库下每次重绘全量过滤+克隆+排序约 770ms
     /// （debug 实测），任何子视图重绘都会连带父视图重绘，不缓存会把
     /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
@@ -616,6 +619,8 @@ struct RowsCache {
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
+    /// 任务投影（非列表视图消费；随行缓存一次构建，避免每帧深拷贝 20k）。
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
     sizes: std::rc::Rc<Vec<Size<Pixels>>>,
     /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
@@ -717,6 +722,8 @@ impl OrbitApp {
             db: None,
             snapshot: None,
             snapshot_rev: 0,
+            reload_inflight: false,
+            reload_pending: false,
             rows_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
             quick_counts_cache: std::cell::RefCell::new(None),
@@ -1201,7 +1208,7 @@ impl OrbitApp {
     /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
     /// （表格虚拟列表 / 看板）；快捷视图、搜索、排序变化后都需调用。
     pub fn sync_views(&mut self, cx: &mut Context<Self>) {
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let projects = self
             .snapshot
             .as_ref()
@@ -1212,7 +1219,7 @@ impl OrbitApp {
             let sort_dir = self.prefs.effective_sort_dir();
             view.update(cx, |view, cx| {
                 view.set_sort(sort_key, sort_dir, cx);
-                view.set_data(tasks.clone(), projects, cx);
+                view.set_data(tasks.as_slice(), projects, cx);
                 view.set_selection(self.selected_ids.clone(), self.cursor, cx);
             });
         }
@@ -1642,24 +1649,35 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        // 单飞：在途重拉不再叠加（否则连点刷新会起 N 个 20k 快照任务）。
+        if self.reload_inflight {
+            self.reload_pending = true;
+            return;
+        }
+        self.reload_inflight = true;
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::load_snapshot(&pool).await })
                 .await;
-            let Ok(Ok(snapshot)) = result else {
-                return;
-            };
             this.update(cx, |this, cx| {
-                this.snapshot = Some(snapshot);
-                this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
-                this.stats_loaded = false;
-                this.settings_loaded = false;
-                this.sync_views(cx);
-                if this.page == Page::Stats {
-                    this.ensure_stats(cx);
+                this.reload_inflight = false;
+                let pending = std::mem::take(&mut this.reload_pending);
+                if let Ok(Ok(snapshot)) = result {
+                    this.snapshot = Some(snapshot);
+                    this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
+                    this.stats_loaded = false;
+                    this.settings_loaded = false;
+                    this.sync_views(cx);
+                    if this.page == Page::Stats {
+                        this.ensure_stats(cx);
+                    }
                 }
                 cx.notify();
+                // 在途期间的请求合并成一次尾随重拉（真值以最后一次为准）。
+                if pending {
+                    this.reload(cx);
+                }
             })
             .ok();
         })
@@ -1810,7 +1828,11 @@ impl OrbitApp {
 
     /// 多选：Shift+点击从上一次光标到当前行的区间。
     fn select_range(&mut self, id: i64, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self.visible_tasks().iter().map(|task| task.id).collect();
+        let ids: Vec<i64> = self
+            .visible_tasks_shared()
+            .iter()
+            .map(|task| task.id)
+            .collect();
         let anchor = self.cursor.unwrap_or(id);
         let (Some(a), Some(b)) = (
             ids.iter().position(|value| *value == anchor),
@@ -1935,7 +1957,11 @@ impl OrbitApp {
 
     /// j/k 光标在当前可见任务间移动（分组头不占光标位）。
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self.visible_tasks().iter().map(|task| task.id).collect();
+        let ids: Vec<i64> = self
+            .visible_tasks_shared()
+            .iter()
+            .map(|task| task.id)
+            .collect();
         if ids.is_empty() {
             return;
         }
@@ -1969,7 +1995,11 @@ impl OrbitApp {
 
     /// Home / End：光标跳到可见任务首/末。
     fn cursor_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self.visible_tasks().iter().map(|task| task.id).collect();
+        let ids: Vec<i64> = self
+            .visible_tasks_shared()
+            .iter()
+            .map(|task| task.id)
+            .collect();
         let Some(id) = (if end { ids.last() } else { ids.first() }).copied() else {
             return;
         };
@@ -2028,7 +2058,11 @@ impl OrbitApp {
         let Some(id) = self.cursor else {
             return false;
         };
-        let task = self.visible_tasks().into_iter().find(|task| task.id == id);
+        let task = self
+            .visible_tasks_shared()
+            .iter()
+            .find(|task| task.id == id)
+            .cloned();
         match key {
             "enter" => {
                 self.select_task(id, window, cx);
@@ -3781,6 +3815,15 @@ impl OrbitApp {
             &self.keyword,
             &self.collapsed,
         ));
+        let visible_tasks: Vec<TodoTaskListItem> = rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(task) => Some(task.clone()),
+                ListRow::Header { .. } | ListRow::DoneDay { .. } => None,
+            })
+            .collect();
+        let task_count = visible_tasks.len() as i64;
+        let done_count = visible_tasks.iter().filter(|task| task.done != 0).count() as i64;
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
@@ -3804,17 +3847,9 @@ impl OrbitApp {
                     })
                     .collect(),
             ),
-            task_count: rows
-                .iter()
-                .filter(|row| matches!(row, ListRow::Task(_)))
-                .count() as i64,
-            done_count: rows
-                .iter()
-                .filter_map(|row| match row {
-                    ListRow::Task(task) if task.done != 0 => Some(1i64),
-                    _ => None,
-                })
-                .sum(),
+            tasks: std::rc::Rc::new(visible_tasks),
+            task_count,
+            done_count,
             rows: rows.clone(),
         });
         rows
@@ -3846,14 +3881,22 @@ impl OrbitApp {
             .unwrap_or_default()
     }
 
+    /// 当前可见任务投影（Rc 缓存；非列表视图按引用迭代，不再每帧深拷贝）。
+    fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.tasks.clone();
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.tasks.clone())
+            .unwrap_or_default()
+    }
+
+    /// 兼容旧调用点（需要独有 Vec 时用；热路径改用 [`Self::visible_tasks_shared`]）。
     fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
-        self.visible_rows()
-            .iter()
-            .filter_map(|row| match row {
-                ListRow::Task(task) => Some(task.clone()),
-                ListRow::Header { .. } | ListRow::DoneDay { .. } => None,
-            })
-            .collect()
+        self.visible_tasks_shared().as_ref().clone()
     }
 
     fn stats(&self) -> StatsData {
@@ -3916,11 +3959,12 @@ impl OrbitApp {
         }
         let mut project_rows: Vec<(String, Hsla, i64, i64)> = Vec::new();
         for project in &snapshot.projects {
+            // 未完成数直接取快照的单遍聚合（不再每项目扫全量 20k）。
             let unfinished = snapshot
-                .tasks
-                .iter()
-                .filter(|task| task.project_id == Some(project.id) && task.done == 0)
-                .count() as i64;
+                .project_undone
+                .get(&project.id)
+                .copied()
+                .unwrap_or(0);
             if unfinished == 0 {
                 continue;
             }
@@ -6485,7 +6529,7 @@ impl OrbitApp {
 
     fn table_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let mut body: Vec<AnyElement> = Vec::new();
         if tasks.is_empty() {
             body.push(
@@ -6498,7 +6542,7 @@ impl OrbitApp {
                 .into_any_element(),
             );
         } else {
-            for task in &tasks {
+            for task in tasks.iter() {
                 body.push(self.task_row(&p, TableLayout::Table, task, cx));
             }
         }
@@ -6724,7 +6768,7 @@ impl OrbitApp {
             return;
         };
         let handle = self.service.handle();
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let Some(dragged_position) = tasks
             .iter()
             .find(|task| task.id == dragged_id)
@@ -7655,7 +7699,7 @@ impl OrbitApp {
 
     fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let group_by = self.prefs.kanban_group;
         let today_zero = date_utils::start_of_day(self.now_ms());
         let week_end = today_zero + 7 * DAY_MS;
@@ -7693,7 +7737,7 @@ impl OrbitApp {
 
         // 一次分桶：归属键 → 该列任务（保序，不重排）。
         let mut buckets: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
-        for task in &tasks {
+        for task in tasks.iter() {
             let key = kanban_group::task_column_key(task, group_by, &context);
             buckets.entry(key).or_default().push(task);
         }
@@ -7987,10 +8031,10 @@ impl OrbitApp {
         let p = *p;
         let month = self.calendar_month;
         let today = date_utils::start_of_day(self.now_ms());
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
 
         let mut by_day: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
-        for task in &tasks {
+        for task in tasks.iter() {
             if let Some(due) = calendar_task_date(task, self.calendar_date_field) {
                 by_day
                     .entry(date_utils::day_key(due))
@@ -8336,14 +8380,14 @@ impl OrbitApp {
         let selected_day = self.calendar_day.unwrap_or(today);
         let week_start = date_utils::start_of_week(selected_day);
         let week_end = week_start + 6 * DAY_MS;
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
-        for task in tasks {
-            if let Some(due) = calendar_task_date(&task, self.calendar_date_field) {
+        for task in tasks.iter() {
+            if let Some(due) = calendar_task_date(task, self.calendar_date_field) {
                 by_day
                     .entry(date_utils::day_key(due))
                     .or_default()
-                    .push(task);
+                    .push(task.clone());
             }
         }
 
@@ -8547,11 +8591,11 @@ impl OrbitApp {
         let range_anchor = date_utils::start_of_week(selected_day);
         let range_end = range_anchor + (day_count - 1) * DAY_MS;
 
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let mut by_day: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> =
             HashMap::new();
-        for task in tasks {
-            let Some(block) = logic::task_time_block(&task) else {
+        for task in tasks.iter() {
+            let Some(block) = logic::task_time_block(task) else {
                 continue;
             };
             let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
@@ -8560,7 +8604,7 @@ impl OrbitApp {
             by_day
                 .entry(range_anchor + index * DAY_MS)
                 .or_default()
-                .push((task, block));
+                .push((task.clone(), block));
         }
         let timeline_count: usize = by_day.values().map(Vec::len).sum();
 
@@ -9055,9 +9099,9 @@ impl OrbitApp {
             .date_naive()
             .year();
         let today = date_utils::start_of_day(self.now_ms());
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let mut by_day: HashMap<String, usize> = HashMap::new();
-        for task in &tasks {
+        for task in tasks.iter() {
             if let Some(due) = calendar_task_date(task, self.calendar_date_field)
                 && let Some(dt) = Local.timestamp_millis_opt(due).single()
                 && dt.date_naive().year() == year
@@ -9214,9 +9258,10 @@ impl OrbitApp {
             .single()
             .unwrap_or_else(Local::now)
             .date_naive();
-        let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
-        for task in self.visible_tasks() {
-            if let Some(due) = calendar_task_date(&task, self.calendar_date_field)
+        let tasks = self.visible_tasks_shared();
+        let mut by_day: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
+        for task in tasks.iter() {
+            if let Some(due) = calendar_task_date(task, self.calendar_date_field)
                 && let Some(dt) = Local.timestamp_millis_opt(due).single()
                 && dt.month() == first.month()
                 && dt.year() == first.year()
@@ -9298,7 +9343,7 @@ impl OrbitApp {
             for task in day_tasks {
                 let id = task.id;
                 let done = task.done != 0;
-                let time = calendar_task_date(&task, field)
+                let time = calendar_task_date(task, field)
                     .and_then(|due| Local.timestamp_millis_opt(due).single())
                     .map(|dt| dt.format("%H:%M").to_string())
                     .unwrap_or_default();
@@ -9405,13 +9450,14 @@ impl OrbitApp {
             .and_then(|snapshot| snapshot.holidays.get(&key))
             .cloned();
         let tasks: Vec<TodoTaskListItem> = self
-            .visible_tasks()
-            .into_iter()
+            .visible_tasks_shared()
+            .iter()
             .filter(|task| {
                 calendar_task_date(task, self.calendar_date_field)
                     .map(|due| date_utils::day_key(due) == key)
                     .unwrap_or(false)
             })
+            .cloned()
             .collect();
         let done = tasks.iter().filter(|task| task.done != 0).count();
 
@@ -9452,7 +9498,7 @@ impl OrbitApp {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll();
-            for task in tasks {
+            for task in tasks.iter() {
                 let id = task.id;
                 let row_done = task.done != 0;
                 rows = rows.child(
@@ -9525,10 +9571,11 @@ impl OrbitApp {
 
     fn matrix_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let tasks = self.visible_tasks();
+        let tasks = self.visible_tasks_shared();
         let today_end = date_utils::start_of_day(self.now_ms()) + DAY_MS;
         let mut quadrants: [Vec<TodoTaskListItem>; 4] = Default::default();
-        for task in tasks {
+        let mut quadrant_counts = [0usize; 4];
+        for task in tasks.iter() {
             let urgent = task.due_date.is_some_and(|due| due < today_end);
             let important = task.priority >= 3;
             let index = match (urgent, important) {
@@ -9537,7 +9584,11 @@ impl OrbitApp {
                 (true, false) => 2,
                 (false, false) => 3,
             };
-            quadrants[index].push(task);
+            quadrant_counts[index] += 1;
+            // 每格上限 40（React 同档）；只克隆要渲染的卡，不复制全量 20k。
+            if quadrants[index].len() < 40 {
+                quadrants[index].push(task.clone());
+            }
         }
         let labels = [
             ("紧急且重要", 0xef4444),
@@ -9620,7 +9671,7 @@ impl OrbitApp {
                                 div()
                                     .text_size(crate::theme::font(FONT_TINY))
                                     .text_color(p.faint)
-                                    .child(quadrants[index].len().to_string()),
+                                    .child(quadrant_counts[index].to_string()),
                             ),
                     )
                     .child(div().flex().flex_col().children(items))

@@ -130,11 +130,11 @@ impl TableView {
 
     pub fn set_data(
         &mut self,
-        tasks: Vec<TodoTaskListItem>,
+        tasks: &[TodoTaskListItem],
         projects: Vec<TodoProject>,
         cx: &mut Context<Self>,
     ) {
-        self.rows = Rc::new(build_rows(&tasks, &projects));
+        self.rows = Rc::new(build_rows(tasks, &projects));
         self.sizes = Rc::new(
             (0..self.rows.len())
                 .map(|_| size(px(1280.), px(ROW_HEIGHT)))
