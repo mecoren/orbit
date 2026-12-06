@@ -7187,7 +7187,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .text_color(if active { p.ink } else { p.muted })
             .when(active, |segment| segment.font_weight(FontWeight::MEDIUM))
             .when(!active, |segment| {
-                segment.hover(|style| style.text_color(p.ink))
+                segment.hover(|style| style.bg(p.hover).text_color(p.ink))
             })
             .child(*label);
         let element_id = ElementId::Name(SharedString::from(format!("{group_id}-{index}")));
