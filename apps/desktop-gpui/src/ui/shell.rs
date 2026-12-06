@@ -218,7 +218,7 @@ pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
         .child(label)
 }
 
-/// 状态栏片段：11px、faint、tabular。
+/// 状态栏片段：12px、faint、tabular。
 pub fn status_item(palette: &Palette, text: impl Into<SharedString>) -> Div {
     let text: SharedString = text.into();
     div()
@@ -228,6 +228,57 @@ pub fn status_item(palette: &Palette, text: impl Into<SharedString>) -> Div {
         .text_size(px(FONT_XS))
         .text_color(palette.faint)
         .child(text)
+}
+
+/// 状态栏 figure：标签 faint + 数值 muted（Argus `layout.rs:1431-1490`）。
+pub fn status_figure(
+    palette: &Palette,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .whitespace_nowrap()
+        .text_size(px(FONT_XS))
+        .text_color(palette.faint)
+        .child(label.into())
+        .child(div().text_color(palette.muted).child(value.into()))
+}
+
+/// 状态栏胶囊徽标：20 高、px8、1px 边框、999 圆角（Argus 版本号/权限徽标）。
+///
+/// `active` = 强调态（accent 8% 底 + accent 40% 边框 + accent 文字）；
+/// 非活跃为普通 stroke 边框 + muted 文字。
+pub fn status_badge(palette: &Palette, label: impl Into<SharedString>, active: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(20.))
+        .my(px(-2.))
+        .px(px(8.))
+        .border_1()
+        .border_color(if active {
+            palette.accent.opacity(0.4)
+        } else {
+            palette.stroke
+        })
+        .rounded(px(RADIUS_PILL))
+        .bg(if active {
+            palette.accent.opacity(0.08)
+        } else {
+            palette.background.opacity(0.)
+        })
+        .text_size(px(FONT_XS))
+        .text_color(if active {
+            palette.accent
+        } else {
+            palette.muted
+        })
+        .whitespace_nowrap()
+        .child(label.into())
 }
 
 /// 状态栏点分隔。

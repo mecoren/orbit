@@ -3529,21 +3529,34 @@ impl OrbitApp {
                     )
                     .into_any_element(),
             );
-            for (index, mode) in ViewMode::ALL.into_iter().enumerate() {
-                trailing.push(
-                    widgets::icon_button(
-                        &p,
-                        ("view-mode", index),
+            // Argus 分段控件：五个视图是同一轨道里的选项，选中胶囊 250ms 滑动。
+            let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
+                .into_iter()
+                .map(|mode| {
+                    crate::ui::segmented::SegmentItem::icon(
                         mode.icon(),
-                        28.,
+                        mode.label(),
                         self.prefs.view_mode == mode,
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_view_mode(mode, cx)
-                    }))
-                    .into_any_element(),
-                );
-            }
+                })
+                .collect();
+            let views = cx.entity().downgrade();
+            trailing.push(
+                crate::ui::segmented::segments(
+                    &p,
+                    "view-modes",
+                    &segments,
+                    move |index, _: &ClickEvent, _window, cx| {
+                        let mode = ViewMode::ALL[index];
+                        views
+                            .update(cx, |this, cx| this.set_view_mode(mode, cx))
+                            .ok();
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            );
             trailing.push(
                 widgets::icon_button(&p, "details-toggle", icons::PANEL, 28., self.details_open)
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -4402,16 +4415,43 @@ impl OrbitApp {
             .unwrap_or((0, 0, 0, 0));
 
         let mut left = div().flex().items_center().gap(px(SPACE_XXL));
+        // Argus 版本徽标：20 高胶囊、1px stroke、点击进「关于 · 更新日志」。
+        left = left.child(
+            div()
+                .id("version-badge")
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(20.))
+                .my(px(-2.))
+                .px(px(8.))
+                .border_1()
+                .border_color(p.stroke)
+                .rounded(px(RADIUS_PILL))
+                .text_size(px(FONT_XS))
+                .text_color(p.muted)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(|style| style.bg(p.hover).text_color(p.ink))
+                .active(|style| style.bg(p.press))
+                .aria_label("版本与更新日志")
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.page = Page::About;
+                    this.about_tab = AboutTab::Changelog;
+                    cx.notify();
+                }))
+                .child(format!("v{VERSION}")),
+        );
         left = left
-            .child(shell::status_item(&p, format!("v{VERSION}")))
-            .child(shell::status_item(&p, format!("{total} 个任务")))
-            .child(shell::status_item(&p, format!("未完成 {undone}")))
-            .child(shell::status_item(&p, format!("已完成 {done}")))
-            .child(shell::status_item(&p, format!("今日 {today}")));
+            .child(shell::status_figure(&p, "任务", total.to_string()))
+            .child(shell::status_figure(&p, "未完成", undone.to_string()))
+            .child(shell::status_figure(&p, "已完成", done.to_string()))
+            .child(shell::status_figure(&p, "今日", today.to_string()));
         if self.trash_loaded {
-            left = left.child(shell::status_item(
+            left = left.child(shell::status_figure(
                 &p,
-                format!("回收站 {}", self.trash.len()),
+                "回收站",
+                self.trash.len().to_string(),
             ));
         }
         if let Some(notice) = &self.notice {
@@ -4435,20 +4475,15 @@ impl OrbitApp {
                 &p,
                 if self.dark { "深色" } else { "浅色" },
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.muted)
-                    .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(p.accent))
-                    .child(if self.encrypted {
-                        "GPUI · SQLCipher"
-                    } else {
-                        "GPUI · SQLite"
-                    }),
-            );
+            .child(shell::status_badge(
+                &p,
+                if self.encrypted {
+                    "SQLCipher 加密"
+                } else {
+                    "SQLite 明文"
+                },
+                self.encrypted,
+            ));
 
         div()
             .h(px(theme::STATUS_HEIGHT))
