@@ -14,9 +14,12 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use crate::ui::motion;
 use crate::ui::toggle::toggle as orbit_toggle;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -5953,24 +5956,12 @@ impl SettingsPage {
     ) -> AnyElement {
         row_frame(p, last)
             .child(label_cell(p, label))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(32.))
-                    .px(px(SPACE_SM))
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.control)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h_full()
-                            .child(Input::new(input).appearance(false).bordered(false)),
-                    ),
-            )
+            .child(div().flex_1().min_w_0().child(crate::ui::field::field(
+                p,
+                Input::new(input).appearance(false).bordered(false),
+                crate::ui::field::FieldKind::Boxed,
+                false,
+            )))
             .into_any_element()
     }
     /// 关于分区：版本 / 渲染引擎 / 检查更新 + 更新日志（core `models::changelog`）。
@@ -7080,7 +7071,100 @@ fn segmented<T: Copy + PartialEq + 'static>(
     current: T,
     on_select: impl Fn(T, usize) -> ClickFn,
 ) -> Div {
+    #[derive(Clone, Copy)]
+    struct Anim {
+        from: usize,
+        to: usize,
+        since: Instant,
+        seq: u64,
+    }
+    thread_local! {
+        static STATES: RefCell<HashMap<&'static str, Anim>> = RefCell::new(HashMap::new());
+    }
+
+    // 段宽按字数估算（CJK 全角在 12px 字阶下前进一步即 12px），免每帧
+    // 逐段跑 DirectWrite；间距 2、轨道内边距 2 与 Argus `.segmented` 同值。
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|(_, label)| label.chars().count() as f32 * FONT_XS + 2. * SPACE_LG)
+        .collect();
+    let mut lefts = Vec::with_capacity(widths.len());
+    let mut x = SPACE_XXS;
+    for width in &widths {
+        lefts.push(x);
+        x += width + SPACE_XXS;
+    }
+    let current_index = options
+        .iter()
+        .position(|(value, _)| *value == current)
+        .unwrap_or(0);
+    let now = Instant::now();
+    let mut active_anim = None;
+    STATES.with(|states| {
+        let mut states = states.borrow_mut();
+        match states.get(group_id).copied() {
+            Some(state) if state.to != current_index => {
+                let next = Anim {
+                    from: state.to,
+                    to: current_index,
+                    since: now,
+                    seq: state.seq + 1,
+                };
+                states.insert(group_id, next);
+                active_anim = Some(next);
+            }
+            Some(state) if now.duration_since(state.since) < Duration::from_millis(250) => {
+                active_anim = Some(state);
+            }
+            _ => {}
+        }
+    });
+
+    let to_left = lefts[current_index];
+    let to_width = widths[current_index];
+    let mut pill = div()
+        .absolute()
+        .top(px(SPACE_XXS))
+        .left(px(to_left))
+        .w(px(to_width))
+        .h(px(SEGMENT_HEIGHT))
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.control_checked);
+    if p.control_checked.a >= 1. {
+        pill = pill.shadow(vec![BoxShadow {
+            color: Hsla {
+                a: 0.08,
+                ..Hsla::from(rgb(0x000000))
+            },
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(2.),
+            spread_radius: px(0.),
+            inset: false,
+        }]);
+    }
+    let pill: AnyElement = if let Some(anim) = active_anim
+        && anim.from < lefts.len()
+        && anim.to < lefts.len()
+    {
+        let from_left = lefts[anim.from];
+        let from_width = widths[anim.from];
+        pill.with_animation(
+            (group_id, anim.seq),
+            Animation::new(Duration::from_millis(250)).with_easing(motion::ease_move()),
+            move |pill, delta| {
+                pill.left(px(from_left + (to_left - from_left) * delta))
+                    .w(px(from_width + (to_width - from_width) * delta))
+            },
+        )
+        .into_any_element()
+    } else {
+        pill.into_any_element()
+    };
+
     let mut group = div()
+        .relative()
         .flex()
         .items_center()
         .gap(px(SPACE_XXS))
@@ -7088,50 +7172,26 @@ fn segmented<T: Copy + PartialEq + 'static>(
         .rounded(px(RADIUS_MENU))
         .border_1()
         .border_color(p.stroke)
-        .bg(p.layer);
+        .bg(p.layer)
+        .child(pill);
     for (index, (value, label)) in options.iter().enumerate() {
         let active = *value == current;
-        let mut segment = div()
+        let segment = div()
             .flex()
             .items_center()
             .justify_center()
             .h(px(SEGMENT_HEIGHT))
-            .px(px(SPACE_LG))
+            .w(px(widths[index]))
             .rounded(px(RADIUS))
             .text_size(px(FONT_XS))
+            .text_color(if active { p.ink } else { p.muted })
+            .when(active, |segment| segment.font_weight(FontWeight::MEDIUM))
+            .when(!active, |segment| {
+                segment.hover(|style| style.text_color(p.ink))
+            })
             .child(*label);
-        if active {
-            segment = segment
-                .border_1()
-                .border_color(p.stroke)
-                .bg(p.control_checked)
-                .text_color(p.ink)
-                .font_weight(FontWeight::MEDIUM);
-            // 深色档 control_checked 是半透明白，投影会透出成一块脏底；
-            // Argus 只在亮色（不透明选中面）挂 0 1 2 阴影。
-            if p.control_checked.a >= 1. {
-                segment = segment.shadow(vec![BoxShadow {
-                    color: Hsla {
-                        a: 0.08,
-                        ..Hsla::from(rgb(0x000000))
-                    },
-                    offset: point(px(0.), px(1.)),
-                    blur_radius: px(2.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }]);
-            }
-        } else {
-            segment = segment.text_color(p.muted);
-        }
         let element_id = ElementId::Name(SharedString::from(format!("{group_id}-{index}")));
-        let segment = segment.id(element_id);
-        let segment = if active {
-            segment
-        } else {
-            segment.hover(|style| style.bg(p.hover).text_color(p.ink))
-        };
-        group = group.child(segment.on_click(on_select(*value, index)));
+        group = group.child(segment.id(element_id).on_click(on_select(*value, index)));
     }
     group
 }

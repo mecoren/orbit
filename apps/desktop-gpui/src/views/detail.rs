@@ -2962,16 +2962,21 @@ impl DetailDrawer {
                         })
                 })
                 .collect();
-            Self::menu_button(
-                Button::new("add-reminder")
-                    .ghost()
-                    .compact()
-                    .rounded(px(theme::RADIUS))
-                    .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
-                    .tooltip("添加提醒"),
-                items,
+            crate::ui::tooltip::trigger(
+                "tip-add-reminder",
+                "添加提醒",
+                Self::menu_button(
+                    Button::new("add-reminder")
+                        .ghost()
+                        .compact()
+                        .rounded(px(theme::RADIUS))
+                        .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted)),
+                    items,
+                    cx,
+                ),
                 cx,
             )
+            .into_any_element()
         };
 
         let mut reminders = div().flex().flex_col().child(Self::section_header(

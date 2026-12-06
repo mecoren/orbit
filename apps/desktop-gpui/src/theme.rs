@@ -354,9 +354,9 @@ impl Palette {
         }
     }
 
-    /// 强调色底：选中行、选中页签、激活标签的**唯一**口径。
+    /// 强调色底：与 Argus `table_active = primary.opacity(.15)` 同口径。
     pub fn accent_soft(&self) -> Hsla {
-        mix(self.layer, self.accent, 0.15)
+        self.accent.opacity(0.15)
     }
 
     /// 控件面上的强调选中底：`mix(control, accent, .15)`（分段控件选中档）。

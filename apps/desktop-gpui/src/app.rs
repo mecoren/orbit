@@ -42,6 +42,7 @@ use crate::ui::menu::{MenuAnchor, MenuHost, MenuItem as OrbitMenuItem, MenuItems
 use crate::ui::motion;
 use crate::ui::shell;
 use crate::ui::tokens::*;
+use crate::ui::tooltip::TooltipHost;
 use crate::ui::widgets::{self, ButtonKind, icons};
 use crate::views::command_palette::{Command, CommandEvent, CommandPalette};
 use crate::views::create::CreateDrawer;
@@ -480,6 +481,8 @@ pub struct OrbitApp {
     geometry_probed: bool,
     /// 截图辅助：`ORBIT_START_MENU=more` 启动后打开页签「⋯」菜单，只开一次。
     menu_probed: bool,
+    /// 截图辅助：`ORBIT_START_TOOLTIP=1` 启动后展示一次 Argus 提示浮层。
+    tooltip_probed: bool,
     /// 根级日期/时间选择器（任务截止日期、任务提醒共用）。
     date_picker: Entity<DatePicker>,
     picker_target: Option<PickerTarget>,
@@ -498,6 +501,8 @@ pub struct OrbitApp {
     settings_loaded: bool,
     /// 根级 Argus 规格菜单宿主（独立 overlay，避免菜单 hover 重渲整页）。
     menu_host: Entity<MenuHost>,
+    /// 根级 Argus 规格提示宿主（500ms 延迟，独立 overlay）。
+    tooltip_host: Entity<TooltipHost>,
     /// 是否已配置云同步（标题栏云朵指示；启动后异步读取）。
     sync_configured: bool,
     /// 本地库是否 SQLCipher 加密（缓存，避免状态栏每帧 stat 主密码文件）。
@@ -590,6 +595,8 @@ impl OrbitApp {
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
         let menu_host = cx.new(MenuHost::new);
         cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
+        let tooltip_host = cx.new(|_| TooltipHost::new());
+        cx.set_global(crate::ui::tooltip::TooltipHostGlobal(tooltip_host.clone()));
 
         let encrypted = service::master_auth_has(&service.data_dir);
         let mut this = Self {
@@ -679,6 +686,7 @@ impl OrbitApp {
             trash_anchor: None,
             geometry_probed: false,
             menu_probed: false,
+            tooltip_probed: false,
             date_picker,
             picker_target: None,
             comment_target: None,
@@ -690,6 +698,7 @@ impl OrbitApp {
             stats_loaded: false,
             settings_loaded: false,
             sync_configured: false,
+            tooltip_host,
             encrypted,
             menu_host,
             _subs: Vec::new(),
@@ -3318,90 +3327,104 @@ impl OrbitApp {
             let entity = cx.entity();
 
             let sync = entity.clone();
-            actions = actions.child(
-                Button::new("tb-sync")
-                    .ghost()
-                    .compact()
-                    .rounded(px(theme::RADIUS))
-                    .w(px(32.))
-                    .h(px(32.))
-                    .icon(widgets::icon(
-                        "icons/cloud.svg",
-                        18.,
-                        if self.sync_configured {
-                            p.accent
-                        } else {
-                            p.muted
-                        },
-                    ))
-                    .tooltip(if self.sync_configured {
-                        "云同步已配置"
+            let sync_tip = if self.sync_configured {
+                "云同步已配置"
+            } else {
+                "云同步设置"
+            };
+            let button = Button::new("tb-sync")
+                .ghost()
+                .compact()
+                .rounded(px(theme::RADIUS))
+                .w(px(32.))
+                .h(px(32.))
+                .icon(widgets::icon(
+                    "icons/cloud.svg",
+                    18.,
+                    if self.sync_configured {
+                        p.accent
                     } else {
-                        "云同步设置"
-                    })
-                    .on_click(move |_, _window, cx: &mut App| {
-                        sync.update(cx, |this, cx| {
-                            this.page = Page::Settings;
-                            this.ensure_settings(cx);
-                            let view = this.settings_view.clone();
-                            view.update(cx, |view, cx| view.open_sync_section(cx));
-                            cx.notify();
-                        });
-                    }),
-            );
+                        p.muted
+                    },
+                ))
+                .on_click(move |_, _window, cx: &mut App| {
+                    sync.update(cx, |this, cx| {
+                        this.page = Page::Settings;
+                        this.ensure_settings(cx);
+                        let view = this.settings_view.clone();
+                        view.update(cx, |view, cx| view.open_sync_section(cx));
+                        cx.notify();
+                    });
+                });
+            actions = actions.child(crate::ui::tooltip::trigger(
+                "tip-tb-sync",
+                sync_tip,
+                button,
+                cx,
+            ));
 
             let reload = entity.clone();
-            actions = actions.child(
-                Button::new("tb-reload")
-                    .ghost()
-                    .compact()
-                    .rounded(px(theme::RADIUS))
-                    .w(px(32.))
-                    .h(px(32.))
-                    .icon(widgets::icon(icons::REFRESH, 18., p.ink))
-                    .tooltip("刷新数据")
-                    .on_click(move |_, _window, cx: &mut App| {
-                        reload.update(cx, |this, cx| this.reload(cx));
-                    }),
-            );
+            let button = Button::new("tb-reload")
+                .ghost()
+                .compact()
+                .rounded(px(theme::RADIUS))
+                .w(px(32.))
+                .h(px(32.))
+                .icon(widgets::icon(icons::REFRESH, 18., p.ink))
+                .on_click(move |_, _window, cx: &mut App| {
+                    reload.update(cx, |this, cx| this.reload(cx));
+                });
+            actions = actions.child(crate::ui::tooltip::trigger(
+                "tip-tb-reload",
+                "刷新数据",
+                button,
+                cx,
+            ));
 
             let theme_toggle = entity.clone();
-            actions = actions.child(
-                Button::new("tb-theme")
-                    .ghost()
-                    .compact()
-                    .rounded(px(theme::RADIUS))
-                    .w(px(32.))
-                    .h(px(32.))
-                    .icon(widgets::icon(
-                        if self.dark { icons::SUN } else { icons::MOON },
-                        18.,
-                        p.ink,
-                    ))
-                    .tooltip(if self.dark {
-                        "切换浅色"
-                    } else {
-                        "切换深色"
-                    })
-                    .on_click(move |_, window, cx: &mut App| {
-                        theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
-                    }),
-            );
+            let theme_tip = if self.dark {
+                "切换浅色"
+            } else {
+                "切换深色"
+            };
+            let button = Button::new("tb-theme")
+                .ghost()
+                .compact()
+                .rounded(px(theme::RADIUS))
+                .w(px(32.))
+                .h(px(32.))
+                .icon(widgets::icon(
+                    if self.dark { icons::SUN } else { icons::MOON },
+                    18.,
+                    p.ink,
+                ))
+                .on_click(move |_, window, cx: &mut App| {
+                    theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
+                });
+            actions = actions.child(crate::ui::tooltip::trigger(
+                "tip-tb-theme",
+                theme_tip,
+                button,
+                cx,
+            ));
 
             let sidebar = entity;
-            actions = actions.child(
-                Button::new("tb-sidebar")
-                    .ghost()
-                    .compact()
-                    .rounded(px(theme::RADIUS))
-                    .w(px(32.))
-                    .h(px(32.))
-                    .icon(widgets::icon(icons::PANEL, 18., p.ink))
-                    .tooltip("收起 / 展开侧栏")
-                    .on_click(move |_, _window, cx: &mut App| {
-                        sidebar.update(cx, |this, cx| this.toggle_sidebar(cx));
-                    }),
-            );
+            let button = Button::new("tb-sidebar")
+                .ghost()
+                .compact()
+                .rounded(px(theme::RADIUS))
+                .w(px(32.))
+                .h(px(32.))
+                .icon(widgets::icon(icons::PANEL, 18., p.ink))
+                .on_click(move |_, _window, cx: &mut App| {
+                    sidebar.update(cx, |this, cx| this.toggle_sidebar(cx));
+                });
+            actions = actions.child(crate::ui::tooltip::trigger(
+                "tip-tb-sidebar",
+                "收起 / 展开侧栏",
+                button,
+                cx,
+            ));
         }
 
         div()
@@ -3578,12 +3601,11 @@ impl OrbitApp {
     fn page_overflow_menu(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let entity = cx.entity().downgrade();
-        Button::new("page-more")
+        let button = Button::new("page-more")
             .ghost()
             .compact()
             .rounded(px(theme::RADIUS))
             .icon(widgets::icon(icons::MORE, 16., p.ink))
-            .tooltip("更多")
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let items = this.page_more_items(&p, entity.clone());
                 let host = this.menu_host.clone();
@@ -3595,8 +3617,8 @@ impl OrbitApp {
                         cx,
                     )
                 });
-            }))
-            .into_any_element()
+            }));
+        crate::ui::tooltip::trigger("tip-page-more", "更多", button, cx).into_any_element()
     }
 
     /// 「⋯」菜单项（每次打开按当前筛选/排序/模板重建）。
@@ -4889,21 +4911,23 @@ impl OrbitApp {
                     } else {
                         p.muted
                     },
-                ))
-                .tooltip("截止日期");
+                ));
             if self.qa_due.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.on_click(cx.listener(
-                move |this, _: &ClickEvent, window, cx| {
+            tools = tools.child(crate::ui::tooltip::trigger(
+                "tip-qa-due",
+                "截止日期",
+                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
                         MenuAnchor::Point(window.mouse_position()),
                         items.clone(),
                         window,
                         cx,
                     );
-                },
-            )));
+                })),
+                cx,
+            ));
         }
 
         // 提醒
@@ -4940,21 +4964,23 @@ impl OrbitApp {
                     } else {
                         p.muted
                     },
-                ))
-                .tooltip("提醒");
+                ));
             if self.qa_reminder.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.on_click(cx.listener(
-                move |this, _: &ClickEvent, window, cx| {
+            tools = tools.child(crate::ui::tooltip::trigger(
+                "tip-qa-reminder",
+                "提醒",
+                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
                         MenuAnchor::Point(window.mouse_position()),
                         items.clone(),
                         window,
                         cx,
                     );
-                },
-            )));
+                })),
+                cx,
+            ));
         }
 
         // 优先级
@@ -4991,21 +5017,23 @@ impl OrbitApp {
                     } else {
                         p.muted
                     },
-                ))
-                .tooltip("优先级");
+                ));
             if self.qa_priority.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.on_click(cx.listener(
-                move |this, _: &ClickEvent, window, cx| {
+            tools = tools.child(crate::ui::tooltip::trigger(
+                "tip-qa-priority",
+                "优先级",
+                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
                         MenuAnchor::Point(window.mouse_position()),
                         items.clone(),
                         window,
                         cx,
                     );
-                },
-            )));
+                })),
+                cx,
+            ));
         }
 
         // 项目
@@ -5055,21 +5083,23 @@ impl OrbitApp {
                     } else {
                         p.muted
                     },
-                ))
-                .tooltip("项目");
+                ));
             if self.qa_project.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.on_click(cx.listener(
-                move |this, _: &ClickEvent, window, cx| {
+            tools = tools.child(crate::ui::tooltip::trigger(
+                "tip-qa-project",
+                "项目",
+                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
                         MenuAnchor::Point(window.mouse_position()),
                         items.clone(),
                         window,
                         cx,
                     );
-                },
-            )));
+                })),
+                cx,
+            ));
         }
 
         tools.into_any_element()
@@ -5598,18 +5628,19 @@ impl OrbitApp {
                     .filter(|text| !text.trim().is_empty())
                 {
                     if self.desc_preview_enabled {
-                        cell = cell.child(
-                            Button::new(("desc-preview", id as usize))
-                                .ghost()
-                                .compact()
-                                .w(px(14.))
-                                .h(px(14.))
-                                .icon(widgets::icon(icons::WRAP, 12., p.faint))
-                                .tooltip(SharedString::from(description.to_string()))
-                                .tooltip_show_delay(std::time::Duration::from_millis(
-                                    self.desc_preview_delay_ms,
-                                )),
-                        );
+                        let button = Button::new(("desc-preview", id as usize))
+                            .ghost()
+                            .compact()
+                            .w(px(14.))
+                            .h(px(14.))
+                            .icon(widgets::icon(icons::WRAP, 12., p.faint));
+                        cell = cell.child(crate::ui::tooltip::trigger_delay(
+                            ("tip-desc", id as usize),
+                            SharedString::from(description.to_string()),
+                            std::time::Duration::from_millis(self.desc_preview_delay_ms),
+                            button,
+                            cx,
+                        ));
                     } else {
                         cell = cell.child(widgets::icon(icons::WRAP, 12., p.faint));
                     }
@@ -9629,6 +9660,17 @@ impl Render for OrbitApp {
                 host.open(MenuAnchor::Point(anchor), items, window, cx)
             });
         }
+        if !self.tooltip_probed
+            && self.phase == Phase::Ready
+            && std::env::var_os("ORBIT_START_TOOLTIP").is_some()
+        {
+            self.tooltip_probed = true;
+            let anchor = Bounds::new(point(px(560.), px(24.)), size(px(120.), px(32.)));
+            let host = self.tooltip_host.clone();
+            host.update(cx, |host, cx| {
+                host.show(SharedString::from("Argus 规格提示浮层"), anchor, cx)
+            });
+        }
         let p = Palette::current(cx);
         let shell_body: AnyElement = match self.phase {
             Phase::Checking => self.checking_view(cx),
@@ -9796,6 +9838,7 @@ impl Render for OrbitApp {
             root_children.push(self.shortcut_help_overlay(&p, cx));
             root_children.push(self.date_picker.clone().into_any_element());
             root_children.push(self.comment_overlay(&p, cx));
+            root_children.push(self.tooltip_host.clone().into_any_element());
             // 菜单最后挂：独立 overlay，盖住页面与对话框。
             root_children.push(self.menu_host.clone().into_any_element());
         }
