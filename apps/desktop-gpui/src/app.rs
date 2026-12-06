@@ -459,6 +459,8 @@ pub struct OrbitApp {
     details_width: f32,
     /// 详情面板拖拽起点：(按下时指针 x, 起始宽度)。
     details_drag: Option<(f32, f32)>,
+    /// 详情分隔条键盘焦点（←/→/Home/End 调宽）。
+    details_resize_focus: FocusHandle,
     /// 项目拖拽落点（悬停项目 id / 意图 / 上下半区）；None = 未拖拽。
     project_drag_hover: Option<ProjectDragHover>,
     /// 项目拖拽起点指针 x（横移阈值判定用）。
@@ -656,6 +658,7 @@ impl OrbitApp {
         let archived_open = std::env::var_os("ORBIT_START_ARCHIVED_OPEN").is_some();
         let focus = cx.focus_handle();
         let confirm_focus = cx.focus_handle();
+        let details_resize_focus = cx.focus_handle();
 
         let service = CoreService::new();
         let password = cx.new(|cx| {
@@ -723,6 +726,7 @@ impl OrbitApp {
             details_open: true,
             details_width: theme::clamp_details_width(settings.details_width),
             details_drag: None,
+            details_resize_focus,
             project_drag_hover: None,
             project_drag_origin_x: None,
             project_drag_delta_x: 0.,
@@ -4640,6 +4644,7 @@ impl OrbitApp {
                         };
                         if this.project_drag_hover != Some(hover) {
                             this.project_drag_hover = Some(hover);
+                            _cx.notify();
                         }
                     });
                 }
@@ -4989,8 +4994,14 @@ impl OrbitApp {
             window,
             cx,
         );
-        if details_target > 0. {
-            body = body.child(self.details_pane(&p, px(details_width), cx));
+        if details_target > 0. || details_width > 0.5 {
+            // R2：开合进度驱动 24px 滑入/淡入；关闭期间保留绘制直到宽度归零。
+            let progress = if self.details_width > 0. {
+                (details_width / self.details_width).clamp(0., 1.)
+            } else {
+                0.
+            };
+            body = body.child(self.details_pane(&p, px(details_width), progress, window, cx));
         }
 
         let mut page = div()
@@ -7068,9 +7079,10 @@ impl OrbitApp {
                             let middle = event.bounds.origin.y + event.bounds.size.height / 2.0;
                             let above = event.event.position.y < middle;
                             let hover = Some((id, above));
-                            hover_entity.update(cx, |this, _cx| {
+                            hover_entity.update(cx, |this, cx| {
                                 if this.drag_hover != hover {
                                     this.drag_hover = hover;
+                                    cx.notify();
                                 }
                             });
                         },
@@ -7096,6 +7108,22 @@ impl OrbitApp {
                 cx.stop_propagation();
             }),
         );
+        // R4：拖拽插入线（上/下半区各贴对应边；FLIP 按 GPUI 能力以落点线近似）。
+        let row = if let Some((_, above)) = self.drag_hover.filter(|(hover_id, _)| *hover_id == id)
+        {
+            row.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .h(px(2.))
+                    .bg(p.accent)
+                    .when(above, |style| style.top(px(-1.)))
+                    .when(!above, |style| style.bottom(px(-1.))),
+            )
+        } else {
+            row
+        };
         row.into_any_element()
     }
 
@@ -9276,7 +9304,14 @@ impl OrbitApp {
     ///
     /// 旧的内联只读实现（`detail_data` + 手搓字段网格）已随 `views/detail.rs`
     /// 接通删除——两条渲染路径并存会让字段改动漏改一处。
-    fn details_pane(&mut self, p: &Palette, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    fn details_pane(
+        &mut self,
+        p: &Palette,
+        width: Pixels,
+        progress: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *p;
         let inner: AnyElement =
             if let (Some(_), Some(view)) = (self.selected_task, self.detail_view.clone()) {
@@ -9297,17 +9332,27 @@ impl OrbitApp {
                     )
                     .into_any_element()
             };
+        // R2：内容从右侧 24px 滑入并淡入；关闭时随宽度收缩同步退场。
+        let inner = div()
+            .relative()
+            .left(px(24. * (1. - progress)))
+            .h_full()
+            .w_full()
+            .child(inner);
+        let focused = self.details_resize_focus.is_focused(window);
         div()
             .relative()
             .flex_shrink_0()
             .h_full()
             .w(width)
+            .opacity(progress)
             .overflow_hidden()
             .border_l_1()
             .border_color(p.stroke)
             .child(inner)
             .child(
                 // 左缘 6px 拖拽热区（Argus 详情面板 248–520，双击复位）。
+                // R3：可聚焦，←/→ 步进 16、Home/End 到上下限。
                 div()
                     .id("details-resize-handle")
                     .absolute()
@@ -9315,10 +9360,13 @@ impl OrbitApp {
                     .top_0()
                     .bottom_0()
                     .w(px(6.))
+                    .track_focus(&self.details_resize_focus)
+                    .when(focused, |style| style.bg(p.accent.opacity(0.45)))
                     .cursor(CursorStyle::ResizeLeftRight)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            window.focus(&this.details_resize_focus, cx);
                             this.details_drag =
                                 Some((f32::from(event.position.x), this.details_width));
                             cx.stop_propagation();
@@ -9344,6 +9392,23 @@ impl OrbitApp {
                             this.details_width = theme::DETAILS_WIDTH;
                             this.end_details_drag(cx);
                         }
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        let next = match event.keystroke.key.as_str() {
+                            "left" => Some(this.details_width + 16.),
+                            "right" => Some(this.details_width - 16.),
+                            "home" => Some(theme::DETAILS_MIN_WIDTH),
+                            "end" => Some(theme::DETAILS_MAX_WIDTH),
+                            _ => None,
+                        };
+                        let Some(next) = next else {
+                            return;
+                        };
+                        this.details_width =
+                            next.clamp(theme::DETAILS_MIN_WIDTH, theme::DETAILS_MAX_WIDTH);
+                        this.persist_details_width();
+                        cx.stop_propagation();
+                        cx.notify();
                     })),
             )
             .into_any_element()
@@ -9352,12 +9417,16 @@ impl OrbitApp {
     /// 结束详情拖拽并落盘宽度；无拖拽时是空操作。
     fn end_details_drag(&mut self, cx: &mut Context<Self>) {
         if self.details_drag.take().is_some() {
-            let mut settings = settings::load();
-            settings.details_width = self.details_width;
-            if let Err(error) = settings::save(&settings) {
-                log::warn!("保存详情面板宽度失败：{error}");
-            }
+            self.persist_details_width();
             cx.notify();
+        }
+    }
+
+    fn persist_details_width(&self) {
+        let mut settings = settings::load();
+        settings.details_width = self.details_width;
+        if let Err(error) = settings::save(&settings) {
+            log::warn!("保存详情面板宽度失败：{error}");
         }
     }
 

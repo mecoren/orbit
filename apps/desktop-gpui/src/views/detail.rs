@@ -561,11 +561,8 @@ impl DetailDrawer {
         self.open = true;
         self.loading = true;
         self.error = None;
-        self.detail = None;
-        self.projects.clear();
-        self.labels.clear();
-        self.activity.clear();
-        self.relation_titles.clear();
+        // 切换任务时保留上一份详情做视觉占位（R2：不闪 loading）；写路径有
+        // `self.loading` 守卫，加载完成前不会把操作落到旧任务上。
         self.relation_open = false;
         self.relation_generation = self.relation_generation.wrapping_add(1);
         self.relation_debounce = None;
@@ -609,7 +606,15 @@ impl DetailDrawer {
                         this.attachments = bundle.attachments;
                         this.error = None;
                     }
-                    Err(error) => this.error = Some(error),
+                    Err(error) => {
+                        this.error = Some(error);
+                        this.detail = None;
+                        this.projects.clear();
+                        this.labels.clear();
+                        this.activity.clear();
+                        this.relation_titles.clear();
+                        this.attachments.clear();
+                    }
                 }
                 cx.notify();
             })
@@ -713,6 +718,9 @@ impl DetailDrawer {
         F: FnOnce(SqlitePool) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
+        if self.loading {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -3438,7 +3446,7 @@ impl DetailDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.loading {
+        if self.loading && self.detail.is_none() {
             return div()
                 .flex_1()
                 .min_h_0()
@@ -3531,6 +3539,11 @@ impl DetailDrawer {
             .text_color(p.ink)
             .child(header)
             .child(content);
+        let panel = if self.loading && self.detail.is_some() {
+            panel.block_mouse_except_scroll()
+        } else {
+            panel
+        };
         if self.inline {
             panel.w_full().into_any_element()
         } else {
