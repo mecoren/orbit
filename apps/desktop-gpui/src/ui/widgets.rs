@@ -42,6 +42,23 @@ pub enum ButtonKind {
     DangerGhost,
 }
 
+/// 键盘焦点环（Argus `:focus-visible`：2px accent，外扩 3px）。
+///
+/// `focus_visible` 只在键盘导航后显示，鼠标点击不画环（GPUI 按输入模态判定）。
+/// 外扩用 2px spread 阴影近似：阴影随控件圆角，与 Argus 的 2px 强调环同档。
+pub fn keyboard_focus(mut element: Stateful<Div>, accent: Hsla) -> Stateful<Div> {
+    element = element.tab_index(0).focus_visible(move |style| {
+        style.shadow(vec![gpui_kit::BoxShadow {
+            color: accent,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: false,
+        }])
+    });
+    element
+}
+
 /// 按钮：32 高、水平内边距 12、圆角 4、13px/500。
 pub fn button(
     palette: &Palette,
@@ -84,40 +101,43 @@ pub fn button(
         ),
     };
 
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(SPACE_SM))
-        .h(px(CONTROL_HEIGHT))
-        .px(px(SPACE_LG))
-        .rounded(px(RADIUS))
-        .when(kind == ButtonKind::Secondary, |style| {
-            // Fluent `Tone::Plain`：控件面 + 1px 描边 + 底部强边；主/危险/幽灵档不描边。
-            style.relative().border_1().border_color(palette.stroke)
-        })
-        .bg(bg)
-        .text_color(fg)
-        .text_size(px(FONT_SM))
-        .font_weight(FontWeight(WEIGHT_MEDIUM))
-        .role(Role::Button)
-        .aria_label(accessible_label)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(active))
-        .child(label)
-        .when(kind == ButtonKind::Secondary, |style| {
-            style.child(
-                div()
-                    .absolute()
-                    .left(px(1.))
-                    .right(px(1.))
-                    .bottom_0()
-                    .h(px(1.))
-                    .bg(palette.control_edge),
-            )
-        })
+    keyboard_focus(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(SPACE_SM))
+            .h(px(CONTROL_HEIGHT))
+            .px(px(SPACE_LG))
+            .rounded(px(RADIUS))
+            .when(kind == ButtonKind::Secondary, |style| {
+                // Fluent `Tone::Plain`：控件面 + 1px 描边 + 底部强边；主/危险/幽灵档不描边。
+                style.relative().border_1().border_color(palette.stroke)
+            })
+            .bg(bg)
+            .text_color(fg)
+            .text_size(px(FONT_SM))
+            .font_weight(FontWeight(WEIGHT_MEDIUM))
+            .role(Role::Button)
+            .aria_label(accessible_label)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(active))
+            .child(label)
+            .when(kind == ButtonKind::Secondary, |style| {
+                style.child(
+                    div()
+                        .absolute()
+                        .left(px(1.))
+                        .right(px(1.))
+                        .bottom_0()
+                        .h(px(1.))
+                        .bg(palette.control_edge),
+                )
+            }),
+        palette.accent,
+    )
 }
 
 /// 带图标的按钮（图标 14px）。
@@ -151,20 +171,23 @@ pub fn icon_button(
     };
     let hover_fg = if active { palette.accent } else { palette.ink };
 
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .role(Role::Button)
-        .size(px(size))
-        .rounded(px(RADIUS))
-        .bg(bg)
-        .text_color(fg)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover).text_color(hover_fg))
-        .active(move |style| style.bg(palette.press).text_color(hover_fg))
-        .child(glyph(icon_path, ICON_MD))
+    keyboard_focus(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .role(Role::Button)
+            .size(px(size))
+            .rounded(px(RADIUS))
+            .bg(bg)
+            .text_color(fg)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(hover_fg))
+            .active(move |style| style.bg(palette.press).text_color(hover_fg))
+            .child(glyph(icon_path, ICON_MD)),
+        palette.accent,
+    )
 }
 
 /// 标题栏/页签栏的动作图标钮（32×32，hover 出 control 面）。
@@ -173,19 +196,22 @@ pub fn toolbar_icon_button(
     id: impl Into<ElementId>,
     icon_path: &'static str,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .role(Role::Button)
-        .size(px(32.))
-        .rounded(px(RADIUS))
-        .text_color(palette.muted)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.hover).text_color(palette.ink))
-        .active(|style| style.bg(palette.press))
-        .child(glyph(icon_path, ICON_LG))
+    keyboard_focus(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .role(Role::Button)
+            .size(px(32.))
+            .rounded(px(RADIUS))
+            .text_color(palette.muted)
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.hover).text_color(palette.ink))
+            .active(|style| style.bg(palette.press))
+            .child(glyph(icon_path, ICON_LG)),
+        palette.accent,
+    )
 }
 
 /// 胶囊标签：11px/500、水平 6、高 18、圆角 999。

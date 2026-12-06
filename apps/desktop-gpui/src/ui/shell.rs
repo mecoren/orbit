@@ -99,21 +99,24 @@ pub fn tab(
     } else {
         palette.hover
     };
-    div()
-        .id(id)
-        .relative()
-        .flex()
-        .items_center()
-        .h(px(theme::TAB_BAR_HEIGHT))
-        .px(px(SPACE_LG))
-        .rounded(px(RADIUS))
-        .cursor_pointer()
-        .text_size(px(FONT_SM))
-        .font_weight(FontWeight(WEIGHT_MEDIUM))
-        .text_color(text_color)
-        .hover(move |style| style.bg(hover_bg).text_color(palette.ink))
-        .active(move |style| style.bg(palette.press))
-        .child(label)
+    widgets::keyboard_focus(
+        div()
+            .id(id)
+            .relative()
+            .flex()
+            .items_center()
+            .h(px(theme::TAB_BAR_HEIGHT))
+            .px(px(SPACE_LG))
+            .rounded(px(RADIUS))
+            .cursor_pointer()
+            .text_size(px(FONT_SM))
+            .font_weight(FontWeight(WEIGHT_MEDIUM))
+            .text_color(text_color)
+            .hover(move |style| style.bg(hover_bg).text_color(palette.ink))
+            .active(move |style| style.bg(palette.press))
+            .child(label),
+        palette.accent,
+    )
 }
 
 /// 侧导航行：30 高、圆角 6；选中 accent_soft + 左 3px 强调条。
@@ -201,6 +204,7 @@ pub fn nav_row(
                 .bg(palette.accent),
         );
     }
+    row = widgets::keyboard_focus(row, palette.accent);
     row
 }
 

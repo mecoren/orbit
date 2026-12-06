@@ -427,6 +427,15 @@ pub struct OrbitApp {
     /// 快捷键帮助面板（`?` 呼出）。
     help_open: bool,
     notice: Option<SharedString>,
+    /// 右下角操作反馈（Argus Toast 栈；`notice` 在下一帧转成条目）。
+    toasts: Vec<crate::ui::toast::ToastEntry>,
+    toast_seq: u64,
+    /// 250ms 倒计时 ticker 是否在跑（有 Toast 才唤醒）。
+    toast_ticker: bool,
+    /// 验收探针：Toast 场景只推一次。
+    toast_probed: bool,
+    /// 验收探针：0 未开始 / 1 等下一帧 / 2 已发 Tab。
+    focus_probe: u8,
     /// 键盘光标行（j/k 移动；与详情选中态分开，避免每移一格都拉详情）。
     cursor: Option<i64>,
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
@@ -652,6 +661,11 @@ impl OrbitApp {
             confirm: None,
             help_open: false,
             notice: None,
+            toasts: Vec::new(),
+            toast_seq: 0,
+            toast_ticker: false,
+            toast_probed: false,
+            focus_probe: 0,
             cursor: None,
             selected_ids: HashSet::new(),
             undo_delete: None,
@@ -1822,6 +1836,75 @@ impl OrbitApp {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// 推入一条 Argus Toast（最多 3 条，超出丢最旧）。
+    fn push_toast(
+        &mut self,
+        text: impl Into<SharedString>,
+        kind: crate::ui::toast::ToastKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.toast_seq += 1;
+        let id = self.toast_seq;
+        self.toasts
+            .push(crate::ui::toast::ToastEntry::new(id, text, kind));
+        if self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+        if !self.toast_ticker {
+            self.toast_ticker = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let keep = this
+                        .update(cx, |this, cx| {
+                            this.tick_toasts();
+                            if this.toasts.is_empty() {
+                                this.toast_ticker = false;
+                                false
+                            } else {
+                                cx.notify();
+                                true
+                            }
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Toast 倒计时 tick：悬停暂停；停留 3s 后 167ms 退场，再移除。
+    fn tick_toasts(&mut self) {
+        for toast in &mut self.toasts {
+            if toast.leaving {
+                toast.leave_ms = toast.leave_ms.saturating_sub(250);
+            } else if !toast.hovered {
+                toast.remaining_ms = toast.remaining_ms.saturating_sub(250);
+                if toast.remaining_ms == 0 {
+                    toast.leaving = true;
+                }
+            }
+        }
+        self.toasts
+            .retain(|toast| !(toast.leaving && toast.leave_ms == 0));
+    }
+
+    /// 悬停暂停；移开后重新留 2.5 秒（Argus 同口径）。
+    fn set_toast_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.hovered = hovered;
+            if !hovered {
+                toast.remaining_ms = 2500;
+            }
+            cx.notify();
         }
     }
 
@@ -4454,17 +4537,6 @@ impl OrbitApp {
                 self.trash.len().to_string(),
             ));
         }
-        if let Some(notice) = &self.notice {
-            left = left.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(FONT_TINY))
-                    .text_color(p.accent)
-                    .child(notice.clone()),
-            );
-        }
 
         let right = div()
             .flex()
@@ -4499,6 +4571,37 @@ impl OrbitApp {
             .border_color(p.stroke)
             .child(left)
             .child(right)
+    }
+
+    /// 右下 Toast 栈（Argus 规格）：撤销条占角时整栈上移，最新一条贴近底边。
+    fn toast_layer(&self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.toasts.is_empty() {
+            return div().into_any_element();
+        }
+        let width = crate::ui::toast::stack_width(window.viewport_size().width);
+        // 撤销条高约 50（py8/pb10 + 32 按钮），栈让到它上方。
+        let bottom = if self.undo_delete.is_some() { 98. } else { 40. };
+        let entity = cx.entity().downgrade();
+        let on_hover: crate::ui::toast::HoverHandler =
+            std::rc::Rc::new(move |id, hovered, _window, cx| {
+                entity
+                    .update(cx, |this, cx| this.set_toast_hover(id, hovered, cx))
+                    .ok();
+            });
+        div()
+            .absolute()
+            .right(px(20.))
+            .bottom(px(bottom))
+            .w(width)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(
+                self.toasts
+                    .iter()
+                    .map(|toast| crate::ui::toast::card(p, toast, on_hover.clone())),
+            )
+            .into_any_element()
     }
 
     // ───────────────────────────── 渲染：页面分发 ─────────────────────────────
@@ -9681,6 +9784,43 @@ impl Render for OrbitApp {
                 TABLE_HEADER_HEIGHT,
             );
         }
+        // 历史 `notice = Some(…)` 统一转成右下 Toast：文案归类 + 下一帧出现，
+        // 不再常驻状态栏（旧文案不会自动消失，读起来像当前状态）。
+        if let Some(text) = self.notice.take() {
+            let kind = crate::ui::toast::classify(&text);
+            self.push_toast(text, kind, cx);
+        }
+        if self.phase == Phase::Ready {
+            // 验收探针：Toast 栈（成功 + 错误两条，亮/暗各采一张）。
+            if !self.toast_probed
+                && std::env::var("ORBIT_START_TOAST").is_ok_and(|value| value == "1")
+            {
+                self.toast_probed = true;
+                self.push_toast(
+                    "已复制任务到「示例项目」",
+                    crate::ui::toast::ToastKind::Success,
+                    cx,
+                );
+                self.push_toast(
+                    "云同步失败：网络不可达",
+                    crate::ui::toast::ToastKind::Error,
+                    cx,
+                );
+            }
+            // 验收探针：下一帧发一次真实 Tab，键盘焦点环才会按输入模态显示。
+            if self.focus_probe == 0
+                && std::env::var("ORBIT_START_FOCUS").is_ok_and(|value| value == "1")
+            {
+                self.focus_probe = 1;
+                window.on_next_frame(|window, cx| {
+                    let keystroke = Keystroke::parse("tab").expect("tab 是合法键位");
+                    // 第一下离开默认聚焦的搜索框，第二下落在一个按钮上。
+                    window.dispatch_keystroke(keystroke.clone(), cx);
+                    window.dispatch_keystroke(keystroke, cx);
+                });
+                cx.notify();
+            }
+        }
         if !self.menu_probed
             && self.phase == Phase::Ready
             && std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more")
@@ -9870,6 +10010,7 @@ impl Render for OrbitApp {
                         .into_any_element(),
                 );
             }
+            root_children.push(self.toast_layer(&p, window, cx));
             root_children.push(self.shortcut_help_overlay(&p, cx));
             root_children.push(self.date_picker.clone().into_any_element());
             root_children.push(self.comment_overlay(&p, cx));

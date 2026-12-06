@@ -16,6 +16,7 @@ pub mod menu;
 pub mod motion;
 pub mod segmented;
 pub mod shell;
+pub mod toast;
 pub mod toggle;
 pub mod tokens;
 pub mod tooltip;

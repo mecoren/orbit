@@ -169,6 +169,7 @@ pub fn segments(
         if let Some(text) = &item.text {
             option = option.child(text.clone());
         }
+        option = widgets::keyboard_focus(option, palette.accent);
         track = track.child(option);
     }
 
