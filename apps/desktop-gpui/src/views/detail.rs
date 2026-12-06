@@ -20,6 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
+use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
 };
@@ -27,9 +28,7 @@ use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::activity_log_api::{self, ActivityLogRow};
@@ -1172,7 +1171,13 @@ impl DetailDrawer {
     }
 
     /// 提醒行内编辑器（时间草稿 + 持续提醒开关/间隔档 + 取消/保存）。
-    fn reminder_editor(&self, p: &Palette, id: i64, cx: &mut Context<Self>) -> AnyElement {
+    fn reminder_editor(
+        &self,
+        p: &Palette,
+        id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let entity = cx.entity();
         let interval_label = format_constant_interval(self.reminder_interval_min * 60_000);
         let mut editor = div()
@@ -1207,14 +1212,24 @@ impl DetailDrawer {
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
-                    .child(
-                        Switch::new(("reminder-constant", id as usize))
-                            .checked(self.reminder_constant)
-                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                this.reminder_constant = *checked;
+                    .child({
+                        let current = self.reminder_constant;
+                        let next = !current;
+                        crate::ui::toggle::toggle(
+                            p,
+                            format!("reminder-constant-{id}"),
+                            current,
+                            "持续提醒",
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.reminder_constant = next;
                                 cx.notify();
-                            })),
-                    )
+                            },
+                        ))
+                    })
                     .child(
                         div()
                             .text_size(px(FONT_XS))
@@ -1225,34 +1240,31 @@ impl DetailDrawer {
         if self.reminder_constant {
             let interval = self.reminder_interval_min;
             let entity = entity.clone();
-            editor = editor.child(
+            let items: Vec<OrbitMenuItem> = REMINDER_INTERVAL_CHOICES
+                .iter()
+                .map(|minutes| {
+                    let minutes = *minutes;
+                    let selected = minutes == interval;
+                    let entity = entity.clone();
+                    OrbitMenuItem::new(format!("{minutes} 分钟"))
+                        .checked(selected)
+                        .on_click(move |_window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.reminder_interval_min = minutes;
+                                cx.notify();
+                            });
+                        })
+                })
+                .collect();
+            editor = editor.child(Self::menu_button(
                 Button::new(("reminder-interval", id as usize))
                     .secondary()
                     .compact()
                     .rounded(px(theme::RADIUS_SM))
-                    .label(interval_label)
-                    .dropdown_menu(
-                        move |mut menu: PopupMenu,
-                              _window: &mut Window,
-                              _cx: &mut Context<PopupMenu>| {
-                            for minutes in REMINDER_INTERVAL_CHOICES {
-                                let selected = minutes == interval;
-                                let entity = entity.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(format!("{minutes} 分钟"))
-                                        .checked(selected)
-                                        .on_click(move |_, _window, cx| {
-                                            entity.update(cx, |this, cx| {
-                                                this.reminder_interval_min = minutes;
-                                                cx.notify();
-                                            });
-                                        }),
-                                );
-                            }
-                            menu
-                        },
-                    ),
-            );
+                    .label(interval_label),
+                items,
+                cx,
+            ));
         }
         editor
             .child(
@@ -1881,9 +1893,10 @@ impl DetailDrawer {
         cx: &mut Context<Self>,
     ) -> AnyElement
     where
-        F: Fn(Entity<DetailDrawer>, PopupMenu) -> PopupMenu + 'static,
+        F: Fn(Entity<DetailDrawer>, MenuItems) -> MenuItems + 'static,
     {
         let _ = p;
+        let items = builder(cx.entity(), MenuItems::default()).into_vec();
         Button::new(id)
             .ghost()
             .h(px(26.))
@@ -1893,12 +1906,32 @@ impl DetailDrawer {
             .text_color(text_color)
             .icon(widgets::icon(icon_path, 10., icon_color))
             .label(value)
-            .dropdown_menu({
-                let entity = cx.entity();
-                move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    builder(entity.clone(), menu)
-                }
-            })
+            .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
+                orbit_menu::open_global(
+                    MenuAnchor::Point(window.mouse_position()),
+                    items.clone(),
+                    window,
+                    cx,
+                );
+            }))
+            .into_any_element()
+    }
+
+    /// 任意按钮 + Argus 菜单：点击在根级 MenuHost 打开。
+    fn menu_button(
+        button: Button,
+        items: Vec<OrbitMenuItem>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        button
+            .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
+                orbit_menu::open_global(
+                    MenuAnchor::Point(window.mouse_position()),
+                    items.clone(),
+                    window,
+                    cx,
+                );
+            }))
             .into_any_element()
     }
 
@@ -2163,14 +2196,10 @@ impl DetailDrawer {
                     for index in 0..6i32 {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(PRIORITY_LABELS[index as usize])
-                                .icon(widgets::icon(
-                                    "icons/circle.svg",
-                                    10.,
-                                    theme::priority_color(index),
-                                ))
+                            OrbitMenuItem::new(PRIORITY_LABELS[index as usize])
+                                .icon("icons/circle.svg", theme::priority_color(index))
                                 .checked(priority == index)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_priority(index, cx));
                                 }),
                         );
@@ -2203,10 +2232,10 @@ impl DetailDrawer {
                     {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(label)
-                                .icon(widgets::icon("icons/circle.svg", 10., colors[index]))
+                            OrbitMenuItem::new(label)
+                                .icon("icons/circle.svg", colors[index])
                                 .checked(current_status == index)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_status(key, cx));
                                 }),
                         );
@@ -2248,10 +2277,10 @@ impl DetailDrawer {
                     for (id, title, color) in project_entries.clone() {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(title)
-                                .icon(widgets::icon("icons/circle.svg", 10., color))
+                            OrbitMenuItem::new(title)
+                                .icon("icons/circle.svg", color)
                                 .checked(current_project == id)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_project(id, cx));
                                 }),
                         );
@@ -2278,18 +2307,16 @@ impl DetailDrawer {
                 move |entity, mut menu| {
                     for (label, value) in quick_dates() {
                         let entity = entity.clone();
-                        menu = menu.item(PopupMenuItem::new(label).checked(due == value).on_click(
-                            move |_, _window, cx| {
+                        menu = menu.item(OrbitMenuItem::new(label).checked(due == value).on_click(
+                            move |_window, cx| {
                                 entity.update(cx, |this, cx| this.set_due_date(value, cx));
                             },
                         ));
                     }
                     let entity = entity.clone();
-                    menu = menu.item(PopupMenuItem::new("自定义…").on_click(
-                        move |_, _window, cx| {
-                            entity.update(cx, |this, cx| this.open_date_picker(true, cx));
-                        },
-                    ));
+                    menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+                        entity.update(cx, |this, cx| this.open_date_picker(true, cx));
+                    }));
                     menu
                 },
                 cx,
@@ -2314,18 +2341,16 @@ impl DetailDrawer {
                     for (label, value) in quick_dates() {
                         let entity = entity.clone();
                         menu =
-                            menu.item(PopupMenuItem::new(label).checked(start == value).on_click(
-                                move |_, _window, cx| {
+                            menu.item(OrbitMenuItem::new(label).checked(start == value).on_click(
+                                move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_start_date(value, cx));
                                 },
                             ));
                     }
                     let entity = entity.clone();
-                    menu = menu.item(PopupMenuItem::new("自定义…").on_click(
-                        move |_, _window, cx| {
-                            entity.update(cx, |this, cx| this.open_date_picker(false, cx));
-                        },
-                    ));
+                    menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+                        entity.update(cx, |this, cx| this.open_date_picker(false, cx));
+                    }));
                     menu
                 },
                 cx,
@@ -2349,9 +2374,9 @@ impl DetailDrawer {
                     for (label, value) in duration_options() {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(label)
+                            OrbitMenuItem::new(label)
                                 .checked(duration == value)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_duration(value, cx));
                                 }),
                         );
@@ -2407,16 +2432,16 @@ impl DetailDrawer {
                     ] {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(label)
+                            OrbitMenuItem::new(label)
                                 .checked(repeat_mode == mode)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| {
                                         this.set_repeat(mode, 1, if mode == 2 { 1 } else { 0 }, cx)
                                     });
                                 }),
                         );
                     }
-                    menu = menu.item(PopupMenuItem::separator());
+                    menu = menu.item(OrbitMenuItem::separator());
                     for (bit, label) in [
                         (1, "每周一"),
                         (2, "每周二"),
@@ -2428,9 +2453,9 @@ impl DetailDrawer {
                     ] {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(label)
+                            OrbitMenuItem::new(label)
                                 .checked(repeat_mode == 2 && task.repeat_weekdays == bit)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
                                 }),
                         );
@@ -2731,51 +2756,46 @@ impl DetailDrawer {
                     ),
             );
         }
-        chips = chips.child(
-            Button::new("detail-add-label")
-                .outline()
-                .h(px(24.))
-                .px(px(SPACE_SM))
-                .text_size(px(FONT_XS))
-                .label("+ 标签")
-                .dropdown_menu({
-                    let entity = cx.entity();
-                    move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                        let mut menu = menu;
-                        for label in all_labels.clone() {
-                            let entity = entity.clone();
-                            let attached = attached_label_ids.contains(&label.id);
-                            let task_label_id = detail
-                                .labels
-                                .iter()
-                                .find(|item| item.label.id == label.id)
-                                .map(|item| item.task_label_id);
-                            menu = menu.item(
-                                PopupMenuItem::new(label.title.clone())
-                                    .icon(widgets::icon(
-                                        "icons/circle.svg",
-                                        10.,
-                                        project_color(
-                                            &label.hex_color,
-                                            hsla(0x000000).opacity(0.4),
-                                        ),
-                                    ))
-                                    .checked(attached)
-                                    .on_click(move |_, _window, cx| {
-                                        entity.update(cx, |this, cx| {
-                                            if let Some(task_label_id) = task_label_id {
-                                                this.detach_label(task_label_id, cx);
-                                            } else {
-                                                this.attach_label(label.id, cx);
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }
-                }),
-        );
+        {
+            let entity = cx.entity();
+            let mut menu = MenuItems::default();
+            for label in all_labels.clone() {
+                let entity = entity.clone();
+                let attached = attached_label_ids.contains(&label.id);
+                let task_label_id = detail
+                    .labels
+                    .iter()
+                    .find(|item| item.label.id == label.id)
+                    .map(|item| item.task_label_id);
+                menu = menu.item(
+                    OrbitMenuItem::new(label.title.clone())
+                        .icon(
+                            "icons/circle.svg",
+                            project_color(&label.hex_color, hsla(0x000000).opacity(0.4)),
+                        )
+                        .checked(attached)
+                        .on_click(move |_window, cx| {
+                            entity.update(cx, |this, cx| {
+                                if let Some(task_label_id) = task_label_id {
+                                    this.detach_label(task_label_id, cx);
+                                } else {
+                                    this.attach_label(label.id, cx);
+                                }
+                            });
+                        }),
+                );
+            }
+            chips = chips.child(Self::menu_button(
+                Button::new("detail-add-label")
+                    .outline()
+                    .h(px(24.))
+                    .px(px(SPACE_SM))
+                    .text_size(px(FONT_XS))
+                    .label("+ 标签"),
+                menu.into_vec(),
+                cx,
+            ));
+        }
         section = section.child(chips);
         section.into_any_element()
     }
@@ -2784,7 +2804,12 @@ impl DetailDrawer {
     // 渲染：提醒 / 关联 / 评论 / 活动（均接通 core 写路径）
     // ------------------------------------------------------------------
 
-    fn render_meta_sections(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_meta_sections(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = *p;
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
@@ -2801,30 +2826,27 @@ impl DetailDrawer {
                 ("今晚 18:00", local_at(0, 18, 0)),
                 ("明天 09:00", local_at(1, 9, 0)),
             ];
-            Button::new("add-reminder")
-                .ghost()
-                .compact()
-                .rounded(px(theme::RADIUS))
-                .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
-                .tooltip("添加提醒")
-                .dropdown_menu(
-                    move |mut menu: PopupMenu,
-                          _window: &mut Window,
-                          _cx: &mut Context<PopupMenu>| {
-                        for (label, at) in options {
-                            let entity = entity.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .icon(widgets::icon("icons/bell.svg", 14., palette.muted))
-                                    .on_click(move |_, _window, cx| {
-                                        entity.update(cx, |this, cx| this.add_reminder(at, cx));
-                                    }),
-                            );
-                        }
-                        menu
-                    },
-                )
-                .into_any_element()
+            let items: Vec<OrbitMenuItem> = options
+                .into_iter()
+                .map(|(label, at)| {
+                    let entity = entity.clone();
+                    OrbitMenuItem::new(label)
+                        .icon("icons/bell.svg", palette.muted)
+                        .on_click(move |_window, cx| {
+                            entity.update(cx, |this, cx| this.add_reminder(at, cx));
+                        })
+                })
+                .collect();
+            Self::menu_button(
+                Button::new("add-reminder")
+                    .ghost()
+                    .compact()
+                    .rounded(px(theme::RADIUS))
+                    .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
+                    .tooltip("添加提醒"),
+                items,
+                cx,
+            )
         };
 
         let mut reminders = div().flex().flex_col().child(Self::section_header(
@@ -2845,7 +2867,7 @@ impl DetailDrawer {
             let is_constant = reminder.is_constant;
             let interval_ms = reminder.constant_interval_ms;
             if self.reminder_edit == Some(id) {
-                reminders = reminders.child(self.reminder_editor(p, id, cx));
+                reminders = reminders.child(self.reminder_editor(p, id, window, cx));
                 continue;
             }
             if self.reminder_confirm == Some(id) {
@@ -3264,7 +3286,12 @@ impl DetailDrawer {
     // 渲染：内容主体（loading / error / 完整详情）
     // ------------------------------------------------------------------
 
-    fn render_content(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_content(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.loading {
             return div()
                 .flex_1()
@@ -3338,7 +3365,7 @@ impl DetailDrawer {
         body = body.child(self.render_subtasks(p, cx));
         body = body.child(self.render_labels(p, cx));
         body = body.child(self.render_attachments(p, cx));
-        body = body.child(self.render_meta_sections(p, cx));
+        body = body.child(self.render_meta_sections(p, window, cx));
         body.into_any_element()
     }
 
@@ -3346,10 +3373,10 @@ impl DetailDrawer {
     ///
     /// 内联模式铺满宿主容器（宽度由 app.rs 的 348px 详情面板决定）；
     /// 独立模式按 `DRAWER_WIDTH` 固定在抽屉右侧。`Render` 与宿主共用本方法。
-    pub fn render_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
         let header = self.render_header(&p, cx);
-        let content = self.render_content(&p, cx);
+        let content = self.render_content(&p, window, cx);
         let panel = div()
             .h_full()
             .flex()
@@ -3372,12 +3399,12 @@ impl DetailDrawer {
 }
 
 impl Render for DetailDrawer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
         }
 
-        let panel = self.render_panel(cx);
+        let panel = self.render_panel(window, cx);
         let lightbox = self
             .preview_image
             .as_ref()

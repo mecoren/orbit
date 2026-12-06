@@ -17,8 +17,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::ui::toggle::toggle as orbit_toggle;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{
@@ -3226,15 +3226,20 @@ impl SettingsPage {
     }
 
     /// 内容区按分区分发渲染。
-    fn render_section(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_section(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match self.section {
             SettingsSection::Appearance => self.appearance_card(p, cx),
-            SettingsSection::Data => self.data_card(p, cx),
-            SettingsSection::Todo => self.todo_card(p, cx),
+            SettingsSection::Data => self.data_card(p, window, cx),
+            SettingsSection::Todo => self.todo_card(p, window, cx),
             SettingsSection::Calendar => self.calendar_card(p, cx),
             SettingsSection::Security => self.security_card(p, cx),
-            SettingsSection::Sync => self.sync_card(p, cx),
-            SettingsSection::Backup => self.backup_card(p, cx),
+            SettingsSection::Sync => self.sync_card(p, window, cx),
+            SettingsSection::Backup => self.backup_card(p, window, cx),
             SettingsSection::Shortcuts => shortcuts_card(p),
             SettingsSection::Templates => self.templates_card(p, cx),
             SettingsSection::SyncConflicts => self.conflicts_card(p, cx),
@@ -3981,7 +3986,12 @@ impl SettingsPage {
         list.into_any_element()
     }
 
-    fn data_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn data_card(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let dir = self.data_dir.to_string_lossy().into_owned();
         let settings_file = settings::settings_path()
             .map(|path| path.to_string_lossy().into_owned())
@@ -4065,13 +4075,14 @@ impl SettingsPage {
                                 .text_color(p.muted)
                                 .child("静默驻留托盘（--hidden）"),
                         )
-                        .child(
-                            Switch::new("settings-autostart")
-                                .checked(crate::autostart::is_enabled())
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    match crate::autostart::set_enabled(*checked) {
+                        .child({
+                            let current = crate::autostart::is_enabled();
+                            let next = !current;
+                            orbit_toggle(p, "settings-autostart", current, "开机自启", window, cx)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    match crate::autostart::set_enabled(next) {
                                         Ok(()) => {
-                                            this.section_message = Some(if *checked {
+                                            this.section_message = Some(if next {
                                                 "已开启开机自启".into()
                                             } else {
                                                 "已关闭开机自启".into()
@@ -4083,8 +4094,8 @@ impl SettingsPage {
                                         }
                                     }
                                     cx.notify();
-                                })),
-                        ),
+                                }))
+                        }),
                 ),
             )
             .child(
@@ -4242,14 +4253,24 @@ impl SettingsPage {
                                 .text_color(p.muted)
                                 .child("含已删除"),
                         )
-                        .child(
-                            Switch::new("export-include-deleted")
-                                .checked(!self.export_exclude_deleted)
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    this.export_exclude_deleted = !*checked;
+                        .child({
+                            let current = !self.export_exclude_deleted;
+                            let next = !current;
+                            orbit_toggle(
+                                p,
+                                "export-include-deleted",
+                                current,
+                                "含已删除",
+                                window,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.export_exclude_deleted = !next;
                                     cx.notify();
-                                })),
-                        ),
+                                },
+                            ))
+                        }),
                 ),
             )
             .child(
@@ -4465,7 +4486,12 @@ impl SettingsPage {
     }
 
     /// 待办分区：视图 / 排序 / 隐藏已完成（真实读写）。
-    fn todo_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn todo_card(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let view = match self.settings.view_mode.as_str() {
             "kanban" => "kanban",
             "calendar" => "calendar",
@@ -4580,15 +4606,23 @@ impl SettingsPage {
                                 .text_color(p.muted)
                                 .child("详情描述悬浮预览"),
                         )
-                        .child(
-                            Switch::new("settings-desc-preview")
-                                .checked(self.settings.desc_preview_enabled)
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    this.settings.desc_preview_enabled = *checked;
-                                    this.persist(cx);
-                                    cx.emit(SettingsEvent::TodoPrefsChanged);
-                                })),
-                        ),
+                        .child({
+                            let current = self.settings.desc_preview_enabled;
+                            let next = !current;
+                            orbit_toggle(
+                                p,
+                                "settings-desc-preview",
+                                current,
+                                "详情描述悬浮预览",
+                                window,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.settings.desc_preview_enabled = next;
+                                this.persist(cx);
+                                cx.emit(SettingsEvent::TodoPrefsChanged);
+                            }))
+                        }),
                 ),
             )
             .child(segmented_row(
@@ -4635,14 +4669,22 @@ impl SettingsPage {
                                 .text_color(p.muted)
                                 .child("每天推送今日截止 / 逾期 / 已完成摘要"),
                         )
-                        .child(
-                            Switch::new("settings-digest-enabled")
-                                .checked(self.digest_enabled)
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    this.digest_enabled = *checked;
-                                    this.save_digest_prefs(cx);
-                                })),
-                        ),
+                        .child({
+                            let current = self.digest_enabled;
+                            let next = !current;
+                            orbit_toggle(
+                                p,
+                                "settings-digest-enabled",
+                                current,
+                                "每日摘要",
+                                window,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.digest_enabled = next;
+                                this.save_digest_prefs(cx);
+                            }))
+                        }),
                 ),
             )
             .child(
@@ -4886,7 +4928,12 @@ impl SettingsPage {
     }
 
     /// 同步分区：配置表单 + 同步密码 + 立即同步。
-    fn sync_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn sync_card(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (has_password, unlocked) = self.sync_status;
         let status = if !has_password {
             "未设置同步密码：云端数据使用密码派生的 Data Key 加密。"
@@ -5275,14 +5322,15 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(SPACE_LG))
                         .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("按间隔后台同步"))
-                        .child(
-                            Switch::new("sync-auto")
-                                .checked(self.auto_sync)
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    this.auto_sync = *checked;
+                        .child({
+                            let current = self.auto_sync;
+                            let next = !current;
+                            orbit_toggle(p, "sync-auto", current, "自动同步", window, cx)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.auto_sync = next;
                                     cx.notify();
-                                })),
-                        ),
+                                }))
+                        }),
                 ),
             )
             .child(
@@ -5294,14 +5342,15 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(SPACE_LG))
                         .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("本地改动后 5 秒内推送"))
-                        .child(
-                            Switch::new("sync-on-change")
-                                .checked(self.sync_on_change)
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    this.sync_on_change = *checked;
+                        .child({
+                            let current = self.sync_on_change;
+                            let next = !current;
+                            orbit_toggle(p, "sync-on-change", current, "随改同步", window, cx)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.sync_on_change = next;
                                     cx.notify();
-                                })),
-                        ),
+                                }))
+                        }),
                 ),
             )
             .child(self.input_row(p, "超时(秒)", &self.timeout_input, false))
@@ -5314,14 +5363,15 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(SPACE_LG))
                         .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("仅自签名证书时开启"))
-                        .child(
-                            Switch::new("sync-skip-tls")
-                                .checked(self.skip_tls_verify)
-                                .on_click(cx.listener(|this, checked: &bool, _window, cx| {
-                                    this.skip_tls_verify = *checked;
+                        .child({
+                            let current = self.skip_tls_verify;
+                            let next = !current;
+                            orbit_toggle(p, "sync-skip-tls", current, "跳过 TLS 校验", window, cx)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.skip_tls_verify = next;
                                     cx.notify();
-                                })),
-                        ),
+                                }))
+                        }),
                 ),
             )
             .child(self.input_row(p, "会话令牌", &self.session_input, false))
@@ -5475,7 +5525,12 @@ impl SettingsPage {
     }
 
     /// 备份分区：自动备份偏好 + 本地全量备份列表 + 导出/恢复。
-    fn backup_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn backup_card(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let schedule = self.backup_schedule_key();
         let mut card = widgets::card(p).child(card_header(
             p,
@@ -5553,20 +5608,29 @@ impl SettingsPage {
                             .text_color(p.muted)
                             .child("仅保留最新一份"),
                     )
-                    .child(
-                        Switch::new("backup-keep-latest")
-                            .checked(
-                                self.backup_prefs
-                                    .as_ref()
-                                    .is_some_and(|prefs| prefs.keep_latest),
-                            )
-                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                    .child({
+                        let current = self
+                            .backup_prefs
+                            .as_ref()
+                            .is_some_and(|prefs| prefs.keep_latest);
+                        let next = !current;
+                        orbit_toggle(
+                            p,
+                            "backup-keep-latest",
+                            current,
+                            "仅保留最新一份",
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
                                 if let Some(prefs) = &mut this.backup_prefs {
-                                    prefs.keep_latest = *checked;
+                                    prefs.keep_latest = next;
                                 }
                                 this.save_backup_prefs(cx);
-                            })),
-                    ),
+                            },
+                        ))
+                    }),
             ),
         );
         card = card.child(
@@ -5583,40 +5647,40 @@ impl SettingsPage {
                             .text_color(p.muted)
                             .child("本地"),
                     )
-                    .child(
-                        Switch::new("backup-local-enabled")
-                            .checked(
-                                self.backup_prefs
-                                    .as_ref()
-                                    .is_some_and(|prefs| prefs.local_backup_enabled),
-                            )
-                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                    .child({
+                        let current = self
+                            .backup_prefs
+                            .as_ref()
+                            .is_some_and(|prefs| prefs.local_backup_enabled);
+                        let next = !current;
+                        orbit_toggle(p, "backup-local-enabled", current, "本地备份", window, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 if let Some(prefs) = &mut this.backup_prefs {
-                                    prefs.local_backup_enabled = *checked;
+                                    prefs.local_backup_enabled = next;
                                 }
                                 this.save_backup_prefs(cx);
-                            })),
-                    )
+                            }))
+                    })
                     .child(
                         div()
                             .text_size(px(FONT_XS))
                             .text_color(p.muted)
                             .child("云端"),
                     )
-                    .child(
-                        Switch::new("backup-cloud-enabled")
-                            .checked(
-                                self.backup_prefs
-                                    .as_ref()
-                                    .is_some_and(|prefs| prefs.cloud_backup_enabled),
-                            )
-                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                    .child({
+                        let current = self
+                            .backup_prefs
+                            .as_ref()
+                            .is_some_and(|prefs| prefs.cloud_backup_enabled);
+                        let next = !current;
+                        orbit_toggle(p, "backup-cloud-enabled", current, "云端备份", window, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 if let Some(prefs) = &mut this.backup_prefs {
-                                    prefs.cloud_backup_enabled = *checked;
+                                    prefs.cloud_backup_enabled = next;
                                 }
                                 this.save_backup_prefs(cx);
-                            })),
-                    ),
+                            }))
+                    }),
             ),
         );
         if let Some(prefs) = &self.backup_prefs {
@@ -6702,7 +6766,7 @@ impl Render for SettingsPage {
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
         let palette = Palette::current(cx);
-        let section_content = self.render_section(&palette, cx);
+        let section_content = self.render_section(&palette, window, cx);
         let error_banner = self
             .error
             .as_ref()

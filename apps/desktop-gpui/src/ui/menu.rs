@@ -115,6 +115,44 @@ impl MenuItem {
     }
 }
 
+/// 菜单项累积器：让旧 PopupMenu 风格的 `menu = menu.item(..)` 构建代码
+/// 可以原样迁移，最后 `into_vec()` 交给 MenuHost。
+#[derive(Default, Clone)]
+pub struct MenuItems(pub Vec<MenuItem>);
+
+impl MenuItems {
+    pub fn item(mut self, item: MenuItem) -> Self {
+        self.0.push(item);
+        self
+    }
+
+    pub fn separator(self) -> Self {
+        self.item(MenuItem::separator())
+    }
+
+    pub fn into_vec(self) -> Vec<MenuItem> {
+        self.0
+    }
+
+    /// 兼容旧 `PopupMenu::submenu_with_icon` 的构建方式：图标用 (路径, 颜色)。
+    #[allow(clippy::too_many_arguments)]
+    pub fn submenu_with_icon(
+        self,
+        icon: Option<(&'static str, Hsla)>,
+        label: impl Into<SharedString>,
+        _window: &mut Window,
+        _cx: &mut App,
+        build: impl FnOnce(MenuItems, &mut Window, &mut App) -> MenuItems,
+    ) -> Self {
+        let children = build(MenuItems::default(), _window, _cx).into_vec();
+        let mut item = MenuItem::new(label).children(children);
+        if let Some((path, color)) = icon {
+            item = item.icon(path, color);
+        }
+        self.item(item)
+    }
+}
+
 /// 菜单锚点：右键/点击位置，或触发控件矩形（优先从下沿展开）。
 #[derive(Clone, Copy)]
 pub enum MenuAnchor {
@@ -200,6 +238,20 @@ struct MenuState {
     sub: Option<Submenu>,
     sub_pending: Option<usize>,
     sub_token: u64,
+}
+
+/// 全局菜单宿主句柄：视图实体（详情/新建）通过 `open_global` 打开同一个 overlay。
+pub struct MenuHostGlobal(pub Entity<MenuHost>);
+
+impl Global for MenuHostGlobal {}
+
+/// 从任意上下文打开菜单（视图实体用；宿主未装配时静默忽略）。
+pub fn open_global(anchor: MenuAnchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) {
+    let Some(handle) = cx.try_global::<MenuHostGlobal>() else {
+        return;
+    };
+    let host = handle.0.clone();
+    host.update(cx, |host, cx| host.open(anchor, items, window, cx));
 }
 
 /// 根级菜单宿主：独立实体，所有菜单共用一个 overlay。

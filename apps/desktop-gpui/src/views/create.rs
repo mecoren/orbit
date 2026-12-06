@@ -18,6 +18,7 @@
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
+use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
     FONT_LG, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
 };
@@ -25,7 +26,6 @@ use crate::ui::widgets;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
@@ -628,7 +628,7 @@ impl CreateDrawer {
         cx: &mut Context<Self>,
     ) -> AnyElement
     where
-        F: Fn(Entity<CreateDrawer>, PopupMenu) -> PopupMenu + 'static,
+        F: Fn(Entity<CreateDrawer>, MenuItems) -> MenuItems + 'static,
     {
         let mut button = Button::new(id)
             .ghost()
@@ -641,13 +641,16 @@ impl CreateDrawer {
         if let Some(icon_path) = icon_path {
             button = button.icon(widgets::icon(icon_path, 10., icon_color));
         }
+        let items = builder(cx.entity(), MenuItems::default()).into_vec();
         button
-            .dropdown_menu({
-                let entity = cx.entity();
-                move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    builder(entity.clone(), menu)
-                }
-            })
+            .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
+                orbit_menu::open_global(
+                    MenuAnchor::Point(window.mouse_position()),
+                    items.clone(),
+                    window,
+                    cx,
+                );
+            }))
             .into_any_element()
     }
 
@@ -660,7 +663,7 @@ impl CreateDrawer {
         cx: &mut Context<Self>,
     ) -> AnyElement
     where
-        F: Fn(Entity<CreateDrawer>, PopupMenu) -> PopupMenu + 'static,
+        F: Fn(Entity<CreateDrawer>, MenuItems) -> MenuItems + 'static,
     {
         Button::new(id)
             .ghost()
@@ -673,11 +676,16 @@ impl CreateDrawer {
             .border_dashed()
             .border_color(p.muted.opacity(0.5))
             .label(label)
-            .dropdown_menu({
-                let entity = cx.entity();
-                move |menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    builder(entity.clone(), menu)
-                }
+            .on_click({
+                let items = builder(cx.entity(), MenuItems::default()).into_vec();
+                cx.listener(move |_this, _: &ClickEvent, window, cx| {
+                    orbit_menu::open_global(
+                        MenuAnchor::Point(window.mouse_position()),
+                        items.clone(),
+                        window,
+                        cx,
+                    );
+                })
             })
             .into_any_element()
     }
@@ -811,14 +819,10 @@ impl CreateDrawer {
                     for index in 0..6i32 {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(PRIORITY_LABELS[index as usize])
-                                .icon(widgets::icon(
-                                    "icons/circle.svg",
-                                    10.,
-                                    theme::priority_color(index),
-                                ))
+                            OrbitMenuItem::new(PRIORITY_LABELS[index as usize])
+                                .icon("icons/circle.svg", theme::priority_color(index))
                                 .checked(priority == index)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_priority(index, cx));
                                 }),
                         );
@@ -846,10 +850,10 @@ impl CreateDrawer {
                     for (index, (key, label)) in STATUS_OPTIONS.into_iter().enumerate() {
                         let entity = entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(label)
-                                .icon(widgets::icon("icons/circle.svg", 10., colors[index]))
+                            OrbitMenuItem::new(label)
+                                .icon("icons/circle.svg", colors[index])
                                 .checked(current_status == index)
-                                .on_click(move |_, _window, cx| {
+                                .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_status(key, cx));
                                 }),
                         );
@@ -876,15 +880,15 @@ impl CreateDrawer {
             .find(|(id, _, _)| *id == current_project)
             .cloned();
         let project_menu_entries = project_entries.clone();
-        let project_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+        let project_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (id, title, color) in project_menu_entries.clone() {
                 let entity = entity.clone();
                 let is_current = current_project == id;
                 menu = menu.item(
-                    PopupMenuItem::new(title)
-                        .icon(widgets::icon("icons/circle.svg", 10., color))
+                    OrbitMenuItem::new(title)
+                        .icon("icons/circle.svg", color)
                         .checked(is_current)
-                        .on_click(move |_, _window, cx| {
+                        .on_click(move |_window, cx| {
                             entity.update(cx, |this, cx| this.set_project(id, cx));
                         }),
                 );
@@ -915,19 +919,17 @@ impl CreateDrawer {
             ),
         };
 
-        let due_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+        let due_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (label, value) in quick_dates() {
                 let entity = entity.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
+                menu = menu.item(OrbitMenuItem::new(label).on_click(move |_window, cx| {
                     entity.update(cx, |this, cx| this.set_due_date(value, cx));
                 }));
             }
             let entity = entity.clone();
-            menu = menu.item(
-                PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
-                    entity.update(cx, |this, cx| this.open_date_picker(true, cx));
-                }),
-            );
+            menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+                entity.update(cx, |this, cx| this.open_date_picker(true, cx));
+            }));
             menu
         };
         let due_cell = {
@@ -953,19 +955,17 @@ impl CreateDrawer {
             )
         };
 
-        let start_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+        let start_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (label, value) in quick_dates() {
                 let entity = entity.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
+                menu = menu.item(OrbitMenuItem::new(label).on_click(move |_window, cx| {
                     entity.update(cx, |this, cx| this.set_start_date(value, cx));
                 }));
             }
             let entity = entity.clone();
-            menu = menu.item(
-                PopupMenuItem::new("自定义…").on_click(move |_, _window, cx| {
-                    entity.update(cx, |this, cx| this.open_date_picker(false, cx));
-                }),
-            );
+            menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+                entity.update(cx, |this, cx| this.open_date_picker(false, cx));
+            }));
             menu
         };
         let start_cell = {
@@ -1014,7 +1014,7 @@ impl CreateDrawer {
 
         let repeat_mode = self.repeat_mode;
         let repeat_weekdays = self.repeat_weekdays;
-        let repeat_menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+        let repeat_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (mode, label) in [
                 (0, "不重复"),
                 (1, "每天"),
@@ -1024,16 +1024,16 @@ impl CreateDrawer {
             ] {
                 let entity = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(label)
+                    OrbitMenuItem::new(label)
                         .checked(repeat_mode == mode)
-                        .on_click(move |_, _window, cx| {
+                        .on_click(move |_window, cx| {
                             entity.update(cx, |this, cx| {
                                 this.set_repeat(mode, 1, if mode == 2 { 1 } else { 0 }, cx)
                             });
                         }),
                 );
             }
-            menu = menu.item(PopupMenuItem::separator());
+            menu = menu.item(OrbitMenuItem::separator());
             for (bit, label) in [
                 (1, "每周一"),
                 (2, "每周二"),
@@ -1045,9 +1045,9 @@ impl CreateDrawer {
             ] {
                 let entity = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(label)
+                    OrbitMenuItem::new(label)
                         .checked(repeat_mode == 2 && repeat_weekdays == bit)
-                        .on_click(move |_, _window, cx| {
+                        .on_click(move |_window, cx| {
                             entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
                         }),
                 );
@@ -1259,22 +1259,22 @@ impl CreateDrawer {
             .unwrap_or_else(|| "不提醒".to_string());
         let selected = self.reminder_at;
         let constant_checked = self.reminder_constant;
-        let menu = move |entity: Entity<CreateDrawer>, mut menu: PopupMenu| {
+        let menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (label, value) in options {
                 let entity = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(label)
+                    OrbitMenuItem::new(label)
                         .checked(selected == value)
-                        .on_click(move |_, _window, cx| {
+                        .on_click(move |_window, cx| {
                             entity.update(cx, |this, cx| this.set_reminder(value, cx));
                         }),
                 );
             }
             let entity = entity.clone();
             menu = menu.item(
-                PopupMenuItem::new("持续提醒")
+                OrbitMenuItem::new("持续提醒")
                     .checked(constant_checked)
-                    .on_click(move |_, _window, cx| {
+                    .on_click(move |_window, cx| {
                         entity.update(cx, |this, cx| {
                             this.reminder_constant = !this.reminder_constant;
                             cx.notify();

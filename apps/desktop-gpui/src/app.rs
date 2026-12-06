@@ -21,7 +21,6 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui_kit::base::v_virtual_list;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
@@ -40,7 +39,7 @@ use crate::service::{self, BootOutcome, CoreService, Snapshot};
 use crate::settings;
 use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode};
 use crate::theme::{self, Palette, mix};
-use crate::ui::menu::{MenuAnchor, MenuHost, MenuItem as OrbitMenuItem};
+use crate::ui::menu::{MenuAnchor, MenuHost, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::motion;
 use crate::ui::shell;
 use crate::ui::tokens::*;
@@ -576,6 +575,7 @@ impl OrbitApp {
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
         let menu_host = cx.new(MenuHost::new);
+        cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
 
         let mut this = Self {
             dark,
@@ -976,6 +976,18 @@ impl OrbitApp {
     // === 视图层（views/*）接线入口 =====================================
     // 独立视图实体通过 WeakEntity<OrbitApp> 回调这些入口；实现一律转调内部
     // 私有方法，保持视图与壳层状态解耦（避免视图直接读写 app 字段）。
+
+    /// 打开根级 Argus 菜单（独立 overlay，不重渲整页）。
+    pub fn open_menu_at(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<OrbitMenuItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.menu_host.clone();
+        host.update(cx, |host, cx| host.open(anchor, items, window, cx));
+    }
 
     /// 数据写路径成功后刷新快照（等价于 db-change 触发的 reload）。
     pub fn request_reload(&mut self, cx: &mut Context<Self>) {
@@ -4064,34 +4076,44 @@ impl OrbitApp {
             );
         }
 
-        row.context_menu({
-            let entity = cx.entity();
-            let project_title = project.title.clone();
-            let project_for_edit = project.clone();
-            move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+        let entity = cx.entity().downgrade();
+        let project_title = project.title.clone();
+        let project_for_edit = project.clone();
+        row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                let mut menu = MenuItems::default();
                 let edit = entity.clone();
                 let edit_target = project_for_edit.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("编辑项目…").on_click(move |_, window, cx| {
-                        edit.update(cx, |this, cx| {
-                            this.open_project_edit(&edit_target, window, cx)
-                        });
-                    }),
-                );
-                let open = entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("归档项目").on_click(move |_, _window, cx| {
-                        open.update(cx, |this, cx| this.archive_project(id, true, cx));
-                    }),
-                );
+                menu = menu.item(OrbitMenuItem::new("编辑项目…").on_click(move |window, cx| {
+                    let _ = edit.update(cx, |this, cx| {
+                        this.open_project_edit(&edit_target, window, cx)
+                    });
+                }));
+                let open_project = entity.clone();
+                menu = menu.item(OrbitMenuItem::new("归档项目").on_click(move |_window, cx| {
+                    let _ = open_project.update(cx, |this, cx| this.archive_project(id, true, cx));
+                }));
+                menu = menu.separator();
                 let delete = entity.clone();
                 let label = format!("删除「{project_title}」");
-                menu = menu.item(PopupMenuItem::separator());
-                menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                    delete.update(cx, |this, cx| this.request_delete_project(id, window, cx));
-                }))
-            }
-        })
+                menu = menu.item(
+                    OrbitMenuItem::new(label)
+                        .danger()
+                        .on_click(move |window, cx| {
+                            let _ = delete
+                                .update(cx, |this, cx| this.request_delete_project(id, window, cx));
+                        }),
+                );
+                this.open_menu_at(
+                    MenuAnchor::Point(event.position),
+                    menu.into_vec(),
+                    window,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        )
         .into_any_element()
     }
 
@@ -4108,6 +4130,7 @@ impl OrbitApp {
         let selected = self.selection == Selection::Project(id);
         let color = project_color(&project.hex_color);
         let title = project.title.clone();
+        let entity = cx.entity().downgrade();
         div()
             .id(("archived-project", id as usize))
             .mx(px(theme::NAV_INSET))
@@ -4152,18 +4175,25 @@ impl OrbitApp {
                     this.archive_project(id, false, cx);
                 })),
             )
-            .context_menu({
-                let entity = cx.entity();
-                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let restore = entity.clone();
-                    menu = menu.item(PopupMenuItem::new("恢复项目").on_click(
-                        move |_, _window, cx| {
-                            restore.update(cx, |this, cx| this.archive_project(id, false, cx));
-                        },
-                    ));
-                    menu
-                }
-            })
+                    let mut menu = MenuItems::default();
+                    menu =
+                        menu.item(OrbitMenuItem::new("恢复项目").on_click(move |_window, cx| {
+                            let _ =
+                                restore.update(cx, |this, cx| this.archive_project(id, false, cx));
+                        }));
+                    this.open_menu_at(
+                        MenuAnchor::Point(event.position),
+                        menu.into_vec(),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            )
             .into_any_element()
     }
 
@@ -4672,16 +4702,28 @@ impl OrbitApp {
             .map(|snapshot| snapshot.projects.clone())
             .unwrap_or_default();
         let mut tools = div().flex().items_center().gap(px(2.));
+        let entity = cx.entity().downgrade();
 
         // 日期
         {
-            let entity = cx.entity();
             let options = [
                 ("今天 18:00", Some(local_at(0, 18, 0))),
                 ("明天 18:00", Some(local_at(1, 18, 0))),
                 ("下周", Some(now + 7 * DAY_MS)),
                 ("清除日期", None),
             ];
+            let items: Vec<OrbitMenuItem> = options
+                .into_iter()
+                .map(|(label, value)| {
+                    let entity = entity.clone();
+                    OrbitMenuItem::new(label).on_click(move |_window, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.qa_due = value;
+                            cx.notify();
+                        });
+                    })
+                })
+                .collect();
             let mut btn = Button::new("qa-due")
                 .ghost()
                 .compact()
@@ -4701,32 +4743,38 @@ impl OrbitApp {
             if self.qa_due.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.dropdown_menu(
-                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    for (label, value) in options {
-                        let entity = entity.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.qa_due = value;
-                                    cx.notify();
-                                });
-                            }));
-                    }
-                    menu
+            tools = tools.child(btn.on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        items.clone(),
+                        window,
+                        cx,
+                    );
                 },
-            ));
+            )));
         }
 
         // 提醒
         {
-            let entity = cx.entity();
             let options = [
                 ("1 小时后", Some(now + 3_600_000)),
                 ("今晚 18:00", Some(local_at(0, 18, 0))),
                 ("明早 09:00", Some(local_at(1, 9, 0))),
                 ("不提醒", None),
             ];
+            let items: Vec<OrbitMenuItem> = options
+                .into_iter()
+                .map(|(label, value)| {
+                    let entity = entity.clone();
+                    OrbitMenuItem::new(label).on_click(move |_window, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.qa_reminder = value;
+                            cx.notify();
+                        });
+                    })
+                })
+                .collect();
             let mut btn = Button::new("qa-reminder")
                 .ghost()
                 .compact()
@@ -4746,27 +4794,38 @@ impl OrbitApp {
             if self.qa_reminder.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.dropdown_menu(
-                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    for (label, value) in options {
-                        let entity = entity.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(label).on_click(move |_, _window, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.qa_reminder = value;
-                                    cx.notify();
-                                });
-                            }));
-                    }
-                    menu
+            tools = tools.child(btn.on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        items.clone(),
+                        window,
+                        cx,
+                    );
                 },
-            ));
+            )));
         }
 
         // 优先级
         {
-            let entity = cx.entity();
             let selected = self.qa_priority;
+            let items: Vec<OrbitMenuItem> = crate::state::PRIORITY_LABELS
+                .iter()
+                .enumerate()
+                .map(|(level, label)| {
+                    let entity = entity.clone();
+                    let level = level as i32;
+                    OrbitMenuItem::new(*label)
+                        .icon("icons/circle.svg", theme::priority_color(level))
+                        .checked(selected == Some(level))
+                        .on_click(move |_window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.qa_priority = (level > 0).then_some(level);
+                                cx.notify();
+                            });
+                        })
+                })
+                .collect();
             let mut btn = Button::new("qa-priority")
                 .ghost()
                 .compact()
@@ -4786,36 +4845,51 @@ impl OrbitApp {
             if self.qa_priority.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.dropdown_menu(
-                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    for (level, label) in crate::state::PRIORITY_LABELS.iter().enumerate() {
-                        let entity = entity.clone();
-                        let level = level as i32;
-                        menu = menu.item(
-                            PopupMenuItem::new(*label)
-                                .icon(widgets::icon(
-                                    "icons/circle.svg",
-                                    10.,
-                                    theme::priority_color(level),
-                                ))
-                                .checked(selected == Some(level))
-                                .on_click(move |_, _window, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.qa_priority = (level > 0).then_some(level);
-                                        cx.notify();
-                                    });
-                                }),
-                        );
-                    }
-                    menu
+            tools = tools.child(btn.on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        items.clone(),
+                        window,
+                        cx,
+                    );
                 },
-            ));
+            )));
         }
 
         // 项目
         {
-            let entity = cx.entity();
             let selected = self.qa_project;
+            let mut items = Vec::new();
+            {
+                let entity = entity.clone();
+                items.push(
+                    OrbitMenuItem::new("未分组")
+                        .checked(selected.is_none())
+                        .on_click(move |_window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.qa_project = None;
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            for project in projects.iter() {
+                let entity = entity.clone();
+                let id = project.id;
+                let color = theme::project_color(&project.hex_color);
+                items.push(
+                    OrbitMenuItem::new(project.title.clone())
+                        .icon(icons::FOLDER, color)
+                        .checked(selected == Some(id))
+                        .on_click(move |_window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.qa_project = Some(id);
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
             let mut btn = Button::new("qa-project")
                 .ghost()
                 .compact()
@@ -4835,38 +4909,16 @@ impl OrbitApp {
             if self.qa_project.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
-            tools = tools.child(btn.dropdown_menu(
-                move |mut menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>| {
-                    let clear = entity.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("未分组")
-                            .checked(selected.is_none())
-                            .on_click(move |_, _window, cx| {
-                                clear.update(cx, |this, cx| {
-                                    this.qa_project = None;
-                                    cx.notify();
-                                });
-                            }),
+            tools = tools.child(btn.on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        items.clone(),
+                        window,
+                        cx,
                     );
-                    for project in projects.iter() {
-                        let entity = entity.clone();
-                        let id = project.id;
-                        let color = theme::project_color(&project.hex_color);
-                        menu = menu.item(
-                            PopupMenuItem::new(project.title.clone())
-                                .icon(widgets::icon(icons::FOLDER, 14., color))
-                                .checked(selected == Some(id))
-                                .on_click(move |_, _window, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.qa_project = Some(id);
-                                        cx.notify();
-                                    });
-                                }),
-                        );
-                    }
-                    menu
                 },
-            ));
+            )));
         }
 
         tools.into_any_element()
@@ -5611,86 +5663,89 @@ impl OrbitApp {
             .unwrap_or_default();
         let menu_palette = p;
 
-        let row = row.context_menu({
-            let entity = cx.entity();
-            let task_priority = task.priority;
-            let priority_name = crate::state::PRIORITY_LABELS[task_priority.clamp(0, 5) as usize];
-            let project_options = project_options.clone();
-            let label_options = label_options.clone();
-            move |mut menu: PopupMenu, window: &mut Window, _cx: &mut Context<PopupMenu>| {
+        let entity = cx.entity().downgrade();
+        let task_priority = task.priority;
+        let priority_name = crate::state::PRIORITY_LABELS[task_priority.clamp(0, 5) as usize];
+        let project_options = project_options.clone();
+        let label_options = label_options.clone();
+        let row = row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                let mut menu = MenuItems::default();
                 let open = entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("打开详情").on_click(move |_, window, cx| {
-                        open.update(cx, |app, cx| app.open_detail(id, window, cx));
-                    }),
-                );
-                menu = menu.item(PopupMenuItem::separator());
+                menu = menu.item(OrbitMenuItem::new("打开详情").on_click(move |window, cx| {
+                    let _ = open.update(cx, |app, cx| app.open_detail(id, window, cx));
+                }));
+                menu = menu.item(OrbitMenuItem::separator());
                 let toggle = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(if done { "取消完成" } else { "标记完成" }).on_click(
-                        move |_, _window, cx| {
-                            toggle.update(cx, |app, cx| app.toggle_task_public(id, done, cx));
+                    OrbitMenuItem::new(if done { "取消完成" } else { "标记完成" }).on_click(
+                        move |_window, cx| {
+                            let _ =
+                                toggle.update(cx, |app, cx| app.toggle_task_public(id, done, cx));
                         },
                     ),
                 );
                 let favorite_entity = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(if favorite { "取消收藏" } else { "收藏" }).on_click(
-                        move |_, _window, cx| {
-                            favorite_entity
+                    OrbitMenuItem::new(if favorite { "取消收藏" } else { "收藏" }).on_click(
+                        move |_window, cx| {
+                            let _ = favorite_entity
                                 .update(cx, |app, cx| app.set_favorite_public(id, !favorite, cx));
                         },
                     ),
                 );
                 let my_day = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(if in_my_day {
+                    OrbitMenuItem::new(if in_my_day {
                         "移出我的一天"
                     } else {
                         "加入我的一天"
                     })
-                    .on_click(move |_, _window, cx| {
-                        my_day.update(cx, |app, cx| app.toggle_my_day(id, in_my_day, cx));
+                    .on_click(move |_window, cx| {
+                        let _ = my_day.update(cx, |app, cx| app.toggle_my_day(id, in_my_day, cx));
                     }),
                 );
                 let duplicate = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("复制任务")
-                        .icon(widgets::glyph(icons::COPY, 14.))
-                        .on_click(move |_, _window, cx| {
-                            duplicate.update(cx, |app, cx| app.duplicate_task(id, cx));
+                    OrbitMenuItem::new("复制任务")
+                        .icon(icons::COPY, menu_palette.muted)
+                        .on_click(move |_window, cx| {
+                            let _ = duplicate.update(cx, |app, cx| app.duplicate_task(id, cx));
                         }),
                 );
-                menu = menu.item(PopupMenuItem::separator());
+                menu = menu.item(OrbitMenuItem::separator());
 
                 // 日期：快捷档 + 选择日期和时间… + 清除截止日期
                 let due_entity = entity.clone();
                 menu = menu.submenu_with_icon(
-                    Some(widgets::glyph(icons::CALENDAR, 14.)),
+                    Some((icons::CALENDAR, menu_palette.muted)),
                     "日期",
                     window,
-                    _cx,
+                    cx,
                     move |menu, _, _| {
                         let mut menu = menu;
                         for (label, offset) in [("今天", 0i64), ("明天", 1), ("+7 天", 7)] {
                             let entity = due_entity.clone();
-                            menu = menu.item(PopupMenuItem::new(label).on_click(
-                                move |_, _window, cx| {
-                                    entity.update(cx, |app, cx| app.set_due_offset(id, offset, cx));
+                            menu = menu.item(OrbitMenuItem::new(label).on_click(
+                                move |_window, cx| {
+                                    let _ = entity
+                                        .update(cx, |app, cx| app.set_due_offset(id, offset, cx));
                                 },
                             ));
                         }
                         let pick = due_entity.clone();
-                        menu = menu.item(PopupMenuItem::new("选择日期和时间…").on_click(
-                            move |_, _window, cx| {
-                                pick.update(cx, |app, cx| app.open_due_picker(id, task_due, cx));
+                        menu = menu.item(OrbitMenuItem::new("选择日期和时间…").on_click(
+                            move |_window, cx| {
+                                let _ = pick
+                                    .update(cx, |app, cx| app.open_due_picker(id, task_due, cx));
                             },
                         ));
                         if has_due {
                             let clear = due_entity.clone();
-                            menu = menu.item(PopupMenuItem::new("清除截止日期").on_click(
-                                move |_, _window, cx| {
-                                    clear.update(cx, |app, cx| app.clear_due(id, cx));
+                            menu = menu.item(OrbitMenuItem::new("清除截止日期").on_click(
+                                move |_window, cx| {
+                                    let _ = clear.update(cx, |app, cx| app.clear_due(id, cx));
                                 },
                             ));
                         }
@@ -5701,25 +5756,21 @@ impl OrbitApp {
                 // 优先级：六档，当前档打勾
                 let priority_entity = entity.clone();
                 menu = menu.submenu_with_icon(
-                    Some(widgets::glyph(icons::CLOCK, 14.)),
+                    Some((icons::CLOCK, menu_palette.muted)),
                     format!("优先级：{priority_name}"),
                     window,
-                    _cx,
+                    cx,
                     move |menu, _, _| {
                         let mut menu = menu;
                         for level in 0..6i32 {
                             let entity = priority_entity.clone();
                             let label = crate::state::PRIORITY_LABELS[level as usize];
                             menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .icon(widgets::icon(
-                                        "icons/flag.svg",
-                                        13.,
-                                        theme::priority_color(level),
-                                    ))
+                                OrbitMenuItem::new(label)
+                                    .icon("icons/flag.svg", theme::priority_color(level))
                                     .checked(level == task_priority)
-                                    .on_click(move |_, _window, cx| {
-                                        entity.update(cx, |app, cx| {
+                                    .on_click(move |_window, cx| {
+                                        let _ = entity.update(cx, |app, cx| {
                                             app.patch_task(
                                                 id,
                                                 serde_json::json!({ "priority": level }),
@@ -5738,24 +5789,24 @@ impl OrbitApp {
                 let label_entity = entity.clone();
                 let labels = label_options.clone();
                 menu = menu.submenu_with_icon(
-                    Some(widgets::glyph(icons::TAG, 14.)),
+                    Some((icons::TAG, menu_palette.muted)),
                     "修改标签",
                     window,
-                    _cx,
+                    cx,
                     move |menu, _, _| {
                         let mut menu = menu;
                         if labels.is_empty() {
-                            menu = menu.item(PopupMenuItem::new("还没有标签").disabled(true));
+                            menu = menu.item(OrbitMenuItem::new("还没有标签").disabled(true));
                         }
                         for (label_id, title, linked, color) in labels.iter() {
                             let entity = label_entity.clone();
                             let (label_id, linked) = (*label_id, *linked);
                             menu = menu.item(
-                                PopupMenuItem::new(title.clone())
-                                    .icon(widgets::icon(icons::TAG, 13., *color))
+                                OrbitMenuItem::new(title.clone())
+                                    .icon(icons::TAG, *color)
                                     .checked(linked)
-                                    .on_click(move |_, _window, cx| {
-                                        entity.update(cx, |app, cx| {
+                                    .on_click(move |_window, cx| {
+                                        let _ = entity.update(cx, |app, cx| {
                                             app.toggle_task_label(id, label_id, linked, cx)
                                         });
                                     }),
@@ -5770,20 +5821,20 @@ impl OrbitApp {
                 let projects = project_options.clone();
                 let palette = menu_palette;
                 menu = menu.submenu_with_icon(
-                    Some(widgets::glyph(icons::FOLDER, 14.)),
+                    Some((icons::FOLDER, menu_palette.muted)),
                     "更换项目",
                     window,
-                    _cx,
+                    cx,
                     move |menu, _, _| {
                         let mut menu = menu;
                         let entity = project_entity.clone();
                         menu = menu.item(
-                            PopupMenuItem::new("未分组")
-                                .icon(widgets::icon(icons::INBOX, 13., palette.muted))
+                            OrbitMenuItem::new("未分组")
+                                .icon(icons::INBOX, palette.muted)
                                 .checked(current_project.is_none())
                                 .disabled(current_project.is_none())
-                                .on_click(move |_, _window, cx| {
-                                    entity.update(cx, |app, cx| {
+                                .on_click(move |_window, cx| {
+                                    let _ = entity.update(cx, |app, cx| {
                                         app.patch_task(
                                             id,
                                             serde_json::json!({ "project_id": null }),
@@ -5798,12 +5849,12 @@ impl OrbitApp {
                             let (project_id, is_current) =
                                 (*project_id, current_project == Some(*project_id));
                             menu = menu.item(
-                                PopupMenuItem::new(title.clone())
-                                    .icon(widgets::icon(icons::FOLDER, 13., *color))
+                                OrbitMenuItem::new(title.clone())
+                                    .icon(icons::FOLDER, *color)
                                     .checked(is_current)
                                     .disabled(is_current)
-                                    .on_click(move |_, _window, cx| {
-                                        entity.update(cx, |app, cx| {
+                                    .on_click(move |_window, cx| {
+                                        let _ = entity.update(cx, |app, cx| {
                                             app.patch_task(
                                                 id,
                                                 serde_json::json!({ "project_id": project_id }),
@@ -5818,44 +5869,49 @@ impl OrbitApp {
                     },
                 );
 
-                menu = menu.item(PopupMenuItem::separator());
+                menu = menu.item(OrbitMenuItem::separator());
                 let reminder = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("设置提醒")
-                        .icon(widgets::glyph("icons/calendar-clock.svg", 14.))
-                        .on_click(move |_, _window, cx| {
-                            reminder.update(cx, |app, cx| app.open_reminder_picker(id, cx));
+                    OrbitMenuItem::new("设置提醒")
+                        .icon("icons/calendar-clock.svg", menu_palette.muted)
+                        .on_click(move |_window, cx| {
+                            let _ = reminder.update(cx, |app, cx| app.open_reminder_picker(id, cx));
                         }),
                 );
                 let comment = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new("添加评论")
-                        .icon(widgets::glyph(icons::MESSAGE, 14.))
-                        .on_click(move |_, window, cx| {
-                            comment.update(cx, |app, cx| app.open_comment(id, window, cx));
+                    OrbitMenuItem::new("添加评论")
+                        .icon(icons::MESSAGE, menu_palette.muted)
+                        .on_click(move |window, cx| {
+                            let _ = comment.update(cx, |app, cx| app.open_comment(id, window, cx));
                         }),
                 );
                 let select = entity.clone();
-                menu = menu.item(PopupMenuItem::new("多选").on_click(move |_, _window, cx| {
-                    select.update(cx, |app, cx| app.toggle_selected(id, cx));
+                menu = menu.item(OrbitMenuItem::new("多选").on_click(move |_window, cx| {
+                    let _ = select.update(cx, |app, cx| app.toggle_selected(id, cx));
                 }));
-                menu = menu.item(PopupMenuItem::separator());
+                menu = menu.item(OrbitMenuItem::separator());
                 let remove = entity.clone();
-                menu.item(
-                    PopupMenuItem::new("删除任务").on_click(move |_, _window, cx| {
-                        remove.update(cx, |app, cx| {
-                            app.confirm = Some(Confirm {
-                                title: "删除任务",
-                                message: "任务会移入回收站，5 秒内可撤销。确定删除？".into(),
-                                label: "删除",
-                                kind: ConfirmKind::DeleteTask(id),
-                            });
-                            cx.notify();
+                menu = menu.item(OrbitMenuItem::new("删除任务").on_click(move |_window, cx| {
+                    let _ = remove.update(cx, |app, cx| {
+                        app.confirm = Some(Confirm {
+                            title: "删除任务",
+                            message: "任务会移入回收站，5 秒内可撤销。确定删除？".into(),
+                            label: "删除",
+                            kind: ConfirmKind::DeleteTask(id),
                         });
-                    }),
-                )
-            }
-        });
+                        cx.notify();
+                    });
+                }));
+                this.open_menu_at(
+                    MenuAnchor::Point(event.position),
+                    menu.into_vec(),
+                    window,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        );
         row.into_any_element()
     }
 
@@ -9160,6 +9216,47 @@ impl OrbitApp {
             })
             .unwrap_or_else(|| "顶层".to_string());
 
+        // Argus 菜单项：顶层 + 其余项目（排除自身）。
+        let parent_entity = cx.entity().downgrade();
+        let self_id = state.id;
+        let current_parent = state.parent_uuid.clone();
+        let mut parent_items = Vec::new();
+        {
+            let top = parent_entity.clone();
+            parent_items.push(
+                OrbitMenuItem::new("顶层")
+                    .checked(current_parent.is_none())
+                    .on_click(move |_window, cx| {
+                        let _ = top.update(cx, |this, cx| {
+                            if let Some(edit) = this.edit_project.as_mut() {
+                                edit.parent_uuid = None;
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        for project in projects.iter().filter(|project| project.id != self_id) {
+            let parent = parent_entity.clone();
+            let uuid = project.uuid.clone();
+            let checked = current_parent
+                .as_deref()
+                .is_some_and(|current| current == project.uuid);
+            parent_items.push(
+                OrbitMenuItem::new(project.title.clone())
+                    .checked(checked)
+                    .on_click(move |_window, cx| {
+                        let uuid = uuid.clone();
+                        let _ = parent.update(cx, |this, cx| {
+                            if let Some(edit) = this.edit_project.as_mut() {
+                                edit.parent_uuid = Some(uuid.clone());
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+
         let mut card = div()
             .id("edit-project-card")
             .w(px(420.))
@@ -9248,52 +9345,14 @@ impl OrbitApp {
                             .rounded(px(RADIUS))
                             .label(parent_title)
                             .icon(widgets::icon(icons::CHEVRON_DOWN, 12., p.muted))
-                            .dropdown_menu({
-                                let entity = cx.entity();
-                                let self_id = state.id;
-                                let current_parent = state.parent_uuid.clone();
-                                let parent_projects = projects.clone();
-                                move |mut menu: PopupMenu, _window, _cx| {
-                                    let top = entity.clone();
-                                    menu = menu.item(
-                                        PopupMenuItem::new("顶层")
-                                            .checked(current_parent.is_none())
-                                            .on_click(move |_, _, cx| {
-                                                top.update(cx, |this, cx| {
-                                                    if let Some(edit) = this.edit_project.as_mut() {
-                                                        edit.parent_uuid = None;
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            }),
-                                    );
-                                    for project in parent_projects
-                                        .iter()
-                                        .filter(|project| project.id != self_id)
-                                    {
-                                        let parent = entity.clone();
-                                        let uuid = project.uuid.clone();
-                                        let checked = current_parent
-                                            .as_deref()
-                                            .is_some_and(|current| current == project.uuid);
-                                        menu = menu.item(
-                                            PopupMenuItem::new(project.title.clone())
-                                                .checked(checked)
-                                                .on_click(move |_, _, cx| {
-                                                    parent.update(cx, |this, cx| {
-                                                        if let Some(edit) =
-                                                            this.edit_project.as_mut()
-                                                        {
-                                                            edit.parent_uuid = Some(uuid.clone());
-                                                        }
-                                                        cx.notify();
-                                                    });
-                                                }),
-                                        );
-                                    }
-                                    menu
-                                }
-                            }),
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_menu_at(
+                                    MenuAnchor::Point(window.mouse_position()),
+                                    parent_items.clone(),
+                                    window,
+                                    cx,
+                                );
+                            })),
                     ),
             )
             .child(
