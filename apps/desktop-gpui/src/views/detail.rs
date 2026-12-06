@@ -3169,14 +3169,16 @@ impl DetailDrawer {
                 .on_open_change(cx.listener(|this, open: &bool, window, cx| {
                     this.set_relation_open(*open, window, cx)
                 }))
-                .trigger(
+                .trigger(crate::ui::tooltip::trigger(
+                    "tip-add-relation",
+                    "关联任务",
                     Button::new("add-relation")
                         .ghost()
                         .compact()
                         .rounded(px(theme::RADIUS))
-                        .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted))
-                        .tooltip("关联任务"),
-                )
+                        .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted)),
+                    cx,
+                ))
                 .content(move |_state, _window, _cx| {
                     let mut body = div().flex().flex_col().gap(px(SPACE_XS)).w(px(288.));
                     body = body.child(

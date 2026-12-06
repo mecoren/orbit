@@ -135,6 +135,32 @@ impl Render for TooltipHost {
     }
 }
 
+/// 悬停提示包装元素：除 `IntoElement` 外还实现 `Selectable`，
+/// 因而可以直接作为 `Popover::trigger`（其触发件要求 `Selectable`）。
+pub struct TooltipTrigger {
+    inner: Stateful<Div>,
+    selected: bool,
+}
+
+impl IntoElement for TooltipTrigger {
+    type Element = AnyElement;
+
+    fn into_element(self) -> Self::Element {
+        self.inner.into_any_element()
+    }
+}
+
+impl gpui_kit::base::Selectable for TooltipTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+}
+
 /// 任意控件套一层悬停提示：500ms 后显示，移出立即收起。
 ///
 /// 回调不抢焦点、不改变布局；`id` 在本窗口内唯一即可。
@@ -143,7 +169,7 @@ pub fn trigger<T: 'static>(
     text: impl Into<SharedString>,
     child: impl IntoElement,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> TooltipTrigger {
     trigger_delay(id, text, Duration::from_millis(500), child, cx)
 }
 
@@ -154,13 +180,13 @@ pub fn trigger_delay<T: 'static>(
     delay: Duration,
     child: impl IntoElement,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> TooltipTrigger {
     let text: SharedString = text.into();
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
     let token = Rc::new(Cell::new(0u64));
     let bounds_writer = bounds.clone();
     let token_writer = token.clone();
-    div()
+    let inner = div()
         .id(id)
         .relative()
         .on_prepaint(move |element_bounds, _window, _cx| {
@@ -192,5 +218,9 @@ pub fn trigger_delay<T: 'static>(
                 host.update(cx, |host, cx| host.hide(cx));
             }
         }))
-        .child(child)
+        .child(child);
+    TooltipTrigger {
+        inner,
+        selected: false,
+    }
 }

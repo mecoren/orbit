@@ -30,7 +30,7 @@
 - 组件原语按 Argus 源码重定：滚动条 10px 透明槽 + 4→6px 拇指；自绘弹出菜单
   （行 30 / 圆角 8 / 最小宽 220 / 无投影 / 子菜单 250ms / 键鼠导航）替换全部
   `PopupMenu`/`DropdownMenu`/`ContextMenu`；分段控件改为 250ms 滑动胶囊；
-  设置表单统一 `ui::field`；自绘 TooltipHost（500ms/12px/无投影）替换 11 处按钮提示；
+  设置表单统一 `ui::field`；自绘 TooltipHost（500ms/12px/无投影）替换全部 12 处按钮提示；
   `accent_soft` 对齐 accent@15%；40×20 开关与 Plain 按钮底部强边。
 - 动效接线：页面切换 250ms 32px 滑入、页签指示条 250ms 滑动、菜单 167ms
   scale .96、对话框 scrim/卡面淡入、撤销 toast 250ms 上移；全部走 reduced-motion。

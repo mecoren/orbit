@@ -50,7 +50,7 @@
 | V7 | 侧导航 | 行 36、半径 4、选中 `hover_strong`、左 3×16 条（`layout.rs:440-467,542-552`） | 行 30、半径 6、选中 `accent_soft` | ✅ P3 `94fc1e8` |
 | V8 | 输入框/搜索 | 32px、px10、stroke + `control_edge`、聚焦 2px accent 底线；搜索宽 30% 视口 ≤480、图标 10、文字 34、Ctrl+F 键帽、过滤态 accent 55%/9%（`widgets.rs:789-843`、`layout.rs:724-853`） | 库 Input 裸壳，无 Field 原语 | ✅ P7 设置表单改用 `ui::field`；搜索框已接 |
 | V9 | 开关 | 40×20、r10、12px 拇指、167ms、hover 14、press 17×14（`widgets.rs:953-1054`） | 库 `Switch` | ✅ P4 `5e107bd`（设置 10 处 + 详情 1 处） |
-| V10 | Tooltip | 12px、行高 1.333、tip 底 + 1px stroke、r6、500ms 延迟、无投影（`widgets.rs:441-535`） | 库 tooltip，规格未对齐 | 🟡 P7 11 处改自绘 TooltipHost；仅 Popover 触发钮受 `Selectable` 约束保留库 tooltip |
+| V10 | Tooltip | 12px、行高 1.333、tip 底 + 1px stroke、r6、500ms 延迟、无投影（`widgets.rs:441-535`） | 库 tooltip，规格未对齐 | ✅ P7 全部 12 处按钮提示改自绘 TooltipHost（含 Popover 触发钮，包装器实现 Selectable） |
 | V11 | 对话框/toast | 对话框 r8 + `stroke_strong` + flyout 阴影 + scrim 167ms；toast 380 宽、右下 20/40、r8、无投影（`dialogs/frame.rs`、`dialogs/toasts.rs:219-330`） | 确认浮层手搓；undo 条非 Argus 规格 | ✅ P2 确认弹层/撤销条已接 |
 | V12 | 按钮 | Plain 底部 `control_edge`、主/危险 hover L×1.08、禁用 .4；焦点环 2px 外扩 3px（`widgets.rs:356-371,845-941`） | 无底部边、hover 为混色近似、无焦点环 | ✅ P1 `0e6a00f` |
 | V13 | 颜色派生 | `table_active = accent@15%`；palette 按主题 memo（`theme.rs:104-127`） | `accent_soft = mix(layer, accent, .15)`；`Palette::of` 每帧重建 | ✅ P7 `accent_soft = accent@15%` + palette 缓存 |
@@ -175,9 +175,8 @@
 
 | 项 | 现状 | 影响 |
 | --- | --- | --- |
-| 关联任务 tooltip | 该触发钮是 `Popover::trigger`，其 `Selectable` 约束不接受自绘提示包装 | 仅此一处仍用库 tooltip 表面 |
 | Tauri 功能面 | 附件拖入/粘贴、TodayStrip、同步状态已补；F4 清单逐项核对无新增 P0/P1 | 贪睡在 Tauri/GPUI 两壳均无（既有范围外） |
-| 性能首帧 | 热启动 283–306ms 达标；冷启动首次 2.9s 为 Defender 扫描 | 非代码回归 |
+| 性能首帧 | 热启动 277–282ms 达标；冷启动首次 2.9s 为 Defender 扫描 | 非代码回归 |
 
 ## 6. 执行纪律
 
