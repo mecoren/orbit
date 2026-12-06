@@ -109,7 +109,7 @@ pub fn tab(
             .px(px(SPACE_LG))
             .rounded(px(RADIUS))
             .cursor_pointer()
-            .text_size(px(FONT_SM))
+            .text_size(crate::theme::font(FONT_SM))
             .font_weight(FontWeight(WEIGHT_MEDIUM))
             .text_color(text_color)
             .hover(move |style| style.bg(hover_bg).text_color(palette.ink))
@@ -151,7 +151,7 @@ pub fn nav_row(
         .rounded(px(RADIUS))
         .bg(bg)
         .text_color(fg)
-        .text_size(px(FONT_SM))
+        .text_size(crate::theme::font(FONT_SM))
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(label.clone())
@@ -182,7 +182,7 @@ pub fn nav_row(
         row = row.child(
             div()
                 .flex_shrink_0()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(if active {
                     palette.accent
                 } else {
@@ -216,7 +216,7 @@ pub fn nav_section(palette: &Palette, label: &'static str) -> Div {
         .justify_between()
         .h(px(28.))
         .px(px(SPACE_LG))
-        .text_size(px(FONT_TINY))
+        .text_size(crate::theme::font(FONT_TINY))
         .font_weight(FontWeight(WEIGHT_SEMIBOLD))
         .text_color(palette.faint)
         .child(label)
@@ -229,7 +229,7 @@ pub fn status_item(palette: &Palette, text: impl Into<SharedString>) -> Div {
         .flex()
         .items_center()
         .gap(px(SPACE_SM))
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(palette.faint)
         .child(text)
 }
@@ -245,7 +245,7 @@ pub fn status_figure(
         .items_center()
         .gap(px(4.))
         .whitespace_nowrap()
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(palette.faint)
         .child(label.into())
         .child(div().text_color(palette.muted).child(value.into()))
@@ -275,7 +275,7 @@ pub fn status_badge(palette: &Palette, label: impl Into<SharedString>, active: b
         } else {
             palette.background.opacity(0.)
         })
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(if active {
             palette.accent
         } else {
@@ -309,14 +309,14 @@ pub fn placeholder_page(
         .py(px(64.))
         .child(
             div()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .font_weight(FontWeight(WEIGHT_SEMIBOLD))
                 .text_color(palette.ink)
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(palette.muted)
                 .child(hint),
         )

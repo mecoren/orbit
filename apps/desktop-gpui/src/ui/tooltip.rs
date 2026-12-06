@@ -23,7 +23,7 @@ pub fn delay() -> Duration {
 pub fn tooltip(palette: &Palette, text: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(text.into())
         .font(theme::fonts::tooltip_font())
-        .text_size(px(12.))
+        .text_size(crate::theme::font(12.))
         .line_height(relative(4. / 3.))
         .bg(palette.tip)
         .border_color(palette.stroke)
@@ -121,7 +121,7 @@ impl Render for TooltipHost {
             .border_color(p.stroke)
             .bg(p.flyout)
             .font(theme::fonts::tooltip_font())
-            .text_size(px(12.))
+            .text_size(crate::theme::font(12.))
             .line_height(relative(4. / 3.))
             .text_color(p.ink)
             .child(state.text.clone())

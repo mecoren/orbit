@@ -341,7 +341,7 @@ impl Render for TriageDialog {
                 .py(px(SPACE_XXL))
                 .flex()
                 .justify_center()
-                .text_size(px(FONT_SM))
+                .text_size(crate::theme::font(FONT_SM))
                 .text_color(p.muted)
                 .child(if self.loading {
                     "正在载入未分组任务…"
@@ -363,13 +363,13 @@ impl Render for TriageDialog {
                     .bg(p.card())
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.faint)
                             .child(format!("待分诊 {} 条", remaining)),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_LG))
+                            .text_size(crate::theme::font(FONT_LG))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.ink)
                             .child(SharedString::from(title)),
@@ -386,7 +386,7 @@ impl Render for TriageDialog {
                         list = list.child(
                             div()
                                 .py(px(SPACE_LG))
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("还没有项目；先在侧栏新建一个。"),
                         );
@@ -416,7 +416,7 @@ impl Render for TriageDialog {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(FONT_SM))
+                                            .text_size(crate::theme::font(FONT_SM))
                                             .text_color(p.ink)
                                             .child(SharedString::from(project.title.clone())),
                                     ),
@@ -533,14 +533,14 @@ impl Render for TriageDialog {
         footer = footer.child(
             div()
                 .flex_1()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child(format!("本次已处理 {}", self.handled)),
         );
         if let Some(message) = &self.message {
             footer = footer.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(message.clone()),
             );
@@ -588,14 +588,14 @@ impl Render for TriageDialog {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(FONT_LG))
+                                    .text_size(crate::theme::font(FONT_LG))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.ink)
                                     .child("分诊收件箱"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child("逐条把未分组任务分到项目或定到今天，清空收件箱。"),
                             ),

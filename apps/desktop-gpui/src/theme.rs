@@ -15,6 +15,27 @@ use gpui_kit::*;
 
 use crate::ui::tokens::FONT_XS;
 
+/// 全局字号缩放（设置页 5 档；0.923 / 1 / 1.077 / 1.154 / 1.231）。
+///
+/// 每个 `.text_size(px(…))` 都经 [`font`] 换算；几何常量（行高/间距/宽度）
+/// 不随之缩放，保证默认档几何断言不变、档位切换只影响文字。
+static FONT_SCALE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x3F80_0000); // f32 1.0
+
+/// 设置页字号档位对应的缩放（与 `Settings::font_scale` 同口径）。
+pub fn set_font_scale(scale: f32) {
+    FONT_SCALE_BITS.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn font_scale() -> f32 {
+    f32::from_bits(FONT_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// 字号缩放入口：所有文本尺寸统一走这里（默认档 = 原值）。
+pub fn font(size: f32) -> Pixels {
+    px(size * font_scale())
+}
+
 /// 窗口尺寸基线：与 Tauri 版一致（1280×832 / min 900×600）。
 pub const WINDOW_WIDTH: f32 = 1280.;
 pub const WINDOW_HEIGHT: f32 = 832.;
@@ -581,16 +602,17 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     tokens.colors.selection = p.highlight();
     tokens.typography.sans = fonts::sans();
     tokens.typography.mono = fonts::mono();
-    tokens.typography.xs.size = px(11.);
-    tokens.typography.xs.line_height = px(11. * LINE_HEIGHT);
-    tokens.typography.sm.size = px(FONT_XS);
-    tokens.typography.sm.line_height = px(FONT_XS * LINE_HEIGHT);
-    tokens.typography.md.size = px(FONT_BASE);
-    tokens.typography.md.line_height = px(FONT_BASE * LINE_HEIGHT);
-    tokens.typography.lg.size = px(15.);
-    tokens.typography.lg.line_height = px(15. * LINE_HEIGHT);
-    tokens.typography.xl.size = px(20.);
-    tokens.typography.mono_md.size = px(FONT_XS);
+    let scale = font_scale();
+    tokens.typography.xs.size = px(11. * scale);
+    tokens.typography.xs.line_height = px(11. * scale * LINE_HEIGHT);
+    tokens.typography.sm.size = px(FONT_XS * scale);
+    tokens.typography.sm.line_height = px(FONT_XS * scale * LINE_HEIGHT);
+    tokens.typography.md.size = px(FONT_BASE * scale);
+    tokens.typography.md.line_height = px(FONT_BASE * scale * LINE_HEIGHT);
+    tokens.typography.lg.size = px(15. * scale);
+    tokens.typography.lg.line_height = px(15. * scale * LINE_HEIGHT);
+    tokens.typography.xl.size = px(20. * scale);
+    tokens.typography.mono_md.size = px(FONT_XS * scale);
     theme.apply_semantic_tokens(&tokens);
 
     theme.colors.group_box = p.layer;
@@ -655,7 +677,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     theme.colors.scrollbar_thumb = p.scroll_thumb;
     theme.colors.scrollbar_thumb_hover = p.scroll_thumb_hover;
     theme.colors.caret = p.accent;
-    theme.font_size = px(FONT_BASE);
+    theme.font_size = px(FONT_BASE * font_scale());
     theme.mono_font_family = fonts::mono();
     theme.mono_font_size = px(12.);
     theme.radius = px(RADIUS);

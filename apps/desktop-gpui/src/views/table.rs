@@ -210,8 +210,8 @@ impl TableView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(FONT_SM))
-                    .line_height(px(18.))
+                    .text_size(crate::theme::font(FONT_SM))
+                    .line_height(crate::theme::font(18.))
                     .text_color(title_color)
                     .when(done, |style| style.line_through())
                     .child(title),
@@ -222,14 +222,14 @@ impl TableView {
                 .w(px(COL_PROJECT))
                 .flex_shrink_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(crate::theme::font(13.))
                 .text_color(color)
                 .child(name),
             None => div()
                 .w(px(COL_PROJECT))
                 .flex_shrink_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(crate::theme::font(13.))
                 .text_color(p.muted)
                 .child("未分组"),
         };
@@ -240,7 +240,7 @@ impl TableView {
             .flex()
             .items_center()
             .gap(px(SPACE_SM))
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(if priority == 0 {
                 p.muted
             } else {
@@ -259,7 +259,7 @@ impl TableView {
             .w(px(COL_STATUS))
             .flex_shrink_0()
             .truncate()
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(status_color)
             .child(status_label);
 
@@ -394,7 +394,7 @@ impl TableView {
             .bg(p.layer)
             .border_b_1()
             .border_color(p.stroke)
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .font_weight(FontWeight::NORMAL)
             .text_color(p.muted)
             .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx))
@@ -474,7 +474,7 @@ fn date_cell(
         .flex()
         .items_center()
         .gap(px(SPACE_XS))
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(color);
     if let Some(text) = text {
         cell = cell.child(widgets::glyph(icon, 11.)).child(text.clone());
@@ -507,7 +507,7 @@ fn empty_state(p: &Palette) -> AnyElement {
         )
         .child(
             div()
-                .text_size(px(FONT_SM))
+                .text_size(crate::theme::font(FONT_SM))
                 .text_color(p.muted)
                 .child("暂无任务"),
         )

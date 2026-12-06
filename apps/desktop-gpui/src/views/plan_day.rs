@@ -301,7 +301,7 @@ impl Render for PlanDayDialog {
                 .gap(px(SPACE_MD))
                 .child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child("工作时段"),
                 )
@@ -322,7 +322,12 @@ impl Render for PlanDayDialog {
                                 .bordered(false),
                         ),
                 )
-                .child(div().text_size(px(FONT_XS)).text_color(p.faint).child("至"))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.faint)
+                        .child("至"),
+                )
                 .child(
                     div()
                         .w(px(88.))
@@ -362,7 +367,7 @@ impl Render for PlanDayDialog {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child("正在计算今日排程…")
                 .into_any_element()
@@ -375,7 +380,7 @@ impl Render for PlanDayDialog {
             let mut column = div().flex().flex_col().gap(px(SPACE_SM)).w_full();
             column = column.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(if plan.overloaded { p.danger } else { p.muted })
                     .child(SharedString::from(cap)),
             );
@@ -385,7 +390,7 @@ impl Render for PlanDayDialog {
                         .py(px(SPACE_XL))
                         .flex()
                         .justify_center()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child("今天没有可排入的任务"),
                 );
@@ -404,7 +409,7 @@ impl Render for PlanDayDialog {
             if !plan.unscheduled.is_empty() {
                 column = column.child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.faint)
                         .pt(px(SPACE_SM))
                         .child(format!("未排入 {} 项", plan.unscheduled.len())),
@@ -427,7 +432,7 @@ impl Render for PlanDayDialog {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child("暂无排程预览")
                 .into_any_element()
@@ -437,7 +442,7 @@ impl Render for PlanDayDialog {
         if let Some(message) = &self.message {
             body = body.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(message.clone()),
             );
@@ -472,7 +477,7 @@ impl Render for PlanDayDialog {
         if selected_count > 0 {
             body = body.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(format!("已选 {selected_count} 个槽位")),
             );
@@ -506,14 +511,14 @@ impl Render for PlanDayDialog {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .text_size(px(FONT_LG))
+                            .text_size(crate::theme::font(FONT_LG))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("规划今天"),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("按工作时长与优先级排出今天的开始时间；应用后只写「我的一天」与开始时间，不改截止日期。"),
                     )
@@ -545,7 +550,7 @@ impl PlanDayDialog {
             .child(
                 div()
                     .w(px(96.))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(SharedString::from(format!(
                         "{}–{}",
@@ -558,13 +563,13 @@ impl PlanDayDialog {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.ink)
                     .child(SharedString::from(slot.title.clone())),
             )
             .child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(SharedString::from(slot.reason.clone())),
             )
@@ -585,13 +590,13 @@ fn render_unscheduled(p: &Palette, task: &UnscheduledTask) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.faint)
                 .child(SharedString::from(task.title.clone())),
         )
         .child(
             div()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.faint)
                 .child(SharedString::from(task.reason.clone())),
         )

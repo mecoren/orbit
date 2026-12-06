@@ -122,7 +122,7 @@ pub fn button(
             })
             .bg(bg)
             .text_color(fg)
-            .text_size(px(FONT_SM))
+            .text_size(crate::theme::font(FONT_SM))
             .role(Role::Button)
             .aria_label(accessible_label)
             .cursor_pointer()
@@ -191,7 +191,7 @@ pub fn button_small(
             )
             .bg(bg)
             .text_color(fg)
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .role(Role::Button)
             .aria_label(accessible)
             .cursor_pointer()
@@ -276,7 +276,7 @@ pub fn pill(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
         .rounded(px(RADIUS_PILL))
         .bg(bg)
         .text_color(fg)
-        .text_size(px(FONT_TINY))
+        .text_size(crate::theme::font(FONT_TINY))
         .font_weight(FontWeight(WEIGHT_MEDIUM))
         .child(label)
 }
@@ -299,7 +299,7 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
         .border_color(palette.stroke_strong)
         .bg(palette.control)
         .text_color(palette.faint)
-        .text_size(px(FONT_TINY))
+        .text_size(crate::theme::font(FONT_TINY))
         .child(label)
 }
 
@@ -390,7 +390,7 @@ pub fn section_label(palette: &Palette, label: impl Into<SharedString>) -> Div {
         .h(px(24.))
         .px(px(SPACE_MD))
         .text_color(palette.eyebrow())
-        .text_size(px(FONT_CAPTION))
+        .text_size(crate::theme::font(FONT_CAPTION))
         .font_weight(FontWeight(WEIGHT_SEMIBOLD))
         .child(label)
 }
@@ -415,7 +415,7 @@ pub fn empty_state(
         .child(icon(icon_path, 36., palette.faint))
         .child(
             div()
-                .text_size(px(FONT_SM))
+                .text_size(crate::theme::font(FONT_SM))
                 .font_weight(FontWeight(WEIGHT_SEMIBOLD))
                 .text_color(palette.ink)
                 .child(title),
@@ -423,7 +423,7 @@ pub fn empty_state(
         .child(
             div()
                 .max_w(px(320.))
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(palette.muted)
                 .child(hint),
         )
@@ -444,7 +444,7 @@ pub fn link_button(
         .px(px(SPACE_SM))
         .rounded(px(RADIUS))
         .text_color(palette.accent)
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .cursor_pointer()
         .hover(|style| style.bg(palette.hover))
         .child(label)
@@ -455,7 +455,7 @@ pub fn field_label(palette: &Palette, label: impl Into<SharedString>) -> Div {
     let label: SharedString = label.into();
     div()
         .text_color(palette.faint)
-        .text_size(px(FONT_CAPTION))
+        .text_size(crate::theme::font(FONT_CAPTION))
         .font_weight(FontWeight(WEIGHT_MEDIUM))
         .child(label)
 }
@@ -465,7 +465,7 @@ pub fn field_value(palette: &Palette, value: impl Into<SharedString>) -> Div {
     let value: SharedString = value.into();
     div()
         .text_color(palette.ink)
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .font_family(crate::theme::fonts::sans())
         .child(value)
 }
@@ -491,7 +491,7 @@ pub fn chip_block(palette: &Palette) -> Div {
         .rounded(px(RADIUS_MENU))
         .bg(palette.hover)
         .text_color(palette.muted)
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
 }
 
 /// 页面内容外边距：左右 12、顶部 8、底部 12（Argus 卡片行口径）。

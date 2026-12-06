@@ -286,7 +286,7 @@ impl Render for CalendarDragPreview {
             .rounded(px(theme::RADIUS_SM))
             .bg(p.accent)
             .text_color(p.on_accent)
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .child(self.title.clone())
     }
 }
@@ -593,6 +593,8 @@ pub struct OrbitApp {
     tooltip_host: Entity<TooltipHost>,
     /// 是否已配置云同步（标题栏云朵指示；启动后异步读取）。
     sync_configured: bool,
+    /// 手动同步是否在途（标题栏按钮进入「同步中」态；完成后刷新）。
+    syncing: bool,
     /// 本地库是否 SQLCipher 加密（缓存，避免状态栏每帧 stat 主密码文件）。
     encrypted: bool,
     _subs: Vec<Subscription>,
@@ -630,6 +632,7 @@ impl OrbitApp {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
             )
         });
+        theme::set_font_scale(settings.font_scale());
         theme::apply(dark, Some(window), cx);
 
         let mut prefs = Prefs::from_settings(&settings);
@@ -806,6 +809,7 @@ impl OrbitApp {
             stats_loaded: false,
             settings_loaded: false,
             sync_configured: false,
+            syncing: false,
             tooltip_host,
             encrypted,
             menu_host,
@@ -973,7 +977,14 @@ impl OrbitApp {
                     };
                     this.set_theme_mode(mode, window, cx);
                 }
-                SettingsEvent::FontSizeChanged(_) | SettingsEvent::FontWeightChanged(_) => {
+                SettingsEvent::FontSizeChanged(_) => {
+                    theme::set_font_scale(settings::load().font_scale());
+                    // 重建主题令牌（默认字号/typography）后再刷新页面。
+                    theme::apply(this.dark, Some(window), cx);
+                    this.settings_view.update(cx, |page, cx| page.refresh(cx));
+                    cx.notify();
+                }
+                SettingsEvent::FontWeightChanged(_) => {
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
                     cx.notify();
                 }
@@ -988,7 +999,10 @@ impl OrbitApp {
                     this.desc_preview_delay_ms = u64::from(prefs.desc_preview_delay_ms);
                     cx.notify();
                 }
-                SettingsEvent::Closed => cx.notify(),
+                SettingsEvent::Closed => {
+                    this.refresh_sync_configured(cx);
+                    cx.notify();
+                }
             },
         ));
 
@@ -2567,7 +2581,7 @@ impl OrbitApp {
                     .px(px(6.))
                     .rounded(px(4.))
                     .bg(p.accent_soft())
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.accent)
                     .cursor_pointer()
                     .child(label)
@@ -3055,6 +3069,135 @@ impl OrbitApp {
     }
 
     /// 右键「设置提醒」：同一选择器换标题，确认后写入一条一次性提醒。
+    /// 云同步入口菜单：立即同步 / 取消 / 同步设置（未配置时直接进设置页）。
+    fn open_sync_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sync_configured {
+            self.open_sync_settings(cx);
+            return;
+        }
+        let Some(engine) = self.service.sync_engine().ok() else {
+            self.open_sync_settings(cx);
+            return;
+        };
+        let mut menu = MenuItems::default();
+        let entity = cx.entity().downgrade();
+        if self.syncing {
+            let cancel = engine.clone();
+            menu = menu.item(
+                OrbitMenuItem::new("取消同步").on_click(move |_window, _cx| {
+                    service::sync_cancel(&cancel);
+                }),
+            );
+        } else {
+            let sync = entity.clone();
+            menu = menu.item(OrbitMenuItem::new("立即同步").on_click(move |_window, cx| {
+                let _ = sync.update(cx, |this, cx| this.sync_now(cx));
+            }));
+        }
+        let settings_entity = entity.clone();
+        menu = menu.item(
+            OrbitMenuItem::new("同步设置…").on_click(move |_window, cx| {
+                let _ = settings_entity.update(cx, |this, cx| this.open_sync_settings(cx));
+            }),
+        );
+        self.open_menu_at(
+            MenuAnchor::Point(window.mouse_position()),
+            menu.into_vec(),
+            window,
+            cx,
+        );
+    }
+
+    fn open_sync_settings(&mut self, cx: &mut Context<Self>) {
+        self.switch_page(Page::Settings, cx);
+        self.ensure_settings(cx);
+        let view = self.settings_view.clone();
+        view.update(cx, |view, cx| view.open_sync_section(cx));
+        cx.notify();
+    }
+
+    /// 手动同步一次：读配置 → `run_sync`；失败按网络/其他分类给 Toast。
+    fn sync_now(&mut self, cx: &mut Context<Self>) {
+        if self.syncing {
+            return;
+        }
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Ok(engine) = self.service.sync_engine() else {
+            self.push_toast(
+                "同步引擎不可用".to_string(),
+                crate::ui::toast::ToastKind::Error,
+                cx,
+            );
+            return;
+        };
+        let data_dir = self.service.data_dir.clone();
+        let handle = self.service.handle();
+        self.syncing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let record = service::sync_config_record(&pool)
+                        .await?
+                        .ok_or_else(|| "尚未配置云同步".to_string())?;
+                    service::run_sync(&engine, &record, &data_dir).await
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                this.syncing = false;
+                match result {
+                    Ok(summary) => {
+                        this.push_toast(summary, crate::ui::toast::ToastKind::Success, cx);
+                        this.reload(cx);
+                    }
+                    Err(error) => {
+                        let offline = error.contains("network")
+                            || error.contains("timeout")
+                            || error.contains("dns")
+                            || error.contains("connect");
+                        let message = if offline {
+                            format!("当前离线或网络异常：{error}")
+                        } else {
+                            format!("同步失败：{error}")
+                        };
+                        this.push_toast(message, crate::ui::toast::ToastKind::Error, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_sync_configured(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let configured = handle
+                .spawn(async move { service::sync_config_record(&pool).await })
+                .await
+                .ok()
+                .and_then(|result| result.ok())
+                .flatten()
+                .is_some();
+            this.update(cx, |this, cx| {
+                if this.sync_configured != configured {
+                    this.sync_configured = configured;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_reminder_picker(&mut self, id: i64, cx: &mut Context<Self>) {
         self.picker_target = Some(PickerTarget::TaskReminder(id));
         let now = self.now_ms();
@@ -3865,7 +4008,9 @@ impl OrbitApp {
             let entity = cx.entity();
 
             let sync = entity.clone();
-            let sync_tip = if self.sync_configured {
+            let sync_tip = if self.syncing {
+                "正在同步…"
+            } else if self.sync_configured {
                 "云同步已配置"
             } else {
                 "云同步设置"
@@ -3879,20 +4024,14 @@ impl OrbitApp {
                 .icon(widgets::icon(
                     "icons/cloud.svg",
                     18.,
-                    if self.sync_configured {
+                    if self.sync_configured || self.syncing {
                         p.accent
                     } else {
                         p.muted
                     },
                 ))
-                .on_click(move |_, _window, cx: &mut App| {
-                    sync.update(cx, |this, cx| {
-                        this.switch_page(Page::Settings, cx);
-                        this.ensure_settings(cx);
-                        let view = this.settings_view.clone();
-                        view.update(cx, |view, cx| view.open_sync_section(cx));
-                        cx.notify();
-                    });
+                .on_click(move |_, window, cx: &mut App| {
+                    sync.update(cx, |this, cx| this.open_sync_menu(window, cx));
                 });
             actions = actions.child(crate::ui::tooltip::trigger(
                 "tip-tb-sync",
@@ -3987,7 +4126,7 @@ impl OrbitApp {
                     .child(img(APP_ICON).size(px(24.)).flex_shrink_0())
                     .child(
                         div()
-                            .text_size(px(FONT_MD))
+                            .text_size(crate::theme::font(FONT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("循迹"),
@@ -4554,7 +4693,7 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .cursor_pointer()
                     .hover(|style| style.bg(p.hover))
@@ -4567,7 +4706,7 @@ impl OrbitApp {
                     .child(div().flex_1())
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
                             .child(archived.len().to_string()),
                     )
@@ -4704,7 +4843,7 @@ impl OrbitApp {
                 p.hover.opacity(0.)
             })
             .text_color(fg)
-            .text_size(px(FONT_SM))
+            .text_size(crate::theme::font(FONT_SM))
             .cursor_pointer()
             .hover(move |style| style.bg(p.hover).text_color(p.ink))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -4762,7 +4901,7 @@ impl OrbitApp {
         if count > 0 {
             row = row.child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if selected { p.accent } else { p.faint })
                     .child(count.to_string()),
             );
@@ -4963,7 +5102,7 @@ impl OrbitApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(if selected { p.accent } else { p.muted })
                     .child(title.clone()),
             )
@@ -5066,7 +5205,7 @@ impl OrbitApp {
                 .border_1()
                 .border_color(p.stroke)
                 .rounded(px(RADIUS_PILL))
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .whitespace_nowrap()
                 .cursor_pointer()
@@ -5350,7 +5489,7 @@ impl OrbitApp {
                     .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.muted)
                             .child(label),
@@ -5366,8 +5505,8 @@ impl OrbitApp {
                     .child(
                         div()
                             .font_family(theme::fonts::display())
-                            .text_size(px(FONT_METRIC))
-                            .line_height(px(38.))
+                            .text_size(crate::theme::font(FONT_METRIC))
+                            .line_height(crate::theme::font(38.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if danger && value != "0" {
                                 p.danger
@@ -5376,13 +5515,18 @@ impl OrbitApp {
                             })
                             .child(value.to_string()),
                     )
-                    .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(unit)),
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(unit),
+                    ),
             )
             .child(
                 div()
                     .truncate()
-                    .line_height(px(14.))
-                    .text_size(px(FONT_TINY))
+                    .line_height(crate::theme::font(14.))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(sub.to_string()),
             )
@@ -5434,7 +5578,7 @@ impl OrbitApp {
             .gap(px(16.))
             .border_b_1()
             .border_color(p.stroke)
-            .text_size(px(FONT_TINY))
+            .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.muted)
             .child(widgets::icon(icons::CIRCLE_CHECK, 14., p.ok))
             .child(format!("今日已达成 {done} 项"))
@@ -5465,7 +5609,7 @@ impl OrbitApp {
             )
             .child(
                 div()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child(self.selection_label()),
@@ -5473,7 +5617,7 @@ impl OrbitApp {
             .child(widgets::count_pill(&p, count.to_string()))
             .child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     // 已完成视图的 count 本身就是完成数，再写「已完成 N」会重复。
                     .child(if self.selection.quick_view() == Some(QuickView::Done) {
@@ -6094,7 +6238,7 @@ impl OrbitApp {
             .child(
                 div()
                     .px(px(8.))
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
                     .child(format!("已选 {count} 条")),
             )
@@ -6382,7 +6526,7 @@ impl OrbitApp {
         let cell = |label: &'static str, width: f32| {
             div()
                 .w(px(width))
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(p.muted)
                 .child(label)
@@ -6401,7 +6545,7 @@ impl OrbitApp {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(p.muted)
                     .child("任务名称"),
@@ -6469,14 +6613,14 @@ impl OrbitApp {
             .child(div().size(px(7.)).rounded(px(RADIUS_PILL)).bg(color))
             .child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color)
                     .child(label.to_string()),
             )
             .child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(format!("{count}")),
             );
@@ -6506,7 +6650,7 @@ impl OrbitApp {
                     .h(px(24.))
                     .px(px(8.))
                     .rounded(px(RADIUS))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .cursor_pointer()
                     .hover(move |style| style.bg(p.danger.opacity(0.1)))
@@ -6536,7 +6680,7 @@ impl OrbitApp {
             .px(px(6.))
             .py(px(2.))
             .rounded(px(RADIUS))
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .font_weight(FontWeight::MEDIUM);
         tag = if is_today {
             tag.bg(p.accent).text_color(p.on_accent)
@@ -6554,7 +6698,7 @@ impl OrbitApp {
             .child(tag.child(label.to_string()))
             .child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(format!("{count} 条")),
             )
@@ -7038,13 +7182,13 @@ impl OrbitApp {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(title.clone()),
                 ),
             None => div()
                 .w(px(118.))
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.faint)
                 .child("—"),
         };
@@ -7126,7 +7270,7 @@ impl OrbitApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .when(done, |style| style.line_through().text_color(p.faint))
                             .child(task.title.clone()),
                     );
@@ -7166,7 +7310,7 @@ impl OrbitApp {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
                             .child(widgets::icon(icons::CLOCK, 11., p.faint))
                             .child(format!("{minutes}m")),
@@ -7182,7 +7326,7 @@ impl OrbitApp {
                             .px(px(6.))
                             .rounded(px(RADIUS_PILL))
                             .bg(p.hover)
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
                             .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(label_color))
                             .child(label_title),
@@ -7196,7 +7340,7 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(if overdue {
                         p.danger
                     } else if done {
@@ -7219,7 +7363,7 @@ impl OrbitApp {
                     .child(widgets::priority_dot(theme::priority_color(task.priority)))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child(priority_label(task.priority)),
                     ),
@@ -7231,14 +7375,14 @@ impl OrbitApp {
                 .child(
                     div()
                         .w(px(108.))
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.faint)
                         .child(date_utils::format_ymd(task.created_at)),
                 )
                 .child(
                     div()
                         .w(px(64.))
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(if done {
                             Hsla::from(rgb(DONE_COLOR))
                         } else {
@@ -7620,7 +7764,7 @@ impl OrbitApp {
                                     div()
                                         .flex_1()
                                         .truncate()
-                                        .text_size(px(FONT_XS))
+                                        .text_size(crate::theme::font(FONT_XS))
                                         .when(done, |style| {
                                             style.line_through().text_color(p.faint)
                                         })
@@ -7632,7 +7776,7 @@ impl OrbitApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .text_size(px(FONT_CAPTION))
+                                .text_size(crate::theme::font(FONT_CAPTION))
                                 .text_color(p.faint)
                                 .child(
                                     task.due_date
@@ -7656,18 +7800,21 @@ impl OrbitApp {
                 )
                 .child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child(def.title.clone()),
                 )
-                .child(div().text_size(px(FONT_TINY)).text_color(p.faint).child(
-                    if shown < items.len() {
-                        format!("{shown} / {}", items.len())
-                    } else {
-                        items.len().to_string()
-                    },
-                ));
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(if shown < items.len() {
+                            format!("{shown} / {}", items.len())
+                        } else {
+                            items.len().to_string()
+                        }),
+                );
 
             columns.push(
                 div()
@@ -7772,7 +7919,7 @@ impl OrbitApp {
                     .h_full()
                     .px(px(10.))
                     .cursor_pointer()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if active { p.on_accent } else { p.muted })
                     .bg(if active { p.accent } else { p.card() })
                     .child(mode.label())
@@ -7812,7 +7959,7 @@ impl OrbitApp {
                     .h_full()
                     .px(px(10.))
                     .cursor_pointer()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if active { p.accent } else { p.muted })
                     .bg(if active { p.accent_soft() } else { p.card() })
                     .child(field.label())
@@ -7891,7 +8038,7 @@ impl OrbitApp {
                 chips.push(
                     div()
                         .truncate()
-                        .text_size(px(10.))
+                        .text_size(crate::theme::font(10.))
                         .text_color(if *is_holiday { p.danger } else { p.muted })
                         .child(format!(
                             "{}·{}",
@@ -7907,7 +8054,7 @@ impl OrbitApp {
             if day_tasks.len() > 3 {
                 chips.push(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::theme::font(10.))
                         .text_color(p.faint)
                         .child(format!("+{}", day_tasks.len() - 3))
                         .into_any_element(),
@@ -7954,7 +8101,7 @@ impl OrbitApp {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .text_size(px(FONT_TINY))
+                                            .text_size(crate::theme::font(FONT_TINY))
                                             .font_weight(if is_today {
                                                 FontWeight::SEMIBOLD
                                             } else {
@@ -7975,7 +8122,7 @@ impl OrbitApp {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .truncate()
-                                                .text_size(px(9.))
+                                                .text_size(crate::theme::font(9.))
                                                 .text_color(if is_today {
                                                     p.accent
                                                 } else {
@@ -7989,7 +8136,7 @@ impl OrbitApp {
                                 div()
                             } else {
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(crate::theme::font(10.))
                                     .text_color(p.faint)
                                     .child(day_tasks.len().to_string())
                             }),
@@ -8011,7 +8158,7 @@ impl OrbitApp {
             .child(self.calendar_mode_bar(&p, cx))
             .child(
                 div()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child(month_label),
@@ -8047,7 +8194,7 @@ impl OrbitApp {
             weekdays = weekdays.child(
                 div()
                     .flex_1()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(label),
             );
@@ -8119,7 +8266,7 @@ impl OrbitApp {
         div()
             .id(("cal-chip", task_id as usize))
             .truncate()
-            .text_size(px(10.))
+            .text_size(crate::theme::font(10.))
             .text_color(if done { p.faint } else { p.ink })
             .child(format!("· {title}"))
             .on_drag(
@@ -8163,7 +8310,7 @@ impl OrbitApp {
             .child(self.calendar_mode_bar(p, cx))
             .child(
                 div()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child(title),
@@ -8243,7 +8390,7 @@ impl OrbitApp {
                 div()
                     .flex_1()
                     .px(px(6.))
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(label),
             );
@@ -8274,7 +8421,7 @@ impl OrbitApp {
                 chips = chips.child(
                     div()
                         .truncate()
-                        .text_size(px(10.))
+                        .text_size(crate::theme::font(10.))
                         .text_color(if *is_holiday { p.danger } else { p.muted })
                         .child(format!(
                             "{}·{}",
@@ -8290,7 +8437,7 @@ impl OrbitApp {
             if day_tasks.len() > 10 {
                 chips = chips.child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::theme::font(10.))
                         .text_color(p.faint)
                         .child(format!("+{}", day_tasks.len() - 10)),
                 );
@@ -8336,7 +8483,7 @@ impl OrbitApp {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .text_size(px(FONT_XS))
+                                            .text_size(crate::theme::font(FONT_XS))
                                             .font_weight(if is_today {
                                                 FontWeight::SEMIBOLD
                                             } else {
@@ -8349,7 +8496,7 @@ impl OrbitApp {
                                         col.child(
                                             div()
                                                 .truncate()
-                                                .text_size(px(9.))
+                                                .text_size(crate::theme::font(9.))
                                                 .text_color(p.faint)
                                                 .child(label),
                                         )
@@ -8357,7 +8504,7 @@ impl OrbitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(crate::theme::font(10.))
                                     .text_color(p.faint)
                                     .child(day_tasks.len().to_string()),
                             ),
@@ -8454,7 +8601,7 @@ impl OrbitApp {
                     .border_1()
                     .border_color(if active { p.accent } else { p.stroke })
                     .bg(if active { p.accent } else { p.card() })
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if active { p.on_accent } else { p.muted })
                     .cursor_pointer()
                     .child(label)
@@ -8476,7 +8623,7 @@ impl OrbitApp {
             .border_color(p.stroke)
             .child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child("跨度"),
             )
@@ -8501,7 +8648,7 @@ impl OrbitApp {
                     .absolute()
                     .top(px(hour as f32 * logic::HOUR_PX - 7.))
                     .right(px(6.))
-                    .text_size(px(10.))
+                    .text_size(crate::theme::font(10.))
                     .text_color(p.faint)
                     .child(format!("{hour:02}:00")),
             );
@@ -8541,7 +8688,7 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(if is_today { p.accent } else { p.muted })
                     .child(format!("{} {}日", weekday, dt.day())),
             );
@@ -8696,7 +8843,7 @@ impl OrbitApp {
             .py(px(2.))
             .overflow_hidden()
             .cursor_pointer()
-            .text_size(px(11.))
+            .text_size(crate::theme::font(11.))
             .text_color(if done { p.faint } else { color })
             .when(done, |style| style.line_through())
             .child(div().truncate().child(title))
@@ -8760,7 +8907,7 @@ impl OrbitApp {
             .px(px(4.))
             .py(px(2.))
             .overflow_hidden()
-            .text_size(px(11.))
+            .text_size(crate::theme::font(11.))
             .text_color(if preview.done { p.faint } else { preview.color })
             .when(preview.done, |style| style.line_through())
             .child(div().truncate().child(preview.title.clone()))
@@ -8984,7 +9131,7 @@ impl OrbitApp {
                             .items_center()
                             .justify_center()
                             .rounded(px(3.))
-                            .text_size(px(9.))
+                            .text_size(crate::theme::font(9.))
                             .cursor_pointer()
                             .text_color(if day == today {
                                 p.on_accent
@@ -9021,7 +9168,7 @@ impl OrbitApp {
                         .border_color(p.stroke)
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.ink)
                                 .child(format!("{} 月", first.month())),
@@ -9111,7 +9258,7 @@ impl OrbitApp {
                     .py(px(48.))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("本月没有带截止日期的任务"),
             );
@@ -9141,7 +9288,7 @@ impl OrbitApp {
                     .bg(p.accent_soft())
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if is_today { p.accent } else { p.ink })
                             .child(format!("{} 月 {} 日", dt.month(), dt.day())),
@@ -9187,14 +9334,24 @@ impl OrbitApp {
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(crate::theme::font(13.))
                                 .truncate()
                                 .text_color(if done { p.faint } else { p.ink })
                                 .child(task.title.clone()),
                         )
                         .child(div().flex_1())
-                        .child(div().text_size(px(10.)).text_color(p.muted).child(project))
-                        .child(div().text_size(px(10.)).text_color(p.muted).child(time))
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(10.))
+                                .text_color(p.muted)
+                                .child(project),
+                        )
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(10.))
+                                .text_color(p.muted)
+                                .child(time),
+                        )
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.reveal_task(id, window, cx);
                         })),
@@ -9283,7 +9440,7 @@ impl OrbitApp {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("这一天没有任务"),
             );
@@ -9325,7 +9482,7 @@ impl OrbitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(if row_done { p.faint } else { p.ink })
                                 .child(SharedString::from(task.title.clone())),
                         ),
@@ -9350,14 +9507,14 @@ impl OrbitApp {
                     .border_color(p.stroke)
                     .child(
                         div()
-                            .text_size(px(FONT_MD))
+                            .text_size(crate::theme::font(FONT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(format!("{} 月 {} 日", dt.month(), dt.day())),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child(SharedString::from(subtitle)),
                     ),
@@ -9422,7 +9579,7 @@ impl OrbitApp {
                             div()
                                 .flex_1()
                                 .truncate()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .when(done, |style| style.line_through().text_color(p.faint))
                                 .child(task.title.clone()),
                         )
@@ -9454,14 +9611,14 @@ impl OrbitApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.ink)
                                     .child(label),
                             )
                             .child(
                                 div()
-                                    .text_size(px(FONT_TINY))
+                                    .text_size(crate::theme::font(FONT_TINY))
                                     .text_color(p.faint)
                                     .child(quadrants[index].len().to_string()),
                             ),
@@ -9527,7 +9684,7 @@ impl OrbitApp {
                         div()
                             .px(px(SPACE_XL))
                             .text_center()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("选中左侧任务查看详情"),
                     )
@@ -9678,14 +9835,14 @@ impl OrbitApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(FONT_SM))
+                        .text_size(crate::theme::font(FONT_SM))
                         .text_color(p.muted)
                         .child(task.title.clone()),
                 )
                 .child(
                     div()
                         .w(px(150.))
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(if expired { p.danger } else { p.faint })
                         .child(if self.trash_retention <= 0 {
                             deleted
@@ -9755,7 +9912,7 @@ impl OrbitApp {
             .child(widgets::icon(icons::TRASH, 16., p.danger))
             .child(
                 div()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("回收站"),
@@ -9763,7 +9920,7 @@ impl OrbitApp {
             .child(widgets::count_pill(&p, self.trash.len().to_string()))
             .child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(retention),
             )
@@ -9825,7 +9982,7 @@ impl OrbitApp {
                     .bg(p.accent_soft())
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.ink)
                             .child(format!("已选 {count} 项")),
                     )
@@ -9934,7 +10091,7 @@ impl OrbitApp {
                     .px(px(8.))
                     .pt(px(8.))
                     .pb(px(12.))
-                    .text_size(px(FONT_XXL))
+                    .text_size(crate::theme::font(FONT_XXL))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("关于"),
@@ -9949,7 +10106,7 @@ impl OrbitApp {
                 .h(px(32.))
                 .px(px(8.))
                 .rounded(px(RADIUS_MENU))
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .cursor_pointer()
                 .hover(|style| style.bg(p.hover))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -10024,7 +10181,7 @@ impl OrbitApp {
                 .gap(px(16.))
                 .h(px(44.))
                 .px(px(16.))
-                .text_size(px(FONT_XS));
+                .text_size(crate::theme::font(FONT_XS));
             if index != last {
                 row = row.border_b_1().border_color(p.stroke);
             }
@@ -10075,12 +10232,17 @@ impl OrbitApp {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.ink)
                                     .child(title),
                             )
-                            .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(desc)),
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(desc),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -10096,14 +10258,14 @@ impl OrbitApp {
             .child(
                 div()
                     .font_family(theme::fonts::display())
-                    .text_size(px(FONT_TITLE))
+                    .text_size(crate::theme::font(FONT_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("循迹"),
             )
             .child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("桌面优先 · 本地优先 · 端到端加密"),
             )
@@ -10157,14 +10319,14 @@ impl OrbitApp {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(FONT_LG))
+                            .text_size(crate::theme::font(FONT_LG))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(format!("v{}", version.version)),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
                             .child(version.date.clone()),
                     ),
@@ -10172,7 +10334,7 @@ impl OrbitApp {
             if !version.summary.is_empty() {
                 card = card.child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(version.summary.clone()),
                 );
@@ -10194,7 +10356,7 @@ impl OrbitApp {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.ink)
                                 .child(change.description),
                         ),
@@ -10227,14 +10389,14 @@ impl OrbitApp {
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.ink)
                                 .child(row.name),
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_TINY))
+                                .text_size(crate::theme::font(FONT_TINY))
                                 .text_color(p.accent)
                                 .child(row.homepage.trim_start_matches("https://").to_string()),
                         ),
@@ -10252,15 +10414,18 @@ impl OrbitApp {
             .w_full()
             .child(
                 div()
-                    .text_size(px(FONT_LG))
+                    .text_size(crate::theme::font(FONT_LG))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("开源许可"),
             )
             .child(
-                div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                    "循迹基于以下开源项目构建，感谢原作者们的贡献。单击条目可打开项目主页。",
-                ),
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(
+                        "循迹基于以下开源项目构建，感谢原作者们的贡献。单击条目可打开项目主页。",
+                    ),
             )
             .child(card)
             .into_any_element()
@@ -10291,7 +10456,7 @@ impl OrbitApp {
                                 .gap(px(8.))
                                 .child(
                                     div()
-                                        .text_size(px(FONT_XS))
+                                        .text_size(crate::theme::font(FONT_XS))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.ink)
                                         .child(row.name),
@@ -10300,7 +10465,7 @@ impl OrbitApp {
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(row.description),
                         ),
@@ -10318,14 +10483,14 @@ impl OrbitApp {
             .w_full()
             .child(
                 div()
-                    .text_size(px(FONT_LG))
+                    .text_size(crate::theme::font(FONT_LG))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("开源组件"),
             )
             .child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(format!(
                         "桌面壳共 {} 个 Rust 直接依赖。",
@@ -10370,14 +10535,14 @@ impl OrbitApp {
                     .child(img(APP_ICON).size(px(28.)))
                     .child(
                         div()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.ink)
                             .child("正在打开本地数据库…"),
                     )
                     .into_any_element(),
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child("首次启动需要解密并加载 SQLCipher 数据库。")
                     .into_any_element(),
@@ -10398,13 +10563,13 @@ impl OrbitApp {
                 .child(widgets::icon("icons/lock.svg", 20., p.accent))
                 .into_any_element(),
             div()
-                .text_size(px(FONT_LG))
+                .text_size(crate::theme::font(FONT_LG))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
                 .child("解锁循迹")
                 .into_any_element(),
             div()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child("输入主密码以解密本地数据库。密码只在本机校验。")
                 .into_any_element(),
@@ -10427,7 +10592,7 @@ impl OrbitApp {
         if let Some(error) = &self.error {
             children.push(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(error.clone())
                     .into_any_element(),
@@ -10456,13 +10621,13 @@ impl OrbitApp {
             vec![
                 widgets::icon("icons/triangle-alert.svg", 24., p.danger).into_any_element(),
                 div()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("启动失败")
                     .into_any_element(),
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(self.error.clone().unwrap_or_else(|| "未知错误".into()))
                     .into_any_element(),
@@ -10532,7 +10697,7 @@ impl OrbitApp {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(FONT_MD))
+                        .text_size(crate::theme::font(FONT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child("键盘快捷键"),
@@ -10549,7 +10714,7 @@ impl OrbitApp {
         for (title, entries) in GROUPS {
             let mut group = div().flex().flex_col().gap(px(2.)).child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.faint)
                     .child(*title),
@@ -10565,7 +10730,7 @@ impl OrbitApp {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(*action),
                         ),
@@ -10626,7 +10791,7 @@ impl OrbitApp {
                     .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
                     .child(
                         div()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("添加评论"),
@@ -10641,7 +10806,7 @@ impl OrbitApp {
                                 Textarea::new(&input)
                                     .appearance(false)
                                     .bordered(false)
-                                    .text_size(px(FONT_SM))
+                                    .text_size(crate::theme::font(FONT_SM))
                                     .h(px(96.)),
                             ),
                     )
@@ -10744,14 +10909,14 @@ impl OrbitApp {
                     .child(
                         div()
                             .font(theme::fonts::display_font())
-                            .text_size(px(FONT_XXL))
+                            .text_size(crate::theme::font(FONT_XXL))
                             .font_weight(FontWeight(500.))
                             .text_color(p.ink)
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.muted)
                             .child(message),
                     ),
@@ -10880,7 +11045,7 @@ impl OrbitApp {
             .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
             .child(
                 div()
-                    .text_size(px(FONT_MD))
+                    .text_size(crate::theme::font(FONT_MD))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("编辑项目"),
@@ -10983,7 +11148,7 @@ impl OrbitApp {
                                     .border_1()
                                     .border_color(if selected { p.accent } else { p.stroke })
                                     .bg(if selected { p.accent_soft() } else { p.control })
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(if selected { p.accent } else { p.muted })
                                     .cursor_pointer()
                                     .on_click(cx.listener(
@@ -11004,7 +11169,7 @@ impl OrbitApp {
         if let Some(error) = &state.error {
             card = card.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(error.clone()),
             );
@@ -11329,7 +11494,7 @@ impl Render for OrbitApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.ink)
                                 .child(text),
                         )
@@ -11370,7 +11535,7 @@ impl Render for OrbitApp {
             .bg(p.background)
             .text_color(p.ink)
             .font(theme::fonts::ui_font())
-            .text_size(px(FONT_SM))
+            .text_size(crate::theme::font(FONT_SM))
             // Argus 基线行高 1.4（GPUI 默认 1.618 会让多行正文高 23%）。
             .line_height(relative(theme::LINE_HEIGHT))
             .track_focus(&self.focus)

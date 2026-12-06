@@ -264,7 +264,7 @@ impl Render for LabelManager {
                     .py(px(SPACE_XL))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(if self.loading {
                         "正在载入标签…"
@@ -343,7 +343,7 @@ impl Render for LabelManager {
         if self.editing.is_some() {
             body = body.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("正在编辑已有标签；清空输入后点「添加」即新建。"),
             );
@@ -351,7 +351,7 @@ impl Render for LabelManager {
         if let Some(message) = &self.message {
             body = body.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(message.clone()),
             );
@@ -392,15 +392,18 @@ impl Render for LabelManager {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(FONT_LG))
+                                    .text_size(crate::theme::font(FONT_LG))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.ink)
                                     .child("标签管理"),
                             )
                             .child(
-                                div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                                    "标签用于跨项目的横向归类；删除后任务上的该标签一并移除。",
-                                ),
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(
+                                        "标签用于跨项目的横向归类；删除后任务上的该标签一并移除。",
+                                    ),
                             ),
                     )
                     .child(body),
@@ -431,7 +434,7 @@ impl LabelManager {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.ink)
                     .child(SharedString::from(label.title.clone())),
             )

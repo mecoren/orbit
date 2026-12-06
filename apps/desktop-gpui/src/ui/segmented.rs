@@ -146,7 +146,7 @@ pub fn segments(
             .h(px(OPTION_HEIGHT))
             .w(px(widths[index]))
             .rounded(px(RADIUS))
-            .text_size(px(FONT_SM))
+            .text_size(crate::theme::font(FONT_SM))
             .text_color(color)
             .role(Role::Tab)
             .aria_label(item.label.clone())

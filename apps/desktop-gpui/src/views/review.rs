@@ -240,7 +240,7 @@ impl Render for ReviewCenter {
                     .py(px(SPACE_XXL))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
                     .child(if self.loading {
                         "正在检查待回顾项目…"
@@ -283,15 +283,18 @@ impl Render for ReviewCenter {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(FONT_LG))
+                                    .text_size(crate::theme::font(FONT_LG))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.ink)
                                     .child("项目回顾"),
                             )
                             .child(
-                                div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                                    "按项目周期检查进展：回顾过、暂缓一周，或调整回顾节奏。",
-                                ),
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(
+                                        "按项目周期检查进展：回顾过、暂缓一周，或调整回顾节奏。",
+                                    ),
                             ),
                     )
                     .child(list)
@@ -301,7 +304,7 @@ impl Render for ReviewCenter {
                         if let Some(message) = &self.message {
                             footer = footer.child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.danger)
                                     .child(message.clone()),
                             );
@@ -356,13 +359,13 @@ impl ReviewCenter {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.ink)
                             .child(SharedString::from(title)),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(if row.overdue_days > 0 {
                                 p.danger
                             } else {

@@ -358,7 +358,7 @@ impl Render for CommandPalette {
                         .px(px(SPACE_LG))
                         .pt(px(SPACE_MD))
                         .pb(px(SPACE_SM))
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
                         .child(current_group),
                 );
@@ -384,7 +384,7 @@ impl Render for CommandPalette {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .text_color(if highlighted { p.accent } else { p.ink })
                             .child(command.label()),
                     )
@@ -399,7 +399,7 @@ impl Render for CommandPalette {
                     .py(px(SPACE_XXL))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
                     .child("没有匹配的命令"),
             );
@@ -465,7 +465,7 @@ impl Render for CommandPalette {
                             .px(px(SPACE_LG))
                             .border_t_1()
                             .border_color(p.stroke)
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
                             .child("↑↓ 选择")
                             .child("Enter 执行")

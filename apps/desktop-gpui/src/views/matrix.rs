@@ -149,14 +149,14 @@ fn render_quadrant(
         .border_color(p.stroke.opacity(0.5))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(crate::theme::font(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
                 .child(meta.title),
         )
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(crate::theme::font(11.))
                 .text_color(p.muted)
                 .child(total.to_string()),
         )
@@ -187,7 +187,7 @@ fn render_quadrant(
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child("暂无任务"),
         );
@@ -199,7 +199,7 @@ fn render_quadrant(
             body = body.child(
                 div()
                     .px(px(SPACE_SM))
-                    .text_size(px(11.))
+                    .text_size(crate::theme::font(11.))
                     .text_color(p.muted)
                     .child(format!("还有 {} 条", total - VISIBLE_PER_QUADRANT)),
             );
@@ -243,8 +243,8 @@ fn render_card(
     let title = div()
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_size(px(FONT_XS))
-        .line_height(px(16.))
+        .text_size(crate::theme::font(FONT_XS))
+        .line_height(crate::theme::font(16.))
         .text_color(p.ink)
         .child(task.title.clone());
 
@@ -254,7 +254,7 @@ fn render_card(
         .gap(px(SPACE_XS))
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_size(px(11.))
+        .text_size(crate::theme::font(11.))
         .text_color(p.muted);
     if let Some(name) = project_name {
         meta = meta

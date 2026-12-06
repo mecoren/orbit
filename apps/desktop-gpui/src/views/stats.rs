@@ -168,7 +168,7 @@ impl StatsPage {
             .gap(px(SPACE_MD))
             .child(
                 div()
-                    .text_size(px(FONT_MD))
+                    .text_size(crate::theme::font(FONT_MD))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("完成热力图"),
@@ -179,7 +179,7 @@ impl StatsPage {
                 div()
                     .min_w(px(64.))
                     .text_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.ink)
                     .child(format_year_label(year)),
             )
@@ -196,7 +196,7 @@ impl StatsPage {
             Some(layout) => heatmap_body(p, &layout),
             None => div()
                 .py(px(SPACE_XXL))
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child("热力图数据不可用")
                 .into_any_element(),
@@ -227,7 +227,7 @@ impl StatsPage {
                 div()
                     .max_w(px(520.))
                     .text_center()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.danger)
                     .child(error),
             )
@@ -256,7 +256,7 @@ impl StatsPage {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(error),
             )
@@ -282,14 +282,14 @@ impl Render for StatsPage {
             .border_color(p.stroke)
             .child(
                 div()
-                    .text_size(px(FONT_XXL))
+                    .text_size(crate::theme::font(FONT_XXL))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("统计"),
             )
             .child(
                 div()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
                     .child("完成趋势与分布"),
             );
@@ -303,7 +303,7 @@ impl Render for StatsPage {
                 if self.loading {
                     column = column.child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("刷新中…"),
                     );
@@ -464,7 +464,7 @@ fn metric_card(
                 .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(dot))
                 .child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(label),
                 ),
@@ -472,14 +472,14 @@ fn metric_card(
         .child(
             div()
                 .font_family(theme::fonts::display())
-                .text_size(px(METRIC_VALUE_SIZE))
+                .text_size(crate::theme::font(METRIC_VALUE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
                 .child(value),
         )
         .child(
             div()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.faint)
                 .child(hint),
         )
@@ -508,7 +508,7 @@ fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
 
     let mut legend = div().flex().items_center().gap(px(SPACE_XS)).child(
         div()
-            .text_size(px(FONT_TINY))
+            .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.faint)
             .child("少"),
     );
@@ -517,7 +517,7 @@ fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
     }
     let legend = legend.child(
         div()
-            .text_size(px(FONT_TINY))
+            .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.faint)
             .child("多"),
     );
@@ -532,7 +532,7 @@ fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
                 .items_center()
                 .justify_end()
                 .pr(px(SPACE_XXS))
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.faint)
                 .child(label),
         );
@@ -600,7 +600,7 @@ fn month_labels_row(p: &Palette, layout: &HeatmapLayout) -> Div {
                 .flex_shrink_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.faint)
                 .child(label.text.clone()),
         );
@@ -624,7 +624,7 @@ fn projects_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
         .gap(px(SPACE_MD))
         .child(
             div()
-                .text_size(px(FONT_MD))
+                .text_size(crate::theme::font(FONT_MD))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
                 .child("项目分布"),
@@ -635,7 +635,7 @@ fn projects_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
     let body = if rows.is_empty() || max_total <= 0 {
         div()
             .py(px(SPACE_XXL))
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .child("暂无项目分布")
             .into_any_element()
@@ -693,7 +693,7 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                     div()
                         .w(px(96.))
                         .flex_shrink_0()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.ink)
                         .child(crate::state::PRIORITY_LABELS[priority]),
                 )
@@ -722,7 +722,7 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                     div()
                         .w(px(64.))
                         .flex_shrink_0()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
                         .child(format!("{done}/{sum}")),
                 ),
@@ -731,7 +731,7 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
     let body = if total == 0 {
         div()
             .py(px(SPACE_XXL))
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .child("暂无优先级分布")
             .into_any_element()
@@ -751,7 +751,7 @@ fn priority_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 .gap(px(SPACE_MD))
                 .child(
                     div()
-                        .text_size(px(FONT_MD))
+                        .text_size(crate::theme::font(FONT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child("优先级分布"),
@@ -792,7 +792,7 @@ fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 .gap(px(SPACE_XS))
                 .child(
                     div()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
                         .child(if count > 0 {
                             count.to_string()
@@ -813,7 +813,7 @@ fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.muted)
                         .child(labels[index]),
                 ),
@@ -832,7 +832,7 @@ fn weekday_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 .gap(px(SPACE_MD))
                 .child(
                     div()
-                        .text_size(px(FONT_MD))
+                        .text_size(crate::theme::font(FONT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child("星期分布"),
@@ -890,13 +890,13 @@ fn project_row(p: &Palette, row: &ProjectDistRow, max_total: i64) -> AnyElement 
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.ink)
                         .child(name),
                 )
                 .child(
                     div()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.muted)
                         .child(format!("{}/{total}", row.done_count)),
                 ),
@@ -923,7 +923,7 @@ fn year_button(
         .justify_center()
         .size(px(24.))
         .rounded(px(RADIUS))
-        .text_size(px(FONT_TINY))
+        .text_size(crate::theme::font(FONT_TINY))
         .text_color(if enabled { p.muted } else { p.faint })
         .child(glyph);
     if enabled {
@@ -977,7 +977,7 @@ fn loading_view(p: &Palette) -> AnyElement {
         .justify_center()
         .w_full()
         .py(px(96.))
-        .text_size(px(FONT_SM))
+        .text_size(crate::theme::font(FONT_SM))
         .text_color(p.muted)
         .child("加载中…")
         .into_any_element()
@@ -1065,14 +1065,14 @@ fn year_overview_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
                 .gap(px(SPACE_MD))
                 .child(
                     div()
-                        .text_size(px(FONT_MD))
+                        .text_size(crate::theme::font(FONT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child("年概览"),
                 )
                 .child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(format_year_label(year)),
                 ),
@@ -1151,7 +1151,7 @@ fn mini_month(p: &Palette, year: i64, month: u32, counts: &HashMap<String, i64>)
         .gap(px(SPACE_SM))
         .child(
             div()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.muted)
                 .child(format!("{month} 月")),
         )

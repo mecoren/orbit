@@ -181,7 +181,7 @@ fn cycle_row(
             div()
                 .w(px(88.))
                 .flex_shrink_0()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child(label),
         )
@@ -190,7 +190,7 @@ fn cycle_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.ink)
                 .child(value),
         )
@@ -605,7 +605,7 @@ impl SavedFilterDialog {
                 div()
                     .w(px(88.))
                     .flex_shrink_0()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("项目"),
             );
@@ -613,7 +613,7 @@ impl SavedFilterDialog {
         if self.projects.is_empty() {
             project_chips = project_chips.child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child("暂无项目"),
             );
@@ -631,7 +631,7 @@ impl SavedFilterDialog {
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.control })
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(if selected { p.accent } else { p.muted })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -663,7 +663,7 @@ impl SavedFilterDialog {
                 div()
                     .w(px(88.))
                     .flex_shrink_0()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("标签"),
             );
@@ -671,7 +671,7 @@ impl SavedFilterDialog {
         if self.labels.is_empty() {
             label_chips = label_chips.child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child("暂无标签"),
             );
@@ -689,7 +689,7 @@ impl SavedFilterDialog {
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.control })
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(if selected { p.accent } else { p.muted })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -723,7 +723,7 @@ impl SavedFilterDialog {
                     div()
                         .w(px(88.))
                         .flex_shrink_0()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(label),
                 )
@@ -844,7 +844,7 @@ impl Render for SavedFilterDialog {
                     .py(px(SPACE_XL))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(if self.loading {
                         "正在载入筛选器…"
@@ -872,7 +872,7 @@ impl Render for SavedFilterDialog {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.ink)
                                 .child(SharedString::from(name.clone())),
                         )
@@ -958,7 +958,7 @@ impl Render for SavedFilterDialog {
         body = body.child(list);
         body = body.child(
             div()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child(SharedString::from(format!("条件：{summary}"))),
         );
@@ -1005,7 +1005,7 @@ impl Render for SavedFilterDialog {
         if let Some(message) = &self.message {
             body = body.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(message.clone()),
             );
@@ -1046,14 +1046,14 @@ impl Render for SavedFilterDialog {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(FONT_LG))
+                                    .text_size(crate::theme::font(FONT_LG))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.ink)
                                     .child("保存筛选器"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child("把当前列表条件存成侧栏可一键切回的筛选器。"),
                             ),

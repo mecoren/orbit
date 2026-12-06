@@ -1073,3 +1073,14 @@ fn quick_view_create_defaults_match_tauri() {
         "18:00"
     );
 }
+
+// ── R9 字号缩放（18l）────────────────────────────────────────────────
+
+#[test]
+fn font_scale_multiplies_text_sizes_and_resets() {
+    theme::set_font_scale(1.5);
+    assert_eq!(f32::from(theme::font(10.)), 15.);
+    theme::set_font_scale(1.0);
+    assert_eq!(f32::from(theme::font(13.)), 13.);
+    assert_eq!(theme::font_scale(), 1.);
+}

@@ -3017,7 +3017,7 @@ impl SettingsPage {
                     .py(px(SPACE_XXL))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(if self.conflicts_loaded {
                         "没有冲突记录"
@@ -3053,17 +3053,20 @@ impl SettingsPage {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.ink)
                                     .child(format!("{table} · {}", conflict.record_title)),
                             )
-                            .child(div().text_size(px(FONT_TINY)).text_color(p.faint).child(
-                                format!(
-                                    "{} · {}",
-                                    resolution,
-                                    crate::date_utils::format_date_time(conflict.created_at)
-                                ),
-                            )),
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(format!(
+                                        "{} · {}",
+                                        resolution,
+                                        crate::date_utils::format_date_time(conflict.created_at)
+                                    )),
+                            ),
                     );
                 if pending {
                     if self.confirm_conflict == Some((id, true))
@@ -3197,7 +3200,7 @@ impl SettingsPage {
         footer = footer.child(
             div()
                 .flex_1()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.faint)
                 .child("清空只删除本地留档，不影响业务数据。"),
         );
@@ -3317,13 +3320,13 @@ impl SettingsPage {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.ink)
                                 .child("自动更新节假日"),
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("每月首次启动时向 timor.tech 拉取当年（12 月起含明年）节假日；关闭后仅保留手动与按年补写。"),
                         ),
@@ -3362,7 +3365,7 @@ impl SettingsPage {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child("模板是自包含 JSON：套用时不会引用当前项目/标签 id。"),
                 )
@@ -3400,14 +3403,14 @@ impl SettingsPage {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(FONT_SM))
+                                        .text_size(crate::theme::font(FONT_SM))
                                         .text_color(p.ink)
                                         .child(SharedString::from(template.name)),
                                 )
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(FONT_XS))
+                                        .text_size(crate::theme::font(FONT_XS))
                                         .text_color(p.muted)
                                         .child(SharedString::from(subtitle)),
                                 ),
@@ -3529,7 +3532,7 @@ impl SettingsPage {
                             Textarea::new(&self.template_notes)
                                 .appearance(false)
                                 .bordered(false)
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .h(px(64.)),
                         ),
                 ),
@@ -3563,7 +3566,7 @@ impl SettingsPage {
                             Textarea::new(&self.template_subtasks)
                                 .appearance(false)
                                 .bordered(false)
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .h(px(80.)),
                         ),
                 ),
@@ -3573,7 +3576,7 @@ impl SettingsPage {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("截止偏移单位：天（可正可负，套用时按今天加减）。"),
                     )
@@ -3639,7 +3642,7 @@ impl SettingsPage {
                         .child(
                             div()
                                 .w(px(76.))
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.faint)
                                 .child(SharedString::from(notification_kind_label(&row.kind))),
                         )
@@ -3648,13 +3651,13 @@ impl SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.ink)
                                 .child(SharedString::from(row.task_title)),
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.faint)
                                 .child(SharedString::from(format_time_ms(row.created_at))),
                         ),
@@ -3722,13 +3725,13 @@ impl SettingsPage {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child(SharedString::from(row.table.clone())),
                             )
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.ink)
                                     .child(SharedString::from(row.rows.to_string())),
                             ),
@@ -3754,7 +3757,7 @@ impl SettingsPage {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(SharedString::from(
                             self.log_dir.to_string_lossy().into_owned(),
@@ -3800,13 +3803,13 @@ impl SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.ink)
                                 .child(SharedString::from(file.name.clone())),
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(SharedString::from(format_bytes(file.size as i64))),
                         )
@@ -3926,13 +3929,16 @@ impl SettingsPage {
                                 this.select_all_unused(next, cx);
                             })),
                     )
-                    .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                        SharedString::from(format!(
-                            "全选 {} 项 · 共 {}",
-                            rows.len(),
-                            format_bytes(total_bytes)
-                        )),
-                    )),
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(SharedString::from(format!(
+                                "全选 {} 项 · 共 {}",
+                                rows.len(),
+                                format_bytes(total_bytes)
+                            ))),
+                    ),
             );
         for row in rows {
             let hash_for_toggle = row.hash.clone();
@@ -3958,21 +3964,21 @@ impl SettingsPage {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.ink)
                             .child(SharedString::from(row.original_name.clone())),
                     )
                     .when(cached, |line| {
                         line.child(
                             div()
-                                .text_size(px(FONT_TINY))
+                                .text_size(crate::theme::font(FONT_TINY))
                                 .text_color(p.muted)
                                 .child("本地缓存"),
                         )
                     })
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child(SharedString::from(format_bytes(row.size_bytes))),
                     )
@@ -4035,7 +4041,7 @@ impl SettingsPage {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(SharedString::from(dir)),
                         )
@@ -4079,7 +4085,7 @@ impl SettingsPage {
                         .gap(px(SPACE_LG))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("静默驻留托盘（--hidden）"),
                         )
@@ -4115,17 +4121,25 @@ impl SettingsPage {
                         .items_center()
                         .justify_end()
                         .gap(px(SPACE_MD))
-                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                            match unused_count {
-                                Some(0) => "没有未引用附件".to_string(),
-                                Some(count) => format!("{count} 个未引用附件"),
-                                None => "尚未扫描".to_string(),
-                            },
-                        ))
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child(match unused_count {
+                                    Some(0) => "没有未引用附件".to_string(),
+                                    Some(count) => format!("{count} 个未引用附件"),
+                                    None => "尚未扫描".to_string(),
+                                }),
+                        )
                         .when(self.confirm_clean_unused, |row| {
-                            row.child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                                SharedString::from(format!("确认删除 {unused_pending} 项？")),
-                            ))
+                            row.child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(format!(
+                                        "确认删除 {unused_pending} 项？"
+                                    ))),
+                            )
                             .child(
                                 widgets::button(
                                     p,
@@ -4227,7 +4241,7 @@ impl SettingsPage {
                         .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("导出全部业务表（不含附件内容）"),
                         )
@@ -4257,7 +4271,7 @@ impl SettingsPage {
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("含已删除"),
                         )
@@ -4291,7 +4305,7 @@ impl SettingsPage {
                         .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("ICS VTODO，可导入系统日历"),
                         )
@@ -4313,7 +4327,7 @@ impl SettingsPage {
                         .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("先预览再写入；支持 Orbit / Todoist / TickTick"),
                         )
@@ -4342,7 +4356,7 @@ impl SettingsPage {
                             .gap(px(SPACE_MD))
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child("附件 GC / 日志 TTL / ANALYZE / VACUUM"),
                             )
@@ -4403,13 +4417,18 @@ impl SettingsPage {
                             .items_center()
                             .justify_end()
                             .gap(px(SPACE_MD))
-                            .child(div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                                match &self.cloud_unused {
-                                    Some(scan) => format!("发现 {} 个未引用对象", scan.items.len()),
-                                    None if self.cloud_unused_busy => "扫描中…".to_string(),
-                                    None => "尚未扫描".to_string(),
-                                },
-                            ))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(match &self.cloud_unused {
+                                        Some(scan) => {
+                                            format!("发现 {} 个未引用对象", scan.items.len())
+                                        }
+                                        None if self.cloud_unused_busy => "扫描中…".to_string(),
+                                        None => "尚未扫描".to_string(),
+                                    }),
+                            )
                             .when(self.confirm_clean_cloud, |row| {
                                 row.child(
                                     widgets::button(
@@ -4610,7 +4629,7 @@ impl SettingsPage {
                         .gap(px(SPACE_LG))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("详情描述悬浮预览"),
                         )
@@ -4673,7 +4692,7 @@ impl SettingsPage {
                         .gap(px(SPACE_LG))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("每天推送今日截止 / 逾期 / 已完成摘要"),
                         )
@@ -4757,7 +4776,7 @@ impl SettingsPage {
             row_frame(p, false).child(label_cell(p, "主密码")).child(
                 div()
                     .flex_1()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(if has { p.ink } else { p.muted })
                     .child(if has { "已启用" } else { "未启用" }),
             ),
@@ -4872,7 +4891,7 @@ impl SettingsPage {
                             .gap(px(SPACE_MD))
                             .child(
                                 div()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child("明文库将迁移为 SQLCipher 加密库"),
                             )
@@ -5076,7 +5095,7 @@ impl SettingsPage {
                                 .gap(px(SPACE_MD))
                                 .child(
                                     div()
-                                        .text_size(px(FONT_TINY))
+                                        .text_size(crate::theme::font(FONT_TINY))
                                         .text_color(p.muted)
                                         .child(if self.crypto_version.as_deref()
                                             == Some("v2")
@@ -5126,7 +5145,7 @@ impl SettingsPage {
                         .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(match self.crypto_version.as_deref() {
                                     Some("v2") => "v2 · 密码确定性派生",
@@ -5166,7 +5185,7 @@ impl SettingsPage {
                         .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("换机 / 忘记云端密码时导出或导入"),
                         )
@@ -5206,7 +5225,7 @@ impl SettingsPage {
                         .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child("以本机 Data Key 覆盖云端（云端独有数据会丢失）"),
                         )
@@ -5232,7 +5251,7 @@ impl SettingsPage {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.danger)
                                 .child("确认升级到 v2？升级后会全量重加密云端，其他设备的旧密文将被覆盖。"),
                         )
@@ -5276,7 +5295,7 @@ impl SettingsPage {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.danger)
                                 .child("确认以本机为准重加密云端？本机没有的云端数据会永久丢失。"),
                         )
@@ -5329,7 +5348,7 @@ impl SettingsPage {
                         .items_center()
                         .justify_end()
                         .gap(px(SPACE_LG))
-                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("按间隔后台同步"))
+                        .child(div().text_size(crate::theme::font(FONT_XS)).text_color(p.muted).child("按间隔后台同步"))
                         .child({
                             let current = self.auto_sync;
                             let next = !current;
@@ -5349,7 +5368,7 @@ impl SettingsPage {
                         .items_center()
                         .justify_end()
                         .gap(px(SPACE_LG))
-                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("本地改动后 5 秒内推送"))
+                        .child(div().text_size(crate::theme::font(FONT_XS)).text_color(p.muted).child("本地改动后 5 秒内推送"))
                         .child({
                             let current = self.sync_on_change;
                             let next = !current;
@@ -5370,7 +5389,7 @@ impl SettingsPage {
                         .items_center()
                         .justify_end()
                         .gap(px(SPACE_LG))
-                        .child(div().text_size(px(FONT_XS)).text_color(p.muted).child("仅自签名证书时开启"))
+                        .child(div().text_size(crate::theme::font(FONT_XS)).text_color(p.muted).child("仅自签名证书时开启"))
                         .child({
                             let current = self.skip_tls_verify;
                             let next = !current;
@@ -5454,7 +5473,7 @@ impl SettingsPage {
                                 .gap(px(SPACE_MD))
                                 .child(
                                     div()
-                                        .text_size(px(FONT_TINY))
+                                        .text_size(crate::theme::font(FONT_TINY))
                                         .text_color(p.muted)
                                         .child("停止同步并清除本地账本；云端与本地数据保留"),
                                 )
@@ -5507,7 +5526,7 @@ impl SettingsPage {
                             div()
                                 .w(px(96.))
                                 .flex_shrink_0()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(time),
                         )
@@ -5516,7 +5535,7 @@ impl SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(color)
                                 .child(SharedString::from(format!(
                                     "{kind} · ↑{} ↓{} · 冲突 {}{error}",
@@ -5612,7 +5631,7 @@ impl SettingsPage {
                     .gap(px(SPACE_LG))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("仅保留最新一份"),
                     )
@@ -5651,7 +5670,7 @@ impl SettingsPage {
                     .gap(px(SPACE_LG))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("本地"),
                     )
@@ -5671,7 +5690,7 @@ impl SettingsPage {
                     })
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("云端"),
                     )
@@ -5752,7 +5771,7 @@ impl SettingsPage {
                 row_frame(p, true).child(label_cell(p, "备份文件")).child(
                     div()
                         .flex_1()
-                        .text_size(px(FONT_SM))
+                        .text_size(crate::theme::font(FONT_SM))
                         .text_color(p.muted)
                         .child(if self.backups_loaded {
                             "还没有本地备份"
@@ -5781,14 +5800,14 @@ impl SettingsPage {
                                 .w(px(LABEL_WIDTH))
                                 .flex_shrink_0()
                                 .truncate()
-                                .text_size(px(FONT_SM))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.ink)
                                 .child(entry.filename.clone()),
                         )
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.muted)
                                 .child(format!("{size} · {modified}")),
                         )
@@ -5808,7 +5827,7 @@ impl SettingsPage {
                     row_frame(p, true).child(label_cell(p, "云端文件")).child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.muted)
                             .child(if self.cloud_backups_loaded {
                                 "云端暂无备份"
@@ -5838,14 +5857,14 @@ impl SettingsPage {
                                     .w(px(LABEL_WIDTH))
                                     .flex_shrink_0()
                                     .truncate()
-                                    .text_size(px(FONT_SM))
+                                    .text_size(crate::theme::font(FONT_SM))
                                     .text_color(p.ink)
                                     .child(entry.name.clone()),
                             )
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child(format!("{size} · {modified}")),
                             )
@@ -5902,13 +5921,13 @@ impl SettingsPage {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(FONT_SM))
+                                    .text_size(crate::theme::font(FONT_SM))
                                     .text_color(p.danger)
                                     .child(format!(
                                         "确认用「{label}」覆盖当前数据？此操作不可撤销。"
                                     )),
                             )
-                            .child(div().text_size(px(FONT_TINY)).text_color(p.muted).child(
+                            .child(div().text_size(crate::theme::font(FONT_TINY)).text_color(p.muted).child(
                                 format!(
                                     "备份 v{} · {} · 任务 {tasks} · 项目 {projects}{schema_note}",
                                     manifest.app_version, manifest.created_at
@@ -6047,7 +6066,7 @@ impl SettingsPage {
         {
             row = row.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(color)
                     .truncate()
                     .child(SharedString::from(text)),
@@ -6056,7 +6075,7 @@ impl SettingsPage {
         if latest_newer && let Some(Ok(info)) = &self.update_check {
             row = row.child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.accent)
                     .truncate()
                     .child(SharedString::from(format!(
@@ -6116,14 +6135,14 @@ impl SettingsPage {
                         .flex_shrink_0()
                         .child(
                             div()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if open { p.accent } else { p.ink })
                                 .child(SharedString::from(format!("v{}", version.version))),
                         )
                         .child(
                             div()
-                                .text_size(px(FONT_TINY))
+                                .text_size(crate::theme::font(FONT_TINY))
                                 .text_color(p.faint)
                                 .child(SharedString::from(version.date.clone())),
                         ),
@@ -6132,7 +6151,7 @@ impl SettingsPage {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .truncate()
                         .child(SharedString::from(version.summary.clone())),
@@ -6175,7 +6194,7 @@ impl SettingsPage {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child(SharedString::from(change.description.clone())),
                             ),
@@ -6313,14 +6332,14 @@ impl SettingsPage {
             .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
             .child(
                 div()
-                    .text_size(px(FONT_XL))
+                    .text_size(crate::theme::font(FONT_XL))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child("导入预览"),
             )
             .child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(SharedString::from(file_name)),
             )
@@ -6342,7 +6361,7 @@ impl SettingsPage {
             card = card.child(
                 div()
                     .py(px(SPACE_LG))
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
                     .child("正在解析…"),
             );
@@ -6351,7 +6370,7 @@ impl SettingsPage {
                 div()
                     .flex()
                     .gap(px(SPACE_LG))
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
                     .child(format!(
                         "待导入 {} · 跳过 {} · 失败 {}",
@@ -6375,7 +6394,7 @@ impl SettingsPage {
                         .child(
                             div()
                                 .w(px(42.))
-                                .text_size(px(FONT_TINY))
+                                .text_size(crate::theme::font(FONT_TINY))
                                 .text_color(p.faint)
                                 .child(format!("#{}", row.source_line)),
                         )
@@ -6384,7 +6403,7 @@ impl SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(if row.skip_reason.is_some() {
                                     p.faint
                                 } else {
@@ -6395,9 +6414,15 @@ impl SettingsPage {
                 );
             }
             if preview.rows.len() > 10 {
-                card = card.child(div().text_size(px(FONT_TINY)).text_color(p.faint).child(
-                    format!("仅展示前 10 行（共 {} 行预览）", preview.rows.len()),
-                ));
+                card = card.child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(format!(
+                            "仅展示前 10 行（共 {} 行预览）",
+                            preview.rows.len()
+                        )),
+                );
             }
         }
         card = card.child(
@@ -6456,31 +6481,35 @@ impl SettingsPage {
         if !self.recovery_open {
             return None;
         }
-        let mut card =
-            div()
-                .id("sync-recovery-card")
-                .w(px(520.))
-                .max_h(px(560.))
-                .p(px(SPACE_XXL))
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_MD))
-                .rounded(px(theme::RADIUS_CARD))
-                .border_1()
-                .border_color(p.stroke_strong)
-                .bg(p.flyout)
-                .overflow_y_scroll()
-                .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
-                .child(
-                    div()
-                        .text_size(px(FONT_XL))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink)
-                        .child("同步密钥不匹配"),
-                )
-                .child(div().text_size(px(FONT_SM)).text_color(p.muted).child(
-                    "本机 Data Key 与云端密文不一致，重输同步密码无效。请选择一种恢复方式：",
-                ));
+        let mut card = div()
+            .id("sync-recovery-card")
+            .w(px(520.))
+            .max_h(px(560.))
+            .p(px(SPACE_XXL))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .rounded(px(theme::RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke_strong)
+            .bg(p.flyout)
+            .overflow_y_scroll()
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_XL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("同步密钥不匹配"),
+            )
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(p.muted)
+                    .child(
+                        "本机 Data Key 与云端密文不一致，重输同步密码无效。请选择一种恢复方式：",
+                    ),
+            );
         if let Some(message) = &self.recovery_message {
             card = card.child(
                 div()
@@ -6488,7 +6517,7 @@ impl SettingsPage {
                     .py(px(SPACE_SM))
                     .rounded(px(theme::RADIUS_SM))
                     .bg(p.danger.opacity(0.08))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(message.clone()),
             );
@@ -6500,7 +6529,7 @@ impl SettingsPage {
                 .gap(px(SPACE_XXS))
                 .child(
                     div()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
                         .child("1. 输入加密云端那台设备的同步密码"),
                 )
@@ -6549,7 +6578,7 @@ impl SettingsPage {
                 .gap(px(SPACE_XXS))
                 .child(
                     div()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
                         .child("2. 导入另一台设备导出的密钥包"),
                 )
@@ -6560,12 +6589,15 @@ impl SettingsPage {
                         .justify_between()
                         .gap(px(SPACE_MD))
                         .child(
-                            div().text_size(px(FONT_XS)).text_color(p.muted).child(
-                                self.pending_bundle
-                                    .as_ref()
-                                    .map(|(name, _)| format!("已选：{name}"))
-                                    .unwrap_or_else(|| "尚未选择密钥包".to_string()),
-                            ),
+                            div()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child(
+                                    self.pending_bundle
+                                        .as_ref()
+                                        .map(|(name, _)| format!("已选：{name}"))
+                                        .unwrap_or_else(|| "尚未选择密钥包".to_string()),
+                                ),
                         )
                         .child(
                             div()
@@ -6614,7 +6646,7 @@ impl SettingsPage {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.danger)
                             .child("本地已有不同的同步密钥；强制导入会切换本机 Data Key。"),
                     )
@@ -6661,7 +6693,7 @@ impl SettingsPage {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child("3. 以本机为准：放弃解不开的云端数据，全量重加密覆盖。"),
                 )
@@ -6683,7 +6715,7 @@ impl SettingsPage {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.danger)
                             .child("本机没有的云端数据会永久丢失。确认继续？"),
                     )
@@ -6789,7 +6821,7 @@ impl Render for SettingsPage {
                     .px(px(SPACE_LG))
                     .pt(px(SPACE_MD))
                     .pb(px(SPACE_LG))
-                    .text_size(px(SECTION_TITLE_SIZE))
+                    .text_size(crate::theme::font(SECTION_TITLE_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.ink)
                     .child("设置"),
@@ -6837,7 +6869,7 @@ impl Render for SettingsPage {
                 div()
                     .px(px(SPACE_LG))
                     .py(px(SPACE_MD))
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(palette.faint)
                     .child("改动自动保存 · 本地优先"),
             );
@@ -6917,7 +6949,7 @@ fn nav_item(
         .px(px(SPACE_LG))
         .rounded(px(RADIUS_MENU))
         .cursor_pointer()
-        .text_size(px(FONT_SM));
+        .text_size(crate::theme::font(FONT_SM));
     if active {
         item = item
             .bg(p.accent_soft())
@@ -6948,14 +6980,14 @@ fn card_header(p: &Palette, title: &'static str, description: &'static str) -> D
         .gap(px(SPACE_XS))
         .child(
             div()
-                .text_size(px(SECTION_TITLE_SIZE))
+                .text_size(crate::theme::font(SECTION_TITLE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child(description),
         )
@@ -6977,7 +7009,7 @@ fn card_header_with_badge(p: &Palette, title: &'static str, description: &'stati
                 .gap(px(SPACE_MD))
                 .child(
                     div()
-                        .text_size(px(SECTION_TITLE_SIZE))
+                        .text_size(crate::theme::font(SECTION_TITLE_SIZE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child(title),
@@ -6986,7 +7018,7 @@ fn card_header_with_badge(p: &Palette, title: &'static str, description: &'stati
         )
         .child(
             div()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child(description),
         )
@@ -6999,7 +7031,7 @@ fn card_footer(p: &Palette, text: impl Into<SharedString>) -> Div {
         .border_color(p.stroke)
         .px(px(SPACE_XL))
         .py(px(SPACE_LG))
-        .text_size(px(FONT_TINY))
+        .text_size(crate::theme::font(FONT_TINY))
         .text_color(p.faint)
         .child(text.into())
 }
@@ -7023,7 +7055,7 @@ fn label_cell(p: &Palette, title: &'static str) -> Div {
     div()
         .w(px(LABEL_WIDTH))
         .flex_shrink_0()
-        .text_size(px(FONT_SM))
+        .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
         .child(title)
 }
@@ -7036,7 +7068,7 @@ fn info_row(p: &Palette, title: &'static str, value: SharedString, last: bool) -
             .min_w_0()
             .flex()
             .justify_end()
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .truncate()
             .child(value),
@@ -7187,7 +7219,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .h(px(SEGMENT_HEIGHT))
             .w(px(widths[index]))
             .rounded(px(RADIUS))
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(if active { p.ink } else { p.muted })
             .when(active, |segment| segment.font_weight(FontWeight::MEDIUM))
             .when(!active, |segment| {
@@ -7205,7 +7237,7 @@ fn message_line(p: &Palette, message: &str) -> Div {
     div()
         .px(px(SPACE_LG))
         .pb(px(SPACE_MD))
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(p.muted)
         .child(message.to_string())
 }
@@ -7226,7 +7258,7 @@ fn conflict_payload_column(p: &Palette, title: &'static str, payload: &str) -> A
         .gap(px(SPACE_XS))
         .child(
             div()
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.faint)
                 .child(title),
         )
@@ -7239,7 +7271,7 @@ fn conflict_payload_column(p: &Palette, title: &'static str, payload: &str) -> A
                 .bg(p.control)
                 .p(px(SPACE_SM))
                 .font_family(theme::fonts::mono())
-                .text_size(px(FONT_TINY))
+                .text_size(crate::theme::font(FONT_TINY))
                 .text_color(p.ink)
                 .child(text),
         )
@@ -7316,7 +7348,7 @@ fn section_subtitle(p: &Palette, text: &'static str) -> Div {
         .px(px(SPACE_XL))
         .pt(px(SPACE_MD))
         .pb(px(SPACE_SM))
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(p.faint)
         .child(text)
 }
@@ -7328,7 +7360,7 @@ fn empty_row(p: &Palette, text: &str) -> Div {
         .py(px(SPACE_XL * 2.))
         .flex()
         .justify_center()
-        .text_size(px(FONT_XS))
+        .text_size(crate::theme::font(FONT_XS))
         .text_color(p.muted)
         .child(text.to_string())
 }
@@ -7380,7 +7412,7 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.ink)
                             .child(*action),
                     ),
@@ -7427,7 +7459,7 @@ fn note_line(p: &Palette, text: &'static str) -> Div {
         .child(
             div()
                 .flex_1()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
                 .child(text),
         )
@@ -7496,7 +7528,7 @@ fn render_error_banner(p: &Palette, message: &str) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .text_size(px(FONT_XS))
+                .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.danger)
                 .child(message.to_string()),
         )

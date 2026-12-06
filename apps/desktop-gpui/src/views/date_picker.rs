@@ -144,7 +144,7 @@ impl DatePicker {
             .h(px(CELL))
             .rounded(px(theme::RADIUS_SM))
             .cursor_pointer()
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(if is_selected {
                 p.on_accent
             } else if is_today {
@@ -201,7 +201,7 @@ impl DatePicker {
                     .w(px(CELL))
                     .flex()
                     .justify_center()
-                    .text_size(px(10.))
+                    .text_size(crate::theme::font(10.))
                     .text_color(p.faint)
                     .child(label),
             );
@@ -226,7 +226,7 @@ impl DatePicker {
                     .w(px(52.))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.ink)
                     .child(format!("{hour:02} 时")),
             )
@@ -243,7 +243,7 @@ impl DatePicker {
                     .w(px(52.))
                     .flex()
                     .justify_center()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.ink)
                     .child(format!("{minute:02} 分")),
             )
@@ -291,7 +291,7 @@ impl DatePicker {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_SM))
+                            .text_size(crate::theme::font(FONT_SM))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(format!(

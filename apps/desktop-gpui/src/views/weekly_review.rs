@@ -357,7 +357,7 @@ impl WeeklyReviewDialog {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.ink)
                     .child(task.title.clone()),
             );
@@ -449,21 +449,21 @@ impl Render for WeeklyReviewDialog {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(FONT_MD))
+                            .text_size(crate::theme::font(FONT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(format!("周回顾 · {}", self.step.title())),
                     )
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
                             .child(format!("第 {} / 3 步", step_index + 1)),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(self.step.description()),
             )
@@ -493,7 +493,7 @@ impl Render for WeeklyReviewDialog {
                 .child(widgets::icon(icons::CIRCLE_CHECK, 28., p.ok))
                 .child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(format!("{}已处理完", self.step.title())),
                 )
@@ -566,7 +566,7 @@ impl Render for WeeklyReviewDialog {
         if self.step == Step::Stalled && remaining > 0 {
             card = card.child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
                     .child(format!(
                         "还有 {remaining} 条未处置（可在各步跳过保留）——回顾重在节奏，不必一次清零。"
@@ -576,7 +576,7 @@ impl Render for WeeklyReviewDialog {
         if let Some(message) = &self.message {
             card = card.child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.muted)
                     .child(message.clone()),
             );

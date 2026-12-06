@@ -168,8 +168,8 @@ struct MenuLayout {
 }
 
 fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
-    let text = px(13.);
-    let hint = px(12.);
+    let text = crate::theme::font(13.);
+    let hint = crate::theme::font(12.);
     let width = |value: &str, size: Pixels| f32::from(theme::text_width(value, size, window, cx));
     let mut widest = MIN_WIDTH;
     let mut y = 1. + INSET;
@@ -610,7 +610,7 @@ impl MenuHost {
                     row.child(
                         div()
                             .ml_auto()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.faint)
                             .child(hint),
                     )
@@ -697,7 +697,7 @@ impl MenuHost {
             .border_color(palette.stroke_strong)
             .rounded(px(RADIUS_CARD))
             .bg(palette.flyout.opacity(1.))
-            .text_size(px(theme::FONT_BASE))
+            .text_size(crate::theme::font(theme::FONT_BASE))
             .text_color(palette.ink)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

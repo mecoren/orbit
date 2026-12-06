@@ -20,7 +20,7 @@ use super::widgets;
 ///
 /// 所有页面用这个入口建 `Input`，不要再裸调 `Input::new`（会漏字号）。
 pub fn input(state: &Entity<InputState>) -> Input {
-    Input::new(state).text_size(px(crate::theme::FONT_BASE))
+    Input::new(state).text_size(crate::theme::font(crate::theme::FONT_BASE))
 }
 
 /// 输入框形态。
@@ -45,7 +45,7 @@ pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focu
         .flex()
         .items_center()
         .rounded(px(RADIUS))
-        .text_size(px(crate::theme::FONT_BASE))
+        .text_size(crate::theme::font(crate::theme::FONT_BASE))
         .child(content);
     match kind {
         FieldKind::Boxed => {
@@ -114,7 +114,7 @@ pub fn placeholder(palette: &Palette, text: impl Into<SharedString>, left: f32, 
         .items_center()
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_size(px(crate::theme::FONT_BASE))
+        .text_size(crate::theme::font(crate::theme::FONT_BASE))
         .text_color(palette.faint)
         .child(text.into())
 }
@@ -126,7 +126,7 @@ pub fn search_hint(palette: &Palette, label: impl Into<SharedString>) -> Div {
         .border_1()
         .border_color(palette.stroke_strong)
         .rounded(px(3.))
-        .text_size(px(11.))
+        .text_size(crate::theme::font(11.))
         .text_color(palette.faint)
         .child(label.into())
 }

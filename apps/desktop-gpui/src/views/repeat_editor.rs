@@ -274,7 +274,7 @@ impl Render for RepeatEditor {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("重复规则"),
@@ -282,7 +282,7 @@ impl Render for RepeatEditor {
                     .child(div().flex_1())
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
                             .child(self.draft.label()),
                     ),
@@ -313,14 +313,14 @@ impl Render for RepeatEditor {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
                             .child("每"),
                     )
                     .child(div().w(px(56.)).child(field::input(&self.interval)))
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
                             .child(unit),
                     ),
@@ -333,13 +333,16 @@ impl Render for RepeatEditor {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(div().text_size(px(FONT_TINY)).text_color(p.muted).child(
-                        if self.draft.mode == 2 {
-                            "星期几"
-                        } else {
-                            "星期"
-                        },
-                    ))
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.muted)
+                            .child(if self.draft.mode == 2 {
+                                "星期几"
+                            } else {
+                                "星期"
+                            }),
+                    )
                     .child(self.weekday_chips(&p, cx)),
             );
         }
@@ -352,7 +355,7 @@ impl Render for RepeatEditor {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(FONT_TINY))
+                            .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
                             .child("按"),
                     )
@@ -422,7 +425,7 @@ impl Render for RepeatEditor {
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.muted)
                         .child("结束"),
                 )
@@ -457,7 +460,7 @@ impl Render for RepeatEditor {
         if let Some(error) = &self.error {
             card = card.child(
                 div()
-                    .text_size(px(FONT_TINY))
+                    .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.danger)
                     .child(error.clone()),
             );
@@ -475,7 +478,7 @@ impl Render for RepeatEditor {
                         .h(px(28.))
                         .px(px(10.))
                         .rounded(px(theme::RADIUS_SM))
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .cursor_pointer()
                         .hover(move |style| style.bg(p.hover))
@@ -492,7 +495,7 @@ impl Render for RepeatEditor {
                         .rounded(px(theme::RADIUS_SM))
                         .bg(p.accent)
                         .text_color(p.on_accent)
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .cursor_pointer()
                         .child("应用")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.apply(cx))),
@@ -523,7 +526,7 @@ fn chip(
         } else {
             p.hover.opacity(0.)
         })
-        .text_size(px(FONT_TINY))
+        .text_size(crate::theme::font(FONT_TINY))
         .text_color(if active { p.accent } else { p.muted })
         .cursor_pointer()
         .hover(move |style| style.bg(p.hover))

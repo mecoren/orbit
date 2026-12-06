@@ -438,7 +438,7 @@ impl SearchOverlay {
             .flex()
             .items_center()
             .px(px(SPACE_XL))
-            .text_size(px(FONT_TINY))
+            .text_size(crate::theme::font(FONT_TINY))
             .font_weight(FontWeight(600.))
             .text_color(palette.muted)
             .child(kind.group_label())
@@ -478,7 +478,7 @@ impl SearchOverlay {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(FONT_SM))
+                    .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.ink)
                     .child(title),
             )
@@ -487,7 +487,7 @@ impl SearchOverlay {
                     div()
                         .max_w(px(180.))
                         .truncate()
-                        .text_size(px(FONT_TINY))
+                        .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
                         .child(SharedString::from(subtitle)),
                 )
@@ -523,7 +523,7 @@ impl SearchOverlay {
             .px(px(SPACE_XL))
             .border_t_1()
             .border_color(p.stroke)
-            .text_size(px(FONT_TINY))
+            .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.muted)
             .child(SharedString::from("↑↓ 选择 · Enter 打开 · Esc 关闭"))
             .when(!self.results.is_empty(), |footer| {
@@ -552,7 +552,7 @@ impl SearchOverlay {
                             crate::ui::field::input(&self.input)
                                 .appearance(false)
                                 .bordered(false)
-                                .text_size(px(FONT_MD)),
+                                .text_size(crate::theme::font(FONT_MD)),
                         ),
                     )
                     .child(widgets::kbd(&p, "Esc")),
@@ -608,7 +608,7 @@ fn status_row(message: impl Into<SharedString>, palette: &Palette) -> AnyElement
         .justify_center()
         .px(px(SPACE_XL))
         .text_center()
-        .text_size(px(FONT_SM))
+        .text_size(crate::theme::font(FONT_SM))
         .text_color(palette.muted)
         .child(message.into())
         .into_any_element()

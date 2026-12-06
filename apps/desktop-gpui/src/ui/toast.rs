@@ -124,7 +124,7 @@ pub fn card(palette: &Palette, entry: &ToastEntry, on_hover: HoverHandler) -> An
         .rounded(px(RADIUS_CARD))
         // Argus 浮层一律不透明、无投影。
         .bg(p.flyout.opacity(1.))
-        .text_size(px(FONT_SM))
+        .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
         .on_hover(move |hovered, window, cx| {
             handler(id, *hovered, window, cx);

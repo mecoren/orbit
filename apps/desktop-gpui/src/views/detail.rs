@@ -1284,7 +1284,7 @@ impl DetailDrawer {
                     })
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("持续提醒（未完成则按间隔再提醒）"),
                     ),
@@ -1851,13 +1851,13 @@ impl DetailDrawer {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(if local { p.ink } else { p.muted })
                         .child(att.original_name.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::theme::font(10.))
                         .text_color(if local { p.faint } else { p.muted })
                         .child(size_label),
                 );
@@ -1869,7 +1869,7 @@ impl DetailDrawer {
                             .ghost()
                             .h(px(24.))
                             .px(px(SPACE_MD))
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .label("取消")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.attachment_confirm = None;
@@ -1881,7 +1881,7 @@ impl DetailDrawer {
                             .danger()
                             .h(px(24.))
                             .px(px(SPACE_MD))
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .label("删除")
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.remove_attachment(link_id, cx);
@@ -2038,7 +2038,7 @@ impl DetailDrawer {
                 div()
                     .w(px(52.))
                     .flex_shrink_0()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(label),
             )
@@ -2051,7 +2051,7 @@ impl DetailDrawer {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_size(px(13.))
+            .text_size(crate::theme::font(13.))
             .text_color(if muted { p.muted } else { p.ink })
             .child(text)
             .into_any_element()
@@ -2079,7 +2079,7 @@ impl DetailDrawer {
             .h(px(26.))
             .px(px(SPACE_SM))
             .rounded(px(theme::RADIUS_SM))
-            .text_size(px(13.))
+            .text_size(crate::theme::font(13.))
             .text_color(text_color)
             .icon(widgets::icon(icon_path, 10., icon_color))
             .label(value)
@@ -2126,7 +2126,7 @@ impl DetailDrawer {
             .child(widgets::icon(icon, 14., p.muted))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(crate::theme::font(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.muted)
                     .child(title),
@@ -2139,7 +2139,7 @@ impl DetailDrawer {
 
     fn muted_hint(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
         div()
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .child(text.into())
             .into_any_element()
@@ -2188,7 +2188,7 @@ impl DetailDrawer {
                     crate::ui::field::input(&state)
                         .appearance(false)
                         .bordered(false)
-                        .text_size(px(FONT_LG))
+                        .text_size(crate::theme::font(FONT_LG))
                         .h(px(32.)),
                 )
                 .into_any_element()
@@ -2199,7 +2199,7 @@ impl DetailDrawer {
                 .min_w_0()
                 .truncate()
                 .cursor_pointer()
-                .text_size(px(FONT_LG))
+                .text_size(crate::theme::font(FONT_LG))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if done { p.muted } else { p.ink })
                 .child(task.title.clone())
@@ -2313,7 +2313,7 @@ impl DetailDrawer {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.danger)
                         .child("确认删除该任务？删除后进入回收站，5 秒内可撤销。"),
                 )
@@ -2322,7 +2322,7 @@ impl DetailDrawer {
                         .danger()
                         .h(px(24.))
                         .px(px(SPACE_MD))
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .label("删除")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.delete_task(cx);
@@ -2333,7 +2333,7 @@ impl DetailDrawer {
                         .ghost()
                         .h(px(24.))
                         .px(px(SPACE_MD))
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .label("取消")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.show_delete_confirm = false;
@@ -2708,14 +2708,14 @@ impl DetailDrawer {
                                 Textarea::new(&state)
                                     .appearance(false)
                                     .bordered(false)
-                                    .text_size(px(13.))
+                                    .text_size(crate::theme::font(13.))
                                     .h(px(96.)),
                             ),
                     )
                     .child(
                         div()
                             .mt(px(SPACE_XS))
-                            .text_size(px(11.))
+                            .text_size(crate::theme::font(11.))
                             .text_color(p.muted)
                             .child(
                                 "Ctrl+Enter 保存 · 点击空白处自动保存（GPUI 输入框无法捕获 Esc）",
@@ -2730,7 +2730,7 @@ impl DetailDrawer {
                     .rounded(px(theme::RADIUS_SM))
                     .px(px(SPACE_XS))
                     .py(px(SPACE_XS))
-                    .text_size(px(13.))
+                    .text_size(crate::theme::font(13.))
                     .text_color(p.muted.opacity(0.7))
                     .hover(move |style| style.text_color(p.ink))
                     .child("+ 添加描述")
@@ -2749,7 +2749,7 @@ impl DetailDrawer {
                     .hover(move |style| style.bg(p.hover))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(crate::theme::font(13.))
                             .text_color(p.ink)
                             .child(description),
                     )
@@ -2807,7 +2807,7 @@ impl DetailDrawer {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(FONT_SM))
+                .text_size(crate::theme::font(FONT_SM))
                 .text_color(if done { p.muted } else { p.ink })
                 .child(subtask.title.clone());
             if done {
@@ -2869,7 +2869,7 @@ impl DetailDrawer {
                 .border_color(p.stroke)
                 .child(
                     div()
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
                         .child(widgets::glyph("icons/plus.svg", 13.)),
                 )
@@ -2877,7 +2877,7 @@ impl DetailDrawer {
                     crate::ui::field::input(&self.subtask_input)
                         .appearance(false)
                         .bordered(false)
-                        .text_size(px(13.))
+                        .text_size(crate::theme::font(13.))
                         .h(px(26.)),
                 ),
         );
@@ -2928,7 +2928,7 @@ impl DetailDrawer {
                     .child(widgets::icon("icons/circle.svg", 8., color))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child(title.clone()),
                     )
@@ -2984,7 +2984,7 @@ impl DetailDrawer {
                     .outline()
                     .h(px(24.))
                     .px(px(SPACE_SM))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .label("+ 标签"),
                 menu.into_vec(),
                 cx,
@@ -3079,7 +3079,7 @@ impl DetailDrawer {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(FONT_XS))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.ink)
                                 .child(format!("删除 {} 的提醒？", format_full(remind_at))),
                         )
@@ -3132,7 +3132,7 @@ impl DetailDrawer {
                         .id(("edit-reminder", id as usize))
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(12.))
+                        .text_size(crate::theme::font(12.))
                         .text_color(if fired { p.danger } else { p.ink })
                         .child(format_full(remind_at))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -3154,7 +3154,7 @@ impl DetailDrawer {
                         .py(px(1.))
                         .rounded(px(theme::RADIUS_SM))
                         .bg(p.control)
-                        .text_size(px(10.))
+                        .text_size(crate::theme::font(10.))
                         .text_color(p.warn)
                         .child(format!("持续 · {}", format_constant_interval(interval_ms)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -3302,14 +3302,14 @@ impl DetailDrawer {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(13.))
+                                        .text_size(crate::theme::font(13.))
                                         .text_color(row_palette.ink)
                                         .child(title),
                                 )
                                 .when(*done, |row| {
                                     row.child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::theme::font(11.))
                                             .text_color(row_palette.faint)
                                             .child("已完成"),
                                     )
@@ -3351,7 +3351,7 @@ impl DetailDrawer {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.))
+                            .text_size(crate::theme::font(12.))
                             .text_color(p.ink)
                             .child(title),
                     )
@@ -3395,13 +3395,13 @@ impl DetailDrawer {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(crate::theme::font(13.))
                                     .text_color(p.ink)
                                     .child(comment.content.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(crate::theme::font(11.))
                                     .text_color(p.muted)
                                     .child(relative_time(comment.created_at)),
                             ),
@@ -3456,7 +3456,7 @@ impl DetailDrawer {
                     .items_center()
                     .gap(px(SPACE_SM))
                     .py(px(2.))
-                    .text_size(px(12.))
+                    .text_size(crate::theme::font(12.))
                     .child(
                         div()
                             .flex_1()
@@ -3465,7 +3465,7 @@ impl DetailDrawer {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::theme::font(11.))
                             .text_color(p.faint)
                             .child(relative_time(row.created_at)),
                     ),
@@ -3500,7 +3500,7 @@ impl DetailDrawer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(crate::theme::font(13.))
                 .text_color(p.muted)
                 .child("正在加载任务…")
                 .into_any_element();
@@ -3520,14 +3520,19 @@ impl DetailDrawer {
                 .justify_center()
                 .gap(px(SPACE_LG))
                 .px(px(SPACE_XXL))
-                .child(div().text_size(px(13.)).text_color(p.danger).child(error))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(13.))
+                        .text_color(p.danger)
+                        .child(error),
+                )
                 .child(
                     Button::new("detail-retry")
                         .primary()
                         .h(px(32.))
                         .px(px(14.))
                         .rounded(px(theme::RADIUS_MD))
-                        .text_size(px(13.))
+                        .text_size(crate::theme::font(13.))
                         .label("重试")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.retry(cx);
@@ -3555,7 +3560,7 @@ impl DetailDrawer {
                     .bg(p.danger.opacity(0.12))
                     .px(px(SPACE_MD))
                     .py(px(SPACE_SM))
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.danger)
                     .child(error),
             );
@@ -3642,7 +3647,7 @@ impl Render for DetailDrawer {
                     .child(img(image.clone()).w(px(w)).h(px(h)))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(Hsla::from(rgb(0xFFFFFF)))
                             .child(SharedString::from(name)),
                     )

@@ -689,7 +689,7 @@ impl CreateDrawer {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(label),
             )
@@ -717,7 +717,7 @@ impl CreateDrawer {
             .h(px(26.))
             .px(px(SPACE_SM))
             .rounded(px(theme::RADIUS_SM))
-            .text_size(px(13.))
+            .text_size(crate::theme::font(13.))
             .text_color(text_color)
             .label(value);
         if let Some(icon_path) = icon_path {
@@ -752,7 +752,7 @@ impl CreateDrawer {
             .h(px(24.))
             .px(px(SPACE_SM))
             .rounded(px(theme::RADIUS_SM))
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted)
             .border_1()
             .border_dashed()
@@ -781,7 +781,7 @@ impl CreateDrawer {
             .child(widgets::icon(icon, 14., p.muted))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(crate::theme::font(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.muted)
                     .child(title),
@@ -791,7 +791,7 @@ impl CreateDrawer {
 
     fn muted_hint(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
         div()
-            .text_size(px(FONT_XS))
+            .text_size(crate::theme::font(FONT_XS))
             .text_color(p.muted.opacity(0.8))
             .child(text.into())
             .into_any_element()
@@ -846,7 +846,7 @@ impl CreateDrawer {
                             crate::ui::field::input(&self.title)
                                 .appearance(false)
                                 .bordered(false)
-                                .text_size(px(FONT_LG))
+                                .text_size(crate::theme::font(FONT_LG))
                                 .h(px(36.)),
                         ),
                     )
@@ -856,7 +856,7 @@ impl CreateDrawer {
                 div()
                     .pl(px(32.))
                     .pt(px(SPACE_MD))
-                    .text_size(px(11.))
+                    .text_size(crate::theme::font(11.))
                     .text_color(p.muted)
                     .child("填写标题即可创建；日期、标签等其余字段可按需补充"),
             )
@@ -876,7 +876,7 @@ impl CreateDrawer {
                         .bg(p.danger.opacity(0.12))
                         .px(px(SPACE_MD))
                         .py(px(SPACE_SM))
-                        .text_size(px(FONT_XS))
+                        .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.danger)
                         .child(error),
                 )
@@ -1086,11 +1086,16 @@ impl CreateDrawer {
                         crate::ui::field::input(&self.duration)
                             .appearance(false)
                             .bordered(false)
-                            .text_size(px(13.))
+                            .text_size(crate::theme::font(13.))
                             .h(px(24.)),
                     ),
                 )
-                .child(div().text_size(px(11.)).text_color(p.muted).child("分钟"))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(11.))
+                        .text_color(p.muted)
+                        .child("分钟"),
+                )
                 .into_any_element(),
         );
 
@@ -1233,7 +1238,7 @@ impl CreateDrawer {
                         Textarea::new(&self.description)
                             .appearance(false)
                             .bordered(false)
-                            .text_size(px(13.))
+                            .text_size(crate::theme::font(13.))
                             .h(px(96.)),
                     ),
             )
@@ -1268,7 +1273,7 @@ impl CreateDrawer {
                     .child(widgets::icon("icons/circle.svg", 8., color))
                     .child(
                         div()
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(if is_selected { p.ink } else { p.muted })
                             .child(label.title.clone()),
                     )
@@ -1309,7 +1314,7 @@ impl CreateDrawer {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(crate::theme::font(13.))
                             .text_color(p.ink)
                             .child(title.clone()),
                     )
@@ -1418,14 +1423,14 @@ impl CreateDrawer {
             .py(px(SPACE_MD))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(crate::theme::font(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.ink)
                     .child("放弃这份草稿？"),
             )
             .child(
                 div()
-                    .text_size(px(FONT_XS))
+                    .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child("标题、描述、标签等已填写的内容会全部丢失。"),
             )
@@ -1441,7 +1446,7 @@ impl CreateDrawer {
                             .h(px(28.))
                             .px(px(SPACE_LG))
                             .rounded(px(theme::RADIUS_SM))
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .label("继续编辑")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.confirm_discard = false;
@@ -1454,7 +1459,7 @@ impl CreateDrawer {
                             .h(px(28.))
                             .px(px(SPACE_LG))
                             .rounded(px(theme::RADIUS_SM))
-                            .text_size(px(FONT_XS))
+                            .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.danger)
                             .label("放弃")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1488,7 +1493,7 @@ impl CreateDrawer {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::theme::font(11.))
                             .text_color(p.muted)
                             .child("Esc 取消"),
                     )
@@ -1503,7 +1508,7 @@ impl CreateDrawer {
                                     .h(px(32.))
                                     .px(px(SPACE_XL))
                                     .rounded(px(theme::RADIUS_MD))
-                                    .text_size(px(13.))
+                                    .text_size(crate::theme::font(13.))
                                     .label("取消")
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                         this.request_close(window, cx);
@@ -1515,7 +1520,7 @@ impl CreateDrawer {
                                     .h(px(32.))
                                     .px(px(SPACE_XL))
                                     .rounded(px(theme::RADIUS_MD))
-                                    .text_size(px(13.))
+                                    .text_size(crate::theme::font(13.))
                                     .loading(self.submitting)
                                     .label(if self.submitting {
                                         "创建中…"
