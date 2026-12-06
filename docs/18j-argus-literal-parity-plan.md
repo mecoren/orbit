@@ -43,17 +43,17 @@
 | --- | --- | --- | --- | --- |
 | V1 | 滚动条 | 槽 10px 透明、拇指 4px/inset3/r2 → hover 6px/inset2/r3、min 17、零进出门动画（`scrollbar.rs:7,688-730`） | 未覆盖 `ScrollbarTheme`，库默认 16px | ✅ P1 `0e6a00f` |
 | V2 | 弹出菜单 | 行 30、px10、gap10、icon16、卡 padding4、radius8、border `stroke_strong`、不透明 flyout、min 220、无投影、分隔 9、开 167ms scale .96、子菜单 250ms（`menus.rs:5-27,152-221,869-895`） | `PopupMenu` 行 26/r4/带投影 | ✅ P1/P4 `0e6a00f`/`5e107bd` |
-| V3 | 动效 | 页面 250ms 横移 32px（paint-only）；页签指示条 250ms；分段 250ms；开关 167ms；下拉 167/83ms；菜单 167ms；对话框 250/167ms + scrim 167ms；toast 250/167ms；详情 167ms + 24px 滑入（§4.3） | 全仓 `with_animation` 零使用，仅 `motion::scrim` 一处 | 🟡 P2/P3 已接页面/页签/菜单/对话框/toast/详情；分段控件仍为静态胶囊 |
+| V3 | 动效 | 页面 250ms 横移 32px（paint-only）；页签指示条 250ms；分段 250ms；开关 167ms；下拉 167/83ms；菜单 167ms；对话框 250/167ms + scrim 167ms；toast 250/167ms；详情 167ms + 24px 滑入（§4.3） | 全仓 `with_animation` 零使用，仅 `motion::scrim` 一处 | ✅ P2/P7 页面/页签/菜单/对话框/toast/详情/分段 250ms |
 | V4 | 详情面板 | 可拖 248–520，宽度 167ms 收敛、开合 24px 滑入/淡入 250ms（`pages.rs:42-80`、`pages/details.rs:139-190`） | 固定 348，`DETAILS_MIN/MAX` 无调用 | ✅ P3 `94fc1e8` |
 | V5 | 列表/表格行 | 行 30、表头 34、cell padding 10（`tables.rs:63-77`） | 行 36、表头 30 | ✅ P3 `94fc1e8` |
 | V6 | 状态栏 | 高 17+14=31、文字 12、px16、pt6/pb8、gap20、胶囊高 20（`layout.rs:1431-1565`） | 高 24、文字 11、px12 | ✅ P3 `94fc1e8` |
 | V7 | 侧导航 | 行 36、半径 4、选中 `hover_strong`、左 3×16 条（`layout.rs:440-467,542-552`） | 行 30、半径 6、选中 `accent_soft` | ✅ P3 `94fc1e8` |
-| V8 | 输入框/搜索 | 32px、px10、stroke + `control_edge`、聚焦 2px accent 底线；搜索宽 30% 视口 ≤480、图标 10、文字 34、Ctrl+F 键帽、过滤态 accent 55%/9%（`widgets.rs:789-843`、`layout.rs:724-853`） | 库 Input 裸壳，无 Field 原语 | 🟡 搜索框已接；其余表单 Input 仍走库裸壳 |
+| V8 | 输入框/搜索 | 32px、px10、stroke + `control_edge`、聚焦 2px accent 底线；搜索宽 30% 视口 ≤480、图标 10、文字 34、Ctrl+F 键帽、过滤态 accent 55%/9%（`widgets.rs:789-843`、`layout.rs:724-853`） | 库 Input 裸壳，无 Field 原语 | ✅ P7 设置表单改用 `ui::field`；搜索框已接 |
 | V9 | 开关 | 40×20、r10、12px 拇指、167ms、hover 14、press 17×14（`widgets.rs:953-1054`） | 库 `Switch` | ✅ P4 `5e107bd`（设置 10 处 + 详情 1 处） |
-| V10 | Tooltip | 12px、行高 1.333、tip 底 + 1px stroke、r6、500ms 延迟、无投影（`widgets.rs:441-535`） | 库 tooltip，规格未对齐 | 🟡 原语已备；调用点未全量替换 |
+| V10 | Tooltip | 12px、行高 1.333、tip 底 + 1px stroke、r6、500ms 延迟、无投影（`widgets.rs:441-535`） | 库 tooltip，规格未对齐 | 🟡 P7 11 处改自绘 TooltipHost；仅 Popover 触发钮受 `Selectable` 约束保留库 tooltip |
 | V11 | 对话框/toast | 对话框 r8 + `stroke_strong` + flyout 阴影 + scrim 167ms；toast 380 宽、右下 20/40、r8、无投影（`dialogs/frame.rs`、`dialogs/toasts.rs:219-330`） | 确认浮层手搓；undo 条非 Argus 规格 | ✅ P2 确认弹层/撤销条已接 |
 | V12 | 按钮 | Plain 底部 `control_edge`、主/危险 hover L×1.08、禁用 .4；焦点环 2px 外扩 3px（`widgets.rs:356-371,845-941`） | 无底部边、hover 为混色近似、无焦点环 | ✅ P1 `0e6a00f` |
-| V13 | 颜色派生 | `table_active = accent@15%`；palette 按主题 memo（`theme.rs:104-127`） | `accent_soft = mix(layer, accent, .15)`；`Palette::of` 每帧重建 | 🟡 palette 已缓存；accent_soft 仍为 layer+accent 混合 |
+| V13 | 颜色派生 | `table_active = accent@15%`；palette 按主题 memo（`theme.rs:104-127`） | `accent_soft = mix(layer, accent, .15)`；`Palette::of` 每帧重建 | ✅ P7 `accent_soft = accent@15%` + palette 缓存 |
 | V14 | 标题栏/页签 | 三键 46×32 顶对齐、下留 16px 拖拽带；页签 gap2、指示条 16×3 距底 2px（`caption.rs`、`layout.rs:499-516`） | 三键垂直居中；页签 gap0、指示条距底 0 | ✅ P3 `94fc1e8` |
 
 ### 2.2 功能面（Tauri 为基准，只关用户可见缺口）
@@ -138,18 +138,18 @@
 
 | 指标 | run 1 | run 2 | run 3 | 判定 |
 | --- | --- | --- | --- | --- |
-| 进程创建 → 窗口可见 | 383ms | 307ms | 353ms | <500ms |
-| 首帧（`first_frame_ms`） | 306ms | 283ms | 299ms | ≤350ms ✅ |
-| 工作集 | 101.7MB | 101.4MB | 101.5MB | ≤110MB ✅ |
-| 私有内存 | 93.8MB | 93.6MB | 93.7MB | — |
-| 5s 空闲 CPU | 0.094s | 0.062s | 0.062s | ≤0.1s ✅ |
-| 5s 滚动 CPU | 0.875s | 0.453s | 1.109s | — |
-| 滚动 render p50 | 0.761ms | 0.657ms | 0.652ms | ≤16.7ms ✅ |
-| 滚动 render p95 | 1.621ms | 1.707ms | 1.647ms | ≤16.7ms ✅ |
-| 滚动 render max | 2.639ms | 8.917ms | 4.915ms | 无 >50ms 长帧 ✅ |
+| 进程创建 → 窗口可见 | 345ms | 302ms | 301ms | <500ms ✅ |
+| 首帧（`first_frame_ms`） | 282ms | 277ms | 277ms | ≤350ms ✅ |
+| 工作集 | 101.6MB | 101.6MB | 101.5MB | ≤110MB ✅ |
+| 私有内存 | 93.7MB | 93.8MB | 93.7MB | — |
+| 5s 空闲 CPU | 0.062s | 0.062s | 0.078s | ≤0.1s ✅ |
+| 5s 滚动 CPU | 0.484s | 0.797s | 0.609s | — |
+| 滚动 render p50 | 0.650ms | 0.688ms | 0.880ms | ≤16.7ms ✅ |
+| 滚动 render p95 | 1.527ms | 1.646ms | 1.837ms | ≤16.7ms ✅ |
+| 滚动 render max | 2.566ms | 5.174ms | 10.949ms | 无 >50ms 长帧 ✅ |
 
-- 优化前后对比：滚动 render p50 由 14.6–15.4ms 降到 0.65–0.76ms，p95 由
-  17.9–18.8ms 降到 1.62–1.71ms；滚动 CPU 由 1.7–1.8s/5s 降到 0.45–1.1s/5s。
+- 优化前后对比：滚动 render p50 由 14.6–15.4ms 降到 0.65–0.88ms，p95 由
+  17.9–18.8ms 降到 1.53–1.84ms；滚动 CPU 由 1.7–1.8s/5s 降到 0.48–0.80s/5s。
   根因：`stats()` 每帧全量扫 20k、`card_header` 折叠全量行、`v_virtual_list`
   每帧重算 14k 行高数组、TodayStrip 每帧扫 20k；已分别改为 stats 缓存（分钟桶）、
   行缓存计数、行缓存 sizes、stats 派生字段。
@@ -167,18 +167,15 @@
 
 ### 5.4 截图
 
-`docs/screenshots/gpui/2026-12-06-18j-final/`：42/42 场景成功（1296×840），
+`docs/screenshots/gpui/2026-12-06-18j-final/`：43/43 场景成功（1296×840），
 含亮/暗列表、看板、表格、矩阵、日历五档、统计、回收站、新建/详情、关于四分类、
-设置 13 分区、Logbook、已归档、页签菜单（亮/暗）与 8 张暗色关键页。
+设置 13 分区、Logbook、已归档、页签菜单（亮/暗）、Tooltip 与 8 张暗色关键页。
 
-### 5.5 仍然登记（不阻塞交付，均为非主路径观感）
+### 5.5 仍然登记（不阻塞交付）
 
 | 项 | 现状 | 影响 |
 | --- | --- | --- |
-| 分段控件动效 | 选中档为静态 `control_checked` 胶囊（G6 已对齐静态规格），无 Argus 250ms 滑动 | 切换瞬间无滑移动画，终态一致 |
-| 表单输入框 | 搜索框已用 `ui::field`；设置/新建/详情的部分文本输入仍用库 Input 裸壳 + 外框 | 聚焦/占位文字字体与 Argus 有细微差异 |
-| Tooltip | `ui::tooltip` 原语已备，库 `Button::tooltip` 调用点仍用库浮层（12px/主题族） | 底色/阴影可能与 Argus 系统提示略有差异 |
-| accent_soft | 仍为 `mix(layer, accent, .15)`；Argus `table_active` 为 `accent@15%` | 选中行浅蓝深浅差一档 |
+| 关联任务 tooltip | 该触发钮是 `Popover::trigger`，其 `Selectable` 约束不接受自绘提示包装 | 仅此一处仍用库 tooltip 表面 |
 | Tauri 功能面 | 附件拖入/粘贴、TodayStrip、同步状态已补；F4 清单逐项核对无新增 P0/P1 | 贪睡在 Tauri/GPUI 两壳均无（既有范围外） |
 | 性能首帧 | 热启动 283–306ms 达标；冷启动首次 2.9s 为 Defender 扫描 | 非代码回归 |
 
