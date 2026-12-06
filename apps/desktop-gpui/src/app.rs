@@ -619,8 +619,8 @@ struct RowsCache {
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
-    /// 任务投影（非列表视图消费；随行缓存一次构建，避免每帧深拷贝 20k）。
-    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    /// 任务投影（非列表视图消费；首次请求时从行缓存构建，列表视图不付这份拷贝）。
+    tasks: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
     /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
     sizes: std::rc::Rc<Vec<Size<Pixels>>>,
     /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
@@ -1208,13 +1208,16 @@ impl OrbitApp {
     /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
     /// （表格虚拟列表 / 看板）；快捷视图、搜索、排序变化后都需调用。
     pub fn sync_views(&mut self, cx: &mut Context<Self>) {
-        let tasks = self.visible_tasks_shared();
         let projects = self
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.projects.clone())
             .unwrap_or_default();
-        if let Some(view) = self.table_view.clone() {
+        // 表格数据只在表格视图可见时构建（列表/看板/日历不需要这份 20k 行模型）。
+        if self.prefs.view_mode == ViewMode::Table
+            && let Some(view) = self.table_view.clone()
+        {
+            let tasks = self.visible_tasks_shared();
             let sort_key = self.prefs.sort_key;
             let sort_dir = self.prefs.effective_sort_dir();
             view.update(cx, |view, cx| {
@@ -1275,21 +1278,33 @@ impl OrbitApp {
         });
     }
 
+    /// 详情实体按需创建（首次选中任务时；启动首帧不再付 InputState 构造）。
+    fn ensure_detail_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail_view.is_some() {
+            return;
+        }
+        let handle = self.service.handle();
+        let weak = cx.entity().downgrade();
+        let view = cx.new(|cx| DetailDrawer::new(handle, weak, self.dark, window, cx));
+        view.update(cx, |drawer, cx| drawer.set_inline(true, cx));
+        self.detail_view = Some(view);
+    }
+
+    /// 新建抽屉按需创建（首次点「新建」时）。
+    fn ensure_create_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.create_view.is_some() {
+            return;
+        }
+        let handle = self.service.handle();
+        let weak = cx.entity().downgrade();
+        let view = cx.new(|cx| CreateDrawer::new(handle, weak, self.dark, window, cx));
+        self.create_view = Some(view);
+    }
+
     /// 启动成功后创建详情 / 新建两个独立视图实体（都需要宿主弱引用）。
     fn ensure_task_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.entity().downgrade();
         let dark = self.dark;
-        if self.detail_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| DetailDrawer::new(handle, weak.clone(), dark, window, cx));
-            view.update(cx, |drawer, cx| drawer.set_inline(true, cx));
-            self.detail_view = Some(view);
-        }
-        if self.create_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| CreateDrawer::new(handle, weak.clone(), dark, window, cx));
-            self.create_view = Some(view);
-        }
         if self.table_view.is_none() {
             let view = cx.new(|cx| TableView::new(weak.clone(), dark, window, cx));
             self.table_view = Some(view);
@@ -1612,6 +1627,7 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        self.ensure_create_view(window, cx);
         let Some(view) = self.create_view.clone() else {
             return;
         };
@@ -3017,6 +3033,7 @@ impl OrbitApp {
         }
         self.selected_task = Some(id);
         self.details_open = true;
+        self.ensure_detail_view(window, cx);
         if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
             view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
         }
@@ -3028,6 +3045,7 @@ impl OrbitApp {
         self.page = Page::Todo;
         self.selected_task = Some(id);
         self.details_open = true;
+        self.ensure_detail_view(window, cx);
         if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
             view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
         }
@@ -3815,15 +3833,17 @@ impl OrbitApp {
             &self.keyword,
             &self.collapsed,
         ));
-        let visible_tasks: Vec<TodoTaskListItem> = rows
+        let task_count = rows
+            .iter()
+            .filter(|row| matches!(row, ListRow::Task(_)))
+            .count() as i64;
+        let done_count = rows
             .iter()
             .filter_map(|row| match row {
-                ListRow::Task(task) => Some(task.clone()),
-                ListRow::Header { .. } | ListRow::DoneDay { .. } => None,
+                ListRow::Task(task) if task.done != 0 => Some(1i64),
+                _ => None,
             })
-            .collect();
-        let task_count = visible_tasks.len() as i64;
-        let done_count = visible_tasks.iter().filter(|task| task.done != 0).count() as i64;
+            .sum();
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
@@ -3847,7 +3867,7 @@ impl OrbitApp {
                     })
                     .collect(),
             ),
-            tasks: std::rc::Rc::new(visible_tasks),
+            tasks: std::cell::RefCell::new(None),
             task_count,
             done_count,
             rows: rows.clone(),
@@ -3883,15 +3903,31 @@ impl OrbitApp {
 
     /// 当前可见任务投影（Rc 缓存；非列表视图按引用迭代，不再每帧深拷贝）。
     fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
-        if let Some(cache) = self.rows_cache.borrow().as_ref() {
-            return cache.tasks.clone();
+        if let Some(cache) = self.rows_cache.borrow().as_ref()
+            && let Some(tasks) = cache.tasks.borrow().as_ref().cloned()
+        {
+            return tasks;
         }
         self.visible_rows();
-        self.rows_cache
-            .borrow()
-            .as_ref()
-            .map(|cache| cache.tasks.clone())
-            .unwrap_or_default()
+        let cache = self.rows_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        if let Some(tasks) = cache.tasks.borrow().as_ref().cloned() {
+            return tasks;
+        }
+        let tasks = std::rc::Rc::new(
+            cache
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    ListRow::Task(task) => Some(task.clone()),
+                    ListRow::Header { .. } | ListRow::DoneDay { .. } => None,
+                })
+                .collect::<Vec<_>>(),
+        );
+        *cache.tasks.borrow_mut() = Some(tasks.clone());
+        tasks
     }
 
     /// 兼容旧调用点（需要独有 Vec 时用；热路径改用 [`Self::visible_tasks_shared`]）。
@@ -5415,7 +5451,9 @@ impl OrbitApp {
         let mut row = div()
             .flex()
             .gap(px(10.))
-            .h(px(theme::VITALS_HEIGHT))
+            // 字号档放大时同步加高（默认档 = 128，几何断言不变），避免卡内
+            // 副标题被底部条形图挤出可视区（font-large 截图实测）。
+            .h(px(theme::VITALS_HEIGHT * theme::font_scale()))
             .w_full();
         row = row
             .child(self.vital_card(
