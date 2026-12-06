@@ -56,7 +56,7 @@ struct PendingRestore {
 }
 
 /// 左栏宽度（任务规格：180px）。
-const NAV_WIDTH: f32 = 180.0;
+const NAV_WIDTH: f32 = 184.0;
 /// 右侧内容区最大宽度。
 const CONTENT_MAX_WIDTH: f32 = 720.0;
 /// 分区卡标题字号（任务规格 18；tokens 无 18 档）。

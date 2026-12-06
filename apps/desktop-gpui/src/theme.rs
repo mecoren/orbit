@@ -31,7 +31,7 @@ pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
 pub const TAB_BAR_HEIGHT: f32 = 32.;
 pub const TAB_BAR_GAP: f32 = 6.;
 /// 状态栏：Argus 规格 24。
-pub const STATUS_HEIGHT: f32 = 24.;
+pub const STATUS_HEIGHT: f32 = 31.;
 
 /// 侧导航（可选模式）：默认 184 / 折叠 48 / 区间 150–320 / 内缩 4 / 键盘步进 16。
 pub const NAV_WIDTH: f32 = 184.;
@@ -473,6 +473,15 @@ pub fn blend(base: Rgba, over: Rgba, t: f32) -> Hsla {
 
 fn rgba(hex: u32, alpha: f32) -> Hsla {
     Hsla::from(rgb(hex)).opacity(alpha)
+}
+
+/// 详情面板宽度吸附：Argus 248–520，非有限值回落 348。
+pub fn clamp_details_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.round().clamp(DETAILS_MIN_WIDTH, DETAILS_MAX_WIDTH)
+    } else {
+        DETAILS_WIDTH
+    }
 }
 
 /// 侧导航宽度吸附：非有限值回落 184，其余夹到 150–320 并取整。

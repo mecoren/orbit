@@ -1,7 +1,7 @@
 //! 表格视图（M4）：7 列任务表格（标题 / 项目 / 优先级 / 状态 / 截止 / 开始 / 操作）。
 //!
 //! 规格对照 React 版 `apps/desktop/src/features/todo/desktop/task-table-view.tsx`：
-//! 行高恒 57px，走 `v_virtual_list` 虚拟化（只渲染可见行）；列宽固定，表头与
+//! 行高 30px（Argus 表格行），走 `v_virtual_list` 虚拟化（只渲染可见行）；列宽固定，表头与
 //! 数据行共用同一套宽度保证逐列对齐。数据由宿主 `OrbitApp` 在每次快照刷新时
 //! 通过 [`TableView::set_data`] 推入；视图自持只读展示模型，写操作只调
 //! `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏）。
@@ -22,9 +22,9 @@ use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS
 use crate::ui::widgets;
 
 /// 表头高度（Argus 表格表头 30）。
-const HEADER_HEIGHT: f32 = 30.;
+const HEADER_HEIGHT: f32 = 34.;
 /// 数据行高度：虚拟列表按此值写 `Size`，渲染行必须严格同高（Argus 行 36）。
-const ROW_HEIGHT: f32 = 36.;
+const ROW_HEIGHT: f32 = 30.;
 /// 勾选框边长（与列表/看板同款方角框）。
 const CHECKBOX_SIZE: f32 = 20.;
 

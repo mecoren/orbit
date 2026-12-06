@@ -12,6 +12,8 @@ use orbit_gpui::project_tree;
 use orbit_gpui::quick_add;
 use orbit_gpui::state;
 use orbit_gpui::stats_data;
+use orbit_gpui::theme;
+use orbit_gpui::ui::tokens;
 
 #[test]
 fn date_utils_day_buckets_are_monotonic() {
@@ -776,4 +778,30 @@ fn timeline_patch_matches_react_semantics() {
         .expect("改时长必须平移 due");
     assert_eq!(patch.due_date, Some(local_ms(2026, 1, 5, 11, 30)));
     assert_eq!(patch.duration_minutes, Some(90));
+}
+
+#[test]
+fn details_width_clamps_to_argus_range() {
+    assert_eq!(theme::clamp_details_width(f32::NAN), theme::DETAILS_WIDTH);
+    assert_eq!(theme::clamp_details_width(100.), theme::DETAILS_MIN_WIDTH);
+    assert_eq!(theme::clamp_details_width(9999.), theme::DETAILS_MAX_WIDTH);
+    assert_eq!(theme::clamp_details_width(400.4), 400.);
+}
+
+#[test]
+fn nav_width_clamps_to_argus_range() {
+    assert_eq!(theme::clamp_nav_width(f32::INFINITY), theme::NAV_WIDTH);
+    assert_eq!(theme::clamp_nav_width(100.), theme::NAV_MIN_WIDTH);
+    assert_eq!(theme::clamp_nav_width(9999.), theme::NAV_MAX_WIDTH);
+}
+
+#[test]
+fn argus_source_geometry_constants() {
+    // 18j 口径：共享组件几何取 Argus 源码逻辑值。
+    assert_eq!(theme::STATUS_HEIGHT, 31.);
+    assert_eq!(tokens::ROW_HEIGHT, 30.);
+    assert_eq!(tokens::TABLE_HEADER_HEIGHT, 34.);
+    assert_eq!(tokens::GROUP_HEADER_HEIGHT, 30.);
+    assert_eq!(theme::TAB_BAR_HEIGHT, 32.);
+    assert_eq!(theme::DETAILS_WIDTH, 348.);
 }

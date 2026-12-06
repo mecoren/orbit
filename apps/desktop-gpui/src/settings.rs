@@ -44,6 +44,8 @@ pub struct Settings {
     /// 本机设备标识（对齐 React 的 `orbit_device_id`；云端清单/备份命名使用）。
     /// None = 首次启动时生成并落盘。
     pub device_id: Option<String>,
+    /// 详情面板宽度（Argus 可拖 248–520；默认 348）。
+    pub details_width: f32,
 }
 
 impl Default for Settings {
@@ -63,6 +65,7 @@ impl Default for Settings {
             desc_preview_delay_ms: 800,
             constant_interval_ms: 5 * 60_000,
             device_id: None,
+            details_width: crate::theme::DETAILS_WIDTH,
         }
     }
 }

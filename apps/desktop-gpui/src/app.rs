@@ -393,6 +393,10 @@ pub struct OrbitApp {
     qa_reminder: Option<i64>,
     selected_task: Option<i64>,
     details_open: bool,
+    /// 详情面板宽度（Argus 可拖 248–520；默认 348，落盘 settings.json）。
+    details_width: f32,
+    /// 详情面板拖拽起点：(按下时指针 x, 起始宽度)。
+    details_drag: Option<(f32, f32)>,
     show_new_project: bool,
     collapsed: HashSet<String>,
     /// 侧栏项目树的折叠集合（项目本地 id）。与列表段头 `collapsed` 分开，
@@ -608,6 +612,8 @@ impl OrbitApp {
             qa_reminder: None,
             selected_task: None,
             details_open: true,
+            details_width: theme::clamp_details_width(settings.details_width),
+            details_drag: None,
             show_new_project: false,
             collapsed: HashSet::new(),
             collapsed_projects: HashSet::new(),
@@ -4213,7 +4219,7 @@ impl OrbitApp {
             .map(|snapshot| (snapshot.all, snapshot.undone, snapshot.done, snapshot.today))
             .unwrap_or((0, 0, 0, 0));
 
-        let mut left = div().flex().items_center().gap(px(SPACE_XL));
+        let mut left = div().flex().items_center().gap(px(SPACE_XXL));
         left = left
             .child(shell::status_item(&p, format!("v{VERSION}")))
             .child(shell::status_item(&p, format!("{total} 个任务")))
@@ -4241,7 +4247,7 @@ impl OrbitApp {
         let right = div()
             .flex()
             .items_center()
-            .gap(px(SPACE_XL))
+            .gap(px(SPACE_XXL))
             .child(shell::status_item(&p, "本地优先 · 无遥测"))
             .child(shell::status_item(
                 &p,
@@ -4268,7 +4274,9 @@ impl OrbitApp {
             .flex()
             .items_center()
             .justify_between()
-            .px(px(12.))
+            .px(px(16.))
+            .pt(px(6.))
+            .pb(px(8.))
             .bg(p.background)
             .border_t_1()
             .border_color(p.stroke)
@@ -4278,7 +4286,7 @@ impl OrbitApp {
 
     // ───────────────────────────── 渲染：页面分发 ─────────────────────────────
 
-    fn todo_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn todo_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
         let stats = self.stats();
         let vitals = self.vitals_row(&p, &stats);
@@ -4290,8 +4298,26 @@ impl OrbitApp {
             .w_full()
             .child(self.todo_card(&p, cx));
         let mut body = body;
-        if self.details_open && self.prefs.view_mode != ViewMode::Calendar {
-            body = body.child(self.details_pane(&p, cx));
+        // 详情宽度过渡始终采样（关闭时目标 0），打开才能从 0 长到 348；
+        // 拖动期零缓动，跟手。
+        let details_target = if self.details_open && self.prefs.view_mode != ViewMode::Calendar {
+            self.details_width
+        } else {
+            0.
+        };
+        let details_width = gpui_kit::base::motion::transition(
+            "details-panel-width",
+            details_target,
+            if self.details_drag.is_some() {
+                motion::transition_ms(0, |t| t)
+            } else {
+                motion::transition()
+            },
+            window,
+            cx,
+        );
+        if details_target > 0. {
+            body = body.child(self.details_pane(&p, px(details_width), cx));
         }
 
         div()
@@ -4876,7 +4902,7 @@ impl OrbitApp {
                 .map(|row| {
                     let height = match row {
                         ListRow::Header { .. } => GROUP_HEADER_HEIGHT,
-                        ListRow::DoneDay { .. } => 34.,
+                        ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
                         ListRow::Task(_) => ROW_HEIGHT,
                     };
                     size(px(1280.), px(height))
@@ -7904,37 +7930,89 @@ impl OrbitApp {
     ///
     /// 旧的内联只读实现（`detail_data` + 手搓字段网格）已随 `views/detail.rs`
     /// 接通删除——两条渲染路径并存会让字段改动漏改一处。
-    fn details_pane(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn details_pane(&mut self, p: &Palette, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        if let (Some(_), Some(view)) = (self.selected_task, self.detail_view.clone()) {
-            return div()
-                .w(px(theme::DETAILS_WIDTH))
-                .flex_shrink_0()
-                .h_full()
-                .border_l_1()
-                .border_color(p.stroke)
-                .child(view)
-                .into_any_element();
-        }
-        let _ = cx;
+        let inner: AnyElement =
+            if let (Some(_), Some(view)) = (self.selected_task, self.detail_view.clone()) {
+                view.into_any_element()
+            } else {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px(px(SPACE_XL))
+                            .text_center()
+                            .text_size(px(FONT_XS))
+                            .text_color(p.muted)
+                            .child("选中左侧任务查看详情"),
+                    )
+                    .into_any_element()
+            };
         div()
-            .w(px(theme::DETAILS_WIDTH))
+            .relative()
             .flex_shrink_0()
             .h_full()
+            .w(width)
+            .overflow_hidden()
             .border_l_1()
             .border_color(p.stroke)
-            .flex()
-            .items_center()
-            .justify_center()
+            .child(inner)
             .child(
+                // 左缘 6px 拖拽热区（Argus 详情面板 248–520，双击复位）。
                 div()
-                    .px(px(SPACE_XL))
-                    .text_center()
-                    .text_size(px(FONT_XS))
-                    .text_color(p.muted)
-                    .child("选中左侧任务查看详情"),
+                    .id("details-resize-handle")
+                    .absolute()
+                    .left(px(-3.))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(6.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.details_drag =
+                                Some((f32::from(event.position.x), this.details_width));
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        let Some((start_x, start_width)) = this.details_drag else {
+                            return;
+                        };
+                        let next = (start_width + start_x - f32::from(event.position.x))
+                            .clamp(theme::DETAILS_MIN_WIDTH, theme::DETAILS_MAX_WIDTH);
+                        if (next - this.details_width).abs() > 0.5 {
+                            this.details_width = next;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_details_drag(cx)),
+                    )
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.details_width = theme::DETAILS_WIDTH;
+                            this.end_details_drag(cx);
+                        }
+                    })),
             )
             .into_any_element()
+    }
+
+    /// 结束详情拖拽并落盘宽度；无拖拽时是空操作。
+    fn end_details_drag(&mut self, cx: &mut Context<Self>) {
+        if self.details_drag.take().is_some() {
+            let mut settings = settings::load();
+            settings.details_width = self.details_width;
+            if let Err(error) = settings::save(&settings) {
+                log::warn!("保存详情面板宽度失败：{error}");
+            }
+            cx.notify();
+        }
     }
 
     // ───────────────────────────── 渲染：统计 ─────────────────────────────
@@ -9321,7 +9399,7 @@ impl Render for OrbitApp {
                 .unwrap_or(0);
             log::info!(
                 target: "orbit::geometry",
-                "window={}x{} first_frame_ms={} titlebar={} tabs={} status={} nav={} details={} row={} group_header={}",
+                "window={}x{} first_frame_ms={} titlebar={} tabs={} status={} nav={} details={} row={} group_header={} table_header={}",
                 bounds.size.width,
                 bounds.size.height,
                 first_frame_ms,
@@ -9332,6 +9410,7 @@ impl Render for OrbitApp {
                 theme::DETAILS_WIDTH,
                 ROW_HEIGHT,
                 GROUP_HEADER_HEIGHT,
+                TABLE_HEADER_HEIGHT,
             );
         }
         if !self.menu_probed
@@ -9361,7 +9440,7 @@ impl Render for OrbitApp {
                     self.sidebar(cx)
                 };
                 let content: AnyElement = match self.page {
-                    Page::Todo => self.todo_page(cx),
+                    Page::Todo => self.todo_page(window, cx),
                     Page::Stats => {
                         self.ensure_stats(cx);
                         self.stats_view.clone().into_any_element()
@@ -9530,6 +9609,10 @@ impl Render for OrbitApp {
             .font(theme::fonts::ui_font())
             .text_size(px(FONT_SM))
             .track_focus(&self.focus)
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_details_drag(cx)),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = &event.keystroke.modifiers;

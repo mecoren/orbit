@@ -4,7 +4,7 @@
  *
  * 启动 release 版 orbit-gpui（临时数据目录 + 不透明窗口），读取
  * `ORBIT_GEOMETRY_PROBE=1` 打印的首帧几何，与 Argus 基线逐项比对：
- *   标题栏 48 / 页签 32 / 状态栏 24 / 侧导航 184 / 详情 348 / 行 36 / 分组头 30
+ *   标题栏 48 / 页签 32 / 状态栏 31 / 侧导航 184 / 详情 348 / 行 30 / 分组头 30 / 表头 34
  *
  * 用法：node scripts/check-geometry.mjs [exe路径]
  * 退出码 0 = 全部相等；1 = 缺探针行或数值不符；2 = 可执行文件不存在。
@@ -20,11 +20,12 @@ const dataDir = join(root, "target", "tmp", "geometry-profile");
 const expected = {
   titlebar: 48,
   tabs: 32,
-  status: 24,
+  status: 31,
   nav: 184,
   details: 348,
-  row: 36,
+  row: 30,
   group_header: 30,
+  table_header: 34,
 };
 
 if (!existsSync(exe)) {
@@ -63,7 +64,7 @@ const timer = setTimeout(() => {
 function onData(chunk) {
   buffer += chunk.toString();
   const match = buffer.match(
-    /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=[\d.]+)? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+)/,
+    /window=(\d+)(?:px)?x(\d+)(?:px)?(?: first_frame_ms=[\d.]+)? titlebar=([\d.]+) tabs=([\d.]+) status=([\d.]+) nav=([\d.]+) details=([\d.]+) row=([\d.]+) group_header=([\d.]+) table_header=([\d.]+)/,
   );
   if (!match) return;
   const actual = {
@@ -75,6 +76,7 @@ function onData(chunk) {
     details: Number(match[7]),
     row: Number(match[8]),
     group_header: Number(match[9]),
+    table_header: Number(match[10]),
   };
   const failures = Object.entries(expected)
     .filter(([key, value]) => actual[key] !== value)

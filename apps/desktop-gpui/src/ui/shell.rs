@@ -20,7 +20,7 @@ use super::widgets::{self, icons};
 pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
     div()
         .flex()
-        .items_center()
+        .items_start()
         .h_full()
         .on_mouse_down(MouseButton::Left, |_, _, _| {})
         .child(window_control(
@@ -126,17 +126,14 @@ pub fn nav_row(
     active: bool,
     color: Option<Hsla>,
 ) -> Stateful<Div> {
+    // Argus 侧导航：选中 `hover_strong`（不是 accent_soft），行高 36、圆角 4。
     let bg = if active {
-        palette.accent_soft()
+        palette.hover_strong
     } else {
         palette.hover.opacity(0.)
     };
     let fg = if active { palette.ink } else { palette.muted };
-    let icon_color = color.unwrap_or(if active {
-        palette.accent
-    } else {
-        palette.muted
-    });
+    let icon_color = color.unwrap_or(if active { palette.ink } else { palette.muted });
 
     let label: SharedString = label.into();
     let mut row = div()
@@ -145,17 +142,25 @@ pub fn nav_row(
         .flex()
         .items_center()
         .gap(px(SPACE_MD))
-        .h(px(30.))
+        .h(px(36.))
         .mx(px(theme::NAV_INSET))
         .px(px(SPACE_MD))
-        .rounded(px(6.))
+        .rounded(px(RADIUS))
         .bg(bg)
         .text_color(fg)
         .text_size(px(FONT_SM))
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(label.clone())
-        .hover(move |style| style.bg(palette.hover).text_color(palette.ink))
+        .hover(move |style| {
+            style
+                .bg(if active {
+                    palette.hover_strong
+                } else {
+                    palette.hover
+                })
+                .text_color(palette.ink)
+        })
         .child(widgets::icon(icon_path, ICON_MD, icon_color))
         .child(
             div()
@@ -189,10 +194,10 @@ pub fn nav_row(
             div()
                 .absolute()
                 .left(px(0.))
-                .top(px(7.))
-                .bottom(px(7.))
+                .top(px(10.))
+                .bottom(px(10.))
                 .w(px(3.))
-                .rounded(px(RADIUS_PILL))
+                .rounded(px(2.))
                 .bg(palette.accent),
         );
     }
@@ -220,7 +225,7 @@ pub fn status_item(palette: &Palette, text: impl Into<SharedString>) -> Div {
         .flex()
         .items_center()
         .gap(px(SPACE_SM))
-        .text_size(px(FONT_TINY))
+        .text_size(px(FONT_XS))
         .text_color(palette.faint)
         .child(text)
 }

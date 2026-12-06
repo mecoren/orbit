@@ -30,9 +30,9 @@ pub const CONTROL_SMALL: f32 = 24.;
 /// 中等图标钮 28（标题栏/页签右侧）。
 pub const CONTROL_MEDIUM: f32 = 28.;
 /// 表格行高（任务表 36；Argus 进程表 36 的观感档）。
-pub const ROW_HEIGHT: f32 = 36.;
+pub const ROW_HEIGHT: f32 = 30.;
 /// 表格表头高。
-pub const TABLE_HEADER_HEIGHT: f32 = 30.;
+pub const TABLE_HEADER_HEIGHT: f32 = 34.;
 /// 紧凑表行高（回收站/设置列表）。
 pub const ROW_COMPACT: f32 = 30.;
 /// 设置行高（Argus 设置页 68）。
