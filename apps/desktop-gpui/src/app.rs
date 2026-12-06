@@ -7981,6 +7981,46 @@ impl OrbitApp {
     }
 
     /// 日历密度切换条（月/周/时间轴/年/议程）。
+    /// 手动更新节假日（Tauri 日历设置同入口；成功后 reload 刷新休/班标记）。
+    fn update_holidays_now(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::holiday_api::update_holidays(&pool)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.push_toast(
+                            "节假日已更新".to_string(),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
+                        this.reload(cx);
+                    }
+                    Err(error) => this.push_toast(
+                        format!("节假日更新失败：{error}"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn calendar_mode_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut bar = div()
             .flex()
@@ -8017,6 +8057,13 @@ impl OrbitApp {
             .gap(px(6.))
             .child(bar)
             .child(self.calendar_date_field_toggle(p, cx))
+            .child(
+                widgets::button(p, "cal-holiday-update", "更新节假日", ButtonKind::Ghost)
+                    .h(px(26.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.update_holidays_now(cx)
+                    })),
+            )
             .into_any_element()
     }
 

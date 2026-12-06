@@ -371,8 +371,8 @@ pub struct DetailDrawer {
     reminder_interval_min: i64,
     /// 待删除提醒的行内二次确认（None = 无）。
     reminder_confirm: Option<i64>,
-    comment_input: Entity<InputState>,
-    comment_sub: Option<Subscription>,
+    /// 评论多行输入（Tauri 评论支持换行；Ctrl+Enter 或按钮提交）。
+    comment_input: Entity<TextareaState>,
     /// 单任务活动流（最近 30 条；core `list_task_activity` 倒序）。
     activity: Vec<ActivityLogRow>,
     /// 关联任务的标题（relation.other_task_id → title），只读缓存。
@@ -422,7 +422,7 @@ impl DetailDrawer {
         let reminder_edit_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD HH:mm"));
         let comment_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("写评论，回车提交（Ctrl+Enter）"));
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("写评论，Ctrl+Enter 提交"));
         let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
         let date_picker = cx.new(DatePicker::new);
         let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
@@ -455,7 +455,6 @@ impl DetailDrawer {
             reminder_interval_min: 5,
             reminder_confirm: None,
             comment_input,
-            comment_sub: None,
             activity: Vec::new(),
             relation_titles: Vec::new(),
             relation_input,
@@ -485,16 +484,6 @@ impl DetailDrawer {
         );
         this.subscriptions.push(subscription);
 
-        let comment_sub = cx.subscribe_in(
-            &this.comment_input,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_comment(window, cx);
-                }
-            },
-        );
-        this.comment_sub = Some(comment_sub);
         let relation_sub = cx.subscribe_in(
             &this.relation_input,
             window,
@@ -3423,21 +3412,39 @@ impl DetailDrawer {
         comments = comments.child(
             div()
                 .flex()
-                .items_center()
+                .flex_col()
+                .gap(px(SPACE_XS))
                 .mt(px(SPACE_XS))
-                .h(px(32.))
-                .px(px(SPACE_MD))
-                .rounded(px(theme::RADIUS))
-                .border_1()
-                .border_color(p.stroke)
-                .bg(p.control)
                 .child(
-                    div().flex_1().min_w_0().child(
-                        crate::ui::field::input(&self.comment_input)
-                            .appearance(false)
-                            .bordered(false),
+                    div()
+                        .rounded(px(theme::RADIUS))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .bg(p.control)
+                        .p(px(SPACE_SM))
+                        .child(
+                            Textarea::new(&self.comment_input)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(crate::theme::font(13.))
+                                .h(px(64.)),
+                        ),
+                )
+                .child(
+                    div().flex().items_center().justify_end().child(
+                        widgets::button(p, "comment-submit", "提交评论", ButtonKind::Ghost)
+                            .h(px(28.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.submit_comment(window, cx)
+                            })),
                     ),
-                ),
+                )
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter" && event.keystroke.modifiers.control {
+                        this.submit_comment(window, cx);
+                        cx.stop_propagation();
+                    }
+                })),
         );
 
         let mut activity = div().flex().flex_col().child(Self::section_header(
