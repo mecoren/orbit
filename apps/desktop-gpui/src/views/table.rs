@@ -797,16 +797,34 @@ impl TableView {
         }
 
         let width_start = width;
+        let resize_group: SharedString = format!("col-resize-{}", column.index()).into();
+        let dragging = self.resize.is_some_and(|(col, _, _)| col == column);
         cell = cell.child(
             div()
                 .id(("table-col-resize", column.index()))
                 .absolute()
-                .right(px(-2.5))
+                .right(px(-3.5))
                 .top_0()
                 .bottom_0()
-                .w(px(5.))
+                .w(px(7.))
                 .cursor(CursorStyle::ResizeLeftRight)
-                .hover(move |style| style.bg(palette.accent.opacity(0.35)))
+                .group(resize_group.clone())
+                // Argus：hover 出 2px 强调竖线（表头高度内），拖动期间常显。
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(2.5))
+                        .top(px(2.))
+                        .bottom(px(6.))
+                        .w(px(2.))
+                        .rounded(px(1.))
+                        .bg(palette.accent)
+                        .when(dragging, |line| line.opacity(1.))
+                        .when(!dragging, |line| {
+                            line.opacity(0.)
+                                .group_hover(resize_group.clone(), |style| style.opacity(1.))
+                        }),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
