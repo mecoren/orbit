@@ -174,11 +174,7 @@ pub fn nav_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_weight(FontWeight(if active {
-                    WEIGHT_SEMIBOLD
-                } else {
-                    WEIGHT_MEDIUM
-                }))
+                .font_weight(FontWeight(WEIGHT_MEDIUM))
                 .child(label),
         );
 
