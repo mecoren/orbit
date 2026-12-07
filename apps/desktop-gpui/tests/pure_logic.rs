@@ -1154,3 +1154,55 @@ fn accent_override_changes_palette_accent_and_resets() {
     let restored = theme::Palette::of(false).accent;
     assert_eq!(format!("{restored:?}"), format!("{default_light:?}"));
 }
+
+#[test]
+fn icon_motion_maps_names_and_spans_exact_endpoints() {
+    use orbit_gpui::ui::icon_motion::{Motion, Pose};
+    assert_eq!(Motion::of("settings"), Motion::Spin(-60.));
+    assert_eq!(Motion::of("refresh-cw"), Motion::Spin(-360.));
+    assert_eq!(Motion::of("chevron-down"), Motion::Nudge(0., 2.));
+    assert_eq!(Motion::of("eye"), Motion::Blink);
+    assert_eq!(Motion::of("no-such-icon"), Motion::Pop);
+    assert_eq!(Motion::Spin(-360.).duration().as_millis(), 620);
+    assert_eq!(Motion::Pop.duration().as_millis(), 320);
+
+    // 两端必须精确落在起点/静止：曲线本身会差一丝。
+    assert_eq!(Motion::Swing(-18.).pose(0.0).turn, 0.0);
+    assert_eq!(Motion::Swing(-18.).pose(1.0), Pose::REST);
+    assert_eq!(Motion::Nudge(0., 2.).pose(0.0).shift, (0.0, 0.0));
+    assert_eq!(Motion::Nudge(0., 2.).pose(1.0), Pose::REST);
+    assert_eq!(Motion::Pop.pose(1.0), Pose::REST);
+    assert_eq!(Motion::Blink.pose(1.0), Pose::REST);
+    assert_eq!(Motion::Enter.pose(1.0), Pose::REST);
+    // 中段偏离：箭头轻推在 1/5 进度处离开静止位、末尾回到静止。
+    assert!(Motion::Nudge(0., 2.).pose(0.2).shift.1 > 0.2);
+    assert!(Motion::Nudge(0., 2.).pose(0.99).shift.1.abs() < 0.1);
+    // 眼睛眨是纵向压扁。
+    assert!(Motion::Blink.pose(0.5).scale.1 < 0.3);
+}
+
+#[test]
+fn flips_glide_from_offset_and_compose_interruptions() {
+    use orbit_gpui::ui::flip::{Flips, GLIDE};
+    let flips = Flips::default();
+    let t0 = std::time::Instant::now();
+    assert_eq!(flips.offset("a", t0), 0.0);
+    // 向下移动 10px：`moved` 入参是「新位置 − 旧位置」，offset 取反为正。
+    flips.moved("a", -10.0, t0);
+    assert_eq!(flips.offset("a", t0), 10.0);
+    let mid = flips.offset("a", t0 + GLIDE / 2);
+    assert!(mid > 0.0 && mid < 10.0, "mid glide offset={mid}");
+    assert_eq!(flips.offset("a", t0 + GLIDE), 0.0);
+    assert!(flips.active(t0));
+    assert!(!flips.active(t0 + GLIDE));
+
+    // 中断续播：半程再次向下移动 4px，从当前视觉位置继续（相对新布局再减 4），
+    // 而不是跳回起点。
+    let t1 = t0 + GLIDE / 2;
+    let before = flips.offset("a", t1);
+    flips.moved("a", 4.0, t1);
+    assert!((flips.offset("a", t1) - (before - 4.0)).abs() < 0.01);
+    assert_eq!(flips.offset("a", t1 + GLIDE), 0.0);
+    flips.forget("a");
+    assert_eq!(flips.offset("a", t1), 0.0);
+}

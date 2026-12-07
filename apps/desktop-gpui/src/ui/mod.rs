@@ -12,6 +12,8 @@
 //! - [`shell`] 窗口按钮、页签、导航行、状态栏片段。
 
 pub mod field;
+pub mod flip;
+pub mod icon_motion;
 pub mod menu;
 pub mod motion;
 pub mod segmented;

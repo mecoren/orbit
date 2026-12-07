@@ -222,9 +222,11 @@ pub fn icon_button(
     };
     let hover_fg = if active { palette.accent } else { palette.ink };
 
+    let id: ElementId = id.into();
+    let hover_id = id.clone();
     keyboard_focus(
         div()
-            .id(id)
+            .id(id.clone())
             .flex()
             .items_center()
             .justify_center()
@@ -236,7 +238,14 @@ pub fn icon_button(
             .cursor_pointer()
             .hover(move |style| style.bg(hover).text_color(hover_fg))
             .active(move |style| style.bg(palette.press).text_color(hover_fg))
-            .child(glyph(icon_path, ICON_MD)),
+            .on_hover(move |hovered, _, _| {
+                if *hovered {
+                    super::icon_motion::hover(&hover_id);
+                }
+            })
+            .child(super::icon_motion::moving_icon(
+                id, icon_path, ICON_MD, None,
+            )),
         palette.accent,
     )
 }
@@ -247,9 +256,11 @@ pub fn toolbar_icon_button(
     id: impl Into<ElementId>,
     icon_path: &'static str,
 ) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let hover_id = id.clone();
     keyboard_focus(
         div()
-            .id(id)
+            .id(id.clone())
             .flex()
             .items_center()
             .justify_center()
@@ -260,7 +271,14 @@ pub fn toolbar_icon_button(
             .cursor_pointer()
             .hover(|style| style.bg(palette.hover).text_color(palette.ink))
             .active(|style| style.bg(palette.press))
-            .child(glyph(icon_path, ICON_LG)),
+            .on_hover(move |hovered, _, _| {
+                if *hovered {
+                    super::icon_motion::hover(&hover_id);
+                }
+            })
+            .child(super::icon_motion::moving_icon(
+                id, icon_path, ICON_LG, None,
+            )),
         palette.accent,
     )
 }

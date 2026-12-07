@@ -569,12 +569,16 @@ pub struct OrbitApp {
     active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
     /// 行拖拽悬停位置（目标行 id, 是否落在上半区）；未拖拽 = None。
     drag_hover: Option<(i64, bool)>,
-    /// R4 FLIP：拖拽落位后各任务行的起始偏移（px），220ms 动画归零。
-    flip_offsets: HashMap<i64, f32>,
+    /// R4 FLIP：拖拽落位后各任务行的滑行状态（Argus `Flips`，中断可续播）。
+    flip: crate::ui::flip::Flips,
     /// FLIP 动画代次（作为 with_animation 的 key 一部分，重启同一行的动画）。
     flip_generation: u64,
     /// drop 时的行 Y 快照；下一次 reload 落地后据此计算 FLIP 偏移。
     pending_flip: Option<HashMap<i64, f32>>,
+    /// 项目行 FLIP：与任务行同原语、独立坐标系（侧栏树每行 30）。
+    project_flip: crate::ui::flip::Flips,
+    project_flip_generation: u64,
+    pending_project_flip: Option<HashMap<i64, f32>>,
     /// 回收站多选集合与 Shift 区间锚点。
     trash_selected: HashSet<i64>,
     trash_anchor: Option<i64>,
@@ -842,9 +846,12 @@ impl OrbitApp {
             saved_filter_view: None,
             active_filter: None,
             drag_hover: None,
-            flip_offsets: HashMap::new(),
+            flip: crate::ui::flip::Flips::default(),
             flip_generation: 0,
             pending_flip: None,
+            project_flip: crate::ui::flip::Flips::default(),
+            project_flip_generation: 0,
+            pending_project_flip: None,
             trash_selected: HashSet::new(),
             trash_anchor: None,
             geometry_probed: false,
@@ -1767,6 +1774,7 @@ impl OrbitApp {
                     this.settings_loaded = false;
                     // R4 FLIP：拖拽落位后的新排序已落地，按新旧 Y 差启动归位动画。
                     this.prepare_flip();
+                    this.prepare_project_flip();
                     this.sync_views(cx);
                     if this.page == Page::Stats {
                         this.ensure_stats(cx);
@@ -5291,7 +5299,7 @@ impl OrbitApp {
                 ),
             };
         }
-        row.on_mouse_down(
+        row = row.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 let mut menu = MenuItems::default();
@@ -5325,8 +5333,25 @@ impl OrbitApp {
                 );
                 cx.stop_propagation();
             }),
-        )
-        .into_any_element()
+        );
+        // R4 FLIP：项目拖拽落位后，行从旧 Y 滑到新 Y（与任务行同原语）。
+        let now = std::time::Instant::now();
+        let offset = self.project_flip.offset(&id.to_string(), now);
+        if offset.abs() > 0.01 {
+            let key = self
+                .project_flip_generation
+                .wrapping_mul(1_000_003)
+                .wrapping_add(id as u64);
+            return row
+                .with_animation(
+                    ("project-flip-settle", key),
+                    Animation::new(motion::duration(std::time::Duration::from_millis(220)))
+                        .with_easing(motion::ease_out()),
+                    move |row, progress| row.top(px(offset * (1.0 - progress))),
+                )
+                .into_any_element();
+        }
+        row.into_any_element()
     }
 
     /// 已归档项目行：与项目行同版式（缩进一档），行尾常驻「恢复」图标。
@@ -7072,19 +7097,67 @@ impl OrbitApp {
             return;
         };
         let after = self.task_row_positions();
-        let mut offsets = HashMap::new();
+        let now = std::time::Instant::now();
+        let mut started = false;
         for (id, old_y) in before {
             let Some(new_y) = after.get(&id) else {
                 continue;
             };
             let delta = old_y - *new_y;
             if delta.abs() > 0.5 {
-                offsets.insert(id, delta);
+                // `Flips::moved` 的入参是「新位置 − 旧位置」；中断续播由它负责，
+                // 上一段没滑完就从当前视觉位置继续。
+                self.flip.moved(&id.to_string(), *new_y - old_y, now);
+                started = true;
             }
         }
-        if !offsets.is_empty() {
-            self.flip_offsets = offsets;
+        if started {
             self.flip_generation = self.flip_generation.wrapping_add(1);
+        }
+    }
+
+    /// 侧栏当前项目行的 Y（每行 30，按项目树展平顺序）。
+    fn project_row_positions(&self) -> HashMap<i64, f32> {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return HashMap::new();
+        };
+        let tree = crate::project_tree::build_project_tree(&snapshot.projects);
+        let collapsed_uuids: HashSet<&str> = snapshot
+            .projects
+            .iter()
+            .filter(|project| self.collapsed_projects.contains(&project.id))
+            .map(|project| project.uuid.as_str())
+            .collect();
+        let flat = crate::project_tree::flatten_project_tree(&tree, &|uuid| {
+            collapsed_uuids.contains(uuid)
+        });
+        flat.iter()
+            .enumerate()
+            .map(|(index, node)| (node.project.id, index as f32 * 30.))
+            .collect()
+    }
+
+    /// 项目拖拽落位后的 FLIP：与任务行同口径（新位置 − 旧位置，中断续播）。
+    fn prepare_project_flip(&mut self) {
+        let Some(before) = self.pending_project_flip.take() else {
+            return;
+        };
+        let after = self.project_row_positions();
+        let now = std::time::Instant::now();
+        let mut started = false;
+        for (id, old_y) in before {
+            let Some(new_y) = after.get(&id) else {
+                continue;
+            };
+            let delta = old_y - *new_y;
+            if delta.abs() > 0.5 {
+                self.project_flip
+                    .moved(&id.to_string(), *new_y - old_y, now);
+                started = true;
+            }
+        }
+        if started {
+            self.project_flip_generation = self.project_flip_generation.wrapping_add(1);
         }
     }
 
@@ -7108,6 +7181,8 @@ impl OrbitApp {
         let parent_changed = plan.kind != crate::project_tree::ProjectDropKind::Reorder;
         let parent_uuid = plan.parent_uuid;
         let order = plan.order;
+        // R4 FLIP：项目行落位前记录各行的 Y，reload 落地后按新旧位移滑回。
+        self.pending_project_flip = Some(self.project_row_positions());
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -7783,21 +7858,23 @@ impl OrbitApp {
         };
         // R4 FLIP：落位后的行从旧位置滑回（虚拟列表没有重排动画通道，用相对
         // 偏移近似；220ms 收敛到 0，减少动效时直接落位）。
-        if layout == TableLayout::List
-            && let Some(delta) = self.flip_offsets.get(&id).copied()
-        {
-            let key = self
-                .flip_generation
-                .wrapping_mul(1_000_003)
-                .wrapping_add(id as u64);
-            return row
-                .with_animation(
-                    ("flip-settle", key),
-                    Animation::new(motion::duration(std::time::Duration::from_millis(220)))
-                        .with_easing(motion::ease_out()),
-                    move |row, progress| row.top(px(delta * (1.0 - progress))),
-                )
-                .into_any_element();
+        if layout == TableLayout::List {
+            let now = std::time::Instant::now();
+            let offset = self.flip.offset(&id.to_string(), now);
+            if offset.abs() > 0.01 {
+                let key = self
+                    .flip_generation
+                    .wrapping_mul(1_000_003)
+                    .wrapping_add(id as u64);
+                return row
+                    .with_animation(
+                        ("flip-settle", key),
+                        Animation::new(motion::duration(std::time::Duration::from_millis(220)))
+                            .with_easing(motion::ease_out()),
+                        move |row, progress| row.top(px(offset * (1.0 - progress))),
+                    )
+                    .into_any_element();
+            }
         }
         row.into_any_element()
     }
