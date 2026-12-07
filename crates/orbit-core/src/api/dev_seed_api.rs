@@ -52,8 +52,8 @@ pub const SEED_UUID_PREFIX: &str = "dev-seed-";
 /// 测试数据的标题前缀：让用户一眼区分示例数据与手工数据
 pub const SEED_TITLE_PREFIX: &str = "【示例】";
 
-/// 单次生成的任务条数上限（防手滑把开发库写成十万行）
-pub const MAX_TASKS: i64 = 20_000;
+/// 单次生成的任务条数上限（防手滑把开发库写成十万行；50k 供 GPUI P7 压测档）
+pub const MAX_TASKS: i64 = 50_000;
 
 const DAY_MS: i64 = 86_400_000;
 const HOUR_MS: i64 = 3_600_000;
