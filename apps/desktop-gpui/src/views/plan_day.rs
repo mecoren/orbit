@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 use orbit_core::api::day_planner_api;
 use orbit_core::api::day_planner_api::{
-    ApplySlotInput, DayPlan, DayPlanPrefs, PlanSlot, UnscheduledTask,
+    AppliedRow, ApplySlotInput, DayPlan, DayPlanPrefs, PlanSlot, UnscheduledTask,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
@@ -40,7 +40,7 @@ const SLOT_ROW_HEIGHT: f32 = 44.;
 #[derive(Debug, Clone)]
 pub enum PlanDayEvent {
     /// 已应用排程（宿主应 reload 并关闭弹层）。
-    Applied(usize),
+    Applied(Vec<AppliedRow>),
     /// 用户关闭（取消 / 点遮罩 / Esc）。
     Closed,
 }
@@ -362,9 +362,8 @@ impl PlanDayDialog {
                 this.applying = false;
                 match result {
                     Ok(applied) => {
-                        let count = applied.applied.len();
                         this.open = false;
-                        cx.emit(PlanDayEvent::Applied(count));
+                        cx.emit(PlanDayEvent::Applied(applied.applied));
                     }
                     Err(error) => this.message = Some(error.into()),
                 }

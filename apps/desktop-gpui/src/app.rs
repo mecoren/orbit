@@ -1732,8 +1732,30 @@ impl OrbitApp {
             let sub = cx.subscribe(
                 &view,
                 |this, _dialog, event: &PlanDayEvent, cx| match event {
-                    PlanDayEvent::Applied(count) => {
-                        this.notice = Some(format!("已应用 {count} 个排程槽位").into());
+                    PlanDayEvent::Applied(rows) => {
+                        this.notice = Some(format!("已应用 {} 个排程槽位", rows.len()).into());
+                        if !rows.is_empty() {
+                            let patches: Vec<(i64, TodoTaskUpdateInput)> = rows
+                                .iter()
+                                .map(|row| {
+                                    (
+                                        row.task_id,
+                                        TodoTaskUpdateInput {
+                                            my_day_date: Some(row.prev_my_day_date),
+                                            start_date: Some(row.prev_start_date),
+                                            ..service::empty_task_update()
+                                        },
+                                    )
+                                })
+                                .collect();
+                            this.arm_undo_entry(
+                                UndoKind::BatchRestoreFields {
+                                    patches,
+                                    label: "应用排程".to_string(),
+                                },
+                                cx,
+                            );
+                        }
                         this.reload(cx);
                     }
                     PlanDayEvent::Closed => cx.notify(),
