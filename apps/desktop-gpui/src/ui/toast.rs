@@ -24,6 +24,32 @@ pub enum ToastKind {
     Error,
 }
 
+/// Toast 上的动作钮（推迟提醒/查看任务等）；点击先收卡再执行。
+#[derive(Clone)]
+pub struct ToastActionItem {
+    pub label: SharedString,
+    pub danger: bool,
+    pub action: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl ToastActionItem {
+    pub fn new(
+        label: impl Into<SharedString>,
+        action: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            danger: false,
+            action: std::rc::Rc::new(action),
+        }
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
 impl ToastKind {
     fn icon(self) -> &'static str {
         match self {
@@ -42,11 +68,15 @@ impl ToastKind {
 }
 
 /// 一条 Toast 的运行态。时长字段由壳层 tick 递减，纯数据便于单测。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ToastEntry {
     pub id: u64,
     pub text: SharedString,
     pub kind: ToastKind,
+    /// 可选标题（提醒到期等两行结构）。
+    pub title: Option<SharedString>,
+    /// 卡内动作钮。
+    pub actions: Vec<ToastActionItem>,
     /// 指针悬停时暂停倒计时。
     pub hovered: bool,
     /// 已进入 167ms 退场。
@@ -63,13 +93,34 @@ impl ToastEntry {
             id,
             text: text.into(),
             kind,
+            title: None,
+            actions: Vec::new(),
             hovered: false,
             leaving: false,
             remaining_ms: 5000,
             leave_ms: 167,
         }
     }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn action(mut self, action: ToastActionItem) -> Self {
+        self.actions.push(action);
+        self
+    }
+
+    /// 覆盖停留时长（提醒到期卡 10s，普通卡 5s）。
+    pub fn dwell(mut self, ms: u32) -> Self {
+        self.remaining_ms = ms;
+        self
+    }
 }
+
+/// 关闭回调（点 × 或动作钮后收卡）。
+pub type DismissHandler = std::rc::Rc<dyn Fn(u64, &mut Window, &mut App)>;
 
 /// 按文案归类：失败/错误 → 错误，已/成功 → 成功，其余信息。
 ///
@@ -104,11 +155,24 @@ pub fn advance(entries: &mut Vec<ToastEntry>, dt_ms: u32) {
     entries.retain(|toast| !(toast.leaving && toast.leave_ms == 0));
 }
 
-/// 单条 Toast 卡面。`on_hover` 收到 `(id, hovered)`，由壳层暂停/恢复倒计时。
-pub fn card(palette: &Palette, entry: &ToastEntry, on_hover: HoverHandler) -> AnyElement {
+/// 单条 Toast 卡面。`on_hover` 收到 `(id, hovered)`，由壳层暂停/恢复倒计时；
+/// `on_dismiss` 在点 × 或动作钮时先收卡。
+pub fn card(
+    palette: &Palette,
+    entry: &ToastEntry,
+    on_hover: HoverHandler,
+    on_dismiss: DismissHandler,
+) -> AnyElement {
     let p = *palette;
     let id = entry.id;
     let handler = on_hover.clone();
+    let dismiss = on_dismiss.clone();
+    let close = on_dismiss.clone();
+    let actions: Vec<(SharedString, bool, std::rc::Rc<dyn Fn(&mut Window, &mut App)>)> = entry
+        .actions
+        .iter()
+        .map(|item| (item.label.clone(), item.danger, item.action.clone()))
+        .collect();
     let card = div()
         .id(("toast", id))
         .relative()
@@ -138,8 +202,63 @@ pub fn card(palette: &Palette, entry: &ToastEntry, on_hover: HoverHandler) -> An
             div()
                 .flex_1()
                 .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
                 .line_height(relative(1.5))
-                .child(entry.text.clone()),
+                .when_some(entry.title.clone(), |body, title| {
+                    body.child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                })
+                .child(entry.text.clone())
+                .when(!actions.is_empty(), |body| {
+                    body.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .mt(px(4.))
+                            .children(actions.iter().enumerate().map(|(index, (label, danger, action))| {
+                                let dismiss = dismiss.clone();
+                                let action = action.clone();
+                                widgets::button_small(
+                                    &p,
+                                    SharedString::from(format!("toast-action-{id}-{index}")),
+                                    label.clone(),
+                                    if *danger {
+                                        widgets::ButtonKind::DangerGhost
+                                    } else {
+                                        widgets::ButtonKind::Ghost
+                                    },
+                                )
+                                .on_click(move |_, window, cx| {
+                                    dismiss(id, window, cx);
+                                    action(window, cx);
+                                })
+                            })),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .id(("toast-close", id))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded(px(crate::theme::RADIUS))
+                .role(Role::Button)
+                .aria_label("关闭提示")
+                .cursor_pointer()
+                .hover(move |style| style.bg(p.hover))
+                .on_click(move |_, window, cx| {
+                    close(id, window, cx);
+                })
+                .child(widgets::icon(widgets::icons::X, 14., p.muted)),
         );
 
     let panel = if entry.leaving {

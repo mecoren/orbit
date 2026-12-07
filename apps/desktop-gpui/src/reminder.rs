@@ -35,6 +35,39 @@ static OPEN_TASK_REQUEST: AtomicI64 = AtomicI64::new(0);
 /// 已通知去重集合（bounded: NOTIFIED_MAX 条，超限丢最小键）。
 static NOTIFIED: Mutex<BTreeSet<(i64, i64)>> = Mutex::new(BTreeSet::new());
 
+/// 窗口可见时的站内 Toast 队列（bounded: 4 条，超限丢最旧；UI 轮询取走）。
+static DUE_TOASTS: Mutex<Vec<orbit_core::api::todo_api::DueReminderRow>> =
+    Mutex::new(Vec::new());
+
+const DUE_TOAST_MAX: usize = 4;
+
+fn due_toast_guard() -> std::sync::MutexGuard<
+    'static,
+    Vec<orbit_core::api::todo_api::DueReminderRow>,
+> {
+    DUE_TOASTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn push_due_toast(row: orbit_core::api::todo_api::DueReminderRow) {
+    let mut guard = due_toast_guard();
+    if guard.len() >= DUE_TOAST_MAX {
+        guard.remove(0);
+    }
+    guard.push(row);
+}
+
+/// 取走一条待展示的到期提醒（窗口可见时由 UI 轮询）。
+pub fn take_due_toast() -> Option<orbit_core::api::todo_api::DueReminderRow> {
+    let mut guard = due_toast_guard();
+    if guard.is_empty() {
+        None
+    } else {
+        Some(guard.remove(0))
+    }
+}
+
 fn notified_guard() -> std::sync::MutexGuard<'static, BTreeSet<(i64, i64)>> {
     NOTIFIED
         .lock()
@@ -105,6 +138,7 @@ async fn poll_once(pool: &SqlitePool, handle: &tokio::runtime::Handle) {
         .await;
 
         notify_system(handle.clone(), pool.clone(), row.clone());
+        push_due_toast(row.clone());
 
         let _ = orbit_core::api::todo_api::advance_fired_reminder(pool, &row).await;
         insert_notified(key);
@@ -250,6 +284,17 @@ fn fmt_time(ms: i64) -> String {
         .single()
         .map(|dt| dt.format("%H:%M").to_string())
         .unwrap_or_default()
+}
+
+/// 站内提醒卡副标题：与系统通知正文同口径（持续提醒标注间隔与停止条件）。
+pub fn due_toast_text(row: &orbit_core::api::todo_api::DueReminderRow) -> String {
+    let time = fmt_time(row.remind_at);
+    if row.is_constant != 0 {
+        let minutes = (row.constant_interval_ms.max(60_000) / 60_000).max(1);
+        format!("持续提醒 · 每 {minutes} 分钟 · 完成后停止 · {time}")
+    } else {
+        format!("待办提醒 · {time}")
+    }
 }
 
 /// 首次「关闭到托盘」的系统提示（只提示一次，设置里保留说明）。

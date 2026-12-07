@@ -1199,6 +1199,10 @@ impl OrbitApp {
                     this.update_in(cx, |this, window, cx| this.reveal_task(task_id, window, cx))
                         .ok();
                 }
+                if let Some(row) = crate::reminder::take_due_toast() {
+                    this.update_in(cx, |this, window, cx| this.show_due_toast(row, window, cx))
+                        .ok();
+                }
                 if crate::scheduler::take_key_mismatch() {
                     this.update_in(cx, |this, window, cx| {
                         // 后台同步命中 KeyMismatch：直接落到设置-同步并展开恢复浮层
@@ -2676,20 +2680,32 @@ impl OrbitApp {
         }
     }
 
-    /// 推入一条 Argus Toast（最多 3 条，超出丢最旧）。
+    /// 推入一条 Argus Toast（最多 4 条；超出让最旧一条播 167ms 退场，不硬丢）。
     fn push_toast(
         &mut self,
         text: impl Into<SharedString>,
         kind: crate::ui::toast::ToastKind,
         cx: &mut Context<Self>,
     ) {
+        self.push_toast_entry(crate::ui::toast::ToastEntry::new(0, text, kind), cx);
+    }
+
+    /// 推入带标题/动作的 Toast（提醒到期等）。
+    fn push_toast_entry(
+        &mut self,
+        mut entry: crate::ui::toast::ToastEntry,
+        cx: &mut Context<Self>,
+    ) {
         self.toast_seq += 1;
-        let id = self.toast_seq;
-        self.toasts
-            .push(crate::ui::toast::ToastEntry::new(id, text, kind));
-        if self.toasts.len() > 3 {
-            self.toasts.remove(0);
+        entry.id = self.toast_seq;
+        if self.toasts.len() >= 4
+            && let Some(oldest) = self.toasts.iter_mut().find(|toast| !toast.leaving)
+        {
+            oldest.leaving = true;
+            oldest.leave_ms = 167;
+            oldest.hovered = false;
         }
+        self.toasts.push(entry);
         if !self.toast_ticker {
             self.toast_ticker = true;
             cx.spawn(async move |this, cx| {
@@ -2716,6 +2732,101 @@ impl OrbitApp {
             })
             .detach();
         }
+    }
+
+    /// 立即收掉一条 Toast（点 × / 动作钮）。
+    fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toasts.retain(|toast| toast.id != id);
+        cx.notify();
+    }
+
+    /// 到期提醒站内卡（窗口可见时；系统通知之外的交互补充，Tauri 同语义）。
+    fn show_due_toast(
+        &mut self,
+        row: orbit_core::api::todo_api::DueReminderRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !window.is_visible() {
+            return;
+        }
+        let entity = cx.entity().downgrade();
+        let mut entry = crate::ui::toast::ToastEntry::new(
+            0,
+            crate::reminder::due_toast_text(&row),
+            crate::ui::toast::ToastKind::Info,
+        )
+        .title(row.title.clone())
+        .dwell(10_000);
+        let view = entity.clone();
+        let task_id = row.task_id;
+        entry = entry.action(crate::ui::toast::ToastActionItem::new(
+            "查看任务",
+            move |window, cx| {
+                view.update(cx, |this, cx| this.reveal_task(task_id, window, cx))
+                    .ok();
+            },
+        ));
+        for (label, minutes) in [
+            ("推迟 10 分钟", 10i64),
+            ("推迟 30 分钟", 30),
+            ("推迟 1 小时", 60),
+        ] {
+            let view = entity.clone();
+            let row = row.clone();
+            entry = entry.action(crate::ui::toast::ToastActionItem::new(
+                label,
+                move |_window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.snooze_due_reminder(row.clone(), minutes, cx)
+                    })
+                    .ok();
+                },
+            ));
+        }
+        self.push_toast_entry(entry, cx);
+    }
+
+    /// 站内提醒「推迟」：删旧建新，成功后回一条普通 Toast。
+    fn snooze_due_reminder(
+        &mut self,
+        row: orbit_core::api::todo_api::DueReminderRow,
+        minutes: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        let input = orbit_core::models::business::TodoReminderCreateInput {
+            task_id: row.task_id,
+            remind_at: row.remind_at + minutes * 60_000,
+            is_constant: row.is_constant,
+            constant_interval_ms: row.constant_interval_ms,
+        };
+        let title = row.title.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::snooze_reminder(&pool, row.id, input).await })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(_)) => this.push_toast(
+                        format!("已推迟：{title}"),
+                        crate::ui::toast::ToastKind::Success,
+                        cx,
+                    ),
+                    _ => this.push_toast(
+                        "推迟失败，请稍后重试",
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Toast 倒计时 tick：悬停暂停；停留 3s 后 167ms 退场，再移除。
@@ -6408,6 +6519,13 @@ impl OrbitApp {
                     .update(cx, |this, cx| this.set_toast_hover(id, hovered, cx))
                     .ok();
             });
+        let entity = cx.entity().downgrade();
+        let on_dismiss: crate::ui::toast::DismissHandler =
+            std::rc::Rc::new(move |id, _window, cx| {
+                entity
+                    .update(cx, |this, cx| this.dismiss_toast(id, cx))
+                    .ok();
+            });
         div()
             .absolute()
             .right(px(20.))
@@ -6416,11 +6534,9 @@ impl OrbitApp {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children(
-                self.toasts
-                    .iter()
-                    .map(|toast| crate::ui::toast::card(p, toast, on_hover.clone())),
-            )
+            .children(self.toasts.iter().map(|toast| {
+                crate::ui::toast::card(p, toast, on_hover.clone(), on_dismiss.clone())
+            }))
             .into_any_element()
     }
 

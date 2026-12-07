@@ -583,6 +583,29 @@ pub async fn create_reminder(
     .map_err(|e| e.to_string())
 }
 
+/// 站内提醒「推迟」：删旧建新，沿用原持续提醒属性。
+pub async fn snooze_reminder(
+    pool: &SqlitePool,
+    id: i64,
+    input: TodoReminderCreateInput,
+) -> Result<i64, String> {
+    business_api::delete_todo_reminder(pool, id)
+        .await
+        .map_err(|e| e.to_string())?;
+    business_api::create_todo_reminder(pool, &input)
+        .await
+        .map(|row| row.id)
+        .map_err(|e| e.to_string())
+}
+
+/// 站内提醒「完成」：复用 core 完成实例（重复任务续排同样下沉）。
+pub async fn complete_reminder_task(pool: &SqlitePool, task_id: i64) -> Result<(), String> {
+    orbit_core::api::todo_api::complete_todo_task(pool, task_id)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// 给任务追加一条评论（右键「添加评论」）。
 pub async fn create_comment(
     pool: &SqlitePool,
