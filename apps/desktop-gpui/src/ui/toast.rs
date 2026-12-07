@@ -213,38 +213,36 @@ pub fn card(
                 .gap(px(2.))
                 .line_height(relative(1.5))
                 .when_some(entry.title.clone(), |body, title| {
-                    body.child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    )
+                    body.child(div().font_weight(FontWeight::MEDIUM).child(title))
                 })
                 .child(entry.text.clone())
                 .when(!actions.is_empty(), |body| {
                     body.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .mt(px(4.))
-                            .children(actions.iter().enumerate().map(|(index, (label, danger, action))| {
-                                let dismiss = dismiss.clone();
-                                let action = action.clone();
-                                widgets::button_small(
-                                    &p,
-                                    SharedString::from(format!("toast-action-{id}-{index}")),
-                                    label.clone(),
-                                    if *danger {
-                                        widgets::ButtonKind::DangerGhost
-                                    } else {
-                                        widgets::ButtonKind::Ghost
-                                    },
-                                )
-                                .on_click(move |_, window, cx| {
-                                    dismiss(id, window, cx);
-                                    action(window, cx);
-                                })
-                            })),
+                        div().flex().flex_wrap().gap(px(6.)).mt(px(4.)).children(
+                            actions
+                                .iter()
+                                .enumerate()
+                                .map(|(index, (label, danger, action))| {
+                                    let dismiss = dismiss.clone();
+                                    let action = action.clone();
+                                    widgets::button_small(
+                                        &p,
+                                        SharedString::from(format!("toast-action-{id}-{index}")),
+                                        label.clone(),
+                                        if *danger {
+                                            widgets::ButtonKind::DangerGhost
+                                        } else {
+                                            widgets::ButtonKind::Ghost
+                                        },
+                                    )
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            dismiss(id, window, cx);
+                                            action(window, cx);
+                                        },
+                                    )
+                                }),
+                        ),
                     )
                 }),
         )

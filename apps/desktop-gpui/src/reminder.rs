@@ -36,15 +36,12 @@ static OPEN_TASK_REQUEST: AtomicI64 = AtomicI64::new(0);
 static NOTIFIED: Mutex<BTreeSet<(i64, i64)>> = Mutex::new(BTreeSet::new());
 
 /// 窗口可见时的站内 Toast 队列（bounded: 4 条，超限丢最旧；UI 轮询取走）。
-static DUE_TOASTS: Mutex<Vec<orbit_core::api::todo_api::DueReminderRow>> =
-    Mutex::new(Vec::new());
+static DUE_TOASTS: Mutex<Vec<orbit_core::api::todo_api::DueReminderRow>> = Mutex::new(Vec::new());
 
 const DUE_TOAST_MAX: usize = 4;
 
-fn due_toast_guard() -> std::sync::MutexGuard<
-    'static,
-    Vec<orbit_core::api::todo_api::DueReminderRow>,
-> {
+fn due_toast_guard()
+-> std::sync::MutexGuard<'static, Vec<orbit_core::api::todo_api::DueReminderRow>> {
     DUE_TOASTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

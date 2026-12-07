@@ -2227,10 +2227,12 @@ impl DetailDrawer {
                         "立即同步",
                         widgets::ButtonKind::Ghost,
                     )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.sync_attachments_now(cx);
-                    })),
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.sync_attachments_now(cx);
+                        },
+                    )),
                 );
             }
 
@@ -3489,11 +3491,7 @@ impl DetailDrawer {
             let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
             if let Some(due) = detail.task.due_date {
                 let day9 = local_hm_on(due, 9, 0);
-                relative.push((
-                    "截止当天 09:00".to_string(),
-                    Some(hm_text(day9)),
-                    day9,
-                ));
+                relative.push(("截止当天 09:00".to_string(), Some(hm_text(day9)), day9));
                 for (label, minutes) in [
                     ("截止前 1 小时", 60i64),
                     ("截止前 30 分钟", 30),

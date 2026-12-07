@@ -874,7 +874,7 @@ impl SettingsPage {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.section_message = Some(format!("正在更新 {year} 年节假日…").into());
+        self.section_message = Some(format!("正在更新 {year} 年节假日…"));
         cx.notify();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -890,10 +890,8 @@ impl SettingsPage {
                 match result {
                     Ok(outcome) => {
                         this.holiday = Some(outcome.meta);
-                        this.section_message = Some(format!(
-                            "{year} 年节假日已更新：{} 天",
-                            outcome.row_count
-                        ));
+                        this.section_message =
+                            Some(format!("{year} 年节假日已更新：{} 天", outcome.row_count));
                         this.holiday_loaded = false;
                         this.load_holidays(cx);
                     }
@@ -3978,29 +3976,27 @@ impl SettingsPage {
             .collect();
         if !year_buttons.is_empty() {
             card = card.child(
-                row_frame(p, false)
-                    .child(label_cell(p, "按年补写"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(SPACE_SM))
-                            .children(year_buttons.into_iter().map(|year| {
-                                widgets::button_small(
-                                    p,
-                                    SharedString::from(format!("holiday-fetch-{year}")),
-                                    SharedString::from(format!("{year}")),
-                                    ButtonKind::Ghost,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _window, cx| {
-                                        this.fetch_holiday_year_now(year, cx)
-                                    },
-                                ))
-                            })),
-                    ),
+                row_frame(p, false).child(label_cell(p, "按年补写")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_SM))
+                        .children(year_buttons.into_iter().map(|year| {
+                            widgets::button_small(
+                                p,
+                                SharedString::from(format!("holiday-fetch-{year}")),
+                                SharedString::from(format!("{year}")),
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.fetch_holiday_year_now(year, cx)
+                                },
+                            ))
+                        })),
+                ),
             );
         }
         card = card.child(
@@ -4390,12 +4386,10 @@ impl SettingsPage {
                     .when(self.confirm_clear_notifications, |row| {
                         row.child(
                             widgets::button(p, "notif-clear-cancel", "取消", ButtonKind::Ghost)
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _window, cx| {
-                                        this.confirm_clear_notifications = false;
-                                        cx.notify();
-                                    },
-                                )),
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_clear_notifications = false;
+                                    cx.notify();
+                                })),
                         )
                         .child(
                             widgets::button(

@@ -1904,12 +1904,7 @@ impl OrbitApp {
             })
             .unwrap_or_default();
         view.update(cx, |dialog, cx| {
-            dialog.open_for_project(
-                project_id,
-                format!("项目回顾 · {title}"),
-                tasks,
-                cx,
-            )
+            dialog.open_for_project(project_id, format!("项目回顾 · {title}"), tasks, cx)
         });
         cx.notify();
     }
@@ -3315,7 +3310,9 @@ impl OrbitApp {
                             let input = TodoTaskUpdateInput {
                                 done: Some(prev_done),
                                 done_at: Some(prev_done_at),
-                                status: Some(if prev_done == 1 { "done" } else { "pending" }.into()),
+                                status: Some(
+                                    if prev_done == 1 { "done" } else { "pending" }.into(),
+                                ),
                                 ..service::empty_task_update()
                             };
                             business_api::update_todo_task(&pool, id, &input)

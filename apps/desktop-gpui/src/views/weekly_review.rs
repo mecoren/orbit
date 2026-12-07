@@ -379,7 +379,8 @@ impl WeeklyReviewDialog {
         .detach();
     }
 
-    fn next_step(&mut self, cx: &mut Context<Self>) {        match self.step.next() {
+    fn next_step(&mut self, cx: &mut Context<Self>) {
+        match self.step.next() {
             Some(next) => {
                 self.step = next;
                 self.message = None;

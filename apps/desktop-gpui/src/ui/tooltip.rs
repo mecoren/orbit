@@ -65,7 +65,12 @@ impl TooltipHost {
         }
     }
 
-    pub fn show(&mut self, text: SharedString, anchor: Bounds<Pixels>, cx: &mut Context<Self>) -> u64 {
+    pub fn show(
+        &mut self,
+        text: SharedString,
+        anchor: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.seq += 1;
         self.state = Some(TooltipState {
             text,
@@ -224,9 +229,7 @@ pub fn trigger_delay<T: 'static>(
                     if token.get() != next {
                         return;
                     }
-                    let seq = host.update(cx, |host, cx| {
-                        host.show(text, bounds.get(), cx)
-                    });
+                    let seq = host.update(cx, |host, cx| host.show(text, bounds.get(), cx));
                     shown.set(seq);
                 })
                 .detach();

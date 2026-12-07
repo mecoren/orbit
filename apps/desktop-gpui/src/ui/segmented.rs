@@ -52,8 +52,12 @@ impl SegmentItem {
     fn width(&self, window: &Window, cx: &App) -> f32 {
         match &self.text {
             Some(text) => {
-                let measured =
-                    f32::from(crate::theme::text_width(text, crate::theme::font(FONT_SM), window, cx));
+                let measured = f32::from(crate::theme::text_width(
+                    text,
+                    crate::theme::font(FONT_SM),
+                    window,
+                    cx,
+                ));
                 (measured + SPACE_XXL).max(ICON_OPTION_WIDTH)
             }
             None => ICON_OPTION_WIDTH,
