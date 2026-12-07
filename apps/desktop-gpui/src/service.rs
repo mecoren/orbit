@@ -177,6 +177,8 @@ pub struct Snapshot {
     pub reminder_task_ids: std::collections::HashSet<i64>,
     pub attachment_task_ids: std::collections::HashSet<i64>,
     pub open_subtask_task_ids: std::collections::HashSet<i64>,
+    /// 有关联（出边）的任务 id 集：列表/表格行内关联徽标。
+    pub relation_task_ids: std::collections::HashSet<i64>,
 }
 
 /// 进程内核心服务：唯一 tokio runtime + 当前数据库连接池。
@@ -377,6 +379,15 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         .await
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
+    let relation_task_ids = orbit_core::api::todo_api::task_dependency_flags(pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .filter(|row| row.relation_count > 0)
+                .map(|row| row.task_id)
+                .collect()
+        })
+        .unwrap_or_default();
 
     Ok(Snapshot {
         // 「全部任务」= 未完成 + 已完成。只算未完成会让完成率算出
@@ -401,6 +412,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         reminder_task_ids,
         attachment_task_ids,
         open_subtask_task_ids,
+        relation_task_ids,
     })
 }
 

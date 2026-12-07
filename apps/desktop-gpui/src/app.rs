@@ -8650,6 +8650,10 @@ impl OrbitApp {
             .snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+        let has_relation = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.relation_task_ids.contains(&id));
         let my_day_today = task
             .my_day_date
             .is_some_and(|day| date_utils::start_of_day(day) == date_utils::start_of_day(now));
@@ -8793,6 +8797,9 @@ impl OrbitApp {
                 }
                 if has_reminder {
                     cell = cell.child(widgets::icon("icons/bell.svg", 12., p.faint));
+                }
+                if has_relation {
+                    cell = cell.child(widgets::icon("icons/link.svg", 12., p.faint));
                 }
                 if task.percent_done > 0. && task.percent_done < 100. {
                     cell = cell.child(
