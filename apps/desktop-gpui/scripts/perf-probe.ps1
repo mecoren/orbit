@@ -3,10 +3,11 @@
 # 用法：powershell -ExecutionPolicy Bypass -File scripts/perf-probe.ps1 `
 #          -Exe target/release/orbit-gpui.exe -DataDir target/tmp/perf-20k -Runs 3
 #
-# 测量口径（与 18j §P6 一致）：
+# 测量口径（与 18j §P6 一致，18m 补双口径）：
 # - 启动 → 窗口可见：外部 Stopwatch + EnumWindows 轮询（与 18h 同口径）；
 # - 窗口出现后 6s 采样工作集/私有内存；
-# - 空闲 CPU：5s 内 TotalProcessorTime 增量；
+# - 空闲 CPU 双口径：`early_idle_cpu_s` = 首帧后 6s 起测 5s（旧口径，含启动
+#   尾活，供历史对照）；`idle_cpu_s` = 首帧后 12s 起测 5s（稳态口径）；
 # - 滚动：PostMessage WM_MOUSEWHEEL ×80（16ms 间隔），同时收集
 #   `ORBIT_FRAME_TRACE=1` 的 render_us 分布（p50/p95/max/长帧）。
 # Argus 需管理员任务管理器助手，未提权会话会直接 exit 0；脚本只记录不可测原因。
@@ -16,6 +17,9 @@ param(
     [string]$DataDir = "target/tmp/perf-20k",
     [int]$Runs = 3,
     [int]$SettleMs = 6000,
+    # 稳态空闲起点（窗口出现后）:启动尾活（首屏索引/同步探针/备份扫描）会污染
+    # 紧贴首帧的 CPU 样本；12s 后才是用户实际驻留时的底座。
+    [int]$IdleSettleMs = 12000,
     [switch]$Argus,
     [string]$ArgusExe = "C:\Develop\project\00_AI\Argus\target\release\argus.exe"
 )
@@ -94,6 +98,14 @@ function Measure-Orbit([int]$run) {
     $cpu0 = $p.TotalProcessorTime.TotalSeconds
     Start-Sleep -Seconds 5
     $p.Refresh()
+    # 紧贴首帧的样本（旧口径）：含启动尾活，仅作与历史台账的对照。
+    $earlyIdle = $p.TotalProcessorTime.TotalSeconds - $cpu0
+    # 稳态空闲（新口径）：等启动尾活排空到窗口出现后 IdleSettleMs 再采 5s。
+    $remaining = $IdleSettleMs - $SettleMs - 5000
+    if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
+    $cpu0 = $p.TotalProcessorTime.TotalSeconds
+    Start-Sleep -Seconds 5
+    $p.Refresh()
     $idleCpu = $p.TotalProcessorTime.TotalSeconds - $cpu0
     $cpu0 = $p.TotalProcessorTime.TotalSeconds
     $rect = $null
@@ -132,6 +144,7 @@ function Measure-Orbit([int]$run) {
         ws_mb = [math]::Round($ws, 1)
         private_mb = [math]::Round($private, 1)
         idle_cpu_s = [math]::Round($idleCpu, 3)
+        early_idle_cpu_s = [math]::Round($earlyIdle, 3)
         scroll_cpu_s = [math]::Round($scrollCpu, 3)
         render_p50_ms = $p50
         render_p95_ms = $p95

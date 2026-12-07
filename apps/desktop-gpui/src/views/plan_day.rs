@@ -61,14 +61,31 @@ pub struct PlanDayDialog {
     /// 工作窗开始/结束输入（分钟，展示为 HH:MM）。
     start_input: Entity<InputState>,
     end_input: Entity<InputState>,
+    /// 午休开始/结束输入。
+    lunch_start_input: Entity<InputState>,
+    lunch_end_input: Entity<InputState>,
+    /// 排程粒度与无时长兜底（分钟）。
+    granularity_minutes: i64,
+    default_task_minutes: i64,
+    /// 是否把逾期任务纳入排程。
+    include_overdue: bool,
+    /// 是否已从 core 读到偏好（读到前不拿默认输入覆盖 core 值）。
+    prefs_loaded: bool,
     /// 今日零点（毫秒）。
     day_start_ms: i64,
 }
+
+/// 排程粒度可选档（与 Tauri 同组）。
+const GRANULARITY_CHOICES: [i64; 5] = [5, 10, 15, 30, 60];
+/// 无时长兜底可选档（与 Tauri 同组）。
+const DEFAULT_MINUTES_CHOICES: [i64; 6] = [15, 30, 45, 60, 90, 120];
 
 impl PlanDayDialog {
     pub fn new(service: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let start = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
         let end = cx.new(|cx| InputState::new(window, cx).placeholder("18:00"));
+        let lunch_start = cx.new(|cx| InputState::new(window, cx).placeholder("12:00"));
+        let lunch_end = cx.new(|cx| InputState::new(window, cx).placeholder("13:00"));
         Self {
             service,
             pool: None,
@@ -80,6 +97,12 @@ impl PlanDayDialog {
             applying: false,
             start_input: start,
             end_input: end,
+            lunch_start_input: lunch_start,
+            lunch_end_input: lunch_end,
+            granularity_minutes: 15,
+            default_task_minutes: 30,
+            include_overdue: true,
+            prefs_loaded: false,
             day_start_ms: 0,
         }
     }
@@ -98,19 +121,65 @@ impl PlanDayDialog {
         self.plan = None;
         self.message = None;
         self.selected.clear();
-        // 默认工作窗 09:00–18:00 回填到输入框，便于用户就地改。
+        self.prefs_loaded = false;
+        // 默认工作窗/午休回填到输入框；core 偏好到达后再覆盖成已保存值。
         let prefs_default = DayPlanPrefs::default();
-        self.start_input.update(cx, |state, cx| {
-            state.set_value(
-                minutes_to_clock(prefs_default.work_start_minute),
-                window,
-                cx,
-            )
-        });
-        self.end_input.update(cx, |state, cx| {
-            state.set_value(minutes_to_clock(prefs_default.work_end_minute), window, cx)
-        });
+        for (input, minute) in [
+            (&self.start_input, prefs_default.work_start_minute),
+            (&self.end_input, prefs_default.work_end_minute),
+            (&self.lunch_start_input, prefs_default.lunch_start_minute),
+            (&self.lunch_end_input, prefs_default.lunch_end_minute),
+        ] {
+            input.update(cx, |state, cx| {
+                state.set_value(minutes_to_clock(minute), window, cx)
+            });
+        }
+        self.granularity_minutes = prefs_default.granularity_minutes;
+        self.default_task_minutes = prefs_default.default_task_minutes;
+        self.include_overdue = prefs_default.include_overdue;
         self.refresh(cx);
+        // 读取已保存偏好并回填控件，再刷新一次预览（首次预览已用 core 值，不会白屏）。
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let prefs = handle
+                .spawn(async move {
+                    day_planner_api::get_day_plan_prefs(&pool)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            let Ok(prefs) = prefs else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                if !this.open {
+                    return;
+                }
+                this.prefs_loaded = true;
+                this.start_input.update(cx, |state, cx| {
+                    state.set_value(minutes_to_clock(prefs.work_start_minute), window, cx)
+                });
+                this.end_input.update(cx, |state, cx| {
+                    state.set_value(minutes_to_clock(prefs.work_end_minute), window, cx)
+                });
+                this.lunch_start_input.update(cx, |state, cx| {
+                    state.set_value(minutes_to_clock(prefs.lunch_start_minute), window, cx)
+                });
+                this.lunch_end_input.update(cx, |state, cx| {
+                    state.set_value(minutes_to_clock(prefs.lunch_end_minute), window, cx)
+                });
+                this.granularity_minutes = prefs.granularity_minutes;
+                this.default_task_minutes = prefs.default_task_minutes;
+                this.include_overdue = prefs.include_overdue;
+                this.refresh(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 关闭弹层（不写库）。
@@ -131,8 +200,14 @@ impl PlanDayDialog {
         self.message = None;
         cx.notify();
 
+        let apply_ui = self.prefs_loaded;
         let start = parse_clock(&self.start_input.read(cx).value());
         let end = parse_clock(&self.end_input.read(cx).value());
+        let lunch_start = parse_clock(&self.lunch_start_input.read(cx).value());
+        let lunch_end = parse_clock(&self.lunch_end_input.read(cx).value());
+        let granularity = self.granularity_minutes;
+        let default_minutes = self.default_task_minutes;
+        let include_overdue = self.include_overdue;
         let day_start_ms = self.day_start_ms;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -141,11 +216,22 @@ impl PlanDayDialog {
                     let mut prefs = day_planner_api::get_day_plan_prefs(&pool)
                         .await
                         .map_err(|error| error.to_string())?;
-                    if let Some(minute) = start {
-                        prefs.work_start_minute = minute;
-                    }
-                    if let Some(minute) = end {
-                        prefs.work_end_minute = minute;
+                    if apply_ui {
+                        if let Some(minute) = start {
+                            prefs.work_start_minute = minute;
+                        }
+                        if let Some(minute) = end {
+                            prefs.work_end_minute = minute;
+                        }
+                        if let Some(minute) = lunch_start {
+                            prefs.lunch_start_minute = minute;
+                        }
+                        if let Some(minute) = lunch_end {
+                            prefs.lunch_end_minute = minute;
+                        }
+                        prefs.granularity_minutes = granularity;
+                        prefs.default_task_minutes = default_minutes;
+                        prefs.include_overdue = include_overdue;
                     }
                     day_planner_api::plan_day(&pool, &prefs, day_start_ms + 1)
                         .await
@@ -177,11 +263,16 @@ impl PlanDayDialog {
         };
         let start = parse_clock(&self.start_input.read(cx).value());
         let end = parse_clock(&self.end_input.read(cx).value());
+        let lunch_start = parse_clock(&self.lunch_start_input.read(cx).value());
+        let lunch_end = parse_clock(&self.lunch_end_input.read(cx).value());
         let (Some(start), Some(end)) = (start, end) else {
             self.message = Some("工作时段格式应为 HH:MM".into());
             cx.notify();
             return;
         };
+        let granularity = self.granularity_minutes;
+        let default_minutes = self.default_task_minutes;
+        let include_overdue = self.include_overdue;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -191,6 +282,15 @@ impl PlanDayDialog {
                         .map_err(|error| error.to_string())?;
                     prefs.work_start_minute = start;
                     prefs.work_end_minute = end;
+                    if let Some(minute) = lunch_start {
+                        prefs.lunch_start_minute = minute;
+                    }
+                    if let Some(minute) = lunch_end {
+                        prefs.lunch_end_minute = minute;
+                    }
+                    prefs.granularity_minutes = granularity;
+                    prefs.default_task_minutes = default_minutes;
+                    prefs.include_overdue = include_overdue;
                     day_planner_api::set_day_plan_prefs(&pool, &prefs)
                         .await
                         .map_err(|error| error.to_string())
@@ -208,6 +308,8 @@ impl PlanDayDialog {
                             )
                             .into(),
                         );
+                        this.prefs_loaded = true;
+                        this.refresh(cx);
                     }
                     Err(error) => this.message = Some(error.into()),
                 }
@@ -360,7 +462,106 @@ impl Render for PlanDayDialog {
                 ),
         );
 
-        // 预览区
+        // 作息细节：午休 / 排程粒度 / 无时长兜底 / 纳入逾期（Tauri 阶段三同组）。
+        let mut prefs_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .w_full()
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("午休"),
+            );
+        for input in [&self.lunch_start_input, &self.lunch_end_input] {
+            prefs_row = prefs_row.child(
+                div()
+                    .w(px(72.))
+                    .h(px(28.))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .px(px(SPACE_SM))
+                    .flex()
+                    .items_center()
+                    .child(
+                        crate::ui::field::input(input)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(crate::theme::font(FONT_XS)),
+                    ),
+            );
+        }
+        prefs_row = prefs_row.child(
+            div()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.faint)
+                .child("粒度"),
+        );
+        for minutes in GRANULARITY_CHOICES {
+            let active = self.granularity_minutes == minutes;
+            prefs_row = prefs_row.child(
+                widgets::button_small(
+                    &p,
+                    ("plan-granularity", minutes as usize),
+                    format!("{minutes}m"),
+                    if active {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.granularity_minutes = minutes;
+                    cx.notify();
+                })),
+            );
+        }
+        prefs_row = prefs_row.child(
+            div()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.faint)
+                .child("无时长"),
+        );
+        for minutes in DEFAULT_MINUTES_CHOICES {
+            let active = self.default_task_minutes == minutes;
+            prefs_row = prefs_row.child(
+                widgets::button_small(
+                    &p,
+                    ("plan-default-minutes", minutes as usize),
+                    format!("{minutes}m"),
+                    if active {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.default_task_minutes = minutes;
+                    cx.notify();
+                })),
+            );
+        }
+        prefs_row = prefs_row.child(
+            widgets::button_small(
+                &p,
+                "plan-include-overdue",
+                "逾期纳入排程",
+                if self.include_overdue {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Ghost
+                },
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.include_overdue = !this.include_overdue;
+                cx.notify();
+            })),
+        );
+        body = body.child(prefs_row);
         let preview: AnyElement = if self.loading {
             div()
                 .h(px(160.))

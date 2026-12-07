@@ -1206,3 +1206,21 @@ fn flips_glide_from_offset_and_compose_interruptions() {
     flips.forget("a");
     assert_eq!(flips.offset("a", t1), 0.0);
 }
+
+#[test]
+fn capacity_hint_matches_tauri_wording() {
+    use orbit_gpui::logic::{CapacityLevel, capacity_hint, capacity_status, format_minutes_short};
+    assert_eq!(format_minutes_short(480), "8h");
+    assert_eq!(format_minutes_short(510), "8h30m");
+    assert_eq!(format_minutes_short(45), "45m");
+    assert_eq!(format_minutes_short(-3), "0m");
+    assert_eq!(capacity_status(100, None).0, CapacityLevel::Unknown);
+    assert_eq!(capacity_status(100, Some(200)).0, CapacityLevel::Ok);
+    assert_eq!(capacity_status(180, Some(200)).0, CapacityLevel::Tight);
+    assert_eq!(capacity_status(200, Some(200)), (CapacityLevel::Over, 0));
+    assert_eq!(capacity_status(230, Some(200)), (CapacityLevel::Over, 30));
+    assert_eq!(capacity_hint(90, None), "今日已排 1h30m");
+    assert_eq!(capacity_hint(230, Some(200)), "今日已排 3h50m · 超出 30m");
+    assert_eq!(capacity_hint(200, Some(200)), "今日已排 3h20m · 已排满");
+    assert_eq!(capacity_hint(90, Some(480)), "今日已排 1h30m / 预算 8h");
+}

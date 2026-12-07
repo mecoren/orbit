@@ -137,6 +137,8 @@ fn main() {
 
             // 每 3 秒把窗口位置/尺寸落盘（关闭前最后一次也可能丢，属可接受近似；
             // 崩溃时也能保留最近一次）。Tauri 壳的 window-state 文件不共用。
+            // M2：只在状态真的变化时写盘——空闲时不再每 3 秒一次原子写+rename。
+            let mut last_saved = window_state::load();
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor()
@@ -147,8 +149,9 @@ fn main() {
                             let _ = handle.update(app, |_view, window, _app| {
                                 // 最小化时 bounds 是 -32000 哨兵，落盘会污染下次启动。
                                 let state = window_state::WindowState::capture(window);
-                                if state.is_plausible() {
+                                if state.is_plausible() && last_saved != Some(state) {
                                     window_state::save(state);
+                                    last_saved = Some(state);
                                 }
                             });
                         }

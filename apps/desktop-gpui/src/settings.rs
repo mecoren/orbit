@@ -59,6 +59,8 @@ pub struct Settings {
     pub accent_color: Option<String>,
     /// 退出前自动同步一次（需已配置云同步；默认开启）。
     pub sync_on_exit: bool,
+    /// 每日容量预算（分钟；None = 未设，只报今日已排量）。
+    pub capacity_minutes: Option<i64>,
 }
 
 impl Default for Settings {
@@ -82,6 +84,7 @@ impl Default for Settings {
             calendar_date_field: "due".into(),
             accent_color: None,
             sync_on_exit: true,
+            capacity_minutes: None,
         }
     }
 }

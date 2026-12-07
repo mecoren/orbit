@@ -779,6 +779,38 @@ impl SettingsPage {
         .detach();
     }
 
+    /// 立即拉取节假日（与日历工具栏「更新节假日」同一 core 入口）。
+    fn update_holidays_now(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.section_message = Some("正在更新节假日…".into());
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::holiday_api::update_holidays(&pool)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(meta) => {
+                        this.holiday = Some(meta);
+                        this.section_message = Some("节假日已更新".into());
+                    }
+                    Err(error) => this.section_message = Some(format!("更新失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 打开自动更新开关后写回 core（保持「是否该自动更新」的既有判据）。
     fn set_holiday_auto(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
@@ -1976,6 +2008,12 @@ impl SettingsPage {
         let handle = self.recovery_password.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
+    }
+
+    /// 后台同步命中 KeyMismatch：切到同步分区并展开恢复浮层（主线程调用）。
+    pub fn show_sync_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_section(SettingsSection::Sync, cx);
+        self.open_recovery(window, cx);
     }
 
     /// 关闭恢复浮层。
@@ -3346,19 +3384,36 @@ impl SettingsPage {
                         ),
                 )
                 .child(
-                    widgets::button(
-                        p,
-                        "settings-holiday-auto",
-                        if auto { "已开启" } else { "已关闭" },
-                        if auto {
-                            ButtonKind::Primary
-                        } else {
-                            ButtonKind::Secondary
-                        },
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_holiday_auto(!auto, cx)
-                    })),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .child(
+                            widgets::button(
+                                p,
+                                "settings-holiday-update",
+                                "立即更新",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.update_holidays_now(cx)
+                            })),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "settings-holiday-auto",
+                                if auto { "自动：已开启" } else { "自动：已关闭" },
+                                if auto {
+                                    ButtonKind::Primary
+                                } else {
+                                    ButtonKind::Secondary
+                                },
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.set_holiday_auto(!auto, cx)
+                            })),
+                        ),
                 ),
         );
         if let Some(message) = &self.section_message {

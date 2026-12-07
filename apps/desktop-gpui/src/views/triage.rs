@@ -25,6 +25,32 @@ use crate::ui::widgets::{self, ButtonKind};
 /// 弹层宽度。
 const SHEET_WIDTH: f32 = 520.;
 
+/// 可撤销的上一个字段动作（Backspace 恢复并把任务拉回队首）。
+struct TriageUndo {
+    task: TodoTaskListItem,
+    field: UndoField,
+}
+
+enum UndoField {
+    Project(Option<i64>),
+    Due(Option<i64>),
+    Priority(i32),
+}
+
+/// 「今天/明天」排期目标毫秒：当日 18:00（与视图创建默认同口径）。
+fn triage_due_ms(day_offset: i64) -> i64 {
+    let local = chrono::Local::now();
+    let day = local.date_naive() + chrono::Duration::days(day_offset);
+    let naive = day
+        .and_hms_opt(18, 0, 0)
+        .unwrap_or_else(|| day.and_hms_opt(0, 0, 0).expect("00:00 合法"));
+    naive
+        .and_local_timezone(chrono::Local)
+        .single()
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| service::local_today_zero() + day_offset * 86_400_000)
+}
+
 /// 分诊事件。
 #[derive(Debug, Clone)]
 pub enum TriageEvent {
@@ -49,6 +75,8 @@ pub struct TriageDialog {
     message: Option<SharedString>,
     /// 已处置计数（给用户反馈「这次分诊处理了 N 条」）。
     handled: usize,
+    /// 最近一次字段动作（Backspace 撤销）。
+    last_undo: Option<TriageUndo>,
     focus: FocusHandle,
 }
 
@@ -64,6 +92,7 @@ impl TriageDialog {
             picking_project: false,
             message: None,
             handled: 0,
+            last_undo: None,
             focus: cx.focus_handle(),
         }
     }
@@ -75,6 +104,7 @@ impl TriageDialog {
         self.picking_project = false;
         self.message = None;
         self.handled = 0;
+        self.last_undo = None;
         self.refresh(cx);
         cx.notify();
     }
@@ -151,25 +181,37 @@ impl TriageDialog {
         let Some(task) = self.current().cloned() else {
             return;
         };
-        self.write_project(task.id, Some(project_id), cx);
+        let undo = TriageUndo {
+            task: task.clone(),
+            field: UndoField::Project(task.project_id),
+        };
+        self.write_project(task.id, Some(project_id), Some(undo), cx);
     }
 
-    /// 定今天：due_date = 今天零点。
+    /// 定今天：due_date = 今天 18:00。
     fn due_today(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self.current().cloned() else {
             return;
         };
-        let due = service::local_today_zero();
-        self.write_due(task.id, Some(due), cx);
+        let due = triage_due_ms(0);
+        let undo = TriageUndo {
+            task: task.clone(),
+            field: UndoField::Due(task.due_date),
+        };
+        self.write_due(task.id, Some(due), Some(undo), cx);
     }
 
-    /// 定明天：due_date = 明天零点。
+    /// 定明天：due_date = 明天 18:00。
     fn due_tomorrow(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self.current().cloned() else {
             return;
         };
-        let due = service::local_today_zero() + 86_400_000;
-        self.write_due(task.id, Some(due), cx);
+        let due = triage_due_ms(1);
+        let undo = TriageUndo {
+            task: task.clone(),
+            field: UndoField::Due(task.due_date),
+        };
+        self.write_due(task.id, Some(due), Some(undo), cx);
     }
 
     /// 清除截止日期。
@@ -177,7 +219,11 @@ impl TriageDialog {
         let Some(task) = self.current().cloned() else {
             return;
         };
-        self.write_due(task.id, None, cx);
+        let undo = TriageUndo {
+            task: task.clone(),
+            field: UndoField::Due(task.due_date),
+        };
+        self.write_due(task.id, None, Some(undo), cx);
     }
 
     /// 优先级循环：无 → 低 → 中 → 高 → 紧急 → 立即 → 无。
@@ -189,10 +235,13 @@ impl TriageDialog {
             return;
         };
         let priority = (task.priority + 1) % 6;
+        let previous = task.priority;
+        let undo_task = task.clone();
+        let task_id = task.id;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let result = handle
-                .spawn(async move { service::set_task_priority(&pool, task.id, priority).await })
+                .spawn(async move { service::set_task_priority(&pool, task_id, priority).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| match result {
@@ -200,6 +249,10 @@ impl TriageDialog {
                     if let Some(task) = this.queue.first_mut() {
                         task.priority = priority;
                     }
+                    this.last_undo = Some(TriageUndo {
+                        task: undo_task,
+                        field: UndoField::Priority(previous),
+                    });
                     this.message = Some(
                         format!(
                             "优先级：{}",
@@ -259,7 +312,13 @@ impl TriageDialog {
         }
     }
 
-    fn write_project(&mut self, task_id: i64, project_id: Option<i64>, cx: &mut Context<Self>) {
+    fn write_project(
+        &mut self,
+        task_id: i64,
+        project_id: Option<i64>,
+        undo: Option<TriageUndo>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -275,6 +334,7 @@ impl TriageDialog {
                         this.queue.retain(|task| task.id != task_id);
                         this.handled += 1;
                         this.picking_project = false;
+                        this.last_undo = undo;
                         cx.emit(TriageEvent::Changed);
                         if this.queue.is_empty() {
                             this.open = false;
@@ -290,7 +350,13 @@ impl TriageDialog {
         .detach();
     }
 
-    fn write_due(&mut self, task_id: i64, due: Option<i64>, cx: &mut Context<Self>) {
+    fn write_due(
+        &mut self,
+        task_id: i64,
+        due: Option<i64>,
+        undo: Option<TriageUndo>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -305,6 +371,7 @@ impl TriageDialog {
                     Ok(()) => {
                         this.queue.retain(|task| task.id != task_id);
                         this.handled += 1;
+                        this.last_undo = undo;
                         cx.emit(TriageEvent::Changed);
                         if this.queue.is_empty() {
                             this.open = false;
@@ -318,6 +385,66 @@ impl TriageDialog {
             .ok();
         })
         .detach();
+    }
+
+    /// Backspace：撤销最近一次字段动作，并把已处置的任务拉回队首。
+    fn undo_last(&mut self, cx: &mut Context<Self>) {
+        let Some(undo) = self.last_undo.take() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        let TriageUndo { task, field } = undo;
+        let task_id = task.id;
+        // 优先级动作不弹出任务：就地恢复；其余动作已弹出，撤销时拉回队首。
+        let previous_priority = match field {
+            UndoField::Priority(previous) => Some(previous),
+            _ => None,
+        };
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    match field {
+                        UndoField::Project(previous) => {
+                            service::set_task_project(&pool, task_id, previous).await
+                        }
+                        UndoField::Due(previous) => {
+                            service::set_task_due(&pool, task_id, previous).await
+                        }
+                        UndoField::Priority(previous) => {
+                            service::set_task_priority(&pool, task_id, previous).await
+                        }
+                    }
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        if let Some(previous) = previous_priority {
+                            if let Some(item) =
+                                this.queue.iter_mut().find(|item| item.id == task_id)
+                            {
+                                item.priority = previous;
+                            }
+                        } else {
+                            this.queue.retain(|item| item.id != task_id);
+                            this.queue.insert(0, task);
+                            this.handled = this.handled.saturating_sub(1);
+                        }
+                        this.message = Some("已撤销上一步".into());
+                        cx.emit(TriageEvent::Changed);
+                    }
+                    Err(error) => this.message = Some(error.into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 }
 
@@ -561,10 +688,36 @@ impl Render for TriageDialog {
             .track_focus(&self.focus)
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, _window, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.close(cx);
-                        cx.stop_propagation();
+                    let key = event.keystroke.key.as_str();
+                    match key {
+                        "escape" => this.close(cx),
+                        // Enter/S 跳过当前条（Tauri 同键位）。
+                        "enter" | "s" => {
+                            if !this.picking_project {
+                                this.skip(cx);
+                            }
+                        }
+                        "t" => this.due_today(cx),
+                        "m" => this.due_tomorrow(cx),
+                        "n" => this.clear_due(cx),
+                        "p" => this.cycle_priority(cx),
+                        "d" => this.delete_current(cx),
+                        "backspace" => this.undo_last(cx),
+                        // 1-9：指派到第 N 个活跃项目（与列表顺序一致）。
+                        digit if digit.len() == 1 => {
+                            if let Some(index) = digit.chars().next().and_then(|c| c.to_digit(10))
+                                && (1..=9).contains(&index)
+                                && let Some(project) = this.projects.get(index as usize - 1)
+                            {
+                                let id = project.id;
+                                this.assign_project(id, cx);
+                            } else {
+                                return;
+                            }
+                        }
+                        _ => return,
                     }
+                    cx.stop_propagation();
                 }),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
@@ -598,6 +751,15 @@ impl Render for TriageDialog {
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child("逐条把未分组任务分到项目或定到今天，清空收件箱。"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(
+                                        "1-9 指派项目 · T 今天 18:00 · M 明天 · N 清除 · \
+                                         P 优先级 · D 删除 · Enter 跳过 · Backspace 撤销",
+                                    ),
                             ),
                     )
                     .child(body)

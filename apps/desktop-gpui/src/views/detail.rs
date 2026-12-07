@@ -22,7 +22,7 @@ use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
-    FONT_LG, FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
+    FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
@@ -349,6 +349,8 @@ pub struct DetailDrawer {
     detail: Option<TodoTaskDetail>,
     projects: Vec<TodoProject>,
     labels: Vec<TodoLabel>,
+    /// 新建标签输入（回车即创建并挂到当前任务）。
+    new_label: Entity<InputState>,
     loading: bool,
     error: Option<String>,
     show_delete_confirm: bool,
@@ -424,6 +426,7 @@ impl DetailDrawer {
         let comment_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("写评论，Ctrl+Enter 提交"));
         let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
+        let new_label = cx.new(|cx| InputState::new(window, cx).placeholder("新建标签，回车添加"));
         let date_picker = cx.new(DatePicker::new);
         let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
         let mut this = Self {
@@ -437,6 +440,7 @@ impl DetailDrawer {
             detail: None,
             projects: Vec::new(),
             labels: Vec::new(),
+            new_label,
             loading: false,
             error: None,
             show_delete_confirm: false,
@@ -483,6 +487,16 @@ impl DetailDrawer {
             },
         );
         this.subscriptions.push(subscription);
+        let label_sub = cx.subscribe_in(
+            &this.new_label,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.create_label_and_attach(window, cx);
+                }
+            },
+        );
+        this.subscriptions.push(label_sub);
 
         let relation_sub = cx.subscribe_in(
             &this.relation_input,
@@ -1107,6 +1121,63 @@ impl DetailDrawer {
             .map(|_| ())
             .map_err(|error| error.to_string())
         });
+    }
+
+    /// 新建标签并立即挂到当前任务（Tauri 标签弹层内的「新建标签」同语义）。
+    fn create_label_and_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.new_label.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        self.new_label
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        const LABEL_COLORS: [&str; 8] = [
+            "#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#14B8A6", "#F97316",
+        ];
+        let color = LABEL_COLORS[self.labels.len() % LABEL_COLORS.len()].to_string();
+        let task_id = self.task_id;
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let label = business_api::create_todo_label(
+                        &pool,
+                        &TodoLabelCreateInput {
+                            title,
+                            hex_color: Some(color),
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    business_api::create_todo_task_label(
+                        &pool,
+                        &TodoTaskLabelCreateInput {
+                            task_id,
+                            label_id: label.id,
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    Ok::<_, String>(label)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(label) => this.labels.push(label),
+                    Err(error) => this.error = Some(format!("新建标签失败：{error}")),
+                }
+                this.reload_detail(cx);
+                this.reload_app(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn detach_label(&mut self, task_label_id: i64, cx: &mut Context<Self>) {
@@ -3012,6 +3083,33 @@ impl DetailDrawer {
             ));
         }
         section = section.child(chips);
+        section = section.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .child(
+                    div()
+                        .w(px(200.))
+                        .rounded(px(theme::RADIUS_SM))
+                        .border_1()
+                        .border_color(p.stroke)
+                        .px(px(SPACE_SM))
+                        .child(
+                            crate::ui::field::input(&self.new_label)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(crate::theme::font(FONT_XS))
+                                .h(px(26.)),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child("回车创建并挂载"),
+                ),
+        );
         section.into_any_element()
     }
 

@@ -49,17 +49,17 @@
 
 | # | 缺口 | Tauri 证据 | GPUI 现状 | 严重度 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| F1 | 批量动作无撤销（Tauri 全部 pushUndo + toast 承诺 Ctrl+Z） | `shared/batch-actions.ts:74-356` | `batch_patch`/`delete_selected` 无 undo | P1 | ⬜ M3 |
-| F2 | 项目回顾「开始回顾」向导缺失 | `review-center.tsx:213` | 只有已回顾/暂缓/周期 | P1 | ⬜ M3 |
-| F3 | 危险确认两段 + 3/5s 时停（回收站清理/清空、备份恢复、重加密） | `trash-page.tsx:273-319`、`sync-section.tsx:2019-2070` | 单次或内联确认 | P1 | ⬜ M3 |
-| F4 | 看板列满 60 条无出口 | `kanban-view.tsx:670-678` | 只显示「60 / N」 | P1 | ⬜ M3 |
-| F5 | 矩阵每格硬截 40 条、无滚动/出口 | `matrix-view.tsx:175-200` | 每格前 40 | P1 | ⬜ M3 |
-| F6 | 分诊键盘流（1-9/T/M/N/P/D/Backspace/Enter/S） | `triage-dialog.tsx:250-292` | 仅 Esc | P1 | ⬜ M3 |
-| F7 | 新建/详情标签弹层不能新建标签 | `task-create-drawer.tsx:1096-1107`、`task-detail-drawer.tsx:1790-1803` | 只能勾选已有 | P1 | ⬜ M3 |
-| F8 | 设置-日历缺手工更新/年份范围/进度取消/缓存明细 | `calendar-section.tsx:241-410` | 仅自动开关 + 元数据 | P1 | ⬜ M3 |
-| F9 | 今日容量预算输入与超载/偏紧提示 | `today-strip.tsx:96-140` | 只显示已排分钟 | P1 | ⬜ M3 |
-| F10 | 规划今天缺午休/粒度/无时长兜底/纳入逾期 | `plan-day-dialog.tsx:271-307` | 仅工作起止 | P1 | ⬜ M3 |
-| F11 | 同步密钥不匹配无提示/自动恢复入口 | `sync-status-button.tsx:120-125` | 后台失败只激活窗口 | P1 | ⬜ M3 |
+| F1 | 批量动作无撤销（Tauri 全部 pushUndo + toast 承诺 Ctrl+Z） | `shared/batch-actions.ts:74-356` | `batch_patch`/`delete_selected` 无 undo | P1 | ✅ M3 |
+| F2 | 项目回顾「开始回顾」向导缺失 | `review-center.tsx:213` | 只有已回顾/暂缓/周期 | P1 | ✅ M3 |
+| F3 | 危险确认两段 + 3/5s 时停（回收站清理/清空、备份恢复、重加密） | `trash-page.tsx:273-319`、`sync-section.tsx:2019-2070` | 单次或内联确认 | P1 | ✅ M3 |
+| F4 | 看板列满 60 条无出口 | `kanban-view.tsx:670-678` | 只显示「60 / N」 | P1 | ✅ M3 |
+| F5 | 矩阵每格硬截 40 条、无滚动/出口 | `matrix-view.tsx:175-200` | 每格前 40 | P1 | ✅ M3 |
+| F6 | 分诊键盘流（1-9/T/M/N/P/D/Backspace/Enter/S） | `triage-dialog.tsx:250-292` | 仅 Esc | P1 | ✅ M3 |
+| F7 | 新建/详情标签弹层不能新建标签 | `task-create-drawer.tsx:1096-1107`、`task-detail-drawer.tsx:1790-1803` | 只能勾选已有 | P1 | ✅ M3 |
+| F8 | 设置-日历缺手工更新/年份范围/进度取消/缓存明细 | `calendar-section.tsx:241-410` | 仅自动开关 + 元数据 | P1 | ✅ M3 |
+| F9 | 今日容量预算输入与超载/偏紧提示 | `today-strip.tsx:96-140` | 只显示已排分钟 | P1 | ✅ M3 |
+| F10 | 规划今天缺午休/粒度/无时长兜底/纳入逾期 | `plan-day-dialog.tsx:271-307` | 仅工作起止 | P1 | ✅ M3 |
+| F11 | 同步密钥不匹配无提示/自动恢复入口 | `sync-status-button.tsx:120-125` | 后台失败只激活窗口 | P1 | ✅ M3 |
 | F12 | 表格缺标签/时长列；多选态勾选框不切换 | `task-table-view.tsx:125-132,620-650` | 固定 8 列、多选仍显示完成框 | P2 | ⬜ M4 |
 | F13 | 列表行缺我的一天快捷钮/提醒/关联/子任务徽标/全部标签 | `task-list-view.tsx:1205-1295` | 主标签 + 截止/优先级/项目 | P2 | ⬜ M4 |
 | F14 | 日历右栏行缺元信息、空态无新建 | `calendar-view.tsx:1465-1520,1015-1025` | 标题 + 勾选 | P2 | ⬜ M4 |
@@ -88,12 +88,12 @@
 
 | # | 缺口 | Argus 证据 | orbit 现状 | 预估收益 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| P1 | 稳态空闲口径失真（探针 6s 即测，混入启动尾活） | — | 6s 口径 0.67–0.80s/5s vs 12s 后 0.094s/5s | 口径修正 | ⬜ M2 |
-| P2 | **写后整快照 reload 双跑**：写路径显式 reload + 事件泵 250ms 再 reload | `backend.rs:80-130,412-476`（按命令合并） | `app.rs:1814-1839` + `:1227-1243`，单飞不去重串行两次 | 每次写省 20–60ms 后台 + 10–20ms UI | ⬜ M2 |
-| P3 | overview 每轮 5 次、core 每次两次全表聚合 | 派生自单份快照 | `service.rs:278-290`、core `generic_repo.rs:513-548` | 5–15ms/次 | ⬜ M2 |
-| P4 | UI 线程建行/析构 + 每 60s 整份缓存重建 | `backend.rs:412-476`、`tables/rows.rs:201-209` | `app.rs:3912-4063`、`logic.rs:358-363` | 10–25ms UI 停顿 | ⬜ M2 |
-| P5 | 首帧前 eager 建设置页/搜索浮层（25+ 输入）、同步托盘/AUMID 写盘 | `frontend.rs:405,886-896` | `app.rs:714-733`、`views/settings.rs:443-529`、`aumid.rs:30-35` | 5–20ms 首帧 | ⬜ M2 |
-| P6 | 空闲无条件 3s 窗口落盘 + 托盘 100ms 轮询 | `window_state.rs:124-139`、`shell/tray.rs:1-6` | `main.rs:140-158`、`tray.rs:128-131` | 0.01–0.02s/5s + 20 次/分磁盘写 | ⬜ M2 |
+| P1 | 稳态空闲口径失真（探针 6s 即测，混入启动尾活） | — | 6s 口径 0.67–0.80s/5s vs 12s 后 0.094s/5s | 口径修正 | ✅ M2 |
+| P2 | **写后整快照 reload 双跑**：写路径显式 reload + 事件泵 250ms 再 reload | `backend.rs:80-130,412-476`（按命令合并） | `app.rs:1814-1839` + `:1227-1243`，单飞不去重串行两次 | 每次写省 20–60ms 后台 + 10–20ms UI | ✅ M2 |
+| P3 | overview 每轮 5 次、core 每次两次全表聚合 | 派生自单份快照 | `service.rs:278-290`、core `generic_repo.rs:513-548` | 5–15ms/次 | ✅ M2 |
+| P4 | UI 线程建行/析构 + 每 60s 整份缓存重建 | `backend.rs:412-476`、`tables/rows.rs:201-209` | `app.rs:3912-4063`、`logic.rs:358-363` | 10–25ms UI 停顿 | ✅ M2 |
+| P5 | 首帧前 eager 建设置页/搜索浮层（25+ 输入）、同步托盘/AUMID 写盘 | `frontend.rs:405,886-896` | `app.rs:714-733`、`views/settings.rs:443-529`、`aumid.rs:30-35` | 5–20ms 首帧 | ✅ M2 |
+| P6 | 空闲无条件 3s 窗口落盘 + 托盘 100ms 轮询 | `window_state.rs:124-139`、`shell/tray.rs:1-6` | `main.rs:140-158`、`tray.rs:128-131` | 0.01–0.02s/5s + 20 次/分磁盘写 | ✅ M2 |
 | P7 | 50k 全量装载（core 已有分页/看板窗口化通道未接） | `backend.rs:782-820` | `service.rs:294-306` 固定 page_size=50_000 | WS -5~10MB、reload -10~30ms | ⬜ 登记（图表/角标需下推，后置） |
 
 ## 3. 阶段计划（每阶段一个 commit，T0 = 2026-12-07 12:00）

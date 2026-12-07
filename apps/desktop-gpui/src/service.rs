@@ -19,7 +19,7 @@ use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
     ListFilter, TodoCommentCreateInput, TodoLabel, TodoProject, TodoProjectCreateInput,
     TodoReminderCreateInput, TodoSavedFilter, TodoTaskCreateInput, TodoTaskListItem,
-    TodoTaskOverview, TodoTaskUpdateInput, TodoTemplate,
+    TodoTaskUpdateInput, TodoTemplate,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Runtime;
@@ -250,45 +250,6 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let today_end = today_zero + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
 
-    let base = |done: Option<bool>| ListFilter {
-        page: 1,
-        page_size: 0,
-        done,
-        ..Default::default()
-    };
-
-    let f_undone = base(Some(false));
-    let f_done = base(Some(true));
-    let f_today = ListFilter {
-        done: Some(false),
-        due_to: Some(today_end),
-        ..base(None)
-    };
-    let f_week = ListFilter {
-        done: Some(false),
-        due_to: Some(week_end),
-        ..base(None)
-    };
-    let f_favorite = ListFilter {
-        done: Some(false),
-        favorite_only: Some(true),
-        ..base(None)
-    };
-
-    let (undone, done, today, week, favorite) = tokio::join!(
-        business_api::todo_task_overview(pool, &f_undone),
-        business_api::todo_task_overview(pool, &f_done),
-        business_api::todo_task_overview(pool, &f_today),
-        business_api::todo_task_overview(pool, &f_week),
-        business_api::todo_task_overview(pool, &f_favorite),
-    );
-
-    let undone: TodoTaskOverview = undone.map_err(|e| e.to_string())?;
-    let done: TodoTaskOverview = done.map_err(|e| e.to_string())?;
-    let today: TodoTaskOverview = today.map_err(|e| e.to_string())?;
-    let week: TodoTaskOverview = week.map_err(|e| e.to_string())?;
-    let favorite: TodoTaskOverview = favorite.map_err(|e| e.to_string())?;
-
     // M2：一次装载全部任务（当前真实库 1200 行量级），由 UI 侧按选中态/
     // 关键词/隐藏已完成过滤并排序（React 的谓词下推在 M3 虚拟滚动窗口化时再切）。
     let tasks = business_api::list_todo_tasks(
@@ -304,6 +265,39 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     )
     .await
     .map_err(|e| e.to_string())?;
+
+    // 侧栏计数与 vitals 总数：从已装载任务单遍聚合，替代旧版 5 路
+    // `todo_task_overview`（每路 1 次 COUNT + 5 份重复的按项目 GROUP BY）。
+    // 口径与 core `task_overview` 一致：默认过滤已排除归档项目任务；
+    // 今天/近 7 天只算未完成且 due 在界内（含逾期）。
+    let mut undone: i64 = 0;
+    let mut done: i64 = 0;
+    let mut today: i64 = 0;
+    let mut week: i64 = 0;
+    let mut favorite: i64 = 0;
+    let mut project_undone = std::collections::HashMap::new();
+    let mut ungrouped_undone: i64 = 0;
+    for task in &tasks {
+        if task.done != 0 {
+            done += 1;
+            continue;
+        }
+        undone += 1;
+        if task.due_date.is_some_and(|due| due < today_end) {
+            today += 1;
+        }
+        if task.due_date.is_some_and(|due| due < week_end) {
+            week += 1;
+        }
+        if task.is_favorite != 0 {
+            favorite += 1;
+        }
+        match task.project_id {
+            Some(id) => *project_undone.entry(id).or_insert(0i64) += 1,
+            None => ungrouped_undone += 1,
+        }
+    }
+    let all = undone + done;
 
     let projects = business_api::list_todo_projects(
         pool,
@@ -331,19 +325,6 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     )
     .await
     .map_err(|e| e.to_string())?;
-
-    // 侧栏项目角标：取「未完成」overview 的按项目聚合（与 React 7 路
-    // overview 里的 undone 口径一致），None = 未分组。
-    let mut project_undone = std::collections::HashMap::new();
-    let mut ungrouped_undone = 0;
-    for bucket in &undone.undone_by_project {
-        match bucket.project_id {
-            Some(id) => {
-                project_undone.insert(id, bucket.count);
-            }
-            None => ungrouped_undone = bucket.count,
-        }
-    }
 
     // 模板快照：失败不阻断首屏（只影响「从模板新建」入口）。
     let templates = orbit_core::api::template_api::list_templates(pool)
@@ -398,14 +379,14 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         .unwrap_or_default();
 
     Ok(Snapshot {
-        // 「全部任务」= 未完成 + 已完成。只取 undone.total 会让完成率算出
+        // 「全部任务」= 未完成 + 已完成。只算未完成会让完成率算出
         // 118%（done/undone），状态栏「X 个任务」也等于未完成数。
-        all: undone.total + done.total,
-        undone: undone.total,
-        done: done.total,
-        today: today.total,
-        week: week.total,
-        favorite: favorite.total,
+        all,
+        undone,
+        done,
+        today,
+        week,
+        favorite,
         projects,
         archived_projects,
         labels,

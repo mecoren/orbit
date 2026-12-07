@@ -38,9 +38,16 @@ pub struct Deps {
 static SCHEDULER_STARTED: AtomicBool = AtomicBool::new(false);
 static ON_CHANGE_STARTED: AtomicBool = AtomicBool::new(false);
 static BACKUP_RUNNING: AtomicBool = AtomicBool::new(false);
+/// 后台同步命中 KeyMismatch 的一次性请求：主线程轮询后打开恢复浮层。
+static KEY_MISMATCH_PENDING: AtomicBool = AtomicBool::new(false);
 static NEXT_SYNC_ATTEMPT_MS: AtomicI64 = AtomicI64::new(0);
 static CONSECUTIVE_SYNC_FAILURES: AtomicU8 = AtomicU8::new(0);
 static LAST_SEEN_SYNC_MS: AtomicI64 = AtomicI64::new(0);
+
+/// 取走一次「后台同步需要密钥恢复」请求（跨线程安全）。
+pub fn take_key_mismatch() -> bool {
+    KEY_MISMATCH_PENDING.swap(false, Ordering::SeqCst)
+}
 
 /// 启动 60s 调度器（幂等；数据库与引擎就绪后调用）。
 pub fn start(handle: tokio::runtime::Handle, deps: Deps) {
@@ -277,6 +284,7 @@ async fn sync_tick(deps: &Deps) {
             let backoff_ms = ((TICK_SECS * 1000) << shift).min(BACKOFF_MAX_MS as u64) as i64;
             NEXT_SYNC_ATTEMPT_MS.store(now_ms.saturating_add(backoff_ms), Ordering::Relaxed);
             if error.is_key_mismatch_error() {
+                KEY_MISMATCH_PENDING.store(true, Ordering::SeqCst);
                 crate::single_instance::activate_existing_window();
             }
         }

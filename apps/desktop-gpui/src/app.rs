@@ -61,13 +61,75 @@ use crate::views::weekly_review::{WeeklyReviewDialog, WeeklyReviewEvent};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 工具栏状态筛选档位 → core 的 `status` 串值。
-fn status_name(status: u8) -> &'static str {
+/// 状态筛选位：待处理 / 进行中 / 已完成（多选，位或）。
+fn status_bit(value: u8) -> u8 {
+    1 << value
+}
+
+/// 任务状态串 → 筛选位（脏值回落待处理，与看板分组口径一致）。
+fn status_of(status: &str) -> u8 {
     match status {
-        0 => "pending",
-        1 => "doing",
-        _ => "done",
+        "doing" => status_bit(1),
+        "done" => status_bit(2),
+        _ => status_bit(0),
     }
+}
+
+/// 状态筛选位组合的中文名（0 = 不限）。
+fn status_filter_label(mask: u8) -> String {
+    if mask == 0 {
+        return "不限".to_string();
+    }
+    (0..3u8)
+        .filter(|value| mask & status_bit(*value) != 0)
+        .map(status_label)
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+/// 批量 patch 的逆 patch：只对 patch 里出现的字段写回任务原值（None = 不动）。
+fn invert_batch_patch(task: &TodoTaskListItem, patch: &TodoTaskUpdateInput) -> TodoTaskUpdateInput {
+    let mut previous = service::empty_task_update();
+    if patch.title.is_some() {
+        previous.title = Some(task.title.clone());
+    }
+    if patch.description.is_some() {
+        previous.description = Some(task.description.clone());
+    }
+    if patch.project_id.is_some() {
+        previous.project_id = Some(task.project_id);
+    }
+    if patch.priority.is_some() {
+        previous.priority = Some(task.priority);
+    }
+    if patch.status.is_some() {
+        previous.status = Some(task.status.clone());
+    }
+    if patch.done.is_some() {
+        previous.done = Some(task.done);
+    }
+    if patch.done_at.is_some() {
+        previous.done_at = Some(task.done_at);
+    }
+    if patch.due_date.is_some() {
+        previous.due_date = Some(task.due_date);
+    }
+    if patch.start_date.is_some() {
+        previous.start_date = Some(task.start_date);
+    }
+    if patch.percent_done.is_some() {
+        previous.percent_done = Some(task.percent_done);
+    }
+    if patch.is_favorite.is_some() {
+        previous.is_favorite = Some(task.is_favorite);
+    }
+    if patch.my_day_date.is_some() {
+        previous.my_day_date = Some(task.my_day_date);
+    }
+    if patch.duration_minutes.is_some() {
+        previous.duration_minutes = Some(task.duration_minutes);
+    }
+    previous
 }
 
 /// 状态筛选档位的中文名。
@@ -338,10 +400,14 @@ enum ConfirmKind {
     DeleteSelected,
     Purge(i64),
     PurgeAll,
+    /// 清空回收站第二段（第一段只读后果，倒计时走完才可进入）。
+    PurgeAllFinal,
     /// 批量彻底删除回收站选中集合。
     PurgeSelected,
     /// 清理已过保留期的回收站条目。
     PurgeExpired,
+    /// 清理过期第二段。
+    PurgeExpiredFinal,
 }
 
 #[derive(Debug, Clone)]
@@ -350,6 +416,8 @@ struct Confirm {
     message: String,
     label: &'static str,
     kind: ConfirmKind,
+    /// 强制冷静期（秒）：倒计时走完前确认钮禁用，强制阅读后果。
+    hold_seconds: u8,
 }
 
 /// 项目编辑弹层状态（Tauri 项目编辑对话框同字段：名称 / 颜色 / 上级 / 回顾节奏）。
@@ -404,6 +472,15 @@ enum UndoKind {
         all: bool,
         label: String,
     },
+    /// 批量字段改动：撤销 = 把选中任务写回原字段值。
+    BatchRestoreFields {
+        patches: Vec<(i64, TodoTaskUpdateInput)>,
+        label: String,
+    },
+    /// 批量软删：撤销 = 逐条恢复。
+    BatchRestoreDeleted {
+        ids: Vec<i64>,
+    },
 }
 
 #[derive(Clone)]
@@ -425,6 +502,10 @@ pub struct OrbitApp {
     /// 描述悬浮预览（本机偏好；设置页改动经 `TodoPrefsChanged` 即时生效）。
     desc_preview_enabled: bool,
     desc_preview_delay_ms: u64,
+    /// 每日容量预算（分钟；None = 未设，只报今日已排量）。
+    capacity_minutes: Option<i64>,
+    /// 今日条里的容量预算输入（回车/失焦落盘）。
+    capacity_input: Entity<InputState>,
     page: Page,
     /// 页面切换序号/方向：驱动 250ms 32px 滑入动画（0 = 不播）。
     page_seq: u64,
@@ -440,6 +521,9 @@ pub struct OrbitApp {
     /// 快照重拉单飞：在途时后续请求折叠为一次 pending（R14）。
     reload_inflight: bool,
     reload_pending: bool,
+    /// 最近一次快照重拉开始时刻：事件泵据此判定「该写入是否已被快照覆盖」，
+    /// 避免写路径显式 reload 与 db-change 事件各拉一整份快照（M2 双跑）。
+    last_reload_started: Option<std::time::Instant>,
     /// 列表派生缓存。39k 任务库下每次重绘全量过滤+克隆+排序约 770ms
     /// （debug 实测），任何子视图重绘都会连带父视图重绘，不缓存会把
     /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
@@ -482,8 +566,8 @@ pub struct OrbitApp {
     /// 项目编辑弹层（None = 关闭）。
     edit_project: Option<EditProjectState>,
     /// 工具栏筛选（与 Tauri `task-panel.tsx` 的 status/priority 筛选同语义）：
-    /// 状态 0=待处理 1=进行中 2=已完成；None = 不限。
-    status_filter: Option<u8>,
+    /// 状态位掩码：bit0 待处理 / bit1 进行中 / bit2 已完成；0 = 不限（可多选）。
+    status_filter: u8,
     /// 优先级筛选（0..=5；None = 不限）。
     priority_filter: Option<i32>,
     /// 标签筛选（标签 id；None = 不限）。来源：全局搜索的标签结果。
@@ -497,6 +581,8 @@ pub struct OrbitApp {
     /// 确认弹层焦点：打开时移到卡片，Enter 确认 / Esc 取消（键盘可用）。
     confirm_focus: FocusHandle,
     confirm_was_open: bool,
+    /// 确认弹层打开时刻（危险操作冷静期倒计时起点）。
+    confirm_started: std::time::Instant,
     /// 快捷键帮助面板（`?` 呼出）。
     help_open: bool,
     notice: Option<SharedString>,
@@ -653,7 +739,7 @@ struct RowsCache {
     now_bucket: i64,
     /// 当前生效的保存筛选器（id + 条件；None = 无）。
     active_filter: Option<(i64, logic::SavedFilterConditions)>,
-    status_filter: Option<u8>,
+    status_filter: u8,
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
@@ -731,6 +817,12 @@ impl OrbitApp {
         let timeline_scroll = ScrollHandle::new();
         timeline_scroll.set_offset(point(px(0.), px(7.0 * logic::HOUR_PX)));
         let comment_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("写点什么…"));
+        let capacity_input = cx.new(|cx| InputState::new(window, cx).placeholder("480"));
+        if let Some(minutes) = settings.capacity_minutes {
+            capacity_input.update(cx, |state, cx| {
+                state.set_value(minutes.to_string(), window, cx)
+            });
+        }
 
         let search_overlay = cx.new(|cx| SearchOverlay::new(service.handle(), dark, window, cx));
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
@@ -746,6 +838,8 @@ impl OrbitApp {
             theme_mode: settings.theme_mode.clone(),
             desc_preview_enabled: settings.desc_preview_enabled,
             desc_preview_delay_ms: u64::from(settings.desc_preview_delay_ms),
+            capacity_minutes: settings.capacity_minutes,
+            capacity_input,
             page: std::env::var("ORBIT_START_PAGE")
                 .ok()
                 .and_then(|value| match value.as_str() {
@@ -768,6 +862,7 @@ impl OrbitApp {
             snapshot_rev: 0,
             reload_inflight: false,
             reload_pending: false,
+            last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
             quick_counts_cache: std::cell::RefCell::new(None),
@@ -792,7 +887,7 @@ impl OrbitApp {
             collapsed_projects: HashSet::new(),
             archived_open,
             edit_project: None,
-            status_filter: None,
+            status_filter: 0,
             priority_filter: None,
             label_filter: None,
             about_tab,
@@ -802,6 +897,7 @@ impl OrbitApp {
             confirm: None,
             confirm_focus,
             confirm_was_open: false,
+            confirm_started: std::time::Instant::now(),
             help_open: false,
             notice: None,
             search_seq: 0,
@@ -876,6 +972,17 @@ impl OrbitApp {
             menu_host,
             _subs: Vec::new(),
         };
+
+        // 每日容量预算：回车或失焦解析（空 = 清除预算）并落盘。
+        this._subs.push(cx.subscribe_in(
+            &this.capacity_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_capacity(window, cx);
+                }
+            },
+        ));
 
         this._subs.push(cx.subscribe_in(
             &this.search,
@@ -968,7 +1075,7 @@ impl OrbitApp {
                 SearchEvent::OpenProject(id) => {
                     this.selection = Selection::Project(*id);
                     this.active_filter = None;
-                    this.status_filter = None;
+                    this.status_filter = 0;
                     this.priority_filter = None;
                     this.label_filter = None;
                     this.page = Page::Todo;
@@ -980,7 +1087,7 @@ impl OrbitApp {
                     // 与 Tauri 全局搜索选中标签后的落点同语义。
                     this.selection = Selection::QuickView(QuickView::All);
                     this.active_filter = None;
-                    this.status_filter = None;
+                    this.status_filter = 0;
                     this.priority_filter = None;
                     this.label_filter = Some(*id);
                     this.page = Page::Todo;
@@ -1021,6 +1128,23 @@ impl OrbitApp {
                 if let Some(task_id) = crate::reminder::take_open_task_request() {
                     this.update_in(cx, |this, window, cx| this.reveal_task(task_id, window, cx))
                         .ok();
+                }
+                if crate::scheduler::take_key_mismatch() {
+                    this.update_in(cx, |this, window, cx| {
+                        // 后台同步命中 KeyMismatch：直接落到设置-同步并展开恢复浮层
+                        // （Tauri `sync-status-button.tsx` 自动跳转恢复页同语义）。
+                        this.switch_page(Page::Settings, cx);
+                        this.ensure_settings(cx);
+                        let view = this.settings_view.clone();
+                        view.update(cx, |page, cx| page.show_sync_recovery(window, cx));
+                        this.push_toast(
+                            "云同步密钥不匹配：请选择恢复方式",
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                        cx.notify();
+                    })
+                    .ok();
                 }
                 if crate::tray::take_quit_request() {
                     this.update_in(cx, |this, _window, cx| this.request_quit(cx))
@@ -1231,6 +1355,10 @@ impl OrbitApp {
     }
 
     /// 订阅 core 的 db-change 广播，合并 250ms 后重取快照。
+    ///
+    /// M2 去重：写路径通常已在写完成后显式 `reload` 一次；事件泵若再拉一整份
+    /// 20k 快照就是纯浪费。记录批次里最后一个事件到达的时刻，若已有一次
+    /// 快照重拉在该时刻之后开始（说明它已看到这次写入），本次事件直接跳过。
     fn start_event_pump(&mut self, _pool: SqlitePool, cx: &mut Context<Self>) {
         let mut receiver = orbit_core::eventbus::EVENT_BUS.subscribe();
         cx.spawn(async move |this, cx| {
@@ -1238,10 +1366,18 @@ impl OrbitApp {
                 if receiver.recv().await.is_err() {
                     break;
                 }
+                let mut received_at = std::time::Instant::now();
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                while receiver.try_recv().is_ok() {}
+                while receiver.try_recv().is_ok() {
+                    received_at = std::time::Instant::now();
+                }
                 this.update(cx, |this, cx| {
-                    this.reload(cx);
+                    let covered = this
+                        .last_reload_started
+                        .is_some_and(|started| started >= received_at);
+                    if !covered {
+                        this.reload(cx);
+                    }
                 })
                 .ok();
             }
@@ -1426,6 +1562,9 @@ impl OrbitApp {
             let sub = cx.subscribe(&view, |this, _view, event: &ReviewEvent, cx| match event {
                 ReviewEvent::Changed => this.reload(cx),
                 ReviewEvent::Closed => cx.notify(),
+                ReviewEvent::StartReview { id, title } => {
+                    this.open_weekly_review_for_project(*id, title.clone(), cx)
+                }
             });
             self._subs.push(sub);
             self.review_view = Some(view);
@@ -1594,6 +1733,42 @@ impl OrbitApp {
         cx.notify();
     }
 
+    /// 项目回顾的「开始回顾」：周回顾向导按该项目（含子项目）任务子集运行。
+    fn open_weekly_review_for_project(
+        &mut self,
+        project_id: i64,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.weekly_review_view.clone() else {
+            return;
+        };
+        if let Some(pool) = self.db.clone() {
+            view.update(cx, |dialog, _cx| dialog.set_pool(pool));
+        }
+        let scope: std::collections::HashSet<i64> =
+            self.project_scope_ids(project_id).into_iter().collect();
+        let tasks = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .tasks
+                    .iter()
+                    .filter(|task| {
+                        task.project_id
+                            .is_some_and(|project| scope.contains(&project))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        view.update(cx, |dialog, cx| {
+            dialog.open_for_project(format!("项目回顾 · {title}"), tasks, cx)
+        });
+        cx.notify();
+    }
+
     /// 打开「保存筛选器」弹层：把当前列表条件带进去。
     fn open_saved_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
@@ -1759,6 +1934,7 @@ impl OrbitApp {
             return;
         }
         self.reload_inflight = true;
+        self.last_reload_started = Some(std::time::Instant::now());
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -1967,6 +2143,17 @@ impl OrbitApp {
         if ids.is_empty() {
             return;
         }
+        // 撤销 = 逐条移回待办（完成引擎可能续排重复任务，那些派生行不在此撤销范围）。
+        let undo_patches: Vec<(i64, TodoTaskUpdateInput)> = ids
+            .iter()
+            .map(|id| {
+                let mut previous = service::empty_task_update();
+                previous.status = Some("pending".into());
+                previous.done = Some(0);
+                previous.done_at = Some(None);
+                (*id, previous)
+            })
+            .collect();
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -1980,6 +2167,13 @@ impl OrbitApp {
             this.update(cx, |this, cx| {
                 match result.unwrap_or_else(|error| Err(error.to_string())) {
                     Ok(()) => {
+                        this.arm_undo_entry(
+                            UndoKind::BatchRestoreFields {
+                                patches: undo_patches,
+                                label: "批量完成".into(),
+                            },
+                            cx,
+                        );
                         this.notice = Some("已批量完成".into());
                         this.reload(cx);
                     }
@@ -2002,6 +2196,7 @@ impl OrbitApp {
             message: format!("{count} 个任务会移入回收站，可在回收站恢复。确定删除？"),
             label: "删除",
             kind: ConfirmKind::DeleteSelected,
+            hold_seconds: 0,
         });
         cx.notify();
     }
@@ -2011,6 +2206,7 @@ impl OrbitApp {
             return;
         };
         let ids: Vec<i64> = self.selected_ids.drain().collect();
+        let undo_ids = ids.clone();
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -2024,6 +2220,7 @@ impl OrbitApp {
             this.update(cx, |this, cx| {
                 match result.unwrap_or_else(|error| Err(error.to_string())) {
                     Ok(()) => {
+                        this.arm_undo_entry(UndoKind::BatchRestoreDeleted { ids: undo_ids }, cx);
                         this.notice = Some("已批量移入回收站".into());
                         this.reload(cx);
                     }
@@ -2554,6 +2751,7 @@ impl OrbitApp {
                             message: "项目会移入回收站，其下任务一并软删（保留 30 天）。".into(),
                             label: "删除",
                             kind: ConfirmKind::DeleteProject(id),
+                            hold_seconds: 0,
                         });
                     }
                     Ok(count) => {
@@ -2613,7 +2811,90 @@ impl OrbitApp {
                 self.notice = Some(format!("已取消彻底删除 {label}").into());
                 self.refresh_trash(cx);
             }
+            UndoKind::BatchRestoreFields { patches, label } => {
+                let Some(pool) = self.db.clone() else {
+                    return;
+                };
+                let handle = self.service.handle();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move {
+                            for (id, patch) in patches {
+                                business_api::update_todo_task(&pool, id, &patch)
+                                    .await
+                                    .map_err(|error| error.to_string())?;
+                            }
+                            Ok::<(), String>(())
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    this.update(cx, |this, cx| {
+                        match result {
+                            Ok(()) => this.notice = Some(format!("已撤销{label}").into()),
+                            Err(error) => this.notice = Some(format!("撤销失败：{error}").into()),
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.notify();
+            }
+            UndoKind::BatchRestoreDeleted { ids } => {
+                let Some(pool) = self.db.clone() else {
+                    return;
+                };
+                let handle = self.service.handle();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move {
+                            for id in ids {
+                                service::restore_task(&pool, id).await?;
+                            }
+                            Ok::<(), String>(())
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    this.update(cx, |this, cx| {
+                        match result {
+                            Ok(()) => this.notice = Some("已恢复批量删除的任务".into()),
+                            Err(error) => this.notice = Some(format!("恢复失败：{error}").into()),
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.notify();
+            }
         }
+        cx.notify();
+    }
+
+    /// 挂 5 秒撤销条（批量动作等新撤销类型的统一入口）。
+    fn arm_undo_entry(&mut self, kind: UndoKind, cx: &mut Context<Self>) {
+        self.undo_seq += 1;
+        let token = self.undo_seq;
+        self.undo_delete = Some(UndoEntry { kind, token });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            this.update(cx, |this, cx| {
+                if this
+                    .undo_delete
+                    .as_ref()
+                    .is_some_and(|undo| undo.token == token)
+                {
+                    this.undo_delete = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -3974,16 +4255,15 @@ impl OrbitApp {
         };
         // 工具栏筛选：状态/优先级/标签与保存筛选器叠加（先两者过滤再分组）。
         let quick_filtered: Vec<TodoTaskListItem>;
-        let tasks = if self.status_filter.is_some()
+        let tasks = if self.status_filter != 0
             || self.priority_filter.is_some()
             || self.label_filter.is_some()
         {
             quick_filtered = tasks
                 .iter()
                 .filter(|task| {
-                    let status_ok = self
-                        .status_filter
-                        .is_none_or(|status| status_name(status) == task.status);
+                    let status_ok = self.status_filter == 0
+                        || self.status_filter & status_of(&task.status) != 0;
                     let priority_ok = self
                         .priority_filter
                         .is_none_or(|priority| task.priority == priority);
@@ -4158,8 +4438,26 @@ impl OrbitApp {
             ..Default::default()
         };
         for task in &snapshot.tasks {
+            let day_end = today_zero + DAY_MS;
             if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
                 stats.overdue += 1;
+            }
+            // 今日已达成：按完成时刻落本地日界（Tauri `today-strip.tsx` 同口径）。
+            if task.done != 0
+                && task
+                    .done_at
+                    .is_some_and(|done_at| done_at >= today_zero && done_at < day_end)
+            {
+                stats.today_done += 1;
+            }
+            // 今日已排：未完成且 due 落今日窗口的预计时长合计（逾期不计，未设时长跳过）。
+            if task.done == 0
+                && task
+                    .due_date
+                    .is_some_and(|due| due >= today_zero && due < day_end)
+            {
+                stats.today_planned_minutes +=
+                    task.duration_minutes.filter(|m| *m > 0).unwrap_or(0);
             }
             if task.priority >= 0 {
                 let index = task.priority.clamp(0, 5) as usize;
@@ -4694,25 +4992,39 @@ impl OrbitApp {
             }),
         );
 
-        let status_text = match status_current {
-            Some(status) => format!("状态筛选：{} → 下一档", status_label(status)),
-            None => "状态筛选：不限 → 待处理".to_string(),
-        };
-        let status = entity.clone();
-        items.push(
-            OrbitMenuItem::new(status_text)
-                .icon(icons::FILTER, p.muted)
-                .on_click(move |_window, cx| {
-                    let _ = status.update(cx, |this, cx| {
-                        this.status_filter = match this.status_filter {
-                            None => Some(0),
-                            Some(0) => Some(1),
-                            Some(1) => Some(2),
-                            _ => None,
-                        };
-                        cx.notify();
-                    });
+        let mut status_items = vec![
+            OrbitMenuItem::new("不限")
+                .checked(status_current == 0)
+                .on_click({
+                    let status = entity.clone();
+                    move |_window, cx| {
+                        let _ = status.update(cx, |this, cx| {
+                            this.status_filter = 0;
+                            this.sync_views(cx);
+                            cx.notify();
+                        });
+                    }
                 }),
+        ];
+        for value in 0..3u8 {
+            let next = status_current ^ status_bit(value);
+            let status = entity.clone();
+            status_items.push(
+                OrbitMenuItem::new(status_label(value))
+                    .checked(status_current & status_bit(value) != 0)
+                    .on_click(move |_window, cx| {
+                        let _ = status.update(cx, |this, cx| {
+                            this.status_filter = next;
+                            this.sync_views(cx);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        items.push(
+            OrbitMenuItem::new(format!("状态筛选：{}", status_filter_label(status_current)))
+                .icon(icons::FILTER, p.muted)
+                .children(status_items),
         );
         let priority_text = match priority_current {
             Some(priority) => format!(
@@ -5854,30 +6166,84 @@ impl OrbitApp {
 
     // ───────────────────────────── 渲染：任务表 ─────────────────────────────
 
-    /// 今日条（Tauri `today-strip.tsx`）：今日已达成 / 今日已排；两者都空时隐藏。
+    /// 今日容量预算：回车/失焦解析（空 = 清除）并落盘 settings.json。
+    fn commit_capacity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.capacity_input.read(cx).value().trim().to_string();
+        let parsed = if raw.is_empty() {
+            None
+        } else {
+            raw.parse::<i64>().ok().filter(|value| *value > 0)
+        };
+        if !raw.is_empty() && parsed.is_none() {
+            // 非法输入回到「未设」显示，避免留下无法解析的文本。
+            self.capacity_input
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        if self.capacity_minutes != parsed {
+            self.capacity_minutes = parsed;
+            let mut settings = settings::load();
+            settings.capacity_minutes = parsed;
+            let _ = settings::save(&settings);
+        }
+        cx.notify();
+    }
+
+    /// 今日条（Tauri `today-strip.tsx`）：今日已达成 / 今日已排（含容量预算编辑）；
+    /// 三项都空时隐藏。
     fn today_strip(&self, p: &Palette) -> AnyElement {
         if self.snapshot.is_none() {
             return div().into_any_element();
         }
         let stats = self.stats();
         let done = stats.today_done;
-        let planned = stats.today_planned_minutes;
-        if done == 0 && planned == 0 {
+        let planned = stats.today_planned_minutes.max(0);
+        let budget = self.capacity_minutes;
+        if done == 0 && planned == 0 && budget.is_none() {
             return div().into_any_element();
         }
+        let (level, _) = logic::capacity_status(planned, budget);
+        let capacity_color = match level {
+            logic::CapacityLevel::Over => p.danger,
+            logic::CapacityLevel::Tight => p.warn,
+            _ => p.muted,
+        };
         div()
             .h(px(30.))
             .px(px(12.))
             .flex()
             .items_center()
-            .gap(px(16.))
+            .gap(px(12.))
             .border_b_1()
             .border_color(p.stroke)
             .text_size(crate::theme::font(FONT_TINY))
             .text_color(p.muted)
             .child(widgets::icon(icons::CIRCLE_CHECK, 14., p.ok))
             .child(format!("今日已达成 {done} 项"))
-            .child(format!("今日已排 {} 分钟", planned.max(0)))
+            .child(div().h(px(12.)).w(px(1.)).bg(p.stroke))
+            .child(widgets::icon(icons::CLOCK, 14., capacity_color))
+            .child(
+                div()
+                    .text_color(capacity_color)
+                    .child(logic::capacity_hint(planned, budget)),
+            )
+            .child(div().flex_1())
+            .child("每日容量")
+            .child(
+                div()
+                    .w(px(64.))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .px(px(6.))
+                    .child(
+                        crate::ui::field::input(&self.capacity_input)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(crate::theme::font(FONT_XS))
+                            .h(px(22.)),
+                    ),
+            )
+            .child("min")
             .into_any_element()
     }
 
@@ -5931,8 +6297,8 @@ impl OrbitApp {
         }
 
         let mut filter_parts: Vec<String> = Vec::new();
-        if let Some(status) = self.status_filter {
-            filter_parts.push(format!("状态 {}", status_label(status)));
+        if self.status_filter != 0 {
+            filter_parts.push(format!("状态 {}", status_filter_label(self.status_filter)));
         }
         if let Some(priority) = self.priority_filter {
             let name = state::PRIORITY_LABELS
@@ -5961,7 +6327,7 @@ impl OrbitApp {
                     .id("clear-task-filters")
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.status_filter = None;
+                        this.status_filter = 0;
                         this.priority_filter = None;
                         this.label_filter = None;
                         cx.notify();
@@ -6378,6 +6744,26 @@ impl OrbitApp {
     }
 
     /// 批量写同一 patch：一次 runtime 内逐条写库，完成后只 reload 一次。
+    /// 批量动作的逆 patch 集合（选中任务的原字段值；快照缺失的任务跳过）。
+    fn batch_previous_patches(
+        &self,
+        patch: &TodoTaskUpdateInput,
+    ) -> Vec<(i64, TodoTaskUpdateInput)> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        self.selected_ids
+            .iter()
+            .filter_map(|id| {
+                snapshot
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == *id)
+                    .map(|task| (*id, invert_batch_patch(task, patch)))
+            })
+            .collect()
+    }
+
     fn batch_patch(
         &mut self,
         patch: TodoTaskUpdateInput,
@@ -6392,6 +6778,9 @@ impl OrbitApp {
             return;
         }
         let count = ids.len();
+        // 撤销快照：只记录本次 patch 触及的字段原值（批量写成功后可写回）。
+        let previous = self.batch_previous_patches(&patch);
+        let undo_label = label.to_string();
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -6408,6 +6797,15 @@ impl OrbitApp {
                 match result.unwrap_or_else(|error| Err(error.to_string())) {
                     Ok(()) => {
                         this.selected_ids.clear();
+                        if !previous.is_empty() {
+                            this.arm_undo_entry(
+                                UndoKind::BatchRestoreFields {
+                                    patches: previous,
+                                    label: undo_label,
+                                },
+                                cx,
+                            );
+                        }
                         this.push_toast(
                             format!("已{label} {count} 条"),
                             crate::ui::toast::ToastKind::Success,
@@ -7525,6 +7923,7 @@ impl OrbitApp {
                     message: "任务会移入回收站，5 秒内可撤销。确定删除？".into(),
                     label: "删除",
                     kind: ConfirmKind::DeleteTask(id),
+                    hold_seconds: 0,
                 });
                 cx.notify();
             });
@@ -8106,7 +8505,7 @@ impl OrbitApp {
         }
 
         let mut columns: Vec<AnyElement> = Vec::new();
-        for def in &defs {
+        for (column_index, def) in defs.iter().enumerate() {
             let items = buckets.get(&def.key).map(Vec::as_slice).unwrap_or(&[]);
             // 看板不虚拟化（列内自由滚动），全量卡片在万级数据下会打满 CPU；
             // 与 React 看板同口径只渲染每列前 60 条，剩余数量在列头标出。
@@ -8253,6 +8652,29 @@ impl OrbitApp {
                                 }
                             }))
                             .children(cards)
+                            // 列满 60 条：给出与 Tauri 看板一致的出口（剩余条目在列表视图全量可见）。
+                            .when(shown < items.len(), |column| {
+                                let hidden = items.len() - shown;
+                                column.child(
+                                    div()
+                                        .id(("kanban-more", column_index))
+                                        .px(px(8.))
+                                        .py(px(6.))
+                                        .rounded(px(RADIUS))
+                                        .text_size(crate::theme::font(FONT_CAPTION))
+                                        .text_color(p.accent)
+                                        .cursor_pointer()
+                                        .hover(move |style| style.bg(p.hover))
+                                        .child(format!("还有 {hidden} 条 · 在列表查看"))
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, _window, cx| {
+                                                this.prefs.view_mode = ViewMode::List;
+                                                this.prefs.save();
+                                                cx.notify();
+                                            },
+                                        )),
+                                )
+                            })
                     })
                     .into_any_element(),
             );
@@ -10044,9 +10466,10 @@ impl OrbitApp {
         let p = *p;
         let tasks = self.visible_tasks_shared();
         let today_end = date_utils::start_of_day(self.now_ms()) + DAY_MS;
-        let mut quadrants: [Vec<TodoTaskListItem>; 4] = Default::default();
-        let mut quadrant_counts = [0usize; 4];
-        for task in tasks.iter() {
+        // 每格只记任务下标（整数），行渲染走虚拟列表：20k 数据下每格全量建
+        // Element 会打满 CPU；Tauri 矩阵同样是格内独立虚拟化、可滚动到底。
+        let mut quadrant_indices: [Vec<usize>; 4] = Default::default();
+        for (task_index, task) in tasks.iter().enumerate() {
             let urgent = task.due_date.is_some_and(|due| due < today_end);
             let important = task.priority >= 3;
             let index = match (urgent, important) {
@@ -10055,12 +10478,14 @@ impl OrbitApp {
                 (true, false) => 2,
                 (false, false) => 3,
             };
-            quadrant_counts[index] += 1;
-            // 每格上限 40（React 同档）；只克隆要渲染的卡，不复制全量 20k。
-            if quadrants[index].len() < 40 {
-                quadrants[index].push(task.clone());
-            }
+            quadrant_indices[index].push(task_index);
         }
+        let quadrant_counts = [
+            quadrant_indices[0].len(),
+            quadrant_indices[1].len(),
+            quadrant_indices[2].len(),
+            quadrant_indices[3].len(),
+        ];
         let labels = [
             ("紧急且重要", 0xef4444),
             ("重要不紧急", 0x3b82f6),
@@ -10069,51 +10494,36 @@ impl OrbitApp {
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
         for (index, (label, color)) in labels.into_iter().enumerate() {
-            let mut items: Vec<AnyElement> = Vec::new();
-            for task in quadrants[index].iter().take(40) {
-                let id = task.id;
-                let done = task.done != 0;
-                items.push(
-                    div()
-                        .id(("matrix-task", id as usize))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .h(px(28.))
-                        .px(px(6.))
-                        .rounded(px(RADIUS))
-                        .hover(move |style| style.bg(p.hover))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.selected_task = Some(id);
-                            this.details_open = true;
-                            cx.notify();
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                this.open_task_menu(id, event.position, window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(widgets::checkbox(&p, done, p.accent))
-                        .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .text_size(crate::theme::font(FONT_XS))
-                                .when(done, |style| style.line_through().text_color(p.faint))
-                                .child(task.title.clone()),
-                        )
-                        .into_any_element(),
-                );
-            }
+            let indices = std::rc::Rc::new(std::mem::take(&mut quadrant_indices[index]));
+            let sizes = std::rc::Rc::new(
+                (0..indices.len())
+                    .map(|_| size(px(1280.), px(28.)))
+                    .collect::<Vec<_>>(),
+            );
+            let tasks_for_list = tasks.clone();
+            let list = v_virtual_list(
+                cx.entity(),
+                ("matrix-list", index),
+                sizes,
+                move |this, range, _window, cx| {
+                    range
+                        .map(|row| {
+                            let task = &tasks_for_list[indices[row]];
+                            this.matrix_task_row(&p, task, cx)
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .flex_1()
+            .min_h_0()
+            .w_full();
             grid.push(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
+                    .min_h_0()
                     .gap(px(4.))
                     .p(px(12.))
                     .rounded(px(RADIUS_CARD))
@@ -10145,7 +10555,7 @@ impl OrbitApp {
                                     .child(quadrant_counts[index].to_string()),
                             ),
                     )
-                    .child(div().flex().flex_col().children(items))
+                    .child(list)
                     .into_any_element(),
             );
         }
@@ -10173,6 +10583,49 @@ impl OrbitApp {
                     .flex_1()
                     .min_h_0()
                     .children(rows),
+            )
+            .into_any_element()
+    }
+
+    /// 四象限虚拟列表单行（28 高，与 Tauri 矩阵格内行同口径）。
+    fn matrix_task_row(
+        &self,
+        p: &Palette,
+        task: &TodoTaskListItem,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = task.id;
+        let done = task.done != 0;
+        div()
+            .id(("matrix-task", id as usize))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(28.))
+            .px(px(6.))
+            .rounded(px(RADIUS))
+            .hover(move |style| style.bg(p.hover))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.selected_task = Some(id);
+                this.details_open = true;
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_task_menu(id, event.position, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(widgets::checkbox(p, done, p.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .when(done, |style| style.line_through().text_color(p.faint))
+                    .child(task.title.clone()),
             )
             .into_any_element()
     }
@@ -10360,11 +10813,14 @@ impl OrbitApp {
                                 return;
                             }
                             this.confirm = Some(Confirm {
-                                title: "清理已过期",
-                                message: "超过保留期的条目将被彻底删除，无法恢复。确定继续？"
-                                    .into(),
-                                label: "清理",
+                                title: "清理过期任务",
+                                message: format!(
+                                    "立即执行一次保留期清理（等价于后台守护每 60 秒的一轮）。只物理删除已超过 {} 天保留期的任务。确认后还需再确认一次才会真正执行。",
+                                    this.trash_retention
+                                ),
+                                label: "继续",
                                 kind: ConfirmKind::PurgeExpired,
+                                hold_seconds: 3,
                             });
                             cx.notify();
                         })),
@@ -10377,9 +10833,13 @@ impl OrbitApp {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.confirm = Some(Confirm {
                             title: "清空回收站",
-                            message: "全部条目将被彻底删除，无法恢复。确定继续？".into(),
-                            label: "清空",
+                            message: format!(
+                                "确定要清空回收站中的 {} 个任务吗？任务及其子任务、评论、提醒将一并被清除。确认后还需再确认一次才会真正执行。",
+                                this.trash.len()
+                            ),
+                            label: "继续",
                             kind: ConfirmKind::PurgeAll,
+                            hold_seconds: 3,
                         });
                         cx.notify();
                     })),
@@ -10437,6 +10897,7 @@ impl OrbitApp {
                                     message: "选中条目将被彻底删除，无法恢复。确定继续？".into(),
                                     label: "彻底删除",
                                     kind: ConfirmKind::PurgeSelected,
+                                    hold_seconds: 3,
                                 });
                                 cx.notify();
                             },
@@ -10608,6 +11069,7 @@ impl OrbitApp {
                         message: "彻底删除后无法恢复，也不会再进入同步墓碑。确定继续？".into(),
                         label: "彻底删除",
                         kind: ConfirmKind::Purge(id),
+                        hold_seconds: 0,
                     });
                     cx.notify();
                 })),
@@ -11383,12 +11845,40 @@ impl OrbitApp {
             ConfirmKind::DeleteTask(id) => self.delete_task(id, cx),
             ConfirmKind::DeleteSelected => self.delete_selected(cx),
             ConfirmKind::Purge(id) => self.purge_task(id, cx),
-            ConfirmKind::PurgeAll => self.purge_all(cx),
+            // 清空回收站两段：第一段只读后果，倒计时走完才进第二段（真删）。
+            ConfirmKind::PurgeAll => {
+                self.confirm = Some(Confirm {
+                    title: "再次确认：清空回收站",
+                    message: format!(
+                        "即将永久删除 {} 个任务及其子任务、评论、提醒。执行后仅剩 5 秒撤销窗口。",
+                        self.trash.len()
+                    ),
+                    label: "清空回收站",
+                    kind: ConfirmKind::PurgeAllFinal,
+                    hold_seconds: 3,
+                });
+                // 第二段重新起算冷静期（open 转变检测会重置起点并挂走字计时器）。
+                self.confirm_was_open = false;
+            }
+            ConfirmKind::PurgeAllFinal => self.purge_all(cx),
             ConfirmKind::PurgeSelected => {
                 let ids: Vec<i64> = self.trash_selected.iter().copied().collect();
                 self.purge_many(ids, cx);
             }
             ConfirmKind::PurgeExpired => {
+                self.confirm = Some(Confirm {
+                    title: "再次确认：清理过期任务",
+                    message: format!(
+                        "确认后将物理删除已超过 {} 天保留期的任务，该操作不可撤销。",
+                        self.trash_retention
+                    ),
+                    label: "立即清理",
+                    kind: ConfirmKind::PurgeExpiredFinal,
+                    hold_seconds: 3,
+                });
+                self.confirm_was_open = false;
+            }
+            ConfirmKind::PurgeExpiredFinal => {
                 let ids = self.expired_trash_ids();
                 self.purge_expired(ids, cx);
             }
@@ -11405,6 +11895,10 @@ impl OrbitApp {
         let title = confirm.title;
         let message = confirm.message.clone();
         let label = confirm.label;
+        // 冷静期剩余秒数（0 = 可确认）。按四舍五入向上取整，开层即显示满格秒数。
+        let hold = confirm.hold_seconds;
+        let elapsed = self.confirm_started.elapsed().as_secs_f32();
+        let remaining = (f32::from(hold) - elapsed).ceil().max(0.) as u8;
 
         let scrim = div().absolute().inset_0().bg(p.scrim).with_animation(
             "confirm-scrim-enter",
@@ -11435,7 +11929,9 @@ impl OrbitApp {
                         cx.stop_propagation();
                     }
                     "enter" => {
-                        this.run_confirm(kind, cx);
+                        if remaining == 0 {
+                            this.run_confirm(kind, cx);
+                        }
                         cx.stop_propagation();
                     }
                     _ => {}
@@ -11475,13 +11971,22 @@ impl OrbitApp {
                     .border_t_1()
                     .border_color(p.stroke)
                     .bg(p.layer)
-                    .child(
+                    .child(if remaining > 0 {
+                        widgets::button(
+                            p,
+                            "confirm-ok",
+                            format!("请阅读后果（{remaining}s）"),
+                            ButtonKind::Secondary,
+                        )
+                        .min_w(px(96.))
+                        .opacity(0.55)
+                    } else {
                         widgets::button(p, "confirm-ok", label, ButtonKind::Danger)
                             .min_w(px(96.))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.run_confirm(kind, cx)
-                            })),
-                    )
+                            }))
+                    })
                     .child(
                         widgets::button(p, "confirm-cancel", "取消", ButtonKind::Secondary)
                             .min_w(px(96.))
@@ -11799,10 +12304,39 @@ impl Render for OrbitApp {
         if self.confirm.is_some() != self.confirm_was_open {
             self.confirm_was_open = self.confirm.is_some();
             if self.confirm.is_some() {
+                self.confirm_started = std::time::Instant::now();
                 let handle = self.confirm_focus.clone();
                 window.on_next_frame(move |window, cx| {
                     window.focus(&handle, cx);
                 });
+                // 危险操作冷静期：每 250ms 重绘一次，让「请阅读后果（Ns）」走字。
+                if let Some(hold) = self.confirm.as_ref().map(|confirm| confirm.hold_seconds)
+                    && hold > 0
+                {
+                    let ticks = u32::from(hold) * 4;
+                    cx.spawn(async move |this, cx| {
+                        for _ in 0..ticks {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(250))
+                                .await;
+                            if this
+                                .update(cx, |this, cx| {
+                                    if this.confirm.is_some() {
+                                        cx.notify();
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                })
+                                .unwrap_or(false)
+                            {
+                                continue;
+                            }
+                            break;
+                        }
+                    })
+                    .detach();
+                }
             }
         }
         if let Some(text) = self.notice.take() {
@@ -11865,6 +12399,7 @@ impl Render for OrbitApp {
                         ),
                         label: "删除",
                         kind: ConfirmKind::DeleteTask(task.id),
+                        hold_seconds: 0,
                     });
                     cx.notify();
                 }
@@ -12011,6 +12546,12 @@ impl Render for OrbitApp {
                 let text = match &undo.kind {
                     UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
                     UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
+                    UndoKind::BatchRestoreFields { patches, label } => {
+                        format!("已{label} {} 条", patches.len())
+                    }
+                    UndoKind::BatchRestoreDeleted { ids } => {
+                        format!("已删除 {} 个任务", ids.len())
+                    }
                 };
                 // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
                 // 无投影；pl12/pr8/py10、gap10、13px、图标 16；进 250ms 上移淡入。

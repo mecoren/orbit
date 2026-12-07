@@ -139,6 +139,8 @@ pub struct WeeklyReviewDialog {
     service: Handle,
     pool: Option<SqlitePool>,
     open: bool,
+    /// 标题前缀：全局「周回顾」/ 项目「项目回顾 · X」。
+    title: SharedString,
     step: Step,
     tasks: Vec<TodoTaskListItem>,
     /// 已处置（处理或跳过）的任务 id。
@@ -154,6 +156,7 @@ impl WeeklyReviewDialog {
             service,
             pool: None,
             open: false,
+            title: "周回顾".into(),
             step: Step::Overdue,
             tasks: Vec::new(),
             handled: HashSet::new(),
@@ -168,6 +171,22 @@ impl WeeklyReviewDialog {
 
     /// 打开向导并注入当前全量任务（未完成项在三步里归集）。
     pub fn open(&mut self, tasks: Vec<TodoTaskListItem>, cx: &mut Context<Self>) {
+        self.title = "周回顾".into();
+        self.open_inner(tasks, cx);
+    }
+
+    /// 项目回顾入口：同一向导按项目任务子集运行，标题带项目名。
+    pub fn open_for_project(
+        &mut self,
+        title: impl Into<SharedString>,
+        tasks: Vec<TodoTaskListItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.title = title.into();
+        self.open_inner(tasks, cx);
+    }
+
+    fn open_inner(&mut self, tasks: Vec<TodoTaskListItem>, cx: &mut Context<Self>) {
         self.tasks = tasks;
         self.handled.clear();
         self.step = Step::Overdue;
@@ -452,7 +471,7 @@ impl Render for WeeklyReviewDialog {
                             .text_size(crate::theme::font(FONT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
-                            .child(format!("周回顾 · {}", self.step.title())),
+                            .child(format!("{} · {}", self.title, self.step.title())),
                     )
                     .child(
                         div()

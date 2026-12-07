@@ -1220,3 +1220,63 @@ pub fn repeat_label(input: RepeatLabelInput) -> String {
         format!("{base}（{}）", suffix.join("，"))
     }
 }
+
+/// 分钟 → 短文案（480→"8h"，510→"8h30m"，45→"45m"；负值归 0m）。
+///
+/// 与 Tauri `shared/capacity.ts::formatMinutesShort` 同口径。
+pub fn format_minutes_short(minutes: i64) -> String {
+    let m = minutes.max(0);
+    let h = m / 60;
+    let rest = m % 60;
+    if h == 0 {
+        format!("{rest}m")
+    } else if rest == 0 {
+        format!("{h}h")
+    } else {
+        format!("{h}h{rest}m")
+    }
+}
+
+/// 容量档位：unknown（未设预算）/ ok / tight / over。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapacityLevel {
+    Unknown,
+    Ok,
+    Tight,
+    Over,
+}
+
+/// 容量判定：≥100% 即 over（排满也有风险）；≥85% 为 tight。
+pub fn capacity_status(load: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
+    let Some(budget) = budget.filter(|value| *value > 0) else {
+        return (CapacityLevel::Unknown, 0);
+    };
+    if load >= budget {
+        return (CapacityLevel::Over, (load - budget).max(0));
+    }
+    if load as f64 / budget as f64 >= 0.85 {
+        (CapacityLevel::Tight, 0)
+    } else {
+        (CapacityLevel::Ok, 0)
+    }
+}
+
+/// 容量提示文案（双端同一措辞）：超载报超出量，未设预算只报已排量。
+pub fn capacity_hint(load: i64, budget: Option<i64>) -> String {
+    let load_text = format_minutes_short(load);
+    let (level, over_by) = capacity_status(load, budget);
+    match level {
+        CapacityLevel::Unknown => format!("今日已排 {load_text}"),
+        CapacityLevel::Over if over_by > 0 => {
+            format!(
+                "今日已排 {load_text} · 超出 {}",
+                format_minutes_short(over_by)
+            )
+        }
+        CapacityLevel::Over => format!("今日已排 {load_text} · 已排满"),
+        _ => format!(
+            "今日已排 {load_text} / 预算 {}",
+            format_minutes_short(budget.unwrap_or(0))
+        ),
+    }
+}

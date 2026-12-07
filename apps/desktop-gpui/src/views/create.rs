@@ -30,8 +30,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::business_api;
 use orbit_core::models::business::{
-    TodoLabel, TodoProject, TodoReminderCreateInput, TodoSubtaskCreateInput, TodoTaskCreateInput,
-    TodoTaskLabelCreateInput,
+    TodoLabel, TodoLabelCreateInput, TodoProject, TodoReminderCreateInput, TodoSubtaskCreateInput,
+    TodoTaskCreateInput, TodoTaskLabelCreateInput,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Handle;
@@ -164,6 +164,8 @@ pub struct CreateDrawer {
     duration: Entity<InputState>,
     /// 选中的标签 id（提交时按此顺序逐条建 task_label）。
     selected_labels: Vec<i64>,
+    /// 新建标签输入（回车即创建并选中；Tauri 标签弹层内的「新建标签」同入口）。
+    new_label: Entity<InputState>,
     /// 草稿子任务标题（提交建任务后逐条落库，position 按顺序）。
     subtasks: Vec<String>,
     subtask_input: Entity<InputState>,
@@ -213,6 +215,7 @@ impl CreateDrawer {
         let duration = cx.new(|cx| InputState::new(window, cx).placeholder("未设置"));
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
+        let new_label = cx.new(|cx| InputState::new(window, cx).placeholder("新建标签，回车添加"));
         let date_picker = cx.new(DatePicker::new);
         let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
 
@@ -228,6 +231,7 @@ impl CreateDrawer {
             description,
             duration,
             selected_labels: Vec::new(),
+            new_label,
             subtasks: Vec::new(),
             subtask_input,
             reminder_at: None,
@@ -276,6 +280,16 @@ impl CreateDrawer {
             },
         );
         this.subscriptions.push(sub_sub);
+        let label_sub = cx.subscribe_in(
+            &this.new_label,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.create_label_from_input(window, cx);
+                }
+            },
+        );
+        this.subscriptions.push(label_sub);
         let picker_sub = cx.subscribe_in(
             &date_picker,
             window,
@@ -679,6 +693,56 @@ impl CreateDrawer {
         } else {
             self.selected_labels.push(label_id);
         }
+        cx.notify();
+    }
+
+    /// 新建标签：写库成功后追加到本地标签集合并立即选中（提交任务时挂载）。
+    fn create_label_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.new_label.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        self.new_label
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        // 与标签管理页同一套预设色板：按已有标签数轮换，避免新标签全是同色。
+        const LABEL_COLORS: [&str; 8] = [
+            "#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#14B8A6", "#F97316",
+        ];
+        let color = LABEL_COLORS[self.labels.len() % LABEL_COLORS.len()].to_string();
+        let handle = self.handle.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    business_api::create_todo_label(
+                        &pool,
+                        &TodoLabelCreateInput {
+                            title,
+                            hex_color: Some(color),
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(label) => {
+                        this.labels.push(label.clone());
+                        if !this.selected_labels.contains(&label.id) {
+                            this.selected_labels.push(label.id);
+                        }
+                    }
+                    Err(error) => this.error = Some(format!("新建标签失败：{error}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -1303,8 +1367,31 @@ impl CreateDrawer {
         div()
             .flex()
             .flex_col()
+            .gap(px(SPACE_SM))
             .child(Self::section_header(p, "icons/tag.svg", "标签"))
             .child(chips)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .w(px(220.))
+                            .rounded(px(theme::RADIUS_SM))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .px(px(SPACE_SM))
+                            .child(
+                                crate::ui::field::input(&self.new_label)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .text_size(crate::theme::font(13.))
+                                    .h(px(26.)),
+                            ),
+                    )
+                    .child(Self::muted_hint(p, "回车创建并选中")),
+            )
             .into_any_element()
     }
 

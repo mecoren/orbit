@@ -40,6 +40,8 @@ pub enum ReviewEvent {
     Changed,
     /// 用户关闭。
     Closed,
+    /// 开始按项目回顾：宿主打开周回顾向导（任务集已按项目收窄）。
+    StartReview { id: i64, title: String },
 }
 
 /// 周回顾弹层。
@@ -361,7 +363,7 @@ impl ReviewCenter {
                             .truncate()
                             .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.ink)
-                            .child(SharedString::from(title)),
+                            .child(SharedString::from(title.clone())),
                     )
                     .child(
                         div()
@@ -373,6 +375,23 @@ impl ReviewCenter {
                             })
                             .child(SharedString::from(detail)),
                     ),
+            )
+            .child(
+                widgets::button(
+                    p,
+                    ("review-start", project_id as usize),
+                    "开始回顾",
+                    ButtonKind::Primary,
+                )
+                .on_click(cx.listener({
+                    let title = title.clone();
+                    move |_this, _: &ClickEvent, _window, cx| {
+                        cx.emit(ReviewEvent::StartReview {
+                            id: project_id,
+                            title: title.clone(),
+                        });
+                    }
+                })),
             )
             .child(
                 widgets::button(
