@@ -24,12 +24,18 @@ pub enum ToastKind {
     Error,
 }
 
+/// 卡内动作回调（点击后先收卡再执行）。
+pub type ToastCallback = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// 卡内动作钮（标签 + 危险档 + 回调）。
+pub type ToastActionRow = (SharedString, bool, ToastCallback);
+
 /// Toast 上的动作钮（推迟提醒/查看任务等）；点击先收卡再执行。
 #[derive(Clone)]
 pub struct ToastActionItem {
     pub label: SharedString,
     pub danger: bool,
-    pub action: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
+    pub action: ToastCallback,
 }
 
 impl ToastActionItem {
@@ -168,7 +174,7 @@ pub fn card(
     let handler = on_hover.clone();
     let dismiss = on_dismiss.clone();
     let close = on_dismiss.clone();
-    let actions: Vec<(SharedString, bool, std::rc::Rc<dyn Fn(&mut Window, &mut App)>)> = entry
+    let actions: Vec<ToastActionRow> = entry
         .actions
         .iter()
         .map(|item| (item.label.clone(), item.danger, item.action.clone()))

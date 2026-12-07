@@ -1959,6 +1959,18 @@ impl DetailDrawer {
         .detach();
     }
 
+    /// 附件未缓存时手动触发一次云同步（Tauri 附件行「立即同步」同语义）。
+    fn sync_attachments_now(&mut self, cx: &mut Context<Self>) {
+        if let Some(app) = self.app.upgrade() {
+            app.update(cx, |app, cx| app.sync_now(cx));
+            self.error = None;
+            cx.notify();
+        } else {
+            self.error = Some("无法触发同步：宿主已关闭".to_string());
+            cx.notify();
+        }
+    }
+
     /// 打开附件：图片 ≤12MB 走应用内预览；其余（或超大图片）导出到数据目录
     /// cache 后交系统默认程序（与 React lightbox 阈值一致，避免大图顶穿内存）。
     fn open_attachment(&mut self, att: TaskAttachmentView, cx: &mut Context<Self>) {
@@ -2159,6 +2171,20 @@ impl DetailDrawer {
                         .text_color(if local { p.faint } else { p.muted })
                         .child(size_label),
                 );
+            if !local {
+                row = row.child(
+                    widgets::button_small(
+                        p,
+                        SharedString::from(format!("attachment-sync-{link_id}")),
+                        "立即同步",
+                        widgets::ButtonKind::Ghost,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.sync_attachments_now(cx);
+                    })),
+                );
+            }
 
             if self.attachment_confirm == Some(link_id) {
                 row = row

@@ -3828,11 +3828,15 @@ impl OrbitApp {
     }
 
     /// 把最近任务 id 解析成标题（快照里已删除/不可见的任务跳过）。
+    ///
+    /// 会话内最近打开优先；不足 5 条时按 `updated_at` 降序补全（Tauri 命令面板
+    /// 每次打开取全库最近 5 条同语义，首次启动也有内容）。
     fn recent_tasks(&self) -> Vec<RecentTask> {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        self.recent_task_ids
+        let mut out: Vec<RecentTask> = self
+            .recent_task_ids
             .iter()
             .filter_map(|id| {
                 snapshot
@@ -3844,7 +3848,22 @@ impl OrbitApp {
                         title: task.title.clone(),
                     })
             })
-            .collect()
+            .collect();
+        if out.len() < 5 {
+            let mut rest: Vec<&orbit_core::models::business::TodoTaskListItem> = snapshot
+                .tasks
+                .iter()
+                .filter(|task| !self.recent_task_ids.contains(&task.id))
+                .collect();
+            rest.sort_unstable_by_key(|task| std::cmp::Reverse(task.updated_at));
+            for task in rest.into_iter().take(5 - out.len()) {
+                out.push(RecentTask {
+                    id: task.id,
+                    title: task.title.clone(),
+                });
+            }
+        }
+        out
     }
 
     /// 保存标题/描述（Enter 或「保存」按钮触发）。
@@ -3964,7 +3983,7 @@ impl OrbitApp {
     }
 
     /// 手动同步一次：读配置 → `run_sync`；失败按网络/其他分类给 Toast。
-    fn sync_now(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_now(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
         }
@@ -5807,6 +5826,7 @@ impl OrbitApp {
                 self.selection == Selection::Ungrouped,
                 None,
             )
+            .group("nav-ungrouped-group")
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Ungrouped;
                 this.active_filter = None;
@@ -5815,6 +5835,28 @@ impl OrbitApp {
                 this.sync_views(cx);
                 cx.notify();
             }))
+            // Tauri 未分组行尾「分诊」入口：hover 才显形，不占常态行宽。
+            .child(
+                div()
+                    .id("nav-ungrouped-triage")
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.))
+                    .rounded(px(theme::RADIUS))
+                    .opacity(0.)
+                    .group_hover("nav-ungrouped-group", |style| style.opacity(1.))
+                    .role(Role::Button)
+                    .aria_label("分诊未分组")
+                    .cursor_pointer()
+                    .hover(|style| style.bg(p.hover_strong))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.open_triage(cx);
+                    }))
+                    .child(widgets::icon("icons/inbox.svg", 14., p.muted)),
+            )
             .into_any_element(),
         );
 
