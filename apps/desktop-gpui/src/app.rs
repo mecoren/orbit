@@ -1335,6 +1335,7 @@ impl OrbitApp {
                     engine: self.service.sync_engine().ok(),
                 };
                 crate::scheduler::start(self.service.handle(), deps.clone());
+                crate::scheduler::startup_sync(self.service.handle(), deps.clone());
                 crate::scheduler::start_on_change_watcher(self.service.handle(), deps);
                 self.snapshot = Some(snapshot);
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);

@@ -214,6 +214,46 @@ async fn backup_tick(deps: &Deps) {
     BACKUP_RUNNING.store(false, Ordering::SeqCst);
 }
 
+/// 启动同步（Tauri `use-startup-sync` 同语义）：已配置且已解锁时延迟约 1.5s
+/// 先拉后推一次，忽略自动同步开关与间隔，让多设备在启动即看到最新数据。
+/// 失败静默（KeyMismatch 由调度器标记、宿主弹恢复浮层）。
+pub fn startup_sync(handle: tokio::runtime::Handle, deps: Deps) {
+    handle.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let Some(engine) = deps.engine.as_ref() else {
+            return;
+        };
+        if !deps.crypto.has_sync_password() || !deps.crypto.is_unlocked() {
+            return;
+        }
+        let Ok(Some(record)) = active_sync_record(&deps.pool).await else {
+            return;
+        };
+        let Some(config) = engine_config_of_record(&record) else {
+            return;
+        };
+        let Ok(device_id) = orbit_core::context::require_device_id() else {
+            return;
+        };
+        if cloud_sync_api::is_running(engine) {
+            return;
+        }
+        let attachments = deps
+            .data_dir
+            .join("attachments")
+            .to_string_lossy()
+            .into_owned();
+        let _ = cloud_sync_api::sync_now(
+            engine,
+            &config,
+            SyncOrigin::Background,
+            &device_id,
+            &attachments,
+        )
+        .await;
+    });
+}
+
 async fn sync_tick(deps: &Deps) {
     let Some(engine) = deps.engine.as_ref() else {
         return;
