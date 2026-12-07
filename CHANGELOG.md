@@ -25,6 +25,32 @@
 
 ## [Unreleased]
 
+### 调整：GPUI 18p 最终交付——Argus 同版工具链与三路审计收口（2026-12-08）
+
+计划、差距表与证据：[`docs/18p-gpui-final-delivery-plan.md`](docs/18p-gpui-final-delivery-plan.md)。
+
+- **工具链对齐 Argus**：`apps/desktop-gpui` 由 gpui-kit 0.11.0 / gpui-pre 0.3.14 / Rust 1.96
+  升到 **gpui-kit 0.12.0 / gpui-pre 0.3.15 / Rust 1.100**（目录级 `rust-toolchain.toml`，
+  根 workspace 仍锁 1.96）；零代码迁移，仅 `autostart` 一处新 lint。
+- **组件/动效（Argus 源码逐项）**：确认弹层点卡片内不再误关（stop_propagation）且取消/点遮罩
+  播 167ms 淡出下移退场；菜单超高限高 + 10px 滚动条槽、入场改纯淡入；Tooltip 上方优先 +
+  300ms 宽限 + 单行自然宽 + tip 底 r4；Toast 补标题/动作钮/右上 ×、上限 4 条且最旧优雅退场；
+  开关补「开/关」文字；表格去行分隔线、hover 提亮、去列表选中强调条；列宽拖拽改 2px 强调
+  竖线；输入框底边外扩 1px/占位行高 1.25、描述框改 4px 控件面；`mix()` 改预乘 sRGB；
+  标题栏关闭键固定 Windows 红；分段控件按实测文字宽定位胶囊；侧栏标签统一 500。
+- **功能对齐 Tauri**：项目回顾向导完成即写 `review_last_at`；启动延迟 1.5s 强制同步一次；
+  详情提醒菜单补「结束时 / 截止当天 09:00 / 截止前 1h·30m·15m」；日历设置补节假日缓存按年
+  浏览与按年补写；手动同步显示 core 实时进度（`正在上传/下载… · N%`）；窗口可见时新增站内
+  到期提醒卡（查看任务 + 推迟 10/30/60，停留 10s）；列表行补关联徽标；未缓存附件行内「立即
+  同步」；未分组行 hover 分诊入口；命令面板最近任务首启按 updated_at 补全；完成/取消完成与
+  规划今天应用均支持 Ctrl+Z 撤销；清空通知历史补二次确认。
+- **登记后置（不阻塞主路径）**：侧栏共享滑动指示条/折叠栏形态、表格右键行描边、列复位 wash、
+  FLIP `place()`、开关 disabled、系统强调色接管、select listbox 形态、dirty-region 文本缓存、
+  滚动条按住连翻、右键「设置提醒」相对档、节假日范围批量补写——理由见 18p §2。
+- **验收**：check/clippy/fmt 0；`pure_logic` 65 ×2；几何 ×2 不漂移；release 构建 0；
+  53/53 截图；20k 首帧 297–311ms / 50k 309–329ms、WS 86.7–111.8MB、滚动 p95 0.55–0.88ms
+  （均不劣于 18o 基线）。
+
 ### 调整：GPUI 18o 最终交付对齐（2026-12-08）
 
 计划与关闭表：[`docs/18o-gpui-final-parity-plan.md`](docs/18o-gpui-final-parity-plan.md)。
