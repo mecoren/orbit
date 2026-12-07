@@ -4,6 +4,7 @@ pub mod date_picker;
 pub mod detail;
 pub mod kanban;
 pub mod label_manager;
+pub mod markdown;
 pub mod matrix;
 pub mod plan_day;
 pub mod repeat_editor;

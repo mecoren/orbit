@@ -400,6 +400,21 @@ impl CreateDrawer {
         self.open
     }
 
+    /// 任一新建输入框持有键盘焦点时返回 true（宿主根级 Ctrl+Z 让位给
+    /// InputState 的字段级 undo）。
+    pub fn has_text_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return false;
+        };
+        if [&self.title, &self.duration, &self.subtask_input]
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return true;
+        }
+        self.description.read(cx).focus_handle(cx) == focused
+    }
+
     /// 尝试关闭：脏草稿先转内联确认（规格「放弃这份草稿？」），否则直接关。
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.submitting {

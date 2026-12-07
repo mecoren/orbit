@@ -185,6 +185,31 @@ pub struct FilteredCommand {
     pub prefix_hit: bool,
 }
 
+/// 最近打开过的任务（命令面板「最近任务」组；会话级，最多 5 条）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentTask {
+    pub id: i64,
+    pub title: String,
+}
+
+/// 面板结果行：最近任务在前，命令在后。
+#[derive(Debug, Clone)]
+pub enum PaletteRow {
+    RecentTask(RecentTask),
+    Command(FilteredCommand),
+}
+
+/// 纯函数：过滤最近任务（空关键词全部保留；否则标题子串命中）。
+pub fn filter_recent_tasks(keyword: &str, tasks: &[RecentTask]) -> Vec<RecentTask> {
+    let needle = keyword.trim().to_lowercase();
+    tasks
+        .iter()
+        .filter(|task| needle.is_empty() || task.title.to_lowercase().contains(&needle))
+        .take(5)
+        .cloned()
+        .collect()
+}
+
 /// 纯函数：按关键词过滤命令，并让「最近使用」优先。
 ///
 /// 排序口径：关键词为空 → 最近使用的命令按 recency 排前，其余按原顺序；
@@ -233,6 +258,8 @@ pub fn filter_commands(keyword: &str, recent: &[&str]) -> Vec<FilteredCommand> {
 pub enum CommandEvent {
     /// 用户选中一条命令（面板已自行关闭）。
     Execute(Command),
+    /// 用户选中一条最近任务（面板已自行关闭）。
+    OpenTask(i64),
     /// 面板已关闭。
     Closed,
 }
@@ -244,6 +271,8 @@ pub struct CommandPalette {
     input: Entity<InputState>,
     /// 最近使用（会话级，最多 5 条）。
     recent: Vec<&'static str>,
+    /// 最近打开的任务（会话级，最多 5 条；宿主在打开面板前注入）。
+    recent_tasks: Vec<RecentTask>,
     /// 当前高亮项（键盘上下移动）。
     cursor: usize,
 }
@@ -256,8 +285,15 @@ impl CommandPalette {
             focus: cx.focus_handle(),
             input,
             recent: Vec::new(),
+            recent_tasks: Vec::new(),
             cursor: 0,
         }
+    }
+
+    /// 注入本会话最近打开的任务（宿主维护；打开面板时刷新）。
+    pub fn set_recent_tasks(&mut self, tasks: Vec<RecentTask>, cx: &mut Context<Self>) {
+        self.recent_tasks = tasks;
+        cx.notify();
     }
 
     /// 打开面板（清空关键词并聚焦输入框）。
@@ -282,10 +318,19 @@ impl CommandPalette {
         }
     }
 
-    /// 当前过滤结果。
-    fn results(&self, cx: &Context<Self>) -> Vec<FilteredCommand> {
+    /// 当前过滤结果：最近任务（最多 5 条）在前，命令在后。
+    fn results(&self, cx: &Context<Self>) -> Vec<PaletteRow> {
         let keyword = self.input.read(cx).value().to_string();
-        filter_commands(&keyword, &self.recent)
+        let mut rows: Vec<PaletteRow> = filter_recent_tasks(&keyword, &self.recent_tasks)
+            .into_iter()
+            .map(PaletteRow::RecentTask)
+            .collect();
+        rows.extend(
+            filter_commands(&keyword, &self.recent)
+                .into_iter()
+                .map(PaletteRow::Command),
+        );
+        rows
     }
 
     /// 执行命令并记忆最近使用。
@@ -295,6 +340,13 @@ impl CommandPalette {
         self.recent.truncate(5);
         self.open = false;
         cx.emit(CommandEvent::Execute(command));
+        cx.notify();
+    }
+
+    /// 打开最近任务（宿主负责打开详情；面板先关闭）。
+    fn execute_task(&mut self, task_id: i64, cx: &mut Context<Self>) {
+        self.open = false;
+        cx.emit(CommandEvent::OpenTask(task_id));
         cx.notify();
     }
 
@@ -318,7 +370,10 @@ impl CommandPalette {
             }
             "enter" => {
                 if let Some(item) = results.get(self.cursor) {
-                    self.execute(item.command, cx);
+                    match item {
+                        PaletteRow::Command(item) => self.execute(item.command, cx),
+                        PaletteRow::RecentTask(task) => self.execute_task(task.id, cx),
+                    }
                 }
                 true
             }
@@ -350,9 +405,15 @@ impl Render for CommandPalette {
             .overflow_y_scroll();
         let mut current_group = "";
         for (index, item) in results.iter().enumerate() {
-            let command = item.command;
-            if command.group() != current_group {
-                current_group = command.group();
+            // 行标题/副标题/点击动作按行类型分派；分组头只在组名变化时插入。
+            let (group, label, task_id) = match item {
+                PaletteRow::RecentTask(task) => ("最近任务", task.title.clone(), Some(task.id)),
+                PaletteRow::Command(item) => {
+                    (item.command.group(), item.command.label().to_string(), None)
+                }
+            };
+            if group != current_group {
+                current_group = group;
                 list = list.child(
                     div()
                         .px(px(SPACE_LG))
@@ -364,34 +425,48 @@ impl Render for CommandPalette {
                 );
             }
             let highlighted = index == self.cursor;
-            list = list.child(
-                div()
-                    .id(("command-item", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_MD))
-                    .h(px(ITEM_HEIGHT))
-                    .px(px(SPACE_LG))
-                    .rounded(px(RADIUS))
-                    .cursor_pointer()
-                    .when(highlighted, |style| style.bg(p.accent_soft()))
-                    .hover(|style| style.bg(p.hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.execute(command, cx)
-                    }))
+            let mut row = div()
+                .id(("command-item", index))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .h(px(ITEM_HEIGHT))
+                .px(px(SPACE_LG))
+                .rounded(px(RADIUS))
+                .cursor_pointer()
+                .when(highlighted, |style| style.bg(p.accent_soft()))
+                .hover(|style| style.bg(p.hover))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(if highlighted { p.accent } else { p.ink })
+                        .child(label),
+                );
+            if let Some(task_id) = task_id {
+                row = row
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(crate::theme::font(FONT_SM))
-                            .text_color(if highlighted { p.accent } else { p.ink })
-                            .child(command.label()),
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child("任务"),
                     )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.execute_task(task_id, cx)
+                    }));
+            } else if let PaletteRow::Command(item) = item {
+                let command = item.command;
+                row = row
                     .when_some(command.shortcut(), |style, shortcut| {
                         style.child(widgets::kbd(&p, shortcut))
-                    }),
-            );
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.execute(command, cx)
+                    }));
+            }
+            list = list.child(row);
         }
         if results.is_empty() {
             list = list.child(

@@ -44,7 +44,7 @@ use crate::ui::shell;
 use crate::ui::tokens::*;
 use crate::ui::tooltip::TooltipHost;
 use crate::ui::widgets::{self, ButtonKind, icons};
-use crate::views::command_palette::{Command, CommandEvent, CommandPalette};
+use crate::views::command_palette::{Command, CommandEvent, CommandPalette, RecentTask};
 use crate::views::create::CreateDrawer;
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use crate::views::detail::DetailDrawer;
@@ -518,6 +518,10 @@ pub struct OrbitApp {
     cursor: Option<i64>,
     /// 主列表虚拟滚动句柄：键盘移动时把选中行滚进视野。
     list_scroll: VirtualListScrollHandle,
+    /// 日历议程虚拟滚动句柄。
+    agenda_scroll: VirtualListScrollHandle,
+    /// 回收站虚拟滚动句柄。
+    trash_scroll: VirtualListScrollHandle,
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
     /// 删除撤销条（5 秒后自动清）。
@@ -565,6 +569,12 @@ pub struct OrbitApp {
     active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
     /// 行拖拽悬停位置（目标行 id, 是否落在上半区）；未拖拽 = None。
     drag_hover: Option<(i64, bool)>,
+    /// R4 FLIP：拖拽落位后各任务行的起始偏移（px），220ms 动画归零。
+    flip_offsets: HashMap<i64, f32>,
+    /// FLIP 动画代次（作为 with_animation 的 key 一部分，重启同一行的动画）。
+    flip_generation: u64,
+    /// drop 时的行 Y 快照；下一次 reload 落地后据此计算 FLIP 偏移。
+    pending_flip: Option<HashMap<i64, f32>>,
     /// 回收站多选集合与 Shift 区间锚点。
     trash_selected: HashSet<i64>,
     trash_anchor: Option<i64>,
@@ -598,9 +608,33 @@ pub struct OrbitApp {
     sync_configured: bool,
     /// 手动同步是否在途（标题栏按钮进入「同步中」态；完成后刷新）。
     syncing: bool,
+    /// 退出流程已启动（退出前同步中；重复退出请求忽略）。
+    quitting: bool,
+    /// 本会话最近打开过的任务 id（命令面板「最近任务」，最多 5 条）。
+    recent_task_ids: Vec<i64>,
     /// 本地库是否 SQLCipher 加密（缓存，避免状态栏每帧 stat 主密码文件）。
     encrypted: bool,
     _subs: Vec<Subscription>,
+}
+
+/// 议程（日历密度档）虚拟列表行：日头 30 / 任务行 40。
+///
+/// R15：月议程不再一次构建全量 Element，只渲染可见窗口；行数据在进入
+/// 虚拟列表前扁平化（日期分组、排序仍在构建时完成）。
+enum AgendaRow {
+    Header {
+        label: String,
+        count: usize,
+        today: bool,
+    },
+    Task {
+        id: i64,
+        title: String,
+        done: bool,
+        priority: i32,
+        project: String,
+        time: String,
+    },
 }
 
 /// 列表派生缓存项（见 `OrbitApp::rows_cache`）。
@@ -638,6 +672,12 @@ impl OrbitApp {
             )
         });
         theme::set_font_scale(settings.font_scale());
+        theme::set_accent_override(
+            settings
+                .accent_color
+                .as_deref()
+                .and_then(settings::parse_hex_color),
+        );
         theme::apply(dark, Some(window), cx);
 
         let mut prefs = Prefs::from_settings(&settings);
@@ -770,6 +810,8 @@ impl OrbitApp {
             confirm_probed: false,
             cursor: None,
             list_scroll: VirtualListScrollHandle::new(),
+            agenda_scroll: VirtualListScrollHandle::new(),
+            trash_scroll: VirtualListScrollHandle::new(),
             selected_ids: HashSet::new(),
             undo_delete: None,
             undo_seq: 0,
@@ -800,6 +842,9 @@ impl OrbitApp {
             saved_filter_view: None,
             active_filter: None,
             drag_hover: None,
+            flip_offsets: HashMap::new(),
+            flip_generation: 0,
+            pending_flip: None,
             trash_selected: HashSet::new(),
             trash_anchor: None,
             geometry_probed: false,
@@ -817,6 +862,8 @@ impl OrbitApp {
             settings_loaded: false,
             sync_configured: false,
             syncing: false,
+            quitting: false,
+            recent_task_ids: Vec::new(),
             tooltip_host,
             encrypted,
             menu_host,
@@ -968,6 +1015,10 @@ impl OrbitApp {
                     this.update_in(cx, |this, window, cx| this.reveal_task(task_id, window, cx))
                         .ok();
                 }
+                if crate::tray::take_quit_request() {
+                    this.update_in(cx, |this, _window, cx| this.request_quit(cx))
+                        .ok();
+                }
             }
         })
         .detach();
@@ -984,8 +1035,17 @@ impl OrbitApp {
                     };
                     this.set_theme_mode(mode, window, cx);
                 }
-                SettingsEvent::FontSizeChanged(_) => {
-                    theme::set_font_scale(settings::load().font_scale());
+                SettingsEvent::FontSizeChanged(level) => {
+                    // 设置页走 300ms 去抖写盘，这里按事件携带的档位直接换算，
+                    // 不能读文件（可能尚未落盘）。
+                    let scale = match level {
+                        0 => 12. / 13.,
+                        2 => 14. / 13.,
+                        3 => 15. / 13.,
+                        4 => 16. / 13.,
+                        _ => 1.,
+                    };
+                    theme::set_font_scale(scale);
                     // 重建主题令牌（默认字号/typography）后再刷新页面。
                     theme::apply(this.dark, Some(window), cx);
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
@@ -993,6 +1053,13 @@ impl OrbitApp {
                 }
                 SettingsEvent::FontWeightChanged(_) => {
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
+                    cx.notify();
+                }
+                SettingsEvent::AccentChanged(value) => {
+                    theme::set_accent_override(
+                        value.as_deref().and_then(settings::parse_hex_color),
+                    );
+                    theme::apply(this.dark, Some(window), cx);
                     cx.notify();
                 }
                 SettingsEvent::DataChanged => {
@@ -1110,6 +1177,12 @@ impl OrbitApp {
                         .and_then(|snapshot| snapshot.tasks.first().map(|task| task.id))
                 {
                     self.select_task(first, window, cx);
+                }
+                // ORBIT_START_PALETTE=1 启动即打开命令面板（验收辅助；
+                // 与详情钩子配合可抓到「最近任务」组）。
+                if std::env::var("ORBIT_START_PALETTE").as_deref() == Ok("1") {
+                    self.ensure_task_views(window, cx);
+                    self.open_command_palette(window, cx);
                 }
             }
             Err(error) => {
@@ -1317,8 +1390,12 @@ impl OrbitApp {
                 &view,
                 window,
                 |this, _palette, event: &CommandEvent, window, cx| {
-                    if let CommandEvent::Execute(command) = event {
-                        this.execute_command(*command, window, cx);
+                    match event {
+                        CommandEvent::Execute(command) => {
+                            this.execute_command(*command, window, cx)
+                        }
+                        CommandEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
+                        CommandEvent::Closed => {}
                     }
                     cx.notify();
                 },
@@ -1448,7 +1525,11 @@ impl OrbitApp {
         let Some(view) = self.command_view.clone() else {
             return;
         };
-        view.update(cx, |palette, cx| palette.open(window, cx));
+        let tasks = self.recent_tasks();
+        view.update(cx, |palette, cx| {
+            palette.set_recent_tasks(tasks, cx);
+            palette.open(window, cx);
+        });
         cx.notify();
     }
 
@@ -1684,6 +1765,8 @@ impl OrbitApp {
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                     this.stats_loaded = false;
                     this.settings_loaded = false;
+                    // R4 FLIP：拖拽落位后的新排序已落地，按新旧 Y 差启动归位动画。
+                    this.prepare_flip();
                     this.sync_views(cx);
                     if this.page == Page::Stats {
                         this.ensure_stats(cx);
@@ -1969,6 +2052,24 @@ impl OrbitApp {
             return false;
         }
         true
+    }
+
+    /// 焦点是否在任一文本输入（含详情/新建内部输入）：Ctrl+Z 归字段级撤销，
+    /// 根层不抢（否则会触发「撤销上一次删除」并吞掉输入框的 undo）。
+    fn text_field_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        if !self.keyboard_nav_ok(window, cx) {
+            return true;
+        }
+        if self
+            .detail_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_text_focus(window, cx))
+        {
+            return true;
+        }
+        self.create_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_text_focus(window, cx))
     }
 
     /// j/k 光标在当前可见任务间移动（分组头不占光标位）。
@@ -3033,6 +3134,7 @@ impl OrbitApp {
         }
         self.selected_task = Some(id);
         self.details_open = true;
+        self.note_recent_task(id);
         self.ensure_detail_view(window, cx);
         if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
             view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
@@ -3045,11 +3147,39 @@ impl OrbitApp {
         self.page = Page::Todo;
         self.selected_task = Some(id);
         self.details_open = true;
+        self.note_recent_task(id);
         self.ensure_detail_view(window, cx);
         if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
             view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
         }
         cx.notify();
+    }
+
+    /// 记录最近打开的任务（命令面板「最近任务」组；去重、最多 5 条）。
+    fn note_recent_task(&mut self, id: i64) {
+        self.recent_task_ids.retain(|existing| *existing != id);
+        self.recent_task_ids.insert(0, id);
+        self.recent_task_ids.truncate(5);
+    }
+
+    /// 把最近任务 id 解析成标题（快照里已删除/不可见的任务跳过）。
+    fn recent_tasks(&self) -> Vec<RecentTask> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        self.recent_task_ids
+            .iter()
+            .filter_map(|id| {
+                snapshot
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == *id)
+                    .map(|task| RecentTask {
+                        id: *id,
+                        title: task.title.clone(),
+                    })
+            })
+            .collect()
     }
 
     /// 保存标题/描述（Enter 或「保存」按钮触发）。
@@ -3222,6 +3352,64 @@ impl OrbitApp {
                 cx.notify();
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// 退出前同步（R10）：设置开启且已配置云同步时先同步一次（12s 上限），
+    /// 完成后置 ALLOW_CLOSE 并退出；未配置/关闭/已在同步则直接退出。
+    fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
+        let settings = settings::load();
+        let want_sync = settings.sync_on_exit && self.sync_configured && !self.syncing;
+        let finish = |cx: &mut Context<Self>| {
+            settings::flush_pending();
+            crate::tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
+            cx.quit();
+        };
+        let Some(pool) = self.db.clone() else {
+            finish(cx);
+            return;
+        };
+        let Ok(engine) = self.service.sync_engine() else {
+            finish(cx);
+            return;
+        };
+        if !want_sync {
+            finish(cx);
+            return;
+        }
+        let data_dir = self.service.data_dir.clone();
+        let handle = self.service.handle();
+        self.notice = Some("正在同步，完成后自动退出…".into());
+        cx.notify();
+        cx.spawn(async move |_this, cx| {
+            let result = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+                handle
+                    .spawn(async move {
+                        let record = service::sync_config_record(&pool)
+                            .await?
+                            .ok_or_else(|| "尚未配置云同步".to_string())?;
+                        service::run_sync(&engine, &record, &data_dir).await
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result)
+            })
+            .await;
+            match result {
+                Ok(Ok(summary)) => log::info!("退出前同步完成：{summary}"),
+                Ok(Err(error)) => log::warn!("退出前同步失败，直接退出：{error}"),
+                Err(_) => log::warn!("退出前同步超时（12s），直接退出"),
+            }
+            cx.update(|cx| {
+                settings::flush_pending();
+                crate::tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
+                cx.quit();
+            });
         })
         .detach();
     }
@@ -6834,6 +7022,8 @@ impl OrbitApp {
         if (position - dragged_position).abs() < f64::EPSILON {
             return;
         }
+        // R4 FLIP：记录落位前的行 Y，reload 落地后按新旧位移做归位动画。
+        self.pending_flip = Some(self.task_row_positions());
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
@@ -6856,6 +7046,46 @@ impl OrbitApp {
             .ok();
         })
         .detach();
+    }
+
+    /// 当前列表每个任务行相对列表顶部的 Y（FLIP 基线；含分组头高度）。
+    fn task_row_positions(&self) -> HashMap<i64, f32> {
+        let rows = self.visible_rows();
+        let sizes = self.visible_row_sizes();
+        let mut y = 0f32;
+        let mut positions = HashMap::new();
+        for (index, row) in rows.iter().enumerate() {
+            if let ListRow::Task(task) = row {
+                positions.insert(task.id, y);
+            }
+            y += sizes
+                .get(index)
+                .map(|size| f32::from(size.height))
+                .unwrap_or(0.);
+        }
+        positions
+    }
+
+    /// reload 落地后计算 FLIP 偏移：新旧 Y 之差 > 0.5px 的行从旧位置滑入。
+    fn prepare_flip(&mut self) {
+        let Some(before) = self.pending_flip.take() else {
+            return;
+        };
+        let after = self.task_row_positions();
+        let mut offsets = HashMap::new();
+        for (id, old_y) in before {
+            let Some(new_y) = after.get(&id) else {
+                continue;
+            };
+            let delta = old_y - *new_y;
+            if delta.abs() > 0.5 {
+                offsets.insert(id, delta);
+            }
+        }
+        if !offsets.is_empty() {
+            self.flip_offsets = offsets;
+            self.flip_generation = self.flip_generation.wrapping_add(1);
+        }
     }
 
     /// 项目拖拽落库：全量 DFS 重编号 +（意图为嵌套/提升时）写父 uuid。
@@ -7535,7 +7765,7 @@ impl OrbitApp {
                 cx.stop_propagation();
             }),
         );
-        // R4：拖拽插入线（上/下半区各贴对应边；FLIP 按 GPUI 能力以落点线近似）。
+        // R4：拖拽插入线（上/下半区各贴对应边）。
         let row = if let Some((_, above)) = self.drag_hover.filter(|(hover_id, _)| *hover_id == id)
         {
             row.child(
@@ -7551,6 +7781,24 @@ impl OrbitApp {
         } else {
             row
         };
+        // R4 FLIP：落位后的行从旧位置滑回（虚拟列表没有重排动画通道，用相对
+        // 偏移近似；220ms 收敛到 0，减少动效时直接落位）。
+        if layout == TableLayout::List
+            && let Some(delta) = self.flip_offsets.get(&id).copied()
+        {
+            let key = self
+                .flip_generation
+                .wrapping_mul(1_000_003)
+                .wrapping_add(id as u64);
+            return row
+                .with_animation(
+                    ("flip-settle", key),
+                    Animation::new(motion::duration(std::time::Duration::from_millis(220)))
+                        .with_easing(motion::ease_out()),
+                    move |row, progress| row.top(px(delta * (1.0 - progress))),
+                )
+                .into_any_element();
+        }
         row.into_any_element()
     }
 
@@ -9379,20 +9627,10 @@ impl OrbitApp {
             cx,
         );
 
-        let mut list = div().flex().flex_col();
+        // 扁平化成虚拟列表行：日头 30 + 任务行 40（只渲染可见窗口）。
+        let mut rows: Vec<AgendaRow> = Vec::new();
         let mut keys: Vec<String> = by_day.keys().cloned().collect();
         keys.sort();
-        if keys.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(48.))
-                    .flex()
-                    .justify_center()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child("本月没有带截止日期的任务"),
-            );
-        }
         for key in keys {
             let mut day_tasks = by_day.remove(&key).unwrap_or_default();
             let field = self.calendar_date_field;
@@ -9408,23 +9646,11 @@ impl OrbitApp {
                 .unwrap_or_else(Local::now)
                 .date_naive();
             let is_today = day == date_utils::start_of_day(self.now_ms());
-            list = list.child(
-                div()
-                    .h(px(30.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .bg(p.accent_soft())
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if is_today { p.accent } else { p.ink })
-                            .child(format!("{} 月 {} 日", dt.month(), dt.day())),
-                    )
-                    .child(widgets::count_pill(&p, day_tasks.len().to_string())),
-            );
+            rows.push(AgendaRow::Header {
+                label: format!("{} 月 {} 日", dt.month(), dt.day()),
+                count: day_tasks.len(),
+                today: is_today,
+            });
             for task in day_tasks {
                 let id = task.id;
                 let done = task.done != 0;
@@ -9443,51 +9669,56 @@ impl OrbitApp {
                             .map(|project| project.title.clone())
                     })
                     .unwrap_or_default();
-                list = list.child(
-                    div()
-                        .id(("agenda-task", id as usize))
-                        .h(px(40.))
-                        .px(px(12.))
-                        .border_b_1()
-                        .border_color(p.stroke)
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(p.hover))
-                        .child(
-                            div()
-                                .w(px(3.))
-                                .h(px(16.))
-                                .rounded(px(2.))
-                                .bg(theme::priority_color(task.priority)),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(13.))
-                                .truncate()
-                                .text_color(if done { p.faint } else { p.ink })
-                                .child(task.title.clone()),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(10.))
-                                .text_color(p.muted)
-                                .child(project),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(10.))
-                                .text_color(p.muted)
-                                .child(time),
-                        )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.reveal_task(id, window, cx);
-                        })),
-                );
+                rows.push(AgendaRow::Task {
+                    id,
+                    title: task.title.clone(),
+                    done,
+                    priority: task.priority,
+                    project,
+                    time,
+                });
             }
         }
+
+        let body: AnyElement = if rows.is_empty() {
+            div()
+                .py(px(48.))
+                .flex()
+                .justify_center()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.muted)
+                .child("本月没有带截止日期的任务")
+                .into_any_element()
+        } else {
+            let rows_for_render = std::rc::Rc::new(rows);
+            let sizes = std::rc::Rc::new(
+                rows_for_render
+                    .iter()
+                    .map(|row| {
+                        let height = match row {
+                            AgendaRow::Header { .. } => 30.,
+                            AgendaRow::Task { .. } => 40.,
+                        };
+                        size(px(1280.), px(height))
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            v_virtual_list(
+                cx.entity(),
+                "calendar-agenda-rows",
+                sizes,
+                move |this, range, _window, cx| {
+                    range
+                        .map(|index| this.render_agenda_row(&rows_for_render, index, cx))
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.agenda_scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .into_any_element()
+        };
 
         let card = widgets::card(&p)
             .flex()
@@ -9496,14 +9727,7 @@ impl OrbitApp {
             .min_w_0()
             .min_h_0()
             .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .id("calendar-agenda-scroll")
-                    .overflow_y_scroll()
-                    .child(list),
-            );
+            .child(div().flex_1().min_h_0().child(body));
         div()
             .flex()
             .flex_1()
@@ -9513,6 +9737,91 @@ impl OrbitApp {
             .child(card)
             .child(self.calendar_day_panel(&p, cx))
             .into_any_element()
+    }
+
+    /// 议程虚拟列表单行渲染（日头 / 任务行）。
+    fn render_agenda_row(
+        &self,
+        rows: &[AgendaRow],
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::current(cx);
+        match rows.get(index) {
+            Some(AgendaRow::Header {
+                label,
+                count,
+                today,
+            }) => div()
+                .h(px(30.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .bg(p.accent_soft())
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if *today { p.accent } else { p.ink })
+                        .child(label.clone()),
+                )
+                .child(widgets::count_pill(&p, count.to_string()))
+                .into_any_element(),
+            Some(AgendaRow::Task {
+                id,
+                title,
+                done,
+                priority,
+                project,
+                time,
+            }) => {
+                let id = *id;
+                div()
+                    .id(("agenda-task", id as usize))
+                    .h(px(40.))
+                    .px(px(12.))
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.hover))
+                    .child(
+                        div()
+                            .w(px(3.))
+                            .h(px(16.))
+                            .rounded(px(2.))
+                            .bg(theme::priority_color(*priority)),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(13.))
+                            .truncate()
+                            .text_color(if *done { p.faint } else { p.ink })
+                            .child(title.clone()),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(10.))
+                            .text_color(p.muted)
+                            .child(project.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(10.))
+                            .text_color(p.muted)
+                            .child(time.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.reveal_task(id, window, cx);
+                    }))
+                    .into_any_element()
+            }
+            None => div().into_any_element(),
+        }
     }
 
     /// 日历右栏：选中日（未选中则今天）的任务清单。
@@ -9930,108 +10239,6 @@ impl OrbitApp {
 
     fn trash_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for task in &self.trash {
-            let id = task.id;
-            let deleted = task
-                .deleted_at
-                .map(date_utils::format_date_time)
-                .unwrap_or_else(|| "—".into());
-            let selected = self.trash_selected.contains(&id);
-            let expired = self.trash_retention > 0
-                && task
-                    .deleted_at
-                    .is_some_and(|at| at < self.now_ms() - self.trash_retention * DAY_MS);
-            let row = div()
-                .id(("trash-row", id as usize))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(44.))
-                .px(px(12.))
-                .border_b_1()
-                .border_color(p.stroke)
-                .when(selected, |row| row.bg(p.accent_soft()))
-                .hover(move |style| style.bg(p.hover))
-                .child(
-                    div()
-                        .id(("trash-check", id as usize))
-                        .w(px(24.))
-                        .child(widgets::checkbox(&p, selected, p.accent))
-                        .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                            let shift = match event {
-                                ClickEvent::Mouse(click) => click.down.modifiers.shift,
-                                _ => false,
-                            };
-                            this.toggle_trash_selected(id, shift, cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(crate::theme::font(FONT_SM))
-                        .text_color(p.muted)
-                        .child(task.title.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(150.))
-                        .text_size(crate::theme::font(FONT_TINY))
-                        .text_color(if expired { p.danger } else { p.faint })
-                        .child(if self.trash_retention <= 0 {
-                            deleted
-                        } else if expired {
-                            format!("{deleted} · 已过期")
-                        } else {
-                            let remaining = task
-                                .deleted_at
-                                .map(|at| self.trash_retention - (self.now_ms() - at) / DAY_MS);
-                            match remaining {
-                                Some(days) if days > 0 => {
-                                    format!("{deleted} · 剩 {days} 天")
-                                }
-                                _ => deleted,
-                            }
-                        }),
-                )
-                .child(
-                    widgets::button(
-                        &p,
-                        ("trash-restore", id as usize),
-                        "恢复",
-                        ButtonKind::Ghost,
-                    )
-                    .h(px(28.))
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _window, cx| this.restore_trash(id, cx),
-                    )),
-                )
-                .child(
-                    widgets::button(
-                        &p,
-                        ("trash-purge", id as usize),
-                        "彻底删除",
-                        ButtonKind::DangerGhost,
-                    )
-                    .h(px(28.))
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _window, cx| {
-                            this.confirm = Some(Confirm {
-                                title: "彻底删除",
-                                message: "彻底删除后无法恢复，也不会再进入同步墓碑。确定继续？"
-                                    .into(),
-                                label: "彻底删除",
-                                kind: ConfirmKind::Purge(id),
-                            });
-                            cx.notify();
-                        },
-                    )),
-                );
-            rows.push(row.into_any_element());
-        }
-
         let retention = match self.trash_retention {
             0 => "永久保留（不自动清理）".to_string(),
             days => format!("{days} 天后自动清理"),
@@ -10170,7 +10377,7 @@ impl OrbitApp {
             )
         };
 
-        let body: AnyElement = if rows.is_empty() {
+        let body: AnyElement = if self.trash.is_empty() {
             widgets::empty_state(
                 &p,
                 icons::TRASH,
@@ -10179,13 +10386,28 @@ impl OrbitApp {
             )
             .into_any_element()
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .id("trash-scroll")
-                .overflow_y_scroll()
-                .children(rows)
-                .into_any_element()
+            let tasks = std::rc::Rc::new(self.trash.clone());
+            let sizes = std::rc::Rc::new(
+                (0..tasks.len())
+                    .map(|_| size(px(1280.), px(44.)))
+                    .collect::<Vec<_>>(),
+            );
+            let tasks_for_render = tasks.clone();
+            v_virtual_list(
+                cx.entity(),
+                "trash-rows",
+                sizes,
+                move |this, range, _window, cx| {
+                    range
+                        .map(|index| this.render_trash_row(&tasks_for_render, index, cx))
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.trash_scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .into_any_element()
         };
 
         let mut card = widgets::card(&p)
@@ -10205,6 +10427,114 @@ impl OrbitApp {
             .px(px(12.))
             .py(px(12.))
             .child(card.child(body))
+            .into_any_element()
+    }
+
+    /// 回收站虚拟列表单行（44 高；保留期/过期态按当前时间计算）。
+    fn render_trash_row(
+        &self,
+        tasks: &[TodoTask],
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::current(cx);
+        let Some(task) = tasks.get(index) else {
+            return div().into_any_element();
+        };
+        let id = task.id;
+        let deleted = task
+            .deleted_at
+            .map(date_utils::format_date_time)
+            .unwrap_or_else(|| "—".into());
+        let selected = self.trash_selected.contains(&id);
+        let expired = self.trash_retention > 0
+            && task
+                .deleted_at
+                .is_some_and(|at| at < self.now_ms() - self.trash_retention * DAY_MS);
+        div()
+            .id(("trash-row", id as usize))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(44.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .when(selected, |row| row.bg(p.accent_soft()))
+            .hover(move |style| style.bg(p.hover))
+            .child(
+                div()
+                    .id(("trash-check", id as usize))
+                    .w(px(24.))
+                    .child(widgets::checkbox(&p, selected, p.accent))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                        let shift = match event {
+                            ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                            _ => false,
+                        };
+                        this.toggle_trash_selected(id, shift, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(p.muted)
+                    .child(task.title.clone()),
+            )
+            .child(
+                div()
+                    .w(px(150.))
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(if expired { p.danger } else { p.faint })
+                    .child(if self.trash_retention <= 0 {
+                        deleted
+                    } else if expired {
+                        format!("{deleted} · 已过期")
+                    } else {
+                        let remaining = task
+                            .deleted_at
+                            .map(|at| self.trash_retention - (self.now_ms() - at) / DAY_MS);
+                        match remaining {
+                            Some(days) if days > 0 => format!("{deleted} · 剩 {days} 天"),
+                            _ => deleted,
+                        }
+                    }),
+            )
+            .child(
+                widgets::button(
+                    &p,
+                    ("trash-restore", id as usize),
+                    "恢复",
+                    ButtonKind::Ghost,
+                )
+                .h(px(28.))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.restore_trash(id, cx)
+                    }),
+                ),
+            )
+            .child(
+                widgets::button(
+                    &p,
+                    ("trash-purge", id as usize),
+                    "彻底删除",
+                    ButtonKind::DangerGhost,
+                )
+                .h(px(28.))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.confirm = Some(Confirm {
+                        title: "彻底删除",
+                        message: "彻底删除后无法恢复，也不会再进入同步墓碑。确定继续？".into(),
+                        label: "彻底删除",
+                        kind: ConfirmKind::Purge(id),
+                    });
+                    cx.notify();
+                })),
+            )
             .into_any_element()
     }
 
@@ -11711,6 +12041,11 @@ impl Render for OrbitApp {
                     this.open_global_search(window, cx);
                     cx.stop_propagation();
                 } else if modifiers.control && key == "z" {
+                    // 字段级撤销：焦点在文本输入时交给 InputState 的 undo 绑定，
+                    // 根层不拦截；否则才撤销「上一次删除」。
+                    if this.text_field_focused(window, cx) {
+                        return;
+                    }
                     this.undo_last_delete(cx);
                     cx.stop_propagation();
                 } else if modifiers.control && key == "f" {

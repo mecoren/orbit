@@ -15,14 +15,37 @@ use gpui_kit::{AnyWindowHandle, App};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-/// 是否允许窗口真正关闭（托盘「退出」时置 true）。
+/// 是否允许窗口真正关闭（`OrbitApp::request_quit` 完成退出前同步后才置 true）。
 pub static ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
 /// 托盘「新建任务」请求：托盘线程只置标记，主线程 200ms 轮询消费（同热键口径）。
 static QUICK_CREATE: AtomicBool = AtomicBool::new(false);
+/// 退出请求（托盘「退出」/无托盘时的窗口 X）：主线程轮询后走「退出前同步」。
+static QUIT_REQUEST: AtomicBool = AtomicBool::new(false);
+/// 托盘安装失败：窗口 X 不再「收进托盘」，而是直接走退出链路。
+static NO_TRAY: AtomicBool = AtomicBool::new(false);
 
 /// 取走一次「新建任务」请求（消费即清）。
 pub fn take_quick_create_request() -> bool {
     QUICK_CREATE.swap(false, Ordering::SeqCst)
+}
+
+/// 托盘不可用（权限受限会话）：关闭按钮语义改为退出应用。
+pub fn mark_no_tray() {
+    NO_TRAY.store(true, Ordering::SeqCst);
+}
+
+pub fn no_tray() -> bool {
+    NO_TRAY.load(Ordering::SeqCst)
+}
+
+/// 置一次退出请求（重复调用幂等）。
+pub fn request_quit() {
+    QUIT_REQUEST.store(true, Ordering::SeqCst);
+}
+
+/// 取走一次退出请求（消费即清）。
+pub fn take_quit_request() -> bool {
+    QUIT_REQUEST.swap(false, Ordering::SeqCst)
 }
 
 struct Tray {
@@ -134,8 +157,10 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) -> bool {
                         let _ = window.update(app, |_view, window, _app| window.minimize_window());
                     });
                 } else if event.id == *tray.quit.id() {
-                    ALLOW_CLOSE.store(true, Ordering::SeqCst);
-                    cx.update(|app| app.quit());
+                    // 不立即 quit：交给 OrbitApp 的「退出前自动同步」（R10），
+                    // 同步完成（或超时/未配置）后由它置 ALLOW_CLOSE 并退出。
+                    cx.update(|app| activate(app, window));
+                    request_quit();
                 }
             }
         }

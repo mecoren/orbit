@@ -83,17 +83,19 @@ fn main() {
             cx.open_window(options, |window, cx| {
                 window.set_window_title(i18n::window_title());
                 // 关闭按钮默认收进托盘（最小化）；托盘「退出」才会真正退出。
+                // 退出前同步（R10）：X / 托盘退出都只置请求，由 OrbitApp 决定
+                // 「先同步再退出」；ALLOW_CLOSE 仅在真正退出前置 true。
                 window.on_window_should_close(cx, |window, _cx| {
-                    log::warn!(
-                        "on_window_should_close: allow={}",
-                        tray::ALLOW_CLOSE.load(std::sync::atomic::Ordering::SeqCst)
-                    );
                     if tray::ALLOW_CLOSE.load(std::sync::atomic::Ordering::SeqCst) {
-                        true
-                    } else {
-                        window.minimize_window();
-                        false
+                        return true;
                     }
+                    if tray::no_tray() {
+                        // 没有托盘入口时，X 的语义就是退出应用。
+                        tray::request_quit();
+                        return false;
+                    }
+                    window.minimize_window();
+                    false
                 });
                 let view = cx.new(|cx| app::OrbitApp::new(window, cx));
                 // 窗口建好后再启动门控：解锁页需要已挂载的输入框实体。
@@ -104,16 +106,16 @@ fn main() {
 
             let mut tray_ok = false;
             if let Some(handle) = cx.windows().first().copied() {
-                // 托盘装不上（权限受限会话实测 os error 5）时放行关闭：
-                // 否则「关闭 = 收进托盘」的拦截会让窗口无路可退。
+                // 托盘装不上（权限受限会话实测 os error 5）时，X 语义改为退出：
+                // 走 OrbitApp 的「退出前同步」，而不是永远收不进托盘。
                 tray_ok = tray::install(cx, handle);
                 if !tray_ok {
                     log::warn!("tray unavailable; close button will quit the app");
-                    tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
+                    tray::mark_no_tray();
                 }
             } else {
-                // 没有窗口句柄就装不了托盘，同样放行关闭。
-                tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
+                // 没有窗口句柄就装不了托盘，同样把 X 当退出。
+                tray::mark_no_tray();
             }
 
             // 全局热键 Alt+Shift+O：唤起主窗并聚焦快速添加（07 #16 快速捕捉）。

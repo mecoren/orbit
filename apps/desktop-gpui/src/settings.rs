@@ -4,11 +4,18 @@
 //! （`resolve_app_data_dir` 的 identifier 目录）。Tauri 版继续用自己的
 //! localStorage，两壳并存期互不干扰（差异 D2）。
 //!
-//! 视觉基线切换到 Argus 后不再有「色板」概念（亮/暗 + 强调色固定），
-//! 只保留亮暗模式与字体档位；旧版 `palette` 字段读取时自动忽略。
+//! 视觉基线切换到 Argus 后不再有「色板」概念；保留亮暗模式、字体档位与
+//! 用户自选强调色（`accent_color`，None = 跟随 Argus 默认蓝）。旧版
+//! `palette` 字段读取时自动忽略。
+//!
+//! 写盘：高频开关走 [`save_debounced`]（300ms 合并，后台线程只保留最新快照），
+//! 退出前 [`flush_pending`] 保证最后一次修改不丢；一次性写入（主题模式、
+//! 设备标识、详情宽度）仍可用 [`save`]。
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +55,10 @@ pub struct Settings {
     pub details_width: f32,
     /// 日历日期口径：`due`（默认）/ `start`（对齐 Tauri `todo_calendar_date_field`）。
     pub calendar_date_field: String,
+    /// 自选强调色（`#RRGGBB`；None = 跟随亮暗主题的 Argus 默认蓝）。
+    pub accent_color: Option<String>,
+    /// 退出前自动同步一次（需已配置云同步；默认开启）。
+    pub sync_on_exit: bool,
 }
 
 impl Default for Settings {
@@ -69,6 +80,8 @@ impl Default for Settings {
             device_id: None,
             details_width: crate::theme::DETAILS_WIDTH,
             calendar_date_field: "due".into(),
+            accent_color: None,
+            sync_on_exit: true,
         }
     }
 }
@@ -116,21 +129,44 @@ pub fn initial_dark() -> Option<bool> {
     load().dark_mode()
 }
 
-pub fn load() -> Settings {
-    let Some(path) = settings_path() else {
-        return Settings::default();
-    };
-    match fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|err| {
-            log::warn!("读取 {} 失败，使用默认外观：{err}", path.display());
-            Settings::default()
-        }),
-        Err(_) => Settings::default(),
+/// 进程内已生效快照：去抖写盘期间 `load()` 必须返回最新值（否则设置页
+/// 改完立刻读会拿到旧文件）。单槽有界，随进程存活。
+// bounded-by-lifecycle: 单槽只存当前生效的一份 Settings，进程退出即释放。
+static CURRENT: OnceLock<Mutex<Option<Settings>>> = OnceLock::new();
+
+fn current_slot() -> &'static Mutex<Option<Settings>> {
+    CURRENT.get_or_init(|| Mutex::new(None))
+}
+
+fn cache_current(settings: &Settings) {
+    if let Ok(mut guard) = current_slot().lock() {
+        *guard = Some(settings.clone());
     }
+}
+
+pub fn load() -> Settings {
+    if let Some(settings) = current_slot().lock().ok().and_then(|guard| guard.clone()) {
+        return settings;
+    }
+    let parsed = {
+        let Some(path) = settings_path() else {
+            return Settings::default();
+        };
+        match fs::read_to_string(&path) {
+            Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|err| {
+                log::warn!("读取 {} 失败，使用默认外观：{err}", path.display());
+                Settings::default()
+            }),
+            Err(_) => Settings::default(),
+        }
+    };
+    cache_current(&parsed);
+    parsed
 }
 
 /// 原子写：先写临时文件再 rename，避免半截 JSON 破坏下次启动。
 pub fn save(settings: &Settings) -> std::io::Result<()> {
+    cache_current(settings);
     let Some(path) = settings_path() else {
         return Ok(());
     };
@@ -141,6 +177,74 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
     let raw = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
     fs::write(&tmp, raw)?;
     fs::rename(&tmp, &path)
+}
+
+/// 待写快照：只保留最后一次 `Settings`（单槽，天然有界——设置对象整体替换）。
+// bounded-by-data: 单槽只存最新一份 Settings，写入线程取走即空。
+static PENDING: OnceLock<Mutex<Option<Settings>>> = OnceLock::new();
+/// 后台写盘线程是否在跑（单飞：多次调用只会合并到同一个线程）。
+static WRITER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 去抖写盘：300ms 窗口内只落最后一次快照（设置页高频开关/滑杆用）。
+///
+/// 失败只记日志：设置写失败不阻断交互；下次修改会再次尝试。
+pub fn save_debounced(settings: &Settings) {
+    cache_current(settings);
+    let slot = PENDING.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(settings.clone());
+    }
+    if WRITER_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let next = PENDING
+                .get()
+                .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()));
+            if let Some(settings) = next {
+                if let Err(error) = save(&settings) {
+                    log::warn!("保存外观偏好失败：{error}");
+                }
+                continue;
+            }
+            // 取空后再确认一次：避免「刚取空、新值写入、线程退出」丢最后一笔。
+            // 先释放 active 再查 pending：新写入若在查之前到达会自己起线程，
+            // 若在查之后到达也会看到 active=false 并起线程。
+            WRITER_ACTIVE.store(false, Ordering::SeqCst);
+            let has_pending = PENDING
+                .get()
+                .and_then(|slot| slot.lock().ok().map(|guard| guard.is_some()))
+                .unwrap_or(false);
+            if has_pending && !WRITER_ACTIVE.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            break;
+        }
+    });
+}
+
+/// 立即落盘待写快照（退出前调用；无待写时是空操作）。
+pub fn flush_pending() {
+    let Some(settings) = PENDING
+        .get()
+        .and_then(|slot| slot.lock().ok().and_then(|mut guard| guard.take()))
+    else {
+        return;
+    };
+    if let Err(error) = save(&settings) {
+        log::warn!("退出前保存外观偏好失败：{error}");
+    }
+}
+
+/// 解析 `#RRGGBB`（也接受不带 `#`）；非法值返回 None。
+pub fn parse_hex_color(value: &str) -> Option<u32> {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
 }
 
 /// 只改亮暗模式并落盘；写失败只记日志（外观不阻断使用）。
@@ -213,5 +317,22 @@ mod tests {
         let raw = r#"{"palette":"obsidian","theme_mode":"light"}"#;
         let parsed: Settings = serde_json::from_str(raw).unwrap();
         assert_eq!(parsed.dark_mode(), Some(false));
+    }
+
+    #[test]
+    fn accent_hex_parser_accepts_hash_and_bare_forms() {
+        assert_eq!(parse_hex_color("#4E8CFF"), Some(0x4E8CFF));
+        assert_eq!(parse_hex_color("4e8cff"), Some(0x4E8CFF));
+        assert_eq!(parse_hex_color(" #0067C0 "), Some(0x0067C0));
+        assert_eq!(parse_hex_color(""), None);
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("#zzzzzz"), None);
+    }
+
+    #[test]
+    fn sync_on_exit_defaults_on_and_accent_defaults_off() {
+        let settings = Settings::default();
+        assert!(settings.sync_on_exit);
+        assert_eq!(settings.accent_color, None);
     }
 }

@@ -36,6 +36,36 @@ pub fn font(size: f32) -> Pixels {
     px(size * font_scale())
 }
 
+/// 用户自选强调色（`0xRRGGBB`）；`u32::MAX` = 未覆盖，跟随亮暗默认蓝。
+static ACCENT_OVERRIDE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// 设置页「强调色」：None 恢复 Argus 默认（亮 #0067c0 / 暗 #4cc2ff）。
+pub fn set_accent_override(hex: Option<u32>) {
+    ACCENT_OVERRIDE_BITS.store(
+        hex.unwrap_or(u32::MAX),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn accent_override() -> Option<u32> {
+    let bits = ACCENT_OVERRIDE_BITS.load(std::sync::atomic::Ordering::Relaxed);
+    (bits != u32::MAX).then_some(bits)
+}
+
+/// sRGB 相对亮度（0.2126R + 0.7152G + 0.0722B，线性化后）。
+fn relative_luminance(hex: u32) -> f32 {
+    let channel = |shift: u32| {
+        let value = ((hex >> shift) & 0xFF) as f32 / 255.;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
 /// 窗口尺寸基线：与 Tauri 版一致（1280×832 / min 900×600）。
 pub const WINDOW_WIDTH: f32 = 1280.;
 pub const WINDOW_HEIGHT: f32 = 832.;
@@ -294,22 +324,41 @@ impl Palette {
         Self::of(cx.theme().mode == ThemeMode::Dark)
     }
 
-    /// 按亮/暗缓存：调色板纯由 `dark` 派生，每帧重建 30 个 Hsla 只是浪费。
-    /// 与 Argus `Palette::current` 的线程局部缓存同口径。
+    /// 按（亮暗 × 强调色）缓存：调色板纯由这两项派生，每帧重建 30 个
+    /// Hsla 只是浪费。与 Argus `Palette::current` 的线程局部缓存同口径；
+    /// 自选强调色切换时缓存键变化，下一帧即重建。
     pub fn of(dark: bool) -> Self {
-        use std::cell::OnceCell;
+        use std::cell::RefCell;
         thread_local! {
-            static LIGHT: OnceCell<Palette> = const { OnceCell::new() };
-            static DARK: OnceCell<Palette> = const { OnceCell::new() };
+            static LIGHT: RefCell<Option<(u32, Palette)>> = const { RefCell::new(None) };
+            static DARK: RefCell<Option<(u32, Palette)>> = const { RefCell::new(None) };
         }
-        if dark {
-            DARK.with(|cell| *cell.get_or_init(|| Palette::build(true)))
-        } else {
-            LIGHT.with(|cell| *cell.get_or_init(|| Palette::build(false)))
-        }
+        let key = ACCENT_OVERRIDE_BITS.load(std::sync::atomic::Ordering::Relaxed);
+        let cell = if dark { &DARK } else { &LIGHT };
+        cell.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
+                *slot = Some((key, Palette::build(dark)));
+            }
+            slot.as_ref().expect("palette just built").1
+        })
     }
 
     fn build(dark: bool) -> Self {
+        let mut palette = Self::build_base(dark);
+        if let Some(hex) = accent_override() {
+            palette.accent = rgb(hex).into();
+            // 亮色强调色配深字、深色强调色配白字（阈值按 sRGB 亮度）。
+            palette.on_accent = if relative_luminance(hex) > 0.55 {
+                rgb(0x1b1c22).into()
+            } else {
+                rgb(0xffffff).into()
+            };
+        }
+        palette
+    }
+
+    fn build_base(dark: bool) -> Self {
         if dark {
             Self {
                 ink: rgb(0xf1f2f6).into(),

@@ -261,6 +261,8 @@ pub enum SettingsEvent {
     FontSizeChanged(u8),
     /// 字重档位改变（0..=4 对应 settings.font_weight_level）。
     FontWeightChanged(u8),
+    /// 强调色改变（`Some("#RRGGBB")`；None = 跟随亮暗默认蓝）。
+    AccentChanged(Option<String>),
     /// 请求关闭设置页（宿主据此回退页面/关闭窗口）。
     Closed,
     /// 数据被整体替换（备份恢复）——宿主必须重载快照。
@@ -2693,6 +2695,16 @@ impl SettingsPage {
         }
     }
 
+    /// 切换强调色（None = 恢复亮暗主题的 Argus 默认蓝）。
+    fn choose_accent(&mut self, hex: Option<&'static str>, cx: &mut Context<Self>) {
+        let next = hex.map(str::to_string);
+        if self.settings.accent_color != next {
+            self.settings.accent_color = next.clone();
+            self.persist(cx);
+            cx.emit(SettingsEvent::AccentChanged(next));
+        }
+    }
+
     /// 切换待办默认视图。
     fn choose_view_mode(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         if self.settings.view_mode != mode {
@@ -2723,10 +2735,12 @@ impl SettingsPage {
     }
 
     /// 把当前 settings 原子写盘；失败时把错误留在页面顶部提示条里。
+    ///
+    /// 高频开关走 300ms 去抖（后台只保留最新快照）；`Settings` 进程内快照
+    /// 同步更新，页面内 `settings::load()` 不会读到旧值。
     fn persist(&mut self, cx: &mut Context<Self>) {
-        self.error = settings::save(&self.settings)
-            .err()
-            .map(|err| format!("保存设置失败：{err}"));
+        settings::save_debounced(&self.settings);
+        self.error = None;
         cx.notify();
     }
 
@@ -3848,6 +3862,91 @@ impl SettingsPage {
         let settings_path = settings::settings_path()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|| "（无法定位设置文件）".to_string());
+        let current_accent = self.settings.accent_color.clone();
+
+        let accent_row = {
+            /// 强调色预设（R11 外观自定义；None 行 = 恢复亮暗默认蓝）。
+            const PRESETS: [(&str, &str); 7] = [
+                ("蓝", "#0067C0"),
+                ("青", "#0A8F8F"),
+                ("绿", "#2E9E5B"),
+                ("橙", "#D97706"),
+                ("红", "#C42B1C"),
+                ("紫", "#7C4DFF"),
+                ("粉", "#D6336C"),
+            ];
+            let default_selected = current_accent.is_none();
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .px(px(SPACE_LG))
+                .py(px(10.))
+                .border_t_1()
+                .border_color(p.stroke)
+                .child(
+                    div()
+                        .w(px(120.))
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child("强调色"),
+                )
+                .child(
+                    div()
+                        .id("settings-accent-default")
+                        .h(px(24.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(theme::RADIUS_MD))
+                        .border_1()
+                        .border_color(if default_selected { p.accent } else { p.stroke })
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(if default_selected { p.accent } else { p.muted })
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(p.hover))
+                        .child("默认")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.choose_accent(None, cx)
+                        })),
+                );
+            for (label, hex) in PRESETS {
+                let value = settings::parse_hex_color(hex).unwrap_or(0x0067C0);
+                let selected = current_accent.as_deref() == Some(hex);
+                let color: Hsla = rgb(value).into();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("settings-accent-{value:06x}")))
+                        .size(px(22.))
+                        .rounded(px(theme::RADIUS_PILL))
+                        .bg(color)
+                        .border_2()
+                        .border_color(if selected { p.ink } else { p.stroke })
+                        .cursor_pointer()
+                        .hover(move |style| style.border_color(p.muted))
+                        .child(if selected {
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_full()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(if label == "橙" || label == "青" {
+                                    rgb(0x1b1c22)
+                                } else {
+                                    rgb(0xffffff)
+                                })
+                                .child("✓")
+                        } else {
+                            div()
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.choose_accent(Some(hex), cx)
+                        })),
+                );
+            }
+            row
+        };
 
         widgets::card(p)
             .child(card_header(
@@ -3894,6 +3993,7 @@ impl SettingsPage {
                 },
                 true,
             ))
+            .child(accent_row)
             .child(card_footer(p, format!("设置文件：{settings_path}")))
             .into_any_element()
     }
@@ -5376,6 +5476,26 @@ impl SettingsPage {
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                     this.sync_on_change = next;
                                     cx.notify();
+                                }))
+                        }),
+                ),
+            )
+            .child(
+                row_frame(p, false).child(label_cell(p, "退出时同步")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_LG))
+                        .child(div().text_size(crate::theme::font(FONT_XS)).text_color(p.muted).child("退出应用前自动同步一次"))
+                        .child({
+                            let current = self.settings.sync_on_exit;
+                            let next = !current;
+                            orbit_toggle(p, "sync-on-exit", current, "退出时同步", window, cx)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.settings.sync_on_exit = next;
+                                    this.persist(cx);
                                 }))
                         }),
                 ),

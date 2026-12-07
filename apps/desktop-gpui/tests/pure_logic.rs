@@ -1084,3 +1084,73 @@ fn font_scale_multiplies_text_sizes_and_resets() {
     assert_eq!(f32::from(theme::font(13.)), 13.);
     assert_eq!(theme::font_scale(), 1.);
 }
+
+// ── R11 命令面板最近任务 / 详情 Markdown / 外观强调色（18l）──────────
+
+#[test]
+fn recent_tasks_filter_by_title_and_cap_at_five() {
+    use orbit_gpui::views::command_palette::{RecentTask, filter_recent_tasks};
+    let tasks: Vec<RecentTask> = (0..7)
+        .map(|index| RecentTask {
+            id: index,
+            title: format!("任务 {index}"),
+        })
+        .collect();
+    assert_eq!(filter_recent_tasks("", &tasks).len(), 5);
+    let hits = filter_recent_tasks("任务 3", &tasks);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, 3);
+    assert!(filter_recent_tasks("不存在", &tasks).is_empty());
+}
+
+#[test]
+fn markdown_parser_covers_core_blocks() {
+    use orbit_gpui::views::markdown::{Block, parse_markdown};
+    let blocks = parse_markdown("# 标题\n\n- [x] 完成\n1. 第一\n> 引用\n\n```\ncode\n```\n\n---");
+    assert!(matches!(&blocks[0], Block::Heading(1, spans) if spans[0].text == "标题"));
+    assert!(matches!(
+        &blocks[1],
+        Block::ListItem {
+            checked: Some(true),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &blocks[2],
+        Block::ListItem {
+            ordered: true,
+            marker,
+            ..
+        } if marker == "1."
+    ));
+    assert!(matches!(&blocks[3], Block::Quote(_)));
+    assert_eq!(blocks[4], Block::Code("code".into()));
+    assert_eq!(blocks[5], Block::Hr);
+}
+
+#[test]
+fn markdown_inline_styles_are_span_level() {
+    use orbit_gpui::views::markdown::parse_inline;
+    let spans = parse_inline("**粗** 和 *斜* 与 `码` ~~删~~ [链](https://x.y)");
+    assert!(spans.iter().any(|span| span.bold && span.text == "粗"));
+    assert!(spans.iter().any(|span| span.italic && span.text == "斜"));
+    assert!(spans.iter().any(|span| span.code && span.text == "码"));
+    assert!(spans.iter().any(|span| span.strike && span.text == "删"));
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.link.as_deref() == Some("https://x.y"))
+    );
+}
+
+#[test]
+fn accent_override_changes_palette_accent_and_resets() {
+    let default_light = theme::Palette::of(false).accent;
+    theme::set_accent_override(Some(0x7C4DFF));
+    let custom = theme::Palette::of(false).accent;
+    assert_ne!(format!("{custom:?}"), format!("{default_light:?}"));
+    // 深色字/白字选择不影响主色值本身；还原后回到默认。
+    theme::set_accent_override(None);
+    let restored = theme::Palette::of(false).accent;
+    assert_eq!(format!("{restored:?}"), format!("{default_light:?}"));
+}

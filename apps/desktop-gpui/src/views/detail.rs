@@ -896,6 +896,39 @@ impl DetailDrawer {
         }
     }
 
+    /// 任一详情输入框持有键盘焦点时返回 true（宿主的根级 Ctrl+Z 据此让位，
+    /// 交给 InputState 的字段级 undo）。
+    pub fn has_text_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return false;
+        };
+        let inputs: [&Entity<InputState>; 4] = [
+            &self.subtask_input,
+            &self.reminder_at_input,
+            &self.reminder_edit_input,
+            &self.relation_input,
+        ];
+        if inputs
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return true;
+        }
+        if self.comment_input.read(cx).focus_handle(cx) == focused {
+            return true;
+        }
+        if self
+            .title_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return true;
+        }
+        self.desc_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx) == focused)
+    }
+
     fn begin_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.title_draft.clone();
         let state = cx.new(|cx| {
@@ -2736,12 +2769,11 @@ impl DetailDrawer {
                     .px(px(SPACE_XS))
                     .py(px(SPACE_XS))
                     .hover(move |style| style.bg(p.hover))
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(13.))
-                            .text_color(p.ink)
-                            .child(description),
-                    )
+                    .child(crate::views::markdown::render_markdown(
+                        &description,
+                        p,
+                        13.,
+                    ))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.begin_desc_edit(window, cx);
                     })),

@@ -1570,13 +1570,19 @@ pub async fn cloud_unused_delete(
     .await
 }
 
-/// 本地备份列表（最新在前）。
+/// 备份列表展示上限（按时间倒序截断；设置页只渲染最近 N 条，
+/// 防止历史备份累积后一次建出上千行 Element）。
+pub const BACKUP_LIST_LIMIT: usize = 50;
+
+/// 本地备份列表（最新在前；最多 [`BACKUP_LIST_LIMIT`] 条）。
 pub async fn backup_list(
     data_dir: &Path,
 ) -> Result<Vec<orbit_core::full_sync_backup::backup_repository::BackupEntry>, String> {
-    orbit_core::api::full_sync_backup_api::list_backups(data_dir)
+    let mut entries = orbit_core::api::full_sync_backup_api::list_backups(data_dir)
         .await
-        .map_err(|error| format!("[backup] 列出备份失败：{error}"))
+        .map_err(|error| format!("[backup] 列出备份失败：{error}"))?;
+    entries.truncate(BACKUP_LIST_LIMIT);
+    Ok(entries)
 }
 
 /// 增量同步历史（sync_history 表最近 N 条；只读聚合，不触发事件）。
@@ -1632,7 +1638,8 @@ pub struct CloudBackupEntry {
     pub modified_at: i64,
 }
 
-/// 列出云端备份（`{base_path}/backups/`，最新在前）；需已配置云同步。
+/// 列出云端备份（`{base_path}/backups/`，最新在前；最多
+/// [`BACKUP_LIST_LIMIT`] 条）；需已配置云同步。
 pub async fn backup_list_cloud(pool: &SqlitePool) -> Result<Vec<CloudBackupEntry>, String> {
     use orbit_core::api::full_sync_backup_api;
 
@@ -1645,7 +1652,7 @@ pub async fn backup_list_cloud(pool: &SqlitePool) -> Result<Vec<CloudBackupEntry
     let files = full_sync_backup_api::list_cloud_backups(&*adapter, &config.base_path)
         .await
         .map_err(|error| format!("[backup] 列出云端备份失败：{error}"))?;
-    Ok(files
+    let mut entries: Vec<CloudBackupEntry> = files
         .into_iter()
         .map(|file| CloudBackupEntry {
             cloud_path: format!(
@@ -1657,7 +1664,9 @@ pub async fn backup_list_cloud(pool: &SqlitePool) -> Result<Vec<CloudBackupEntry
             size_bytes: file.size,
             modified_at: file.last_modified,
         })
-        .collect())
+        .collect();
+    entries.truncate(BACKUP_LIST_LIMIT);
+    Ok(entries)
 }
 
 /// 读取本地备份的恢复预览（解密 + 抽样，不写库）。
