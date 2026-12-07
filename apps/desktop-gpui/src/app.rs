@@ -486,6 +486,13 @@ enum UndoKind {
     BatchRestoreDeleted {
         ids: Vec<i64>,
     },
+    /// 完成/取消完成：撤销 = 写回原 done/done_at；完成重复任务时生成的下一期一并软删。
+    ToggleDone {
+        id: i64,
+        prev_done: i32,
+        prev_done_at: Option<i64>,
+        next_instance: Option<i64>,
+    },
 }
 
 #[derive(Clone)]
@@ -2260,26 +2267,51 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        // 撤销快照：当前 done 是旧值；取消完成要带回原 done_at。
+        let prev_done_at = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
+            .and_then(|task| task.done_at);
+        let prev_done = if done { 1 } else { 0 };
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
                     if done {
-                        service::uncomplete_task(&pool, id).await
+                        service::uncomplete_task(&pool, id).await.map(|_| None)
                     } else {
-                        service::complete_task(&pool, id).await
+                        service::complete_task(&pool, id)
+                            .await
+                            .map(|result| result.next_instance.map(|task| task.id))
                     }
                 })
-                .await;
-            if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
-                this.update(cx, |this, cx| {
-                    this.notice = Some(format!("更新失败：{error}").into());
-                    cx.notify();
-                })
-                .ok();
-                return;
-            }
-            this.update(cx, |this, cx| this.reload(cx)).ok();
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            let next_instance = match result {
+                Ok(next_instance) => next_instance,
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("更新失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.arm_undo_entry(
+                    UndoKind::ToggleDone {
+                        id,
+                        prev_done,
+                        prev_done_at,
+                        next_instance,
+                    },
+                    cx,
+                );
+                this.reload(cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -3236,6 +3268,57 @@ impl OrbitApp {
                         match result {
                             Ok(()) => this.notice = Some("已恢复批量删除的任务".into()),
                             Err(error) => this.notice = Some(format!("恢复失败：{error}").into()),
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.notify();
+            }
+            UndoKind::ToggleDone {
+                id,
+                prev_done,
+                prev_done_at,
+                next_instance,
+            } => {
+                let Some(pool) = self.db.clone() else {
+                    return;
+                };
+                let handle = self.service.handle();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move {
+                            let input = TodoTaskUpdateInput {
+                                done: Some(prev_done),
+                                done_at: Some(prev_done_at),
+                                status: Some(if prev_done == 1 { "done" } else { "pending" }.into()),
+                                ..service::empty_task_update()
+                            };
+                            business_api::update_todo_task(&pool, id, &input)
+                                .await
+                                .map_err(|error| error.to_string())?;
+                            if let Some(next) = next_instance {
+                                service::delete_task(&pool, next).await?;
+                            }
+                            Ok::<(), String>(())
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    this.update(cx, |this, cx| {
+                        match result {
+                            Ok(()) => {
+                                this.notice = Some(
+                                    if prev_done == 1 {
+                                        "已撤销取消完成"
+                                    } else {
+                                        "已撤销完成"
+                                    }
+                                    .into(),
+                                );
+                            }
+                            Err(error) => this.notice = Some(format!("撤销失败：{error}").into()),
                         }
                         this.reload(cx);
                         cx.notify();
@@ -13707,6 +13790,13 @@ impl Render for OrbitApp {
                     }
                     UndoKind::BatchRestoreDeleted { ids } => {
                         format!("已删除 {} 个任务", ids.len())
+                    }
+                    UndoKind::ToggleDone { prev_done, .. } => {
+                        if *prev_done == 1 {
+                            "已取消完成".to_string()
+                        } else {
+                            "已完成任务".to_string()
+                        }
                     }
                 };
                 // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、

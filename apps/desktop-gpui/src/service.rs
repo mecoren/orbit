@@ -417,11 +417,13 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
 }
 
 /// 勾选/取消勾选任务后重载首屏。
-pub async fn complete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+pub async fn complete_task(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<orbit_core::api::todo_api::CompleteTaskResult, String> {
     orbit_core::api::todo_api::complete_todo_task(pool, id)
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 pub async fn uncomplete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
