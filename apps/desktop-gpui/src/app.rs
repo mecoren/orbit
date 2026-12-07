@@ -12795,7 +12795,8 @@ impl OrbitApp {
             .focus_trap("confirm-dialog", &self.confirm_focus)
             .role(Role::AlertDialog)
             .aria_label(title)
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            // 卡片内点击不得冒泡到遮罩（否则点正文空白也会关窗）。
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => {

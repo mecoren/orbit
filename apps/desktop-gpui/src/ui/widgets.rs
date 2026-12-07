@@ -14,7 +14,7 @@ use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
 
 use super::tokens::{
     CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_LG, ICON_MD,
-    ICON_SM, RADIUS_MENU, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    ICON_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 
 /// 固定色图标（lucide 路径 + 尺寸 + 颜色）。
@@ -516,7 +516,7 @@ pub fn chip_block(palette: &Palette) -> Div {
         .gap(px(SPACE_SM))
         .h(px(CONTROL_SMALL))
         .px(px(SPACE_MD))
-        .rounded(px(RADIUS_MENU))
+        .rounded(px(RADIUS))
         .bg(palette.hover)
         .text_color(palette.muted)
         .text_size(crate::theme::font(FONT_XS))

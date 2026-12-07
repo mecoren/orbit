@@ -59,13 +59,15 @@ fn window_control(
     area: WindowControlArea,
     palette: &Palette,
 ) -> AnyElement {
+    // Argus 窗口三键的关闭档固定 Windows 红（theme.rs 库层 danger 覆盖），
+    // 不随亮暗主题的 danger 语义色变化；字色恒白。
     let hover_bg = if destructive {
-        palette.danger
+        gpui_kit::rgb(0xc42b1c).into()
     } else {
         palette.hover_strong
     };
     let hover_fg = if destructive {
-        palette.on_danger
+        gpui_kit::white()
     } else {
         palette.ink
     };

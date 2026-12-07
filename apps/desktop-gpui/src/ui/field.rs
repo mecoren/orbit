@@ -70,9 +70,9 @@ pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focu
 pub fn control_edge(palette: &Palette) -> Div {
     div()
         .absolute()
-        .left(px(1.))
-        .right(px(1.))
-        .bottom_0()
+        .left(px(3.))
+        .right(px(3.))
+        .bottom(px(-1.))
         .h(px(1.))
         .bg(palette.control_edge)
 }
@@ -83,7 +83,7 @@ pub fn accent_edge(palette: &Palette) -> Div {
         .absolute()
         .left(px(3.))
         .right(px(3.))
-        .bottom_0()
+        .bottom(px(-1.))
         .h(px(2.))
         .bg(palette.accent)
 }
@@ -115,6 +115,7 @@ pub fn placeholder(palette: &Palette, text: impl Into<SharedString>, left: f32, 
         .overflow_hidden()
         .whitespace_nowrap()
         .text_size(crate::theme::font(crate::theme::FONT_BASE))
+        .line_height(relative(1.25))
         .text_color(palette.faint)
         .child(text.into())
 }

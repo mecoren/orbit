@@ -497,16 +497,24 @@ pub fn remainder(under: Hsla, over: Hsla) -> Hsla {
     }
 }
 
-/// 两色按 `t` 线性混合（sRGB 直接插值，与 Argus `theme::mix` 同口径）。
+/// `from` 向 `to` 移动 `t`：预乘 sRGB（含 alpha）线性插值，与 Argus
+/// `theme::mix` 同实现（CSS `color-mix` 语义）。HSL 分量插值会让半透明
+/// 描边混出脏色，故不用。
 pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let (a, b) = (Rgba::from(from), Rgba::from(to));
     let t = t.clamp(0., 1.);
-    let a = from.a + (to.a - from.a) * t;
-    Hsla {
-        h: from.h + (to.h - from.h) * t,
-        s: from.s + (to.s - from.s) * t,
-        l: from.l + (to.l - from.l) * t,
-        a,
+    let alpha = a.a + (b.a - a.a) * t;
+    if alpha <= 0. {
+        return Hsla::transparent_black();
     }
+    let channel = |x: f32, y: f32| (x * a.a + (y * b.a - x * a.a) * t) / alpha;
+    Rgba {
+        r: channel(a.r, b.r),
+        g: channel(a.g, b.g),
+        b: channel(a.b, b.b),
+        a: alpha,
+    }
+    .into()
 }
 
 /// Argus 的 `brighter()`：HSL 亮度放大 8%，用于强调/危险按钮 hover。
@@ -640,16 +648,16 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     tokens.colors.secondary = p.control;
     tokens.colors.secondary_foreground = p.ink;
     tokens.colors.muted = p.layer;
-    // 库内输入占位/次级文案取 ink-3（Argus `--ink-3` = faint）。
-    tokens.colors.muted_foreground = p.faint;
+    // Argus：muted-foreground 取 ink-2（不是 ink-3）；占位符由 field 用 faint 单独绘制。
+    tokens.colors.muted_foreground = p.muted;
     tokens.colors.accent = p.hover;
     tokens.colors.accent_foreground = p.ink;
     tokens.colors.destructive = p.danger;
-    tokens.colors.destructive_foreground = p.on_accent;
+    tokens.colors.destructive_foreground = p.on_danger;
     tokens.colors.border = p.stroke;
     tokens.colors.input = p.control;
     tokens.colors.ring = p.accent;
-    tokens.colors.selection = p.highlight();
+    // 文本选择色不覆写：Argus 用 gpui-component 默认（#55a0fc / #1d4ed8）。
     tokens.typography.sans = fonts::sans();
     tokens.typography.mono = fonts::mono();
     let scale = font_scale();
@@ -675,7 +683,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     theme.colors.list_highlight_foreground = p.highlight();
     theme.colors.table = p.layer.opacity(0.);
     theme.colors.table_head = p.layer.opacity(0.);
-    theme.colors.table_head_foreground = p.faint;
+    theme.colors.table_head_foreground = p.muted;
     theme.colors.table_hover = p.hover;
     theme.colors.table_row_border = p.stroke.opacity(0.);
     theme.colors.table_active = p.accent_soft();
