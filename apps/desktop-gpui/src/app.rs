@@ -371,26 +371,6 @@ impl Page {
         Page::Settings,
         Page::About,
     ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Page::Todo => "待办",
-            Page::Stats => "统计",
-            Page::Trash => "回收站",
-            Page::Settings => "设置",
-            Page::About => "关于",
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Page::Todo => "page-todo",
-            Page::Stats => "page-stats",
-            Page::Trash => "page-trash",
-            Page::Settings => "page-settings",
-            Page::About => "page-about",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4891,38 +4871,8 @@ impl OrbitApp {
 
     fn page_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = Palette::current(cx);
-        let mut leading: Vec<AnyElement> = Vec::new();
-        // Argus 指示条：16×3、页签间距 2、距底 2；按文本宽 + 水平 12 计算中心。
-        let mut widths: Vec<f32> = Vec::new();
-        let mut active_index = 0usize;
-        for (index, page) in Page::ALL.into_iter().enumerate() {
-            // CJK 全角字形在 13px 字阶下前进一步即 13px；用字数估算，
-            // 避免首帧为 5 个页签各跑一次 DirectWrite 布局（~50ms）。
-            let width = page.label().chars().count() as f32 * FONT_SM + 2. * SPACE_LG;
-            if self.page == page {
-                active_index = index;
-            }
-            widths.push(width);
-            leading.push(
-                shell::tab(&p, page.id(), page.label(), self.page == page)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.switch_page(page, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        let indicator_x = widths[..active_index].iter().sum::<f32>()
-            + active_index as f32 * 2.
-            + widths[active_index] / 2.
-            - 8.;
-        let indicator_x = gpui_kit::base::motion::transition(
-            "page-tab-indicator",
-            indicator_x,
-            motion::transition_slow(),
-            window,
-            cx,
-        );
-
+        // 顶部页签已撤：统计/回收站移入左下角（与设置/关于同组），
+        // 本行只保留待办页的动作工具（新建/模板/视图/详情/更多）。
         let mut trailing: Vec<AnyElement> = Vec::new();
         if self.page == Page::Todo {
             trailing.push(
@@ -5020,29 +4970,13 @@ impl OrbitApp {
             .flex()
             .items_center()
             .h(px(theme::TAB_BAR_HEIGHT))
+            // 与上方标题栏拉开一条间距（用户口径：工具按钮不要贴着顶栏）。
+            .mt(px(6.))
             .mb(px(theme::TAB_BAR_GAP))
             .w_full()
             .pl(px(12.))
             .pr(px(12.))
             .bg(p.background)
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .children(leading)
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(indicator_x))
-                            .bottom(px(2.))
-                            .w(px(16.))
-                            .h(px(3.))
-                            .rounded(px(RADIUS_PILL))
-                            .bg(p.accent),
-                    ),
-            )
             .child(
                 div()
                     .flex_1()
@@ -5567,6 +5501,35 @@ impl OrbitApp {
             .p(px(6.))
             .border_t_1()
             .border_color(p.stroke)
+            // 统计/回收站从顶部页签移到左下角，与设置/关于同组。
+            .child(
+                shell::nav_row(
+                    &p,
+                    "nav-stats",
+                    "icons/chart-column.svg",
+                    "统计",
+                    None,
+                    self.page == Page::Stats,
+                    None,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.switch_page(Page::Stats, cx);
+                })),
+            )
+            .child(
+                shell::nav_row(
+                    &p,
+                    "nav-trash",
+                    icons::TRASH,
+                    "回收站",
+                    None,
+                    self.page == Page::Trash,
+                    None,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.switch_page(Page::Trash, cx);
+                })),
+            )
             .child(
                 shell::nav_row(
                     &p,
@@ -13133,13 +13096,12 @@ impl Render for OrbitApp {
                         )
                         .into_any_element()
                 };
-                let right = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.page_bar(window, cx))
-                    .child(content);
+                let mut right = div().flex().flex_col().flex_1().min_w_0();
+                // 顶部页签已撤：只有待办页保留动作工具行，其他页面直接接内容。
+                if self.page == Page::Todo {
+                    right = right.child(self.page_bar(window, cx));
+                }
+                let right = right.child(content);
                 div()
                     .flex()
                     .flex_col()
