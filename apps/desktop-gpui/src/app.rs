@@ -616,6 +616,8 @@ pub struct OrbitApp {
     trash_retention: i64,
     trash_loaded: bool,
     confirm: Option<Confirm>,
+    /// 确认弹层正在播 167ms 退场（结束后才清空 confirm）。
+    confirm_leaving: bool,
     /// 确认弹层焦点：打开时移到卡片，Enter 确认 / Esc 取消（键盘可用）。
     confirm_focus: FocusHandle,
     confirm_was_open: bool,
@@ -969,6 +971,7 @@ impl OrbitApp {
             trash_retention: 0,
             trash_loaded: false,
             confirm: None,
+            confirm_leaving: false,
             confirm_focus,
             confirm_was_open: false,
             confirm_started: std::time::Instant::now(),
@@ -12962,6 +12965,29 @@ impl OrbitApp {
             .into_any_element()
     }
 
+    /// 关闭确认弹层：先播 167ms 退场（卡片淡出 + 下移 6px、遮罩淡出），再清空。
+    fn close_confirm(&mut self, cx: &mut Context<Self>) {
+        if self.confirm.is_none() || self.confirm_leaving {
+            return;
+        }
+        self.confirm_leaving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(167))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.confirm_leaving {
+                    this.confirm = None;
+                    this.confirm_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 执行确认动作（按钮与 Enter 共用）。
     fn run_confirm(&mut self, kind: ConfirmKind, cx: &mut Context<Self>) {
         self.confirm = None;
@@ -13031,11 +13057,19 @@ impl OrbitApp {
         let elapsed = self.confirm_started.elapsed().as_secs_f32();
         let remaining = (f32::from(hold) - elapsed).ceil().max(0.) as u8;
 
-        let scrim = div().absolute().inset_0().bg(p.scrim).with_animation(
-            "confirm-scrim-enter",
-            Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_out()),
-            |layer, delta| layer.opacity(delta),
-        );
+        let scrim = if self.confirm_leaving {
+            div().absolute().inset_0().bg(p.scrim).with_animation(
+                "confirm-scrim-exit",
+                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_in()),
+                |layer, delta| layer.opacity(1. - delta),
+            )
+        } else {
+            div().absolute().inset_0().bg(p.scrim).with_animation(
+                "confirm-scrim-enter",
+                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_out()),
+                |layer, delta| layer.opacity(delta),
+            )
+        };
         // Argus 对话框：420 宽，正文 pt22/px24/pb20/gap10，标题 20 display/500，
         // body 13；footer px24/py16 + 上边框 + layer 底；主按钮在前。
         let card = div()
@@ -13060,8 +13094,7 @@ impl OrbitApp {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => {
-                        this.confirm = None;
-                        cx.notify();
+                        this.close_confirm(cx);
                         cx.stop_propagation();
                     }
                     "enter" => {
@@ -13132,18 +13165,26 @@ impl OrbitApp {
                         widgets::button(p, "confirm-cancel", "取消", ButtonKind::Secondary)
                             .min_w(px(96.))
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.confirm = None;
-                                cx.notify();
+                                this.close_confirm(cx);
                             })),
                     ),
+            );
+        // 退场：卡片淡出并下移 6px、遮罩同步淡出（167ms）。
+        let card = if self.confirm_leaving {
+            card.with_animation(
+                "confirm-card-exit",
+                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_in()),
+                |card, delta| card.opacity(1. - delta).mt(px(6.0 * delta)),
             )
-            .with_animation(
+        } else {
+            card.with_animation(
                 "confirm-card-enter",
                 Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
                 // GPUI 0.3.14 的 div 无 transform 通道：用 6px 下移+淡入近似
                 // Argus 对话框 96%→100% 的落位感。
                 |card, delta| card.opacity(delta).mt(px(6.0 * (1.0 - delta))),
-            );
+            )
+        };
         div()
             .id("confirm-overlay")
             .absolute()
@@ -13152,8 +13193,7 @@ impl OrbitApp {
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.confirm = None;
-                cx.notify();
+                this.close_confirm(cx);
             }))
             .child(scrim)
             .child(card)
@@ -13983,8 +14023,7 @@ impl Render for OrbitApp {
                     cx.stop_propagation();
                 } else if key == "escape" {
                     if this.confirm.is_some() {
-                        this.confirm = None;
-                        cx.notify();
+                        this.close_confirm(cx);
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search
