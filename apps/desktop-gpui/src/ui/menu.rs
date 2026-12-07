@@ -283,10 +283,32 @@ fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -
     point(x.max(px(0.)), y.max(px(0.)))
 }
 
+/// 视口钳制（Argus `constrain_menu_layout`）：超高时限高并加 10px 滚动条槽，
+/// 超宽时限宽；返回最终尺寸与是否滚动。
+fn constrain_menu(layout: &MenuLayout, viewport: Size<Pixels>) -> (Size<Pixels>, bool) {
+    let max_height = (viewport.height - px(2. * MARGIN)).max(px(0.));
+    let max_width = (viewport.width - px(2. * MARGIN)).max(px(0.));
+    let scrollable = layout.height > max_height;
+    let width = if scrollable {
+        layout.width + px(10.)
+    } else {
+        layout.width
+    };
+    let width = if width > max_width { max_width } else { width };
+    let height = if scrollable {
+        max_height
+    } else {
+        layout.height
+    };
+    (size(width, height), scrollable)
+}
+
 struct Submenu {
     owner: usize,
     layout: MenuLayout,
     origin: Point<Pixels>,
+    size: Size<Pixels>,
+    scrollable: bool,
 }
 
 struct MenuState {
@@ -294,6 +316,8 @@ struct MenuState {
     items: Vec<MenuItem>,
     layout: MenuLayout,
     origin: Point<Pixels>,
+    size: Size<Pixels>,
+    scrollable: bool,
     #[allow(dead_code)] // 动效阶段（P2）按打开时刻做 scale 采样。
     opened: std::time::Instant,
     seq: u64,
@@ -353,16 +377,15 @@ impl MenuHost {
         self.seq += 1;
         self.sub_token += 1;
         let layout = measure(&items, window, cx);
-        let origin = menu_origin(
-            anchor,
-            size(layout.width, layout.height),
-            window.viewport_size(),
-        );
+        let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
+        let origin = menu_origin(anchor, size, window.viewport_size());
         self.state = Some(MenuState {
             anchor,
             items,
             layout,
             origin,
+            size,
+            scrollable,
             opened: std::time::Instant::now(),
             seq: self.seq,
             // Argus 打开时不预亮首项：鼠标刚打开菜单，首项不应像已选中。
@@ -439,20 +462,26 @@ impl MenuHost {
             return;
         }
         let layout = measure(&item.children, window, cx);
+        let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
         let row_top = state.layout.tops.get(index).copied().unwrap_or(0.);
         let viewport = window.viewport_size();
-        let mut x = state.origin.x + state.layout.width - px(1.);
-        if x + layout.width > viewport.width - px(MARGIN) {
-            x = state.origin.x - layout.width + px(1.);
+        let mut x = state.origin.x + state.size.width - px(1.);
+        if x + size.width > viewport.width - px(MARGIN) {
+            x = state.origin.x - size.width + px(1.);
         }
-        let mut y = state.origin.y + px(row_top);
-        if y + layout.height > viewport.height - px(MARGIN) {
-            y = (viewport.height - layout.height - px(MARGIN)).max(px(MARGIN));
+        // 主菜单滚动时行可能不在可视区：把子菜单落位钳在父卡范围内。
+        let min_y = state.origin.y;
+        let max_y = (state.origin.y + state.size.height - size.height).max(min_y);
+        let mut y = (state.origin.y + px(row_top)).min(max_y).max(min_y);
+        if y + size.height > viewport.height - px(MARGIN) {
+            y = (viewport.height - size.height - px(MARGIN)).max(px(MARGIN));
         }
         state.sub = Some(Submenu {
             owner: index,
             layout,
             origin: point(x.max(px(0.)), y.max(px(0.))),
+            size,
+            scrollable,
         });
         state.active = Some(index);
         state.sub_active = state.items.get(index).and_then(|item| {
@@ -788,6 +817,8 @@ impl MenuHost {
         items: &[MenuItem],
         layout: &MenuLayout,
         origin: Point<Pixels>,
+        size: Size<Pixels>,
+        scrollable: bool,
         active: Option<usize>,
         sub_owner: Option<usize>,
         seq: u64,
@@ -795,7 +826,7 @@ impl MenuHost {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = self.render_rows(palette, items, &layout.tops, active, sub_owner, submenu, cx);
-        let card = div()
+        let mut card = div()
             .id(if submenu {
                 "orbit-submenu"
             } else {
@@ -805,11 +836,15 @@ impl MenuHost {
             .absolute()
             .left(origin.x)
             .top(origin.y)
-            .w(layout.width)
-            .h(layout.height)
+            .w(size.width)
+            .h(size.height)
             .flex()
             .flex_col()
-            .p(px(INSET))
+            .pt(px(INSET))
+            .pb(px(INSET))
+            .pl(px(INSET))
+            // 滚动时右侧让出 10px 滚动条槽（Argus 同口径）。
+            .pr(px(if scrollable { INSET + 10. } else { INSET }))
             .border_1()
             .border_color(palette.stroke_strong)
             .rounded(px(RADIUS_CARD))
@@ -818,20 +853,26 @@ impl MenuHost {
             .text_color(palette.ink)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .children(rows);
-        // Argus `flyout-in`：167ms，scale .96 → 1 + 淡入。卡面按缩放尺寸画，
-        // 与 Argus 一致（位置按最终尺寸计算，打开时略向锚点收缩）。
-        let (width, height) = (layout.width, layout.height);
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        if scrollable {
+            card = card.child(
+                div()
+                    .id(("orbit-menu-scroll", seq))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(rows),
+            );
+        } else {
+            card = card.children(rows);
+        }
+        // Argus `flyout-in`：167ms 纯淡入（缩放只参与落位计算，不改卡面尺寸）。
         card.with_animation(
             ("orbit-menu-enter", seq),
             Animation::new(Duration::from_millis(ENTER_MS)).with_easing(motion::ease_out()),
-            move |card, delta| {
-                let scale = 0.96 + 0.04 * delta;
-                card.w(px(f32::from(width) * scale))
-                    .h(px(f32::from(height) * scale))
-                    .opacity(delta)
-            },
+            move |card, delta| card.opacity(delta),
         )
         .into_any_element()
     }
@@ -844,11 +885,7 @@ impl Render for MenuHost {
         };
         let p = Palette::current(cx);
         let viewport = window.viewport_size();
-        let origin = menu_origin(
-            state.anchor,
-            size(state.layout.width, state.layout.height),
-            viewport,
-        );
+        let origin = menu_origin(state.anchor, state.size, viewport);
         let mut layer = div()
             .id("orbit-menu-overlay")
             .absolute()
@@ -861,8 +898,8 @@ impl Render for MenuHost {
                     return;
                 };
                 let origin = state.origin;
-                let width = state.layout.width;
-                let height = state.layout.height;
+                let width = state.size.width;
+                let height = state.size.height;
                 let inside = event.position.x >= origin.x
                     && event.position.x <= origin.x + width
                     && event.position.y >= origin.y
@@ -876,6 +913,8 @@ impl Render for MenuHost {
             &state.items,
             &state.layout,
             origin,
+            state.size,
+            state.scrollable,
             state.active,
             state.sub.as_ref().map(|sub| sub.owner),
             state.seq,
@@ -890,6 +929,8 @@ impl Render for MenuHost {
                 &item.children,
                 &sub.layout,
                 sub.origin,
+                sub.size,
+                sub.scrollable,
                 state.sub_active,
                 None,
                 state.seq + (sub.owner as u64 + 1) * 1000,

@@ -65,7 +65,7 @@ impl TooltipHost {
         }
     }
 
-    pub fn show(&mut self, text: SharedString, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
+    pub fn show(&mut self, text: SharedString, anchor: Bounds<Pixels>, cx: &mut Context<Self>) -> u64 {
         self.seq += 1;
         self.state = Some(TooltipState {
             text,
@@ -74,6 +74,14 @@ impl TooltipHost {
             opened: Instant::now(),
         });
         cx.notify();
+        self.seq
+    }
+
+    /// 只在当前展示的仍是 `seq` 时才收起（用于 300ms 宽限期内被新提示顶替的场景）。
+    fn hide_if(&mut self, seq: u64, cx: &mut Context<Self>) {
+        if self.state.as_ref().is_some_and(|state| state.seq == seq) {
+            self.hide(cx);
+        }
     }
 
     fn hide(&mut self, cx: &mut Context<Self>) {
@@ -97,33 +105,39 @@ impl Render for TooltipHost {
             .chars()
             .map(|ch| if ch.is_ascii() { 6.2 } else { 12. })
             .sum();
-        let width = (text_width + 16.).clamp(24., 280.);
-        let height = 4. / 3. * 12. + 4.;
+        // 单行自然宽（Argus 普通 tooltip 不换行）；仅超视口时钳到窗口内。
+        let width = (text_width + 16.).clamp(24., f32::from(viewport.width) - 24.);
+        let height = 4. / 3. * 12. + 8.;
         let center = state.anchor.center().x;
         let x = (center - px(width / 2.))
             .max(px(12.))
             .min(viewport.width - px(width) - px(12.));
+        // Argus/gpui 默认优先上方，空间不足才下翻。
+        let above = state.anchor.origin.y - px(height) - px(12.);
         let below = state.anchor.origin.y + state.anchor.size.height + px(12.);
-        let y = if below + px(height) > viewport.height - px(12.) {
-            (state.anchor.origin.y - px(height) - px(12.)).max(px(12.))
-        } else {
+        let y = if above >= px(12.) {
+            above
+        } else if below + px(height) <= viewport.height - px(12.) {
             below
+        } else {
+            (state.anchor.origin.y - px(height) - px(12.)).max(px(12.))
         };
         div()
             .absolute()
             .left(x)
             .top(y)
             .w(px(width))
-            .px(px(8.))
-            .py(px(2.))
-            .rounded(px(6.))
+            .px(px(6.))
+            .py(px(4.))
+            .rounded(px(theme::RADIUS))
             .border_1()
             .border_color(p.stroke)
-            .bg(p.flyout)
+            .bg(p.tip)
             .font(theme::fonts::tooltip_font())
             .text_size(crate::theme::font(12.))
             .line_height(relative(4. / 3.))
             .text_color(p.ink)
+            .whitespace_nowrap()
             .child(state.text.clone())
             .with_animation(
                 ("orbit-tooltip", state.seq),
@@ -184,6 +198,7 @@ pub fn trigger_delay<T: 'static>(
     let text: SharedString = text.into();
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
     let token = Rc::new(Cell::new(0u64));
+    let shown = Rc::new(Cell::new(0u64));
     let bounds_writer = bounds.clone();
     let token_writer = token.clone();
     let inner = div()
@@ -203,19 +218,35 @@ pub fn trigger_delay<T: 'static>(
                 let text = text.clone();
                 let bounds = bounds.clone();
                 let token = token.clone();
+                let shown = shown.clone();
                 cx.spawn(async move |_this, cx| {
                     cx.background_executor().timer(delay).await;
                     if token.get() != next {
                         return;
                     }
-                    host.update(cx, |host, cx| {
-                        host.show(text, bounds.get(), cx);
+                    let seq = host.update(cx, |host, cx| {
+                        host.show(text, bounds.get(), cx)
                     });
+                    shown.set(seq);
                 })
                 .detach();
             } else {
-                token_writer.set(token_writer.get() + 1);
-                host.update(cx, |host, cx| host.hide(cx));
+                // Argus/gpui：移出后 300ms 宽限，期内重新进入则取消收起。
+                let next = token_writer.get() + 1;
+                token_writer.set(next);
+                let token = token.clone();
+                let shown = shown.clone();
+                cx.spawn(async move |_this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
+                    if token.get() != next {
+                        return;
+                    }
+                    let seq = shown.get();
+                    host.update(cx, |host, cx| host.hide_if(seq, cx));
+                })
+                .detach();
             }
         }))
         .child(child);
