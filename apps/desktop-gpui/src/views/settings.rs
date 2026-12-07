@@ -361,6 +361,8 @@ pub struct SettingsPage {
     mica: Option<crate::mica::MicaReadout>,
     /// 数据库维护的破坏性确认态。
     confirm_maintenance: bool,
+    /// 清空通知历史的行内确认态。
+    confirm_clear_notifications: bool,
     /// 云端孤儿附件扫描结果（None = 未扫描）。
     cloud_unused: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
     cloud_unused_busy: bool,
@@ -686,6 +688,7 @@ impl SettingsPage {
             chunk_gc_busy: false,
             mica: Some(crate::mica::collect()),
             confirm_maintenance: false,
+            confirm_clear_notifications: false,
             cloud_unused: None,
             cloud_unused_busy: false,
             confirm_clean_cloud: false,
@@ -1827,6 +1830,7 @@ impl SettingsPage {
 
     /// 清空通知历史（core 物理 DELETE；这里先清本地列表）。
     fn clear_notifications(&mut self, cx: &mut Context<Self>) {
+        self.confirm_clear_notifications = false;
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -4248,20 +4252,58 @@ impl SettingsPage {
                         ),
                 );
             }
-            card =
-                card.child(
-                    row_frame(p, true).child(div().flex_1()).child(
-                        widgets::button(
-                            p,
-                            "settings-clear-notifications",
-                            "清空通知历史",
-                            ButtonKind::Secondary,
+            card = card.child(
+                row_frame(p, true)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(if self.confirm_clear_notifications {
+                                "将删除全部本地通知记录，此操作不可撤销（不影响任务数据与云同步）。"
+                            } else {
+                                ""
+                            }),
+                    )
+                    .when(self.confirm_clear_notifications, |row| {
+                        row.child(
+                            widgets::button(p, "notif-clear-cancel", "取消", ButtonKind::Ghost)
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_clear_notifications = false;
+                                        cx.notify();
+                                    },
+                                )),
                         )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _window, cx| this.clear_notifications(cx),
-                        )),
-                    ),
-                );
+                        .child(
+                            widgets::button(
+                                p,
+                                "notif-clear-confirm",
+                                "确认清空",
+                                ButtonKind::Danger,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| this.clear_notifications(cx),
+                            )),
+                        )
+                    })
+                    .when(!self.confirm_clear_notifications, |row| {
+                        row.child(
+                            widgets::button(
+                                p,
+                                "settings-clear-notifications",
+                                "清空通知历史",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_clear_notifications = true;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    }),
+            );
         }
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
