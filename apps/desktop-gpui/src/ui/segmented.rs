@@ -49,10 +49,12 @@ impl SegmentItem {
         }
     }
 
-    fn width(&self) -> f32 {
+    fn width(&self, window: &Window, cx: &App) -> f32 {
         match &self.text {
             Some(text) => {
-                (text.chars().count() as f32 * FONT_SM + SPACE_XXL).max(ICON_OPTION_WIDTH)
+                let measured =
+                    f32::from(crate::theme::text_width(text, crate::theme::font(FONT_SM), window, cx));
+                (measured + SPACE_XXL).max(ICON_OPTION_WIDTH)
             }
             None => ICON_OPTION_WIDTH,
         }
@@ -71,7 +73,7 @@ pub fn segments(
     cx: &mut App,
 ) -> Stateful<Div> {
     let selected = items.iter().position(|item| item.selected).unwrap_or(0);
-    let widths: Vec<f32> = items.iter().map(SegmentItem::width).collect();
+    let widths: Vec<f32> = items.iter().map(|item| item.width(window, cx)).collect();
     let prefix: f32 = widths[..selected].iter().sum::<f32>() + selected as f32 * GAP;
     let target_x = TRACK_PAD + prefix;
     let target_width = widths.get(selected).copied().unwrap_or(ICON_OPTION_WIDTH);
