@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### 调整：待办摘要卡移入统计页 + Windows 任务栏图标（2026-12-07）
+
+- 待办页顶部 5 张摘要卡（今日 / 全部任务 / 完成率 / 逾期 / 收藏）移到统计页
+  首屏，并保留「连续完成 / 近 30 天完成」摘要条；待办列表回归单卡片布局。
+- Windows 构建把品牌 `.ico` 嵌入 exe（`build.rs` + `winresource`），AUMID
+  `IconUri` 改用 `.ico`，修复任务栏/开始菜单显示系统占位图标。
+
 ### 新增：GPUI 18m 生产就绪收口（2026-12-07）
 
 - 计划与状态表：[`docs/18m-gpui-production-parity-plan.md`](docs/18m-gpui-production-parity-plan.md)

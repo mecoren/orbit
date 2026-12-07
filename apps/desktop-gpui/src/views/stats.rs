@@ -18,8 +18,8 @@ use sqlx::SqlitePool;
 use crate::stats_data::{HeatmapLayout, dist_bar_segments, done_percent, layout_heatmap};
 use crate::theme::{self, Palette};
 use crate::ui::tokens::{
-    FONT_MD, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, RADIUS, RADIUS_CARD, RADIUS_PILL, SPACE_LG,
-    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXS, SPACE_XXXL,
+    FONT_MD, FONT_METRIC, FONT_SM, FONT_TINY, FONT_XS, FONT_XXL, RADIUS, RADIUS_CARD, RADIUS_PILL,
+    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL, SPACE_XXS, SPACE_XXXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -40,6 +40,26 @@ const DIST_BAR_HEIGHT: f32 = 6.;
 /// vitals 卡数字字号（px）。
 const METRIC_VALUE_SIZE: f32 = 28.;
 
+/// 待办页移入的摘要卡数据（App 从首屏快照派生，不参与 core 聚合）。
+///
+/// 与 `stats_api::StatsAggregate` 分开：这些指标含「今日/逾期/收藏」等
+/// 列表态语义，core 只读聚合不提供，由宿主在进入统计页时注入。
+#[derive(Debug, Clone, Default)]
+pub struct SummaryStats {
+    pub today: i64,
+    pub done_today: i64,
+    pub overdue: i64,
+    pub total: i64,
+    pub undone: i64,
+    pub projects: i64,
+    pub done: i64,
+    pub week: i64,
+    pub favorite: i64,
+    /// 近 7 天每日新建/完成条数（vitals 卡底部迷你柱）。
+    pub daily_created: Vec<(String, i64)>,
+    pub daily_done: Vec<(String, i64)>,
+}
+
 /// 「统计」页视图实体。
 pub struct StatsPage {
     /// Argus 基线：true = 深色（实际绘制跟随全局 theme，见 [`StatsPage::render`]）。
@@ -52,6 +72,8 @@ pub struct StatsPage {
     error: Option<SharedString>,
     /// 当前渲染用的聚合结果；None = 尚未拉到数据。
     data: Option<StatsAggregate>,
+    /// 待办页摘要卡（宿主注入；未注入时退回 core 聚合的 5 张概览卡）。
+    summary: Option<SummaryStats>,
     /// 用户选择的年份；None = core 按当前年返回。
     year: Option<i64>,
     /// 首次 [`StatsPage::refresh`] 缓存的连接池，供年份切换与「重试」复用。
@@ -67,9 +89,16 @@ impl StatsPage {
             loading: false,
             error: None,
             data: None,
+            summary: None,
             year: None,
             pool: None,
         }
+    }
+
+    /// 注入待办页摘要卡数据（宿主在进入统计页/快照刷新后调用）。
+    pub fn set_summary(&mut self, summary: SummaryStats, cx: &mut Context<Self>) {
+        self.summary = Some(summary);
+        cx.notify();
     }
 
     /// 同步 Argus 色板基线（true = 深色）。实际颜色取全局 theme，
@@ -309,7 +338,10 @@ impl Render for StatsPage {
                     );
                 }
                 column
-                    .child(metric_cards(&p, &data.overview, &data.streak))
+                    .child(match self.summary.as_ref() {
+                        Some(summary) => summary_cards(&p, summary, data),
+                        None => metric_cards(&p, &data.overview, &data.streak),
+                    })
                     .child(self.heatmap_card(&p, data, cx))
                     .child(year_overview_card(&p, data))
                     .child(projects_card(&p, data))
@@ -483,6 +515,242 @@ fn metric_card(
                 .text_color(p.faint)
                 .child(hint),
         )
+        .into_any_element()
+}
+
+/// 待办页移入的摘要卡：今日 / 全部任务 / 完成率 / 逾期 / 收藏 + 连续完成条。
+///
+/// 卡面、数值字号与迷你柱和原待办页 vitals 行一致；仅位置从列表页顶部
+/// 移到统计页首屏（2026-12-07 用户要求）。
+fn summary_cards(p: &Palette, summary: &SummaryStats, data: &StatsAggregate) -> AnyElement {
+    let p = *p;
+    let rate = done_percent(summary.done, summary.total);
+    let row = div()
+        .flex()
+        .flex_row()
+        .gap(px(SPACE_LG))
+        .h(px(theme::VITALS_HEIGHT * theme::font_scale()))
+        .w_full()
+        .child(vital_card(
+            &p,
+            "vital-today",
+            "今日",
+            Hsla::from(rgb(0x3b82f6)),
+            &summary.today.to_string(),
+            "项",
+            &format!("已完成 {} · 逾期 {}", summary.done_today, summary.overdue),
+            &summary.daily_done,
+            false,
+        ))
+        .child(vital_card(
+            &p,
+            "vital-all",
+            "全部任务",
+            Hsla::from(rgb(0x8b5cf6)),
+            &summary.total.to_string(),
+            "项",
+            &format!("未完成 {} · 项目 {}", summary.undone, summary.projects),
+            &summary.daily_created,
+            false,
+        ))
+        .child(vital_card(
+            &p,
+            "vital-rate",
+            "完成率",
+            Hsla::from(rgb(0x22c55e)),
+            &format!("{}", rate.round() as i64),
+            "%",
+            &format!("已完成 {} · 本周 {}", summary.done, summary.week),
+            &summary.daily_done,
+            false,
+        ))
+        .child(vital_card(
+            &p,
+            "vital-overdue",
+            "逾期",
+            Hsla::from(rgb(0xef4444)),
+            &summary.overdue.to_string(),
+            "项",
+            "需要尽快处理",
+            &summary.daily_done,
+            true,
+        ))
+        .child(vital_card(
+            &p,
+            "vital-favorite",
+            "收藏",
+            Hsla::from(rgb(0xfacc15)),
+            &summary.favorite.to_string(),
+            "项",
+            "标记为星标的关注任务",
+            &summary.daily_done,
+            false,
+        ));
+
+    let secondary = div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_XXL))
+        .px(px(SPACE_XL))
+        .py(px(SPACE_MD))
+        .rounded(px(RADIUS_CARD))
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.card())
+        .child(stat_pair(
+            &p,
+            "连续完成",
+            format!("{} 天", data.streak.current),
+            format!("最长 {} 天", data.streak.best),
+        ))
+        .child(div().w(px(1.)).h(px(24.)).bg(p.stroke))
+        .child(stat_pair(
+            &p,
+            "近 30 天完成",
+            data.overview.done_last_30d.to_string(),
+            format!("近 7 天 {}", data.overview.done_last_7d),
+        ));
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .w_full()
+        .child(row)
+        .child(secondary)
+        .into_any_element()
+}
+
+/// 摘要条里的「标签 + 数值 + 补充」一组。
+fn stat_pair(p: &Palette, label: &'static str, value: String, hint: String) -> AnyElement {
+    div()
+        .flex()
+        .items_baseline()
+        .gap(px(SPACE_SM))
+        .child(
+            div()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .font_family(theme::fonts::display())
+                .text_size(crate::theme::font(FONT_XXL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child(value),
+        )
+        .child(
+            div()
+                .text_size(crate::theme::font(FONT_TINY))
+                .text_color(p.faint)
+                .child(hint),
+        )
+        .into_any_element()
+}
+
+/// 单张摘要卡（原待办页 `vital_card` 的统计页版本）：色点 + 数值 + 副文 + 迷你柱。
+#[allow(clippy::too_many_arguments)] // 固定视觉件：点名/数值/单位/副文/曲线/危险色。
+fn vital_card(
+    p: &Palette,
+    id: &'static str,
+    label: &'static str,
+    color: Hsla,
+    value: &str,
+    unit: &'static str,
+    sub: &str,
+    series: &[(String, i64)],
+    danger: bool,
+) -> AnyElement {
+    let p = *p;
+    let max = series
+        .iter()
+        .map(|(_, count)| *count)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let mut bars = div()
+        .flex()
+        .items_end()
+        .gap(px(3.))
+        .h(px(22.))
+        .w_full()
+        .flex_shrink_0();
+    for (_, count) in series {
+        let ratio = *count as f32 / max as f32;
+        bars = bars.child(
+            div()
+                .flex_1()
+                .h(px(2. + ratio * 20.))
+                .rounded(px(1.))
+                .bg(color.opacity(0.25 + ratio * 0.75)),
+        );
+    }
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .p(px(12.))
+        .rounded(px(RADIUS_CARD))
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.card())
+        .hover(move |style| style.border_color(p.stroke_strong))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.muted)
+                        .child(label),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(4.))
+                .mt(px(2.))
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .font_family(theme::fonts::display())
+                        .text_size(crate::theme::font(FONT_METRIC))
+                        .line_height(crate::theme::font(38.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if danger && value != "0" {
+                            p.danger
+                        } else {
+                            p.ink
+                        })
+                        .child(value.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(unit),
+                ),
+        )
+        .child(
+            div()
+                .truncate()
+                .line_height(crate::theme::font(14.))
+                .text_size(crate::theme::font(FONT_TINY))
+                .text_color(p.faint)
+                .child(sub.to_string()),
+        )
+        .child(div().flex_1().min_h(px(2.)))
+        .child(bars)
         .into_any_element()
 }
 

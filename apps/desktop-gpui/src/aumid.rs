@@ -3,6 +3,7 @@
 //! 与 Tauri 壳 `commands/aumid_registry.rs` 同口径：通知平台按 AUMID
 //! `cn.wait.orbit` 查 `HKCU\Software\Classes\AppUserModelId\cn.wait.orbit`
 //! 下的显示名/图标；未注册时横幅回退显示进程名（orbit-gpui）。
+//! 任务栏/开始菜单读同一 `IconUri`，必须给 `.ico`（PNG 会回落成系统占位图）。
 //! 幂等写入，失败静默（只影响通知横幅身份，不阻断启动）。
 
 #[cfg(target_os = "windows")]
@@ -10,9 +11,9 @@ const AUMID_KEY: &str = r"Software\Classes\AppUserModelId\cn.wait.orbit";
 #[cfg(target_os = "windows")]
 const DISPLAY_NAME: &str = "循迹";
 #[cfg(target_os = "windows")]
-const ICON_FILE: &str = "app-icon-notification.png";
+const ICON_FILE: &str = "app-icon.ico";
 
-/// 注册通知身份。图标从内嵌品牌 PNG 导出到 `<data_dir>/cache/`。
+/// 注册通知身份。图标从内嵌品牌 ICO 导出到 `<data_dir>/cache/`。
 pub fn register_identity() {
     #[cfg(target_os = "windows")]
     {
@@ -31,7 +32,7 @@ fn register_windows() -> Result<(), String> {
     let cache_dir = data_dir.join("cache");
     std::fs::create_dir_all(&cache_dir).map_err(|error| format!("创建缓存目录失败：{error}"))?;
     let icon_path = cache_dir.join(ICON_FILE);
-    std::fs::write(&icon_path, crate::assets::APP_ICON_BYTES)
+    std::fs::write(&icon_path, crate::assets::APP_ICON_ICO_BYTES)
         .map_err(|error| format!("写入通知图标失败：{error}"))?;
     let icon_uri = format!("file:///{}", icon_path.to_string_lossy().replace('\\', "/"));
 

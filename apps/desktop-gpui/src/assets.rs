@@ -16,6 +16,10 @@ pub const APP_ICON: &str = "orbit/app-icon.png";
 /// 品牌图原始字节（托盘图标解码用）。
 pub const APP_ICON_BYTES: &[u8] = include_bytes!("../../desktop/public/app-icon.png");
 
+/// 品牌 `.ico` 原始字节（Windows AUMID `IconUri` 用；任务栏/开始菜单要求 .ico）。
+pub const APP_ICON_ICO_BYTES: &[u8] =
+    include_bytes!("../../desktop/src-tauri/icons/icon.ico");
+
 pub struct OrbitAssets;
 
 impl AssetSource for OrbitAssets {

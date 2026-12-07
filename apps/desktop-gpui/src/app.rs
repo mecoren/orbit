@@ -54,7 +54,7 @@ use crate::views::review::{ReviewCenter, ReviewEvent};
 use crate::views::saved_filter::{ConditionsPreset, SavedFilterDialog, SavedFilterEvent};
 use crate::views::search::{SearchEvent, SearchOverlay};
 use crate::views::settings::{DataStats, SettingsEvent, SettingsPage};
-use crate::views::stats::StatsPage;
+use crate::views::stats::{StatsPage, SummaryStats};
 use crate::views::table::TableView;
 use crate::views::triage::{TriageDialog, TriageEvent};
 use crate::views::weekly_review::{WeeklyReviewDialog, WeeklyReviewEvent};
@@ -1496,8 +1496,30 @@ impl OrbitApp {
             return;
         };
         self.stats_loaded = true;
-        self.stats_view
-            .update(cx, |page, cx| page.refresh(pool, cx));
+        // 待办页顶部摘要卡已移到统计页：进入统计页时把快照派生的
+        // 今日/逾期/收藏等指标一并注入（core 聚合不含这些列表态语义）。
+        let stats = self.stats();
+        let summary = SummaryStats {
+            today: stats.today,
+            done_today: stats
+                .daily_done
+                .last()
+                .map(|(_, count)| *count)
+                .unwrap_or(0),
+            overdue: stats.overdue,
+            total: stats.total,
+            undone: stats.undone,
+            projects: stats.projects,
+            done: stats.done,
+            week: stats.week,
+            favorite: stats.favorite,
+            daily_created: stats.daily_created.clone(),
+            daily_done: stats.daily_done.clone(),
+        };
+        self.stats_view.update(cx, |page, cx| {
+            page.set_summary(summary, cx);
+            page.refresh(pool, cx);
+        });
     }
 
     /// 设置页首次进入时注入库统计并重新载入磁盘设置。
@@ -6093,8 +6115,6 @@ impl OrbitApp {
 
     fn todo_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
-        let stats = self.stats();
-        let vitals = self.vitals_row(&p, &stats);
         let body = div()
             .flex()
             .gap(px(10.))
@@ -6142,192 +6162,11 @@ impl OrbitApp {
             .px(px(12.))
             .pt(px(12.))
             .pb(px(12.))
-            .child(vitals)
             .child(body);
         if let Some(bar) = self.batch_bar(&p, cx) {
             page = page.child(bar);
         }
         page.into_any_element()
-    }
-
-    fn vitals_row(&self, p: &Palette, stats: &StatsData) -> Div {
-        let today = stats.today;
-        let done_today = stats
-            .daily_done
-            .last()
-            .map(|(_, count)| *count)
-            .unwrap_or(0);
-        let rate = if stats.total > 0 {
-            stats.done as f32 / stats.total as f32
-        } else {
-            0.
-        };
-        let mut row = div()
-            .flex()
-            .gap(px(10.))
-            // 字号档放大时同步加高（默认档 = 128，几何断言不变），避免卡内
-            // 副标题被底部条形图挤出可视区（font-large 截图实测）。
-            .h(px(theme::VITALS_HEIGHT * theme::font_scale()))
-            .w_full();
-        row = row
-            .child(self.vital_card(
-                p,
-                "vital-today",
-                "今日",
-                Hsla::from(rgb(0x3b82f6)),
-                &today.to_string(),
-                "项",
-                &format!("已完成 {done_today} · 逾期 {}", stats.overdue),
-                &stats.daily_done,
-                false,
-            ))
-            .child(self.vital_card(
-                p,
-                "vital-all",
-                "全部任务",
-                Hsla::from(rgb(0x8b5cf6)),
-                &stats.total.to_string(),
-                "项",
-                &format!("未完成 {} · 项目 {}", stats.undone, stats.projects),
-                &stats.daily_created,
-                false,
-            ))
-            .child(self.vital_card(
-                p,
-                "vital-rate",
-                "完成率",
-                Hsla::from(rgb(0x22c55e)),
-                &format!("{}", (rate * 100.).round() as i64),
-                "%",
-                &format!("已完成 {} · 本周 {}", stats.done, stats.week),
-                &stats.daily_done,
-                false,
-            ))
-            .child(self.vital_card(
-                p,
-                "vital-overdue",
-                "逾期",
-                Hsla::from(rgb(0xef4444)),
-                &stats.overdue.to_string(),
-                "项",
-                "需要尽快处理",
-                &stats.daily_done,
-                true,
-            ))
-            .child(self.vital_card(
-                p,
-                "vital-favorite",
-                "收藏",
-                Hsla::from(rgb(0xfacc15)),
-                &stats.favorite.to_string(),
-                "项",
-                "标记为星标的关注任务",
-                &stats.daily_done,
-                false,
-            ));
-        row
-    }
-
-    #[allow(clippy::too_many_arguments)] // 指标卡是六段固定视觉件（点名/数值/单位/副文/曲线/危险色），拆结构体只会把实参原样平移。
-    fn vital_card(
-        &self,
-        p: &Palette,
-        id: &'static str,
-        label: &'static str,
-        color: Hsla,
-        value: &str,
-        unit: &'static str,
-        sub: &str,
-        series: &[(String, i64)],
-        danger: bool,
-    ) -> impl IntoElement {
-        let max = series
-            .iter()
-            .map(|(_, count)| *count)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let mut bars = div()
-            .flex()
-            .items_end()
-            .gap(px(3.))
-            .h(px(22.))
-            .w_full()
-            .flex_shrink_0();
-        for (_, count) in series {
-            let ratio = *count as f32 / max as f32;
-            bars = bars.child(
-                div()
-                    .flex_1()
-                    .h(px(2. + ratio * 20.))
-                    .rounded(px(1.))
-                    .bg(color.opacity(0.25 + ratio * 0.75)),
-            );
-        }
-        div()
-            .id(id)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .p(px(12.))
-            .rounded(px(RADIUS_CARD))
-            .border_1()
-            .border_color(p.stroke)
-            .bg(p.layer)
-            .hover(|style| style.border_color(p.stroke_strong))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.muted)
-                            .child(label),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(4.))
-                    .mt(px(2.))
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .font_family(theme::fonts::display())
-                            .text_size(crate::theme::font(FONT_METRIC))
-                            .line_height(crate::theme::font(38.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if danger && value != "0" {
-                                p.danger
-                            } else {
-                                p.ink
-                            })
-                            .child(value.to_string()),
-                    )
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
-                            .child(unit),
-                    ),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .line_height(crate::theme::font(14.))
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.faint)
-                    .child(sub.to_string()),
-            )
-            .child(div().flex_1().min_h(px(2.)))
-            .child(bars)
     }
 
     fn todo_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
