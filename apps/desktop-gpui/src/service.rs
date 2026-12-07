@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Local, TimeZone};
 use orbit_core::api::business_api;
+use orbit_core::cloud_sync::progress::{ProgressSender, SyncProgress};
 use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
 use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
@@ -236,13 +237,43 @@ impl CoreService {
             .pool
             .clone()
             .ok_or_else(|| "[database] 数据库未初始化".to_string())?;
-        let engine = orbit_core::api::cloud_sync_api::create_engine_noop(
+        let engine = orbit_core::api::cloud_sync_api::create_engine(
             pool,
             self.sync_crypto(),
             &self.data_dir,
+            std::sync::Arc::new(UiProgressSender),
         );
         Ok(self.sync_engine.get_or_init(|| engine).clone())
     }
+}
+
+/// 同步进度广播：core `ProgressSender` 写入，设置页 150ms 轮询取走。
+struct UiProgressSender;
+
+static PROGRESS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PROGRESS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_PROGRESS: std::sync::Mutex<Option<(u64, SyncProgress)>> = std::sync::Mutex::new(None);
+
+impl ProgressSender for UiProgressSender {
+    fn send(&self, progress: SyncProgress) {
+        let seq = PROGRESS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        *LAST_PROGRESS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((seq, progress));
+    }
+}
+
+/// 取走一条未消费的同步进度（设置页手动同步期间轮询）。
+pub fn take_sync_progress() -> Option<SyncProgress> {
+    let guard = LAST_PROGRESS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (seq, progress) = guard.as_ref()?;
+    if *seq <= PROGRESS_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    PROGRESS_SEEN.store(*seq, std::sync::atomic::Ordering::Relaxed);
+    Some(progress.clone())
 }
 
 /// 装载首屏快照：7 路 overview 口径与桌面 `sidebar-counts.ts` 一致

@@ -394,6 +394,8 @@ pub struct SettingsPage {
     timeout_input: Entity<InputState>,
     session_input: Entity<InputState>,
     sync_message: Option<String>,
+    /// 手动同步在途：150ms 轮询 core 进度并刷新文案。
+    sync_running: bool,
     /// 增量同步历史（最近 20 条）。
     sync_history: Vec<orbit_core::models::business::SyncHistory>,
     /// 当前同步密钥方案（None = 未设置；v1 存量设备可升级）。
@@ -597,6 +599,7 @@ impl SettingsPage {
             record: None,
             sync_status: (false, false),
             sync_message: None,
+            sync_running: false,
             sync_history: Vec::new(),
             sync_change_open: false,
             sync_old_password,
@@ -2349,7 +2352,33 @@ impl SettingsPage {
         let data_dir = self.data_dir.clone();
         let handle = self.service.clone();
         self.sync_message = Some("同步中…".into());
+        self.sync_running = true;
         cx.notify();
+        // 进度轮询：core 每次推进（推送/拉取/合并/附件）刷新一行文案。
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if let Some(progress) = service::take_sync_progress() {
+                            this.sync_message = Some(format!(
+                                "{} · {}%",
+                                progress.display_text(),
+                                progress.percent()
+                            ));
+                            cx.notify();
+                        }
+                        this.sync_running
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::run_sync(&engine, &record, &data_dir).await })
@@ -2370,6 +2399,7 @@ impl SettingsPage {
                         }
                     }
                 }
+                this.sync_running = false;
                 cx.notify();
             })
             .ok();
