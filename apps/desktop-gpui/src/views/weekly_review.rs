@@ -141,6 +141,8 @@ pub struct WeeklyReviewDialog {
     open: bool,
     /// 标题前缀：全局「周回顾」/ 项目「项目回顾 · X」。
     title: SharedString,
+    /// 项目回顾的来源项目（完成向导时写 last_at；全局回顾为 None）。
+    project_id: Option<i64>,
     step: Step,
     tasks: Vec<TodoTaskListItem>,
     /// 已处置（处理或跳过）的任务 id。
@@ -157,6 +159,7 @@ impl WeeklyReviewDialog {
             pool: None,
             open: false,
             title: "周回顾".into(),
+            project_id: None,
             step: Step::Overdue,
             tasks: Vec::new(),
             handled: HashSet::new(),
@@ -172,17 +175,21 @@ impl WeeklyReviewDialog {
     /// 打开向导并注入当前全量任务（未完成项在三步里归集）。
     pub fn open(&mut self, tasks: Vec<TodoTaskListItem>, cx: &mut Context<Self>) {
         self.title = "周回顾".into();
+        self.project_id = None;
         self.open_inner(tasks, cx);
     }
 
-    /// 项目回顾入口：同一向导按项目任务子集运行，标题带项目名。
+    /// 项目回顾入口：同一向导按项目任务子集运行，标题带项目名；
+    /// 向导完成时写 `review_last_at`（Tauri review-center 同语义）。
     pub fn open_for_project(
         &mut self,
+        project_id: i64,
         title: impl Into<SharedString>,
         tasks: Vec<TodoTaskListItem>,
         cx: &mut Context<Self>,
     ) {
         self.title = title.into();
+        self.project_id = Some(project_id);
         self.open_inner(tasks, cx);
     }
 
@@ -342,8 +349,37 @@ impl WeeklyReviewDialog {
         .detach();
     }
 
-    fn next_step(&mut self, cx: &mut Context<Self>) {
-        match self.step.next() {
+    /// 项目回顾完成：写 `review_last_at`（core 语义化入口），完成后让宿主 reload。
+    fn mark_project_reviewed(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::project_review_api::mark_project_reviewed(&pool, project_id)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => cx.emit(WeeklyReviewEvent::Changed),
+                    Err(error) => {
+                        this.message = Some(format!("标记已回顾失败：{error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn next_step(&mut self, cx: &mut Context<Self>) {        match self.step.next() {
             Some(next) => {
                 self.step = next;
                 self.message = None;
@@ -353,6 +389,9 @@ impl WeeklyReviewDialog {
                 self.open = false;
                 self.handled.clear();
                 self.message = Some("周回顾完成：清单已收拢".into());
+                if let Some(project_id) = self.project_id.take() {
+                    self.mark_project_reviewed(project_id, cx);
+                }
                 cx.emit(WeeklyReviewEvent::Changed);
                 cx.emit(WeeklyReviewEvent::Closed);
                 cx.notify();

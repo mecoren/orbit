@@ -1874,7 +1874,12 @@ impl OrbitApp {
             })
             .unwrap_or_default();
         view.update(cx, |dialog, cx| {
-            dialog.open_for_project(format!("项目回顾 · {title}"), tasks, cx)
+            dialog.open_for_project(
+                project_id,
+                format!("项目回顾 · {title}"),
+                tasks,
+                cx,
+            )
         });
         cx.notify();
     }
