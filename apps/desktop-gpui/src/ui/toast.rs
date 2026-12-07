@@ -5,7 +5,7 @@
 //! - 卡面 `flyout` 实底 + 1px `stroke_strong` + 8 圆角，**无投影**；
 //! - `pl12 pr8 py10`、gap10、13px；图标 16，成功/信息 accent、错误 danger；
 //! - 进 250ms `ease_out`（上移 16 + 淡入），出 167ms `ease_in`（左移 24 + 淡出）；
-//! - 停留 3s，hover 暂停、移开再留 2.5s（生命周期由壳层 tick 驱动）。
+//! - 停留 5s（Argus 默认），hover 暂停、移开再留 2.5s（生命周期由壳层 tick 驱动）。
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -51,7 +51,7 @@ pub struct ToastEntry {
     pub hovered: bool,
     /// 已进入 167ms 退场。
     pub leaving: bool,
-    /// 停留剩余毫秒（默认 3000）。
+    /// 停留剩余毫秒（默认 5000，Argus toast 默认档）。
     pub remaining_ms: u32,
     /// 退场剩余毫秒（默认 167）。
     pub leave_ms: u32,
@@ -65,7 +65,7 @@ impl ToastEntry {
             kind,
             hovered: false,
             leaving: false,
-            remaining_ms: 3000,
+            remaining_ms: 5000,
             leave_ms: 167,
         }
     }

@@ -4,11 +4,11 @@
 //! ```text
 //! ┌ 48 标题栏：品牌 184 | 居中搜索(≤480) | 动作钮 | 窗口按钮 46×32
 //! ├ 主体
-//! │  ├ 侧导航 184（30 行 / accent_soft 选中 / 左 3px 条）
+//! │  ├ 侧导航 184（36 行 / accent_soft 选中 / 左 3px 条）
 //! │  └ 右列
-//! │     ├ 32 页签行（选中 3px 底条）+ 6 间距
+//! │     ├ 待办动作行 32（新建/模板/视图/详情/更多）
 //! │     ├ 页面内容（flex_1, min_h_0）
-//! │     └ 24 状态栏
+//! │     └ 31 状态栏
 //! └ 浮层（确认对话框 / 新项目 / 解锁门控）
 //! ```
 //!
@@ -13372,8 +13372,8 @@ impl Render for OrbitApp {
                     }
                     Page::About => self.about_page(cx),
                 };
-                // Argus 页面入场：250ms、32px 横移、无淡入；用相对 left 偏移
-                // （不改兄弟布局），切页序号为 0 时不播（首帧不进动画）。
+                // Argus 页面入场：250ms、侧导航 24px 纵向滑动、无淡入；用相对
+                // top 偏移（不改兄弟布局），切页序号为 0 时不播（首帧不进动画）。
                 let content: AnyElement = if self.page_seq == 0 {
                     content
                 } else {
@@ -13386,7 +13386,7 @@ impl Render for OrbitApp {
                             move |element, progress| {
                                 div()
                                     .relative()
-                                    .left(px((1. - progress) * theme::PAGE_ENTER_SHIFT * direction))
+                                    .top(px((1. - progress) * theme::PAGE_ENTER_SHIFT * direction))
                                     .child(element)
                                     .into_any_element()
                             },

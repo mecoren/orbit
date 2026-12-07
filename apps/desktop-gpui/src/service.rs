@@ -595,7 +595,7 @@ pub async fn create_comment(
         .map_err(|e| e.to_string())
 }
 
-/// 软删任务（右键菜单「删除任务」；5 秒撤销留给后续批次）。
+/// 软删任务（右键菜单「删除任务」；壳层另有 5 秒撤销条，撤销走恢复路径）。
 pub async fn delete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
     business_api::delete_todo_task(pool, id)
         .await

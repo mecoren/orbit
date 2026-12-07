@@ -139,8 +139,9 @@ pub fn priority_color(level: i32) -> Hsla {
 /// 动效（Argus `--t-med/--t-slow`）。
 pub const MOTION_FAST: u64 = 167;
 pub const MOTION_SLOW: u64 = 250;
-/// 页面入场位移（px）：Argus 顶导航横向 32；侧导航纵向 24。
-pub const PAGE_ENTER_SHIFT: f32 = 32.;
+/// 页面入场位移（px）：本壳为侧导航，取 Argus 侧导航档的纵向 24
+/// （`frontend/widgets.rs:1816-1821`；顶导航档的横向 32 不适用）。
+pub const PAGE_ENTER_SHIFT: f32 = 24.;
 
 /// 减少动效：可执行文件同目录放 `reduced-motion` 空文件即视为开启
 /// （截图/评测固定动效），Windows 下再读系统「显示动画」开关。

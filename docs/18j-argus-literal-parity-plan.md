@@ -63,7 +63,7 @@
 | F1 | 附件拖拽/文件拖入/剪贴板图片 | Tauri `task-detail-drawer.tsx`；GPUI 详情仅文件对话框上传 | ✅ P5 `139cdfe` 剪贴板图片 + 文件拖入 |
 | F2 | TodayStrip（今日已达成 / 已排 / 预算） | Tauri `today-strip.tsx`；GPUI 无对应条 | ✅ P5 `139cdfe` TodayStrip |
 | F3 | 标题栏同步状态入口 | Tauri `sync-status-button.tsx`；GPUI 标题栏为刷新/主题/侧栏 | ✅ P5 `139cdfe` 标题栏云同步状态 |
-| F4 | 其余功能清单逐项核对 | Tauri 审计 §11；提醒 snooze 已有需验证 | 🟡 逐项核对中；贪睡两壳均无 |
+| F4 | 其余功能清单逐项核对 | Tauri 审计 §11；提醒 snooze 已有需验证 | ✅ 18m/18n 全关（18o 复核）：通知动作两壳均有贪睡（GPUI `reminder.rs` snooze 10/30/60）；列表内贪睡两壳均无（既有范围外） |
 
 ### 2.3 性能（Argus 模式对照）
 
@@ -175,7 +175,7 @@
 
 | 项 | 现状 | 影响 |
 | --- | --- | --- |
-| Tauri 功能面 | 附件拖入/粘贴、TodayStrip、同步状态已补；F4 清单逐项核对无新增 P0/P1 | 贪睡在 Tauri/GPUI 两壳均无（既有范围外） |
+| Tauri 功能面 | 附件拖入/粘贴、TodayStrip、同步状态已补；F4 清单逐项核对无新增 P0/P1 | 通知动作贪睡双壳均有（GPUI `reminder.rs` 10/30/60）；列表内贪睡两壳均无（既有范围外） |
 | 性能首帧 | 热启动 277–282ms 达标；冷启动首次 2.9s 为 Defender 扫描 | 非代码回归 |
 
 ## 6. 执行纪律

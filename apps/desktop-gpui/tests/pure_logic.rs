@@ -819,8 +819,8 @@ fn toast_classify_maps_error_success_and_info() {
 fn toast_advance_dwell_then_leave_then_gone() {
     use orbit_gpui::ui::toast::{ToastEntry, ToastKind, advance};
     let mut entries = vec![ToastEntry::new(1, "已保存", ToastKind::Success)];
-    // 停留 3s 后进入退场，但本帧仍保留（播放 167ms 淡出）。
-    advance(&mut entries, 3000);
+    // 停留 5s 后进入退场，但本帧仍保留（播放 167ms 淡出）。
+    advance(&mut entries, 5000);
     assert_eq!(entries.len(), 1);
     assert!(entries[0].leaving);
     // 退场结束移除。
@@ -836,9 +836,9 @@ fn toast_hover_pauses_countdown_and_resumes() {
     advance(&mut entries, 5000);
     assert_eq!(entries.len(), 1);
     assert!(!entries[0].leaving, "悬停期间不得退场");
-    assert_eq!(entries[0].remaining_ms, 3000, "悬停不消耗停留时长");
+    assert_eq!(entries[0].remaining_ms, 5000, "悬停不消耗停留时长");
     entries[0].hovered = false;
-    advance(&mut entries, 3000);
+    advance(&mut entries, 5000);
     assert!(entries[0].leaving);
 }
 
