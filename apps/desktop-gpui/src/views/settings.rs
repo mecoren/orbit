@@ -449,6 +449,8 @@ pub struct SettingsPage {
     /// 日历：core 节假日元数据（上次更新/失败次数/自动更新开关）。
     holiday: Option<orbit_core::api::holiday_api::HolidayMeta>,
     holiday_loaded: bool,
+    /// 已缓存节假日按年计数（设置页浏览 + 按年补写）。
+    holiday_years: Vec<(i32, usize)>,
     /// 日历：内置节假日条目数（core 内置表，无网络）。
     holiday_builtin: usize,
     /// 模板：core `todo_templates` 列表。
@@ -637,6 +639,7 @@ impl SettingsPage {
             confirm_clear_password: false,
             holiday: None,
             holiday_loaded: false,
+            holiday_years: Vec::new(),
             holiday_builtin: orbit_core::api::holiday_api::builtin_holidays().len(),
             templates: Vec::new(),
             templates_loaded: false,
@@ -833,18 +836,69 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let loaded = handle
                 .spawn(async move {
-                    orbit_core::api::holiday_api::holiday_meta(&pool)
+                    let meta = orbit_core::api::holiday_api::holiday_meta(&pool)
                         .await
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    let rows = orbit_core::api::holiday_api::list_holidays(&pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let mut years: std::collections::BTreeMap<i32, usize> =
+                        std::collections::BTreeMap::new();
+                    for row in rows {
+                        *years.entry(row.year).or_insert(0) += 1;
+                    }
+                    Ok::<_, String>((meta, years))
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
                 match loaded {
-                    Ok(meta) => this.holiday = Some(meta),
+                    Ok((meta, years)) => {
+                        this.holiday = Some(meta);
+                        this.holiday_years = years.into_iter().collect();
+                    }
                     Err(error) => {
                         this.holiday_loaded = false;
                         this.section_message = Some(format!("读取节假日元数据失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 按年补写节假日（Tauri 「更新该年」同语义）。
+    fn fetch_holiday_year_now(&mut self, year: i32, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.section_message = Some(format!("正在更新 {year} 年节假日…").into());
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::holiday_api::fetch_holiday_year(&pool, year)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(outcome) => {
+                        this.holiday = Some(outcome.meta);
+                        this.section_message = Some(format!(
+                            "{year} 年节假日已更新：{} 天",
+                            outcome.row_count
+                        ));
+                        this.holiday_loaded = false;
+                        this.load_holidays(cx);
+                    }
+                    Err(error) => {
+                        this.section_message = Some(format!("更新 {year} 年失败：{error}"));
                     }
                 }
                 cx.notify();
@@ -3881,6 +3935,74 @@ impl SettingsPage {
                 false,
             ))
             .child(info_row(p, "更新时机", SharedString::from(next_due), true));
+        for (year, count) in self.holiday_years.clone() {
+            card = card.child(
+                row_frame(p, false)
+                    .child(label_cell(p, format!("{year} 年缓存")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(format!("{count} 天")),
+                            )
+                            .child(
+                                widgets::button_small(
+                                    p,
+                                    SharedString::from(format!("holiday-refresh-{year}")),
+                                    "更新该年",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.fetch_holiday_year_now(year, cx)
+                                    },
+                                )),
+                            ),
+                    ),
+            );
+        }
+        let now_year = {
+            use chrono::Datelike as _;
+            chrono::Local::now().year()
+        };
+        let max_year = orbit_core::api::holiday_api::holiday_fetch_year_max(now_year);
+        let year_buttons: Vec<i32> = (now_year.saturating_sub(1)..=now_year + 1)
+            .filter(|year| *year <= max_year)
+            .collect();
+        if !year_buttons.is_empty() {
+            card = card.child(
+                row_frame(p, false)
+                    .child(label_cell(p, "按年补写"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_SM))
+                            .children(year_buttons.into_iter().map(|year| {
+                                widgets::button_small(
+                                    p,
+                                    SharedString::from(format!("holiday-fetch-{year}")),
+                                    SharedString::from(format!("{year}")),
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.fetch_holiday_year_now(year, cx)
+                                    },
+                                ))
+                            })),
+                    ),
+            );
+        }
         card = card.child(
             row_frame(p, true)
                 .child(

@@ -102,14 +102,14 @@ pub fn row_frame(p: &Palette, last: bool) -> Div {
     row
 }
 
-/// 行标题列（固定 132px）。
-pub fn label_cell(p: &Palette, title: &'static str) -> Div {
+/// 行标题列（固定 132px）。运行时文案（年份等）走 `Into<SharedString>`。
+pub fn label_cell(p: &Palette, title: impl Into<SharedString>) -> Div {
     div()
         .w(px(LABEL_WIDTH))
         .flex_shrink_0()
         .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
-        .child(title)
+        .child(title.into())
 }
 
 /// 只读信息行：左标题 + 右值（值过长省略）。
