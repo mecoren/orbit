@@ -65,6 +65,8 @@ pub struct LabelManager {
     selected_color: u32,
     /// 正在编辑的标签 id（`None` = 新建模式）。
     editing: Option<i64>,
+    /// 行内二次确认删除的标签 id。
+    confirm_delete: Option<i64>,
 }
 
 impl LabelManager {
@@ -80,6 +82,7 @@ impl LabelManager {
             title_input: title,
             selected_color: SWATCHES[0].1,
             editing: None,
+            confirm_delete: None,
         }
     }
 
@@ -267,9 +270,9 @@ impl Render for LabelManager {
                     .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(if self.loading {
-                        "正在载入标签…"
+                        crate::ui::spinner::spinner_text(&p, "正在载入标签…")
                     } else {
-                        "还没有标签"
+                        div().child("还没有标签")
                     }),
             );
         } else {
@@ -413,14 +416,14 @@ impl Render for LabelManager {
 }
 
 impl LabelManager {
-    /// 单个标签行：色点 + 名称 + 编辑/删除。
+    /// 单个标签行：色点 + 名称 + 编辑/删除（删除先做行内二次确认）。
     fn render_row(&self, p: &Palette, label: &TodoLabel, cx: &mut Context<Self>) -> AnyElement {
         let color = Hsla::from(gpui_kit::rgb(
             parse_hex(&label.hex_color).unwrap_or(0x64748B),
         ));
         let label_for_edit = label.clone();
         let id = label.id;
-        div()
+        let row = div()
             .flex()
             .items_center()
             .gap(px(SPACE_MD))
@@ -437,19 +440,61 @@ impl LabelManager {
                     .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.ink)
                     .child(SharedString::from(label.title.clone())),
-            )
-            .child(
-                widgets::button(p, ("label-edit", id as usize), "编辑", ButtonKind::Ghost)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.begin_edit(&label_for_edit, window, cx)
-                    })),
-            )
-            .child(
-                widgets::button(p, ("label-del", id as usize), "删除", ButtonKind::Ghost).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _window, cx| this.delete(id, cx)),
-                ),
-            )
-            .into_any_element()
+            );
+        if self.confirm_delete == Some(id) {
+            return row
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.danger)
+                        .child("删除后任务上的该标签一并移除"),
+                )
+                .child(
+                    widgets::button(
+                        p,
+                        ("label-del-cancel", id as usize),
+                        "取消",
+                        ButtonKind::Ghost,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    widgets::button(
+                        p,
+                        ("label-del-confirm", id as usize),
+                        "确认删除",
+                        ButtonKind::DangerGhost,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.confirm_delete = None;
+                            this.delete(id, cx);
+                        },
+                    )),
+                )
+                .into_any_element();
+        }
+        row.child(
+            widgets::button(p, ("label-edit", id as usize), "编辑", ButtonKind::Ghost).on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.begin_edit(&label_for_edit, window, cx)
+                }),
+            ),
+        )
+        .child(
+            widgets::button(p, ("label-del", id as usize), "删除", ButtonKind::Ghost).on_click(
+                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.confirm_delete = Some(id);
+                    cx.notify();
+                }),
+            ),
+        )
+        .into_any_element()
     }
 }
 

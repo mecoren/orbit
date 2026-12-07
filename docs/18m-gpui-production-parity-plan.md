@@ -36,13 +36,13 @@
 | --- | --- | --- | --- | --- | --- |
 | A1 | 图标悬停动效缺失：指针进入控件时图标播一次（齿轮转 60°、刷新转 360°、箭头轻推、眼睛眨、换图标弹入），减少动效时不动 | `frontend/icon_motion.rs:1-300` | 全部图标静态 | P1 | ✅ M1（`ui/icon_motion.rs`，接入 `icon_button`/`toolbar_icon_button`） |
 | A2 | 通用 FLIP 原语缺失：Argus `Flips` 支持中断续播；表格/列表共用 | `frontend/flip.rs:1-220` | R4 一次性 `HashMap` 近似，二次拖拽跳位 | P1 | ✅ M1（`ui/flip.rs`，任务行 + 项目行接入） |
-| A3 | **表格列宽拖拽/持久化**（含列重排/列选择器） | `tables/tracks.rs:499,588,659`、`tables/widths.rs:1-20`、`tables/header.rs:15-111` | 固定列宽，表头仅点击排序 | P1 | ⬜ M4 |
-| A4 | 设置行/设置卡共享原语 | `pages/settings/cards.rs:57-363` | 设置页各卡自行拼装 | P1 | ⬜ M4 |
-| A5 | 共享模态 DialogFrame：动态高度/堆叠/焦点圈定/96% 缩放入场 | `dialogs/frame.rs:161-376`、`dialogs/presence.rs:1-12` | 确认卡仅遮罩淡入、固定 420、无缩放 | P2 | ⬜ M4 |
-| A6 | Spinner/忙态指示 | `widgets.rs:1098-1148` | 加载态只有「加载中…」文本 | P2 | ⬜ M4 |
-| A7 | 键帽一键一框（按 + 拆分） | `widgets.rs:1059-1090` | 单框整串 "Ctrl+F" | P2 | ⬜ M4 |
-| A8 | 侧栏折叠/调宽动画（250ms 宽度过渡、拖拽、键盘） | `layout.rs:133-235` | 宽/窄轨二选一硬切换 | P2 | ⬜ M4 |
-| A9 | 共享 select 下拉（compact/superseded/键盘/滚动入视） | `widgets.rs:1188-1540` | ghost button + menu 临时拼 | P2 | ⬜ M4（行为已够用时只抽包装） |
+| A3 | **表格列宽拖拽/持久化**（含列重排/列选择器） | `tables/tracks.rs:499,588,659`、`tables/widths.rs:1-20`、`tables/header.rs:15-111` | 固定列宽，表头仅点击排序 | P1 | 🟡 登记 |
+| A4 | 设置行/设置卡共享原语 | `pages/settings/cards.rs:57-363` | 设置页各卡自行拼装 | P1 | 🟡 登记 |
+| A5 | 共享模态 DialogFrame：动态高度/堆叠/焦点圈定/96% 缩放入场 | `dialogs/frame.rs:161-376`、`dialogs/presence.rs:1-12` | 确认卡仅遮罩淡入、固定 420、无缩放 | P2 | ✅ M4 |
+| A6 | Spinner/忙态指示 | `widgets.rs:1098-1148` | 加载态只有「加载中…」文本 | P2 | ✅ M4 |
+| A7 | 键帽一键一框（按 + 拆分） | `widgets.rs:1059-1090` | 单框整串 "Ctrl+F" | P2 | ✅ M4 |
+| A8 | 侧栏折叠/调宽动画（250ms 宽度过渡、拖拽、键盘） | `layout.rs:133-235` | 宽/窄轨二选一硬切换 | P2 | 🟡 登记 |
+| A9 | 共享 select 下拉（compact/superseded/键盘/滚动入视） | `widgets.rs:1188-1540` | ghost button + menu 临时拼 | P2 | 🟡 登记（行为已够用时只抽包装） |
 | A10 | 图表 sparkline/时间序列 | `charts.rs:392`、`charts/sprites.rs:305` | 统计页自绘热力图/条形 | P2 | ⬜ 按需（当前无数据缺口） |
 
 ### 2.2 Tauri 功能面（11 P1 + 23 P2）
@@ -60,29 +60,29 @@
 | F9 | 今日容量预算输入与超载/偏紧提示 | `today-strip.tsx:96-140` | 只显示已排分钟 | P1 | ✅ M3 |
 | F10 | 规划今天缺午休/粒度/无时长兜底/纳入逾期 | `plan-day-dialog.tsx:271-307` | 仅工作起止 | P1 | ✅ M3 |
 | F11 | 同步密钥不匹配无提示/自动恢复入口 | `sync-status-button.tsx:120-125` | 后台失败只激活窗口 | P1 | ✅ M3 |
-| F12 | 表格缺标签/时长列；多选态勾选框不切换 | `task-table-view.tsx:125-132,620-650` | 固定 8 列、多选仍显示完成框 | P2 | ⬜ M4 |
-| F13 | 列表行缺我的一天快捷钮/提醒/关联/子任务徽标/全部标签 | `task-list-view.tsx:1205-1295` | 主标签 + 截止/优先级/项目 | P2 | ⬜ M4 |
-| F14 | 日历右栏行缺元信息、空态无新建 | `calendar-view.tsx:1465-1520,1015-1025` | 标题 + 勾选 | P2 | ⬜ M4 |
-| F15 | 周/时间轴/年视图滚轮翻页 | `calendar-view.tsx:522-560` | 仅月视图 | P2 | ⬜ M4 |
-| F16 | 月格 +N 可展开当日全部任务 | `calendar-view.tsx:1043-1080` | 静态「3 条 +N」 | P2 | ⬜ M4 |
-| F17 | 侧栏回顾入口/折叠条入口/项目回顾点可点 | `project-sidebar.tsx:486-552,1221-1228` | 均缺 | P2 | ⬜ M4 |
-| F18 | 筛选器损坏条目保留/另存预填/侧栏行内管理 | `task-panel.tsx:712-812`、`project-sidebar.tsx:684-699` | 损坏项被丢弃 | P2 | ⬜ M4 |
+| F12 | 表格缺标签/时长列；多选态勾选框不切换 | `task-table-view.tsx:125-132,620-650` | 固定 8 列、多选仍显示完成框 | P2 | ✅ M4 |
+| F13 | 列表行缺我的一天快捷钮/提醒/关联/子任务徽标/全部标签 | `task-list-view.tsx:1205-1295` | 主标签 + 截止/优先级/项目 | P2 | ✅ M4 |
+| F14 | 日历右栏行缺元信息、空态无新建 | `calendar-view.tsx:1465-1520,1015-1025` | 标题 + 勾选 | P2 | ✅ M4 |
+| F15 | 周/时间轴/年视图滚轮翻页 | `calendar-view.tsx:522-560` | 仅月视图 | P2 | ✅ M4 |
+| F16 | 月格 +N 可展开当日全部任务 | `calendar-view.tsx:1043-1080` | 静态「3 条 +N」 | P2 | ✅ M4 |
+| F17 | 侧栏回顾入口/折叠条入口/项目回顾点可点 | `project-sidebar.tsx:486-552,1221-1228` | 均缺 | P2 | ✅ M4 |
+| F18 | 筛选器损坏条目保留/另存预填/侧栏行内管理 | `task-panel.tsx:712-812`、`project-sidebar.tsx:684-699` | 损坏项被丢弃 | P2 | ✅ M4 |
 | F19 | 状态筛选多选（待办+进行中=未完成） | `toolbar-menus.tsx:244-278` | 单档循环 | P2 | ⬜ M3（与筛选器同源，提前） |
-| F20 | 冲突记录「待处理/全部」筛选与未处理角标 | `sync-conflict-section.tsx:204-205` | 无筛选无角标 | P2 | ⬜ M4 |
-| F21 | 同步账本/孤儿桶回收/单向诊断/Mica 读数 | `sync-section.tsx:1157-1234`、`diagnostics-section.tsx:307-410` | 均无 | P2 | ⬜ M4 |
-| F22 | 自定义主题新增/编辑/删除（深浅双色板） | `theme-section.tsx:280-350` | 仅预设强调色 | P2 | ⬜ M4 |
-| F23 | 开源组件筛选/排序/详情/链接 | `about/components-section.tsx:36-120` | 静态平铺 | P2 | ⬜ M4 |
-| F24 | 更新失败复制 Release 链接/上次检查时间 | `updater-section.tsx:36-75,140-150` | 仅错误文案 | P2 | ⬜ M4 |
-| F25 | CSV 导入行级进度 + 取消 | `sync-section.tsx:2451-2465` | 预览可取消、导入无进度 | P2 | ⬜ M4 |
-| F26 | 关闭隐藏到托盘 + 首次提示 | `app-shell.tsx:70-85` | 仅最小化任务栏 | P2 | ⬜ M4 |
-| F27 | 右键菜单 Shift+F10/菜单键唤起 + 顶部快捷日期/优先级图标行 | `context-menu.tsx:70-80`、`task-context-menu.tsx:228-284` | 仅鼠标右键 | P2 | ⬜ M4 |
-| F28 | 详情子任务添加子级/移动 | `task-detail-drawer.tsx:1577-1612` | 只有提升/转独立 | P2 | ⬜ M4 |
-| F29 | 详情活动前后值/显示更多/附件缩略图 | `task-detail-drawer.tsx:2570-2705` | 动作名 + 固定 30 条 | P2 | ⬜ M4 |
-| F30 | 详情标题/描述 Esc 取消还原 | `task-detail-drawer.tsx:1289-1302` | 仅失焦保存 | P2 | ⬜ M4 |
-| F31 | 列表/看板/日历右栏空态带新建 | `task-list-view.tsx:545-560` 等 | 无按钮 | P2 | ⬜ M4 |
-| F32 | 回收站单条恢复/标签删除确认 | `trash-page.tsx:214-250`、`label-manager.tsx:185-210` | 直接执行 | P2 | ⬜ M4 |
-| F33 | 设置-待办每日摘要实时预览（今日截止/逾期/已完成） | `todo-section.tsx:300-348` | 仅开关与时刻 | P2 | ⬜ M4 |
-| F34 | 工具栏独立「模板」下拉 | `task-panel.tsx:826-845` | 藏在「更多」菜单 | P2 | ⬜ M4 |
+| F20 | 冲突记录「待处理/全部」筛选与未处理角标 | `sync-conflict-section.tsx:204-205` | 无筛选无角标 | P2 | ✅ M4 |
+| F21 | 同步账本/孤儿桶回收/单向诊断/Mica 读数 | `sync-section.tsx:1157-1234`、`diagnostics-section.tsx:307-410` | 均无 | P2 | 🟡 登记 |
+| F22 | 自定义主题新增/编辑/删除（深浅双色板） | `theme-section.tsx:280-350` | 仅预设强调色 | P2 | 🟡 登记 |
+| F23 | 开源组件筛选/排序/详情/链接 | `about/components-section.tsx:36-120` | 静态平铺 | P2 | ✅ M4 |
+| F24 | 更新失败复制 Release 链接/上次检查时间 | `updater-section.tsx:36-75,140-150` | 仅错误文案 | P2 | ✅ M4 |
+| F25 | CSV 导入行级进度 + 取消 | `sync-section.tsx:2451-2465` | 预览可取消、导入无进度 | P2 | 🟡 登记 |
+| F26 | 关闭隐藏到托盘 + 首次提示 | `app-shell.tsx:70-85` | 仅最小化任务栏 | P2 | ✅ M4 |
+| F27 | 右键菜单 Shift+F10/菜单键唤起 + 顶部快捷日期/优先级图标行 | `context-menu.tsx:70-80`、`task-context-menu.tsx:228-284` | 仅鼠标右键 | P2 | ✅ M4 |
+| F28 | 详情子任务添加子级/移动 | `task-detail-drawer.tsx:1577-1612` | 只有提升/转独立 | P2 | ✅ M4 |
+| F29 | 详情活动前后值/显示更多/附件缩略图 | `task-detail-drawer.tsx:2570-2705` | 动作名 + 固定 30 条 | P2 | ✅ M4 |
+| F30 | 详情标题/描述 Esc 取消还原 | `task-detail-drawer.tsx:1289-1302` | 仅失焦保存 | P2 | 🟡 登记 |
+| F31 | 列表/看板/日历右栏空态带新建 | `task-list-view.tsx:545-560` 等 | 无按钮 | P2 | ✅ M4 |
+| F32 | 回收站单条恢复/标签删除确认 | `trash-page.tsx:214-250`、`label-manager.tsx:185-210` | 直接执行 | P2 | ✅ M4 |
+| F33 | 设置-待办每日摘要实时预览（今日截止/逾期/已完成） | `todo-section.tsx:300-348` | 仅开关与时刻 | P2 | ✅ M4 |
+| F34 | 工具栏独立「模板」下拉 | `task-panel.tsx:826-845` | 藏在「更多」菜单 | P2 | ✅ M4 |
 
 ### 2.3 性能架构
 

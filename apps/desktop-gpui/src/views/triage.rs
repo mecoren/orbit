@@ -471,9 +471,9 @@ impl Render for TriageDialog {
                 .text_size(crate::theme::font(FONT_SM))
                 .text_color(p.muted)
                 .child(if self.loading {
-                    "正在载入未分组任务…"
+                    crate::ui::spinner::spinner_text(&p, "正在载入未分组任务…")
                 } else {
-                    "收件箱已清空，没有待分诊的任务"
+                    div().child("收件箱已清空，没有待分诊的任务")
                 })
                 .into_any_element(),
             Some(task) => {

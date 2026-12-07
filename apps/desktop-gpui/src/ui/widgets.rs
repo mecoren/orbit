@@ -304,21 +304,31 @@ pub fn count_pill(palette: &Palette, label: impl Into<SharedString>) -> Div {
     pill(label, palette.hover, palette.muted)
 }
 
-/// 键帽（搜索框 Ctrl+F、快捷键提示）。
+/// 键帽（搜索框 Ctrl+F、快捷键提示）：一键一框，按 `+` 拆分组合键。
 pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
     let label: SharedString = label.into();
+    let parts: Vec<SharedString> = label
+        .split('+')
+        .map(|part| SharedString::from(part.trim().to_string()))
+        .collect();
     div()
         .flex()
         .items_center()
-        .h(px(18.))
-        .px(px(5.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(palette.stroke_strong)
-        .bg(palette.control)
-        .text_color(palette.faint)
-        .text_size(crate::theme::font(FONT_TINY))
-        .child(label)
+        .gap(px(3.))
+        .children(parts.into_iter().map(|part| {
+            div()
+                .flex()
+                .items_center()
+                .h(px(18.))
+                .px(px(5.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(palette.stroke_strong)
+                .bg(palette.control)
+                .text_color(palette.faint)
+                .text_size(crate::theme::font(FONT_TINY))
+                .child(part)
+        }))
 }
 
 /// 方形勾选框：20×20 / 4 圆角 / 2px 描边，与 Tauri 列表行同口径。

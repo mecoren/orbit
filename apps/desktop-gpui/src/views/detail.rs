@@ -171,6 +171,66 @@ fn activity_label(action: &str) -> String {
     }
 }
 
+/// 活动明细 → 「字段 A→B · …」摘要（core `detail.changes`，最多三条）。
+fn activity_changes(detail: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(detail).ok()?;
+    let changes = value.get("changes")?.as_array()?;
+    if changes.is_empty() {
+        return None;
+    }
+    let field_label = |field: &str| -> String {
+        match field {
+            "title" => "标题",
+            "description" => "描述",
+            "project_id" => "项目",
+            "priority" => "优先级",
+            "status" => "状态",
+            "done" => "完成",
+            "done_at" => "完成时间",
+            "due_date" => "截止",
+            "start_date" => "开始",
+            "percent_done" => "进度",
+            "is_favorite" => "收藏",
+            "my_day_date" => "我的一天",
+            "duration_minutes" => "时长",
+            "position" => "排序",
+            "is_deleted" => "删除",
+            other => other,
+        }
+        .to_string()
+    };
+    let shorten = |value: &serde_json::Value| -> String {
+        if value.is_null() {
+            return "空".to_string();
+        }
+        let text = value
+            .as_str()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| value.to_string());
+        let mut chars = text.chars();
+        let head: String = chars.by_ref().take(18).collect();
+        if chars.next().is_some() {
+            format!("{head}…")
+        } else {
+            head
+        }
+    };
+    let parts: Vec<String> = changes
+        .iter()
+        .take(3)
+        .map(|change| {
+            let field = field_label(change.get("field").and_then(|v| v.as_str()).unwrap_or(""));
+            let from = shorten(change.get("from").unwrap_or(&serde_json::Value::Null));
+            let to = shorten(change.get("to").unwrap_or(&serde_json::Value::Null));
+            format!("{field} {from}→{to}")
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
+    }
+}
 /// 相对时间（评论只读列表用）。
 fn relative_time(ms: i64) -> String {
     let now = SystemTime::now()
@@ -351,6 +411,8 @@ pub struct DetailDrawer {
     labels: Vec<TodoLabel>,
     /// 新建标签输入（回车即创建并挂到当前任务）。
     new_label: Entity<InputState>,
+    /// 正在为哪个子任务添加子级（uuid, 标题）；None = 添加到顶层。
+    subtask_parent: Option<(String, String)>,
     loading: bool,
     error: Option<String>,
     show_delete_confirm: bool,
@@ -441,6 +503,7 @@ impl DetailDrawer {
             projects: Vec::new(),
             labels: Vec::new(),
             new_label,
+            subtask_parent: None,
             loading: false,
             error: None,
             show_delete_confirm: false,
@@ -1047,6 +1110,7 @@ impl DetailDrawer {
             return;
         }
         let task_id = self.task_id;
+        let parent_uuid = self.subtask_parent.take().map(|(uuid, _)| uuid);
         self.subtask_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.spawn_write(cx, move |pool| async move {
@@ -1056,7 +1120,7 @@ impl DetailDrawer {
                     task_id,
                     title: value,
                     position: None,
-                    parent_uuid: None,
+                    parent_uuid,
                 },
             )
             .await
@@ -2877,6 +2941,8 @@ impl DetailDrawer {
             let done = subtask.done != 0;
             let depth = if subtask.parent_uuid.is_some() { 1 } else { 0 };
             let subtask_id = subtask.id;
+            let child_uuid = subtask.uuid.clone();
+            let child_title = subtask.title.clone();
             let checkbox = div()
                 .id(SharedString::from(format!("subtask-check-{subtask_id}")))
                 .flex()
@@ -2920,6 +2986,24 @@ impl DetailDrawer {
                     .child(
                         widgets::icon_button(
                             p,
+                            ("sub-add-child", subtask_id as usize),
+                            "icons/plus.svg",
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                this.subtask_parent =
+                                    Some((child_uuid.clone(), child_title.clone()));
+                                let handle = this.subtask_input.read(cx).focus_handle(cx);
+                                window.focus(&handle, cx);
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            p,
                             ("sub-promote", subtask_id as usize),
                             "icons/arrow-up.svg",
                             20.,
@@ -2949,30 +3033,55 @@ impl DetailDrawer {
         }
         section = section.child(list);
 
-        section = section.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_SM))
-                .px(px(SPACE_SM))
-                .py(px(2.))
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(p.stroke)
-                .child(
-                    div()
-                        .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.muted)
-                        .child(widgets::glyph("icons/plus.svg", 13.)),
-                )
-                .child(
-                    crate::ui::field::input(&self.subtask_input)
-                        .appearance(false)
-                        .bordered(false)
-                        .text_size(crate::theme::font(13.))
-                        .h(px(26.)),
-                ),
-        );
+        let mut add_row = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .px(px(SPACE_SM))
+            .py(px(2.))
+            .rounded(px(theme::RADIUS_SM))
+            .border_1()
+            .border_color(p.stroke);
+        if let Some((_, parent_title)) = &self.subtask_parent {
+            add_row = add_row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .h(px(18.))
+                    .px(px(6.))
+                    .rounded(px(theme::RADIUS_PILL))
+                    .bg(p.accent_soft())
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.accent)
+                    .child(format!("为「{parent_title}」添加子级"))
+                    .child(
+                        div()
+                            .id("subtask-parent-clear")
+                            .cursor_pointer()
+                            .child(widgets::glyph("icons/x.svg", 10.))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.subtask_parent = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        add_row = add_row
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(widgets::glyph("icons/plus.svg", 13.)),
+            )
+            .child(
+                crate::ui::field::input(&self.subtask_input)
+                    .appearance(false)
+                    .bordered(false)
+                    .text_size(crate::theme::font(13.))
+                    .h(px(26.)),
+            );
+        section = section.child(add_row);
 
         section.into_any_element()
     }
@@ -3587,25 +3696,40 @@ impl DetailDrawer {
             activity = activity.child(Self::muted_hint(p, "暂无活动记录"));
         }
         for row in &self.activity {
+            let changes = activity_changes(&row.detail);
             activity = activity.child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(SPACE_SM))
+                    .flex_col()
+                    .gap(px(1.))
                     .py(px(2.))
                     .text_size(crate::theme::font(12.))
                     .child(
                         div()
-                            .flex_1()
-                            .text_color(p.muted)
-                            .child(activity_label(&row.action)),
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_color(p.muted)
+                                    .child(activity_label(&row.action)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(11.))
+                                    .text_color(p.faint)
+                                    .child(relative_time(row.created_at)),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(11.))
-                            .text_color(p.faint)
-                            .child(relative_time(row.created_at)),
-                    ),
+                    .when_some(changes, |row, summary| {
+                        row.child(
+                            div()
+                                .text_size(crate::theme::font(11.))
+                                .text_color(p.faint)
+                                .child(summary),
+                        )
+                    }),
             );
         }
 

@@ -13,7 +13,8 @@
 // 提到 4096 留出余量。
 #![recursion_limit = "8192"]
 use orbit_gpui::{
-    app, assets, aumid, autostart, hotkey, i18n, single_instance, theme, tray, window_state,
+    app, assets, aumid, autostart, hotkey, i18n, reminder, settings, single_instance, theme, tray,
+    window_state,
 };
 
 use gpui_kit::{
@@ -93,6 +94,13 @@ fn main() {
                         // 没有托盘入口时，X 的语义就是退出应用。
                         tray::request_quit();
                         return false;
+                    }
+                    // 首次关闭到托盘：系统通知告知应用仍在后台（只提示一次）。
+                    let mut hint = settings::load();
+                    if !hint.tray_hint_shown {
+                        hint.tray_hint_shown = true;
+                        let _ = settings::save(&hint);
+                        reminder::notify_tray_hint();
                     }
                     window.minimize_window();
                     false

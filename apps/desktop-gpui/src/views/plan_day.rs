@@ -570,7 +570,7 @@ impl Render for PlanDayDialog {
                 .justify_center()
                 .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
-                .child("正在计算今日排程…")
+                .child(crate::ui::spinner::spinner_text(&p, "正在计算今日排程…"))
                 .into_any_element()
         } else if let Some(plan) = &self.plan {
             let cap = format!(

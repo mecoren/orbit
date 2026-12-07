@@ -301,6 +301,8 @@ pub struct SettingsPage {
     conflict_expanded: Option<i64>,
     /// 清空冲突记录的行内确认。
     confirm_clear_conflicts: bool,
+    /// 冲突列表只看待处理（false = 全部）。
+    conflicts_pending_only: bool,
     /// 清理未引用附件的行内确认态。
     confirm_clean_unused: bool,
     /// 待确认删除的附件 hash（行内二次确认的载荷）。
@@ -310,6 +312,8 @@ pub struct SettingsPage {
     todo_prefs_loaded: bool,
     digest_enabled: bool,
     digest_time: Entity<InputState>,
+    /// 今日摘要实时预览（due_today / overdue / done_today）。
+    digest_preview: Option<orbit_core::api::digest_api::DigestSummary>,
     /// 每日摘要输入框的异步预填值（下一帧写入 InputState）。
     digest_prefill: Option<String>,
     /// 模板编辑器：新建/编辑状态与五字段草稿。
@@ -430,6 +434,8 @@ pub struct SettingsPage {
     /// 关于：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
     update_check: Option<Result<orbit_core::api::update_api::LatestReleaseInfo, String>>,
     update_checking: bool,
+    /// 最近一次检查更新时间（毫秒；None = 尚未检查）。
+    update_checked_at: Option<i64>,
     /// 关于：下载 / 安装更新进行中（禁用按钮，防重复触发）。
     update_downloading: bool,
     /// 关于：当前展开的更新日志版本下标（None = 全部收起）。
@@ -609,6 +615,7 @@ impl SettingsPage {
             diagnostics_loaded: false,
             update_check: None,
             update_checking: false,
+            update_checked_at: None,
             update_downloading: false,
             changelog_open: None,
             section_message: None,
@@ -624,6 +631,7 @@ impl SettingsPage {
             todo_prefs_loaded: false,
             digest_enabled: false,
             digest_time,
+            digest_preview: None,
             digest_prefill: None,
             template_editor_open: false,
             template_editing_id: None,
@@ -650,6 +658,7 @@ impl SettingsPage {
             confirm_conflict: None,
             conflict_expanded: None,
             confirm_clear_conflicts: false,
+            conflicts_pending_only: true,
             subscriptions: vec![section_search_sub],
         }
     }
@@ -923,11 +932,24 @@ impl SettingsPage {
                     .await
                     .unwrap_or_else(|error| Err(error.to_string()))
             };
+            let pool_summary = pool.clone();
             let digest = handle
                 .spawn(async move { service::digest_prefs(&pool).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
+            let summary = handle
+                .spawn(async move {
+                    orbit_core::api::digest_api::digest_summary(
+                        &pool_summary,
+                        chrono::Local::now().timestamp_millis(),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.digest_preview = summary.ok();
                 match retention {
                     Ok(days) => this.trash_retention = days,
                     Err(error) => {
@@ -3063,6 +3085,59 @@ impl SettingsPage {
             "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
         ));
 
+        // 筛选：待处理 / 全部（Tauri 冲突页签同语义）。
+        let pending_count = self
+            .conflicts
+            .iter()
+            .filter(|conflict| conflict.resolution == "unresolved")
+            .count();
+        card = card.child(
+            row_frame(p, false).child(label_cell(p, "筛选")).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        widgets::button(
+                            p,
+                            "conflicts-pending",
+                            format!("待处理 {pending_count}"),
+                            if self.conflicts_pending_only {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Ghost
+                            },
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                this.conflicts_pending_only = true;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            "conflicts-all",
+                            format!("全部 {}", self.conflicts.len()),
+                            if self.conflicts_pending_only {
+                                ButtonKind::Ghost
+                            } else {
+                                ButtonKind::Primary
+                            },
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                this.conflicts_pending_only = false;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            ),
+        );
+
         if self.conflicts.is_empty() {
             card = card.child(
                 div()
@@ -3078,7 +3153,9 @@ impl SettingsPage {
                     }),
             );
         } else {
-            for conflict in self.conflicts.clone() {
+            for conflict in self.conflicts.clone().into_iter().filter(|conflict| {
+                !self.conflicts_pending_only || conflict.resolution == "unresolved"
+            }) {
                 let id = conflict.id;
                 let pending = conflict.resolution == "unresolved";
                 let resolution = match conflict.resolution.as_str() {
@@ -4907,6 +4984,24 @@ impl SettingsPage {
                         ),
                 ),
             )
+            .child(
+                row_frame(p, false).child(label_cell(p, "今日摘要预览")).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(match &self.digest_preview {
+                            Some(summary) => format!(
+                                "今日截止 {} · 逾期 {} · 已完成 {}",
+                                summary.due_today, summary.overdue, summary.done_today
+                            ),
+                            None => "进入分区后计算…".to_string(),
+                        }),
+                ),
+            )
             .child(card_footer(
                 p,
                 "回收站保留与每日摘要存 core cfg_kv（本机设置，不随云同步）；预览与提醒节奏存本机 settings.json。",
@@ -5949,9 +6044,9 @@ impl SettingsPage {
                         .text_size(crate::theme::font(FONT_SM))
                         .text_color(p.muted)
                         .child(if self.backups_loaded {
-                            "还没有本地备份"
+                            div().child("还没有本地备份")
                         } else {
-                            "加载中…"
+                            crate::ui::spinner::spinner_text(p, "加载中…")
                         }),
                 ),
             );
@@ -6247,6 +6342,32 @@ impl SettingsPage {
                     .child(SharedString::from(text)),
             );
         }
+        if let Some(checked_at) = self.update_checked_at {
+            row = row.child(
+                div()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!("上次检查 {}", format_time_ms(checked_at))),
+            );
+        }
+        if matches!(self.update_check, Some(Err(_))) {
+            // 检查失败兜底：直接复制 Release 页链接，让用户改走浏览器下载。
+            row = row.child(
+                widgets::button(
+                    p,
+                    "about-update-copy-link",
+                    "复制下载链接",
+                    ButtonKind::Ghost,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                        "https://github.com/mecoren/orbit/releases/latest".to_string(),
+                    ));
+                    this.section_message = Some("已复制 Release 下载链接".into());
+                    cx.notify();
+                })),
+            );
+        }
         if latest_newer && let Some(Ok(info)) = &self.update_check {
             row = row.child(
                 div()
@@ -6421,6 +6542,7 @@ impl SettingsPage {
             this.update(cx, |this, cx| {
                 this.update_checking = false;
                 this.update_check = Some(result);
+                this.update_checked_at = Some(chrono::Local::now().timestamp_millis());
                 cx.notify();
             })
             .ok();

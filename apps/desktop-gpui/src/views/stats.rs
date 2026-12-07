@@ -979,7 +979,7 @@ fn loading_view(p: &Palette) -> AnyElement {
         .py(px(96.))
         .text_size(crate::theme::font(FONT_SM))
         .text_color(p.muted)
-        .child("加载中…")
+        .child(crate::ui::spinner::spinner_text(p, "加载中…"))
         .into_any_element()
 }
 

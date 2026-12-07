@@ -1,10 +1,10 @@
-//! 表格视图（M4）：7 列任务表格（标题 / 项目 / 优先级 / 状态 / 截止 / 开始 / 操作）。
+//! 表格视图：7 列任务表格（完成/标题/项目/标签/开始/截止/时长 + 行尾收藏）。
 //!
 //! 规格对照 React 版 `apps/desktop/src/features/todo/desktop/task-table-view.tsx`：
 //! 行高 30px（Argus 表格行），走 `v_virtual_list` 虚拟化（只渲染可见行）；列宽固定，表头与
 //! 数据行共用同一套宽度保证逐列对齐。数据由宿主 `OrbitApp` 在每次快照刷新时
 //! 通过 [`TableView::set_data`] 推入；视图自持只读展示模型，写操作只调
-//! `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏）。
+//! `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏 / 多选）。
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -14,12 +14,12 @@ use chrono::TimeZone as _;
 use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use orbit_core::models::business::{TodoProject, TodoTaskListItem};
+use orbit_core::models::business::{TodoLabel, TodoProject, TodoTaskListItem};
 
 use crate::app::OrbitApp;
 use crate::state::{SortDir, SortKey, TODO_ACCENT};
 use crate::theme::{self, Palette, PaletteId};
-use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS};
+use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_XL, SPACE_XS};
 use crate::ui::widgets;
 
 /// 表头高度（Argus 表格表头 30）。
@@ -29,25 +29,20 @@ const ROW_HEIGHT: f32 = 30.;
 /// 勾选框边长（与列表/看板同款方角框）。
 const CHECKBOX_SIZE: f32 = 20.;
 
-/// 固定列宽（标题列弹性、项目 112 / 优先级 62 / 状态 62 / 截止 86 / 开始 86 /
+/// 固定列宽（标题列弹性、项目 96 / 标签 104 / 开始 78 / 截止 78 / 时长 58 /
 /// 操作 28）。右侧详情面板常驻 348 时表格只剩约 720，固定列必须收窄，
 /// 否则弹性标题列会被挤成 0（2026-12-05 验收截图实测「标题空白」）。
-const COL_PROJECT: f32 = 112.;
-const COL_PRIORITY: f32 = 62.;
-const COL_STATUS: f32 = 62.;
-const COL_DUE: f32 = 86.;
-const COL_START: f32 = 86.;
+/// 列集合与 Tauri `TABLE_COLUMNS` 七列一致（完成/标题/项目/标签/开始/截止/时长）。
+const COL_PROJECT: f32 = 96.;
+const COL_LABELS: f32 = 104.;
+const COL_START: f32 = 78.;
+const COL_DUE: f32 = 78.;
+const COL_DURATION: f32 = 58.;
 const COL_ACTION: f32 = 28.;
 
 /// 表头「标题」的左侧让位：行内勾选框 20 + gap 8，保证表头文字与行标题左沿对齐。
 const TITLE_INDENT: f32 = CHECKBOX_SIZE + SPACE_MD;
 
-/// 优先级六档文案（与 React `PRIORITY_LABELS` 同档，末档按 GPUI 规格称「最高」）。
-const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "最高"];
-/// 状态色（与 React `STATUS_COLOR` 同源）。
-const STATUS_PENDING: u32 = 0x6B7280;
-const STATUS_DOING: u32 = 0x3B82F6;
-const STATUS_DONE: u32 = 0x22C55E;
 /// 收藏星标色（yellow-400，与列表行同色）。
 const FAVORITE_COLOR: u32 = 0xFACC15;
 
@@ -59,11 +54,15 @@ struct TableRow {
     favorite: bool,
     /// 已 clamp 到 0..=5，直接可作 [`PRIORITY_LABELS`] 下标。
     priority: usize,
+    /// 子任务完成百分比（0 = 不显示；Tauri 标题列右侧徽标）。
+    percent: f64,
     project: Option<(SharedString, Hsla)>,
-    status_label: &'static str,
-    status_color: Hsla,
+    /// 全部标签（色点 + 名；列内最多展示两枚再省略）。
+    labels: Vec<(SharedString, Hsla)>,
     due_text: Option<SharedString>,
     start_text: Option<SharedString>,
+    /// 预计时长（"45m" / "2h"）。
+    duration_text: Option<SharedString>,
     overdue: bool,
 }
 
@@ -132,9 +131,11 @@ impl TableView {
         &mut self,
         tasks: &[TodoTaskListItem],
         projects: Vec<TodoProject>,
+        labels: &[TodoLabel],
+        task_label_index: &HashMap<i64, Vec<i64>>,
         cx: &mut Context<Self>,
     ) {
-        self.rows = Rc::new(build_rows(tasks, &projects));
+        self.rows = Rc::new(build_rows(tasks, &projects, labels, task_label_index));
         self.sizes = Rc::new(
             (0..self.rows.len())
                 .map(|_| size(px(1280.), px(ROW_HEIGHT)))
@@ -143,8 +144,8 @@ impl TableView {
         cx.notify();
     }
 
-    /// 单行：勾选框 + 标题（弹性列） | 项目 | 优先级 | 状态 | 截止 | 开始 | 星标。
-    /// 勾选框/星标会 `stop_propagation`，点它们不会同时触发打开详情。
+    /// 单行：完成/多选勾选框 + 标题（弹性列） | 项目 | 标签 | 开始 | 截止 |
+    /// 时长 | 星标。勾选框/星标会 `stop_propagation`，点它们不会触发打开详情。
     fn render_row(&self, index: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
         let Some(row) = self.rows.get(index) else {
@@ -157,14 +158,19 @@ impl TableView {
         let priority = row.priority;
         let title = row.title.clone();
         let project = row.project.clone();
-        let status_label = row.status_label;
-        let status_color = row.status_color;
+        let labels = row.labels.clone();
+        let percent = row.percent;
         let due_text = row.due_text.clone();
         let start_text = row.start_text.clone();
+        let duration_text = row.duration_text.clone();
         let overdue = row.overdue;
         let selected = self.selected.contains(&task_id) || self.cursor == Some(task_id);
+        // 多选态：完成钮就地变多选框（Tauri `task-table-view.tsx` 2026-10-29 口径）。
+        let multi = !self.selected.is_empty();
+        let checked = self.selected.contains(&task_id);
 
         let app_toggle = self.app.clone();
+        let app_select = self.app.clone();
         let app_star = self.app.clone();
         let app_click = self.app.clone();
         let app_menu = self.app.clone();
@@ -176,35 +182,63 @@ impl TableView {
         };
         let title_color = if done { p.muted } else { p.ink };
 
+        let check_cell = if multi {
+            div()
+                .id(("table-checkbox", task_id as usize))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .size(px(CHECKBOX_SIZE))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if checked {
+                    p.accent
+                } else {
+                    p.muted.opacity(0.35)
+                })
+                .cursor_pointer()
+                .when(checked, |style| {
+                    style
+                        .bg(p.accent)
+                        .child(widgets::glyph("icons/check.svg", 13.).text_color(p.on_accent))
+                })
+                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    let _ =
+                        app_select.update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
+                }))
+        } else {
+            div()
+                .id(("table-checkbox", task_id as usize))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .size(px(CHECKBOX_SIZE))
+                .rounded(px(4.))
+                .border_2()
+                .border_color(checkbox_border)
+                .cursor_pointer()
+                .when(done, |style| {
+                    style
+                        .bg(p.muted)
+                        .child(widgets::glyph("icons/check.svg", 13.).text_color(p.background))
+                })
+                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    let _ =
+                        app_toggle.update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                }))
+        };
+
         let title_cell = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(SPACE_MD))
-            .child(
-                div()
-                    .id(("table-checkbox", task_id as usize))
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .size(px(CHECKBOX_SIZE))
-                    .rounded(px(4.))
-                    .border_2()
-                    .border_color(checkbox_border)
-                    .cursor_pointer()
-                    .when(done, |style| {
-                        style
-                            .bg(p.muted)
-                            .child(widgets::glyph("icons/check.svg", 13.).text_color(p.background))
-                    })
-                    .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        let _ = app_toggle
-                            .update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
-                    })),
-            )
+            .child(check_cell)
             .child(
                 div()
                     .flex_1()
@@ -215,7 +249,20 @@ impl TableView {
                     .text_color(title_color)
                     .when(done, |style| style.line_through())
                     .child(title),
-            );
+            )
+            .when(percent > 0. && percent < 100., |cell| {
+                cell.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(widgets::glyph("icons/list-checks.svg", 11.))
+                        .child(format!("{:.0}%", percent)),
+                )
+            });
 
         let project_cell = match project {
             Some((name, color)) => div()
@@ -234,34 +281,50 @@ impl TableView {
                 .child("未分组"),
         };
 
-        let priority_cell = div()
-            .w(px(COL_PRIORITY))
+        // 标签列：色点 + 名，最多两枚再「+N」；空标签保持列对齐占位「—」。
+        let mut labels_cell = div()
+            .w(px(COL_LABELS))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(SPACE_SM))
-            .text_size(crate::theme::font(FONT_XS))
-            .text_color(if priority == 0 {
-                p.muted
-            } else {
-                p.ink.opacity(0.85)
-            })
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(theme::priority_color(priority as i32)),
-            )
-            .child(PRIORITY_LABELS[priority]);
+            .gap(px(4.))
+            .overflow_hidden()
+            .text_size(crate::theme::font(FONT_XS));
+        if labels.is_empty() {
+            labels_cell = labels_cell.text_color(p.faint).child("—");
+        } else {
+            for (name, color) in labels.iter().take(2) {
+                labels_cell = labels_cell.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .min_w_0()
+                        .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(*color))
+                        .child(div().truncate().text_color(p.muted).child(name.clone())),
+                );
+            }
+            if labels.len() > 2 {
+                labels_cell = labels_cell.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(p.faint)
+                        .child(format!("+{}", labels.len() - 2)),
+                );
+            }
+        }
 
-        let status_cell = div()
-            .w(px(COL_STATUS))
+        let duration_cell = div()
+            .w(px(COL_DURATION))
             .flex_shrink_0()
             .truncate()
             .text_size(crate::theme::font(FONT_XS))
-            .text_color(status_color)
-            .child(status_label);
+            .text_color(if duration_text.is_some() {
+                p.muted
+            } else {
+                p.faint
+            })
+            .child(duration_text.unwrap_or_else(|| SharedString::from("—")));
 
         let due_color = if overdue { p.danger } else { p.muted };
         let due_cell = date_cell("icons/clock.svg", due_text.as_ref(), COL_DUE, due_color);
@@ -318,10 +381,10 @@ impl TableView {
             .hover(move |style| style.bg(p.hover.opacity(0.3)))
             .child(title_cell)
             .child(project_cell)
-            .child(priority_cell)
-            .child(status_cell)
-            .child(due_cell)
+            .child(labels_cell)
             .child(start_cell)
+            .child(due_cell)
+            .child(duration_cell)
             .child(action_cell)
             .on_mouse_down(
                 MouseButton::Right,
@@ -399,10 +462,10 @@ impl TableView {
             .text_color(p.muted)
             .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx))
             .child(header_cell("项目", COL_PROJECT))
-            .child(self.sort_cell(p, "优先级", Some(COL_PRIORITY), SortKey::Priority, 0., cx))
-            .child(header_cell("状态", COL_STATUS))
-            .child(self.sort_cell(p, "截止", Some(COL_DUE), SortKey::Due, 0., cx))
+            .child(header_cell("标签", COL_LABELS))
             .child(self.sort_cell(p, "开始", Some(COL_START), SortKey::Start, 0., cx))
+            .child(self.sort_cell(p, "截止", Some(COL_DUE), SortKey::Due, 0., cx))
+            .child(header_cell("时长", COL_DURATION))
             .child(div().w(px(COL_ACTION)).flex_shrink_0())
             .into_any_element()
     }
@@ -515,40 +578,58 @@ fn empty_state(p: &Palette) -> AnyElement {
 }
 
 /// 任务 + 项目快照 → 渲染行模型（含日期文案与逾期判定，渲染期不再查询）。
-fn build_rows(tasks: &[TodoTaskListItem], projects: &[TodoProject]) -> Vec<TableRow> {
+fn build_rows(
+    tasks: &[TodoTaskListItem],
+    projects: &[TodoProject],
+    labels: &[TodoLabel],
+    task_label_index: &HashMap<i64, Vec<i64>>,
+) -> Vec<TableRow> {
     let now = chrono::Local::now().timestamp_millis();
     let projects = project_map(projects);
+    let labels = label_map(labels);
     tasks
         .iter()
         .map(|task| {
             let done = task.done != 0;
             let priority = task.priority.clamp(0, 5) as usize;
-            let status = if done { "done" } else { task.status.as_str() };
-            let (status_label, status_color) = status_meta(status);
             TableRow {
                 id: task.id,
                 title: SharedString::from(task.title.clone()),
                 done,
                 favorite: task.is_favorite != 0,
                 priority,
+                percent: task.percent_done,
                 project: task.project_id.and_then(|id| projects.get(&id).cloned()),
-                status_label,
-                status_color: Hsla::from(rgb(status_color)),
+                labels: task_label_index
+                    .get(&task.id)
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| labels.get(id).cloned())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 due_text: task.due_date.map(format_date),
                 start_text: task.start_date.map(format_date),
+                duration_text: task
+                    .duration_minutes
+                    .filter(|minutes| *minutes > 0)
+                    .map(|minutes| SharedString::from(crate::logic::format_minutes_short(minutes))),
                 overdue: !done && task.due_date.is_some_and(|due| due < now),
             }
         })
         .collect()
 }
 
-/// 状态 key →（中文文案，语义色值）。未知状态按待处理渲染。
-fn status_meta(status: &str) -> (&'static str, u32) {
-    match status {
-        "doing" => ("进行中", STATUS_DOING),
-        "done" => ("已完成", STATUS_DONE),
-        _ => ("待处理", STATUS_PENDING),
-    }
+/// 标签 id →（标题，染色）映射，颜色取标签 hex_color，非法值回落中性灰。
+fn label_map(labels: &[TodoLabel]) -> HashMap<i64, (SharedString, Hsla)> {
+    let fallback = Hsla::from(rgb(0x8E92A0));
+    labels
+        .iter()
+        .map(|label| {
+            let color = hex_color(&label.hex_color).unwrap_or(fallback);
+            (label.id, (SharedString::from(label.title.clone()), color))
+        })
+        .collect()
 }
 
 /// 项目 id →（标题，染色）映射，颜色取项目 hex_color，非法值回落待办强调色。

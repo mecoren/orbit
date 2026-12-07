@@ -61,6 +61,8 @@ pub struct Settings {
     pub sync_on_exit: bool,
     /// 每日容量预算（分钟；None = 未设，只报今日已排量）。
     pub capacity_minutes: Option<i64>,
+    /// 首次「关闭到托盘」系统提示是否已展示。
+    pub tray_hint_shown: bool,
 }
 
 impl Default for Settings {
@@ -85,6 +87,7 @@ impl Default for Settings {
             accent_color: None,
             sync_on_exit: true,
             capacity_minutes: None,
+            tray_hint_shown: false,
         }
     }
 }

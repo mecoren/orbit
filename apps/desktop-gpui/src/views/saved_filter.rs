@@ -847,9 +847,9 @@ impl Render for SavedFilterDialog {
                     .text_size(crate::theme::font(FONT_XS))
                     .text_color(p.muted)
                     .child(if self.loading {
-                        "正在载入筛选器…"
+                        crate::ui::spinner::spinner_text(&p, "正在载入筛选器…")
                     } else {
-                        "还没有保存的筛选器"
+                        div().child("还没有保存的筛选器")
                     }),
             );
         } else {

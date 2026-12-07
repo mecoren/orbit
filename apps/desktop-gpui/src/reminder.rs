@@ -251,3 +251,21 @@ fn fmt_time(ms: i64) -> String {
         .map(|dt| dt.format("%H:%M").to_string())
         .unwrap_or_default()
 }
+
+/// 首次「关闭到托盘」的系统提示（只提示一次，设置里保留说明）。
+pub fn notify_tray_hint() {
+    let mut notification = notify_rust::Notification::new();
+    #[cfg(target_os = "windows")]
+    {
+        notification.app_id("cn.wait.orbit");
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        notification.appname("循迹");
+    }
+    let _ = notification
+        .summary("Orbit 仍在后台运行")
+        .body("窗口已最小化到托盘，点击托盘图标可恢复；托盘菜单可退出。")
+        .timeout(notify_rust::Timeout::Milliseconds(4000))
+        .show();
+}

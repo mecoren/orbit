@@ -66,6 +66,15 @@ fn status_bit(value: u8) -> u8 {
     1 << value
 }
 
+/// 单个状态档位 → core `status` 串值（保存筛选器导入用）。
+fn status_key(value: u8) -> &'static str {
+    match value {
+        0 => "pending",
+        1 => "doing",
+        _ => "done",
+    }
+}
+
 /// 任务状态串 → 筛选位（脏值回落待处理，与看板分组口径一致）。
 fn status_of(status: &str) -> u8 {
     match status {
@@ -391,6 +400,15 @@ enum Phase {
     BootFailed,
 }
 
+/// 折叠侧栏（rail）常驻入口的动作。
+#[derive(Clone, Copy)]
+enum RailAction {
+    Expand,
+    Trash,
+    Stats,
+    Review,
+}
+
 /// 确认对话框的动作（删除任务 / 彻底删除回收站条目 / 清空回收站）。
 #[derive(Debug, Clone, Copy)]
 enum ConfirmKind {
@@ -408,6 +426,10 @@ enum ConfirmKind {
     PurgeExpired,
     /// 清理过期第二段。
     PurgeExpiredFinal,
+    /// 恢复回收站单条（可逆操作：确认钮用主题色）。
+    RestoreTrash(i64),
+    /// 恢复回收站选中集合。
+    RestoreTrashSelected,
 }
 
 #[derive(Debug, Clone)]
@@ -418,6 +440,8 @@ struct Confirm {
     kind: ConfirmKind,
     /// 强制冷静期（秒）：倒计时走完前确认钮禁用，强制阅读后果。
     hold_seconds: u8,
+    /// 确认钮是否为破坏性红色（恢复等可逆操作走主题色）。
+    danger: bool,
 }
 
 /// 项目编辑弹层状态（Tauri 项目编辑对话框同字段：名称 / 颜色 / 上级 / 回顾节奏）。
@@ -506,6 +530,13 @@ pub struct OrbitApp {
     capacity_minutes: Option<i64>,
     /// 今日条里的容量预算输入（回车/失焦落盘）。
     capacity_input: Entity<InputState>,
+    /// 日历右栏空态的「新建任务」请求（下一帧由 render 打开创建抽屉）。
+    pending_calendar_create: Option<i64>,
+    /// 列表/表格空态「新建任务」请求（下一帧由 render 打开创建抽屉）。
+    pending_create: bool,
+    /// 关于-开源组件筛选输入与排序方向（名称降序）。
+    components_filter: Entity<InputState>,
+    components_sort_desc: bool,
     page: Page,
     /// 页面切换序号/方向：驱动 250ms 32px 滑入动画（0 = 不播）。
     page_seq: u64,
@@ -840,6 +871,10 @@ impl OrbitApp {
             desc_preview_delay_ms: u64::from(settings.desc_preview_delay_ms),
             capacity_minutes: settings.capacity_minutes,
             capacity_input,
+            pending_calendar_create: None,
+            pending_create: false,
+            components_filter: cx.new(|cx| InputState::new(window, cx).placeholder("筛选组件…")),
+            components_sort_desc: false,
             page: std::env::var("ORBIT_START_PAGE")
                 .ok()
                 .and_then(|value| match value.as_str() {
@@ -1436,11 +1471,19 @@ impl OrbitApp {
             let tasks = self.visible_tasks_shared();
             let sort_key = self.prefs.sort_key;
             let sort_dir = self.prefs.effective_sort_dir();
-            view.update(cx, |view, cx| {
-                view.set_sort(sort_key, sort_dir, cx);
-                view.set_data(tasks.as_slice(), projects, cx);
-                view.set_selection(self.selected_ids.clone(), self.cursor, cx);
-            });
+            if let Some(snapshot) = self.snapshot.as_ref() {
+                view.update(cx, |view, cx| {
+                    view.set_sort(sort_key, sort_dir, cx);
+                    view.set_data(
+                        tasks.as_slice(),
+                        projects,
+                        &snapshot.labels,
+                        &snapshot.task_label_index,
+                        cx,
+                    );
+                    view.set_selection(self.selected_ids.clone(), self.cursor, cx);
+                });
+            }
         }
     }
 
@@ -1777,16 +1820,25 @@ impl OrbitApp {
         let Some(view) = self.saved_filter_view.clone() else {
             return;
         };
-        // 当前视图里用户可见的条件：项目选中 + 关键词外的筛选（本项目暂无高级筛选，
-        // 因此只带项目与快捷视图语义）。
+        // 当前视图里用户可见的条件：项目/标签/状态/优先级筛选一并带进保存弹层。
+        let single_status = if self.status_filter.count_ones() == 1 {
+            (0..3u8)
+                .find(|value| self.status_filter & status_bit(*value) != 0)
+                .map(status_key)
+        } else {
+            None
+        };
         let preset = ConditionsPreset {
+            status: single_status.map(ToString::to_string),
+            priority_min: self.priority_filter,
+            due_overdue: None,
+            favorite_only: matches!(self.selection, Selection::QuickView(QuickView::Favorite))
+                .then_some(true),
             project_ids: match self.selection {
                 Selection::Project(id) => vec![id],
                 _ => Vec::new(),
             },
-            favorite_only: matches!(self.selection, Selection::QuickView(QuickView::Favorite))
-                .then_some(true),
-            due_overdue: None,
+            label_ids: self.label_filter.into_iter().collect(),
             ..Default::default()
         };
         view.update(cx, |dialog, cx| dialog.open(pool, preset, window, cx));
@@ -2090,6 +2142,12 @@ impl OrbitApp {
         cx.notify();
     }
 
+    /// 多选切换（独立视图多选框调用；与列表 x/Ctrl+点击同语义）。
+    pub fn toggle_selected_public(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.toggle_selected(id, cx);
+        self.sync_views(cx);
+    }
+
     /// 表格/其他视图行点击：与列表行同口径（Shift 区间、Ctrl 切换、普通点击开详情）。
     pub fn row_click(
         &mut self,
@@ -2197,6 +2255,7 @@ impl OrbitApp {
             label: "删除",
             kind: ConfirmKind::DeleteSelected,
             hold_seconds: 0,
+            danger: true,
         });
         cx.notify();
     }
@@ -2752,6 +2811,7 @@ impl OrbitApp {
                             label: "删除",
                             kind: ConfirmKind::DeleteProject(id),
                             hold_seconds: 0,
+                            danger: true,
                         });
                     }
                     Ok(count) => {
@@ -4764,6 +4824,48 @@ impl OrbitApp {
                     )
                     .into_any_element(),
             );
+            // 工具栏独立「模板」下拉（Tauri `task-panel.tsx` 同入口）。
+            trailing.push(
+                widgets::button_with_icon(
+                    &p,
+                    "page-templates",
+                    "模板",
+                    "icons/layers.svg",
+                    ButtonKind::Ghost,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let icon_color = p.muted;
+                    let templates = this
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.templates.clone())
+                        .unwrap_or_default();
+                    let mut menu = MenuItems::default();
+                    if templates.is_empty() {
+                        menu = menu.item(OrbitMenuItem::new("暂无模板").disabled(true));
+                    }
+                    for template in templates {
+                        let entity = cx.entity().downgrade();
+                        let template_id = template.id;
+                        menu = menu.item(
+                            OrbitMenuItem::new(template.name.clone())
+                                .icon("icons/layers.svg", icon_color)
+                                .on_click(move |window, cx| {
+                                    let _ = entity.update(cx, |this, cx| {
+                                        this.open_create_with_template(template_id, window, cx);
+                                    });
+                                }),
+                        );
+                    }
+                    this.open_menu_at(
+                        MenuAnchor::Point(window.mouse_position()),
+                        menu.into_vec(),
+                        window,
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            );
             // Argus 分段控件：五个视图是同一轨道里的选项，选中胶囊 250ms 滑动。
             let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
                 .into_iter()
@@ -5119,16 +5221,36 @@ impl OrbitApp {
             );
         }
 
-        let saved_filters: Vec<(i64, String, logic::SavedFilterConditions)> = self
+        // 项目回顾入口：待回顾项目数即徽标（Tauri 侧栏「回顾」同口径）。
+        let review_due = self.review_due_count();
+        children.push(
+            shell::nav_row(
+                &p,
+                "nav-review",
+                "icons/folder-sync.svg",
+                "回顾",
+                (review_due > 0).then_some(review_due),
+                false,
+                None,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.open_review(cx)))
+            .into_any_element(),
+        );
+
+        // 保存筛选器：条件损坏的条目保留可见（不能静默消失），点击给出提示。
+        let saved_filters: Vec<(i64, String, Option<logic::SavedFilterConditions>)> = self
             .snapshot
             .as_ref()
             .map(|snapshot| {
                 snapshot
                     .saved_filters
                     .iter()
-                    .filter_map(|filter| {
-                        logic::parse_saved_filter_conditions(&filter.conditions)
-                            .map(|conditions| (filter.id, filter.name.clone(), conditions))
+                    .map(|filter| {
+                        (
+                            filter.id,
+                            filter.name.clone(),
+                            logic::parse_saved_filter_conditions(&filter.conditions),
+                        )
                     })
                     .collect()
             })
@@ -5148,18 +5270,30 @@ impl OrbitApp {
                     .active_filter
                     .as_ref()
                     .is_some_and(|(active_id, _, _)| *active_id == id);
+                let broken = conditions.is_none();
+                let label = if broken {
+                    format!("{name}（条件损坏）")
+                } else {
+                    name.clone()
+                };
                 children.push(
                     shell::nav_row(
                         &p,
                         ("saved-filter", id as usize),
                         icons::FILTER,
-                        name.clone(),
+                        label,
                         None,
                         active,
                         None,
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.active_filter = Some((id, name.clone(), conditions.clone()));
+                        let Some(conditions) = conditions.clone() else {
+                            this.notice =
+                                Some(format!("筛选器「{name}」的条件无法解析，请重新保存").into());
+                            cx.notify();
+                            return;
+                        };
+                        this.active_filter = Some((id, name.clone(), conditions));
                         this.selection = Selection::QuickView(QuickView::All);
                         this.page = Page::Todo;
                         this.selected_task = None;
@@ -5484,7 +5618,18 @@ impl OrbitApp {
                 .child(project.title.clone()),
         );
         if review_due {
-            row = row.child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(p.accent));
+            row = row.child(
+                div()
+                    .id(("review-dot", id as usize))
+                    .size(px(6.))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(p.accent)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.open_review(cx);
+                    })),
+            );
         }
         if count > 0 {
             row = row.child(
@@ -5764,6 +5909,50 @@ impl OrbitApp {
                             cx.notify();
                         },
                     )))
+                    .into_any_element(),
+            );
+        }
+        // 折叠条常驻入口：项目（展开侧栏）/ 回收站 / 统计 / 回顾（Tauri 折叠条同组）。
+        for (id, icon, _tooltip, action) in [
+            (
+                "rail-projects",
+                "icons/folder.svg",
+                "项目",
+                RailAction::Expand,
+            ),
+            ("rail-trash", icons::TRASH, "回收站", RailAction::Trash),
+            (
+                "rail-stats",
+                "icons/chart-column.svg",
+                "统计",
+                RailAction::Stats,
+            ),
+            (
+                "rail-review",
+                "icons/folder-sync.svg",
+                "回顾",
+                RailAction::Review,
+            ),
+        ] {
+            children.push(
+                div()
+                    .my(px(2.))
+                    .child(
+                        widgets::icon_button(&p, id, icon, 32., false).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| match action {
+                                RailAction::Expand => this.toggle_sidebar(cx),
+                                RailAction::Trash => {
+                                    this.page = Page::Trash;
+                                    cx.notify();
+                                }
+                                RailAction::Stats => {
+                                    this.page = Page::Stats;
+                                    cx.notify();
+                                }
+                                RailAction::Review => this.open_review(cx),
+                            },
+                        )),
+                    )
                     .into_any_element(),
             );
         }
@@ -6624,7 +6813,7 @@ impl OrbitApp {
         // 虚拟列表：只渲染可见行（分组头 30 / 任务行 36），10k 行不建全量 Element。
         let body: AnyElement = if rows.is_empty() {
             let logbook = self.selection.quick_view() == Some(QuickView::Done);
-            widgets::empty_state(
+            let empty = widgets::empty_state(
                 &p,
                 icons::INBOX,
                 if logbook {
@@ -6639,8 +6828,25 @@ impl OrbitApp {
                 } else {
                     "换个关键词，或清空搜索后再看看。"
                 },
-            )
-            .into_any_element()
+            );
+            // 空态入口：非搜索/非完成记录时给「新建任务」（Tauri 空态同语义）。
+            if logbook || !self.keyword.is_empty() {
+                empty.into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(empty)
+                    .child(
+                        widgets::button(&p, "empty-create-task", "新建任务", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pending_create = true;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }
         } else {
             let rows_for_render = rows.clone();
             let sizes = self.visible_row_sizes();
@@ -7182,13 +7388,24 @@ impl OrbitApp {
         let mut body: Vec<AnyElement> = Vec::new();
         if tasks.is_empty() {
             body.push(
-                widgets::empty_state(
-                    &p,
-                    icons::TABLE,
-                    "没有可显示的任务",
-                    "切换视图或创建一条任务。",
-                )
-                .into_any_element(),
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(widgets::empty_state(
+                        &p,
+                        icons::TABLE,
+                        "没有可显示的任务",
+                        "切换视图或创建一条任务。",
+                    ))
+                    .child(
+                        widgets::button(&p, "empty-create-table", "新建任务", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pending_create = true;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
             );
         } else {
             for task in tasks.iter() {
@@ -7512,6 +7729,34 @@ impl OrbitApp {
         if started {
             self.flip_generation = self.flip_generation.wrapping_add(1);
         }
+    }
+
+    /// 待回顾项目数（周期开启且到期；暂缓只推迟到期判定）。
+    fn review_due_count(&self) -> i64 {
+        let today_index = Local
+            .timestamp_millis_opt(self.now_ms())
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive()
+            .num_days_from_ce() as i64
+            - 719_163;
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .projects
+                    .iter()
+                    .filter(|project| project.is_archived == 0)
+                    .filter(|project| {
+                        orbit_core::api::project_review_api::review_due_day_index(
+                            project,
+                            today_index,
+                        )
+                        .is_some_and(|due| due <= today_index)
+                    })
+                    .count() as i64
+            })
+            .unwrap_or(0)
     }
 
     /// 侧栏当前项目行的 Y（每行 30，按项目树展平顺序）。
@@ -7924,6 +8169,7 @@ impl OrbitApp {
                     label: "删除",
                     kind: ConfirmKind::DeleteTask(id),
                     hold_seconds: 0,
+                    danger: true,
                 });
                 cx.notify();
             });
@@ -7949,13 +8195,29 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map().get(&pid).cloned());
-        // 主标签（多标签取最小 id，与看板「按标签」同口径）；标签名/色从
-        // 快照的 labels 取，不在行渲染里查库。
-        let label_chip = self.snapshot.as_ref().and_then(|snapshot| {
-            let label_id = snapshot.task_primary_label.get(&id)?;
-            let label = snapshot.labels.iter().find(|label| label.id == *label_id)?;
-            Some((label.title.clone(), project_color(&label.hex_color)))
-        });
+        // 行内标签 chips：全部标签（最多两枚再「+N」，与表格标签列同口径）。
+        let all_labels: Vec<(String, Hsla)> = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                let ids = snapshot.task_label_index.get(&id)?;
+                Some(
+                    ids.iter()
+                        .filter_map(|label_id| {
+                            snapshot.labels.iter().find(|label| label.id == *label_id)
+                        })
+                        .map(|label| (label.title.clone(), project_color(&label.hex_color)))
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        let has_reminder = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+        let my_day_today = task
+            .my_day_date
+            .is_some_and(|day| date_utils::start_of_day(day) == date_utils::start_of_day(now));
 
         let project_cell = match &project {
             Some((title, color)) => div()
@@ -8090,6 +8352,21 @@ impl OrbitApp {
                 if task.repeat_mode > 0 {
                     cell = cell.child(widgets::icon("icons/repeat.svg", 12., p.faint));
                 }
+                if has_reminder {
+                    cell = cell.child(widgets::icon("icons/bell.svg", 12., p.faint));
+                }
+                if task.percent_done > 0. && task.percent_done < 100. {
+                    cell = cell.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(widgets::icon("icons/list-checks.svg", 11., p.faint))
+                            .child(format!("{:.0}%", task.percent_done)),
+                    );
+                }
                 if let Some(minutes) = task.duration_minutes.filter(|value| *value > 0) {
                     cell = cell.child(
                         div()
@@ -8102,7 +8379,7 @@ impl OrbitApp {
                             .child(format!("{minutes}m")),
                     );
                 }
-                if let Some((label_title, label_color)) = label_chip {
+                for (label_title, label_color) in all_labels.iter().take(2) {
                     cell = cell.child(
                         div()
                             .flex()
@@ -8114,8 +8391,16 @@ impl OrbitApp {
                             .bg(p.hover)
                             .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
-                            .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(label_color))
-                            .child(label_title),
+                            .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(*label_color))
+                            .child(label_title.clone()),
+                    );
+                }
+                if all_labels.len() > 2 {
+                    cell = cell.child(
+                        div()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(format!("+{}", all_labels.len() - 2)),
                     );
                 }
                 cell
@@ -8179,6 +8464,22 @@ impl OrbitApp {
         }
 
         row = row
+            .child(
+                // 我的一天快捷钮（今日已加入时实心高亮；Tauri 行尾同入口）。
+                widgets::icon_button(
+                    &p,
+                    ("myday-task", id as usize),
+                    icons::SUNRISE,
+                    24.,
+                    my_day_today,
+                )
+                .when(my_day_today, |style| {
+                    style.text_color(Hsla::from(rgb(state::MY_DAY_COLOR)))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.toggle_my_day(id, my_day_today, cx)
+                })),
+            )
             .child(
                 widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
                     .when(favorite, |style| {
@@ -8930,9 +9231,17 @@ impl OrbitApp {
             if day_tasks.len() > 3 {
                 chips.push(
                     div()
+                        .id(("cal-more", index as usize))
                         .text_size(crate::theme::font(10.))
                         .text_color(p.faint)
-                        .child(format!("+{}", day_tasks.len() - 3))
+                        .cursor_pointer()
+                        .hover(move |style| style.text_color(p.accent))
+                        .child(format!("+{} 展开", day_tasks.len() - 3))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.calendar_day = Some(day_id);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
                         .into_any_element(),
                 );
             }
@@ -9397,7 +9706,29 @@ impl OrbitApp {
             .min_h_0()
             .child(header)
             .child(weekdays)
-            .child(div().flex_1().min_h_0().p(px(8.)).child(columns));
+            .child(
+                div()
+                    .id("week-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(8.))
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                        let delta = match event.delta {
+                            ScrollDelta::Pixels(point) => f32::from(point.y),
+                            ScrollDelta::Lines(point) => point.y,
+                        };
+                        if delta.abs() < 0.5 {
+                            return;
+                        }
+                        let today = date_utils::start_of_day(this.now_ms());
+                        let current = this.calendar_day.unwrap_or(today);
+                        this.calendar_day =
+                            Some(current + if delta > 0. { 7 } else { -7 } * DAY_MS);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(columns),
+            );
 
         div()
             .flex()
@@ -10067,6 +10398,19 @@ impl OrbitApp {
                     .min_h_0()
                     .id("calendar-year-scroll")
                     .overflow_y_scroll()
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                        let delta = match event.delta {
+                            ScrollDelta::Pixels(point) => f32::from(point.y),
+                            ScrollDelta::Lines(point) => point.y,
+                        };
+                        if delta.abs() < 0.5 {
+                            return;
+                        }
+                        this.calendar_month =
+                            shift_month(this.calendar_month, if delta > 0. { 12 } else { -12 });
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
                     .p(px(12.))
                     .child(rows),
             );
@@ -10377,13 +10721,27 @@ impl OrbitApp {
                 div()
                     .flex()
                     .flex_1()
+                    .flex_col()
                     .items_center()
                     .justify_center()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child("这一天没有任务"),
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child("这一天没有任务"),
+                    )
+                    .child(
+                        widgets::button(p, "cal-day-create", "新建任务", ButtonKind::Secondary)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.pending_calendar_create = Some(day);
+                                cx.notify();
+                            })),
+                    ),
             );
         } else {
+            let snapshot = self.snapshot.as_ref();
+            let projects = self.project_map();
             let mut rows = div()
                 .id("calendar-day-scroll")
                 .flex()
@@ -10394,12 +10752,23 @@ impl OrbitApp {
             for task in tasks.iter() {
                 let id = task.id;
                 let row_done = task.done != 0;
+                let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
+                let label = snapshot.and_then(|snapshot| {
+                    let label_id = snapshot.task_primary_label.get(&id)?;
+                    let label = snapshot.labels.iter().find(|label| label.id == *label_id)?;
+                    Some((label.title.clone(), project_color(&label.hex_color)))
+                });
+                let has_reminder =
+                    snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                let time = calendar_task_date(task, self.calendar_date_field)
+                    .and_then(|due| Local.timestamp_millis_opt(due).single())
+                    .map(|dt| dt.format("%H:%M").to_string());
                 rows = rows.child(
                     div()
                         .id(("cal-task", id as usize))
                         .flex()
                         .items_center()
-                        .gap(px(SPACE_MD))
+                        .gap(px(SPACE_SM))
                         .px(px(SPACE_LG))
                         .py(px(SPACE_SM))
                         .rounded(px(RADIUS))
@@ -10424,7 +10793,43 @@ impl OrbitApp {
                                 .text_size(crate::theme::font(FONT_SM))
                                 .text_color(if row_done { p.faint } else { p.ink })
                                 .child(SharedString::from(task.title.clone())),
-                        ),
+                        )
+                        .when_some(label, |row, (name, color)| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.))
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.muted)
+                                    .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                                    .child(name),
+                            )
+                        })
+                        .when_some(project, |row, (name, color)| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(88.))
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(color)
+                                    .child(name),
+                            )
+                        })
+                        .when(has_reminder, |row| {
+                            row.child(widgets::icon("icons/bell.svg", 11., p.faint))
+                        })
+                        .when_some(time, |row, time| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(time),
+                            )
+                        }),
                 );
             }
             column = column.child(rows);
@@ -10821,6 +11226,7 @@ impl OrbitApp {
                                 label: "继续",
                                 kind: ConfirmKind::PurgeExpired,
                                 hold_seconds: 3,
+                    danger: true,
                             });
                             cx.notify();
                         })),
@@ -10840,6 +11246,7 @@ impl OrbitApp {
                             label: "继续",
                             kind: ConfirmKind::PurgeAll,
                             hold_seconds: 3,
+                    danger: true,
                         });
                         cx.notify();
                     })),
@@ -10877,8 +11284,16 @@ impl OrbitApp {
                         .h(px(26.))
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _window, cx| {
-                                let ids: Vec<i64> = this.trash_selected.iter().copied().collect();
-                                this.restore_many(ids, cx);
+                                let count = this.trash_selected.len();
+                                this.confirm = Some(Confirm {
+                                    title: "恢复所选任务",
+                                    message: format!("{count} 个任务会回到列表。确定恢复？"),
+                                    label: "恢复",
+                                    kind: ConfirmKind::RestoreTrashSelected,
+                                    hold_seconds: 0,
+                                    danger: false,
+                                });
+                                cx.notify();
                             },
                         )),
                     )
@@ -10898,6 +11313,7 @@ impl OrbitApp {
                                     label: "彻底删除",
                                     kind: ConfirmKind::PurgeSelected,
                                     hold_seconds: 3,
+                                    danger: true,
                                 });
                                 cx.notify();
                             },
@@ -11049,11 +11465,17 @@ impl OrbitApp {
                     ButtonKind::Ghost,
                 )
                 .h(px(28.))
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.restore_trash(id, cx)
-                    }),
-                ),
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.confirm = Some(Confirm {
+                        title: "恢复任务",
+                        message: "恢复后任务回到原列表与回收站之外的位置。确定恢复？".into(),
+                        label: "恢复",
+                        kind: ConfirmKind::RestoreTrash(id),
+                        hold_seconds: 0,
+                        danger: false,
+                    });
+                    cx.notify();
+                })),
             )
             .child(
                 widgets::button(
@@ -11070,6 +11492,7 @@ impl OrbitApp {
                         label: "彻底删除",
                         kind: ConfirmKind::Purge(id),
                         hold_seconds: 0,
+                        danger: true,
                     });
                     cx.notify();
                 })),
@@ -11136,7 +11559,7 @@ impl OrbitApp {
             AboutTab::Info => self.about_info(&p),
             AboutTab::Changelog => Self::about_changelog(&p),
             AboutTab::Licenses => Self::about_licenses(&p),
-            AboutTab::Components => Self::about_components(&p),
+            AboutTab::Components => self.about_components(&p, cx),
         };
 
         div()
@@ -11436,11 +11859,29 @@ impl OrbitApp {
             .into_any_element()
     }
 
-    /// 关于 → 开源组件：GPUI 壳的 Rust 直接依赖（版本 / 许可 / 用途）。
-    fn about_components(p: &Palette) -> AnyElement {
+    /// 关于 → 开源组件：GPUI 壳的 Rust 直接依赖（版本 / 许可 / 用途），
+    /// 带名称/用途筛选与名称排序（Tauri 组件页同能力）。
+    fn about_components(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.components_filter.read(cx).value().to_lowercase();
+        let mut rows: Vec<&crate::about_data::ComponentRow> = crate::about_data::COMPONENTS
+            .iter()
+            .filter(|row| {
+                query.is_empty()
+                    || row.name.to_lowercase().contains(&query)
+                    || row.description.to_lowercase().contains(&query)
+                    || row.license.to_lowercase().contains(&query)
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            if self.components_sort_desc {
+                b.name.cmp(a.name)
+            } else {
+                a.name.cmp(b.name)
+            }
+        });
         let mut card = widgets::card(p).w_full().max_w(px(760.));
-        let last = crate::about_data::COMPONENTS.len().saturating_sub(1);
-        for (index, row) in crate::about_data::COMPONENTS.iter().enumerate() {
+        let last = rows.len().saturating_sub(1);
+        for (index, row) in rows.iter().enumerate() {
             let mut item = div()
                 .flex()
                 .items_start()
@@ -11481,6 +11922,17 @@ impl OrbitApp {
             }
             card = card.child(item);
         }
+        if rows.is_empty() {
+            card = card.child(
+                div()
+                    .py(px(24.))
+                    .flex()
+                    .justify_center()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("没有匹配的组件"),
+            );
+        }
         div()
             .flex()
             .flex_col()
@@ -11501,6 +11953,44 @@ impl OrbitApp {
                         "桌面壳共 {} 个 Rust 直接依赖。",
                         crate::about_data::COMPONENTS.len()
                     )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .w(px(240.))
+                            .h(px(30.))
+                            .rounded(px(RADIUS))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .px(px(SPACE_SM))
+                            .child(
+                                crate::ui::field::input(&self.components_filter)
+                                    .appearance(false)
+                                    .bordered(false),
+                            ),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            "components-sort",
+                            if self.components_sort_desc {
+                                "名称 Z→A"
+                            } else {
+                                "名称 A→Z"
+                            },
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                this.components_sort_desc = !this.components_sort_desc;
+                                cx.notify();
+                            },
+                        )),
+                    ),
             )
             .child(card)
             .into_any_element()
@@ -11856,6 +12346,7 @@ impl OrbitApp {
                     label: "清空回收站",
                     kind: ConfirmKind::PurgeAllFinal,
                     hold_seconds: 3,
+                    danger: true,
                 });
                 // 第二段重新起算冷静期（open 转变检测会重置起点并挂走字计时器）。
                 self.confirm_was_open = false;
@@ -11875,12 +12366,18 @@ impl OrbitApp {
                     label: "立即清理",
                     kind: ConfirmKind::PurgeExpiredFinal,
                     hold_seconds: 3,
+                    danger: true,
                 });
                 self.confirm_was_open = false;
             }
             ConfirmKind::PurgeExpiredFinal => {
                 let ids = self.expired_trash_ids();
                 self.purge_expired(ids, cx);
+            }
+            ConfirmKind::RestoreTrash(id) => self.restore_trash(id, cx),
+            ConfirmKind::RestoreTrashSelected => {
+                let ids: Vec<i64> = self.trash_selected.iter().copied().collect();
+                self.restore_many(ids, cx);
             }
             ConfirmKind::DeleteProject(id) => self.delete_project_confirmed(id, cx),
         }
@@ -11981,7 +12478,12 @@ impl OrbitApp {
                         .min_w(px(96.))
                         .opacity(0.55)
                     } else {
-                        widgets::button(p, "confirm-ok", label, ButtonKind::Danger)
+                        let button_kind = if confirm.danger {
+                            ButtonKind::Danger
+                        } else {
+                            ButtonKind::Primary
+                        };
+                        widgets::button(p, "confirm-ok", label, button_kind)
                             .min_w(px(96.))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.run_confirm(kind, cx)
@@ -11999,7 +12501,9 @@ impl OrbitApp {
             .with_animation(
                 "confirm-card-enter",
                 Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
-                |card, delta| card.opacity(delta),
+                // GPUI 0.3.14 的 div 无 transform 通道：用 6px 下移+淡入近似
+                // Argus 对话框 96%→100% 的落位感。
+                |card, delta| card.opacity(delta).mt(px(6.0 * (1.0 - delta))),
             );
         div()
             .id("confirm-overlay")
@@ -12270,6 +12774,14 @@ enum TableLayout {
 impl Render for OrbitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_start = std::time::Instant::now();
+        // 日历右栏空态的「新建任务」：下一帧打开创建抽屉（render 才有 window）。
+        if let Some(day) = self.pending_calendar_create.take() {
+            self.open_create_on_date(day, window, cx);
+        }
+        if self.pending_create {
+            self.pending_create = false;
+            self.open_create(window, cx);
+        }
         // 减少动效：Argus 全局闸门。GPUI 用该开关自动跳过 AnimationExt 动画；
         // 自定义 motion::duration 也读同一开关（系统动画关闭/标记文件）。
         cx.set_reduce_motion(theme::reduced_motion());
@@ -12400,6 +12912,7 @@ impl Render for OrbitApp {
                         label: "删除",
                         kind: ConfirmKind::DeleteTask(task.id),
                         hold_seconds: 0,
+                        danger: true,
                     });
                     cx.notify();
                 }
@@ -12634,6 +13147,23 @@ impl Render for OrbitApp {
                 // 否则菜单开着按 Ctrl+N/P/F 会叠出抽屉。
                 if this.confirm.is_some() || this.menu_host.read(cx).is_open() {
                     return;
+                }
+                // Shift+F10 / 菜单键：对当前光标行唤起任务菜单（Tauri 同键位）。
+                if this.phase == Phase::Ready
+                    && this.page == Page::Todo
+                    && ((key == "f10" && modifiers.shift) || key == "menu")
+                {
+                    let target = this.cursor.or(this.selected_task).or_else(|| {
+                        this.visible_rows().iter().find_map(|row| match row {
+                            ListRow::Task(task) => Some(task.id),
+                            _ => None,
+                        })
+                    });
+                    if let Some(id) = target {
+                        this.open_task_menu(id, window.mouse_position(), window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                 }
                 if this.help_open && key == "escape" {
                     this.help_open = false;
