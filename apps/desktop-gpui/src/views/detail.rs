@@ -3080,10 +3080,13 @@ impl DetailDrawer {
                 section = section
                     .child(
                         div()
-                            .rounded(px(theme::RADIUS_MD))
+                            .relative()
+                            .rounded(px(theme::RADIUS))
                             .border_1()
                             .border_color(p.stroke)
+                            .bg(p.control)
                             .p(px(SPACE_SM))
+                            .child(crate::ui::field::control_edge(p))
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                                 if event.keystroke.key == "escape" {
                                     this.cancel_desc_edit(cx);
