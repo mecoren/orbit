@@ -25,6 +25,18 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# 与截图脚本同口径：Per-Monitor V2 感知，否则高缩放下 GetWindowRect/滚轮坐标
+# 按虚拟化尺寸计算，滚轮可能落在窗口外或错误控件上（2026-12-07 150% DPI）。
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class OrbitPerfDpi {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+}
+"@
+if (-not [OrbitPerfDpi]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))) {
+    [OrbitPerfDpi]::SetProcessDpiAwarenessContext([IntPtr]::new(-2)) | Out-Null
+}
 Add-Type @"
 using System;
 using System.Text;
@@ -33,8 +45,10 @@ public class OrbitPerf {
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int count);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr extraData);
     public static IntPtr ForProcess(uint processId) {
         IntPtr found = IntPtr.Zero;
@@ -108,13 +122,16 @@ function Measure-Orbit([int]$run) {
     $p.Refresh()
     $idleCpu = $p.TotalProcessorTime.TotalSeconds - $cpu0
     $cpu0 = $p.TotalProcessorTime.TotalSeconds
-    $rect = $null
-    # 滚轮打到客户区中心（WM_MOUSEWHEEL 用屏幕坐标；取 640×480 屏幕位置）
+    $rect = New-Object OrbitPerf+RECT
+    [OrbitPerf]::GetWindowRect($hwnd, [ref]$rect) | Out-Null
+    $wheelX = [int](($rect.Left + $rect.Right) / 2)
+    $wheelY = [int](($rect.Top + $rect.Bottom) / 2)
+    # 滚轮打到客户区中心（WM_MOUSEWHEEL 用屏幕坐标；取窗口矩形中心）
     $wheel = 0
     for ($i = 0; $i -lt 80; $i++) {
         $delta = -120
         $wParam = [IntPtr]([int64](($delta -band 0xFFFF) -shl 16))
-        $lParam = [IntPtr]([int64]((800 -band 0xFFFF) -bor ((500 -shl 16))))
+        $lParam = [IntPtr]([int64](($wheelX -band 0xFFFF) -bor (($wheelY -shl 16))))
         [OrbitPerf]::PostMessage($hwnd, 0x020A, $wParam, $lParam) | Out-Null
         Start-Sleep -Milliseconds 16
         $wheel++

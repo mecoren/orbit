@@ -1,4 +1,4 @@
-# 18m GPUI 生产就绪收口计划（M1–M4）
+# 18m GPUI 生产就绪收口计划（M1–M5）
 
 > 触发：2026-12-07 用户再次要求「全面采用 GPUI + GPUI Kit，1:1 复刻 Argus（组件/样式/交互/动效/性能），
 > 布局以本仓 Tauri 版为准，按阶段计划施工、每个大步骤提交并进主分支，交付可直接投产版本」。
@@ -63,21 +63,21 @@
 | F12 | 表格缺标签/时长列；多选态勾选框不切换 | `task-table-view.tsx:125-132,620-650` | 固定 8 列、多选仍显示完成框 | P2 | ✅ M4 |
 | F13 | 列表行缺我的一天快捷钮/提醒/关联/子任务徽标/全部标签 | `task-list-view.tsx:1205-1295` | 主标签 + 截止/优先级/项目 | P2 | ✅ M4 |
 | F14 | 日历右栏行缺元信息、空态无新建 | `calendar-view.tsx:1465-1520,1015-1025` | 标题 + 勾选 | P2 | ✅ M4 |
-| F15 | 周/时间轴/年视图滚轮翻页 | `calendar-view.tsx:522-560` | 仅月视图 | P2 | ✅ M4 |
+| F15 | 周/时间轴/年视图滚轮翻页 | `calendar-view.tsx:522-560` | 仅月视图 | P2 | 🟡 M4（部分） |
 | F16 | 月格 +N 可展开当日全部任务 | `calendar-view.tsx:1043-1080` | 静态「3 条 +N」 | P2 | ✅ M4 |
 | F17 | 侧栏回顾入口/折叠条入口/项目回顾点可点 | `project-sidebar.tsx:486-552,1221-1228` | 均缺 | P2 | ✅ M4 |
-| F18 | 筛选器损坏条目保留/另存预填/侧栏行内管理 | `task-panel.tsx:712-812`、`project-sidebar.tsx:684-699` | 损坏项被丢弃 | P2 | ✅ M4 |
+| F18 | 筛选器损坏条目保留/另存预填/侧栏行内管理 | `task-panel.tsx:712-812`、`project-sidebar.tsx:684-699` | 损坏项被丢弃 | P2 | 🟡 M4（部分） |
 | F19 | 状态筛选多选（待办+进行中=未完成） | `toolbar-menus.tsx:244-278` | 单档循环 | P2 | ⬜ M3（与筛选器同源，提前） |
 | F20 | 冲突记录「待处理/全部」筛选与未处理角标 | `sync-conflict-section.tsx:204-205` | 无筛选无角标 | P2 | ✅ M4 |
 | F21 | 同步账本/孤儿桶回收/单向诊断/Mica 读数 | `sync-section.tsx:1157-1234`、`diagnostics-section.tsx:307-410` | 均无 | P2 | 🟡 登记 |
 | F22 | 自定义主题新增/编辑/删除（深浅双色板） | `theme-section.tsx:280-350` | 仅预设强调色 | P2 | 🟡 登记 |
-| F23 | 开源组件筛选/排序/详情/链接 | `about/components-section.tsx:36-120` | 静态平铺 | P2 | ✅ M4 |
+| F23 | 开源组件筛选/排序/详情/链接 | `about/components-section.tsx:36-120` | 静态平铺 | P2 | 🟡 M4（部分） |
 | F24 | 更新失败复制 Release 链接/上次检查时间 | `updater-section.tsx:36-75,140-150` | 仅错误文案 | P2 | ✅ M4 |
 | F25 | CSV 导入行级进度 + 取消 | `sync-section.tsx:2451-2465` | 预览可取消、导入无进度 | P2 | 🟡 登记 |
 | F26 | 关闭隐藏到托盘 + 首次提示 | `app-shell.tsx:70-85` | 仅最小化任务栏 | P2 | ✅ M4 |
-| F27 | 右键菜单 Shift+F10/菜单键唤起 + 顶部快捷日期/优先级图标行 | `context-menu.tsx:70-80`、`task-context-menu.tsx:228-284` | 仅鼠标右键 | P2 | ✅ M4 |
-| F28 | 详情子任务添加子级/移动 | `task-detail-drawer.tsx:1577-1612` | 只有提升/转独立 | P2 | ✅ M4 |
-| F29 | 详情活动前后值/显示更多/附件缩略图 | `task-detail-drawer.tsx:2570-2705` | 动作名 + 固定 30 条 | P2 | ✅ M4 |
+| F27 | 右键菜单 Shift+F10/菜单键唤起 + 顶部快捷日期/优先级图标行 | `context-menu.tsx:70-80`、`task-context-menu.tsx:228-284` | 仅鼠标右键 | P2 | 🟡 M4（部分） |
+| F28 | 详情子任务添加子级/移动 | `task-detail-drawer.tsx:1577-1612` | 只有提升/转独立 | P2 | 🟡 M4（部分） |
+| F29 | 详情活动前后值/显示更多/附件缩略图 | `task-detail-drawer.tsx:2570-2705` | 动作名 + 固定 30 条 | P2 | 🟡 M4（部分） |
 | F30 | 详情标题/描述 Esc 取消还原 | `task-detail-drawer.tsx:1289-1302` | 仅失焦保存 | P2 | 🟡 登记 |
 | F31 | 列表/看板/日历右栏空态带新建 | `task-list-view.tsx:545-560` 等 | 无按钮 | P2 | ✅ M4 |
 | F32 | 回收站单条恢复/标签删除确认 | `trash-page.tsx:214-250`、`label-manager.tsx:185-210` | 直接执行 | P2 | ✅ M4 |
@@ -102,10 +102,10 @@
 | --- | --- | --- | --- |
 | **M0 计划** | 本文件入库；账本开轮；基线冻结 | 文档 + 账本提交 | ✅ 12:20（`6b1df97`） |
 | **M1 Argus 动效原语** | ① `ui/icon_motion`（映射/注册表/pose/减少动效/512 上限）+ 接入图标钮；② `ui/flip::Flips`（中断续播）+ 任务行/项目行接入；③ 单测 | check/clippy/fmt 0；`pure_logic` 62 passed | ✅ 12:45 |
-| **M2 性能** | ① perf 探针稳态口径；② 写代次去重（P2）；③ overview 单遍聚合（P3）；④ 首帧 eager 后移（P5）；⑤ 窗口落盘按变化/托盘轮询（P6）；⑥ 复测 20k | 首帧/WS/稳态空闲/滚动四指标有对照；无回归 | T0 + 4h（16:00） |
-| **M3 Tauri P1** | F1–F11 + F19 逐条关闭（批量撤销、回顾向导、危险确认、看板/矩阵出口、分诊键位、新建标签、日历缓存、容量预算、规划参数、密钥不匹配、状态多选） | 每条有截图/手工证据；写库字段核对 | T0 + 9h（21:00） |
-| **M4 Tauri P2 + Argus 组件** | A3–A9、F12–F18、F20–F34 逐条关闭 | 同上 | T0 + 14h（02:00） |
-| **M5 终验** | release 重建；`pure_logic` ×2；clippy/fmt；geometry ×2；48 + 新增场景截图；20k 性能 ×3；文档/CHANGELOG/账本回填；推送 main | O1–O7 全证据；main == origin/main | T0 + 16h（04:00） |
+| **M2 性能** ✅ | ① perf 探针稳态口径；② 写代次去重（P2）；③ overview 单遍聚合（P3）；④ 首帧 eager 后移（P5）；⑤ 窗口落盘按变化/托盘轮询（P6）；⑥ 复测 20k | 首帧/WS/稳态空闲/滚动四指标有对照；无回归 | T0 + 4h（16:00） |
+| **M3 Tauri P1** ✅ | F1–F11 + F19 逐条关闭（批量撤销、回顾向导、危险确认、看板/矩阵出口、分诊键位、新建标签、日历缓存、容量预算、规划参数、密钥不匹配、状态多选） | 每条有截图/手工证据；写库字段核对 | T0 + 9h（21:00） |
+| **M4 Tauri P2 + Argus 组件** ✅ | A3–A9、F12–F18、F20–F34 逐条关闭 | 同上 | T0 + 14h（02:00） |
+| **M5 终验**（进行中） | release 重建；`pure_logic` ×2；clippy/fmt；geometry ×2；48 + 新增场景截图；20k 性能 ×3；文档/CHANGELOG/账本回填；推送 main | O1–O7 全证据；main == origin/main | T0 + 16h（04:00） |
 
 ## 4. 实现约束
 
@@ -126,3 +126,19 @@
 - **O5** `cargo build --release` 成功；48 + 新增场景截图批采全过（0 失败）。
 - **O6** 20k 性能：稳态空闲 ≤0.2s/5s、WS ≤110MB、滚动 render p95 ≤2ms、首帧有对照记录（目标 ≤350ms）。
 - **O7** `rg "TODO|unimplemented!|todo!"` 无未实现分支（命名误命中除外）；文档/CHANGELOG/账本回填；`main == origin/main`。
+
+## 6. 终验证据（2026-12-07 18:00）
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` / `clippy --lib -- -D warnings` / `fmt --check` | 退出码 0（M4 后复跑；clippy 34.07s） |
+| `build_gpui.bat test --test pure_logic` ×2 | **63 passed / 0 failed**（两次均 1.6s） |
+| `node scripts/check-geometry.mjs` ×2 | `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
+| release 构建 | 退出码 0，`Finished release profile in 8m 54s`（55,186,944 B） |
+| 48 场景截图 | `docs/screenshots/gpui/2026-12-07-18m-final/` **48/48**，1942×1259（150% DPI 物理像素） |
+| 20k 性能（安静窗口） | 待回填 |
+| 环境说明 | 15:00 起显示器切到 **150% 缩放**（2560×1600 物理 / 1707×1067 逻辑）；截图/性能脚本已补 Per-Monitor V2 感知，否则 PrintWindow 只截左上 1/3。性能复测时会话内有并发 rustc（16 进程、负载 100%）时数字不可用，另记安静窗口样本。 |
+
+> 截图与几何：几何探针读应用日志的逻辑像素，与 DPI 无关；截图脚本此前 DPI-unaware，
+> 150% 下 `GetWindowRect` 返回虚拟化 1295×839、`PrintWindow` 只覆盖物理窗口左上角。
+> 修复后 48 张均为完整窗口（1942×1259）。

@@ -16,6 +16,19 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# 截图脚本必须 Per-Monitor V2 感知：否则 150% 缩放下 GetWindowRect/PrintWindow
+# 只按虚拟化尺寸截取窗口左上角，相当于把物理渲染裁掉 1/3（2026-12-07 踩坑）。
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class OrbitDpi {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+}
+"@
+if (-not [OrbitDpi]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))) {
+    # -4 = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2；老系统退回系统级感知。
+    [OrbitDpi]::SetProcessDpiAwarenessContext([IntPtr]::new(-2)) | Out-Null
+}
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
