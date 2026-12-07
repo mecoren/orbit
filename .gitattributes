@@ -1,0 +1,5 @@
+# sqlx 迁移文件按**字节**参与 SHA-384 校验和；Windows 的 core.autocrlf
+# 会把同一份迁移在 checkout 时换成 CRLF，导致“已应用的迁移被判定为修改”
+# （2026-12-07 实测：0003 在 11-27 以 CRLF 应用，LF 构建启动即报 migration 3
+# was previously applied but has been modified）。固定 LF，禁止 EOL 转换。
+*.sql text eol=lf
