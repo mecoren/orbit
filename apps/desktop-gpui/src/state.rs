@@ -306,6 +306,14 @@ pub struct Prefs {
     /// 看板分组维度（React 侧是组件 state，GPUI 单壳持久化更贴合
     /// 「关掉再开还是同一个分组」的使用预期）。
     pub kanban_group: crate::kanban_group::GroupBy,
+    /// 侧栏展开宽度（150–320；None = 默认 184）。
+    pub sidebar_width: Option<f32>,
+    /// 表格列宽（项目/标签/开始/截止/时长；None = 默认常量）。
+    pub table_column_widths: Option<Vec<f32>>,
+    /// 表格列顺序（None = 默认顺序）。
+    pub table_column_order: Option<Vec<String>>,
+    /// 表格隐藏列（None = 全显示）。
+    pub table_hidden_columns: Option<Vec<String>>,
 }
 
 impl Default for Prefs {
@@ -317,6 +325,10 @@ impl Default for Prefs {
             hide_done: true,
             sidebar_collapsed: None,
             kanban_group: crate::kanban_group::GroupBy::Project,
+            sidebar_width: None,
+            table_column_widths: None,
+            table_column_order: None,
+            table_hidden_columns: None,
         }
     }
 }
@@ -330,6 +342,10 @@ impl Prefs {
             hide_done: settings.hide_done,
             sidebar_collapsed: settings.sidebar_collapsed,
             kanban_group: crate::kanban_group::GroupBy::from_key(&settings.kanban_group),
+            sidebar_width: settings.sidebar_width,
+            table_column_widths: settings.table_column_widths.clone(),
+            table_column_order: settings.table_column_order.clone(),
+            table_hidden_columns: settings.table_hidden_columns.clone(),
         }
     }
 
@@ -340,6 +356,10 @@ impl Prefs {
         settings.hide_done = self.hide_done;
         settings.sidebar_collapsed = self.sidebar_collapsed;
         settings.kanban_group = self.kanban_group.key().to_string();
+        settings.sidebar_width = self.sidebar_width;
+        settings.table_column_widths = self.table_column_widths.clone();
+        settings.table_column_order = self.table_column_order.clone();
+        settings.table_hidden_columns = self.table_hidden_columns.clone();
     }
 
     /// 持久化：只改偏好字段，保留外观字段。

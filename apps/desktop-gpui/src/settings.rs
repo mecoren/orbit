@@ -63,6 +63,29 @@ pub struct Settings {
     pub capacity_minutes: Option<i64>,
     /// 首次「关闭到托盘」系统提示是否已展示。
     pub tray_hint_shown: bool,
+    /// 自定义主题（名称 + 强调色 + 明暗基底；F22，与 Tauri `CustomTheme` 同构）。
+    pub custom_themes: Vec<CustomTheme>,
+    /// 当前激活的自定义主题 id（None = 未选；手动改主题/强调色会清空）。
+    pub current_custom_theme_id: Option<String>,
+    /// 侧栏展开宽度（150–320；None = 默认 184；A8）。
+    pub sidebar_width: Option<f32>,
+    /// 表格列宽（项目/标签/开始/截止/时长；None = 默认常量；A3）。
+    pub table_column_widths: Option<Vec<f32>>,
+    /// 表格列顺序（列 key 数组；缺省 = 项目/标签/开始/截止/时长）。
+    pub table_column_order: Option<Vec<String>>,
+    /// 表格隐藏列（列 key 数组；标题/操作列不可隐藏）。
+    pub table_hidden_columns: Option<Vec<String>>,
+}
+
+/// 自定义主题：单强调色 + 明暗基底（对齐 Tauri `color-theme.ts::CustomTheme`）。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    /// `#RRGGBB`
+    pub accent: String,
+    /// `dark` / `light`
+    pub mode: String,
 }
 
 impl Default for Settings {
@@ -88,6 +111,12 @@ impl Default for Settings {
             sync_on_exit: true,
             capacity_minutes: None,
             tray_hint_shown: false,
+            custom_themes: Vec::new(),
+            current_custom_theme_id: None,
+            sidebar_width: None,
+            table_column_widths: None,
+            table_column_order: None,
+            table_hidden_columns: None,
         }
     }
 }

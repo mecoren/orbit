@@ -26,6 +26,7 @@ pub mod i18n;
 pub mod kanban_group;
 pub mod logic;
 pub mod lunar;
+pub mod mica;
 pub mod project_tree;
 pub mod quick_add;
 pub mod reminder;

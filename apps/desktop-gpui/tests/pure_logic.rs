@@ -1224,3 +1224,41 @@ fn capacity_hint_matches_tauri_wording() {
     assert_eq!(capacity_hint(200, Some(200)), "今日已排 3h20m · 已排满");
     assert_eq!(capacity_hint(90, Some(480)), "今日已排 1h30m / 预算 8h");
 }
+
+#[test]
+fn mica_build_threshold_matches_windows_11_21h2() {
+    assert!(!orbit_gpui::mica::mica_supported_for_build(21999));
+    assert!(orbit_gpui::mica::mica_supported_for_build(22000));
+    assert!(orbit_gpui::mica::mica_supported_for_build(26100));
+}
+
+#[test]
+fn settings_custom_theme_and_table_layout_roundtrip() {
+    use orbit_gpui::settings::{CustomTheme, Settings};
+    let mut settings = Settings::default();
+    settings.custom_themes.push(CustomTheme {
+        id: "custom-1".into(),
+        name: "海盐蓝".into(),
+        accent: "#0EA5E9".into(),
+        mode: "dark".into(),
+    });
+    settings.current_custom_theme_id = Some("custom-1".into());
+    settings.sidebar_width = Some(240.);
+    settings.table_column_widths = Some(vec![120., 90., 70., 80., 60.]);
+    settings.table_column_order = Some(vec![
+        "duration".into(),
+        "project".into(),
+        "labels".into(),
+        "start".into(),
+        "due".into(),
+    ]);
+    settings.table_hidden_columns = Some(vec!["labels".into()]);
+    let json = serde_json::to_string(&settings).unwrap();
+    let back: Settings = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.custom_themes, settings.custom_themes);
+    assert_eq!(back.current_custom_theme_id.as_deref(), Some("custom-1"));
+    assert_eq!(back.sidebar_width, Some(240.));
+    assert_eq!(back.table_column_widths, settings.table_column_widths);
+    assert_eq!(back.table_column_order, settings.table_column_order);
+    assert_eq!(back.table_hidden_columns, settings.table_hidden_columns);
+}

@@ -29,6 +29,7 @@ const CHEVRON: f32 = 12.;
 const INSET: f32 = 4.;
 const MIN_WIDTH: f32 = 220.;
 const SEPARATOR: f32 = 9.;
+const ICON_ROW: f32 = 36.;
 const MARGIN: f32 = 8.;
 const ENTER_MS: u64 = 167;
 const SUBMENU_DELAY_MS: u64 = 250;
@@ -36,7 +37,51 @@ const SUBMENU_DELAY_MS: u64 = 250;
 /// 菜单项回调：拿窗口与 App（通常是 `WeakEntity<OrbitApp>` 包一层）。
 pub type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 一个菜单项（叶子/子菜单/分隔线）。
+/// 菜单顶部图标行按钮（快捷日期/优先级，对标 TickTick 右键顶部段）。
+#[derive(Clone)]
+pub struct MenuIconButton {
+    icon: SharedString,
+    label: SharedString,
+    color: Option<Hsla>,
+    checked: bool,
+    disabled: bool,
+    action: Option<MenuAction>,
+}
+
+impl MenuIconButton {
+    pub fn new(icon: &'static str, label: impl Into<SharedString>) -> Self {
+        Self {
+            icon: icon.into(),
+            label: label.into(),
+            color: None,
+            checked: false,
+            disabled: false,
+            action: None,
+        }
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_click(mut self, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+        self
+    }
+}
+
+/// 一个菜单项（叶子/子菜单/分隔线/图标行）。
 #[derive(Clone)]
 pub struct MenuItem {
     label: SharedString,
@@ -47,6 +92,7 @@ pub struct MenuItem {
     danger: bool,
     separator: bool,
     children: Vec<MenuItem>,
+    icon_row: Vec<MenuIconButton>,
     action: Option<MenuAction>,
 }
 
@@ -61,6 +107,7 @@ impl MenuItem {
             danger: false,
             separator: false,
             children: Vec::new(),
+            icon_row: Vec::new(),
             action: None,
         }
     }
@@ -75,8 +122,19 @@ impl MenuItem {
             danger: false,
             separator: true,
             children: Vec::new(),
+            icon_row: Vec::new(),
             action: None,
         }
+    }
+
+    /// 顶部图标行（与普通行同宽；不参与 hover 高亮与键盘选中）。
+    pub fn icon_row(mut self, icons: Vec<MenuIconButton>) -> Self {
+        self.icon_row = icons;
+        self
+    }
+
+    fn is_icon_row(&self) -> bool {
+        !self.icon_row.is_empty()
     }
 
     pub fn icon(mut self, path: &'static str, color: Hsla) -> Self {
@@ -178,6 +236,12 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
         tops.push(y);
         if item.separator {
             y += SEPARATOR;
+            continue;
+        }
+        if item.is_icon_row() {
+            let row = 2. * GAP + item.icon_row.len() as f32 * 34.;
+            widest = widest.max(row + 2. * (INSET + 1.));
+            y += ICON_ROW;
             continue;
         }
         let mut row = GAP + ICON + GAP + width(&item.label, text) + GAP;
@@ -326,7 +390,7 @@ impl MenuHost {
         let Some(item) = state.items.get(index) else {
             return;
         };
-        if item.disabled || item.separator {
+        if item.disabled || item.separator || item.is_icon_row() {
             return;
         }
         if !item.children.is_empty() {
@@ -479,6 +543,7 @@ impl MenuHost {
             if let Some(item) = state.items.get(index as usize)
                 && !item.separator
                 && !item.disabled
+                && !item.is_icon_row()
             {
                 state.active = Some(index as usize);
                 state.sub = None;
@@ -531,6 +596,8 @@ impl MenuHost {
                     self.activate(index, window, cx);
                 }
             }
+            // K12：菜单独占键盘，Tab 不把焦点漏到背后的页面控件。
+            "tab" => self.close(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -559,6 +626,56 @@ impl MenuHost {
                         .bg(p.stroke)
                         .into_any_element(),
                 );
+                continue;
+            }
+            if item.is_icon_row() {
+                let mut row = div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(2.))
+                    .h(px(ICON_ROW))
+                    .px(px(GAP))
+                    .w_full();
+                for button in &item.icon_row {
+                    let icon = button.icon.clone();
+                    let label = button.label.clone();
+                    let color =
+                        button
+                            .color
+                            .unwrap_or(if button.checked { p.accent } else { p.muted });
+                    let action = button.action.clone();
+                    let disabled = button.disabled;
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("menu-icon-{}", button.label)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(32.))
+                            .rounded(px(theme::RADIUS))
+                            .role(Role::Button)
+                            .aria_label(label)
+                            .when(button.checked, |style| style.bg(p.accent_soft()))
+                            .when(!disabled, |style| {
+                                style
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(p.hover))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close(cx);
+                                            if let Some(action) = action.clone() {
+                                                action(window, cx);
+                                            }
+                                        },
+                                    ))
+                            })
+                            .when(disabled, |style| style.opacity(0.4))
+                            .child(widgets::icon(icon, ICON, color)),
+                    );
+                }
+                rows.push(row.into_any_element());
                 continue;
             }
             let lit =

@@ -17,6 +17,8 @@ pub mod icon_motion;
 pub mod menu;
 pub mod motion;
 pub mod segmented;
+pub mod select;
+pub mod settings;
 pub mod shell;
 pub mod spinner;
 pub mod toast;

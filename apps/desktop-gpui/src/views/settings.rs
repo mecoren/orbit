@@ -37,6 +37,10 @@ use tokio::runtime::Handle;
 use crate::service;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
+use crate::ui::settings::{
+    LABEL_WIDTH, ROW_HEIGHT, SECTION_TITLE_SIZE, card_footer, card_header, card_header_with_badge,
+    empty_row, info_row, label_cell, message_line, row_frame, section_subtitle,
+};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
 
@@ -58,16 +62,20 @@ struct PendingRestore {
     label: String,
 }
 
+/// 自定义主题编辑器草稿（新增 / 编辑共用；保存前不写设置）。
+struct ThemeDraft {
+    editing_id: Option<String>,
+    name: Entity<InputState>,
+    /// 强调色 HEX 输入（预设色点与手输共用同一份）。
+    accent_input: Entity<InputState>,
+    accent: String,
+    mode: String,
+}
+
 /// 左栏宽度（任务规格：180px）。
 const NAV_WIDTH: f32 = 184.0;
 /// 右侧内容区最大宽度。
 const CONTENT_MAX_WIDTH: f32 = 720.0;
-/// 分区卡标题字号（任务规格 18；tokens 无 18 档）。
-const SECTION_TITLE_SIZE: f32 = 18.0;
-/// 设置行高（任务规格 44）。
-const ROW_HEIGHT: f32 = 44.0;
-/// 行标题列宽。
-const LABEL_WIDTH: f32 = 132.0;
 /// 分段选择器单段高度。
 const SEGMENT_HEIGHT: f32 = 26.0;
 
@@ -279,6 +287,10 @@ pub struct SettingsPage {
     palette: PaletteId,
     /// 当前已载入的设置（外观/待办分区直接读写它并落盘）。
     settings: Settings,
+    /// 自定义主题编辑器（Some = 展开；新增/编辑共用）。
+    theme_editor: Option<ThemeDraft>,
+    /// 待删除的自定义主题 id（行内二次确认）。
+    confirm_delete_theme: Option<String>,
     /// 当前选中的分区。
     section: SettingsSection,
     /// 分区搜索框（只过滤左侧导航，不改变当前内容）。
@@ -332,6 +344,21 @@ pub struct SettingsPage {
     csv_import_preset: String,
     csv_import_preview: Option<orbit_core::api::csv_import_api::CsvImportPreview>,
     csv_import_busy: bool,
+    /// 可取消导入任务的 id 与最近一次进度快照（F25）。
+    csv_job_id: Option<String>,
+    csv_job: Option<orbit_core::api::csv_import_api::ImportJobStatus>,
+    /// 同步账本（`sync_state.json` 只读快照；展开才拉取）。
+    sync_ledger: Option<orbit_core::cloud_sync::state::SyncState>,
+    sync_ledger_open: bool,
+    sync_ledger_loaded: bool,
+    sync_ledger_failed: bool,
+    /// 单向同步排障进行中的模式（"push" / "pull"）。
+    diag_sync_busy: Option<&'static str>,
+    /// 孤儿数据桶回收：行内确认与忙碌态。
+    confirm_chunk_gc: bool,
+    chunk_gc_busy: bool,
+    /// Mica 链路读数（进入诊断分区时采集一次，点刷新重采）。
+    mica: Option<crate::mica::MicaReadout>,
     /// 数据库维护的破坏性确认态。
     confirm_maintenance: bool,
     /// 云端孤儿附件扫描结果（None = 未扫描）。
@@ -533,10 +560,12 @@ impl SettingsPage {
             cx.new(|cx| InputState::new(window, cx).placeholder("截止偏移天数（可选）"));
         let template_subtasks =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("子任务，每行一条（可选）"));
-        Self {
+        let mut page = Self {
             service: handle,
             palette,
             settings,
+            theme_editor: None,
+            confirm_delete_theme: None,
             section: std::env::var("ORBIT_START_SETTINGS_SECTION")
                 .ok()
                 .and_then(|value| match value.as_str() {
@@ -646,6 +675,16 @@ impl SettingsPage {
             csv_import_preset: "orbit".into(),
             csv_import_preview: None,
             csv_import_busy: false,
+            csv_job_id: None,
+            csv_job: None,
+            sync_ledger: None,
+            sync_ledger_open: false,
+            sync_ledger_loaded: false,
+            sync_ledger_failed: false,
+            diag_sync_busy: None,
+            confirm_chunk_gc: false,
+            chunk_gc_busy: false,
+            mica: Some(crate::mica::collect()),
             confirm_maintenance: false,
             cloud_unused: None,
             cloud_unused_busy: false,
@@ -660,7 +699,16 @@ impl SettingsPage {
             confirm_clear_conflicts: false,
             conflicts_pending_only: true,
             subscriptions: vec![section_search_sub],
+        };
+        // 验收钩子（只读环境变量，与 ORBIT_START_* 同族）：
+        // 让截图批采能展开同步账本/自定义主题编辑器。
+        if std::env::var_os("ORBIT_START_SYNC_LEDGER").is_some() {
+            page.sync_ledger_open = true;
         }
+        if std::env::var_os("ORBIT_START_THEME_EDITOR").is_some() {
+            page.open_theme_editor(None, window, cx);
+        }
+        page
     }
 
     /// 宿主在启动成功后注入连接池与同步单例。
@@ -675,9 +723,20 @@ impl SettingsPage {
             SettingsSection::Templates => self.load_templates(cx),
             SettingsSection::SyncConflicts => self.load_conflicts(cx),
             SettingsSection::Notifications => self.load_notifications(cx),
-            SettingsSection::Diagnostics => self.load_diagnostics(cx),
+            SettingsSection::Diagnostics => {
+                self.load_diagnostics(cx);
+                self.refresh_mica(cx);
+            }
             SettingsSection::Backup => self.load_backups(cx),
             _ => {}
+        }
+        self.maybe_load_ledger(cx);
+    }
+
+    /// 账本已在 UI 展开且引擎就绪时补拉一次（截图钩子 / 先开设置页再注入引擎）。
+    fn maybe_load_ledger(&mut self, cx: &mut Context<Self>) {
+        if self.sync_ledger_open && self.engine.is_some() && !self.sync_ledger_loaded {
+            self.load_sync_ledger(cx);
         }
     }
 
@@ -692,6 +751,7 @@ impl SettingsPage {
         self.crypto_version = service::sync_crypto_meta_version(&crypto).ok().flatten();
         self.crypto = Some(crypto);
         self.engine = Some(engine);
+        self.maybe_load_ledger(cx);
         cx.notify();
     }
 
@@ -747,7 +807,10 @@ impl SettingsPage {
                 SettingsSection::Templates => self.load_templates(cx),
                 SettingsSection::SyncConflicts => self.load_conflicts(cx),
                 SettingsSection::Notifications => self.load_notifications(cx),
-                SettingsSection::Diagnostics => self.load_diagnostics(cx),
+                SettingsSection::Diagnostics => {
+                    self.load_diagnostics(cx);
+                    self.refresh_mica(cx);
+                }
                 _ => {}
             }
             cx.notify();
@@ -1349,7 +1412,7 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 执行 CSV 导入（确认后）；完成后关闭预览并提示统计。
+    /// 执行 CSV 导入（确认后）：启动可取消任务，150ms 轮询行级进度。
     fn execute_csv_import(&mut self, cx: &mut Context<Self>) {
         let (Some(pool), Some((name, content))) = (self.pool.clone(), self.csv_import_file.clone())
         else {
@@ -1358,23 +1421,26 @@ impl SettingsPage {
         let preset = self.csv_import_preset.clone();
         let handle = self.service.clone();
         self.csv_import_busy = true;
+        self.csv_job = None;
         cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move { service::execute_csv_import(&pool, &content, &preset).await })
+            let started = handle
+                .spawn(async move {
+                    orbit_core::api::csv_import_api::start_csv_import_job(pool, content, preset)
+                        .map_err(|error| error.to_string())
+                })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                this.csv_import_busy = false;
-                match result {
-                    Ok(stats) => {
-                        this.csv_import_file = None;
-                        this.csv_import_preview = None;
-                        this.section_message = Some(format!(
-                            "「{name}」导入完成：成功 {} / 跳过 {} / 失败 {}",
-                            stats.success, stats.skipped, stats.failed
-                        ));
+            this.update(cx, move |this, cx| {
+                match started {
+                    Ok(job_id) => {
+                        this.csv_job_id = Some(job_id.clone());
+                        this.section_message = Some(format!("正在导入「{name}」…"));
+                        this.poll_csv_job(job_id, cx);
                     }
-                    Err(error) => this.section_message = Some(error),
+                    Err(error) => {
+                        this.csv_import_busy = false;
+                        this.section_message = Some(error);
+                    }
                 }
                 cx.notify();
             })
@@ -1383,11 +1449,107 @@ impl SettingsPage {
         .detach();
     }
 
+    /// 轮询导入任务；终态后清理任务条目并关闭预览。
+    fn poll_csv_job(&mut self, job_id: String, cx: &mut Context<Self>) {
+        let poll_id = job_id.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let status = orbit_core::api::csv_import_api::csv_import_job_status(&job_id);
+                let keep_polling = this
+                    .update(cx, |this, cx| {
+                        // 预览被手动关闭/换了一次导入：停止旧任务轮询（任务本身继续写库）。
+                        if this.csv_job_id.as_deref() != Some(poll_id.as_str()) {
+                            return false;
+                        }
+                        match status {
+                            Ok(status) => {
+                                let finished = status.finished;
+                                this.csv_job = Some(status.clone());
+                                if finished {
+                                    this.finish_csv_job(status, cx);
+                                }
+                                !finished
+                            }
+                            Err(error) => {
+                                this.csv_import_busy = false;
+                                this.csv_job_id = None;
+                                this.section_message = Some(error.to_string());
+                                cx.notify();
+                                false
+                            }
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_polling {
+                    orbit_core::api::csv_import_api::csv_import_job_drop(&job_id);
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 导入终态：统计/取消/失败三种文案；成功或取消都关闭预览并刷新宿主。
+    fn finish_csv_job(
+        &mut self,
+        status: orbit_core::api::csv_import_api::ImportJobStatus,
+        cx: &mut Context<Self>,
+    ) {
+        self.csv_import_busy = false;
+        self.csv_job_id = None;
+        let name = self
+            .csv_import_file
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_else(|| "CSV".to_string());
+        if status.cancelled {
+            self.csv_import_file = None;
+            self.csv_import_preview = None;
+            self.section_message = Some(format!(
+                "已取消「{name}」导入：已处理 {} 行（已写入的行保留）",
+                status.processed
+            ));
+            cx.emit(SettingsEvent::DataChanged);
+        } else if let Some(error) = status.error {
+            self.section_message = Some(format!("「{name}」导入失败：{error}"));
+        } else if let Some(stats) = status.stats {
+            self.csv_import_file = None;
+            self.csv_import_preview = None;
+            self.section_message = Some(format!(
+                "「{name}」导入完成：成功 {} / 跳过 {} / 失败 {}",
+                stats.success, stats.skipped, stats.failed
+            ));
+            cx.emit(SettingsEvent::DataChanged);
+        } else {
+            self.section_message = Some(format!("「{name}」导入结束（无统计）"));
+        }
+        cx.notify();
+    }
+
+    /// 请求取消导入任务（行边界生效，已写入的行保留）。
+    fn cancel_csv_job(&mut self, cx: &mut Context<Self>) {
+        let Some(job_id) = self.csv_job_id.clone() else {
+            return;
+        };
+        match orbit_core::api::csv_import_api::csv_import_job_cancel(&job_id) {
+            Ok(()) => {
+                self.section_message = Some("已请求取消，当前行写完后停止".into());
+            }
+            Err(error) => self.section_message = Some(format!("取消失败：{error}")),
+        }
+        cx.notify();
+    }
+
     /// 关闭 CSV 导入预览。
     fn cancel_csv_import(&mut self, cx: &mut Context<Self>) {
         self.csv_import_file = None;
         self.csv_import_preview = None;
         self.csv_import_busy = false;
+        self.csv_job = None;
+        self.csv_job_id = None;
         cx.notify();
     }
 
@@ -1499,6 +1661,132 @@ impl SettingsPage {
         .detach();
     }
 
+    /// 展开/收起同步账本；首次展开（或上次失败）时重新读取。
+    fn toggle_sync_ledger(&mut self, cx: &mut Context<Self>) {
+        self.sync_ledger_open = !self.sync_ledger_open;
+        if self.sync_ledger_open && (!self.sync_ledger_loaded || self.sync_ledger_failed) {
+            self.load_sync_ledger(cx);
+        }
+        cx.notify();
+    }
+
+    /// 读取本地同步账本（`sync_state.json`；只读，不触发网络）。
+    fn load_sync_ledger(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            self.sync_ledger_failed = true;
+            self.sync_ledger_loaded = true;
+            cx.notify();
+            return;
+        };
+        match service::sync_state(&engine) {
+            Ok(state) => {
+                self.sync_ledger = Some(state);
+                self.sync_ledger_failed = false;
+            }
+            Err(error) => {
+                self.sync_ledger = None;
+                self.sync_ledger_failed = true;
+                self.section_message = Some(format!("读取同步账本失败：{error}"));
+            }
+        }
+        self.sync_ledger_loaded = true;
+        cx.notify();
+    }
+
+    /// 单向同步排障：仅推送 / 先拉后推（不要当常规同步入口）。
+    fn run_diag_sync(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        if self.diag_sync_busy.is_some() {
+            return;
+        }
+        let (Some(engine), Some(record)) = (self.engine.clone(), self.record.clone()) else {
+            self.section_message = Some("请先在同步分区保存云同步配置".into());
+            cx.notify();
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let handle = self.service.clone();
+        self.diag_sync_busy = Some(mode);
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    if mode == "push" {
+                        service::sync_push_only(&engine, &record, &data_dir).await
+                    } else {
+                        service::sync_pull_then_push(&engine, &record, &data_dir).await
+                    }
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.diag_sync_busy = None;
+                match result {
+                    Ok(summary) => this.section_message = Some(summary),
+                    Err(error) => this.section_message = Some(format!("诊断同步失败：{error}")),
+                }
+                if this.conflicts_loaded {
+                    this.load_conflicts(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 回收云端孤儿数据分桶（只动 `tables/`，24 小时窗口）。
+    fn run_chunk_gc(&mut self, cx: &mut Context<Self>) {
+        if self.chunk_gc_busy {
+            return;
+        }
+        let (Some(engine), Some(record)) = (self.engine.clone(), self.record.clone()) else {
+            self.section_message = Some("请先在同步分区保存云同步配置".into());
+            cx.notify();
+            return;
+        };
+        let handle = self.service.clone();
+        self.confirm_chunk_gc = false;
+        self.chunk_gc_busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::cloud_orphan_chunks_gc(&engine, &record).await })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.chunk_gc_busy = false;
+                match result {
+                    Ok(result) if result.deleted_buckets == 0 => {
+                        this.section_message = Some(
+                            "没有可回收的孤儿数据桶：清单仍引用的桶全部保留，24 小时内写入的桶留给下一轮"
+                                .into(),
+                        );
+                    }
+                    Ok(result) if !result.errors.is_empty() => {
+                        this.section_message = Some(format!(
+                            "已回收 {} 个孤儿分桶（部分失败：{}）",
+                            result.deleted_buckets, result.errors[0]
+                        ));
+                    }
+                    Ok(result) => {
+                        this.section_message =
+                            Some(format!("已回收 {} 个孤儿数据分桶", result.deleted_buckets));
+                    }
+                    Err(error) => {
+                        this.section_message = Some(format!("回收孤儿数据分桶失败：{error}"))
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 重采 Mica 读数（进入诊断/点刷新时调用；失败保持原值）。
+    fn refresh_mica(&mut self, cx: &mut Context<Self>) {
+        self.mica = Some(crate::mica::collect());
+        cx.notify();
+    }
+
     /// 通知分区数据：`notification_log` 最近 50 条。
     fn load_notifications(&mut self, cx: &mut Context<Self>) {
         if self.notifications_loaded {
@@ -1590,19 +1878,29 @@ impl SettingsPage {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, _cx| match loaded {
-                Ok(snapshot) => {
-                    this.diagnostics = Some(snapshot);
-                    this.diagnostics_loaded = true;
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(snapshot) => {
+                        this.diagnostics = Some(snapshot);
+                        this.diagnostics_loaded = true;
+                    }
+                    Err(error) => {
+                        this.diagnostics_loaded = false;
+                        this.section_message = Some(format!("采集诊断快照失败：{error}"));
+                    }
                 }
-                Err(error) => {
-                    this.diagnostics_loaded = false;
-                    this.section_message = Some(format!("采集诊断快照失败：{error}"));
-                }
+                cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// 诊断分区刷新：重采 core 快照与 Mica 读数。
+    fn refresh_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.diagnostics_loaded = false;
+        self.load_diagnostics(cx);
+        self.refresh_mica(cx);
     }
 
     /// 重新读取激活同步配置与加密状态。
@@ -2723,6 +3021,8 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.settings.theme_mode = mode.to_string();
+        // 手动切主题模式即退出「自定义主题」选中态（apply_custom_theme 会在调用后写回）。
+        self.settings.current_custom_theme_id = None;
         let dark = match mode {
             "dark" => true,
             "light" => false,
@@ -2760,9 +3060,148 @@ impl SettingsPage {
         let next = hex.map(str::to_string);
         if self.settings.accent_color != next {
             self.settings.accent_color = next.clone();
+            self.settings.current_custom_theme_id = None;
             self.persist(cx);
             cx.emit(SettingsEvent::AccentChanged(next));
         }
+    }
+
+    /// 打开自定义主题编辑器（`editing_id = None` 为新增）。
+    fn open_theme_editor(
+        &mut self,
+        editing_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = editing_id.as_ref().and_then(|id| {
+            self.settings
+                .custom_themes
+                .iter()
+                .find(|theme| &theme.id == id)
+                .cloned()
+        });
+        let (name, accent, mode) = match existing {
+            Some(theme) => (theme.name, theme.accent, theme.mode),
+            None => (
+                String::new(),
+                self.settings
+                    .accent_color
+                    .clone()
+                    .unwrap_or_else(|| "#0EA5E9".to_string()),
+                if self.settings.theme_mode == "light" {
+                    "light".to_string()
+                } else {
+                    "dark".to_string()
+                },
+            ),
+        };
+        let name_input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("主题名称，如：海盐蓝");
+            input.set_value(name, window, cx);
+            input
+        });
+        let accent_input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("#RRGGBB");
+            input.set_value(accent.clone(), window, cx);
+            input
+        });
+        let focus = name_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.theme_editor = Some(ThemeDraft {
+            editing_id,
+            name: name_input,
+            accent_input,
+            accent,
+            mode,
+        });
+        self.confirm_delete_theme = None;
+        cx.notify();
+    }
+
+    /// 保存自定义主题：新增或编辑后立即应用（模式 + 强调色一起切换）。
+    fn save_theme_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.theme_editor.as_ref() else {
+            return;
+        };
+        let name = draft.name.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.section_message = Some("主题名称不能为空".into());
+            cx.notify();
+            return;
+        }
+        let accent = draft.accent_input.read(cx).value().trim().to_string();
+        if settings::parse_hex_color(&accent).is_none() {
+            self.section_message = Some("强调色需为 #RRGGBB".into());
+            cx.notify();
+            return;
+        }
+        let mode = draft.mode.clone();
+        let editing_id = draft.editing_id.clone();
+        let theme = settings::CustomTheme {
+            id: editing_id
+                .clone()
+                .unwrap_or_else(|| format!("custom-{}", chrono::Local::now().timestamp_millis())),
+            name,
+            accent: if accent.starts_with('#') {
+                accent
+            } else {
+                format!("#{accent}")
+            },
+            mode,
+        };
+        if let Some(id) = editing_id {
+            if let Some(slot) = self
+                .settings
+                .custom_themes
+                .iter_mut()
+                .find(|item| item.id == id)
+            {
+                *slot = theme.clone();
+            }
+        } else {
+            self.settings.custom_themes.push(theme.clone());
+        }
+        self.theme_editor = None;
+        self.apply_custom_theme(&theme.id, window, cx);
+    }
+
+    /// 应用自定义主题：写模式 + 强调色并记为当前自定义主题。
+    fn apply_custom_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(theme) = self
+            .settings
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        let mode: &'static str = if theme.mode == "light" {
+            "light"
+        } else {
+            "dark"
+        };
+        self.choose_theme_mode(mode, window, cx);
+        self.settings.accent_color = Some(theme.accent.clone());
+        self.settings.current_custom_theme_id = Some(theme.id.clone());
+        self.persist(cx);
+        cx.emit(SettingsEvent::AccentChanged(Some(theme.accent)));
+        cx.notify();
+    }
+
+    /// 删除自定义主题；若删的是当前主题则清空选中与强调色。
+    fn delete_custom_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.settings.custom_themes.retain(|theme| theme.id != id);
+        if self.settings.current_custom_theme_id.as_deref() == Some(id) {
+            self.settings.current_custom_theme_id = None;
+            self.settings.accent_color = None;
+            self.persist(cx);
+            cx.emit(SettingsEvent::AccentChanged(None));
+        } else {
+            self.persist(cx);
+        }
+        self.confirm_delete_theme = None;
+        cx.notify();
     }
 
     /// 切换待办默认视图。
@@ -3837,6 +4276,22 @@ impl SettingsPage {
             "诊断",
             "排障用的只读快照：库体积、各同步表活行数、墓碑行数与附件缓存占用。全部在本机计算，不上报。",
         ));
+        card = card.child(
+            row_frame(p, false)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child("快照与 Mica 读数在本机采集"),
+                )
+                .child(
+                    widgets::button(p, "settings-diagnostics-refresh", "刷新", ButtonKind::Ghost)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.refresh_diagnostics(cx)
+                        })),
+                ),
+        );
         match &self.diagnostics {
             Some(snapshot) => {
                 card = card
@@ -3862,6 +4317,194 @@ impl SettingsPage {
                         )),
                         false,
                     ));
+                card = card.child(section_subtitle(p, "云端存储"));
+                if self.record.is_some() {
+                    card = card.child(
+                        row_frame(p, false)
+                            .child(label_cell(p, "孤儿数据桶"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(SPACE_MD))
+                                    .child(
+                                        div()
+                                            .text_size(crate::theme::font(FONT_TINY))
+                                            .text_color(p.muted)
+                                            .child(
+                                                "清单未引用、写入超 24 小时的分桶（只动 tables/）",
+                                            ),
+                                    )
+                                    .child(
+                                        widgets::button(
+                                            p,
+                                            "diagnostics-chunk-gc",
+                                            "回收孤儿数据桶",
+                                            ButtonKind::Secondary,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.confirm_chunk_gc = true;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                    );
+                    if self.confirm_chunk_gc {
+                        card = card.child(
+                    row_frame(p, false)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(crate::theme::font(FONT_SM))
+                                .text_color(p.danger)
+                                .child("确认回收孤儿数据分桶？只删除同步清单已不再引用、且写入超过 24 小时的 tables/ 分桶；附件对象不受影响。"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "diagnostics-chunk-gc-cancel",
+                                        "取消",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.confirm_chunk_gc = false;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "diagnostics-chunk-gc-confirm",
+                                        if self.chunk_gc_busy {
+                                            "回收中…"
+                                        } else {
+                                            "确认回收"
+                                        },
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.run_chunk_gc(cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                );
+                    }
+                    card = card.child(
+                row_frame(p, false)
+                    .child(label_cell(p, "单向同步"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_MD))
+                            .when_some(self.diag_sync_busy, |row, mode| {
+                                row.child(
+                                    div()
+                                        .text_size(crate::theme::font(FONT_TINY))
+                                        .text_color(p.muted)
+                                        .child(if mode == "push" {
+                                            "仅推送进行中…"
+                                        } else {
+                                            "先拉后推进行中…"
+                                        }),
+                                )
+                            })
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "diagnostics-sync-push",
+                                    "仅推送",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.run_diag_sync("push", cx)
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "diagnostics-sync-pull",
+                                    "先拉后推",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.run_diag_sync("pull", cx)
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+            .child(card_footer(
+                p,
+                "云端附件清理见「数据」分区。单向同步只用于判断卡在拉取还是推送，会跳过另一侧，不要当作常规同步使用；两项都需同步密码已解锁。",
+            ));
+                } else {
+                    card = card.child(empty_row(p, "尚未配置云同步（WebDAV / S3）"));
+                }
+
+                card = card.child(section_subtitle(p, "Mica 材质读数"));
+                if let Some(mica) = self.mica.clone() {
+                    card = card
+                        .child(info_row(
+                            p,
+                            "平台",
+                            SharedString::from(mica.platform),
+                            false,
+                        ))
+                        .child(info_row(
+                            p,
+                            "Windows 版本",
+                            SharedString::from(mica.windows_version.unwrap_or_else(|| "—".into())),
+                            false,
+                        ))
+                        .child(info_row(
+                            p,
+                            "Mica 支持",
+                            SharedString::from(match mica.mica_supported {
+                                Some(true) => "是（build ≥ 22000）",
+                                Some(false) => "否",
+                                None => "非 Windows / 未读取",
+                            }),
+                            false,
+                        ))
+                        .child(info_row(
+                            p,
+                            "系统透明效果",
+                            SharedString::from(match mica.transparency_enabled {
+                                Some(true) => "已开启",
+                                Some(false) => "已关闭（Mica 不会渲染）",
+                                None => "未读取",
+                            }),
+                            false,
+                        ))
+                        .child(info_row(
+                            p,
+                            "请求材质",
+                            SharedString::from(mica.requested),
+                            false,
+                        ))
+                        .child(info_row(p, "采集结果", SharedString::from(mica.note), true));
+                } else {
+                    card = card.child(empty_row(p, "尚未采集 Mica 读数，点刷新重试"));
+                }
+
                 let mut table = div().flex().flex_col();
                 for row in &snapshot.table_rows {
                     table = table.child(
@@ -3980,6 +4623,374 @@ impl SettingsPage {
             card = card.child(message_line(p, message));
         }
         card.into_any_element()
+    }
+
+    /// 自定义主题区（F22）：卡片网格 + 新增/编辑/删除（删除走行内确认）。
+    fn custom_themes_section(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let themes = self.settings.custom_themes.clone();
+        let current = self.settings.current_custom_theme_id.clone();
+        const THEME_ACCENTS: [(&str, &str); 7] = [
+            ("蓝", "#0067C0"),
+            ("青", "#0A8F8F"),
+            ("绿", "#2E9E5B"),
+            ("橙", "#D97706"),
+            ("红", "#C42B1C"),
+            ("紫", "#7C4DFF"),
+            ("粉", "#D6336C"),
+        ];
+
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .pt(px(SPACE_MD))
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(section_subtitle(p, "自定义主题"));
+        let mut grid = div().flex().flex_wrap().gap(px(SPACE_MD)).px(px(SPACE_LG));
+        for theme in &themes {
+            let selected = current.as_deref() == Some(theme.id.as_str());
+            let accent: Hsla = settings::parse_hex_color(&theme.accent)
+                .map(|value| Hsla::from(rgb(value)))
+                .unwrap_or(p.accent);
+            let base: Hsla = if theme.mode == "light" {
+                Hsla::from(rgb(0xFAFAFA))
+            } else {
+                Hsla::from(rgb(0x18181B))
+            };
+            let id_for_apply = theme.id.clone();
+            let id_for_edit = theme.id.clone();
+            let id_for_delete = theme.id.clone();
+            let mut card = div()
+                .id(SharedString::from(format!("theme-card-{}", theme.id)))
+                .w(px(168.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(8.))
+                .rounded(px(theme::RADIUS_MD))
+                .border_1()
+                .border_color(if selected { p.accent } else { p.stroke })
+                .bg(if selected { p.accent_soft() } else { p.control })
+                .cursor_pointer()
+                .hover(move |style| style.border_color(p.muted))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.apply_custom_theme(&id_for_apply, window, cx)
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .h(px(28.))
+                        .rounded(px(theme::RADIUS_SM))
+                        .overflow_hidden()
+                        .child(div().flex_1().bg(accent))
+                        .child(div().flex_1().bg(base)),
+                )
+                .child(
+                    div().flex().items_center().justify_between().child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(if selected { p.accent } else { p.ink })
+                            .child(theme.name.clone()),
+                    ),
+                );
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            SharedString::from(format!("theme-edit-{}", id_for_edit)),
+                            "icons/pencil.svg",
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.open_theme_editor(Some(id_for_edit.clone()), window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            SharedString::from(format!("theme-delete-{}", id_for_delete)),
+                            icons::TRASH,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.confirm_delete_theme = Some(id_for_delete.clone());
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            );
+            grid = grid.child(card);
+        }
+        grid = grid.child(
+            div()
+                .id("theme-add")
+                .w(px(168.))
+                .h(px(88.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::RADIUS_MD))
+                .border_1()
+                .border_color(p.stroke)
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.muted)
+                .cursor_pointer()
+                .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                .child("+ 添加自定义")
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_theme_editor(None, window, cx)
+                })),
+        );
+        section = section.child(grid);
+
+        if let Some(id) = self.confirm_delete_theme.clone() {
+            let name = themes
+                .iter()
+                .find(|theme| theme.id == id)
+                .map(|theme| theme.name.clone())
+                .unwrap_or_default();
+            section = section.child(
+                row_frame(p, false)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(crate::theme::font(FONT_SM))
+                            .text_color(p.danger)
+                            .child(SharedString::from(format!(
+                                "删除自定义主题「{name}」？删除后不可恢复。"
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "theme-delete-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_delete_theme = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "theme-delete-confirm",
+                                    "删除",
+                                    ButtonKind::Danger,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.delete_custom_theme(&id, cx)
+                                    },
+                                )),
+                            ),
+                    ),
+            );
+        }
+
+        if let Some(draft) = self.theme_editor.as_ref() {
+            let name_input = draft.name.clone();
+            let accent_input = draft.accent_input.clone();
+            let accent = draft.accent.clone();
+            let mode: &'static str = if draft.mode == "light" {
+                "light"
+            } else {
+                "dark"
+            };
+            let editing = draft.editing_id.is_some();
+            let mut editor = div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_MD))
+                .mx(px(SPACE_LG))
+                .p(px(SPACE_MD))
+                .rounded(px(theme::RADIUS_MD))
+                .border_1()
+                .border_color(p.accent)
+                .bg(p.control)
+                .child(
+                    row_frame(p, false).child(label_cell(p, "主题名称")).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(32.))
+                            .px(px(SPACE_SM))
+                            .rounded(px(theme::RADIUS_SM))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.card())
+                            .child(
+                                div().flex().items_center().h_full().child(
+                                    crate::ui::field::input(&name_input)
+                                        .appearance(false)
+                                        .bordered(false),
+                                ),
+                            ),
+                    ),
+                )
+                .child(segmented_row(
+                    p,
+                    "基底",
+                    "theme-editor-mode",
+                    &[("dark", "深色"), ("light", "浅色")],
+                    mode,
+                    |value, _| {
+                        Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if let Some(draft) = this.theme_editor.as_mut() {
+                                draft.mode = value.to_string();
+                            }
+                            cx.notify();
+                        }))
+                    },
+                    false,
+                ))
+                .child(
+                    row_frame(p, false).child(label_cell(p, "强调色")).child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_SM))
+                            .children(THEME_ACCENTS.iter().map(|(label, hex)| {
+                                let hex = *hex;
+                                let value = settings::parse_hex_color(hex).unwrap_or(0x0067C0);
+                                let selected = accent.eq_ignore_ascii_case(hex);
+                                let color: Hsla = rgb(value).into();
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "theme-editor-accent-{value:06x}"
+                                    )))
+                                    .size(px(22.))
+                                    .rounded(px(theme::RADIUS_PILL))
+                                    .bg(color)
+                                    .border_2()
+                                    .border_color(if selected { p.ink } else { p.stroke })
+                                    .cursor_pointer()
+                                    .hover(move |style| style.border_color(p.muted))
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            if let Some(draft) = this.theme_editor.as_mut() {
+                                                draft.accent = hex.to_string();
+                                            }
+                                            let input = this
+                                                .theme_editor
+                                                .as_ref()
+                                                .map(|draft| draft.accent_input.clone());
+                                            if let Some(input) = input {
+                                                input.update(cx, |state, cx| {
+                                                    state.set_value(hex, window, cx)
+                                                });
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .when(selected, |dot| {
+                                        dot.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .size_full()
+                                                .text_size(crate::theme::font(FONT_TINY))
+                                                .text_color(if *label == "橙" || *label == "青" {
+                                                    rgb(0x1b1c22)
+                                                } else {
+                                                    rgb(0xffffff)
+                                                })
+                                                .child("✓"),
+                                        )
+                                    })
+                            })),
+                    ),
+                )
+                .child(
+                    row_frame(p, false).child(label_cell(p, "HEX")).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(32.))
+                            .px(px(SPACE_SM))
+                            .rounded(px(theme::RADIUS_SM))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.card())
+                            .child(
+                                div().flex().items_center().h_full().child(
+                                    crate::ui::field::input(&accent_input)
+                                        .appearance(false)
+                                        .bordered(false),
+                                ),
+                            ),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            widgets::button(
+                                p,
+                                "theme-editor-cancel",
+                                "取消",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.theme_editor = None;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "theme-editor-save",
+                                if editing {
+                                    "保存修改"
+                                } else {
+                                    "添加主题"
+                                },
+                                ButtonKind::Primary,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.save_theme_editor(window, cx)
+                                },
+                            )),
+                        ),
+                );
+            editor = editor.child(card_footer(
+                p,
+                "自定义主题 = 单一强调色 + 明暗基底，保存后立即应用；手动改主题模式或强调色会退出该主题。",
+            ));
+            section = section.child(editor);
+        }
+
+        section.into_any_element()
     }
 
     /// 外观分区：主题模式 / 字号 / 字重（真实读写）。
@@ -4126,6 +5137,7 @@ impl SettingsPage {
                 true,
             ))
             .child(accent_row)
+            .child(self.custom_themes_section(p, cx))
             .child(card_footer(p, format!("设置文件：{settings_path}")))
             .into_any_element()
     }
@@ -5238,6 +6250,113 @@ impl SettingsPage {
             .unwrap_or_else(|| "尚未保存同步配置".to_string());
 
         let mut card = widgets::card(p).child(card_header(p, "同步", status));
+        // 同步账本（`sync_state.json` 只读诊断）：折叠卡，展开才读取。
+        let ledger_open = self.sync_ledger_open;
+        card = card.child(
+            row_frame(p, false)
+                .id("sync-ledger-toggle")
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_ledger(cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.ink)
+                                .child("同步账本"),
+                        )
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.muted)
+                                .child("桶指纹与水位线（排障用）"),
+                        ),
+                )
+                .child(widgets::glyph(
+                    if ledger_open {
+                        icons::CHEVRON_DOWN
+                    } else {
+                        icons::CHEVRON_RIGHT
+                    },
+                    14.,
+                )),
+        );
+        if ledger_open {
+            if self.sync_ledger_failed {
+                card = card.child(
+                    row_frame(p, false)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child("读取失败"),
+                        )
+                        .child(
+                            widgets::button(p, "sync-ledger-retry", "重试", ButtonKind::Ghost)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.load_sync_ledger(cx)
+                                })),
+                        ),
+                );
+            } else if let Some(state) = self.sync_ledger.clone() {
+                card = card
+                    .child(info_row(
+                        p,
+                        "上次同步",
+                        SharedString::from(format_time_ms(state.last_synced_at)),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "推送水位线",
+                        SharedString::from(format_clock_ms(state.last_pushed_clock_ms)),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "拉取水位线",
+                        SharedString::from(format_clock_ms(state.last_synced_clock_ms)),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "远端清单",
+                        SharedString::from(if state.manifest_epoch > 0 {
+                            format!("epoch {}", state.manifest_epoch)
+                        } else {
+                            "未建立".to_string()
+                        }),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "本机设备",
+                        SharedString::from(if state.device_id.is_empty() {
+                            "—".to_string()
+                        } else {
+                            state.device_id.clone()
+                        }),
+                        false,
+                    ))
+                    .child(section_subtitle(p, "远端数据桶"))
+                    .child(ledger_bucket_block(p, &state.remote_tables))
+                    .child(section_subtitle(p, "远端墓碑桶"))
+                    .child(ledger_tombstone_block(p, &state.remote_tombstones))
+                    .child(card_footer(
+                        p,
+                        "指纹 = 桶内数据（按 uuid 排序、排除时间戳与自增 id）的 sha256 前 8 位；两台设备同一桶指纹相同即该桶内容一致。",
+                    ));
+            } else {
+                card = card.child(empty_row(p, "正在读取同步账本…"));
+            }
+        }
         card = card
             .child(
                 row_frame(p, false).child(label_cell(p, "同步密码")).child(
@@ -5764,6 +6883,7 @@ impl SettingsPage {
                 )
             })
             .child(card_footer(p, record_hint));
+
         if !self.sync_history.is_empty() {
             card = card.child(section_subtitle(p, "同步历史"));
             for (index, row) in self.sync_history.iter().take(8).enumerate() {
@@ -6640,21 +7760,49 @@ impl SettingsPage {
                     .text_color(p.muted)
                     .child(SharedString::from(file_name)),
             )
-            .child(segmented(
-                p,
-                "csv-import-preset",
-                &CSV_PRESETS,
-                preset,
-                |value, _| {
-                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        if this.csv_import_preset != value {
-                            this.csv_import_preset = value.to_string();
-                            this.repreview_csv(cx);
-                        }
-                    }))
-                },
-            ));
-        if self.csv_import_busy {
+            .when(self.csv_job.is_none(), |card| {
+                card.child(segmented(
+                    p,
+                    "csv-import-preset",
+                    &CSV_PRESETS,
+                    preset,
+                    |value, _| {
+                        Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if this.csv_import_preset != value {
+                                this.csv_import_preset = value.to_string();
+                                this.repreview_csv(cx);
+                            }
+                        }))
+                    },
+                ))
+            });
+        if let Some(job) = &self.csv_job {
+            let processed = job.processed;
+            let total = job.total.unwrap_or(0);
+            let ratio = if total > 0 {
+                processed as f32 / total as f32
+            } else {
+                0.
+            };
+            let state_text = if job.cancelled {
+                "取消中：当前行写完后停止".to_string()
+            } else if job.finished {
+                "导入已结束".to_string()
+            } else {
+                format!("已处理 {processed} / {total} 行")
+            };
+            card = card
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(state_text)
+                        .child(format!("{:.0}%", ratio * 100.)),
+                )
+                .child(widgets::progress(p, ratio));
+        } else if self.csv_import_busy {
             card = card.child(
                 div()
                     .py(px(SPACE_LG))
@@ -6722,36 +7870,43 @@ impl SettingsPage {
                 );
             }
         }
+        let job_active = self.csv_job.as_ref().is_some_and(|job| !job.finished);
         card = card.child(
             div()
                 .flex()
                 .justify_end()
                 .gap(px(SPACE_MD))
-                .child(
-                    widgets::button(p, "csv-import-cancel", "取消", ButtonKind::Secondary)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.cancel_csv_import(cx)
-                        })),
-                )
-                .child(
-                    widgets::button(
-                        p,
-                        "csv-import-confirm",
-                        if self.csv_import_busy {
-                            "导入中…"
-                        } else {
-                            "确认导入"
-                        },
-                        ButtonKind::Primary,
+                .when(job_active, |row| {
+                    row.child(
+                        widgets::button(
+                            p,
+                            "csv-import-cancel-job",
+                            "取消导入",
+                            ButtonKind::DangerGhost,
+                        )
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.cancel_csv_job(cx)
+                            }),
+                        ),
                     )
-                    .on_click(cx.listener(
-                        |this, _: &ClickEvent, _window, cx| {
-                            if !this.csv_import_busy {
-                                this.execute_csv_import(cx)
-                            }
-                        },
-                    )),
-                ),
+                })
+                .when(!job_active, |row| {
+                    row.child(
+                        widgets::button(p, "csv-import-cancel", "关闭", ButtonKind::Secondary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.cancel_csv_import(cx)
+                            })),
+                    )
+                    .child(
+                        widgets::button(p, "csv-import-confirm", "确认导入", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                if !this.csv_import_busy {
+                                    this.execute_csv_import(cx)
+                                }
+                            })),
+                    )
+                }),
         );
 
         Some(
@@ -6763,9 +7918,11 @@ impl SettingsPage {
                 .items_center()
                 .justify_center()
                 .bg(p.scrim)
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.cancel_csv_import(cx)),
-                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    if this.csv_job.as_ref().is_none_or(|job| job.finished) {
+                        this.cancel_csv_import(cx)
+                    }
+                }))
                 .child(card)
                 .into_any_element(),
         )
@@ -7267,111 +8424,6 @@ fn nav_item(
 }
 
 /// 分区卡标题块：18 semibold 标题 + 12 muted 描述。
-fn card_header(p: &Palette, title: &'static str, description: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .px(px(SPACE_XL))
-        .pt(px(SPACE_XL))
-        .pb(px(SPACE_LG))
-        .gap(px(SPACE_XS))
-        .child(
-            div()
-                .text_size(crate::theme::font(SECTION_TITLE_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.ink)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .child(description),
-        )
-}
-
-/// 分区卡标题块（带「未接入」状态胶囊）。
-fn card_header_with_badge(p: &Palette, title: &'static str, description: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .px(px(SPACE_XL))
-        .pt(px(SPACE_XL))
-        .pb(px(SPACE_LG))
-        .gap(px(SPACE_XS))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .child(
-                    div()
-                        .text_size(crate::theme::font(SECTION_TITLE_SIZE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink)
-                        .child(title),
-                )
-                .child(widgets::pill("未接入", p.warn.opacity(0.16), p.warn)),
-        )
-        .child(
-            div()
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .child(description),
-        )
-}
-
-/// 卡脚注：分隔线 + 11px faint 说明。
-fn card_footer(p: &Palette, text: impl Into<SharedString>) -> Div {
-    div()
-        .border_t_1()
-        .border_color(p.stroke)
-        .px(px(SPACE_XL))
-        .py(px(SPACE_LG))
-        .text_size(crate::theme::font(FONT_TINY))
-        .text_color(p.faint)
-        .child(text.into())
-}
-
-/// 44px 行容器（最后一行不画分隔线）。
-fn row_frame(p: &Palette, last: bool) -> Div {
-    let mut row = div()
-        .flex()
-        .items_center()
-        .gap(px(SPACE_XL))
-        .h(px(ROW_HEIGHT))
-        .px(px(SPACE_XL));
-    if !last {
-        row = row.border_b_1().border_color(p.stroke);
-    }
-    row
-}
-
-/// 行标题列（固定 132px）。
-fn label_cell(p: &Palette, title: &'static str) -> Div {
-    div()
-        .w(px(LABEL_WIDTH))
-        .flex_shrink_0()
-        .text_size(crate::theme::font(FONT_SM))
-        .text_color(p.ink)
-        .child(title)
-}
-
-/// 只读信息行：左标题 + 右值（值过长省略）。
-fn info_row(p: &Palette, title: &'static str, value: SharedString, last: bool) -> Div {
-    row_frame(p, last).child(label_cell(p, title)).child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .justify_end()
-            .text_size(crate::theme::font(FONT_XS))
-            .text_color(p.muted)
-            .truncate()
-            .child(value),
-    )
-}
-
 /// 分段选择行：左标题 + 右分段控件。
 fn segmented_row<T: Copy + PartialEq + 'static>(
     p: &Palette,
@@ -7530,15 +8582,6 @@ fn segmented<T: Copy + PartialEq + 'static>(
 }
 
 /// 设置卡底部的操作结果/错误提示行。
-fn message_line(p: &Palette, message: &str) -> Div {
-    div()
-        .px(px(SPACE_LG))
-        .pb(px(SPACE_MD))
-        .text_size(crate::theme::font(FONT_XS))
-        .text_color(p.muted)
-        .child(message.to_string())
-}
-
 /// 冲突 diff 的单列：标题 + 等宽载荷（超长截断到 4000 字符）。
 fn conflict_payload_column(p: &Palette, title: &'static str, payload: &str) -> AnyElement {
     let text = if payload.chars().count() > 4000 {
@@ -7601,6 +8644,134 @@ fn format_time_ms(ms: i64) -> String {
     }
 }
 
+/// 逻辑时钟毫秒 → 「原值 · 本地时间」；0 视为未推进（该值不是上次同步时间）。
+fn format_clock_ms(value: i64) -> String {
+    if value <= 0 {
+        "未推进".to_string()
+    } else {
+        format!("{value} · {}", format_time_ms(value))
+    }
+}
+
+/// 同步账本：远端数据桶（表 → 桶号 → 指纹）。
+///
+/// 桶数量天然有界（同步白名单表数 × 当前桶数）；每表只展示前 8 个桶，
+/// 其余记「+N」，避免 20k 任务库在设置页一次建出上百行。
+fn ledger_bucket_block(
+    p: &Palette,
+    snapshot: &std::collections::BTreeMap<String, std::collections::BTreeMap<u32, String>>,
+) -> Div {
+    if snapshot.is_empty() {
+        return empty_row(p, "暂无（尚未成功同步）");
+    }
+    let mut list = div().flex().flex_col();
+    for (table, buckets) in snapshot {
+        let entries = buckets
+            .iter()
+            .take(8)
+            .map(|(key, fingerprint)| {
+                format!("{key}:{}", fingerprint.chars().take(8).collect::<String>())
+            })
+            .collect::<Vec<_>>()
+            .join("  ");
+        let more = if buckets.len() > 8 {
+            format!("  +{}", buckets.len() - 8)
+        } else {
+            String::new()
+        };
+        list = list.child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(SPACE_SM))
+                .px(px(SPACE_LG))
+                .py(px(3.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.ink)
+                        .child(table.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(format!("{} 桶", buckets.len())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(SharedString::from(format!("{entries}{more}"))),
+                ),
+        );
+    }
+    list
+}
+
+/// 同步账本：远端墓碑桶（表 → `YYYY-MM` → 指纹）。
+fn ledger_tombstone_block(
+    p: &Palette,
+    snapshot: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+) -> Div {
+    if snapshot.is_empty() {
+        return empty_row(p, "暂无");
+    }
+    let mut list = div().flex().flex_col();
+    for (table, buckets) in snapshot {
+        let entries = buckets
+            .iter()
+            .take(8)
+            .map(|(key, fingerprint)| {
+                format!("{key}:{}", fingerprint.chars().take(8).collect::<String>())
+            })
+            .collect::<Vec<_>>()
+            .join("  ");
+        let more = if buckets.len() > 8 {
+            format!("  +{}", buckets.len() - 8)
+        } else {
+            String::new()
+        };
+        list = list.child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(SPACE_SM))
+                .px(px(SPACE_LG))
+                .py(px(3.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.ink)
+                        .child(table.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(format!("{} 桶", buckets.len())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(SharedString::from(format!("{entries}{more}"))),
+                ),
+        );
+    }
+    list
+}
+
 /// 通知类型 → 中文标签（core `kind` 取值见 notification_log_api 行注释）。
 fn notification_kind_label(kind: &str) -> &'static str {
     match kind {
@@ -7640,28 +8811,6 @@ fn template_summary(payload: &str) -> String {
 }
 
 /// 分区内的小标题（表格/列表前的分组说明）。
-fn section_subtitle(p: &Palette, text: &'static str) -> Div {
-    div()
-        .px(px(SPACE_XL))
-        .pt(px(SPACE_MD))
-        .pb(px(SPACE_SM))
-        .text_size(crate::theme::font(FONT_XS))
-        .text_color(p.faint)
-        .child(text)
-}
-
-/// 空态行：居中说明文案。
-fn empty_row(p: &Palette, text: &str) -> Div {
-    div()
-        .px(px(SPACE_XL))
-        .py(px(SPACE_XL * 2.))
-        .flex()
-        .justify_center()
-        .text_size(crate::theme::font(FONT_XS))
-        .text_color(p.muted)
-        .child(text.to_string())
-}
-
 /// 快捷键分区：与 React 版同一张只读清单（全局 / 任务列表 / 任务详情三组）。
 fn shortcuts_card(p: &Palette) -> AnyElement {
     const GLOBAL: [(&str, &str); 9] = [

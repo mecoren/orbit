@@ -38,7 +38,7 @@ use crate::service::{self, BootOutcome, CoreService, Snapshot};
 use crate::settings;
 use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode};
 use crate::theme::{self, Palette, mix};
-use crate::ui::menu::{MenuAnchor, MenuHost, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::menu::{MenuAnchor, MenuHost, MenuIconButton, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::motion;
 use crate::ui::shell;
 use crate::ui::tokens::*;
@@ -58,6 +58,7 @@ use crate::views::stats::{StatsPage, SummaryStats};
 use crate::views::table::TableView;
 use crate::views::triage::{TriageDialog, TriageEvent};
 use crate::views::weekly_review::{WeeklyReviewDialog, WeeklyReviewEvent};
+use gpui_kit::base::FocusTrapElement as _;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -581,6 +582,15 @@ pub struct OrbitApp {
     details_drag: Option<(f32, f32)>,
     /// 详情分隔条键盘焦点（←/→/Home/End 调宽）。
     details_resize_focus: FocusHandle,
+    /// 侧栏展开宽度（150–320；默认 184，落盘 settings.json）。
+    sidebar_width: f32,
+    /// 侧栏拖拽起点：(按下时指针 x, 起始宽度)。
+    sidebar_drag: Option<(f32, f32)>,
+    /// 侧栏分隔条键盘焦点（←/→/Home/End 调宽）。
+    sidebar_resize_focus: FocusHandle,
+    /// 折叠/展开宽度过渡：(from, to, 代次)；None = 不播。
+    sidebar_anim: Option<(f32, f32, u64)>,
+    sidebar_anim_seq: u64,
     /// 项目拖拽落点（悬停项目 id / 意图 / 上下半区）；None = 未拖拽。
     project_drag_hover: Option<ProjectDragHover>,
     /// 项目拖拽起点指针 x（横移阈值判定用）。
@@ -807,6 +817,19 @@ impl OrbitApp {
         if let Ok(view) = std::env::var("ORBIT_START_VIEW") {
             prefs.view_mode = ViewMode::from_key(&view);
         }
+        // 截图/验收辅助：ORBIT_START_TABLE_LAYOUT=1 以「自定义列宽 + 隐藏标签列 +
+        // 时长列前置」的表格启动（A3 列布局证据）。
+        if std::env::var_os("ORBIT_START_TABLE_LAYOUT").is_some() {
+            prefs.table_column_widths = Some(vec![140., 80., 70., 92., 60.]);
+            prefs.table_column_order = Some(vec![
+                "duration".into(),
+                "project".into(),
+                "start".into(),
+                "due".into(),
+                "labels".into(),
+            ]);
+            prefs.table_hidden_columns = Some(vec!["labels".into()]);
+        }
         // 截图/验收辅助：ORBIT_START_CAL_MODE=week/timeline/year/agenda 指定日历密度档。
         let calendar_sub_mode = match std::env::var("ORBIT_START_CAL_MODE").as_deref() {
             Ok("week") => CalendarSubMode::Week,
@@ -830,6 +853,11 @@ impl OrbitApp {
         let focus = cx.focus_handle();
         let confirm_focus = cx.focus_handle();
         let details_resize_focus = cx.focus_handle();
+        let sidebar_resize_focus = cx.focus_handle();
+        let sidebar_width = prefs
+            .sidebar_width
+            .map(theme::clamp_nav_width)
+            .unwrap_or(theme::NAV_WIDTH);
 
         let service = CoreService::new();
         let password = cx.new(|cx| {
@@ -914,6 +942,11 @@ impl OrbitApp {
             details_width: theme::clamp_details_width(settings.details_width),
             details_drag: None,
             details_resize_focus,
+            sidebar_width,
+            sidebar_drag: None,
+            sidebar_resize_focus,
+            sidebar_anim: None,
+            sidebar_anim_seq: 0,
             project_drag_hover: None,
             project_drag_origin_x: None,
             project_drag_delta_x: 0.,
@@ -1587,7 +1620,13 @@ impl OrbitApp {
         let weak = cx.entity().downgrade();
         let dark = self.dark;
         if self.table_view.is_none() {
+            let widths = self.prefs.table_column_widths.clone();
+            let order = self.prefs.table_column_order.clone();
+            let hidden = self.prefs.table_hidden_columns.clone();
             let view = cx.new(|cx| TableView::new(weak.clone(), dark, window, cx));
+            view.update(cx, |view, cx| {
+                view.set_layout(widths.as_deref(), order.as_deref(), hidden.as_deref(), cx)
+            });
             self.table_view = Some(view);
         }
         if self.command_view.is_none() {
@@ -4043,6 +4082,11 @@ impl OrbitApp {
     /// 截止日期：相对今天偏移 offset_days 天（0=今天，1=明天）。
     fn set_due_offset(&mut self, id: i64, offset_days: i64, cx: &mut Context<Self>) {
         let due = date_utils::start_of_day(Local::now().timestamp_millis()) + offset_days * DAY_MS;
+        self.set_due_ms(id, due, cx);
+    }
+
+    /// 直接写绝对毫秒截止（右键图标行的「一小时后/今晚/明天 09:00/下周一 09:00」）。
+    fn set_due_ms(&mut self, id: i64, due: i64, cx: &mut Context<Self>) {
         self.patch_task(
             id,
             serde_json::json!({ "due_date": due }),
@@ -4137,6 +4181,25 @@ impl OrbitApp {
         }
     }
 
+    /// 表格排序下拉：只换排序键，不改方向（与点击列头的「同列切方向」区分）。
+    pub fn set_sort_key_public(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.set_sort_key(SortKey::from_key(key), cx);
+    }
+
+    /// 表格列布局（宽度/顺序/隐藏列）由表格视图回写；只落盘，页内视图已自更新。
+    pub fn set_table_layout(
+        &mut self,
+        widths: Vec<f32>,
+        order: Vec<String>,
+        hidden: Vec<String>,
+        _cx: &mut Context<Self>,
+    ) {
+        self.prefs.table_column_widths = Some(widths);
+        self.prefs.table_column_order = Some(order);
+        self.prefs.table_hidden_columns = Some(hidden);
+        self.prefs.save();
+    }
+
     fn toggle_hide_done(&mut self, cx: &mut Context<Self>) {
         self.prefs.hide_done = !self.prefs.hide_done;
         self.prefs.save();
@@ -4147,6 +4210,30 @@ impl OrbitApp {
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         let collapsed = self.prefs.sidebar_collapsed.unwrap_or(false);
         self.prefs.sidebar_collapsed = Some(!collapsed);
+        self.prefs.save();
+        // A8：折叠/展开 250ms 宽度过渡（内容即时切换，容器宽度插值）。
+        let from = if collapsed {
+            theme::NAV_RAIL
+        } else {
+            self.sidebar_width
+        };
+        let to = if collapsed {
+            self.sidebar_width
+        } else {
+            theme::NAV_RAIL
+        };
+        self.sidebar_anim_seq = self.sidebar_anim_seq.wrapping_add(1);
+        self.sidebar_anim = Some((from, to, self.sidebar_anim_seq));
+        cx.notify();
+    }
+
+    /// 侧栏拖拽结束：吸附到 150–320 并落盘。
+    fn end_sidebar_drag(&mut self, cx: &mut Context<Self>) {
+        let Some((_, width)) = self.sidebar_drag.take() else {
+            return;
+        };
+        self.sidebar_width = theme::clamp_nav_width(width);
+        self.prefs.sidebar_width = Some(self.sidebar_width);
         self.prefs.save();
         cx.notify();
     }
@@ -5509,7 +5596,7 @@ impl OrbitApp {
             );
 
         div()
-            .w(px(theme::NAV_WIDTH))
+            .w(px(self.sidebar_width))
             .h_full()
             .flex()
             .flex_col()
@@ -7785,6 +7872,106 @@ impl OrbitApp {
         let id = task_id;
         let entity = cx.entity().downgrade();
         let mut menu = MenuItems::default();
+
+        // F27：顶部图标行（日期快捷档 + 优先级六档），对标 TickTick 右键顶部段。
+        // 快捷日期直接落绝对毫秒（与 Tauri `buildQuickDateTimeOptions` 同口径）；
+        // 22:00 后不再提供「今天晚些时候」。
+        let now = Local::now().timestamp_millis();
+        let today_start = date_utils::start_of_day(now);
+        let mut date_icons = Vec::new();
+        {
+            let entity = entity.clone();
+            date_icons.push(MenuIconButton::new("icons/clock.svg", "一小时后").on_click(
+                move |_window, cx| {
+                    let _ = entity.update(cx, |app, cx| app.set_due_ms(id, now + 3_600_000, cx));
+                },
+            ));
+        }
+        let tonight = today_start + 22 * 3_600_000;
+        if now < tonight {
+            let entity = entity.clone();
+            date_icons.push(
+                MenuIconButton::new("icons/moon.svg", "今天晚些时候").on_click(
+                    move |_window, cx| {
+                        let _ = entity.update(cx, |app, cx| app.set_due_ms(id, tonight, cx));
+                    },
+                ),
+            );
+        }
+        {
+            let entity = entity.clone();
+            date_icons.push(
+                MenuIconButton::new("icons/sunrise.svg", "明天 09:00").on_click(
+                    move |_window, cx| {
+                        let _ = entity.update(cx, |app, cx| {
+                            app.set_due_ms(id, today_start + DAY_MS + 9 * 3_600_000, cx)
+                        });
+                    },
+                ),
+            );
+        }
+        {
+            let entity = entity.clone();
+            let days = match Local::now().weekday() {
+                chrono::Weekday::Mon => 7,
+                other => 7 - other.num_days_from_monday() as i64,
+            };
+            let next_monday = today_start + days * DAY_MS + 9 * 3_600_000;
+            date_icons.push(
+                MenuIconButton::new("icons/calendar-clock.svg", "下周一 09:00").on_click(
+                    move |_window, cx| {
+                        let _ = entity.update(cx, |app, cx| app.set_due_ms(id, next_monday, cx));
+                    },
+                ),
+            );
+        }
+        {
+            let entity = entity.clone();
+            date_icons.push(
+                MenuIconButton::new("icons/calendar-days.svg", "选择日期和时间").on_click(
+                    move |_window, cx| {
+                        let _ = entity.update(cx, |app, cx| app.open_due_picker(id, task_due, cx));
+                    },
+                ),
+            );
+        }
+        if has_due {
+            let entity = entity.clone();
+            date_icons.push(
+                MenuIconButton::new("icons/calendar-x.svg", "清除截止").on_click(
+                    move |_window, cx| {
+                        let _ = entity.update(cx, |app, cx| app.clear_due(id, cx));
+                    },
+                ),
+            );
+        }
+        menu = menu.item(OrbitMenuItem::new("快捷日期").icon_row(date_icons));
+
+        let mut priority_icons = Vec::new();
+        for level in 0..6i32 {
+            let entity = entity.clone();
+            priority_icons.push(
+                MenuIconButton::new(
+                    "icons/flag.svg",
+                    crate::state::PRIORITY_LABELS[level as usize],
+                )
+                .color(theme::priority_color(level))
+                .checked(level == task_priority)
+                .on_click(move |_window, cx| {
+                    let _ = entity.update(cx, |app, cx| {
+                        app.patch_task(
+                            id,
+                            serde_json::json!({ "priority": level }),
+                            "已更新优先级",
+                            cx,
+                        );
+                    });
+                }),
+            );
+        }
+        menu = menu.item(OrbitMenuItem::new("快捷优先级").icon_row(priority_icons));
+        menu = menu.item(OrbitMenuItem::separator());
+
         let open = entity.clone();
         menu = menu.item(OrbitMenuItem::new("打开详情").on_click(move |window, cx| {
             let _ = open.update(cx, |app, cx| app.open_detail(id, window, cx));
@@ -12255,7 +12442,11 @@ impl OrbitApp {
             .border_color(p.stroke_strong)
             .bg(p.flyout)
             .shadow(motion::dialog_shadow(p.dark))
-            .track_focus(&self.confirm_focus)
+            // K12：容器级焦点圈定（Tab/Shift+Tab 只在取消/确认两钮间循环），
+            // 并按 AccessKit 标注 AlertDialog 语义与标题。
+            .focus_trap("confirm-dialog", &self.confirm_focus)
+            .role(Role::AlertDialog)
+            .aria_label(title)
             .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
                 match event.keystroke.key.as_str() {
@@ -12793,6 +12984,100 @@ impl Render for OrbitApp {
                     self.sidebar_rail(cx)
                 } else {
                     self.sidebar(cx)
+                };
+                // A8：宽度过渡（250ms；内容即时切换，容器宽度插值），
+                // 展开态右缘 5px 可拖宽（双击复位 184）。
+                let target = if collapsed {
+                    theme::NAV_RAIL
+                } else {
+                    self.sidebar_width
+                };
+                let mut sidebar_box = div().relative().flex_shrink_0().h_full().overflow_hidden();
+                sidebar_box = sidebar_box.child(sidebar);
+                if !collapsed {
+                    let resize_focused = self.sidebar_resize_focus.is_focused(window);
+                    sidebar_box = sidebar_box.child(
+                        div()
+                            .id("sidebar-resize")
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(5.))
+                            .track_focus(&self.sidebar_resize_focus)
+                            .role(Role::Splitter)
+                            .aria_label("侧栏宽度")
+                            .cursor(CursorStyle::ResizeLeftRight)
+                            .when(resize_focused, |element| element.bg(p.accent.opacity(0.4)))
+                            .hover(move |style| style.bg(p.accent.opacity(0.35)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                    window.focus(&this.sidebar_resize_focus, cx);
+                                    this.sidebar_anim = None;
+                                    this.sidebar_drag =
+                                        Some((f32::from(event.position.x), this.sidebar_width));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(
+                                |this, event: &MouseMoveEvent, _window, cx| {
+                                    let Some((start_x, start_width)) = this.sidebar_drag else {
+                                        return;
+                                    };
+                                    let next = theme::clamp_nav_width(
+                                        start_width + f32::from(event.position.x) - start_x,
+                                    );
+                                    if (next - this.sidebar_width).abs() > 0.5 {
+                                        this.sidebar_width = next;
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                                    this.end_sidebar_drag(cx)
+                                }),
+                            )
+                            .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
+                                if event.click_count() == 2 {
+                                    this.sidebar_width = theme::NAV_WIDTH;
+                                    this.sidebar_drag = Some((0., theme::NAV_WIDTH));
+                                    this.end_sidebar_drag(cx);
+                                }
+                            }))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                                let next = match event.keystroke.key.as_str() {
+                                    "left" => Some(this.sidebar_width - theme::NAV_KEY_STEP),
+                                    "right" => Some(this.sidebar_width + theme::NAV_KEY_STEP),
+                                    "home" => Some(theme::NAV_MIN_WIDTH),
+                                    "end" => Some(theme::NAV_MAX_WIDTH),
+                                    _ => None,
+                                };
+                                let Some(next) = next else {
+                                    return;
+                                };
+                                this.sidebar_width = theme::clamp_nav_width(next);
+                                this.prefs.sidebar_width = Some(this.sidebar_width);
+                                this.prefs.save();
+                                cx.notify();
+                                cx.stop_propagation();
+                            })),
+                    );
+                }
+                let sidebar: AnyElement = if let Some((from, to, seq)) = self.sidebar_anim {
+                    sidebar_box
+                        .w(px(to))
+                        .with_animation(
+                            ("sidebar-width", seq),
+                            Animation::new(motion::duration(motion::SLOW))
+                                .with_easing(motion::ease_move()),
+                            move |element, progress| element.w(px(from + (to - from) * progress)),
+                        )
+                        .into_any_element()
+                } else {
+                    sidebar_box.w(px(target)).into_any_element()
                 };
                 let content: AnyElement = match self.page {
                     Page::Todo => self.todo_page(window, cx),

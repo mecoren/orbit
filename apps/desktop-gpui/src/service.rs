@@ -1551,6 +1551,106 @@ pub async fn cloud_unused_delete(
     .await
 }
 
+/// 本地同步账本快照（`sync_state.json`；只读诊断，不触发网络）。
+pub fn sync_state(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+) -> Result<orbit_core::cloud_sync::state::SyncState, String> {
+    orbit_core::api::cloud_sync_api::get_state(engine).map_err(|error| error.to_string())
+}
+
+/// 回收云端孤儿数据分桶（只动 `tables/`，24 小时窗口；需 Data Key 已解锁）。
+pub async fn cloud_orphan_chunks_gc(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+) -> Result<orbit_core::api::cloud_sync_api::OrphanChunkGcResult, String> {
+    use orbit_core::api::cloud_sync_api;
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+        .ok_or_else(|| "[config] 当前配置不支持云同步（local 引擎）".to_string())?;
+    cloud_sync_api::cloud_orphan_chunks_gc(engine, &config).await
+}
+
+/// 单向同步排障：仅推送（跳过拉取侧）。
+pub async fn sync_push_only(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+        .ok_or_else(|| "[config] 当前配置不支持云同步（local 引擎）".to_string())?;
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::push_only(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    if result.skipped {
+        return Ok("已有同步在进行，已跳过".to_string());
+    }
+    let errors = if result.errors.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "，错误 {} 条（首条：{}）",
+            result.errors.len(),
+            result.errors[0]
+        )
+    };
+    Ok(format!(
+        "仅推送完成：推送 {} 个模块，耗时 {}ms{errors}",
+        result.pushed_modules, result.duration_ms
+    ))
+}
+
+/// 单向同步排障：先拉后推（跳过推送侧后的合并结果照常落库）。
+pub async fn sync_pull_then_push(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+        .ok_or_else(|| "[config] 当前配置不支持云同步（local 引擎）".to_string())?;
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::pull_then_push(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    if result.skipped {
+        return Ok("已有同步在进行，已跳过".to_string());
+    }
+    let errors = if result.errors.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "，错误 {} 条（首条：{}）",
+            result.errors.len(),
+            result.errors[0]
+        )
+    };
+    Ok(format!(
+        "先拉后推完成：拉取 {} 个 / 推送 {} 个模块，耗时 {}ms{errors}",
+        result.pulled_modules, result.pushed_modules, result.duration_ms
+    ))
+}
+
 /// 备份列表展示上限（按时间倒序截断；设置页只渲染最近 N 条，
 /// 防止历史备份累积后一次建出上千行 Element）。
 pub const BACKUP_LIST_LIMIT: usize = 50;

@@ -1,10 +1,13 @@
 //! 表格视图：7 列任务表格（完成/标题/项目/标签/开始/截止/时长 + 行尾收藏）。
 //!
 //! 规格对照 React 版 `apps/desktop/src/features/todo/desktop/task-table-view.tsx`：
-//! 行高 30px（Argus 表格行），走 `v_virtual_list` 虚拟化（只渲染可见行）；列宽固定，表头与
-//! 数据行共用同一套宽度保证逐列对齐。数据由宿主 `OrbitApp` 在每次快照刷新时
-//! 通过 [`TableView::set_data`] 推入；视图自持只读展示模型，写操作只调
-//! `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏 / 多选）。
+//! 行高 30px（Argus 表格行），走 `v_virtual_list` 虚拟化（只渲染可见行）；数据由
+//! 宿主 `OrbitApp` 在每次快照刷新时通过 [`TableView::set_data`] 推入；视图自持
+//! 只读展示模型，写操作只调 `OrbitApp` 的公开入口（打开详情 / 切换完成 / 收藏 /
+//! 多选）。
+//!
+//! A3 增补：列宽可拖（边界 5px 热区、双击列宽复位该列）、列顺序可调、列可隐藏
+//! （标题/操作列固定）；宽度/顺序/可见性经 `Prefs` 落盘 `settings.json`。
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -19,6 +22,8 @@ use orbit_core::models::business::{TodoLabel, TodoProject, TodoTaskListItem};
 use crate::app::OrbitApp;
 use crate::state::{SortDir, SortKey, TODO_ACCENT};
 use crate::theme::{self, Palette, PaletteId};
+use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem};
+use crate::ui::select::{SelectOption, select_button};
 use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_XL, SPACE_XS};
 use crate::ui::widgets;
 
@@ -29,22 +34,97 @@ const ROW_HEIGHT: f32 = 30.;
 /// 勾选框边长（与列表/看板同款方角框）。
 const CHECKBOX_SIZE: f32 = 20.;
 
-/// 固定列宽（标题列弹性、项目 96 / 标签 104 / 开始 78 / 截止 78 / 时长 58 /
-/// 操作 28）。右侧详情面板常驻 348 时表格只剩约 720，固定列必须收窄，
-/// 否则弹性标题列会被挤成 0（2026-12-05 验收截图实测「标题空白」）。
-/// 列集合与 Tauri `TABLE_COLUMNS` 七列一致（完成/标题/项目/标签/开始/截止/时长）。
-const COL_PROJECT: f32 = 96.;
-const COL_LABELS: f32 = 104.;
-const COL_START: f32 = 78.;
-const COL_DUE: f32 = 78.;
-const COL_DURATION: f32 = 58.;
-const COL_ACTION: f32 = 28.;
-
 /// 表头「标题」的左侧让位：行内勾选框 20 + gap 8，保证表头文字与行标题左沿对齐。
 const TITLE_INDENT: f32 = CHECKBOX_SIZE + SPACE_MD;
 
 /// 收藏星标色（yellow-400，与列表行同色）。
 const FAVORITE_COLOR: u32 = 0xFACC15;
+
+/// 任务表格的五个可选列（标题固定第一、收藏星标固定末列）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Column {
+    Project,
+    Labels,
+    Start,
+    Due,
+    Duration,
+}
+
+impl Column {
+    const ALL: [Column; 5] = [
+        Column::Project,
+        Column::Labels,
+        Column::Start,
+        Column::Due,
+        Column::Duration,
+    ];
+
+    fn index(self) -> usize {
+        match self {
+            Column::Project => 0,
+            Column::Labels => 1,
+            Column::Start => 2,
+            Column::Due => 3,
+            Column::Duration => 4,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Column::Project => "project",
+            Column::Labels => "labels",
+            Column::Start => "start",
+            Column::Due => "due",
+            Column::Duration => "duration",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Column::ALL.into_iter().find(|column| column.key() == key)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Column::Project => "项目",
+            Column::Labels => "标签",
+            Column::Start => "开始",
+            Column::Due => "截止",
+            Column::Duration => "时长",
+        }
+    }
+
+    /// 默认列宽（项目/标签/开始/截止/时长；标题弹性、操作 28）。
+    fn default_width(self) -> f32 {
+        match self {
+            Column::Project => 96.,
+            Column::Labels => 104.,
+            Column::Start => 78.,
+            Column::Due => 78.,
+            Column::Duration => 58.,
+        }
+    }
+
+    fn min_width(self) -> f32 {
+        match self {
+            Column::Project | Column::Duration => 48.,
+            _ => 60.,
+        }
+    }
+
+    fn max_width(self) -> f32 {
+        400.
+    }
+
+    fn sort_key(self) -> Option<SortKey> {
+        match self {
+            Column::Start => Some(SortKey::Start),
+            Column::Due => Some(SortKey::Due),
+            _ => None,
+        }
+    }
+}
+
+const COL_ACTION: f32 = 28.;
 
 /// 渲染行模型：把任务 + 项目映射预计算成只读展示数据，避免每帧查表/格式化。
 struct TableRow {
@@ -82,6 +162,14 @@ pub struct TableView {
     /// 多选集合与键盘/点击光标（宿主同步；行高亮与批量条共用）。
     selected: HashSet<i64>,
     cursor: Option<i64>,
+    /// 五个可选列的宽度（按 [`Column::ALL`] 下标；列顺序变化不改变宽度归属）。
+    widths: [f32; 5],
+    /// 可见列顺序（隐藏列仍保留在数组中，渲染时跳过，重新显示即恢复原位）。
+    order: Vec<Column>,
+    /// 隐藏列集合。
+    hidden: HashSet<Column>,
+    /// 列宽拖拽起点：(列, 按下时指针 x, 起始宽度)。
+    resize: Option<(Column, f32, f32)>,
 }
 
 impl TableView {
@@ -101,7 +189,60 @@ impl TableView {
             sort_dir: SortDir::Asc,
             selected: HashSet::new(),
             cursor: None,
+            widths: [
+                Column::Project.default_width(),
+                Column::Labels.default_width(),
+                Column::Start.default_width(),
+                Column::Due.default_width(),
+                Column::Duration.default_width(),
+            ],
+            order: Column::ALL.to_vec(),
+            hidden: HashSet::new(),
+            resize: None,
         }
+    }
+
+    /// 宿主启动时下发列布局（宽度/顺序/隐藏）；非法值按默认回落。
+    pub fn set_layout(
+        &mut self,
+        widths: Option<&[f32]>,
+        order: Option<&[String]>,
+        hidden: Option<&[String]>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(widths) = widths {
+            for column in Column::ALL {
+                if let Some(width) = widths.get(column.index()).copied()
+                    && width.is_finite()
+                {
+                    self.widths[column.index()] =
+                        width.clamp(column.min_width(), column.max_width());
+                }
+            }
+        }
+        if let Some(order) = order {
+            let mut parsed: Vec<Column> = Vec::with_capacity(Column::ALL.len());
+            for key in order {
+                if let Some(column) = Column::from_key(key)
+                    && !parsed.contains(&column)
+                {
+                    parsed.push(column);
+                }
+            }
+            for column in Column::ALL {
+                if !parsed.contains(&column) {
+                    parsed.push(column);
+                }
+            }
+            self.order = parsed;
+        }
+        if let Some(hidden) = hidden {
+            self.hidden = hidden
+                .iter()
+                .filter_map(|key| Column::from_key(key))
+                .collect();
+        }
+        cx.notify();
     }
 
     /// 宿主同步多选态与光标（表格行高亮；批量条动作集在宿主侧）。
@@ -144,8 +285,100 @@ impl TableView {
         cx.notify();
     }
 
-    /// 单行：完成/多选勾选框 + 标题（弹性列） | 项目 | 标签 | 开始 | 截止 |
-    /// 时长 | 星标。勾选框/星标会 `stop_propagation`，点它们不会触发打开详情。
+    fn width(&self, column: Column) -> f32 {
+        self.widths[column.index()]
+    }
+
+    fn persist_layout(&self, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let widths = self.widths.to_vec();
+        let order = self
+            .order
+            .iter()
+            .map(|column| column.key().to_string())
+            .collect();
+        let hidden = self
+            .hidden
+            .iter()
+            .map(|column| column.key().to_string())
+            .collect();
+        app.update(cx, |app, cx| {
+            app.set_table_layout(widths, order, hidden, cx)
+        });
+    }
+
+    fn toggle_column(&mut self, column: Column, cx: &mut Context<Self>) {
+        if !self.hidden.remove(&column) {
+            self.hidden.insert(column);
+        }
+        self.persist_layout(cx);
+        cx.notify();
+    }
+
+    fn move_column(&mut self, column: Column, delta: isize, cx: &mut Context<Self>) {
+        let Some(position) = self.order.iter().position(|item| *item == column) else {
+            return;
+        };
+        let target = (position as isize + delta).clamp(0, self.order.len() as isize - 1) as usize;
+        if target != position {
+            self.order.swap(position, target);
+            self.persist_layout(cx);
+            cx.notify();
+        }
+    }
+
+    /// 列选择器：勾选可见列 + 「调整顺序」子菜单（左移/右移）。
+    fn open_column_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        let hidden = self.hidden.clone();
+        let order = self.order.clone();
+        let mut items = Vec::new();
+        for column in Column::ALL {
+            let view = view.clone();
+            let visible = !hidden.contains(&column);
+            items.push(
+                OrbitMenuItem::new(column.label())
+                    .checked(visible)
+                    .on_click(move |_window, cx| {
+                        let _ = view.update(cx, |table, cx| table.toggle_column(column, cx));
+                    }),
+            );
+        }
+        items.push(OrbitMenuItem::separator());
+        let mut adjust = Vec::new();
+        for column in order {
+            let left = view.clone();
+            let left_disabled = self.order.first() == Some(&column);
+            adjust.push(
+                OrbitMenuItem::new(format!("{} 左移", column.label()))
+                    .disabled(left_disabled)
+                    .on_click(move |_window, cx| {
+                        let _ = left.update(cx, |table, cx| table.move_column(column, -1, cx));
+                    }),
+            );
+            let right = view.clone();
+            let right_disabled = self.order.last() == Some(&column);
+            adjust.push(
+                OrbitMenuItem::new(format!("{} 右移", column.label()))
+                    .disabled(right_disabled)
+                    .on_click(move |_window, cx| {
+                        let _ = right.update(cx, |table, cx| table.move_column(column, 1, cx));
+                    }),
+            );
+        }
+        items.push(OrbitMenuItem::new("调整顺序").children(adjust));
+        orbit_menu::open_global(
+            MenuAnchor::Point(window.mouse_position()),
+            items,
+            window,
+            cx,
+        );
+    }
+
+    /// 单行：完成/多选勾选框 + 标题（弹性列） + 可选列（宿主顺序） + 星标。
+    /// 勾选框/星标会 `stop_propagation`，点它们不会触发打开详情。
     fn render_row(&self, index: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
         let Some(row) = self.rows.get(index) else {
@@ -262,109 +495,139 @@ impl TableView {
                         .child(widgets::glyph("icons/list-checks.svg", 11.))
                         .child(format!("{:.0}%", percent)),
                 )
-            });
+            })
+            .into_any_element();
 
-        let project_cell = match project {
-            Some((name, color)) => div()
-                .w(px(COL_PROJECT))
-                .flex_shrink_0()
-                .truncate()
-                .text_size(crate::theme::font(13.))
-                .text_color(color)
-                .child(name),
-            None => div()
-                .w(px(COL_PROJECT))
-                .flex_shrink_0()
-                .truncate()
-                .text_size(crate::theme::font(13.))
-                .text_color(p.muted)
-                .child("未分组"),
-        };
-
-        // 标签列：色点 + 名，最多两枚再「+N」；空标签保持列对齐占位「—」。
-        let mut labels_cell = div()
-            .w(px(COL_LABELS))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .overflow_hidden()
-            .text_size(crate::theme::font(FONT_XS));
-        if labels.is_empty() {
-            labels_cell = labels_cell.text_color(p.faint).child("—");
-        } else {
-            for (name, color) in labels.iter().take(2) {
-                labels_cell = labels_cell.child(
-                    div()
+        let mut cells: Vec<AnyElement> = Vec::new();
+        cells.push(title_cell);
+        for column in self.order.clone() {
+            if self.hidden.contains(&column) {
+                continue;
+            }
+            let width = self.width(column);
+            cells.push(match column {
+                Column::Project => match project.clone() {
+                    Some((name, color)) => div()
+                        .w(px(width))
+                        .flex_shrink_0()
+                        .truncate()
+                        .text_size(crate::theme::font(13.))
+                        .text_color(color)
+                        .child(name)
+                        .into_any_element(),
+                    None => div()
+                        .w(px(width))
+                        .flex_shrink_0()
+                        .truncate()
+                        .text_size(crate::theme::font(13.))
+                        .text_color(p.muted)
+                        .child("未分组")
+                        .into_any_element(),
+                },
+                Column::Labels => {
+                    let mut labels_cell = div()
+                        .w(px(width))
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .gap(px(3.))
-                        .min_w_0()
-                        .child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(*color))
-                        .child(div().truncate().text_color(p.muted).child(name.clone())),
-                );
-            }
-            if labels.len() > 2 {
-                labels_cell = labels_cell.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(p.faint)
-                        .child(format!("+{}", labels.len() - 2)),
-                );
-            }
+                        .gap(px(4.))
+                        .overflow_hidden()
+                        .text_size(crate::theme::font(FONT_XS));
+                    if labels.is_empty() {
+                        labels_cell = labels_cell.text_color(p.faint).child("—");
+                    } else {
+                        for (name, color) in labels.iter().take(2) {
+                            labels_cell = labels_cell.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .size(px(6.))
+                                            .rounded_full()
+                                            .bg(*color),
+                                    )
+                                    .child(
+                                        div().truncate().text_color(p.muted).child(name.clone()),
+                                    ),
+                            );
+                        }
+                        if labels.len() > 2 {
+                            labels_cell = labels_cell.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(p.faint)
+                                    .child(format!("+{}", labels.len() - 2)),
+                            );
+                        }
+                    }
+                    labels_cell.into_any_element()
+                }
+                Column::Duration => div()
+                    .w(px(width))
+                    .flex_shrink_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(if duration_text.is_some() {
+                        p.muted
+                    } else {
+                        p.faint
+                    })
+                    .child(
+                        duration_text
+                            .clone()
+                            .unwrap_or_else(|| SharedString::from("—")),
+                    )
+                    .into_any_element(),
+                Column::Due => {
+                    let color = if overdue { p.danger } else { p.muted };
+                    date_cell("icons/clock.svg", due_text.as_ref(), width, color)
+                }
+                Column::Start => date_cell(
+                    "icons/calendar-days.svg",
+                    start_text.as_ref(),
+                    width,
+                    p.muted,
+                ),
+            });
         }
-
-        let duration_cell = div()
-            .w(px(COL_DURATION))
-            .flex_shrink_0()
-            .truncate()
-            .text_size(crate::theme::font(FONT_XS))
-            .text_color(if duration_text.is_some() {
-                p.muted
-            } else {
-                p.faint
-            })
-            .child(duration_text.unwrap_or_else(|| SharedString::from("—")));
-
-        let due_color = if overdue { p.danger } else { p.muted };
-        let due_cell = date_cell("icons/clock.svg", due_text.as_ref(), COL_DUE, due_color);
-        let start_cell = date_cell(
-            "icons/calendar-days.svg",
-            start_text.as_ref(),
-            COL_START,
-            p.muted,
-        );
 
         let (star_icon, star_color) = if favorite {
             ("icons/star-fill.svg", Hsla::from(rgb(FAVORITE_COLOR)))
         } else {
             ("icons/star.svg", p.muted.opacity(0.45))
         };
-        let action_cell = div()
-            .w(px(COL_ACTION))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id(("table-star", task_id as usize))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .rounded(px(theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .text_color(star_color)
-                    .hover(move |style| style.bg(p.hover.opacity(0.6)))
-                    .child(widgets::glyph(star_icon, 16.))
-                    .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        let _ = app_star.update(cx, |app, cx| {
-                            app.set_favorite_public(task_id, !favorite, cx)
-                        });
-                    })),
-            );
+        cells.push(
+            div()
+                .w(px(COL_ACTION))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .id(("table-star", task_id as usize))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_color(star_color)
+                        .hover(move |style| style.bg(p.hover.opacity(0.6)))
+                        .child(widgets::glyph(star_icon, 16.))
+                        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
+                            let _ = app_star.update(cx, |app, cx| {
+                                app.set_favorite_public(task_id, !favorite, cx)
+                            });
+                        })),
+                )
+                .into_any_element(),
+        );
 
         div()
             .id(("table-row", task_id as usize))
@@ -379,13 +642,7 @@ impl TableView {
             .cursor_pointer()
             .when(selected, move |style| style.bg(p.accent_soft()))
             .hover(move |style| style.bg(p.hover.opacity(0.3)))
-            .child(title_cell)
-            .child(project_cell)
-            .child(labels_cell)
-            .child(start_cell)
-            .child(due_cell)
-            .child(duration_cell)
-            .child(action_cell)
+            .children(cells)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
@@ -445,9 +702,14 @@ impl Render for TableView {
 }
 
 impl TableView {
-    /// 表头：30px；标题/优先级/截止/开始四列可点击排序（同列再点切方向）。
+    /// 表头：可选列按宿主顺序渲染；开始/截止可点击排序；每列右缘 5px 可拖宽。
     fn table_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let sort_app = self.app.clone();
+        let sort_options: Vec<SelectOption> = SortKey::ALL
+            .iter()
+            .map(|key| SelectOption::new(key.label(), *key == self.sort_key))
+            .collect();
+        let mut header = div()
             .flex()
             .items_center()
             .gap(px(SPACE_MD))
@@ -460,14 +722,135 @@ impl TableView {
             .text_size(crate::theme::font(FONT_XS))
             .font_weight(FontWeight::NORMAL)
             .text_color(p.muted)
-            .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx))
-            .child(header_cell("项目", COL_PROJECT))
-            .child(header_cell("标签", COL_LABELS))
-            .child(self.sort_cell(p, "开始", Some(COL_START), SortKey::Start, 0., cx))
-            .child(self.sort_cell(p, "截止", Some(COL_DUE), SortKey::Due, 0., cx))
-            .child(header_cell("时长", COL_DURATION))
+            .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx));
+        for column in &self.order {
+            if self.hidden.contains(column) {
+                continue;
+            }
+            header = header.child(self.column_header_cell(p, *column, cx));
+        }
+        header
+            .child(
+                select_button(
+                    p,
+                    "table-sort-select",
+                    self.sort_key.label(),
+                    sort_options,
+                    move |index, _window, cx| {
+                        let key = SortKey::ALL[index].key();
+                        let _ = sort_app.update(cx, |app, cx| app.set_sort_key_public(key, cx));
+                    },
+                )
+                .flex_shrink_0(),
+            )
+            .child(
+                widgets::icon_button(p, "table-columns", "icons/columns-3.svg", 24., false)
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_column_menu(window, cx)
+                    })),
+            )
             .child(div().w(px(COL_ACTION)).flex_shrink_0())
             .into_any_element()
+    }
+
+    /// 可排序/可调宽的单列表头。
+    fn column_header_cell(
+        &self,
+        p: &Palette,
+        column: Column,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let width = self.width(column);
+        let sort = column.sort_key();
+        let active = sort.is_some_and(|key| self.sort_key == key);
+        let arrow = if active {
+            if self.sort_dir == SortDir::Desc {
+                " ↓"
+            } else {
+                " ↑"
+            }
+        } else {
+            ""
+        };
+        let palette = *p;
+        let app = self.app.clone();
+        let mut cell = div()
+            .id(column.label())
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .w(px(width))
+            .flex_shrink_0()
+            .truncate();
+        if let Some(key) = sort {
+            cell = cell
+                .cursor_pointer()
+                .rounded(px(4.))
+                .hover(move |style| style.text_color(palette.ink))
+                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                    let _ = app.update(cx, |app, cx| app.set_sort_public(key.key(), cx));
+                }))
+                .child(column.label())
+                .child(arrow);
+        } else {
+            cell = cell.child(column.label());
+        }
+
+        let width_start = width;
+        cell = cell.child(
+            div()
+                .id(("table-col-resize", column.index()))
+                .absolute()
+                .right(px(-2.5))
+                .top_0()
+                .bottom_0()
+                .w(px(5.))
+                .cursor(CursorStyle::ResizeLeftRight)
+                .hover(move |style| style.bg(palette.accent.opacity(0.35)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                        this.resize = Some((column, f32::from(event.position.x), width_start));
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_move(
+                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                        let Some((dragging, start_x, start_width)) = this.resize else {
+                            return;
+                        };
+                        if dragging != column {
+                            return;
+                        }
+                        let next = (start_width + f32::from(event.position.x) - start_x)
+                            .clamp(column.min_width(), column.max_width());
+                        if (next - this.widths[column.index()]).abs() > 0.5 {
+                            this.widths[column.index()] = next;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseUpEvent, _window, cx| {
+                        if this.resize.is_some() {
+                            this.resize = None;
+                            this.persist_layout(cx);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                    if event.click_count() == 2 {
+                        this.widths[column.index()] = column.default_width();
+                        this.persist_layout(cx);
+                        cx.notify();
+                    }
+                })),
+        );
+        cell.into_any_element()
     }
 
     fn sort_cell(
@@ -512,16 +895,6 @@ impl TableView {
         }
         .into_any_element()
     }
-}
-
-/// 表头定宽单元格。
-fn header_cell(label: &'static str, width: f32) -> AnyElement {
-    div()
-        .w(px(width))
-        .flex_shrink_0()
-        .truncate()
-        .child(label)
-        .into_any_element()
 }
 
 /// 日期列：小图标 + `MM-DD`；无日期显示占位「—」保持列对齐。

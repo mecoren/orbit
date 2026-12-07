@@ -352,12 +352,14 @@ struct DetailBundle {
     relation_titles: Vec<(i64, String)>,
     /// 任务附件（本地缓存状态随 `is_local_cached` 一并展示）。
     attachments: Vec<TaskAttachmentView>,
+    /// 图片附件缩略图（hash → 32px 位图；只对本机已缓存的图片解码）。
+    attachment_thumbs: std::collections::HashMap<String, Arc<gpui_kit::RenderImage>>,
 }
 
 async fn fetch_all(
     pool: SqlitePool,
     task_id: i64,
-    _attachments_dir: String,
+    attachments_dir: String,
 ) -> Result<DetailBundle, String> {
     let detail = todo_api::get_todo_task_detail(&pool, task_id)
         .await
@@ -385,6 +387,30 @@ async fn fetch_all(
     let attachments = asset_api::get_task_attachments(&pool, task_id)
         .await
         .unwrap_or_default();
+    // 图片附件缩略图：只解码本机已缓存、且 ≤ 12MiB 的图片（与 lightbox 同限）。
+    // 单任务附件上限 20，缩略图总量天然有界；读失败静默退回文件图标。
+    let mut attachment_thumbs = std::collections::HashMap::new();
+    for attachment in &attachments {
+        if !attachment.mime_type.starts_with("image/")
+            || attachment.is_local_cached == 0
+            || attachment.size_bytes > 12 * 1024 * 1024
+        {
+            continue;
+        }
+        let path = std::path::Path::new(&attachments_dir).join(&attachment.hash);
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        let Ok(image) = image::load_from_memory(&bytes) else {
+            continue;
+        };
+        let rgba = image.into_rgba8();
+        let thumb = image::imageops::thumbnail(&rgba, 32, 32);
+        attachment_thumbs.insert(
+            attachment.hash.clone(),
+            Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(thumb)])),
+        );
+    }
     Ok(DetailBundle {
         detail,
         projects,
@@ -392,6 +418,7 @@ async fn fetch_all(
         activity,
         relation_titles,
         attachments,
+        attachment_thumbs,
     })
 }
 
@@ -437,8 +464,10 @@ pub struct DetailDrawer {
     reminder_confirm: Option<i64>,
     /// 评论多行输入（Tauri 评论支持换行；Ctrl+Enter 或按钮提交）。
     comment_input: Entity<TextareaState>,
-    /// 单任务活动流（最近 30 条；core `list_task_activity` 倒序）。
+    /// 单任务活动流（默认最近 30 条；「显示更多」扩到 core 上限 100）。
     activity: Vec<ActivityLogRow>,
+    /// 活动取数档位（30 / 100；切任务复位 30）。
+    activity_limit: usize,
     /// 关联任务的标题（relation.other_task_id → title），只读缓存。
     relation_titles: Vec<(i64, String)>,
     /// 「添加关联」弹层里的搜索输入框（常驻实体，展开时清零并聚焦）。
@@ -455,6 +484,8 @@ pub struct DetailDrawer {
     relation_results: Vec<(i64, String, bool)>,
     /// 任务附件（含本地缓存状态）。
     attachments: Vec<TaskAttachmentView>,
+    /// 图片附件缩略图（hash → 32px 位图；随附件重拉一起刷新）。
+    attachment_thumbs: std::collections::HashMap<String, Arc<gpui_kit::RenderImage>>,
     /// 正在做内联二次确认的附件关联 id（None = 无）。
     attachment_confirm: Option<i64>,
     /// 图片附件应用内预览（名称 / 位图 / 原始像素宽高）。
@@ -523,6 +554,7 @@ impl DetailDrawer {
             reminder_confirm: None,
             comment_input,
             activity: Vec::new(),
+            activity_limit: 30,
             relation_titles: Vec::new(),
             relation_input,
             relation_open: false,
@@ -531,6 +563,7 @@ impl DetailDrawer {
             relation_loading: false,
             relation_results: Vec::new(),
             attachments: Vec::new(),
+            attachment_thumbs: std::collections::HashMap::new(),
             attachment_confirm: None,
             preview_image: None,
             attachment_busy: false,
@@ -633,6 +666,7 @@ impl DetailDrawer {
         self.open = true;
         self.loading = true;
         self.error = None;
+        self.activity_limit = 30;
         // 切换任务时保留上一份详情做视觉占位（R2：不闪 loading）；写路径有
         // `self.loading` 守卫，加载完成前不会把操作落到旧任务上。
         self.relation_open = false;
@@ -677,6 +711,7 @@ impl DetailDrawer {
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
                         this.attachments = bundle.attachments;
+                        this.attachment_thumbs = bundle.attachment_thumbs;
                         this.error = None;
                     }
                     Err(error) => {
@@ -687,6 +722,7 @@ impl DetailDrawer {
                         this.activity.clear();
                         this.relation_titles.clear();
                         this.attachments.clear();
+                        this.attachment_thumbs.clear();
                     }
                 }
                 cx.notify();
@@ -730,6 +766,7 @@ impl DetailDrawer {
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
                         this.attachments = bundle.attachments;
+                        this.attachment_thumbs = bundle.attachment_thumbs;
                         this.error = None;
                     }
                     Err(error) => this.error = Some(error),
@@ -746,9 +783,17 @@ impl DetailDrawer {
         let _ = self.app.update(cx, |app, cx| app.request_reload(cx));
     }
 
-    /// Esc 的最近层回退：先收图片预览/附件确认/删除确认，最后才关详情。
+    /// Esc 的最近层回退：先还原正在编辑的标题/描述，再收图片预览/附件确认/
+    /// 删除确认，最后才关详情。输入框内部的 Esc 动作会 `propagate`，根级
+    /// `on_key_down` 能收到；这里必须排在关闭详情之前，否则一次 Esc 直接丢抽屉。
     fn handle_escape(&mut self, cx: &mut Context<Self>) {
-        if self.preview_image.is_some() {
+        if self.title_input.is_some() {
+            self.cancel_title_edit(cx);
+            return;
+        } else if self.desc_editing {
+            self.cancel_desc_edit(cx);
+            return;
+        } else if self.preview_image.is_some() {
             self.preview_image = None;
         } else if self.attachment_confirm.is_some() {
             self.attachment_confirm = None;
@@ -778,6 +823,10 @@ impl DetailDrawer {
         self.title_sub = None;
         self.desc_input = None;
         self.desc_sub = None;
+        self.activity.clear();
+        self.activity_limit = 30;
+        self.attachments.clear();
+        self.attachment_thumbs.clear();
         // 内联面板关闭即清掉宿主选中态（否则 348 容器留着空白）。
         let _ = self
             .app
@@ -1051,6 +1100,16 @@ impl DetailDrawer {
         self.update_task(input, cx);
     }
 
+    /// Esc 取消标题编辑：丢弃草稿并还原任务标题（不写库）。
+    fn cancel_title_edit(&mut self, cx: &mut Context<Self>) {
+        self.title_input = None;
+        self.title_sub = None;
+        if let Some(task) = self.detail.as_ref().map(|detail| detail.task.title.clone()) {
+            self.title_draft = task;
+        }
+        cx.notify();
+    }
+
     fn begin_desc_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.desc_draft.clone();
         let state = cx.new(|cx| {
@@ -1104,6 +1163,56 @@ impl DetailDrawer {
         self.update_task(input, cx);
     }
 
+    /// Esc 取消描述编辑：丢弃草稿并还原任务描述（不写库）。
+    fn cancel_desc_edit(&mut self, cx: &mut Context<Self>) {
+        self.desc_editing = false;
+        self.desc_input = None;
+        self.desc_sub = None;
+        if let Some(task) = self
+            .detail
+            .as_ref()
+            .map(|detail| detail.task.description.clone().unwrap_or_default())
+        {
+            self.desc_draft = task;
+        }
+        cx.notify();
+    }
+
+    /// 活动「显示更多」：30 档扩到 core clamp 上限 100（整列表替换，非追加分页）。
+    fn load_activity_more(&mut self, cx: &mut Context<Self>) {
+        if self.activity_limit >= 100 {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let task_id = self.task_id;
+        let handle = self.handle.clone();
+        self.activity_limit = 100;
+        cx.spawn(async move |this, cx| {
+            let rows = handle
+                .spawn(async move {
+                    activity_log_api::list_task_activity(&pool, task_id, Some(100))
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match rows {
+                    Ok(rows) => this.activity = rows,
+                    Err(error) => {
+                        this.activity_limit = 30;
+                        this.error = Some(format!("加载更多活动失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn submit_subtask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.subtask_input.read(cx).value().trim().to_string();
         if value.is_empty() {
@@ -1153,6 +1262,26 @@ impl DetailDrawer {
                 .await
                 .map(|_| ())
                 .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 嵌套子任务提到顶层（同任务内换 parent；`parent_uuid: Some(None)` 三态）。
+    fn lift_subtask(&mut self, subtask_id: i64, cx: &mut Context<Self>) {
+        self.spawn_write(cx, move |pool| async move {
+            business_api::update_todo_subtask(
+                &pool,
+                subtask_id,
+                &TodoSubtaskUpdateInput {
+                    title: None,
+                    done: None,
+                    done_at: None,
+                    position: None,
+                    parent_uuid: Some(None),
+                },
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
         });
     }
 
@@ -1980,6 +2109,26 @@ impl DetailDrawer {
                 "未同步".to_string()
             };
             let att_for_open = att.clone();
+            // 本机已缓存的图片出 28px 缩略图；未缓存/非图片退回文件图标。
+            let icon_slot: AnyElement =
+                if is_image && let Some(thumb) = self.attachment_thumbs.get(&att.hash).cloned() {
+                    img(thumb)
+                        .w(px(28.))
+                        .h(px(28.))
+                        .rounded(px(4.))
+                        .into_any_element()
+                } else {
+                    widgets::icon(
+                        if is_image {
+                            "icons/file-image.svg"
+                        } else {
+                            "icons/file.svg"
+                        },
+                        14.,
+                        p.muted,
+                    )
+                    .into_any_element()
+                };
             let mut row = div()
                 .id(("attachment-row", link_id as usize))
                 .flex()
@@ -1994,15 +2143,7 @@ impl DetailDrawer {
                     this.attachment_confirm = None;
                     this.open_attachment(att_for_open.clone(), cx);
                 }))
-                .child(widgets::icon(
-                    if is_image {
-                        "icons/file-image.svg"
-                    } else {
-                        "icons/file.svg"
-                    },
-                    14.,
-                    p.muted,
-                ))
+                .child(icon_slot)
                 .child(
                     div()
                         .flex_1()
@@ -2341,6 +2482,12 @@ impl DetailDrawer {
             div()
                 .flex_1()
                 .min_w_0()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.cancel_title_edit(cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(
                     crate::ui::field::input(&state)
                         .appearance(false)
@@ -2861,6 +3008,12 @@ impl DetailDrawer {
                             .border_1()
                             .border_color(p.stroke)
                             .p(px(SPACE_SM))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                                if event.keystroke.key == "escape" {
+                                    this.cancel_desc_edit(cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .child(
                                 Textarea::new(&state)
                                     .appearance(false)
@@ -2874,9 +3027,7 @@ impl DetailDrawer {
                             .mt(px(SPACE_XS))
                             .text_size(crate::theme::font(11.))
                             .text_color(p.muted)
-                            .child(
-                                "Ctrl+Enter 保存 · 点击空白处自动保存（GPUI 输入框无法捕获 Esc）",
-                            ),
+                            .child("Ctrl+Enter 保存 · Esc 取消并还原"),
                     );
             }
         } else if description.trim().is_empty() {
@@ -2983,6 +3134,22 @@ impl DetailDrawer {
                     .hover(move |style| style.bg(p.hover))
                     .child(checkbox)
                     .child(label)
+                    .when(depth > 0, |row| {
+                        row.child(
+                            widgets::icon_button(
+                                p,
+                                ("sub-lift", subtask_id as usize),
+                                "icons/corner-up-left.svg",
+                                20.,
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.lift_subtask(subtask_id, cx)
+                                },
+                            )),
+                        )
+                    })
                     .child(
                         widgets::icon_button(
                             p,
@@ -3728,6 +3895,29 @@ impl DetailDrawer {
                                 .text_size(crate::theme::font(11.))
                                 .text_color(p.faint)
                                 .child(summary),
+                        )
+                    }),
+            );
+        }
+        // 命中档位上限时诚实提示；30 档给「显示更多」，100 档（core clamp 上限）只提示。
+        if self.activity.len() >= self.activity_limit {
+            let at_max = self.activity_limit >= 100;
+            activity = activity.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .pt(px(2.))
+                    .text_size(crate::theme::font(12.))
+                    .text_color(p.muted)
+                    .child(format!("仅显示最近 {} 条操作", self.activity_limit))
+                    .when(!at_max, |row| {
+                        row.child(
+                            widgets::link_button(p, "activity-more", "显示更多").on_click(
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.load_activity_more(cx)
+                                }),
+                            ),
                         )
                     }),
             );
