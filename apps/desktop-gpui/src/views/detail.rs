@@ -128,6 +128,54 @@ fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
         .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
 }
 
+/// 毫秒时刻是否带时分（零点视为「无时刻」，Tauri `hasTimePart` 同口径）。
+fn has_time_part(ms: i64) -> bool {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .is_some_and(|dt| {
+            use chrono::Timelike as _;
+            dt.hour() != 0 || dt.minute() != 0
+        })
+}
+
+/// 把某毫秒所在本地日期的 `hour:minute` 换成绝对毫秒。
+fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
+    use chrono::{Datelike as _, TimeZone as _};
+    let Some(dt) = chrono::Local.timestamp_millis_opt(ms).single() else {
+        return ms;
+    };
+    chrono::Local
+        .with_ymd_and_hms(dt.year(), dt.month(), dt.day(), hour, minute, 0)
+        .single()
+        .map(|at| at.timestamp_millis())
+        .unwrap_or(ms)
+}
+
+/// 任务结束时刻（Tauri `reminderEndMs` 同口径）：start 带时刻且有正时长用
+/// start+时长；否则 due 带时刻取 due；都没有返回 None。
+fn reminder_end_ms(task: &orbit_core::models::business::TodoTask) -> Option<i64> {
+    if let Some(start) = task.start_date
+        && has_time_part(start)
+        && let Some(minutes) = task.duration_minutes
+        && minutes > 0
+    {
+        return Some(start + minutes * 60_000);
+    }
+    task.due_date.filter(|due| has_time_part(*due))
+}
+
+/// `HH:mm` 提示文案。
+fn hm_text(ms: i64) -> String {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
 /// 解析 `YYYY-MM-DD HH:mm`（本地时区）为绝对毫秒。
 fn parse_local_minute(raw: &str) -> Option<i64> {
     use chrono::{NaiveDateTime, TimeZone as _};
@@ -3436,22 +3484,71 @@ impl DetailDrawer {
         // 间隔档都在行内改；删除走行内二次确认（与附件行同款）。
         let reminder_menu = {
             let entity = cx.entity();
+            // 相对档（Tauri buildReminderDueOptions + reminderEndMs 同口径）：
+            // 结束时刻置组首，其后截止当天 09:00 / 截止前 1h·30m·15m，同刻去重。
+            let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
+            if let Some(due) = detail.task.due_date {
+                let day9 = local_hm_on(due, 9, 0);
+                relative.push((
+                    "截止当天 09:00".to_string(),
+                    Some(hm_text(day9)),
+                    day9,
+                ));
+                for (label, minutes) in [
+                    ("截止前 1 小时", 60i64),
+                    ("截止前 30 分钟", 30),
+                    ("截止前 15 分钟", 15),
+                ] {
+                    let at = due - minutes * 60_000;
+                    relative.push((label.to_string(), Some(hm_text(at)), at));
+                }
+            }
+            if let Some(end) = reminder_end_ms(&detail.task) {
+                relative.insert(0, ("结束时".to_string(), Some(hm_text(end)), end));
+            }
+            let mut seen: Vec<i64> = Vec::new();
+            let relative: Vec<(String, Option<String>, i64)> = relative
+                .into_iter()
+                .filter(|(_, _, at)| {
+                    if seen.contains(at) {
+                        false
+                    } else {
+                        seen.push(*at);
+                        true
+                    }
+                })
+                .collect();
+            let mut items: Vec<OrbitMenuItem> = relative
+                .into_iter()
+                .map(|(label, hint, at)| {
+                    let entity = entity.clone();
+                    let mut item = OrbitMenuItem::new(label)
+                        .icon("icons/bell.svg", palette.muted)
+                        .on_click(move |_window, cx| {
+                            entity.update(cx, |this, cx| this.add_reminder(at, cx));
+                        });
+                    if let Some(hint) = hint {
+                        item = item.hint(hint);
+                    }
+                    item
+                })
+                .collect();
+            if !items.is_empty() {
+                items.push(OrbitMenuItem::separator());
+            }
             let options = [
                 ("1 小时后", now_ms + 3_600_000),
                 ("今晚 18:00", local_at(0, 18, 0)),
                 ("明天 09:00", local_at(1, 9, 0)),
             ];
-            let items: Vec<OrbitMenuItem> = options
-                .into_iter()
-                .map(|(label, at)| {
-                    let entity = entity.clone();
-                    OrbitMenuItem::new(label)
-                        .icon("icons/bell.svg", palette.muted)
-                        .on_click(move |_window, cx| {
-                            entity.update(cx, |this, cx| this.add_reminder(at, cx));
-                        })
-                })
-                .collect();
+            items.extend(options.into_iter().map(|(label, at)| {
+                let entity = entity.clone();
+                OrbitMenuItem::new(label)
+                    .icon("icons/bell.svg", palette.muted)
+                    .on_click(move |_window, cx| {
+                        entity.update(cx, |this, cx| this.add_reminder(at, cx));
+                    })
+            }));
             crate::ui::tooltip::trigger(
                 "tip-add-reminder",
                 "添加提醒",
