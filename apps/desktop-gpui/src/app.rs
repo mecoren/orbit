@@ -22,7 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use orbit_core::api::business_api;
+use orbit_core::api::{business_api, saved_filter_api};
 use orbit_core::models::business::{
     TodoProject, TodoProjectUpdateInput, TodoTask, TodoTaskLabelCreateInput, TodoTaskListItem,
     TodoTaskUpdateInput,
@@ -518,6 +518,8 @@ pub struct OrbitApp {
     /// 关于-开源组件筛选输入与排序方向（名称降序）。
     components_filter: Entity<InputState>,
     components_sort_desc: bool,
+    /// 展开详情的开源组件（组件名；None = 全部收起）。
+    components_expanded: Option<&'static str>,
     page: Page,
     /// 页面切换序号/方向：驱动 250ms 32px 滑入动画（0 = 不播）。
     page_seq: u64,
@@ -674,6 +676,8 @@ pub struct OrbitApp {
     saved_filter_view: Option<Entity<SavedFilterDialog>>,
     /// 当前生效的保存筛选器（id / 名称 / 解析后的条件；侧栏应用）。
     active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
+    /// 侧栏筛选器行内删除确认（None = 无）。
+    filter_delete_confirm: Option<i64>,
     /// 行拖拽悬停位置（目标行 id, 是否落在上半区）；未拖拽 = None。
     drag_hover: Option<(i64, bool)>,
     /// R4 FLIP：拖拽落位后各任务行的滑行状态（Argus `Flips`，中断可续播）。
@@ -883,6 +887,9 @@ impl OrbitApp {
             pending_create: false,
             components_filter: cx.new(|cx| InputState::new(window, cx).placeholder("筛选组件…")),
             components_sort_desc: false,
+            // 截图/验收辅助：ORBIT_START_COMPONENT_DETAIL=1 展开首个开源组件详情。
+            components_expanded: std::env::var_os("ORBIT_START_COMPONENT_DETAIL")
+                .map(|_| "gpui-kit"),
             page: std::env::var("ORBIT_START_PAGE")
                 .ok()
                 .and_then(|value| match value.as_str() {
@@ -989,6 +996,7 @@ impl OrbitApp {
             label_manager_view: None,
             saved_filter_view: None,
             active_filter: None,
+            filter_delete_confirm: None,
             drag_hover: None,
             flip: crate::ui::flip::Flips::default(),
             flip_generation: 0,
@@ -1884,6 +1892,142 @@ impl OrbitApp {
         };
         view.update(cx, |dialog, cx| dialog.open(pool, preset, window, cx));
         cx.notify();
+    }
+
+    /// 以某个已保存筛选器的条件打开弹层（侧栏「另存预填」）。
+    fn open_saved_filter_with_conditions(
+        &mut self,
+        conditions: logic::SavedFilterConditions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(view) = self.saved_filter_view.clone() else {
+            return;
+        };
+        let preset = ConditionsPreset {
+            status: conditions.status.clone(),
+            priority_min: conditions.priority_min,
+            due_within_days: conditions
+                .due_within_days
+                .map(|days| days.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+            due_overdue: conditions.due_overdue,
+            favorite_only: conditions.favorite_only,
+            project_ids: conditions.project_ids.clone().unwrap_or_default(),
+            label_ids: conditions.label_ids.clone().unwrap_or_default(),
+        };
+        view.update(cx, |dialog, cx| dialog.open(pool, preset, window, cx));
+        cx.notify();
+    }
+
+    /// 应用保存筛选器（侧栏行点击 / 右键菜单共用）。
+    fn apply_saved_filter(
+        &mut self,
+        id: i64,
+        name: String,
+        conditions: logic::SavedFilterConditions,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_filter = Some((id, name, conditions));
+        self.selection = Selection::QuickView(QuickView::All);
+        self.page = Page::Todo;
+        self.selected_task = None;
+        self.filter_delete_confirm = None;
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    /// 侧栏筛选器右键菜单：应用 / 管理 / 以该条件另存 / 删除（行内确认）。
+    fn open_filter_menu(
+        &mut self,
+        id: i64,
+        name: String,
+        conditions: Option<logic::SavedFilterConditions>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entity = cx.entity().downgrade();
+        let mut menu = MenuItems::default();
+        if let Some(conditions) = conditions.clone() {
+            let apply = entity.clone();
+            let apply_name = name.clone();
+            menu = menu.item(
+                OrbitMenuItem::new("应用筛选器").on_click(move |_window, cx| {
+                    let _ = apply.update(cx, |app, cx| {
+                        app.apply_saved_filter(id, apply_name.clone(), conditions.clone(), cx)
+                    });
+                }),
+            );
+        }
+        let manage = entity.clone();
+        menu = menu.item(
+            OrbitMenuItem::new("管理筛选器…").on_click(move |window, cx| {
+                let _ = manage.update(cx, |app, cx| app.open_saved_filter(window, cx));
+            }),
+        );
+        if let Some(conditions) = conditions {
+            let save_as = entity.clone();
+            menu = menu.item(
+                OrbitMenuItem::new("以该条件另存…").on_click(move |window, cx| {
+                    let _ = save_as.update(cx, |app, cx| {
+                        app.open_saved_filter_with_conditions(conditions.clone(), window, cx)
+                    });
+                }),
+            );
+        }
+        let remove = entity;
+        menu = menu.item(
+            OrbitMenuItem::new("删除筛选器")
+                .danger()
+                .on_click(move |_window, cx| {
+                    let _ = remove.update(cx, |app, cx| {
+                        app.filter_delete_confirm = Some(id);
+                        cx.notify();
+                    });
+                }),
+        );
+        self.open_menu_at(MenuAnchor::Point(position), menu.into_vec(), window, cx);
+    }
+
+    /// 删除保存筛选器（软删）；若删的是当前生效项则清空筛选。
+    fn delete_saved_filter(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        self.filter_delete_confirm = None;
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    saved_filter_api::delete_saved_filter(&pool, id)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        if this
+                            .active_filter
+                            .as_ref()
+                            .is_some_and(|(active, _, _)| *active == id)
+                        {
+                            this.active_filter = None;
+                        }
+                        this.notice = Some("已删除筛选器".into());
+                        this.reload(cx);
+                    }
+                    Err(error) => this.notice = Some(format!("删除筛选器失败：{error}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 打开标签管理弹层。
@@ -5310,6 +5454,56 @@ impl OrbitApp {
             );
             children.push(filter_header.into_any_element());
             for (id, name, conditions) in saved_filters {
+                // F18：侧栏行内删除确认（不跳外部弹窗）。
+                if self.filter_delete_confirm == Some(id) {
+                    let confirm_id = id;
+                    children.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_XS))
+                            .px(px(SPACE_SM))
+                            .py(px(4.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.danger)
+                                    .child(SharedString::from(format!("删除「{name}」？"))),
+                            )
+                            .child(
+                                widgets::button_small(
+                                    &p,
+                                    "filter-delete-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.filter_delete_confirm = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button_small(
+                                    &p,
+                                    "filter-delete-confirm",
+                                    "删除",
+                                    ButtonKind::Danger,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.delete_saved_filter(confirm_id, cx)
+                                    },
+                                )),
+                            )
+                            .into_any_element(),
+                    );
+                    continue;
+                }
                 let active = self
                     .active_filter
                     .as_ref()
@@ -5320,6 +5514,10 @@ impl OrbitApp {
                 } else {
                     name.clone()
                 };
+                let click_conditions = conditions.clone();
+                let click_name = name.clone();
+                let menu_conditions = conditions.clone();
+                let menu_name = name.clone();
                 children.push(
                     shell::nav_row(
                         &p,
@@ -5331,19 +5529,29 @@ impl OrbitApp {
                         None,
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        let Some(conditions) = conditions.clone() else {
-                            this.notice =
-                                Some(format!("筛选器「{name}」的条件无法解析，请重新保存").into());
+                        let Some(conditions) = click_conditions.clone() else {
+                            this.notice = Some(
+                                format!("筛选器「{click_name}」的条件无法解析，请重新保存").into(),
+                            );
                             cx.notify();
                             return;
                         };
-                        this.active_filter = Some((id, name.clone(), conditions));
-                        this.selection = Selection::QuickView(QuickView::All);
-                        this.page = Page::Todo;
-                        this.selected_task = None;
-                        this.sync_views(cx);
-                        cx.notify();
+                        this.apply_saved_filter(id, click_name.clone(), conditions, cx);
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.open_filter_menu(
+                                id,
+                                menu_name.clone(),
+                                menu_conditions.clone(),
+                                event.position,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    )
                     .into_any_element(),
                 );
             }
@@ -9982,6 +10190,19 @@ impl OrbitApp {
             .id("timeline-scroll")
             .track_scroll(&self.timeline_scroll)
             .overflow_y_scroll()
+            // F15：横向滚轮/触控板翻页（纵向滚轮仍留给 24h 时间轴滚动）。
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let (dx, dy) = match event.delta {
+                    ScrollDelta::Pixels(point) => (f32::from(point.x), f32::from(point.y)),
+                    ScrollDelta::Lines(point) => (0., point.y),
+                };
+                if dx.abs() < 0.5 || dx.abs() <= dy.abs() {
+                    return;
+                }
+                let span = this.calendar_span.max(1);
+                this.shift_calendar_range(if dx > 0. { span } else { -span }, cx);
+                cx.stop_propagation();
+            }))
             .child(div().flex().h(px(grid_height)).child(scale).child(columns));
 
         let card = widgets::card(&p)
@@ -11891,12 +12112,28 @@ impl OrbitApp {
         let mut card = widgets::card(p).w_full().max_w(px(760.));
         let last = rows.len().saturating_sub(1);
         for (index, row) in rows.iter().enumerate() {
-            let mut item = div()
+            // F23：行可展开详情（主页 + 打开/复制链接）；筛选/排序后按名称记录展开态。
+            let expanded = self.components_expanded == Some(row.name);
+            let homepage = crate::about_data::component_homepage(row.name);
+            let name = row.name;
+            let mut block = div().flex().flex_col();
+            let item = div()
+                .id(("component-row", index))
                 .flex()
                 .items_start()
                 .gap(px(12.))
                 .py(px(10.))
                 .px(px(16.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(p.hover))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.components_expanded = if this.components_expanded == Some(name) {
+                        None
+                    } else {
+                        Some(name)
+                    };
+                    cx.notify();
+                }))
                 .child(
                     div()
                         .flex_1()
@@ -11925,11 +12162,71 @@ impl OrbitApp {
                                 .child(row.description),
                         ),
                 )
-                .child(widgets::pill(row.license, p.control, p.muted));
-            if index != last {
-                item = item.border_b_1().border_color(p.stroke);
+                .child(widgets::pill(row.license, p.control, p.muted))
+                .child(widgets::glyph(
+                    if expanded {
+                        icons::CHEVRON_DOWN
+                    } else {
+                        icons::CHEVRON_RIGHT
+                    },
+                    14.,
+                ));
+            block = block.child(item);
+            if expanded {
+                let mut detail = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(40.))
+                    .pb(px(10.))
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.muted)
+                    .child("主页");
+                match homepage {
+                    Some(url) => {
+                        let url_for_open = url;
+                        let url_for_copy = url;
+                        detail = detail
+                            .child(div().flex_1().min_w_0().truncate().child(url))
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("component-open", index),
+                                    "打开主页",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |_this, _: &ClickEvent, _window, _cx| {
+                                        open_url_with_shell(url_for_open);
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("component-copy", index),
+                                    "复制链接",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |_this, _: &ClickEvent, _window, cx| {
+                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                            url_for_copy.to_string(),
+                                        ));
+                                    },
+                                )),
+                            );
+                    }
+                    None => {
+                        detail = detail.child(div().flex_1().child("未收录主页"));
+                    }
+                }
+                block = block.child(detail);
             }
-            card = card.child(item);
+            if index != last {
+                block = block.border_b_1().border_color(p.stroke);
+            }
+            card = card.child(block);
         }
         if rows.is_empty() {
             card = card.child(
@@ -13447,6 +13744,42 @@ fn shift_month(ms: i64, delta: i32) -> i64 {
         .single()
         .map(|value| value.timestamp_millis())
         .unwrap_or(ms)
+}
+
+/// 用系统默认浏览器打开 URL（关于·开源组件详情「打开主页」）。
+fn open_url_with_shell(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let operation: Vec<u16> = std::ffi::OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let target: Vec<u16> = std::ffi::OsStr::new(url)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
 }
 
 #[cfg(test)]

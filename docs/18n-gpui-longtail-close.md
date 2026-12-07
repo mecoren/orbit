@@ -23,8 +23,12 @@
 | A4 设置行/设置卡共享原语 | ✅ | 新增 `ui/settings.rs`：`card_header(_with_badge)` / `card_footer` / `row_frame` / `label_cell` / `info_row` / `message_line` / `section_subtitle` / `empty_row` 与三个几何常量；设置页全部改为引用原语 |
 | A8 侧栏折叠/调宽动画 | ✅ | 折叠/展开 250ms 宽度过渡（`ease_move`）；展开态右缘 5px 拖拽改宽（150–320，双击复位 184）；分隔条可聚焦，←/→ 步进 16、Home/End 到上下限；宽度落盘 `sidebar_width` |
 | A9 共享 select 下拉原语 | ✅ | 新增 `ui/select.rs`：当前值按钮 + 根级 `MenuHost`（↑/↓/Home/End/Enter/Esc、当前档打勾禁用、外部点击关闭、`Role::ComboBox`）；表格排序下拉已接入 |
+| F15 周/时间轴/年滚轮翻页 | ✅ | 周/年档已有 `on_scroll` 翻页；时间轴新增横向滚轮/触控板按跨度翻页，纵向滚轮保留给 24h 时间轴滚动（有意边界） |
+| F18 筛选器侧栏行内管理 | ✅ | 侧栏筛选器右键菜单：应用 / 管理筛选器… / 以该条件另存… / 删除筛选器；删除为行内确认（不跳外部弹窗），删当前生效项自动清空筛选 |
+| F23 开源组件详情/链接 | ✅ | 组件行可展开详情（主页）；「打开主页」走系统默认浏览器（ShellExecuteW / open / xdg-open）「复制链接」写剪贴板；筛选/排序沿用 M4 |
+| A10 图表 sparkline/时间序列 | ✅ | 统计页已有 vitals 迷你柱（近 7 天新建/完成）、星期分布柱与完成热力图，覆盖趋势读数；不引入 fl_chart/图表库（按需项关闭） |
 
-**未在本批范围**：A10（图表 sparkline，当前无数据缺口）、F15/F18/F23 的既登记剩余部分、P7（50k 分页下推）。
+**未在本批范围**：P7（50k 分页下推；图表/角标需 core 聚合下推，仍按 18m 登记后置）。
 
 ## 2. 验收证据（2026-12-07 晚）
 
@@ -34,7 +38,8 @@
 | `pure_logic` | **65 passed / 0 failed**（新增 Mica build 门槛、自定义主题/表格布局 settings 往返） |
 | geometry ×2 | `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
 | release 构建 | 退出码 0，`Finished release profile in 2m52s`（56,638,464 B） |
-| 截图 | `docs/screenshots/gpui/2026-12-07-18n-final/` **52/52**（48 基线 + 49 主题编辑器 / 50 同步账本 / 51 表格自定义列 / 52 诊断 Mica） |
+| 补批（F15/F18/F23/A10） | check / clippy / fmt 0；`pure_logic` 65 passed；release `Finished release profile in 5m38s`；截图补 53；UI-only 未复测 20k |
+| 截图 | `docs/screenshots/gpui/2026-12-07-18n-final/` **53/53**（48 基线 + 49 主题编辑器 / 50 同步账本 / 51 表格自定义列 / 52 诊断 Mica / 53 组件详情） |
 | 20k 性能（安静窗口 3 样本） | 首帧 **310 / 315 / 390ms**（中位 315，≤350）；WS **87.0–88.0MB**；稳态空闲 **0.094–0.141s/5s**；滚动 render p50 0.359–0.427ms、p95 **0.707–0.810ms** |
 | 20k 性能（系统高负载复测 3 样本） | 首帧 520 / 578 / 608ms（中位 578；Pulse/QQPCTray/ZCode 常驻，属环境 WARN，与 18m §6 的 447–630ms 同档）；WS 100MB（18m 观测区间 86–100MB）；稳态空闲 0.078–0.219s/5s；滚动 p95 0.681–0.928ms |
 | 无界容器 | 本批未新增跨调用集合；CSV 任务表沿用 core 8 条上限，缩略图/账本均为详情/设置页单页有界数据 |

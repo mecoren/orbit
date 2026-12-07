@@ -218,3 +218,29 @@ mod tests {
         }
     }
 }
+
+/// 组件主页（关于 → 开源组件「打开主页」；按组件名匹配，未知返回 None）。
+pub fn component_homepage(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "gpui-kit" => "https://github.com/longbridge/gpui-kit",
+        "gpui-pre" => "https://github.com/zed-industries/zed",
+        "orbit-core" => "https://github.com/mecoren/orbit",
+        "sqlx" => "https://github.com/launchbadge/sqlx",
+        "tokio" => "https://tokio.rs",
+        "chrono" => "https://github.com/chronotope/chrono",
+        "serde / serde_json" => "https://serde.rs",
+        "reqwest" => "https://github.com/seanmonstar/reqwest",
+        "rfd" => "https://github.com/PolyMeilex/rfd",
+        "tray-icon" => "https://github.com/tauri-apps/tray-icon",
+        "notify-rust" => "https://github.com/hoodie/notify-rust",
+        "minisign-verify" => "https://github.com/jedisct1/rust-minisign-verify",
+        "image" => "https://github.com/image-rs/image",
+        "base64" => "https://github.com/marshallpierce/rust-base64",
+        "anyhow" => "https://github.com/dtolnay/anyhow",
+        "semver" => "https://github.com/dtolnay/semver",
+        "dirs" => "https://github.com/dirs-dev/dirs-rs",
+        "env_logger / log" => "https://github.com/rust-cli/env_logger",
+        "windows-sys" => "https://github.com/microsoft/windows-rs",
+        _ => return None,
+    })
+}
