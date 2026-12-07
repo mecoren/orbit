@@ -60,7 +60,30 @@
 | N7 | `i18n.rs` 为占位（无英文）；Tauri 亦为中文单语，不属功能缺口 | 审计 §2 | — | 登记，不做 |
 | N8 | 最近命令不跨会话持久化（最近任务已实现） | `command_palette.rs:9` | P3 | 登记，不做（与 Tauri 一致） |
 | N9 | 非 Windows 开机自启未接（菜单诚实显示「未接入」） | `autostart.rs:5` | — | 保留边界 |
-| N10 | 50k 规模未压测（seed 上限 20k） | `examples/seed.rs:19` | P1 | P4 实测并按结果决策 |
+| N10 | 50k 规模未压测（seed 上限 20k） | `examples/seed.rs:19`、core `dev_seed_api::MAX_TASKS` | P1 | P4 实测并按结果决策 |
+| N11 | 标题栏同步态不如 Tauri：无成功对勾/失败红点/上次同步提示，失败仅靠会消失的 toast | Tauri `sync-status-button.tsx:120-125,203-211`；GPUI `app.rs::toolbar` 仅云朵着色 | P2 | P3 修正（成功对勾 1.8s、失败红点常驻、tooltip 三态） |
+| N12 | 任务卡缺少 Tauri 工具栏底缘的 2px 完成进度线 | Tauri `task-panel.tsx` 完成进度线；GPUI 仅「已完成 N」文字 | P3 | P3 修正（卡头底缘按完成占比画 2px 主题色线） |
+
+### 2.3 口径裁决（Tauri 布局 × Argus 组件：冲突项按 18d 既定口径）
+
+> 用户口径：**布局以 Tauri 为准，组件/样式/动效/性能以 Argus 为唯一基准**。两者冲突处按
+> 18d §1/§3 的既定裁决执行（「壳层视觉 100% Argus；功能与信息架构 100% orbit/Tauri」），
+> 下列差异属**有意设计**，不是缺口：
+
+| Tauri | GPUI（Argus 壳） | 依据 |
+| --- | --- | --- |
+| 标题栏 36px：同步在左、品牌居中、导航四图标在右、无搜索框 | 48px：品牌左、居中搜索（30%≤480）、动作钮右 | 18d §3 标题栏结构；Argus `layout.rs` searchWidth/SEARCH_SHARE |
+| 侧栏固定 224/48 | 184 默认、拖拽 150–320、折叠 48 | Argus `NAV_WIDTH/MIN/MAX/RAIL`（18n A8） |
+| 任务面板单工具栏（标题+搜索+菜单+新建） | 页面动作行 32 + 卡头 40（标题/计数/快捷添加） | 18j P3 几何基线；快捷添加在卡头属本壳既定版式 |
+| QuickAddBar 底部常驻 | 卡头内嵌 400×32 + NLP chips 行 | 同上（card_header 统一列表/表格/看板/矩阵） |
+| 详情覆盖式 Sheet 576 | 内嵌详情栏 348（可拖 248–520） | Argus `detailsWidth=348`（18l L2） |
+| 无底部状态栏 | 31px 状态栏（版本/计数/本地优先/加密态） | Argus status bar（18d/18j） |
+| Toast 右上 | 右下（right 20 / bottom 40） | Argus `dialogs/toasts.rs` |
+| 设置 12 分区 | 13 分区（同步/备份拆分 + 数据分区） | 功能更全且对应 core 能力；分区名随手风 |
+| 主密码三个右侧 Sheet | 安全卡内联行/内联展开 | Argus 设置卡形态（18n A4） |
+| 颜色取色 HSL/RGB 弹窗 | 7 预设 + HEX 输入 + 自定义主题卡 | 18n F22（单 accent + 明暗基底，与 Tauri `CustomTheme` 同构） |
+| 独立 `/todo/review`、`/sync-recovery` 路由 | 回顾/恢复为弹层 | GPUI 无 URL 路由；功能入口等价（侧栏回顾、同步分区恢复浮层） |
+| DEV「测试数据」分区 | 无设置入口，`examples/seed.rs` 命令行 | release 不含测试入口；Tauri DEV 专属 |
 
 ## 3. 阶段计划（T0 = 2026-12-07 23:20）
 

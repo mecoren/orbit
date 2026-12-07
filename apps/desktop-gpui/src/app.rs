@@ -501,6 +501,14 @@ enum PickerTarget {
     TaskReminder(i64),
 }
 
+/// 标题栏同步徽标（Tauri `sync-status-button` 同口径）：
+/// 成功后显示对勾并驻留 1.8s，失败红点常驻到下一次成功。
+#[derive(Clone)]
+enum SyncBadge {
+    Success,
+    Error(SharedString),
+}
+
 pub struct OrbitApp {
     dark: bool,
     theme_mode: String,
@@ -723,6 +731,10 @@ pub struct OrbitApp {
     sync_configured: bool,
     /// 手动同步是否在途（标题栏按钮进入「同步中」态；完成后刷新）。
     syncing: bool,
+    /// 标题栏同步徽标：成功后 1.8s 对勾、失败红点常驻到下次成功。
+    sync_badge: Option<SyncBadge>,
+    /// 徽标代次：1.8s 自动清除只对最后一次成功生效。
+    sync_badge_seq: u64,
     /// 退出流程已启动（退出前同步中；重复退出请求忽略）。
     quitting: bool,
     /// 本会话最近打开过的任务 id（命令面板「最近任务」，最多 5 条）。
@@ -1021,6 +1033,8 @@ impl OrbitApp {
             settings_loaded: false,
             sync_configured: false,
             syncing: false,
+            sync_badge: None,
+            sync_badge_seq: 0,
             quitting: false,
             recent_task_ids: Vec::new(),
             tooltip_host,
@@ -3851,6 +3865,7 @@ impl OrbitApp {
         let data_dir = self.service.data_dir.clone();
         let handle = self.service.handle();
         self.syncing = true;
+        self.sync_badge = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -3867,6 +3882,23 @@ impl OrbitApp {
                 this.syncing = false;
                 match result {
                     Ok(summary) => {
+                        // 成功：对勾驻留 1.8s（代次保证只清最后一次成功）。
+                        this.sync_badge = Some(SyncBadge::Success);
+                        this.sync_badge_seq += 1;
+                        let seq = this.sync_badge_seq;
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(1800))
+                                .await;
+                            this.update(cx, |this, cx| {
+                                if this.sync_badge_seq == seq {
+                                    this.sync_badge = None;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
                         this.push_toast(summary, crate::ui::toast::ToastKind::Success, cx);
                         this.reload(cx);
                     }
@@ -3880,6 +3912,8 @@ impl OrbitApp {
                         } else {
                             format!("同步失败：{error}")
                         };
+                        // 失败红点常驻到下一次成功（toast 会消失，徽标兜底）。
+                        this.sync_badge = Some(SyncBadge::Error(message.clone().into()));
                         this.push_toast(message, crate::ui::toast::ToastKind::Error, cx);
                     }
                 }
@@ -4876,11 +4910,27 @@ impl OrbitApp {
 
             let sync = entity.clone();
             let sync_tip = if self.syncing {
-                "正在同步…"
-            } else if self.sync_configured {
-                "云同步已配置"
+                "正在同步…".to_string()
             } else {
-                "云同步设置"
+                match &self.sync_badge {
+                    Some(SyncBadge::Error(message)) => format!("同步失败：{message}"),
+                    Some(SyncBadge::Success) => "上次同步成功".to_string(),
+                    None if self.sync_configured => "云同步已配置".to_string(),
+                    None => "云同步设置".to_string(),
+                }
+            };
+            // 成功对勾（1.8s）替换云朵；失败红点常驻在云朵右上角（Tauri 同口径）。
+            let success = !self.syncing && matches!(self.sync_badge, Some(SyncBadge::Success));
+            let failed = !self.syncing && matches!(self.sync_badge, Some(SyncBadge::Error(_)));
+            let glyph = if success {
+                widgets::icons::CHECK
+            } else {
+                "icons/cloud.svg"
+            };
+            let color = if self.sync_configured || self.syncing || success {
+                p.accent
+            } else {
+                p.muted
             };
             let button = Button::new("tb-sync")
                 .ghost()
@@ -4888,18 +4938,22 @@ impl OrbitApp {
                 .rounded(px(theme::RADIUS))
                 .w(px(32.))
                 .h(px(32.))
-                .icon(widgets::icon(
-                    "icons/cloud.svg",
-                    18.,
-                    if self.sync_configured || self.syncing {
-                        p.accent
-                    } else {
-                        p.muted
-                    },
-                ))
+                .icon(widgets::icon(glyph, 18., color))
                 .on_click(move |_, window, cx: &mut App| {
                     sync.update(cx, |this, cx| this.open_sync_menu(window, cx));
                 });
+            // 失败红点在按钮右上角（套一层相对容器，不动按钮内部布局）。
+            let button = div().relative().child(button).when(failed, |wrap| {
+                wrap.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(p.danger),
+                )
+            });
             actions = actions.child(crate::ui::tooltip::trigger(
                 "tip-tb-sync",
                 sync_tip,
@@ -6549,6 +6603,7 @@ impl OrbitApp {
             .border_b_1()
             .border_color(p.stroke)
             .flex_shrink_0()
+            .relative()
             .child(
                 div()
                     .size(px(8.))
@@ -6653,6 +6708,19 @@ impl OrbitApp {
             .child(self.quick_add_tools(&p, cx))
             .child(widgets::kbd(&p, "Enter"));
         header = header.child(quick);
+        // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，
+        // 2px 主题色贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
+        if done > 0 && done < count {
+            header = header.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .h(px(2.))
+                    .w(relative(done as f32 / count as f32))
+                    .bg(p.accent),
+            );
+        }
         let header = header.children(extra);
         let chips = self.quick_add_chips(&p, cx);
         div()
