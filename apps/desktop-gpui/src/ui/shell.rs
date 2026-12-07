@@ -20,7 +20,8 @@ use super::widgets::{self, icons};
 pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
     div()
         .flex()
-        .items_start()
+        // 与左侧工具按钮同一条垂直中线（标题栏 48 / 按钮 32）。
+        .items_center()
         .h_full()
         .on_mouse_down(MouseButton::Left, |_, _, _| {})
         .child(window_control(

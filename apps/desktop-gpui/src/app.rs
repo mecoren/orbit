@@ -4857,7 +4857,8 @@ impl OrbitApp {
             .bg(p.background)
             .border_b_1()
             .border_color(p.stroke)
-            .window_control_area(WindowControlArea::Drag)
+            // 拖拽区只标在品牌块与中部空白：整条 toolbar 若也挂 Drag，
+            // 其命中框先于子级 caption 按钮注册，右上三键会被抢成拖动。
             .child(
                 div()
                     .flex()
@@ -7362,6 +7363,8 @@ impl OrbitApp {
         let cell = |label: &'static str, width: f32| {
             div()
                 .w(px(width))
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_size(crate::theme::font(FONT_XS))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(p.muted)
@@ -7376,11 +7379,12 @@ impl OrbitApp {
             .border_color(p.stroke)
             .bg(p.background)
             .flex_shrink_0()
-            .child(div().w(px(26.)))
+            .child(div().w(px(26.)).flex_shrink_0())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .text_size(crate::theme::font(FONT_XS))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(p.muted)
@@ -7392,7 +7396,9 @@ impl OrbitApp {
         if layout == TableLayout::Table {
             row = row.child(cell("创建", 108.)).child(cell("状态", 64.));
         }
-        row.child(div().w(px(28.)))
+        // 行尾两枚 24px 快捷钮（我的一天 + 收藏）占 48：表头同宽留白，
+        // 否则表头「项目」会比行内列右移 20px（Argus 表格对齐口径）。
+        row.child(div().w(px(48.)).flex_shrink_0())
     }
 
     fn group_header(
@@ -8248,6 +8254,7 @@ impl OrbitApp {
         let project_cell = match &project {
             Some((title, color)) => div()
                 .w(px(118.))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -8262,6 +8269,8 @@ impl OrbitApp {
                 ),
             None => div()
                 .w(px(118.))
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.faint)
                 .child("—"),
@@ -8321,6 +8330,7 @@ impl OrbitApp {
                 div()
                     .id(("check-cell", id as usize))
                     .w(px(26.))
+                    .flex_shrink_0()
                     .flex()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.toggle_task(id, done, cx)
@@ -8434,6 +8444,8 @@ impl OrbitApp {
             .child(
                 div()
                     .w(px(120.))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -8454,6 +8466,8 @@ impl OrbitApp {
             .child(
                 div()
                     .w(px(92.))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -8472,6 +8486,8 @@ impl OrbitApp {
                 .child(
                     div()
                         .w(px(108.))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.faint)
                         .child(date_utils::format_ymd(task.created_at)),
@@ -8479,6 +8495,8 @@ impl OrbitApp {
                 .child(
                     div()
                         .w(px(64.))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if done {
                             Hsla::from(rgb(DONE_COLOR))
@@ -8499,6 +8517,7 @@ impl OrbitApp {
                     24.,
                     my_day_today,
                 )
+                .flex_shrink_0()
                 .when(my_day_today, |style| {
                     style.text_color(Hsla::from(rgb(state::MY_DAY_COLOR)))
                 })
@@ -8508,6 +8527,7 @@ impl OrbitApp {
             )
             .child(
                 widgets::icon_button(&p, ("fav-task", id as usize), icons::STAR, 24., favorite)
+                    .flex_shrink_0()
                     .when(favorite, |style| {
                         style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
                     })
