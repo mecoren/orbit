@@ -79,6 +79,9 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18i_生产级终局对齐.md](18i-production-parity-plan.md) | 2026-12-05 终局审计与 H1–H4 阶段：Logbook/已归档/关于四分类/筛选/项目编辑/同步字段/Argus 组件收口；G1–G19 全关（§5.6/§5.7 含验收证据与第五轮提醒编辑收口） |
 | [18j_Argus字面对齐.md](18j-argus-literal-parity-plan.md) | 2026-12-06 终局 1:1：滚动条/菜单/输入/开关/tooltip 原语、动效接线、壳层几何重定、可拖详情、Tauri 功能面终审、性能探针与 Argus 对照 |
 | [18k_复刻终验与生产就绪.md](18k-gpui-final-parity-plan.md) | 2026-12-06 18j 之后：分段控件/状态栏徽标、全局焦点环与 Tab、Toast 栈、底部批量条与逾期顺延、项目拖拽、性能复测与终验 |
+| [18l_GPUI全量复刻收口.md](18l-gpui-full-parity-plan.md) | 2026-12-07 R1–R15 全量收口：项目拖拽/右键多选/日历口径、详情开合与分隔条、重复规则、快加 chips、字号五档、同步状态、性能五项 |
+| [18m_GPUI生产就绪收口.md](18m-gpui-production-parity-plan.md) | 2026-12-07 M1–M5：Argus 图标动效/FLIP、写后 reload 去重、Tauri P1/P2 功能面、20k 终验；§2 长尾由 18n 收口 |
+| [18n_GPUI长尾全清.md](18n-gpui-longtail-close.md) | 2026-12-07 晚：F21/F22/F25/F27/F28/F29/F30/K12 + A3/A4/A8/A9 全清（同步账本/主题 CRUD/CSV 进度/快捷图标行/列布局/侧栏调宽/select 原语） |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
