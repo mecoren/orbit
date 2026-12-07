@@ -10,7 +10,7 @@ description = "Orbit desktop shell built with GPUI and GPUI Kit"
 [workspace]
 
 [dependencies]
-gpui-kit = "=0.11.0"
+gpui-kit = "=0.12.0"
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
@@ -33,7 +33,7 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui-pre = { version = "=0.3.14", default-features = false, features = ["windows-manifest"] }
+gpui-pre = { version = "=0.3.15", default-features = false, features = ["windows-manifest"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 # 构建期把品牌 .ico 嵌入 exe（任务栏图标；GPUI WindowOptions 无 icon 字段）。
@@ -41,10 +41,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 winresource = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui-pre = { version = "=0.3.14", default-features = false, features = ["font-kit"] }
+gpui-pre = { version = "=0.3.15", default-features = false, features = ["font-kit"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui-pre = { version = "=0.3.14", default-features = false, features = ["wayland", "x11"] }
+gpui-pre = { version = "=0.3.15", default-features = false, features = ["wayland", "x11"] }
 
 [profile.dev.package."*"]
 opt-level = 3
@@ -61,8 +61,9 @@ strip = true
 
 # 单测独立成 integration test：`cargo test --test pure_logic` 只编纯函数模块
 # 与测试文件，不参与 `app.rs` 的渲染树代码生成。
-# 背景：整份 bin/lib 的 `--test` 代码生成在本机（Rust 1.96 + gpui-kit 0.11）
-# 会进入无限展开（rustc 长时间满载 CPU 无产物），与 18e 记录的栈溢出同源。
+# 背景：整份 bin/lib 的 `--test` 代码生成在 Rust 1.96 + gpui-kit 0.11 下
+# 会进入无限展开（rustc 长时间满载 CPU 无产物），与 18e 记录的栈溢出同源；
+# 本目录工具链已按 Argus 基准切到 1.100 + gpui-kit 0.12，仍保留独立测试目标。
 [[test]]
 name = "pure_logic"
 path = "tests/pure_logic.rs"
