@@ -8825,19 +8825,6 @@ impl OrbitApp {
                     this.select_task(id, window, cx);
                 }
             }))
-            .when(selected, move |row| {
-                // 选中行左 3px 强调条（Argus 表格选中态：上下各让 8、圆角 2）。
-                row.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(8.))
-                        .bottom(px(8.))
-                        .w(px(3.))
-                        .rounded(px(2.))
-                        .bg(p.accent),
-                )
-            })
             .child(
                 div()
                     .id(("check-cell", id as usize))

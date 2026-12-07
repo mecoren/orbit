@@ -637,11 +637,9 @@ impl TableView {
             .h(px(ROW_HEIGHT))
             .w_full()
             .px(px(SPACE_XL))
-            .border_b_1()
-            .border_color(p.stroke.opacity(0.3))
             .cursor_pointer()
             .when(selected, move |style| style.bg(p.accent_soft()))
-            .hover(move |style| style.bg(p.hover.opacity(0.3)))
+            .hover(move |style| style.bg(p.hover))
             .children(cells)
             .on_mouse_down(
                 MouseButton::Right,
