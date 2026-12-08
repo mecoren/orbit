@@ -912,6 +912,48 @@ impl SettingsPage {
         .detach();
     }
 
+    /// 范围补写节假日（去年–今年–明年；core 并发 4 / 串行落库，Tauri `holiday_fetch_range` 同口径）。
+    fn fetch_holiday_range_now(&mut self, start: i32, end: i32, cx: &mut Context<Self>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.section_message = Some(format!("正在更新 {start}–{end} 年节假日…"));
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::holiday_api::fetch_holiday_range(&pool, start, end)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(summary) => {
+                        this.section_message = Some(format!(
+                            "{start}–{end} 年节假日更新完成：成功 {} 年，无数据 {} 年，失败 {} 年{}",
+                            summary.ok,
+                            summary.empty,
+                            summary.failed,
+                            if summary.cancelled { "（已取消）" } else { "" }
+                        ));
+                        this.holiday_loaded = false;
+                        this.load_holidays(cx);
+                    }
+                    Err(error) => {
+                        this.section_message =
+                            Some(format!("更新 {start}–{end} 年失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 立即拉取节假日（与日历工具栏「更新节假日」同一 core 入口）。
     fn update_holidays_now(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
@@ -4038,7 +4080,23 @@ impl SettingsPage {
                                     this.fetch_holiday_year_now(year, cx)
                                 },
                             ))
-                        })),
+                        }))
+                        // F4：范围批量补写（去年–今年–明年，core 范围接口）。
+                        .child(
+                            widgets::button_small(
+                                p,
+                                "holiday-fetch-range",
+                                "更新三年",
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    let start = now_year.saturating_sub(1);
+                                    let end = (now_year + 1).min(max_year);
+                                    this.fetch_holiday_range_now(start, end, cx)
+                                },
+                            )),
+                        ),
                 ),
             );
         }

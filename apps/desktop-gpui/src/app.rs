@@ -799,6 +799,54 @@ struct RowsCache {
     done_count: i64,
 }
 
+/// 右键「设置提醒」相对档（与详情面板同口径：结束时 / 截止当天 09:00 /
+/// 截止前 1h·30m·15m，同刻去重）。结束时刻 = start 带时刻且有正时长取
+/// start+dur，否则 due 带时刻取 due（Tauri `reminderEndMs`）。
+fn reminder_presets(
+    due: Option<i64>,
+    start: Option<i64>,
+    duration: Option<i64>,
+) -> Vec<(String, Option<String>, i64)> {
+    use crate::views::detail::{has_time_part, hm_text, local_hm_on};
+    let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
+    if let Some(due) = due {
+        let day9 = local_hm_on(due, 9, 0);
+        relative.push(("截止当天 09:00".to_string(), Some(hm_text(day9)), day9));
+        for (label, minutes) in [
+            ("截止前 1 小时", 60i64),
+            ("截止前 30 分钟", 30),
+            ("截止前 15 分钟", 15),
+        ] {
+            let at = due - minutes * 60_000;
+            relative.push((label.to_string(), Some(hm_text(at)), at));
+        }
+    }
+    let end = if let Some(start) = start
+        && has_time_part(start)
+        && let Some(minutes) = duration
+        && minutes > 0
+    {
+        Some(start + minutes * 60_000)
+    } else {
+        due.filter(|due| has_time_part(*due))
+    };
+    if let Some(end) = end {
+        relative.insert(0, ("结束时".to_string(), Some(hm_text(end)), end));
+    }
+    let mut seen: Vec<i64> = Vec::new();
+    relative
+        .into_iter()
+        .filter(|(_, _, at)| {
+            if seen.contains(at) {
+                false
+            } else {
+                seen.push(*at);
+                true
+            }
+        })
+        .collect()
+}
+
 impl OrbitApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings::load();
@@ -4046,6 +4094,37 @@ impl OrbitApp {
                 Err(error) => {
                     this.update(cx, |this, cx| {
                         this.notice = Some(format!("更新失败：{error}").into());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 右键「设置提醒」相对档：直接写一条一次性提醒并刷新（detail 同路径）。
+    fn set_reminder_at(&mut self, id: i64, remind_at: i64, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move { service::create_reminder(&pool, id, remind_at).await })
+                .await;
+            match result.unwrap_or_else(|error| Err(error.to_string())) {
+                Ok(_) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some("已设置提醒".into());
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.notice = Some(format!("设置提醒失败：{error}").into());
                         cx.notify();
                     })
                     .ok();
@@ -8372,6 +8451,7 @@ impl OrbitApp {
             priority_name,
             project_options,
             label_options,
+            reminder_presets,
         ) = {
             let Some(snapshot) = self.snapshot.as_ref() else {
                 return;
@@ -8424,6 +8504,7 @@ impl OrbitApp {
                 crate::state::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize],
                 project_options,
                 label_options,
+                reminder_presets(task_due, task.start_date, task.duration_minutes),
             )
         };
         let menu_palette = p;
@@ -8723,13 +8804,31 @@ impl OrbitApp {
         );
 
         menu = menu.item(OrbitMenuItem::separator());
-        let reminder = entity.clone();
+        // F3：右键「设置提醒」直接给相对档（与详情面板同口径），自定义仍走 picker。
+        let mut reminder_children: Vec<OrbitMenuItem> = reminder_presets
+            .into_iter()
+            .map(|(label, hint, at)| {
+                let entity = entity.clone();
+                let mut item = OrbitMenuItem::new(label).on_click(move |_window, cx| {
+                    let _ = entity.update(cx, |app, cx| app.set_reminder_at(id, at, cx));
+                });
+                if let Some(hint) = hint {
+                    item = item.hint(hint);
+                }
+                item
+            })
+            .collect();
+        if !reminder_children.is_empty() {
+            reminder_children.push(OrbitMenuItem::separator());
+        }
+        let reminder_custom = entity.clone();
+        reminder_children.push(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+            let _ = reminder_custom.update(cx, |app, cx| app.open_reminder_picker(id, cx));
+        }));
         menu = menu.item(
             OrbitMenuItem::new("设置提醒")
                 .icon("icons/calendar-clock.svg", menu_palette.muted)
-                .on_click(move |_window, cx| {
-                    let _ = reminder.update(cx, |app, cx| app.open_reminder_picker(id, cx));
-                }),
+                .children(reminder_children),
         );
         let comment = entity.clone();
         menu = menu.item(
