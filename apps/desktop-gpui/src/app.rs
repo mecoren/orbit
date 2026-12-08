@@ -305,11 +305,35 @@ struct ProjectDragHover {
 }
 
 /// 看板卡片拖拽载荷（跨列 = 按分组维度改写字段）。
-/// 日历右栏派生缓存：键 = 任务 Rc 指针 + 档位 + 月份 + 选中日 + 口径 + 今天。
+/// 看板分桶缓存（P7）：键 = 视图任务 Rc（持有引用防地址复用）+ 分组档 + 今天日界。
+struct KanbanCache {
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    group_by: kanban_group::GroupBy,
+    today_zero: i64,
+    buckets: HashMap<String, Vec<usize>>,
+}
+
+/// 矩阵四象限缓存（P7）：键 = 视图任务 Rc + 今天日界；含格内行高。
+struct MatrixCache {
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    today_end: i64,
+    quadrants: [Vec<usize>; 4],
+    sizes: [std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>; 4],
+}
+
+/// 日历按日索引缓存（P2）：键 = 视图任务 Rc + 日期口径；月/周/年/议程共用。
+struct CalendarIndex {
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    field: CalendarDateField,
+    by_day: HashMap<String, Vec<usize>>,
+}
+
+/// 日历右栏派生缓存：键 = 任务 Rc（持有引用防地址复用）+ 档位 + 月份 + 选中日 + 口径 + 今天。
 struct CalendarPanelCache {
-    tasks_ptr: usize,
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     sub_mode: CalendarSubMode,
     month: i64,
+    selected: i64,
     field: CalendarDateField,
     today: i64,
     rows: std::rc::Rc<Vec<CalendarPanelRow>>,
@@ -720,8 +744,8 @@ pub struct OrbitApp {
     create_view: Option<Entity<CreateDrawer>>,
     /// 表格视图（虚拟滚动；数据由宿主 push）。
     table_view: Option<Entity<TableView>>,
-    /// 表格行模型的数据代次（tasks Rc 指针；选中态变化不触发 set_data，P6）。
-    table_data_ptr: Option<usize>,
+    /// 表格行模型的数据代次（持有 tasks Rc 防地址复用；选中态变化不触发 set_data，P6）。
+    table_data: Option<std::rc::Rc<Vec<TodoTaskListItem>>>,
     /// 看板卡片拖拽悬停落点：（目标卡 id，是否插在其上方）。
     kanban_drop_hint: Option<(i64, bool)>,
     /// 日历右栏分组清单轴点（虚拟列表位置独立于主列表）。
@@ -730,6 +754,12 @@ pub struct OrbitApp {
     calendar_panel_scrolled_day: std::cell::Cell<Option<i64>>,
     /// 右栏分组清单缓存（避免每帧全量扫任务，P2）。
     calendar_panel_cache: std::cell::RefCell<Option<CalendarPanelCache>>,
+    /// 看板分桶缓存（P7：按视图任务 Rc + 分组档命中，不逐帧 O(N) 分桶）。
+    kanban_cache: std::cell::RefCell<Option<KanbanCache>>,
+    /// 矩阵四象限缓存（P7：按视图任务 Rc + 日界命中）。
+    matrix_cache: std::cell::RefCell<Option<MatrixCache>>,
+    /// 日历按日索引缓存（P2：月/周/年/议程共用，按 Rc + 日期口径失效）。
+    calendar_index: std::cell::RefCell<Option<CalendarIndex>>,
     /// 待提交的项目删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
     pending_project_delete: Option<(TodoProject, usize, u64)>,
     /// 待提交的标签删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
@@ -1102,11 +1132,14 @@ impl OrbitApp {
             detail_view: None,
             create_view: None,
             table_view: None,
-            table_data_ptr: None,
+            table_data: None,
             kanban_drop_hint: None,
             calendar_panel_scroll: VirtualListScrollHandle::new(),
             calendar_panel_scrolled_day: std::cell::Cell::new(None),
             calendar_panel_cache: std::cell::RefCell::new(None),
+            kanban_cache: std::cell::RefCell::new(None),
+            matrix_cache: std::cell::RefCell::new(None),
+            calendar_index: std::cell::RefCell::new(None),
             pending_project_delete: None,
             pending_label_delete: None,
             delete_entity_seq: 0,
@@ -1634,11 +1667,6 @@ impl OrbitApp {
     /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
     /// （表格虚拟列表 / 看板）；快捷视图、搜索、排序变化后都需调用。
     pub fn sync_views(&mut self, cx: &mut Context<Self>) {
-        let projects = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.projects.clone())
-            .unwrap_or_default();
         // 表格数据只在表格视图可见时构建（列表/看板/日历不需要这份 20k 行模型）。
         if self.prefs.view_mode == ViewMode::Table
             && let Some(view) = self.table_view.clone()
@@ -1648,12 +1676,19 @@ impl OrbitApp {
             let sort_dir = self.prefs.effective_sort_dir();
             // P6：选中态切换不重建 50k 行模型——行缓存未换代时 tasks 仍是同一
             // Rc，仅同步选中集合；数据/排序/筛选变化才 set_data。
-            let data_ptr = std::rc::Rc::as_ptr(&tasks) as usize;
-            let refresh_data = self.table_data_ptr != Some(data_ptr);
+            let refresh_data = !self
+                .table_data
+                .as_ref()
+                .is_some_and(|cached| std::rc::Rc::ptr_eq(cached, &tasks));
             if refresh_data {
-                self.table_data_ptr = Some(data_ptr);
+                self.table_data = Some(tasks.clone());
             }
             if let Some(snapshot) = self.snapshot.as_ref() {
+                let projects = if refresh_data {
+                    snapshot.projects.clone()
+                } else {
+                    Vec::new()
+                };
                 view.update(cx, |view, cx| {
                     view.set_sort(sort_key, sort_dir, cx);
                     if refresh_data {
@@ -10177,11 +10212,12 @@ impl OrbitApp {
         let today_zero = date_utils::start_of_day(self.now_ms());
         let week_end = today_zero + 7 * DAY_MS;
 
-        let projects = self
+        let empty_projects: Vec<TodoProject> = Vec::new();
+        let projects: &[TodoProject] = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.projects.clone())
-            .unwrap_or_default();
+            .map(|snapshot| snapshot.projects.as_slice())
+            .unwrap_or(&empty_projects);
         let labels: HashMap<i64, (String, String)> = self
             .snapshot
             .as_ref()
@@ -10193,33 +10229,56 @@ impl OrbitApp {
                     .collect()
             })
             .unwrap_or_default();
+        let empty_task_label = HashMap::new();
         let task_label = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.task_primary_label.clone())
-            .unwrap_or_default();
+            .map(|snapshot| &snapshot.task_primary_label)
+            .unwrap_or(&empty_task_label);
 
         let context = kanban_group::GroupContext {
-            projects: &projects,
-            task_label: &task_label,
+            projects,
+            task_label,
             labels: &labels,
             today_zero,
             week_end,
         };
         let defs = kanban_group::columns(group_by, &context);
 
-        // 一次分桶：归属键 → 该列任务（保序，不重排）。
-        let mut buckets: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
-        for task in tasks.iter() {
-            let key = kanban_group::task_column_key(task, group_by, &context);
-            buckets.entry(key).or_default().push(task);
+        // P7：分桶只在视图任务换代 / 分组档 / 日界变化时重算（持有 Rc 防地址复用）。
+        {
+            let mut cache = self.kanban_cache.borrow_mut();
+            let stale = !cache.as_ref().is_some_and(|cached| {
+                std::rc::Rc::ptr_eq(&cached.tasks, &tasks)
+                    && cached.group_by == group_by
+                    && cached.today_zero == today_zero
+            });
+            if stale {
+                let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
+                for (index, task) in tasks.iter().enumerate() {
+                    let key = kanban_group::task_column_key(task, group_by, &context);
+                    buckets.entry(key).or_default().push(index);
+                }
+                *cache = Some(KanbanCache {
+                    tasks: tasks.clone(),
+                    group_by,
+                    today_zero,
+                    buckets,
+                });
+            }
         }
+        let kanban_cache = self.kanban_cache.borrow();
+        let kanban_cache = kanban_cache.as_ref().expect("看板分桶缓存已建立");
 
         let now = self.now_ms();
         let mut columns: Vec<AnyElement> = Vec::new();
         for (column_index, def) in defs.iter().enumerate() {
             let card_column = def.key.clone();
-            let items = buckets.get(&def.key).map(Vec::as_slice).unwrap_or(&[]);
+            let items = kanban_cache
+                .buckets
+                .get(&def.key)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             // 看板不虚拟化（列内自由滚动），全量卡片在万级数据下会打满 CPU；
             // 与 React 看板同口径只渲染每列前 60 条，剩余数量在列头标出。
             let shown = items.len().min(Self::KANBAN_PAGE_LIMIT);
@@ -10227,7 +10286,8 @@ impl OrbitApp {
                 .iter()
                 .take(shown)
                 .enumerate()
-                .map(|(card_index, task)| {
+                .map(|(card_index, item_index)| {
+                    let task = &tasks[*item_index];
                     let id = task.id;
                     let done = task.done != 0;
                     // A8：多选态（与列表/表格同口径）：卡片换多选框、选中底色、左缘优先级条。
@@ -10238,8 +10298,10 @@ impl OrbitApp {
                     let prev_pos = card_index
                         .checked_sub(1)
                         .and_then(|index| items.get(index))
-                        .map(|item| item.position);
-                    let next_pos = items.get(card_index + 1).map(|item| item.position);
+                        .map(|index| tasks[*index].position);
+                    let next_pos = items
+                        .get(card_index + 1)
+                        .map(|index| tasks[*index].position);
                     let drop_column = card_column.clone();
                     let favorite = task.is_favorite != 0;
                     let due = task.due_date;
@@ -10792,21 +10854,39 @@ impl OrbitApp {
         cx.notify();
     }
 
+    /// 建立/复用日历按日索引（P2）：视图任务 Rc 或日期口径变化才重扫。
+    fn ensure_calendar_index(&self, tasks: &std::rc::Rc<Vec<TodoTaskListItem>>) {
+        let mut cache = self.calendar_index.borrow_mut();
+        let stale = !cache.as_ref().is_some_and(|cached| {
+            std::rc::Rc::ptr_eq(&cached.tasks, tasks) && cached.field == self.calendar_date_field
+        });
+        if stale {
+            let mut by_day: HashMap<String, Vec<usize>> = HashMap::new();
+            for (index, task) in tasks.iter().enumerate() {
+                if let Some(date) = calendar_task_date(task, self.calendar_date_field) {
+                    by_day
+                        .entry(date_utils::day_key(date))
+                        .or_default()
+                        .push(index);
+                }
+            }
+            *cache = Some(CalendarIndex {
+                tasks: tasks.clone(),
+                field: self.calendar_date_field,
+                by_day,
+            });
+        }
+    }
+
     fn calendar_month_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let month = self.calendar_month;
         let today = date_utils::start_of_day(self.now_ms());
         let tasks = self.visible_tasks_shared();
-
-        let mut by_day: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
-        for task in tasks.iter() {
-            if let Some(due) = calendar_task_date(task, self.calendar_date_field) {
-                by_day
-                    .entry(date_utils::day_key(due))
-                    .or_default()
-                    .push(task);
-            }
-        }
+        self.ensure_calendar_index(&tasks);
+        let calendar_index = self.calendar_index.borrow();
+        let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
+        let by_day = &calendar_index.by_day;
 
         let first = Local
             .timestamp_millis_opt(month)
@@ -10831,7 +10911,7 @@ impl OrbitApp {
                 .date_naive();
             let in_month = dt.month() == first.month() && dt.year() == first.year();
             let key = date_utils::day_key(day);
-            let day_tasks = by_day.get(&key).cloned().unwrap_or_default();
+            let day_tasks = by_day.get(&key).map(Vec::as_slice).unwrap_or(&[]);
             let selected = self.calendar_day == Some(day);
             let is_today = day == today;
             let day_id = day;
@@ -10857,7 +10937,8 @@ impl OrbitApp {
                         .into_any_element(),
                 );
             }
-            for task in day_tasks.iter().take(3) {
+            for task_index in day_tasks.iter().take(3) {
+                let task = &tasks[*task_index];
                 chips.push(self.calendar_chip(task.id, &task.title, task.done != 0, &p, cx));
             }
             if day_tasks.len() > 3 {
@@ -11157,15 +11238,10 @@ impl OrbitApp {
         let week_start = date_utils::start_of_week(selected_day);
         let week_end = week_start + 6 * DAY_MS;
         let tasks = self.visible_tasks_shared();
-        let mut by_day: HashMap<String, Vec<TodoTaskListItem>> = HashMap::new();
-        for task in tasks.iter() {
-            if let Some(due) = calendar_task_date(task, self.calendar_date_field) {
-                by_day
-                    .entry(date_utils::day_key(due))
-                    .or_default()
-                    .push(task.clone());
-            }
-        }
+        self.ensure_calendar_index(&tasks);
+        let calendar_index = self.calendar_index.borrow();
+        let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
+        let by_day = &calendar_index.by_day;
 
         let title = date_utils::week_range_label(week_start, week_end);
         let week_count: usize = (0..7)
@@ -11225,7 +11301,7 @@ impl OrbitApp {
                 .unwrap_or_else(Local::now)
                 .date_naive();
             let key = date_utils::day_key(day);
-            let day_tasks = by_day.get(&key).cloned().unwrap_or_default();
+            let day_tasks = by_day.get(&key).map(Vec::as_slice).unwrap_or(&[]);
             let holiday = self
                 .snapshot
                 .as_ref()
@@ -11250,7 +11326,8 @@ impl OrbitApp {
                         )),
                 );
             }
-            for task in day_tasks.iter().take(10) {
+            for task_index in day_tasks.iter().take(10) {
+                let task = &tasks[*task_index];
                 chips =
                     chips.child(self.calendar_chip(task.id, &task.title, task.done != 0, &p, cx));
             }
@@ -11931,15 +12008,16 @@ impl OrbitApp {
             .year();
         let today = date_utils::start_of_day(self.now_ms());
         let tasks = self.visible_tasks_shared();
-        let mut by_day: HashMap<String, usize> = HashMap::new();
-        for task in tasks.iter() {
-            if let Some(due) = calendar_task_date(task, self.calendar_date_field)
-                && let Some(dt) = Local.timestamp_millis_opt(due).single()
-                && dt.date_naive().year() == year
-            {
-                *by_day.entry(date_utils::day_key(due)).or_default() += 1;
-            }
-        }
+        self.ensure_calendar_index(&tasks);
+        let calendar_index = self.calendar_index.borrow();
+        let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
+        let year_prefix = format!("{year}-");
+        let by_day: HashMap<&str, usize> = calendar_index
+            .by_day
+            .iter()
+            .filter(|(key, _)| key.starts_with(&year_prefix))
+            .map(|(key, items)| (key.as_str(), items.len()))
+            .collect();
         let year_count: usize = by_day.values().sum();
         // A15：春节（农历正月初一）红杠 / 初一蓝杠（全年预计算一次）。
         let mut lunar_marks: HashMap<String, bool> = HashMap::new();
@@ -12019,7 +12097,7 @@ impl OrbitApp {
                             .date_naive();
                         let in_month = dt.month() == first.month() && dt.year() == first.year();
                         let key = date_utils::day_key(day);
-                        let count = by_day.get(&key).copied().unwrap_or(0);
+                        let count = by_day.get(key.as_str()).copied().unwrap_or(0);
                         let weekend = dt.weekday().num_days_from_monday() >= 5;
                         let weekend_color = if p.dark {
                             Hsla::from(gpui_kit::rgb(0x38bdf8))
@@ -12164,20 +12242,18 @@ impl OrbitApp {
             .unwrap_or_else(Local::now)
             .date_naive();
         let tasks = self.visible_tasks_shared();
-        let mut by_day: HashMap<String, Vec<&TodoTaskListItem>> = HashMap::new();
-        for task in tasks.iter() {
-            if let Some(due) = calendar_task_date(task, self.calendar_date_field)
-                && let Some(dt) = Local.timestamp_millis_opt(due).single()
-                && dt.month() == first.month()
-                && dt.year() == first.year()
-            {
-                by_day
-                    .entry(date_utils::day_key(due))
-                    .or_default()
-                    .push(task);
-            }
-        }
-        let total: usize = by_day.values().map(Vec::len).sum();
+        self.ensure_calendar_index(&tasks);
+        let calendar_index = self.calendar_index.borrow();
+        let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
+        let month_prefix = format!("{}-{:02}-", first.year(), first.month());
+        let mut day_keys: Vec<(&str, &Vec<usize>)> = calendar_index
+            .by_day
+            .iter()
+            .filter(|(key, _)| key.starts_with(&month_prefix))
+            .map(|(key, items)| (key.as_str(), items))
+            .collect();
+        day_keys.sort_by(|left, right| left.0.cmp(right.0));
+        let total: usize = day_keys.iter().map(|(_, items)| items.len()).sum();
         let header = self.calendar_nav_header(
             &p,
             format!("{} 年 {} 月", first.year(), first.month()),
@@ -12201,11 +12277,10 @@ impl OrbitApp {
 
         // 扁平化成虚拟列表行：日头 30 + 任务行 40（只渲染可见窗口）。
         let mut rows: Vec<AgendaRow> = Vec::new();
-        let mut keys: Vec<String> = by_day.keys().cloned().collect();
-        keys.sort();
-        for key in keys {
-            let mut day_tasks = by_day.remove(&key).unwrap_or_default();
+        for (_, indices) in day_keys {
             let field = self.calendar_date_field;
+            let mut day_tasks: Vec<&TodoTaskListItem> =
+                indices.iter().map(|index| &tasks[*index]).collect();
             day_tasks.sort_by_key(|task| calendar_task_date(task, field).unwrap_or(0));
             let day = day_tasks
                 .first()
@@ -12454,15 +12529,15 @@ impl OrbitApp {
             .map(|dt| dt.timestamp_millis())
             .unwrap_or(month_anchor);
 
-        let tasks_ptr = std::rc::Rc::as_ptr(&tasks) as usize;
         let cached = self
             .calendar_panel_cache
             .borrow()
             .as_ref()
             .and_then(|cache| {
-                (cache.tasks_ptr == tasks_ptr
+                (std::rc::Rc::ptr_eq(&cache.tasks, &tasks)
                     && cache.sub_mode == self.calendar_sub_mode
                     && cache.month == month_anchor
+                    && cache.selected == selected
                     && cache.field == field
                     && cache.today == today)
                     .then(|| (cache.rows.clone(), cache.total, cache.title.clone()))
@@ -12530,9 +12605,10 @@ impl OrbitApp {
 
             let rows = std::rc::Rc::new(rows);
             *self.calendar_panel_cache.borrow_mut() = Some(CalendarPanelCache {
-                tasks_ptr,
+                tasks: tasks.clone(),
                 sub_mode: self.calendar_sub_mode,
                 month: month_anchor,
+                selected,
                 field,
                 today,
                 rows: rows.clone(),
@@ -12827,25 +12903,47 @@ impl OrbitApp {
         let p = *p;
         let tasks = self.visible_tasks_shared();
         let today_end = date_utils::start_of_day(self.now_ms()) + DAY_MS;
-        // 每格只记任务下标（整数），行渲染走虚拟列表：20k 数据下每格全量建
-        // Element 会打满 CPU；Tauri 矩阵同样是格内独立虚拟化、可滚动到底。
-        let mut quadrant_indices: [Vec<usize>; 4] = Default::default();
-        for (task_index, task) in tasks.iter().enumerate() {
-            let urgent = task.due_date.is_some_and(|due| due < today_end);
-            let important = task.priority >= 3;
-            let index = match (urgent, important) {
-                (true, true) => 0,
-                (false, true) => 1,
-                (true, false) => 2,
-                (false, false) => 3,
-            };
-            quadrant_indices[index].push(task_index);
+        // P7：四象限分桶与行高只在视图任务换代 / 跨日时重算，不逐帧全量扫。
+        {
+            let mut cache = self.matrix_cache.borrow_mut();
+            let stale = !cache.as_ref().is_some_and(|cached| {
+                std::rc::Rc::ptr_eq(&cached.tasks, &tasks) && cached.today_end == today_end
+            });
+            if stale {
+                let mut quadrants: [Vec<usize>; 4] = Default::default();
+                for (task_index, task) in tasks.iter().enumerate() {
+                    let urgent = task.due_date.is_some_and(|due| due < today_end);
+                    let important = task.priority >= 3;
+                    let index = match (urgent, important) {
+                        (true, true) => 0,
+                        (false, true) => 1,
+                        (true, false) => 2,
+                        (false, false) => 3,
+                    };
+                    quadrants[index].push(task_index);
+                }
+                let sizes = quadrants.each_ref().map(|indices| {
+                    std::rc::Rc::new(
+                        (0..indices.len())
+                            .map(|_| size(px(1280.), px(28.)))
+                            .collect::<Vec<_>>(),
+                    )
+                });
+                *cache = Some(MatrixCache {
+                    tasks: tasks.clone(),
+                    today_end,
+                    quadrants,
+                    sizes,
+                });
+            }
         }
+        let matrix_cache = self.matrix_cache.borrow();
+        let matrix_cache = matrix_cache.as_ref().expect("矩阵缓存已建立");
         let quadrant_counts = [
-            quadrant_indices[0].len(),
-            quadrant_indices[1].len(),
-            quadrant_indices[2].len(),
-            quadrant_indices[3].len(),
+            matrix_cache.quadrants[0].len(),
+            matrix_cache.quadrants[1].len(),
+            matrix_cache.quadrants[2].len(),
+            matrix_cache.quadrants[3].len(),
         ];
         let labels = [
             ("紧急且重要", 0xef4444),
@@ -12855,12 +12953,8 @@ impl OrbitApp {
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
         for (index, (label, color)) in labels.into_iter().enumerate() {
-            let indices = std::rc::Rc::new(std::mem::take(&mut quadrant_indices[index]));
-            let sizes = std::rc::Rc::new(
-                (0..indices.len())
-                    .map(|_| size(px(1280.), px(28.)))
-                    .collect::<Vec<_>>(),
-            );
+            let indices = std::rc::Rc::new(matrix_cache.quadrants[index].clone());
+            let sizes = matrix_cache.sizes[index].clone();
             let tasks_for_list = tasks.clone();
             let list = v_virtual_list(
                 cx.entity(),
