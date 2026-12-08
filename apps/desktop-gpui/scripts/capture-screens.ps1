@@ -146,7 +146,9 @@ foreach ($scenario in $scenarios) {
         -RedirectStandardOutput "target/tmp/capture-$($scenario.Name).out" `
         -RedirectStandardError "target/tmp/capture-$($scenario.Name).err"
     $hwnd = [IntPtr]::Zero
-    for ($i = 0; $i -lt 200; $i++) {
+    # 20s 窗口等待：Defender 首次扫描 release exe 时启动可超 8s；超时后必须杀掉
+    # 进程，否则它占着单实例锁，后续场景全部「window not created」（2026-12-09 踩坑）。
+    for ($i = 0; $i -lt 500; $i++) {
         Start-Sleep -Milliseconds 40
         $p.Refresh()
         if ($p.HasExited) { break }
@@ -154,6 +156,7 @@ foreach ($scenario in $scenarios) {
         if ($hwnd -ne [IntPtr]::Zero) { break }
     }
     if ($p.HasExited -or $hwnd -eq [IntPtr]::Zero) {
+        if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
         Write-Host "[capture] FAIL $($scenario.Name): window not created"
         $failed++
         continue
@@ -161,9 +164,15 @@ foreach ($scenario in $scenarios) {
     Start-Sleep -Milliseconds $SettleMs
     $p.Refresh()
     $rect = New-Object OrbitShot+RECT
-    [OrbitShot]::GetWindowRect($hwnd, [ref]$rect) | Out-Null
+    $rectOk = [OrbitShot]::GetWindowRect($hwnd, [ref]$rect)
     $w = $rect.Right - $rect.Left
     $h = $rect.Bottom - $rect.Top
+    if (-not $rectOk -or $w -le 0 -or $h -le 0 -or $p.HasExited) {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "[capture] FAIL $($scenario.Name): invalid window rect"
+        $failed++
+        continue
+    }
     $bmp = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $hdc = $g.GetHdc()
