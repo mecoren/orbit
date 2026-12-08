@@ -1436,10 +1436,7 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
     let today = today_zero();
     // 输入顺序故意把逾期行放前面：输出必须按 position（1 在 2 前）。
     let rows = build_list_rows(
-        &[
-            task(2, 2.0, Some(today - DAY_MS)),
-            task(1, 1.0, None),
-        ],
+        &[task(2, 2.0, Some(today - DAY_MS)), task(1, 1.0, None)],
         Selection::QuickView(QuickView::All),
         &Prefs::default(),
         "",
@@ -1456,4 +1453,12 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
     ));
     assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
     assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
+}
+
+/// A16：时间轴首屏滚动——含今天时贴当前时刻前 1.5h（下限 0），否则第 7 小时。
+#[test]
+fn timeline_initial_offset_prefers_now_when_today_visible() {
+    assert!((logic::timeline_initial_offset_hours(15.0, true) - 13.5).abs() < 1e-6);
+    assert!(logic::timeline_initial_offset_hours(1.0, true).abs() < 1e-6);
+    assert_eq!(logic::timeline_initial_offset_hours(15.0, false), 7.0);
 }

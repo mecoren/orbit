@@ -889,7 +889,16 @@ impl OrbitApp {
         let detail_desc = cx.new(|cx| TextareaState::new(window, cx).placeholder("补充描述…"));
         let date_picker = cx.new(DatePicker::new);
         let timeline_scroll = ScrollHandle::new();
-        timeline_scroll.set_offset(point(px(0.), px(7.0 * logic::HOUR_PX)));
+        // A16：时间轴首屏滚到「含今天 → 当前时刻前 1.5h；否则第 7 小时」。
+        let startup_hour = {
+            let now = Local::now();
+            now.hour() as f64 + f64::from(now.minute()) / 60.
+        };
+        let startup_hours = logic::timeline_initial_offset_hours(
+            startup_hour,
+            calendar_sub_mode == CalendarSubMode::Timeline,
+        );
+        timeline_scroll.set_offset(point(px(0.), px(startup_hours as f32 * logic::HOUR_PX)));
         let comment_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("写点什么…"));
         let capacity_input = cx.new(|cx| InputState::new(window, cx).placeholder("480"));
         if let Some(minutes) = settings.capacity_minutes {
@@ -9786,6 +9795,9 @@ impl OrbitApp {
                     .child(mode.label())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.calendar_sub_mode = mode;
+                        if mode == CalendarSubMode::Timeline {
+                            this.scroll_timeline_to_initial();
+                        }
                         cx.notify();
                     })),
             );
@@ -9795,7 +9807,10 @@ impl OrbitApp {
             .items_center()
             .gap(px(6.))
             .child(bar)
-            .child(self.calendar_date_field_toggle(p, cx))
+            // A24：时间轴按块起点语义渲染，不提供按截止/按开始切换（Tauri 同口径）。
+            .when(self.calendar_sub_mode != CalendarSubMode::Timeline, |row| {
+                row.child(self.calendar_date_field_toggle(p, cx))
+            })
             .child(
                 widgets::button(p, "cal-holiday-update", "更新节假日", ButtonKind::Ghost)
                     .h(px(26.))
@@ -10718,6 +10733,21 @@ impl OrbitApp {
             .child(card)
             .child(self.calendar_day_panel(&p, cx))
             .into_any_element()
+    }
+
+    /// A16：进入时间轴时把视口滚到「含今天 → 当前时刻前 1.5h；否则第 7 小时」。
+    fn scroll_timeline_to_initial(&mut self) {
+        let now = self.now_ms();
+        let today = date_utils::start_of_day(now);
+        let selected = self.calendar_day.unwrap_or(today);
+        let anchor = date_utils::start_of_week(selected);
+        let count = self.calendar_span.max(1);
+        let end = anchor + (count - 1) * DAY_MS;
+        let has_today = today >= anchor && today <= end;
+        let hour = (now - today) as f64 / 3_600_000.;
+        let hours = logic::timeline_initial_offset_hours(hour, has_today) as f32;
+        self.timeline_scroll
+            .set_offset(point(px(0.), px(hours * logic::HOUR_PX)));
     }
 
     /// 前/后翻时间轴范围（7 天步进，与页头左右箭头一致）。

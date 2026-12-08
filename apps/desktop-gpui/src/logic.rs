@@ -945,6 +945,16 @@ pub fn midpoint(prev: Option<f64>, next: Option<f64>) -> f64 {
 
 /// 每小时行高（px）：30 分钟块约 24px，可容一行截断标题。
 pub const HOUR_PX: f32 = 48.0;
+
+/// 时间轴首屏滚动位置（小时）：视图含今天 → 当前时刻前 1.5 小时；
+/// 否则回到第 7 小时（Tauri `timeline-panel.tsx` 同口径）。
+pub fn timeline_initial_offset_hours(now_hour: f64, has_today: bool) -> f64 {
+    if has_today {
+        (now_hour - 1.5).max(0.)
+    } else {
+        7.
+    }
+}
 /// 未设时长任务的默认块长（分钟）。
 pub const DEFAULT_BLOCK_MINUTES: i64 = 30;
 /// 拖拽吸附粒度（分钟）——15 分钟是日程软件事实标准。
