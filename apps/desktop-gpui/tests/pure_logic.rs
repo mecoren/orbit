@@ -783,10 +783,21 @@ fn timeline_patch_matches_react_semantics() {
 
 #[test]
 fn details_width_clamps_to_argus_range() {
-    assert_eq!(theme::clamp_details_width(f32::NAN), theme::DETAILS_WIDTH);
-    assert_eq!(theme::clamp_details_width(100.), theme::DETAILS_MIN_WIDTH);
-    assert_eq!(theme::clamp_details_width(9999.), theme::DETAILS_MAX_WIDTH);
-    assert_eq!(theme::clamp_details_width(400.4), 400.);
+    assert_eq!(
+        theme::clamp_details_width(f32::NAN, 2000.),
+        theme::DETAILS_WIDTH
+    );
+    assert_eq!(
+        theme::clamp_details_width(100., 2000.),
+        theme::DETAILS_MIN_WIDTH
+    );
+    assert_eq!(
+        theme::clamp_details_width(9999., 2000.),
+        theme::DETAILS_MAX_WIDTH
+    );
+    assert_eq!(theme::clamp_details_width(400.4, 2000.), 400.);
+    // 视口 45% 上限：1000 宽时最多 450。
+    assert_eq!(theme::clamp_details_width(9999., 1000.), 450.);
 }
 
 #[test]

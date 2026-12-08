@@ -157,11 +157,12 @@ pub const NAV_MAX_WIDTH: f32 = 320.;
 pub const NAV_INSET: f32 = 4.;
 pub const NAV_KEY_STEP: f32 = 16.;
 
-/// 详情面板宽度：默认 348，可拖 248–520（Argus `detailsWidth`）。
+/// 详情面板宽度：Argus 默认 348，最小 300、最大 560，且不超过视口 45%。
 pub const DETAILS_WIDTH: f32 = 348.;
-pub const DETAILS_MIN_WIDTH: f32 = 248.;
-pub const DETAILS_MAX_WIDTH: f32 = 520.;
-
+pub const DETAILS_MIN_WIDTH: f32 = 300.;
+pub const DETAILS_MAX_WIDTH: f32 = 560.;
+/// 详情面板最多占视口宽度（Argus `WINDOW_SHARE`）。
+pub const DETAILS_WINDOW_SHARE: f32 = 0.45;
 /// 内容区外边距（Argus 卡片两侧 12）。
 pub const CONTENT_INSET: f32 = 12.;
 /// 统计卡行高：Argus `vitalsHeight` = 128。
@@ -636,12 +637,16 @@ fn rgba(hex: u32, alpha: f32) -> Hsla {
     Hsla::from(rgb(hex)).opacity(alpha)
 }
 
-/// 详情面板宽度吸附：Argus 248–520，非有限值回落 348。
-pub fn clamp_details_width(width: f32) -> f32 {
+/// 详情面板宽度吸附：Argus 300–560，且不超过视口 45%；非有限值回落 348。
+pub fn clamp_details_width(width: f32, viewport_width: f32) -> f32 {
+    let cap = (viewport_width * DETAILS_WINDOW_SHARE).max(0.);
     if width.is_finite() {
-        width.round().clamp(DETAILS_MIN_WIDTH, DETAILS_MAX_WIDTH)
+        width
+            .round()
+            .clamp(DETAILS_MIN_WIDTH, DETAILS_MAX_WIDTH)
+            .min(cap)
     } else {
-        DETAILS_WIDTH
+        DETAILS_WIDTH.min(cap)
     }
 }
 

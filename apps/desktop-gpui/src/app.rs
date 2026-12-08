@@ -960,7 +960,10 @@ impl OrbitApp {
             selected_task: None,
             context_row: None,
             details_open: true,
-            details_width: theme::clamp_details_width(settings.details_width),
+            details_width: theme::clamp_details_width(
+                settings.details_width,
+                f32::from(window.viewport_size().width),
+            ),
             details_drag: None,
             details_resize_focus,
             sidebar_width,
@@ -6780,7 +6783,9 @@ impl OrbitApp {
         // 详情宽度过渡始终采样（关闭时目标 0），打开才能从 0 长到 348；
         // 拖动期零缓动，跟手。
         let details_target = if self.details_open && self.prefs.view_mode != ViewMode::Calendar {
+            // 视口变窄时详情栏按 Argus 的 45% 上限收缩，拖拽值本身不丢。
             self.details_width
+                .min(f32::from(window.viewport_size().width) * theme::DETAILS_WINDOW_SHARE)
         } else {
             0.
         };
@@ -11825,12 +11830,14 @@ impl OrbitApp {
                             cx.stop_propagation();
                         }),
                     )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         let Some((start_x, start_width)) = this.details_drag else {
                             return;
                         };
-                        let next = (start_width + start_x - f32::from(event.position.x))
-                            .clamp(theme::DETAILS_MIN_WIDTH, theme::DETAILS_MAX_WIDTH);
+                        let next = theme::clamp_details_width(
+                            start_width + start_x - f32::from(event.position.x),
+                            f32::from(window.viewport_size().width),
+                        );
                         if (next - this.details_width).abs() > 0.5 {
                             this.details_width = next;
                             cx.notify();
@@ -11846,7 +11853,7 @@ impl OrbitApp {
                             this.end_details_drag(cx);
                         }
                     }))
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let next = match event.keystroke.key.as_str() {
                             "left" => Some(this.details_width + 16.),
                             "right" => Some(this.details_width - 16.),
@@ -11857,8 +11864,10 @@ impl OrbitApp {
                         let Some(next) = next else {
                             return;
                         };
-                        this.details_width =
-                            next.clamp(theme::DETAILS_MIN_WIDTH, theme::DETAILS_MAX_WIDTH);
+                        this.details_width = theme::clamp_details_width(
+                            next,
+                            f32::from(window.viewport_size().width),
+                        );
                         this.persist_details_width();
                         cx.stop_propagation();
                         cx.notify();
