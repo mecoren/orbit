@@ -1778,11 +1778,16 @@ pub async fn backup_list(
     Ok(entries)
 }
 
-/// 增量同步历史（sync_history 表最近 N 条；只读聚合，不触发事件）。
+/// 增量同步历史（sync_history 表最近 `limit` 条；只读聚合，不触发事件）。
+///
+/// `scope` 口径与 core `incremental_history` 一致：
+/// `all` / `incremental` / `push_only` / `pull_only`。
 pub async fn sync_history(
     pool: &SqlitePool,
+    scope: &str,
+    limit: i64,
 ) -> Result<Vec<orbit_core::models::business::SyncHistory>, String> {
-    orbit_core::api::cloud_sync_api::incremental_history(pool, "all", 20)
+    orbit_core::api::cloud_sync_api::incremental_history(pool, scope, limit)
         .await
         .map_err(|error| format!("[sync] 读取同步历史失败：{error}"))
 }

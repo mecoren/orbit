@@ -114,6 +114,19 @@ const SORT_KEYS: [(&str, &str); 6] = [
 ];
 /// 隐藏已完成二档。
 const HIDE_DONE_MODES: [(&str, &str); 2] = [("hide", "隐藏"), ("show", "显示")];
+/// 同步历史筛选四档（A20；序号与 core `incremental_history` scope 一一对应）。
+const SYNC_HISTORY_SCOPES: [(usize, &str); 4] =
+    [(0, "全部"), (1, "完整同步"), (2, "仅推送"), (3, "先拉后推")];
+
+/// 同步历史筛选序号 → core scope 键。
+fn sync_history_scope_key(scope: usize) -> &'static str {
+    match scope {
+        1 => "incremental",
+        2 => "push_only",
+        3 => "pull_only",
+        _ => "all",
+    }
+}
 /// 模板优先级六档（与 `PRIORITY_LABELS` 同序）。
 const TEMPLATE_PRIORITIES: [(&str, &str); 6] = [
     ("0", "无"),
@@ -363,6 +376,10 @@ pub struct SettingsPage {
     sync_ledger_open: bool,
     sync_ledger_loaded: bool,
     sync_ledger_failed: bool,
+    /// 同步历史折叠/筛选（A20：四档 + 展开才拉 50 条）。
+    sync_history_open: bool,
+    sync_history_scope: usize,
+    sync_history_loading: bool,
     /// 单向同步排障进行中的模式（"push" / "pull"）。
     diag_sync_busy: Option<&'static str>,
     /// 孤儿数据桶回收：行内确认与忙碌态。
@@ -466,6 +483,10 @@ pub struct SettingsPage {
     holiday_years: Vec<(i32, usize)>,
     /// 日历：内置节假日条目数（core 内置表，无网络）。
     holiday_builtin: usize,
+    /// 日历：自选补写范围的起止年与进行中态（A19）。
+    holiday_range_start: i32,
+    holiday_range_end: i32,
+    holiday_range_busy: bool,
     /// 模板：core `todo_templates` 列表。
     templates: Vec<orbit_core::models::business::TodoTemplate>,
     templates_loaded: bool,
@@ -655,6 +676,9 @@ impl SettingsPage {
             holiday_loaded: false,
             holiday_years: Vec::new(),
             holiday_builtin: orbit_core::api::holiday_api::builtin_holidays().len(),
+            holiday_range_start: chrono::Datelike::year(&chrono::Local::now()).saturating_sub(1),
+            holiday_range_end: chrono::Datelike::year(&chrono::Local::now()) + 1,
+            holiday_range_busy: false,
             templates: Vec::new(),
             templates_loaded: false,
             notifications: Vec::new(),
@@ -700,6 +724,9 @@ impl SettingsPage {
             sync_ledger_open: false,
             sync_ledger_loaded: false,
             sync_ledger_failed: false,
+            sync_history_open: false,
+            sync_history_scope: 0,
+            sync_history_loading: false,
             diag_sync_busy: None,
             confirm_chunk_gc: false,
             chunk_gc_busy: false,
@@ -925,6 +952,13 @@ impl SettingsPage {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        // A19：提交前统一 min/max 排序（Tauri calendar-section 同口径）。
+        let (start, end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        self.holiday_range_busy = true;
         self.section_message = Some(format!("正在更新 {start}–{end} 年节假日…"));
         cx.notify();
         let handle = self.service.clone();
@@ -938,6 +972,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.holiday_range_busy = false;
                 match result {
                     Ok(summary) => {
                         this.section_message = Some(format!(
@@ -960,6 +995,24 @@ impl SettingsPage {
             .ok();
         })
         .detach();
+    }
+
+    /// A19：取消进行中的范围补写（core 级取消；已落库年份保留）。
+    fn cancel_holiday_range(&mut self, cx: &mut Context<Self>) {
+        orbit_core::api::holiday_api::cancel_holiday_range_fetch();
+        self.section_message = Some("正在取消范围补写…".into());
+        cx.notify();
+    }
+
+    /// A19：起止年选择。
+    fn set_holiday_range_start(&mut self, year: i32, cx: &mut Context<Self>) {
+        self.holiday_range_start = year;
+        cx.notify();
+    }
+
+    fn set_holiday_range_end(&mut self, year: i32, cx: &mut Context<Self>) {
+        self.holiday_range_end = year;
+        cx.notify();
     }
 
     /// 立即拉取节假日（与日历工具栏「更新节假日」同一 core 入口）。
@@ -2025,6 +2078,8 @@ impl SettingsPage {
             return;
         };
         let handle = self.service.clone();
+        let scope = sync_history_scope_key(self.sync_history_scope);
+        self.sync_history_loading = true;
         cx.spawn(async move |this, cx| {
             let record_pool = pool.clone();
             let loaded = handle
@@ -2032,7 +2087,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             let history = handle
-                .spawn(async move { service::sync_history(&pool).await })
+                .spawn(async move { service::sync_history(&pool, scope, 50).await })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
@@ -2051,14 +2106,36 @@ impl SettingsPage {
                     }
                     Err(error) => this.sync_message = Some(error),
                 }
-                if let Ok(history) = history {
-                    this.sync_history = history;
+                this.sync_history_loading = false;
+                match history {
+                    Ok(history) => this.sync_history = history,
+                    Err(error) => this.sync_message = Some(error),
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// 展开/收起同步历史（A20）：展开时才拉最近 50 条。
+    fn toggle_sync_history(&mut self, cx: &mut Context<Self>) {
+        self.sync_history_open = !self.sync_history_open;
+        if self.sync_history_open {
+            self.refresh_sync(cx);
+        }
+        cx.notify();
+    }
+
+    /// 切换同步历史筛选档：清空旧列表后按范围重拉。
+    fn set_sync_history_scope(&mut self, scope: usize, cx: &mut Context<Self>) {
+        if self.sync_history_scope == scope {
+            return;
+        }
+        self.sync_history_scope = scope;
+        self.sync_history.clear();
+        self.refresh_sync(cx);
+        cx.notify();
     }
 
     /// 保存同步配置：非空字段覆盖，空字段沿用已存值（密码不回显）。
@@ -2453,6 +2530,8 @@ impl SettingsPage {
                     }
                 }
                 this.sync_running = false;
+                // A20：同步结束后刷新历史（含筛选档与展开态）。
+                this.refresh_sync(cx);
                 cx.notify();
             })
             .ok();
@@ -4108,6 +4187,86 @@ impl SettingsPage {
                 ),
             );
         }
+        // A19：自选起止年补写（core 范围接口；提交前 min/max 排序，可取消）。
+        let min_year = orbit_core::api::holiday_api::HOLIDAY_FETCH_YEAR_MIN;
+        let years: Vec<i32> = (min_year..=max_year).collect();
+        let start_years = years.clone();
+        let start_options: Vec<crate::ui::select::SelectOption> = years
+            .iter()
+            .map(|year| {
+                crate::ui::select::SelectOption::new(
+                    SharedString::from(year.to_string()),
+                    *year == self.holiday_range_start,
+                )
+            })
+            .collect();
+        let end_years = years.clone();
+        let end_options: Vec<crate::ui::select::SelectOption> = years
+            .iter()
+            .map(|year| {
+                crate::ui::select::SelectOption::new(
+                    SharedString::from(year.to_string()),
+                    *year == self.holiday_range_end,
+                )
+            })
+            .collect();
+        let entity = cx.entity();
+        let start_entity = entity.clone();
+        let end_entity = entity;
+        let busy = self.holiday_range_busy;
+        let range_start = self.holiday_range_start;
+        let range_end = self.holiday_range_end;
+        card = card.child(
+            row_frame(p, false).child(label_cell(p, "补写范围")).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(SPACE_SM))
+                    .child(crate::ui::select::select_button(
+                        p,
+                        "holiday-range-start",
+                        SharedString::from(range_start.to_string()),
+                        start_options,
+                        move |index, _window, cx| {
+                            if let Some(year) = start_years.get(index).copied() {
+                                start_entity
+                                    .update(cx, |this, cx| this.set_holiday_range_start(year, cx));
+                            }
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child("至"),
+                    )
+                    .child(crate::ui::select::select_button(
+                        p,
+                        "holiday-range-end",
+                        SharedString::from(range_end.to_string()),
+                        end_options,
+                        move |index, _window, cx| {
+                            if let Some(year) = end_years.get(index).copied() {
+                                end_entity
+                                    .update(cx, |this, cx| this.set_holiday_range_end(year, cx));
+                            }
+                        },
+                    ))
+                    .child(if busy {
+                        widgets::button_small(p, "holiday-range-cancel", "取消", ButtonKind::Ghost)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.cancel_holiday_range(cx)
+                            }))
+                    } else {
+                        widgets::button_small(p, "holiday-range-fetch", "获取", ButtonKind::Ghost)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.fetch_holiday_range_now(range_start, range_end, cx)
+                            }))
+                    }),
+            ),
+        );
         card = card.child(
             row_frame(p, true)
                 .child(
@@ -7226,55 +7385,133 @@ impl SettingsPage {
             })
             .child(card_footer(p, record_hint));
 
-        if !self.sync_history.is_empty() {
-            card = card.child(section_subtitle(p, "同步历史"));
-            for (index, row) in self.sync_history.iter().take(8).enumerate() {
-                let color = match row.status.as_str() {
-                    "ok" | "success" => p.ok,
-                    "failed" => p.danger,
-                    _ => p.muted,
-                };
-                let time = chrono::DateTime::from_timestamp_millis(row.started_at)
-                    .map(|dt| {
-                        dt.with_timezone(&chrono::Local)
-                            .format("%m-%d %H:%M")
-                            .to_string()
-                    })
-                    .unwrap_or_default();
-                let kind = match row.sync_type.as_str() {
-                    "sync_now" => "完整同步",
-                    "push_only" => "即时推送",
-                    "pull_then_push" => "拉后推",
-                    other => other,
-                };
-                let error = row
-                    .error_message
-                    .as_deref()
-                    .map(|message| format!(" · {message}"))
-                    .unwrap_or_default();
-                card = card.child(
-                    row_frame(p, index + 1 == self.sync_history.len().min(8))
+        // 同步历史（A20）：折叠卡头，展开后四档筛选 + 最近 50 条。
+        let history_open = self.sync_history_open;
+        card = card.child(
+            row_frame(p, false)
+                .id("sync-history-toggle")
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_history(cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
                         .child(
                             div()
-                                .w(px(96.))
-                                .flex_shrink_0()
                                 .text_size(crate::theme::font(FONT_XS))
-                                .text_color(p.muted)
-                                .child(time),
+                                .text_color(p.ink)
+                                .child("同步历史"),
                         )
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(crate::theme::font(FONT_XS))
-                                .text_color(color)
-                                .child(SharedString::from(format!(
-                                    "{kind} · ↑{} ↓{} · 冲突 {}{error}",
-                                    row.pushed_count, row.pulled_count, row.conflict_count
-                                ))),
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.muted)
+                                .child(if self.sync_history_loading {
+                                    "读取中…".to_string()
+                                } else {
+                                    format!("最近 {} 条", self.sync_history.len())
+                                }),
                         ),
+                )
+                .child(widgets::glyph(
+                    if history_open {
+                        icons::CHEVRON_DOWN
+                    } else {
+                        icons::CHEVRON_RIGHT
+                    },
+                    14.,
+                )),
+        );
+        if history_open {
+            card = card.child(segmented_row(
+                p,
+                "类型",
+                "sync-history-scope",
+                &SYNC_HISTORY_SCOPES,
+                self.sync_history_scope,
+                |value, _| {
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_sync_history_scope(value, cx)
+                    }))
+                },
+                false,
+            ));
+            if self.sync_history.is_empty() {
+                card = card.child(
+                    row_frame(p, true).child(
+                        div()
+                            .flex_1()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(if self.sync_history_loading {
+                                "读取中…"
+                            } else {
+                                "暂无记录"
+                            }),
+                    ),
                 );
+            } else {
+                let total = self.sync_history.len();
+                for (index, row) in self.sync_history.iter().enumerate() {
+                    let color = match row.status.as_str() {
+                        "success" | "ok" => p.ok,
+                        "failed" => p.danger,
+                        "running" => p.accent,
+                        _ => p.muted,
+                    };
+                    let time = chrono::DateTime::from_timestamp_millis(row.started_at)
+                        .map(|dt| {
+                            dt.with_timezone(&chrono::Local)
+                                .format("%m-%d %H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    let kind = match row.sync_type.as_str() {
+                        "incremental" => "完整同步",
+                        "push_only" => "即时推送",
+                        "pull_only" => "先拉后推",
+                        other => other,
+                    };
+                    let elapsed = row
+                        .finished_at
+                        .filter(|finished| *finished > row.started_at)
+                        .map(|finished| {
+                            format!(" · {:.1}s", (finished - row.started_at) as f64 / 1000.)
+                        })
+                        .unwrap_or_default();
+                    let error = row
+                        .error_message
+                        .as_deref()
+                        .map(|message| format!(" · {message}"))
+                        .unwrap_or_default();
+                    card = card.child(
+                        row_frame(p, index + 1 == total)
+                            .child(
+                                div()
+                                    .w(px(96.))
+                                    .flex_shrink_0()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(time),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(color)
+                                    .child(SharedString::from(format!(
+                                        "{kind}{elapsed} · ↑{} ↓{} · 冲突 {}{error}",
+                                        row.pushed_count, row.pulled_count, row.conflict_count
+                                    ))),
+                            ),
+                    );
+                }
             }
         }
         if let Some(message) = &self.sync_message {
