@@ -664,11 +664,8 @@ pub struct OrbitApp {
     notice: Option<SharedString>,
     /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
     search_seq: u64,
-    /// 右下角操作反馈（Argus Toast 栈；`notice` 在下一帧转成条目）。
-    toasts: Vec<crate::ui::toast::ToastEntry>,
-    toast_seq: u64,
-    /// 250ms 倒计时 ticker 是否在跑（有 Toast 才唤醒）。
-    toast_ticker: bool,
+    /// 右下角操作反馈（Argus Toast 栈；独立宿主，ticker 只重绘自身，P14）。
+    toast_host: Entity<crate::ui::toast::ToastHost>,
     /// 验收探针：Toast 场景只推一次。
     toast_probed: bool,
     /// 验收探针：0 未开始 / 1 等下一帧 / 2 已发 Tab。
@@ -1066,9 +1063,7 @@ impl OrbitApp {
             help_open: false,
             notice: None,
             search_seq: 0,
-            toasts: Vec::new(),
-            toast_seq: 0,
-            toast_ticker: false,
+            toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
             toast_probed: false,
             focus_probe: 0,
             batch_probed: false,
@@ -2902,56 +2897,8 @@ impl OrbitApp {
     }
 
     /// 推入带标题/动作的 Toast（提醒到期等）。
-    fn push_toast_entry(
-        &mut self,
-        mut entry: crate::ui::toast::ToastEntry,
-        cx: &mut Context<Self>,
-    ) {
-        self.toast_seq += 1;
-        entry.id = self.toast_seq;
-        if self.toasts.len() >= 4
-            && let Some(oldest) = self.toasts.iter_mut().find(|toast| !toast.leaving)
-        {
-            oldest.leaving = true;
-            oldest.leave_ms = 167;
-            oldest.hovered = false;
-        }
-        self.toasts.push(entry);
-        if !self.toast_ticker {
-            self.toast_ticker = true;
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(250))
-                        .await;
-                    let keep = this
-                        .update(cx, |this, cx| {
-                            this.tick_toasts();
-                            if this.toasts.is_empty() {
-                                this.toast_ticker = false;
-                                false
-                            } else {
-                                cx.notify();
-                                true
-                            }
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-    }
-
-    /// 立即收掉一条 Toast（点 × / 动作钮）。
-    fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        // Argus：先播 167ms 退场再移除（与自动超时同一条 leaving 通道）。
-        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
-            toast.leaving = true;
-        }
-        cx.notify();
+    fn push_toast_entry(&mut self, entry: crate::ui::toast::ToastEntry, cx: &mut Context<Self>) {
+        self.toast_host.update(cx, |host, cx| host.push(entry, cx));
     }
 
     /// 到期提醒站内卡（窗口可见时；系统通知之外的交互补充，Tauri 同语义）。
@@ -3041,22 +2988,6 @@ impl OrbitApp {
             .ok();
         })
         .detach();
-    }
-
-    /// Toast 倒计时 tick：悬停暂停；停留 3s 后 167ms 退场，再移除。
-    fn tick_toasts(&mut self) {
-        crate::ui::toast::advance(&mut self.toasts, 250);
-    }
-
-    /// 悬停暂停；移开后重新留 2.5 秒（Argus 同口径）。
-    fn set_toast_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
-        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
-            toast.hovered = hovered;
-            if !hovered {
-                toast.remaining_ms = 2500;
-            }
-            cx.notify();
-        }
     }
 
     /// 挂 5 秒撤销条；token 防止旧计时器清掉新一条。
@@ -7271,38 +7202,22 @@ impl OrbitApp {
     }
 
     /// 右下 Toast 栈（Argus 规格）：撤销条占角时整栈上移，最新一条贴近底边。
-    fn toast_layer(&self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.toasts.is_empty() {
-            return div().into_any_element();
-        }
+    fn toast_layer(
+        &self,
+        _p: &Palette,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
         let width = crate::ui::toast::stack_width(window.viewport_size().width);
         // 撤销条高约 50（py8/pb10 + 32 按钮），栈让到它上方。
         let bottom = if self.undo_delete.is_some() { 98. } else { 40. };
-        let entity = cx.entity().downgrade();
-        let on_hover: crate::ui::toast::HoverHandler =
-            std::rc::Rc::new(move |id, hovered, _window, cx| {
-                entity
-                    .update(cx, |this, cx| this.set_toast_hover(id, hovered, cx))
-                    .ok();
-            });
-        let entity = cx.entity().downgrade();
-        let on_dismiss: crate::ui::toast::DismissHandler =
-            std::rc::Rc::new(move |id, _window, cx| {
-                entity
-                    .update(cx, |this, cx| this.dismiss_toast(id, cx))
-                    .ok();
-            });
+        // Toast 栈是独立 Entity：倒计时/退场只重绘它自己，不唤醒整棵树（P14）。
         div()
             .absolute()
             .right(px(20.))
             .bottom(px(bottom))
             .w(width)
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(self.toasts.iter().map(|toast| {
-                crate::ui::toast::card(p, toast, on_hover.clone(), on_dismiss.clone())
-            }))
+            .child(self.toast_host.clone())
             .into_any_element()
     }
 

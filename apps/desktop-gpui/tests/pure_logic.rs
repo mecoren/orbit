@@ -855,6 +855,19 @@ fn toast_hover_pauses_countdown_and_resumes() {
 }
 
 #[test]
+fn toast_advance_reports_only_visible_transitions() {
+    use orbit_gpui::ui::toast::{ToastEntry, ToastKind, advance_reporting};
+    // 普通倒计时不报告变化：ToastHost 因此不会每 250ms 重绘（P14）。
+    let mut entries = vec![ToastEntry::new(1, "已保存", ToastKind::Success)];
+    assert!(!advance_reporting(&mut entries, 250));
+    assert!(!advance_reporting(&mut entries, 250));
+    // 进入退场 / 移除各报告一次。
+    assert!(advance_reporting(&mut entries, 5000));
+    assert!(advance_reporting(&mut entries, 250));
+    assert!(entries.is_empty());
+}
+
+#[test]
 fn rollover_due_preserves_time_of_day() {
     let zero = date_utils::start_of_day(1_700_000_000_000);
     let due = zero + 9 * 3_600_000 + 30 * 60_000;

@@ -148,6 +148,15 @@ pub type HoverHandler = std::rc::Rc<dyn Fn(u64, bool, &mut Window, &mut App)>;
 ///
 /// 纯函数（时钟由壳层注入），单测覆盖停留/悬停/退场三条路径。
 pub fn advance(entries: &mut Vec<ToastEntry>, dt_ms: u32) {
+    let _ = advance_reporting(entries, dt_ms);
+}
+
+/// 同 [`advance`]，但返回「本 tick 是否有可见状态变化」。
+///
+/// 只有进入退场 / 移除两条路径需要重绘（进/退场各由 `with_animation`
+/// 驱动）；普通倒计时不触发 notify，Toast 栈因此不会每 250ms 重绘整棵树（P14）。
+pub fn advance_reporting(entries: &mut Vec<ToastEntry>, dt_ms: u32) -> bool {
+    let mut changed = false;
     for toast in entries.iter_mut() {
         if toast.leaving {
             toast.leave_ms = toast.leave_ms.saturating_sub(dt_ms);
@@ -155,10 +164,130 @@ pub fn advance(entries: &mut Vec<ToastEntry>, dt_ms: u32) {
             toast.remaining_ms = toast.remaining_ms.saturating_sub(dt_ms);
             if toast.remaining_ms == 0 {
                 toast.leaving = true;
+                changed = true;
             }
         }
     }
+    let before = entries.len();
     entries.retain(|toast| !(toast.leaving && toast.leave_ms == 0));
+    changed || entries.len() != before
+}
+
+/// Toast 栈独立宿主（P14）：倒计时 ticker 只 `cx.notify()` 自身，
+/// 不再唤醒整个 `OrbitApp` 渲染树。
+pub struct ToastHost {
+    toasts: Vec<ToastEntry>,
+    seq: u64,
+    ticker: bool,
+}
+
+impl Default for ToastHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ToastHost {
+    pub fn new() -> Self {
+        Self {
+            toasts: Vec::new(),
+            seq: 0,
+            ticker: false,
+        }
+    }
+
+    /// 推入一条 Toast：满 4 条先让最旧一条进入退场；有内容才启动 ticker。
+    pub fn push(&mut self, mut entry: ToastEntry, cx: &mut Context<Self>) {
+        self.seq += 1;
+        entry.id = self.seq;
+        if self.toasts.len() >= 4
+            && let Some(oldest) = self.toasts.iter_mut().find(|toast| !toast.leaving)
+        {
+            oldest.leaving = true;
+            oldest.leave_ms = 167;
+            oldest.hovered = false;
+        }
+        self.toasts.push(entry);
+        if !self.ticker {
+            self.ticker = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let keep = this
+                        .update(cx, |this, cx| {
+                            let changed = advance_reporting(&mut this.toasts, 250);
+                            if this.toasts.is_empty() {
+                                this.ticker = false;
+                                false
+                            } else {
+                                if changed {
+                                    cx.notify();
+                                }
+                                true
+                            }
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// 立即收掉一条（点 × / 动作钮）：先播 167ms 退场再移除。
+    pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.leaving = true;
+        }
+        cx.notify();
+    }
+
+    /// 悬停暂停；移开后重新留 2.5 秒（Argus 同口径）。
+    fn set_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.hovered = hovered;
+            if !hovered {
+                toast.remaining_ms = 2500;
+            }
+        }
+        let _ = cx;
+    }
+}
+
+impl Render for ToastHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.toasts.is_empty() {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+        let width = stack_width(window.viewport_size().width);
+        let entity = cx.entity().downgrade();
+        let on_hover: HoverHandler = std::rc::Rc::new(move |id, hovered, _window, cx| {
+            entity
+                .update(cx, |this, cx| this.set_hover(id, hovered, cx))
+                .ok();
+        });
+        let entity = cx.entity().downgrade();
+        let on_dismiss: DismissHandler = std::rc::Rc::new(move |id, _window, cx| {
+            entity.update(cx, |this, cx| this.dismiss(id, cx)).ok();
+        });
+        div()
+            .w(width)
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(
+                self.toasts
+                    .iter()
+                    .map(|toast| card(&p, toast, on_hover.clone(), on_dismiss.clone())),
+            )
+            .into_any_element()
+    }
 }
 
 /// 单条 Toast 卡面。`on_hover` 收到 `(id, hovered)`，由壳层暂停/恢复倒计时；
