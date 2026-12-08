@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use chrono::TimeZone as _;
-use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
+use gpui_kit::base::{ElementExt as _, VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::models::business::{TodoLabel, TodoProject, TodoTaskListItem};
@@ -170,6 +170,19 @@ pub struct TableView {
     hidden: HashSet<Column>,
     /// 列宽拖拽起点：(列, 按下时指针 x, 起始宽度)。
     resize: Option<(Column, f32, f32)>,
+    /// C7：列宽双击复位 wash（列, 触发时刻, 代次；700ms 淡出）。
+    restored: Option<(Column, std::time::Instant, u64)>,
+    /// 列复位 wash 代次（每次双击递增，重启同列动画）。
+    restore_seq: u64,
+    /// C7：表头单元格窗口 bounds（wash 定位用，prepaint 每帧刷新）。
+    header_bounds: Rc<std::cell::RefCell<HashMap<Column, Bounds<Pixels>>>>,
+    /// C7：表格容器窗口 bounds。
+    table_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// C7：列边缘悬停（列, 起始时刻）与代次（700ms 后出提示）。
+    edge: Option<(Column, std::time::Instant)>,
+    edge_seq: u64,
+    /// 已展示的列宽提示宿主 seq（离场按 seq 收起）。
+    edge_tooltip: Option<u64>,
 }
 
 impl TableView {
@@ -199,6 +212,13 @@ impl TableView {
             order: Column::ALL.to_vec(),
             hidden: HashSet::new(),
             resize: None,
+            restored: None,
+            restore_seq: 0,
+            header_bounds: Rc::new(std::cell::RefCell::new(HashMap::new())),
+            table_bounds: Rc::new(std::cell::Cell::new(None)),
+            edge: None,
+            edge_seq: 0,
+            edge_tooltip: None,
         }
     }
 
@@ -401,6 +421,11 @@ impl TableView {
         // 多选态：完成钮就地变多选框（Tauri `task-table-view.tsx` 2026-10-29 口径）。
         let multi = !self.selected.is_empty();
         let checked = self.selected.contains(&task_id);
+        // C6：右键菜单打开期间该行画 1px `selection` 描边（菜单关闭由宿主清除）。
+        let context = self
+            .app
+            .upgrade()
+            .is_some_and(|app| app.read(cx).context_row == Some(task_id));
 
         let app_toggle = self.app.clone();
         let app_select = self.app.clone();
@@ -631,6 +656,7 @@ impl TableView {
 
         div()
             .id(("table-row", task_id as usize))
+            .relative()
             .flex()
             .items_center()
             .gap(px(SPACE_MD))
@@ -641,6 +667,15 @@ impl TableView {
             .when(selected, move |style| style.bg(p.accent_soft()))
             .hover(move |style| style.bg(p.hover))
             .children(cells)
+            .when(context, move |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(p.selection),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
@@ -688,18 +723,61 @@ impl Render for TableView {
             div().flex_1().min_h_0().child(list).into_any_element()
         };
 
+        let wash = self.column_wash(&p);
+        let table_bounds = self.table_bounds.clone();
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .w_full()
+            .on_prepaint(move |bounds, _window, _cx| table_bounds.set(Some(bounds)))
             .child(self.table_header(&p, cx))
             .child(body)
+            .when_some(wash, |table, wash| table.child(wash))
     }
 }
 
 impl TableView {
+    /// C7：列宽双击复位后的 700ms 强调 wash（Argus `tables/header.rs:291-336`）。
+    fn column_wash(&self, p: &Palette) -> Option<AnyElement> {
+        let p = *p;
+        let (column, _, seq) = self.restored?;
+        let bounds = self.header_bounds.borrow().get(&column).copied()?;
+        let table = self.table_bounds.get()?;
+        let left = f32::from(bounds.left()) - f32::from(table.left());
+        let width = f32::from(bounds.size.width);
+        let height = f32::from(table.size.height);
+        let ease_out = crate::ui::motion::ease_out();
+        let ease_in = crate::ui::motion::ease_in();
+        Some(
+            div()
+                .absolute()
+                .top(px(0.))
+                .left(px(left))
+                .w(px(width))
+                .h(px(height))
+                .rounded(px(6.))
+                .with_animation(
+                    ("column-restore-wash", seq),
+                    Animation::new(std::time::Duration::from_millis(700)),
+                    move |wash, t| {
+                        // 前 15% 快速点亮、后 85% 慢速淡出（Argus 同曲线）。
+                        let level = if t < 0.15 {
+                            ease_out(t / 0.15)
+                        } else {
+                            1. - ease_in((t - 0.15) / 0.85)
+                        };
+                        wash.border_1()
+                            .border_color(p.accent.opacity(0.5 * level))
+                            .bg(p.accent.opacity(0.12 * level))
+                    },
+                )
+                .into_any_element(),
+        )
+    }
+
     /// 表头：可选列按宿主顺序渲染；开始/截止可点击排序；每列右缘 5px 可拖宽。
     fn table_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let sort_app = self.app.clone();
@@ -797,6 +875,13 @@ impl TableView {
         }
 
         let width_start = width;
+        // C7：记录表头单元格窗口位置（复位 wash 定位）。
+        let header_bounds = self.header_bounds.clone();
+        cell = cell.on_prepaint(move |bounds, _window, _cx| {
+            header_bounds.borrow_mut().insert(column, bounds);
+        });
+        let handle_bounds = Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
+        let prepaint_bounds = handle_bounds.clone();
         let resize_group: SharedString = format!("col-resize-{}", column.index()).into();
         let dragging = self.resize.is_some_and(|(col, _, _)| col == column);
         cell = cell.child(
@@ -809,6 +894,60 @@ impl TableView {
                 .w(px(7.))
                 .cursor(CursorStyle::ResizeLeftRight)
                 .group(resize_group.clone())
+                .on_prepaint(move |bounds, _window, _cx| prepaint_bounds.set(Some(bounds)))
+                // C7：边缘静止 700ms 出「拖动调整宽度，双击自动调整」提示（Argus 同款）。
+                .on_hover(cx.listener({
+                    let handle_bounds = handle_bounds.clone();
+                    move |this, hovered: &bool, _window, cx| {
+                        if *hovered {
+                            if this.edge.is_some_and(|(c, _)| c == column) {
+                                return;
+                            }
+                            this.edge = Some((column, std::time::Instant::now()));
+                            this.edge_seq = this.edge_seq.wrapping_add(1);
+                            let seq = this.edge_seq;
+                            let entity = cx.entity().downgrade();
+                            let handle_bounds = handle_bounds.clone();
+                            cx.spawn(async move |_this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(700))
+                                    .await;
+                                let _ = entity.update(cx, |this, cx| {
+                                    if this.edge_seq != seq
+                                        || this.edge.is_none()
+                                        || this.resize.is_some()
+                                    {
+                                        return;
+                                    }
+                                    let Some(bounds) = handle_bounds.get() else {
+                                        return;
+                                    };
+                                    let Some(host) =
+                                        cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>()
+                                    else {
+                                        return;
+                                    };
+                                    let host = host.0.clone();
+                                    let shown = host.update(cx, |host, cx| {
+                                        host.show("拖动调整宽度，双击自动调整".into(), bounds, cx)
+                                    });
+                                    this.edge_tooltip = Some(shown);
+                                });
+                            })
+                            .detach();
+                        } else if this.edge.is_some_and(|(c, _)| c == column) {
+                            this.edge = None;
+                            this.edge_seq = this.edge_seq.wrapping_add(1);
+                            if let Some(shown) = this.edge_tooltip.take()
+                                && let Some(host) =
+                                    cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>()
+                            {
+                                let host = host.0.clone();
+                                host.update(cx, |host, cx| host.hide_if(shown, cx));
+                            }
+                        }
+                    }
+                }))
                 // Argus：hover 出 2px 强调竖线（表头高度内），拖动期间常显。
                 .child(
                     div()
@@ -861,6 +1000,8 @@ impl TableView {
                 .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                     if event.click_count() == 2 {
                         this.widths[column.index()] = column.default_width();
+                        this.restore_seq = this.restore_seq.wrapping_add(1);
+                        this.restored = Some((column, std::time::Instant::now(), this.restore_seq));
                         this.persist_layout(cx);
                         cx.notify();
                     }

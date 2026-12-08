@@ -83,7 +83,7 @@ impl TooltipHost {
     }
 
     /// 只在当前展示的仍是 `seq` 时才收起（用于 300ms 宽限期内被新提示顶替的场景）。
-    fn hide_if(&mut self, seq: u64, cx: &mut Context<Self>) {
+    pub fn hide_if(&mut self, seq: u64, cx: &mut Context<Self>) {
         if self.state.as_ref().is_some_and(|state| state.seq == seq) {
             self.hide(cx);
         }

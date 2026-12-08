@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
-use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
+use gpui_kit::base::{ElementExt as _, VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -572,6 +572,8 @@ pub struct OrbitApp {
     /// 快速添加预览 chips 的逐项取消集合（due/priority/project/label/duration/repeat/reminder）。
     qa_dismissed: HashSet<String>,
     selected_task: Option<i64>,
+    /// C6：当前打开右键菜单的任务（表格行画 1px 描边，菜单关闭即清）。
+    pub(crate) context_row: Option<i64>,
     details_open: bool,
     /// 详情面板宽度（Argus 可拖 248–520；默认 348，落盘 settings.json）。
     details_width: f32,
@@ -585,9 +587,6 @@ pub struct OrbitApp {
     sidebar_drag: Option<(f32, f32)>,
     /// 侧栏分隔条键盘焦点（←/→/Home/End 调宽）。
     sidebar_resize_focus: FocusHandle,
-    /// 折叠/展开宽度过渡：(from, to, 代次)；None = 不播。
-    sidebar_anim: Option<(f32, f32, u64)>,
-    sidebar_anim_seq: u64,
     /// 项目拖拽落点（悬停项目 id / 意图 / 上下半区）；None = 未拖拽。
     project_drag_hover: Option<ProjectDragHover>,
     /// 项目拖拽起点指针 x（横移阈值判定用）。
@@ -946,6 +945,7 @@ impl OrbitApp {
             qa_reminder: None,
             qa_dismissed: HashSet::new(),
             selected_task: None,
+            context_row: None,
             details_open: true,
             details_width: theme::clamp_details_width(settings.details_width),
             details_drag: None,
@@ -953,8 +953,6 @@ impl OrbitApp {
             sidebar_width,
             sidebar_drag: None,
             sidebar_resize_focus,
-            sidebar_anim: None,
-            sidebar_anim_seq: 0,
             project_drag_hover: None,
             project_drag_origin_x: None,
             project_drag_delta_x: 0.,
@@ -1484,6 +1482,21 @@ impl OrbitApp {
     ) {
         let host = self.menu_host.clone();
         host.update(cx, |host, cx| host.open(anchor, items, window, cx));
+    }
+
+    /// 打开菜单并在关闭时回调（C6：表格右键行描边随菜单关闭清除）。
+    pub fn open_menu_at_with_close(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<OrbitMenuItem>,
+        on_close: crate::ui::menu::MenuClose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.menu_host.clone();
+        host.update(cx, |host, cx| {
+            host.open_with_close(anchor, items, Some(on_close), window, cx)
+        });
     }
 
     /// 数据写路径成功后刷新快照（等价于 db-change 触发的 reload）。
@@ -4610,19 +4623,8 @@ impl OrbitApp {
         let collapsed = self.prefs.sidebar_collapsed.unwrap_or(false);
         self.prefs.sidebar_collapsed = Some(!collapsed);
         self.prefs.save();
-        // A8：折叠/展开 250ms 宽度过渡（内容即时切换，容器宽度插值）。
-        let from = if collapsed {
-            theme::NAV_RAIL
-        } else {
-            self.sidebar_width
-        };
-        let to = if collapsed {
-            self.sidebar_width
-        } else {
-            theme::NAV_RAIL
-        };
-        self.sidebar_anim_seq = self.sidebar_anim_seq.wrapping_add(1);
-        self.sidebar_anim = Some((from, to, self.sidebar_anim_seq));
+        // Argus `layout.rs:142-147`：侧栏宽度无过渡（即时切换），只有导航
+        // 指示条自己滑动；内容在下一帧按新宽度重排。
         cx.notify();
     }
 
@@ -5666,6 +5668,8 @@ impl OrbitApp {
         let p = Palette::current(cx);
         let counts = self.quick_counts();
         let mut children: Vec<AnyElement> = Vec::new();
+        // C5：本帧选中行的注册键（共享指示条据此定位）。
+        let mut active_nav: Option<String> = None;
 
         let mut view_header = shell::nav_section(&p, "视图");
         view_header = view_header.child(
@@ -5682,6 +5686,9 @@ impl OrbitApp {
 
         for (index, view) in QuickView::ALL.iter().enumerate() {
             let selected = self.selection == Selection::QuickView(*view);
+            if selected {
+                active_nav = Some(view.label().to_string());
+            }
             children.push(
                 shell::nav_row(
                     &p,
@@ -5809,6 +5816,9 @@ impl OrbitApp {
                 } else {
                     name.clone()
                 };
+                if active {
+                    active_nav = Some(label.clone());
+                }
                 let click_conditions = conditions.clone();
                 let click_name = name.clone();
                 let menu_conditions = conditions.clone();
@@ -5906,6 +5916,9 @@ impl OrbitApp {
         });
         for node in flat {
             let expanded = !collapsed_uuids.contains(node.uuid());
+            if self.selection == Selection::Project(node.project.id) {
+                active_nav = Some(format!("project-{}", node.project.id));
+            }
             children.push(self.project_tree_row(
                 &p,
                 &node.project,
@@ -6085,7 +6098,19 @@ impl OrbitApp {
                 })),
             );
 
+        // 页级入口（统计/回收站/设置/关于）在 footer，指示条键随页面切换。
+        if active_nav.is_none() {
+            active_nav = match self.page {
+                Page::Stats => Some("统计".to_owned()),
+                Page::Trash => Some("回收站".to_owned()),
+                Page::Settings => Some("设置".to_owned()),
+                Page::About => Some("关于".to_owned()),
+                Page::Todo => None,
+            };
+        }
+        let nav_indicator = active_nav.and_then(|label| shell::nav_indicator(&p, &label));
         div()
+            .relative()
             .w(px(self.sidebar_width))
             .h_full()
             .flex()
@@ -6093,6 +6118,7 @@ impl OrbitApp {
             .bg(p.background)
             .border_r_1()
             .border_color(p.stroke)
+            .on_prepaint(|bounds, _window, _cx| shell::record_nav_container_top(bounds))
             .child(
                 div()
                     .flex_1()
@@ -6107,6 +6133,7 @@ impl OrbitApp {
                     .children(children),
             )
             .child(footer)
+            .when_some(nav_indicator, |sidebar, indicator| sidebar.child(indicator))
             .into_any_element()
     }
 
@@ -6239,18 +6266,10 @@ impl OrbitApp {
             );
         }
 
-        if selected {
-            row = row.child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(7.))
-                    .bottom(px(7.))
-                    .w(px(3.))
-                    .rounded(px(RADIUS_PILL))
-                    .bg(p.accent),
-            );
-        }
+        // C5：选中条由侧栏外层共享指示条绘制；项目行登记自己的实测位置。
+        let bounds_key = format!("project-{id}");
+        row =
+            row.on_prepaint(move |bounds, _window, _cx| shell::record_nav_row(&bounds_key, bounds));
 
         let entity = cx.entity().downgrade();
         let project_title = project.title.clone();
@@ -8714,7 +8733,22 @@ impl OrbitApp {
                 cx.notify();
             });
         }));
-        self.open_menu_at(MenuAnchor::Point(position), menu.into_vec(), window, cx);
+        // C6：记录右键行；表格据此画 1px `selection` 描边，菜单关闭即清。
+        self.context_row = Some(id);
+        let clear_context = cx.entity().downgrade();
+        self.open_menu_at_with_close(
+            MenuAnchor::Point(position),
+            menu.into_vec(),
+            std::rc::Rc::new(move |cx: &mut App| {
+                let _ = clear_context.update(cx, |app, cx| {
+                    if app.context_row.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            }),
+            window,
+            cx,
+        );
     }
 
     fn task_row(
@@ -9104,8 +9138,8 @@ impl OrbitApp {
         } else {
             row
         };
-        // R4 FLIP：落位后的行从旧位置滑回（虚拟列表没有重排动画通道，用相对
-        // 偏移近似；220ms 收敛到 0，减少动效时直接落位）。
+        // R4 FLIP：落位后的行从旧位置滑回。用 vendor 的视觉变换（只移动绘制，
+        // 布局与命中测试留在新位置），不再是 top 偏移的重排近似；220ms 收敛到 0。
         if layout == TableLayout::List {
             let now = std::time::Instant::now();
             let offset = self.flip.offset(&id.to_string(), now);
@@ -13685,7 +13719,6 @@ impl Render for OrbitApp {
                                 MouseButton::Left,
                                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                     window.focus(&this.sidebar_resize_focus, cx);
-                                    this.sidebar_anim = None;
                                     this.sidebar_drag =
                                         Some((f32::from(event.position.x), this.sidebar_width));
                                     cx.stop_propagation();
@@ -13737,19 +13770,8 @@ impl Render for OrbitApp {
                             })),
                     );
                 }
-                let sidebar: AnyElement = if let Some((from, to, seq)) = self.sidebar_anim {
-                    sidebar_box
-                        .w(px(to))
-                        .with_animation(
-                            ("sidebar-width", seq),
-                            Animation::new(motion::duration(motion::SLOW))
-                                .with_easing(motion::ease_move()),
-                            move |element, progress| element.w(px(from + (to - from) * progress)),
-                        )
-                        .into_any_element()
-                } else {
-                    sidebar_box.w(px(target)).into_any_element()
-                };
+                // Argus 侧栏宽度即时生效（无宽度补间），指示条自己滑动。
+                let sidebar: AnyElement = sidebar_box.w(px(target)).into_any_element();
                 let content: AnyElement = match self.page {
                     Page::Todo => self.todo_page(window, cx),
                     Page::Stats => {

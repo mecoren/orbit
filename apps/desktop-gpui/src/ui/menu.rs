@@ -37,6 +37,9 @@ const SUBMENU_DELAY_MS: u64 = 250;
 /// 菜单项回调：拿窗口与 App（通常是 `WeakEntity<OrbitApp>` 包一层）。
 pub type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// 菜单关闭回调（C6：右键行描边随菜单关闭清除）。
+pub type MenuClose = Rc<dyn Fn(&mut App)>;
+
 /// 菜单顶部图标行按钮（快捷日期/优先级，对标 TickTick 右键顶部段）。
 #[derive(Clone)]
 pub struct MenuIconButton {
@@ -326,6 +329,8 @@ struct MenuState {
     sub: Option<Submenu>,
     sub_pending: Option<usize>,
     sub_token: u64,
+    /// 关闭时回调（打开新菜单时也会先清掉旧菜单的钩子）。
+    on_close: Option<MenuClose>,
 }
 
 /// 全局菜单宿主句柄：视图实体（详情/新建）通过 `open_global` 打开同一个 overlay。
@@ -371,8 +376,26 @@ impl MenuHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_with_close(anchor, items, None, window, cx);
+    }
+
+    /// 同 [`Self::open`]，并在菜单关闭（选中/点外/Esc）时回调 `on_close`。
+    pub fn open_with_close(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<MenuItem>,
+        on_close: Option<MenuClose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if items.iter().all(|item| item.separator) {
             return;
+        }
+        // 旧菜单被替换：先清掉它挂的状态（如右键行描边）。
+        if let Some(previous) = self.state.take()
+            && let Some(on_close) = previous.on_close
+        {
+            on_close(cx);
         }
         self.seq += 1;
         self.sub_token += 1;
@@ -394,14 +417,18 @@ impl MenuHost {
             sub: None,
             sub_pending: None,
             sub_token: self.sub_token,
+            on_close,
         });
         self.focus.focus(window, cx);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.state.take().is_some() {
+        if let Some(state) = self.state.take() {
             self.sub_token += 1;
+            if let Some(on_close) = state.on_close {
+                on_close(cx);
+            }
             cx.notify();
         }
     }

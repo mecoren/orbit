@@ -6,6 +6,11 @@
 
 #![allow(dead_code)]
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::time::Instant;
+
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -16,6 +21,105 @@ use super::tokens::{
     WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
+
+// ── 侧栏共享滑动指示条（C5，Argus `layout.rs:342-385`） ───────────────────────
+//
+// Argus 用一张 `navigation_regions` 记录每个导航项的实测 bounds，再用一条共享
+// 3×16 指示条从上一项中心滑到新项中心（250ms `ease_move`）。GPUI 侧用同一思路：
+// 行在 `on_prepaint` 里登记窗口坐标，外层容器登记 top，渲染时换算成相对 y。
+// 首帧（尚未测量）不画——与 Argus「方向切换后等一帧测量」同口径。
+
+thread_local! {
+    /// 行窗口坐标（top, bottom），键 = 行 label / `project-{id}`（上一帧测量）。
+    static NAV_ROW_BOUNDS: RefCell<HashMap<String, (f32, f32)>> =
+        RefCell::new(HashMap::new());
+    /// 侧栏外层容器窗口 top（指示条坐标原点）。
+    static NAV_CONTAINER_TOP: Cell<Option<f32>> = const { Cell::new(None) };
+    /// 共享指示条的滑移状态（线程局部，无需 Window 参数）。
+    static NAV_MARK: RefCell<Option<NavMark>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Copy)]
+struct NavMark {
+    from: f32,
+    to: f32,
+    since: Instant,
+    seq: u64,
+}
+
+/// 指示条滑移时长（Argus `transition_slow` = 250ms）。
+const NAV_MARK_MS: u64 = 250;
+
+/// 侧栏外层容器 prepaint：记录窗口 top。
+pub fn record_nav_container_top(bounds: Bounds<Pixels>) {
+    NAV_CONTAINER_TOP.with(|top| top.set(Some(f32::from(bounds.top()))));
+}
+
+/// 行 prepaint 登记（应用侧项目行也用它）。
+pub fn record_nav_row(key: &str, bounds: Bounds<Pixels>) {
+    NAV_ROW_BOUNDS.with(|map| {
+        map.borrow_mut().insert(
+            key.to_owned(),
+            (f32::from(bounds.top()), f32::from(bounds.bottom())),
+        );
+    });
+}
+
+/// 选中行上一帧的窗口坐标（top, bottom）。
+pub fn nav_row_bounds(key: &str) -> Option<(f32, f32)> {
+    NAV_ROW_BOUNDS.with(|map| map.borrow().get(key).copied())
+}
+
+/// 侧栏共享滑动指示条：`label` 为当前选中行的注册键。
+///
+/// 返回 `None` 表示本帧没有可用的测量（首帧 / 该行不可见），不画。
+pub fn nav_indicator(palette: &Palette, label: &str) -> Option<AnyElement> {
+    let (row_top, row_bottom) = nav_row_bounds(label)?;
+    let container_top = NAV_CONTAINER_TOP.with(|top| top.get())?;
+    let target = row_top - container_top + (row_bottom - row_top - 16.) / 2.;
+    let now = Instant::now();
+    let (from, to, seq) = NAV_MARK.with(|mark| {
+        let mut mark = mark.borrow_mut();
+        let seq = mark.as_ref().map_or(0, |m| m.seq);
+        match mark.as_ref() {
+            Some(m) if (m.to - target).abs() <= 0.01 => (m.from, m.to, m.seq),
+            previous => {
+                // 中断续播：从当前视觉位置出发，而不是跳回旧起点。
+                let linear = previous.map_or(1.0, |m| {
+                    (now.saturating_duration_since(m.since).as_secs_f32() * 1000.
+                        / NAV_MARK_MS as f32)
+                        .clamp(0., 1.)
+                });
+                let eased = super::motion::ease_move()(linear);
+                let from = previous.map_or(target, |m| m.from + (m.to - m.from) * eased);
+                let seq = seq.wrapping_add(1);
+                *mark = Some(NavMark {
+                    from,
+                    to: target,
+                    since: now,
+                    seq,
+                });
+                (from, target, seq)
+            }
+        }
+    });
+    Some(
+        div()
+            .absolute()
+            .left(px(theme::NAV_INSET))
+            .w(px(3.))
+            .h(px(16.))
+            .rounded(px(2.))
+            .bg(palette.accent)
+            .with_animation(
+                ("sidebar-nav-indicator", seq),
+                Animation::new(super::motion::duration(super::motion::SLOW))
+                    .with_easing(super::motion::ease_move()),
+                move |mark, t| mark.top(px(from + (to - from) * t)),
+            )
+            .into_any_element(),
+    )
+}
 
 /// 窗口右上三枚按钮（46×32）：拖动/最大化/最小化/关闭交给系统命中测试。
 pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
@@ -143,6 +247,7 @@ pub fn nav_row(
     let icon_color = color.unwrap_or(if active { palette.ink } else { palette.muted });
 
     let label: SharedString = label.into();
+    let bounds_key = label.to_string();
     let mut row = div()
         .id(id)
         .relative()
@@ -192,18 +297,9 @@ pub fn nav_row(
         );
     }
 
-    if active {
-        row = row.child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .top(px(10.))
-                .bottom(px(10.))
-                .w(px(3.))
-                .rounded(px(2.))
-                .bg(palette.accent),
-        );
-    }
+    // C5：选中条由侧栏外层的一条共享指示条统一绘制（`nav_indicator`），
+    // 行只登记自己的实测位置；切换选中时指示条 250ms 滑过去。
+    row = row.on_prepaint(move |bounds, _window, _cx| record_nav_row(&bounds_key, bounds));
     row = widgets::keyboard_focus(row, palette.accent);
     row
 }
