@@ -548,6 +548,12 @@ pub struct OrbitApp {
     snapshot: Option<Snapshot>,
     /// 快照代次：reload 换入新快照时自增，列表派生缓存据此失效。
     snapshot_rev: u64,
+    /// 快照任务 id → 下标（批量撤销/全选判定 O(1) 查表，P1）。
+    task_by_id: std::collections::HashMap<i64, usize>,
+    /// 下一条未完成任务的截止时间（逾期强制重算边界，P15）。
+    next_overdue_ms: std::cell::Cell<Option<i64>>,
+    /// 逾期代次计数（跨过截止时 +1，作为行缓存键）。
+    overdue_gen: std::cell::Cell<u64>,
     /// 快照重拉单飞：在途时后续请求折叠为一次 pending（R14）。
     reload_inflight: bool,
     reload_pending: bool,
@@ -685,6 +691,8 @@ pub struct OrbitApp {
     create_view: Option<Entity<CreateDrawer>>,
     /// 表格视图（虚拟滚动；数据由宿主 push）。
     table_view: Option<Entity<TableView>>,
+    /// 表格行模型的数据代次（tasks Rc 指针；选中态变化不触发 set_data，P6）。
+    table_data_ptr: Option<usize>,
     /// 「规划今天」弹层（core day_planner 预览 + 勾选应用）。
     plan_day_view: Option<Entity<PlanDayDialog>>,
     /// 标签管理弹层。
@@ -776,6 +784,16 @@ enum AgendaRow {
     },
 }
 
+/// 键盘/批量导航索引（随行缓存一次构建）：任务 id → 任务序号 / 行号。
+///
+/// 此前 j/k、Home/End、Shift 区间与批量撤销快照都各做一次全表 `find`，
+/// 5 万任务下每次按键 O(N) 并克隆整份 id Vec（P1/P10）。
+struct NavIndex {
+    ids: Vec<i64>,
+    order: std::collections::HashMap<i64, usize>,
+    row: std::collections::HashMap<i64, usize>,
+}
+
 /// 列表派生缓存项（见 `OrbitApp::rows_cache`）。
 struct RowsCache {
     snapshot_rev: u64,
@@ -784,8 +802,8 @@ struct RowsCache {
     keyword: String,
     collapsed: HashSet<String>,
     today_zero: i64,
-    /// 分钟桶：逾期判定随真实时钟推进（最多每分钟重算一次派生列表）。
-    now_bucket: i64,
+    /// 逾期代次：仅在跨过下一条截止时间时自增（P15；取代每分钟强制重算）。
+    overdue_gen: u64,
     /// 当前生效的保存筛选器（id + 条件；None = 无）。
     active_filter: Option<(i64, logic::SavedFilterConditions)>,
     status_filter: u8,
@@ -799,6 +817,8 @@ struct RowsCache {
     /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
     task_count: i64,
     done_count: i64,
+    /// 导航索引（首次键盘/批量操作时构建，随本缓存换代回收）。
+    nav: std::cell::RefCell<Option<std::rc::Rc<NavIndex>>>,
 }
 
 impl OrbitApp {
@@ -952,6 +972,9 @@ impl OrbitApp {
             db: None,
             snapshot: None,
             snapshot_rev: 0,
+            task_by_id: std::collections::HashMap::new(),
+            next_overdue_ms: std::cell::Cell::new(None),
+            overdue_gen: std::cell::Cell::new(0),
             reload_inflight: false,
             reload_pending: false,
             last_reload_started: None,
@@ -1037,6 +1060,7 @@ impl OrbitApp {
             detail_view: None,
             create_view: None,
             table_view: None,
+            table_data_ptr: None,
             plan_day_view: None,
             label_manager_view: None,
             saved_filter_view: None,
@@ -1573,17 +1597,26 @@ impl OrbitApp {
             let tasks = self.visible_tasks_shared();
             let sort_key = self.prefs.sort_key;
             let sort_dir = self.prefs.effective_sort_dir();
+            // P6：选中态切换不重建 50k 行模型——行缓存未换代时 tasks 仍是同一
+            // Rc，仅同步选中集合；数据/排序/筛选变化才 set_data。
+            let data_ptr = std::rc::Rc::as_ptr(&tasks) as usize;
+            let refresh_data = self.table_data_ptr != Some(data_ptr);
+            if refresh_data {
+                self.table_data_ptr = Some(data_ptr);
+            }
             if let Some(snapshot) = self.snapshot.as_ref() {
                 view.update(cx, |view, cx| {
                     view.set_sort(sort_key, sort_dir, cx);
-                    view.set_data(
-                        tasks.as_slice(),
-                        projects,
-                        &snapshot.labels,
-                        &snapshot.task_label_index,
-                        &snapshot.reminder_task_ids,
-                        cx,
-                    );
+                    if refresh_data {
+                        view.set_data(
+                            tasks.as_slice(),
+                            projects,
+                            &snapshot.labels,
+                            &snapshot.task_label_index,
+                            &snapshot.reminder_task_ids,
+                            cx,
+                        );
+                    }
                     view.set_selection(self.selected_ids.clone(), self.cursor, cx);
                 });
             }
@@ -2285,6 +2318,16 @@ impl OrbitApp {
                 this.reload_inflight = false;
                 let pending = std::mem::take(&mut this.reload_pending);
                 if let Ok(Ok(snapshot)) = result {
+                    this.task_by_id = snapshot
+                        .tasks
+                        .iter()
+                        .enumerate()
+                        .map(|(index, task)| (task.id, index))
+                        .collect();
+                    // P15：下一条截止作为逾期强制重算边界。
+                    let now = chrono::Local::now().timestamp_millis();
+                    this.next_overdue_ms
+                        .set(logic::next_overdue_boundary(&snapshot.tasks, now));
                     this.snapshot = Some(snapshot);
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                     this.stats_loaded = false;
@@ -2347,6 +2390,14 @@ impl OrbitApp {
             .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
             .and_then(|task| task.done_at);
         let prev_done = if done { 1 } else { 0 };
+        // P4：先乐观翻转本行（完成器续排的下一期仍由 reload 带入）。
+        let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
+            done: Some(if done { 0 } else { 1 }),
+            done_at: Some(if done { None } else { Some(self.now_ms()) }),
+            status: Some(if done { "pending" } else { "done" }.to_string()),
+            ..service::empty_task_update()
+        };
+        self.apply_task_update_optimistic(id, &optimistic, cx);
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -2366,6 +2417,8 @@ impl OrbitApp {
                 Err(error) => {
                     this.update(cx, |this, cx| {
                         this.notice = Some(format!("更新失败：{error}").into());
+                        // 写库失败：回滚乐观 patch。
+                        this.reload(cx);
                         cx.notify();
                     })
                     .ok();
@@ -2393,6 +2446,11 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
+            is_favorite: Some(i32::from(value)),
+            ..service::empty_task_update()
+        };
+        self.apply_task_update_optimistic(id, &optimistic, cx);
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -2401,6 +2459,8 @@ impl OrbitApp {
             if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
                 this.update(cx, |this, cx| {
                     this.notice = Some(format!("收藏失败：{error}").into());
+                    // 回滚乐观 patch。
+                    this.reload(cx);
                     cx.notify();
                 })
                 .ok();
@@ -2483,23 +2543,17 @@ impl OrbitApp {
 
     /// 多选：Shift+点击从上一次光标到当前行的区间。
     fn select_range(&mut self, id: i64, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self
-            .visible_tasks_shared()
-            .iter()
-            .map(|task| task.id)
-            .collect();
+        let nav = self.nav_index();
         let anchor = self.cursor.unwrap_or(id);
-        let (Some(a), Some(b)) = (
-            ids.iter().position(|value| *value == anchor),
-            ids.iter().position(|value| *value == id),
-        ) else {
+        let (Some(a), Some(b)) = (nav.order.get(&anchor).copied(), nav.order.get(&id).copied())
+        else {
             self.selected_ids.insert(id);
             self.cursor = Some(id);
             cx.notify();
             return;
         };
         let (low, high) = if a <= b { (a, b) } else { (b, a) };
-        for value in &ids[low..=high] {
+        for value in &nav.ids[low..=high] {
             self.selected_ids.insert(*value);
         }
         self.cursor = Some(id);
@@ -2652,23 +2706,19 @@ impl OrbitApp {
 
     /// j/k 光标在当前可见任务间移动（分组头不占光标位）。
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self
-            .visible_tasks_shared()
-            .iter()
-            .map(|task| task.id)
-            .collect();
-        if ids.is_empty() {
+        let nav = self.nav_index();
+        if nav.ids.is_empty() {
             return;
         }
         let current = self
             .cursor
-            .and_then(|cursor| ids.iter().position(|id| *id == cursor));
+            .and_then(|cursor| nav.order.get(&cursor).copied());
         let next = match current {
-            Some(index) => (index as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
+            Some(index) => (index as isize + delta).clamp(0, nav.ids.len() as isize - 1) as usize,
             None if delta >= 0 => 0,
-            None => ids.len() - 1,
+            None => nav.ids.len() - 1,
         };
-        self.cursor = Some(ids[next]);
+        self.cursor = Some(nav.ids[next]);
         self.scroll_cursor_into_view();
         cx.notify();
     }
@@ -2678,11 +2728,8 @@ impl OrbitApp {
         let Some(cursor) = self.cursor else {
             return;
         };
-        let rows = self.visible_rows();
-        if let Some(index) = rows
-            .iter()
-            .position(|row| matches!(row, ListRow::Task(task) if task.id == cursor))
-        {
+        let nav = self.nav_index();
+        if let Some(index) = nav.row.get(&cursor).copied() {
             self.list_scroll
                 .scroll_to_item(index, ScrollStrategy::Nearest);
         }
@@ -2690,12 +2737,8 @@ impl OrbitApp {
 
     /// Home / End：光标跳到可见任务首/末。
     fn cursor_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self
-            .visible_tasks_shared()
-            .iter()
-            .map(|task| task.id)
-            .collect();
-        let Some(id) = (if end { ids.last() } else { ids.first() }).copied() else {
+        let nav = self.nav_index();
+        let Some(id) = (if end { nav.ids.last() } else { nav.ids.first() }).copied() else {
             return;
         };
         self.cursor = Some(id);
@@ -3912,20 +3955,34 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let handle = self.service.handle();
         let today = service::local_today_zero();
+        let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
+            my_day_date: Some(Some(today)),
+            ..service::empty_task_update()
+        };
+        self.apply_task_update_optimistic(id, &optimistic, cx);
+        let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { service::set_my_day(&pool, id, today).await })
                 .await;
-            if let Ok(Ok(())) = result {
-                this.update(cx, |this, cx| {
-                    this.notice = Some("已加入我的一天".into());
-                    this.reload(cx);
-                    cx.notify();
-                })
-                .ok();
-            }
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(())) => {
+                        this.notice = Some("已加入我的一天".into());
+                    }
+                    Ok(Err(error)) => {
+                        // 回滚乐观 patch。
+                        this.notice = Some(format!("加入失败：{error}").into());
+                    }
+                    Err(error) => {
+                        this.notice = Some(format!("加入失败：{error}").into());
+                    }
+                }
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -4061,6 +4118,12 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        // P4：JSON patch 先同步落到快照（解析失败就不做乐观更新，等写库报错）。
+        if let Ok(input) = serde_json::from_value::<orbit_core::models::business::TodoTaskUpdateInput>(
+            patch.clone(),
+        ) {
+            self.apply_task_update_optimistic(id, &input, cx);
+        }
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -4078,6 +4141,8 @@ impl OrbitApp {
                 Err(error) => {
                     this.update(cx, |this, cx| {
                         this.notice = Some(format!("更新失败：{error}").into());
+                        // 回滚乐观 patch。
+                        this.reload(cx);
                         cx.notify();
                     })
                     .ok();
@@ -4848,7 +4913,15 @@ impl OrbitApp {
         };
         let now_ms = self.now_ms();
         let today_zero = date_utils::start_of_day(now_ms);
-        let now_bucket = now_ms / 60_000;
+        // P15：仅在跨过下一条截止时使派生列表失效，不再按分钟桶每分钟重算。
+        if let Some(next) = self.next_overdue_ms.get()
+            && now_ms >= next
+        {
+            self.next_overdue_ms
+                .set(logic::next_overdue_boundary(&snapshot.tasks, now_ms));
+            self.overdue_gen.set(self.overdue_gen.get().wrapping_add(1));
+        }
+        let overdue_gen = self.overdue_gen.get();
         let active_key = self
             .active_filter
             .as_ref()
@@ -4861,7 +4934,7 @@ impl OrbitApp {
             && cached.keyword == self.keyword
             && cached.collapsed == self.collapsed
             && cached.today_zero == today_zero
-            && cached.now_bucket == now_bucket
+            && cached.overdue_gen == overdue_gen
             && cached.active_filter == active_key
             && cached.status_filter == self.status_filter
             && cached.priority_filter == self.priority_filter
@@ -4971,7 +5044,7 @@ impl OrbitApp {
             keyword: self.keyword.clone(),
             collapsed: self.collapsed.clone(),
             today_zero,
-            now_bucket,
+            overdue_gen,
             active_filter: active_key,
             status_filter: self.status_filter,
             priority_filter: self.priority_filter,
@@ -4990,6 +5063,7 @@ impl OrbitApp {
             tasks: std::cell::RefCell::new(None),
             task_count,
             done_count,
+            nav: std::cell::RefCell::new(None),
             rows: rows.clone(),
         });
         rows
@@ -5022,6 +5096,131 @@ impl OrbitApp {
     }
 
     /// 当前可见任务投影（Rc 缓存；非列表视图按引用迭代，不再每帧深拷贝）。
+    /// 单行/小批量写路径的乐观 patch（P4）：先改快照让行立即重绘，写库成功后
+    /// 的 reload 仍是真值收敛者（失败走 reload 回滚）。
+    fn apply_task_updates_optimistic(
+        &mut self,
+        ids: &[i64],
+        input: &orbit_core::models::business::TodoTaskUpdateInput,
+        cx: &mut Context<Self>,
+    ) {
+        if ids.is_empty() {
+            return;
+        }
+        let now = self.now_ms();
+        {
+            let Some(snapshot) = self.snapshot.as_mut() else {
+                return;
+            };
+            let mut changed = false;
+            for id in ids {
+                let Some(index) = self.task_by_id.get(id).copied() else {
+                    continue;
+                };
+                let Some(task) = snapshot.tasks.get_mut(index) else {
+                    continue;
+                };
+                if let Some(title) = &input.title {
+                    task.title = title.clone();
+                }
+                if let Some(description) = &input.description {
+                    task.description = description.clone();
+                }
+                if let Some(project_id) = input.project_id {
+                    task.project_id = project_id;
+                }
+                if let Some(priority) = input.priority {
+                    task.priority = priority.clamp(0, 5);
+                }
+                if let Some(status) = &input.status {
+                    task.status = status.clone();
+                }
+                if let Some(done) = input.done {
+                    task.done = done;
+                }
+                if let Some(done_at) = input.done_at {
+                    task.done_at = done_at;
+                }
+                if let Some(due_date) = input.due_date {
+                    task.due_date = due_date;
+                }
+                if let Some(start_date) = input.start_date {
+                    task.start_date = start_date;
+                }
+                if let Some(repeat_mode) = input.repeat_mode {
+                    task.repeat_mode = repeat_mode;
+                }
+                if let Some(percent_done) = input.percent_done {
+                    task.percent_done = percent_done;
+                }
+                if let Some(position) = input.position {
+                    task.position = position;
+                }
+                if let Some(is_favorite) = input.is_favorite {
+                    task.is_favorite = is_favorite;
+                }
+                if let Some(my_day_date) = input.my_day_date {
+                    task.my_day_date = my_day_date;
+                }
+                if let Some(duration_minutes) = input.duration_minutes {
+                    task.duration_minutes = duration_minutes;
+                }
+                task.updated_at = now;
+                changed = true;
+            }
+            if !changed {
+                return;
+            }
+            snapshot.recompute_counts();
+            self.next_overdue_ms
+                .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+        }
+        self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    fn apply_task_update_optimistic(
+        &mut self,
+        id: i64,
+        input: &orbit_core::models::business::TodoTaskUpdateInput,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_task_updates_optimistic(&[id], input, cx);
+    }
+
+    /// 导航索引（id → 任务序号 / 行号；随行缓存构建一次）。
+    fn nav_index(&self) -> std::rc::Rc<NavIndex> {
+        let _ = self.visible_rows();
+        let empty = || {
+            std::rc::Rc::new(NavIndex {
+                ids: Vec::new(),
+                order: std::collections::HashMap::new(),
+                row: std::collections::HashMap::new(),
+            })
+        };
+        let cache = self.rows_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return empty();
+        };
+        if let Some(nav) = cache.nav.borrow().as_ref().cloned() {
+            return nav;
+        }
+        let mut ids = Vec::new();
+        let mut order = std::collections::HashMap::new();
+        let mut row = std::collections::HashMap::new();
+        for (index, item) in cache.rows.iter().enumerate() {
+            if let ListRow::Task(task) = item {
+                order.insert(task.id, ids.len());
+                row.insert(task.id, index);
+                ids.push(task.id);
+            }
+        }
+        let nav = std::rc::Rc::new(NavIndex { ids, order, row });
+        *cache.nav.borrow_mut() = Some(nav.clone());
+        nav
+    }
+
     fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
         if let Some(cache) = self.rows_cache.borrow().as_ref()
             && let Some(tasks) = cache.tasks.borrow().as_ref().cloned()
@@ -5274,10 +5473,11 @@ impl OrbitApp {
             ));
 
             let reload = entity.clone();
-            let button = widgets::toolbar_icon_button(&p, "tb-reload", icons::REFRESH)
-                .on_click(move |_, _window, cx: &mut App| {
+            let button = widgets::toolbar_icon_button(&p, "tb-reload", icons::REFRESH).on_click(
+                move |_, _window, cx: &mut App| {
                     reload.update(cx, |this, cx| this.reload(cx));
-                });
+                },
+            );
             actions = actions.child(crate::ui::tooltip::trigger(
                 "tip-tb-reload",
                 "刷新数据",
@@ -5307,10 +5507,11 @@ impl OrbitApp {
             ));
 
             let sidebar = entity;
-            let button = widgets::toolbar_icon_button(&p, "tb-sidebar", icons::PANEL)
-                .on_click(move |_, _window, cx: &mut App| {
+            let button = widgets::toolbar_icon_button(&p, "tb-sidebar", icons::PANEL).on_click(
+                move |_, _window, cx: &mut App| {
                     sidebar.update(cx, |this, cx| this.toggle_sidebar(cx));
-                });
+                },
+            );
             actions = actions.child(crate::ui::tooltip::trigger(
                 "tip-tb-sidebar",
                 "收起 / 展开侧栏",
@@ -7487,10 +7688,9 @@ impl OrbitApp {
         self.selected_ids
             .iter()
             .filter_map(|id| {
-                snapshot
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == *id)
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| (*id, invert_batch_patch(task, patch)))
             })
             .collect()
@@ -7513,6 +7713,8 @@ impl OrbitApp {
         // 撤销快照：只记录本次 patch 触及的字段原值（批量写成功后可写回）。
         let previous = self.batch_previous_patches(&patch);
         let undo_label = label.to_string();
+        // P4：批量乐观 patch（单次重算计数 + 一次 sync_views）。
+        self.apply_task_updates_optimistic(&ids, &patch, cx);
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -7545,11 +7747,15 @@ impl OrbitApp {
                         );
                         this.reload(cx);
                     }
-                    Err(error) => this.push_toast(
-                        format!("{label}失败：{error}"),
-                        crate::ui::toast::ToastKind::Error,
-                        cx,
-                    ),
+                    Err(error) => {
+                        // 回滚乐观批量 patch。
+                        this.reload(cx);
+                        this.push_toast(
+                            format!("{label}失败：{error}"),
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                    }
                 }
                 cx.notify();
             })
@@ -7564,10 +7770,9 @@ impl OrbitApp {
         };
         !self.selected_ids.is_empty()
             && self.selected_ids.iter().all(|id| {
-                snapshot
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == *id)
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
                     .is_some_and(|task| task.done != 0)
             })
     }

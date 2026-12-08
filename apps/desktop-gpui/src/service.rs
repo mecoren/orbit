@@ -182,6 +182,50 @@ pub struct Snapshot {
     pub relation_task_ids: std::collections::HashSet<i64>,
 }
 
+impl Snapshot {
+    /// 写路径乐观 patch 后重算侧栏/摘要计数。
+    ///
+    /// 口径与 [`load_snapshot`] 的单遍聚合一致（今天/近 7 天只算未完成且
+    /// due 在界内（含逾期））；修改任一边必须同步另一边。
+    pub fn recompute_counts(&mut self) {
+        let today_zero = local_today_zero();
+        let today_end = today_zero + 86_400_000;
+        let week_end = today_end + 6 * 86_400_000;
+        let (mut undone, mut done, mut today, mut week, mut favorite) =
+            (0i64, 0i64, 0i64, 0i64, 0i64);
+        let mut project_undone = std::collections::HashMap::new();
+        let mut ungrouped_undone = 0i64;
+        for task in &self.tasks {
+            if task.done != 0 {
+                done += 1;
+                continue;
+            }
+            undone += 1;
+            if task.due_date.is_some_and(|due| due < today_end) {
+                today += 1;
+            }
+            if task.due_date.is_some_and(|due| due < week_end) {
+                week += 1;
+            }
+            if task.is_favorite != 0 {
+                favorite += 1;
+            }
+            match task.project_id {
+                Some(id) => *project_undone.entry(id).or_insert(0i64) += 1,
+                None => ungrouped_undone += 1,
+            }
+        }
+        self.all = undone + done;
+        self.undone = undone;
+        self.done = done;
+        self.today = today;
+        self.week = week;
+        self.favorite = favorite;
+        self.project_undone = project_undone;
+        self.ungrouped_undone = ungrouped_undone;
+    }
+}
+
 /// 进程内核心服务：唯一 tokio runtime + 当前数据库连接池。
 pub struct CoreService {
     pub runtime: Runtime,

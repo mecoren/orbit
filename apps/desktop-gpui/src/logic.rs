@@ -348,6 +348,17 @@ pub fn collect_weekly_review(tasks: &[TodoTaskListItem], now_ms: i64) -> WeeklyR
     buckets
 }
 
+/// 下一条未完成任务的截止时刻（> now 的最小值）：逾期派生列表的强制重算边界
+/// （P15：不再按分钟桶每分钟重建）。
+pub fn next_overdue_boundary(tasks: &[TodoTaskListItem], now: i64) -> Option<i64> {
+    tasks
+        .iter()
+        .filter(|task| task.done == 0)
+        .filter_map(|task| task.due_date)
+        .filter(|due| *due > now)
+        .min()
+}
+
 pub fn build_list_rows(
     tasks: &[TodoTaskListItem],
     selection: Selection,

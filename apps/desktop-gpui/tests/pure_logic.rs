@@ -1462,3 +1462,38 @@ fn timeline_initial_offset_prefers_now_when_today_visible() {
     assert!(logic::timeline_initial_offset_hours(1.0, true).abs() < 1e-6);
     assert_eq!(logic::timeline_initial_offset_hours(15.0, false), 7.0);
 }
+
+/// P15：逾期强制重算边界 = 未完成任务中 > now 的最小截止。
+#[test]
+fn next_overdue_boundary_is_nearest_future_due() {
+    use orbit_core::models::business::TodoTaskListItem;
+    let task = |id: i64, done: i32, due: Option<i64>| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".into(),
+        done,
+        done_at: None,
+        due_date: due,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1_000 + id,
+        updated_at: 1_000 + id,
+    };
+    let tasks = [
+        task(1, 0, Some(100)),
+        task(2, 0, Some(300)),
+        task(3, 1, Some(50)),
+        task(4, 0, None),
+    ];
+    assert_eq!(logic::next_overdue_boundary(&tasks, 100), Some(300));
+    assert_eq!(logic::next_overdue_boundary(&tasks, 999), None);
+}
