@@ -13,8 +13,8 @@ use gpui_kit::*;
 use crate::theme::{Palette, RADIUS, RADIUS_CARD, RADIUS_PILL};
 
 use super::tokens::{
-    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_LG, ICON_MD,
-    ICON_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    CONTROL_HEIGHT, CONTROL_SMALL, FONT_CAPTION, FONT_SM, FONT_TINY, FONT_XS, ICON_MD,
+    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
 };
 
 /// 固定色图标（lucide 路径 + 尺寸 + 颜色）。
@@ -152,7 +152,7 @@ pub fn button_with_icon(
     icon_path: &'static str,
     kind: ButtonKind,
 ) -> Stateful<Div> {
-    button(palette, id, label, kind).child(glyph(icon_path, ICON_SM))
+    button(palette, id, label, kind).child(glyph(icon_path, ICON_MD))
 }
 
 /// 小按钮（Argus `.btn.small`）：24 高、px8、12px、圆角 4。
@@ -191,12 +191,16 @@ pub fn button_small(
             )
             .bg(bg)
             .text_color(fg)
-            .text_size(crate::theme::font(FONT_XS))
+            .text_size(crate::theme::font(FONT_SM))
             .role(Role::Button)
             .aria_label(accessible)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(palette.press))
+            .when(
+                kind != ButtonKind::Primary && kind != ButtonKind::Danger,
+                |style| style.child(super::field::control_edge(palette)),
+            )
             .child(label),
         palette.accent,
     )
@@ -261,23 +265,30 @@ pub fn toolbar_icon_button(
     keyboard_focus(
         div()
             .id(id.clone())
+            .relative()
             .flex()
             .items_center()
             .justify_center()
             .role(Role::Button)
             .size(px(32.))
             .rounded(px(RADIUS))
-            .text_color(palette.muted)
+            // Argus `tool_face`：32 方形 + 1px stroke + 控件面 + 底缘强边；
+            // 悬停控件面加深，按下回中性底并降字色（不是无面 ghost）。
+            .border_1()
+            .border_color(palette.stroke)
+            .bg(palette.control)
+            .text_color(palette.ink)
             .cursor_pointer()
-            .hover(|style| style.bg(palette.hover).text_color(palette.ink))
-            .active(|style| style.bg(palette.press))
+            .hover(|style| style.bg(palette.control_hover))
+            .active(|style| style.bg(palette.press).text_color(palette.muted))
             .on_hover(move |hovered, _, _| {
                 if *hovered {
                     super::icon_motion::hover(&hover_id);
                 }
             })
+            .child(super::field::control_edge(palette))
             .child(super::icon_motion::moving_icon(
-                id, icon_path, ICON_LG, None,
+                id, icon_path, ICON_MD, None,
             )),
         palette.accent,
     )
@@ -572,14 +583,13 @@ pub mod icons {
     pub const CALENDAR_RANGE: &str = "icons/calendar-range.svg";
 }
 
-/// 兼容包装：标题栏图标钮（active 时强调底 + 强调图标）。
+/// 兼容包装：标题栏图标钮（active 时强调色图标，控件面不变）。
 pub fn titlebar_icon_button(
     palette: &Palette,
     id: impl Into<ElementId>,
     icon_path: &'static str,
     active: bool,
 ) -> Stateful<Div> {
-    toolbar_icon_button(palette, id, icon_path).when(active, |style| {
-        style.bg(palette.accent_soft()).text_color(palette.accent)
-    })
+    toolbar_icon_button(palette, id, icon_path)
+        .when(active, |style| style.text_color(palette.accent))
 }

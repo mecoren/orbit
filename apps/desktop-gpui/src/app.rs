@@ -5246,13 +5246,8 @@ impl OrbitApp {
             } else {
                 p.muted
             };
-            let button = Button::new("tb-sync")
-                .ghost()
-                .compact()
-                .rounded(px(theme::RADIUS))
-                .w(px(32.))
-                .h(px(32.))
-                .icon(widgets::icon(glyph, 18., color))
+            let button = widgets::toolbar_icon_button(&p, "tb-sync", glyph)
+                .text_color(color)
                 .on_click(move |_, window, cx: &mut App| {
                     sync.update(cx, |this, cx| this.open_sync_menu(window, cx));
                 });
@@ -5276,13 +5271,7 @@ impl OrbitApp {
             ));
 
             let reload = entity.clone();
-            let button = Button::new("tb-reload")
-                .ghost()
-                .compact()
-                .rounded(px(theme::RADIUS))
-                .w(px(32.))
-                .h(px(32.))
-                .icon(widgets::icon(icons::REFRESH, 18., p.ink))
+            let button = widgets::toolbar_icon_button(&p, "tb-reload", icons::REFRESH)
                 .on_click(move |_, _window, cx: &mut App| {
                     reload.update(cx, |this, cx| this.reload(cx));
                 });
@@ -5299,20 +5288,14 @@ impl OrbitApp {
             } else {
                 "切换深色"
             };
-            let button = Button::new("tb-theme")
-                .ghost()
-                .compact()
-                .rounded(px(theme::RADIUS))
-                .w(px(32.))
-                .h(px(32.))
-                .icon(widgets::icon(
-                    if self.dark { icons::SUN } else { icons::MOON },
-                    18.,
-                    p.ink,
-                ))
-                .on_click(move |_, window, cx: &mut App| {
-                    theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
-                });
+            let button = widgets::toolbar_icon_button(
+                &p,
+                "tb-theme",
+                if self.dark { icons::SUN } else { icons::MOON },
+            )
+            .on_click(move |_, window, cx: &mut App| {
+                theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
+            });
             actions = actions.child(crate::ui::tooltip::trigger(
                 "tip-tb-theme",
                 theme_tip,
@@ -5321,13 +5304,7 @@ impl OrbitApp {
             ));
 
             let sidebar = entity;
-            let button = Button::new("tb-sidebar")
-                .ghost()
-                .compact()
-                .rounded(px(theme::RADIUS))
-                .w(px(32.))
-                .h(px(32.))
-                .icon(widgets::icon(icons::PANEL, 18., p.ink))
+            let button = widgets::toolbar_icon_button(&p, "tb-sidebar", icons::PANEL)
                 .on_click(move |_, _window, cx: &mut App| {
                     sidebar.update(cx, |this, cx| this.toggle_sidebar(cx));
                 });
