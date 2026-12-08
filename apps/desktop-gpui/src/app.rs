@@ -2845,6 +2845,14 @@ impl OrbitApp {
     }
 
     fn keyboard_act(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A8：Esc 清空多选不要求先有光标（看板首次点击可能只设选中）。
+        if key == "escape" {
+            self.cursor = None;
+            self.selected_ids.clear();
+            self.sync_views(cx);
+            cx.notify();
+            return true;
+        }
         let Some(id) = self.cursor else {
             return false;
         };
@@ -2877,10 +2885,8 @@ impl OrbitApp {
                 true
             }
             "escape" => {
-                self.cursor = None;
-                self.selected_ids.clear();
-                cx.notify();
-                true
+                // 已在函数入口处理（A8：无光标也可清空）。
+                false
             }
             _ => false,
         }
@@ -10088,6 +10094,10 @@ impl OrbitApp {
                 .map(|(card_index, task)| {
                     let id = task.id;
                     let done = task.done != 0;
+                    // A8：多选态（与列表/表格同口径）：卡片换多选框、选中底色、左缘优先级条。
+                    let multi = !self.selected_ids.is_empty();
+                    let selected = self.selected_ids.contains(&id);
+                    let priority = task.priority;
                     let target_pos = task.position;
                     let prev_pos = card_index
                         .checked_sub(1)
@@ -10119,19 +10129,35 @@ impl OrbitApp {
                         .unwrap_or_default();
                     let mut card = div()
                         .id(("kanban-card", id as usize))
+                        .relative()
                         .flex()
                         .flex_col()
                         .gap(px(6.))
                         .p(px(10.))
                         .rounded(px(RADIUS_CARD))
                         .border_1()
-                        .border_color(p.stroke)
-                        .bg(p.card())
+                        .border_color(if selected { p.accent } else { p.stroke })
+                        .bg(if selected { p.accent_soft() } else { p.card() })
                         .cursor_pointer()
-                        .hover(move |style| style.border_color(p.stroke_strong))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.selected_task = Some(id);
-                            this.details_open = true;
+                        .hover(move |style| {
+                            style.border_color(if selected { p.accent } else { p.stroke_strong })
+                        })
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            let (shift, control) = match event {
+                                ClickEvent::Mouse(click) => {
+                                    (click.down.modifiers.shift, click.down.modifiers.control)
+                                }
+                                _ => (false, false),
+                            };
+                            this.cursor = Some(id);
+                            if shift {
+                                this.select_range(id, cx);
+                            } else if control || !this.selected_ids.is_empty() {
+                                this.toggle_selected(id, cx);
+                                this.sync_views(cx);
+                            } else {
+                                this.select_task(id, window, cx);
+                            }
                             cx.notify();
                         }))
                         .on_mouse_down(
@@ -10192,41 +10218,78 @@ impl OrbitApp {
                                 above,
                                 cx,
                             );
-                        }))
-                        .child(
+                        }));
+                    // A8：多选态左缘优先级条（Tauri 仅多选态显示）。
+                    if multi {
+                        card = card.child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .id(("kanban-check", id as usize))
-                                        .child(widgets::checkbox(&p, done, p.accent))
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _window, cx| {
-                                                this.toggle_task(id, done, cx)
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(crate::theme::font(FONT_XS))
-                                        .when(done, |style| {
-                                            style.line_through().text_color(p.faint)
-                                        })
-                                        .child(task.title.clone()),
-                                )
-                                .when(favorite, |row| {
-                                    row.child(widgets::icon(
-                                        widgets::icons::STAR,
-                                        13.,
-                                        Hsla::from(gpui_kit::rgb(0xf5b83d)),
-                                    ))
-                                }),
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(6.))
+                                .bottom(px(6.))
+                                .w(px(3.))
+                                .rounded(px(RADIUS_PILL))
+                                .bg(crate::theme::priority_color(priority)),
                         );
+                    }
+                    let check = if multi {
+                        div()
+                            .id(("kanban-check", id as usize))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if selected {
+                                p.accent
+                            } else {
+                                p.muted.opacity(0.35)
+                            })
+                            .cursor_pointer()
+                            .when(selected, |style| {
+                                style.bg(p.accent).child(
+                                    widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_selected(id, cx);
+                                this.sync_views(cx);
+                                cx.notify();
+                            }))
+                    } else {
+                        div()
+                            .id(("kanban-check", id as usize))
+                            .child(widgets::checkbox(&p, done, p.accent))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.toggle_task(id, done, cx)
+                            }))
+                    };
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(check)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .when(done, |style| style.line_through().text_color(p.faint))
+                                    .child(task.title.clone()),
+                            )
+                            .when(favorite, |row| {
+                                row.child(widgets::icon(
+                                    widgets::icons::STAR,
+                                    13.,
+                                    Hsla::from(gpui_kit::rgb(0xf5b83d)),
+                                ))
+                            }),
+                    );
                     // A2: card meta line (Tauri kanban parity): labels left,
                     // percent/reminder/due right group pinned to bottom-right.
                     if !chips.is_empty() || percent > 0. || reminder || due.is_some() {
