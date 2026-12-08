@@ -20,7 +20,7 @@ use gpui_kit::*;
 
 use crate::theme::{self, Palette};
 
-use super::tokens::{FONT_XS, RADIUS, SPACE_MD, SPACE_SM};
+use super::tokens::{FONT_SM, RADIUS};
 use super::widgets;
 
 /// 选项行高（Argus `ITEM`）。
@@ -82,24 +82,49 @@ pub fn select_button(
     let trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let prepaint_bounds = trigger_bounds.clone();
 
-    div()
+    let button = div()
         .id(id)
         .flex()
         .items_center()
-        .gap(px(SPACE_SM))
-        .h(px(24.))
-        .px(px(SPACE_MD))
+        .gap(px(10.))
+        .h(px(32.))
+        .pl(px(11.))
+        .pr(px(10.))
         .rounded(px(RADIUS))
-        .text_size(crate::theme::font(FONT_XS))
+        // Argus 非 compact select：1px stroke + 控件面，13px/ChevronDown 12。
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.control)
+        .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
         .role(Role::ComboBox)
         .aria_label(accessible)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(press))
+        .active(move |style| style.bg(press).text_color(p.muted))
         .child(current)
-        .child(widgets::glyph("icons/chevrons-up-down.svg", 12.))
-        .on_prepaint(move |bounds, _window, _cx| prepaint_bounds.set(Some(bounds)))
+        .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 12.))
+        .on_prepaint(move |bounds, _window, _cx| prepaint_bounds.set(Some(bounds)));
+    let key_options = options.clone();
+    let key_pick = on_pick.clone();
+    let key_bounds = trigger_bounds.clone();
+    widgets::keyboard_focus(button, p.accent)
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+                let anchor = key_bounds.get().unwrap_or(Bounds {
+                    origin: window.mouse_position(),
+                    size: size(px(120.), px(32.)),
+                });
+                open_global(
+                    anchor,
+                    key_options.clone(),
+                    selected,
+                    key_pick.clone(),
+                    window,
+                    cx,
+                );
+            }
+        })
         .on_click(move |event: &ClickEvent, window, cx| {
             let fallback = match event {
                 ClickEvent::Mouse(click) => click.down.position,
@@ -107,7 +132,7 @@ pub fn select_button(
             };
             let anchor = trigger_bounds.get().unwrap_or(Bounds {
                 origin: fallback,
-                size: size(px(120.), px(24.)),
+                size: size(px(120.), px(32.)),
             });
             open_global(
                 anchor,

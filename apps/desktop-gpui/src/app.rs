@@ -13778,9 +13778,23 @@ impl OrbitApp {
                     .absolute()
                     .inset_0()
                     .bg(p.scrim)
-                    .on_click(close),
+                    .on_click(close)
+                    .with_animation(
+                        "help-scrim-in",
+                        Animation::new(motion::duration(motion::FAST)),
+                        |scrim, delta| scrim.opacity(delta),
+                    ),
             )
-            .child(card)
+            .child(card.with_animation(
+                "help-card-in",
+                Animation::new(motion::duration(motion::SLOW)),
+                |card, delta| {
+                    let settle = motion::dialog_settle();
+                    let scale = 1. - 0.04 * (1. - settle(delta));
+                    let opacity = (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
+                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                },
+            ))
             .into_any_element()
     }
 
@@ -13797,8 +13811,12 @@ impl OrbitApp {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_comment(cx)))
+            .child(div().absolute().inset_0().bg(p.scrim).with_animation(
+                "comment-scrim-in",
+                Animation::new(motion::duration(motion::FAST)),
+                |scrim, delta| scrim.opacity(delta),
+            ))
             .child(
                 div()
                     .id("comment-card")
@@ -14334,12 +14352,25 @@ impl OrbitApp {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.edit_project = None;
                 cx.notify();
             }))
-            .child(card)
+            .child(div().absolute().inset_0().bg(p.scrim).with_animation(
+                "edit-project-scrim-in",
+                Animation::new(motion::duration(motion::FAST)),
+                |scrim, delta| scrim.opacity(delta),
+            ))
+            .child(card.with_animation(
+                "edit-project-card-in",
+                Animation::new(motion::duration(motion::SLOW)),
+                |card, delta| {
+                    let settle = motion::dialog_settle();
+                    let scale = 1. - 0.04 * (1. - settle(delta));
+                    let opacity = (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
+                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                },
+            ))
             .into_any_element()
     }
 }

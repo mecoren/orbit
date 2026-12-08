@@ -168,7 +168,8 @@ fn window_control(
     let hover_bg = if destructive {
         gpui_kit::rgb(0xc42b1c).into()
     } else {
-        palette.hover_strong
+        // Argus caption.rs：非关闭档走库 secondary 悬停角色（control_hover）。
+        palette.control_hover
     };
     let hover_fg = if destructive {
         gpui_kit::white()
@@ -187,7 +188,7 @@ fn window_control(
         .text_color(palette.muted)
         .window_control_area(area)
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
-        .child(widgets::glyph(icon_path, 14.))
+        .child(widgets::glyph(icon_path, 16.))
         .into_any_element()
 }
 

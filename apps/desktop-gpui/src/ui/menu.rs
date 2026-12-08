@@ -778,7 +778,8 @@ impl MenuHost {
                             slot.child(widgets::icon(glyph, ICON, icon_color))
                         }),
                 )
-                .child(item.label.clone())
+                // 窄窗钳制后长标签截断（Argus menus.rs 同口径）；正常宽度不触发。
+                .child(div().min_w_0().truncate().child(item.label.clone()))
                 .when_some(item.hint.clone(), |row, hint| {
                     row.child(
                         div()
