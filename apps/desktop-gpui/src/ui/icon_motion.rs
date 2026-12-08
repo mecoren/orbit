@@ -136,7 +136,8 @@ impl Motion {
                 ..Pose::REST
             },
             Self::Enter => {
-                let scale = 0.6 + 0.4 * crate::ui::motion::ease_enter()(t);
+                // Argus：0.6+0.4*back-out（0.34,1.56,0.64,1）带轻微过冲。
+                let scale = 0.6 + 0.4 * crate::ui::motion::ease_back_out()(t);
                 Pose {
                     scale: (scale, scale),
                     alpha: crate::ui::motion::ease_out()((t / 0.5).min(1.)),

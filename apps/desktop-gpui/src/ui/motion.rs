@@ -55,6 +55,11 @@ pub fn ease_enter() -> impl Fn(f32) -> f32 + 'static {
     bezier(0.33, 1., 0.68, 1.)
 }
 
+/// 图标切换的「进入」曲线（Argus icon_motion.rs：0.34/1.56/0.64/1 带过冲）。
+pub fn ease_back_out() -> impl Fn(f32) -> f32 + 'static {
+    bezier(0.34, 1.56, 0.64, 1.)
+}
+
 /// Fluent 退场。
 pub fn ease_in() -> impl Fn(f32) -> f32 + 'static {
     bezier(0.7, 0., 1., 0.5)
