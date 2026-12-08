@@ -9005,6 +9005,21 @@ impl OrbitApp {
                             .child(task.title.clone()),
                     );
 
+                // A23：逾期行元信息首位红胶囊（Tauri `task-overdue-badge` 同款）。
+                if overdue {
+                    cell = cell.child(
+                        div()
+                            .flex_shrink_0()
+                            .rounded(px(RADIUS))
+                            .bg(p.danger.opacity(0.1))
+                            .px(px(4.))
+                            .py(px(1.))
+                            .text_size(crate::theme::font(11.))
+                            .text_color(p.danger)
+                            .child("已逾期"),
+                    );
+                }
+
                 // 行元信息：描述/重复/时长/主标签（React 行内 chips 的精简档，
                 // 只读快照字段，不额外查库）。描述图标开启悬浮预览时按本机
                 // 延迟弹出完整描述（设置页「描述预览」开关/延迟即时生效）。
