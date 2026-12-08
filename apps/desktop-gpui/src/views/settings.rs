@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::ui::motion;
 use crate::ui::toggle::toggle as orbit_toggle;
+use crate::ui::toggle::toggle_with as orbit_toggle_with;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -271,6 +272,8 @@ pub enum SettingsEvent {
     FontWeightChanged(u8),
     /// 强调色改变（`Some("#RRGGBB")`；None = 跟随亮暗默认蓝）。
     AccentChanged(Option<String>),
+    /// 跟随系统强调色开关（C12；主题需重应用）。
+    FollowSystemAccentChanged(bool),
     /// 请求关闭设置页（宿主据此回退页面/关闭窗口）。
     Closed,
     /// 数据被整体替换（备份恢复）——宿主必须重载快照。
@@ -3152,6 +3155,16 @@ impl SettingsPage {
         }
     }
 
+    /// 切换「跟随系统强调色」（C12；默认开启，自选强调色/自定义主题优先）。
+    fn choose_follow_system_accent(&mut self, follow: bool, cx: &mut Context<Self>) {
+        if self.settings.follow_system_accent != follow {
+            self.settings.follow_system_accent = follow;
+            self.persist(cx);
+            cx.emit(SettingsEvent::FollowSystemAccentChanged(follow));
+            cx.notify();
+        }
+    }
+
     /// 打开自定义主题编辑器（`editing_id = None` 为新增）。
     fn open_theme_editor(
         &mut self,
@@ -3898,7 +3911,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match self.section {
-            SettingsSection::Appearance => self.appearance_card(p, cx),
+            SettingsSection::Appearance => self.appearance_card(p, window, cx),
             SettingsSection::Data => self.data_card(p, window, cx),
             SettingsSection::Todo => self.todo_card(p, window, cx),
             SettingsSection::Calendar => self.calendar_card(p, cx),
@@ -5181,8 +5194,13 @@ impl SettingsPage {
         section.into_any_element()
     }
 
-    /// 外观分区：主题模式 / 字号 / 字重（真实读写）。
-    fn appearance_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// 外观分区：主题模式 / 字号 / 字重 / 强调色（真实读写）。
+    fn appearance_card(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mode = match self.settings.theme_mode.as_str() {
             "dark" => "dark",
             "light" => "light",
@@ -5194,6 +5212,57 @@ impl SettingsPage {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|| "（无法定位设置文件）".to_string());
         let current_accent = self.settings.accent_color.clone();
+        // C12：系统强调色仅在未选自选强调色/自定义主题时生效（禁用态说明原因）。
+        let accent_locked =
+            current_accent.is_some() || self.settings.current_custom_theme_id.is_some();
+        let follow_system = self.settings.follow_system_accent;
+        let follow_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(SPACE_MD))
+            .px(px(SPACE_LG))
+            .py(px(10.))
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child("跟随系统强调色"),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child(if accent_locked {
+                                "已选择自选强调色/自定义主题，系统强调色不生效"
+                            } else {
+                                "取 Windows 个性化强调色（Argus 同口径）"
+                            }),
+                    ),
+            )
+            .child(
+                orbit_toggle_with(
+                    p,
+                    "settings-follow-system-accent",
+                    follow_system,
+                    accent_locked,
+                    "跟随系统强调色",
+                    window,
+                    cx,
+                )
+                .when(!accent_locked, |row| {
+                    row.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.choose_follow_system_accent(!this.settings.follow_system_accent, cx)
+                    }))
+                }),
+            );
 
         let accent_row = {
             /// 强调色预设（R11 外观自定义；None 行 = 恢复亮暗默认蓝）。
@@ -5325,6 +5394,7 @@ impl SettingsPage {
                 true,
             ))
             .child(accent_row)
+            .child(follow_row)
             .child(self.custom_themes_section(p, cx))
             .child(card_footer(p, format!("设置文件：{settings_path}")))
             .into_any_element()

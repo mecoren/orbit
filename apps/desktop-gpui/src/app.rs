@@ -40,6 +40,7 @@ use crate::state::{self, Prefs, QuickView, Selection, SortDir, SortKey, ViewMode
 use crate::theme::{self, Palette, mix};
 use crate::ui::menu::{MenuAnchor, MenuHost, MenuIconButton, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::motion;
+use crate::ui::select::SelectHost;
 use crate::ui::shell;
 use crate::ui::tokens::*;
 use crate::ui::tooltip::TooltipHost;
@@ -733,6 +734,7 @@ pub struct OrbitApp {
     settings_loaded: bool,
     /// 根级 Argus 规格菜单宿主（独立 overlay，避免菜单 hover 重渲整页）。
     menu_host: Entity<MenuHost>,
+    select_host: Entity<SelectHost>,
     /// 根级 Argus 规格提示宿主（500ms 延迟，独立 overlay）。
     tooltip_host: Entity<TooltipHost>,
     /// 是否已配置云同步（标题栏云朵指示；启动后异步读取）。
@@ -807,6 +809,7 @@ impl OrbitApp {
             )
         });
         theme::set_font_scale(settings.font_scale());
+        theme::set_follow_system_accent(settings.follow_system_accent);
         theme::set_accent_override(
             settings
                 .accent_color
@@ -892,6 +895,8 @@ impl OrbitApp {
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
         let menu_host = cx.new(MenuHost::new);
         cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
+        let select_host = cx.new(SelectHost::new);
+        cx.set_global(crate::ui::select::SelectHostGlobal(select_host.clone()));
         let tooltip_host = cx.new(|_| TooltipHost::new());
         cx.set_global(crate::ui::tooltip::TooltipHostGlobal(tooltip_host.clone()));
 
@@ -1048,6 +1053,7 @@ impl OrbitApp {
             tooltip_host,
             encrypted,
             menu_host,
+            select_host,
             _subs: Vec::new(),
         };
 
@@ -1272,6 +1278,11 @@ impl OrbitApp {
                     theme::set_accent_override(
                         value.as_deref().and_then(settings::parse_hex_color),
                     );
+                    theme::apply(this.dark, Some(window), cx);
+                    cx.notify();
+                }
+                SettingsEvent::FollowSystemAccentChanged(follow) => {
+                    theme::set_follow_system_accent(*follow);
                     theme::apply(this.dark, Some(window), cx);
                     cx.notify();
                 }
@@ -13951,6 +13962,8 @@ impl Render for OrbitApp {
             root_children.push(self.tooltip_host.clone().into_any_element());
             // 菜单最后挂：独立 overlay，盖住页面与对话框。
             root_children.push(self.menu_host.clone().into_any_element());
+            // listbox 不属菜单：与菜单宿主分离，挂在最上层（Argus 同层级）。
+            root_children.push(self.select_host.clone().into_any_element());
         }
 
         let root = div()
@@ -13975,7 +13988,10 @@ impl Render for OrbitApp {
                 let modifiers = &event.keystroke.modifiers;
                 // 菜单/确认弹层独占键盘：根层不再执行全局快捷键或列表导航，
                 // 否则菜单开着按 Ctrl+N/P/F 会叠出抽屉。
-                if this.confirm.is_some() || this.menu_host.read(cx).is_open() {
+                if this.confirm.is_some()
+                    || this.menu_host.read(cx).is_open()
+                    || this.select_host.read(cx).is_open()
+                {
                     return;
                 }
                 // Shift+F10 / 菜单键：对当前光标行唤起任务菜单（Tauri 同键位）。

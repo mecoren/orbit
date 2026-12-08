@@ -53,6 +53,46 @@ fn accent_override() -> Option<u32> {
     (bits != u32::MAX).then_some(bits)
 }
 
+/// 是否跟随 Windows 系统强调色（外观页开关；默认开启，Argus 同口径）。
+static FOLLOW_SYSTEM_ACCENT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_follow_system_accent(follow: bool) {
+    FOLLOW_SYSTEM_ACCENT.store(follow, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn follow_system_accent() -> bool {
+    FOLLOW_SYSTEM_ACCENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 系统强调色（亮色模式取 AccentDark1、暗色取 AccentLight2，Argus 同源）。
+///
+/// WinRT `UISettings` 在进程内只读一次；取不到（非 Windows/精简系统）回落
+/// 主题默认蓝。Argus 自身也只在次要化应用时重读，不做实时监听。
+fn system_accent() -> Option<(u32, u32)> {
+    static CACHE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(read_system_accent)
+}
+
+#[cfg(windows)]
+fn read_system_accent() -> Option<(u32, u32)> {
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
+    let settings = UISettings::new().ok()?;
+    let hex = |kind: UIColorType| -> Option<u32> {
+        let color = settings.GetColorValue(kind).ok()?;
+        Some((color.R as u32) << 16 | (color.G as u32) << 8 | color.B as u32)
+    };
+    Some((
+        hex(UIColorType::AccentDark1)?,
+        hex(UIColorType::AccentLight2)?,
+    ))
+}
+
+#[cfg(not(windows))]
+fn read_system_accent() -> Option<(u32, u32)> {
+    None
+}
+
 /// sRGB 相对亮度（0.2126R + 0.7152G + 0.0722B，线性化后）。
 fn relative_luminance(hex: u32) -> f32 {
     let channel = |shift: u32| {
@@ -336,7 +376,12 @@ impl Palette {
             static LIGHT: RefCell<Option<(u32, Palette)>> = const { RefCell::new(None) };
             static DARK: RefCell<Option<(u32, Palette)>> = const { RefCell::new(None) };
         }
-        let key = ACCENT_OVERRIDE_BITS.load(std::sync::atomic::Ordering::Relaxed);
+        let key = ACCENT_OVERRIDE_BITS.load(std::sync::atomic::Ordering::Relaxed)
+            ^ if follow_system_accent() {
+                0x8000_0000
+            } else {
+                0
+            };
         let cell = if dark { &DARK } else { &LIGHT };
         cell.with(|slot| {
             let mut slot = slot.borrow_mut();
@@ -349,7 +394,15 @@ impl Palette {
 
     fn build(dark: bool) -> Self {
         let mut palette = Self::build_base(dark);
-        if let Some(hex) = accent_override() {
+        // 用户自选强调色 > 自定义主题已写 override > 系统强调色 > Argus 默认蓝。
+        let accent = accent_override().or_else(|| {
+            if follow_system_accent() {
+                system_accent().map(|(light, dark_theme)| if dark { dark_theme } else { light })
+            } else {
+                None
+            }
+        });
+        if let Some(hex) = accent {
             palette.accent = rgb(hex).into();
             // 亮色强调色配深字、深色强调色配白字（阈值按 sRGB 亮度）。
             palette.on_accent = if relative_luminance(hex) > 0.55 {

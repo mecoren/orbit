@@ -57,6 +57,8 @@ pub struct Settings {
     pub calendar_date_field: String,
     /// 自选强调色（`#RRGGBB`；None = 跟随亮暗主题的 Argus 默认蓝）。
     pub accent_color: Option<String>,
+    /// 跟随 Windows 系统强调色（默认开启；自选强调色/自定义主题优先）。
+    pub follow_system_accent: bool,
     /// 退出前自动同步一次（需已配置云同步；默认开启）。
     pub sync_on_exit: bool,
     /// 每日容量预算（分钟；None = 未设，只报今日已排量）。
@@ -108,6 +110,7 @@ impl Default for Settings {
             details_width: crate::theme::DETAILS_WIDTH,
             calendar_date_field: "due".into(),
             accent_color: None,
+            follow_system_accent: true,
             sync_on_exit: true,
             capacity_minutes: None,
             tray_hint_shown: false,

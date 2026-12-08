@@ -20,6 +20,20 @@ pub fn toggle(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    toggle_with(palette, id, value, false, label, window, cx)
+}
+
+/// 同 [`toggle`]，`disabled = true` 时不接受点击与悬停、不进 Tab 序；
+/// 外观保持不变（Argus 自有 toggle 的 `.inert(disabled)` 同口径）。
+pub fn toggle_with(
+    palette: &Palette,
+    id: impl Into<SharedString>,
+    value: bool,
+    disabled: bool,
+    label: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
     // Argus 开关拇指：167ms `ease_move`（与指示条同曲线）。
@@ -44,49 +58,50 @@ pub fn toggle(
     };
     let hover_fill = crate::theme::brighter(palette.accent);
 
-    let track = widgets::keyboard_focus(
-        div()
-            .id(ElementId::Name(id.clone()))
-            .role(Role::Switch)
-            .aria_label(label)
-            .group(group.clone())
-            .relative()
-            .flex_shrink_0()
-            .w(px(40.))
-            .h(px(20.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(border)
-            .bg(fill)
-            .cursor_pointer()
-            .when(value, move |track| {
-                track.hover(move |style| style.bg(hover_fill))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(offset))
-                    .w(px(18.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .id("toggle-thumb")
-                            .size(px(12.))
-                            .rounded_full()
-                            .bg(thumb)
-                            .group_hover(group.clone(), |style| style.size(px(14.)))
-                            .group_active(group, |style| style.w(px(17.)).h(px(14.))),
-                    ),
-            ),
-        palette.accent,
-    );
+    let mut track = div()
+        .id(ElementId::Name(id.clone()))
+        .role(Role::Switch)
+        .aria_label(label)
+        .group(group.clone())
+        .relative()
+        .flex_shrink_0()
+        .w(px(40.))
+        .h(px(20.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(border)
+        .bg(fill)
+        .when(!disabled, |track| track.cursor_pointer())
+        .when(value && !disabled, move |track| {
+            track.hover(move |style| style.bg(hover_fill))
+        })
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(offset))
+                .w(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .id("toggle-thumb")
+                        .size(px(12.))
+                        .rounded_full()
+                        .bg(thumb)
+                        .group_hover(group.clone(), |style| style.size(px(14.)))
+                        .group_active(group, |style| style.w(px(17.)).h(px(14.))),
+                ),
+        );
+    if !disabled {
+        track = widgets::keyboard_focus(track, palette.accent);
+    }
     // Argus：轨道左侧常显「开/关」（min_w 26、gap 8）。
-    div()
+    let row = div()
         .id(SharedString::from(format!("toggle-row-{id}")))
+        .relative()
         .flex()
         .items_center()
         .gap(px(8.))
@@ -97,5 +112,17 @@ pub fn toggle(
                 .text_color(if value { palette.ink } else { palette.muted })
                 .child(if value { "开" } else { "关" }),
         )
-        .child(track)
+        .child(track);
+    if disabled {
+        // 禁用：外观不变，整行不再接受点击（Argus `.inert` 同口径）。
+        row.child(
+            div()
+                .id(SharedString::from(format!("toggle-block-{id}")))
+                .absolute()
+                .inset_0()
+                .occlude(),
+        )
+    } else {
+        row
+    }
 }
