@@ -1037,8 +1037,8 @@ impl OrbitApp {
             project_drag_origin_x: None,
             project_drag_delta_x: 0.,
             show_new_project: false,
-            collapsed: HashSet::new(),
-            collapsed_projects: HashSet::new(),
+            collapsed: settings.collapsed_sections.iter().cloned().collect(),
+            collapsed_projects: settings.collapsed_projects.iter().copied().collect(),
             archived_open,
             edit_project: None,
             status_filter: 0,
@@ -3557,32 +3557,46 @@ impl OrbitApp {
             },
         );
         let (view_due, _, _) = self.view_create_defaults();
-        let mut chips: Vec<(&'static str, String)> = Vec::new();
-        if !self.qa_dismissed.contains("due")
-            && let Some(due) = parsed.due_date.or(self.qa_due).or(view_due)
-        {
-            chips.push(("due", date_utils::format_due_label(due, self.now_ms())));
+        // A22：chip 的取消键带解析值（改词后自动重新出现，不再按字段永久隐藏）。
+        let mut chips: Vec<(String, String)> = Vec::new();
+        if let Some(due) = parsed.due_date.or(self.qa_due).or(view_due) {
+            let key = format!("due:{due}");
+            if !self.qa_dismissed.contains(&key) {
+                chips.push((key, date_utils::format_due_label(due, self.now_ms())));
+            }
         }
         let priority = if parsed.priority > 0 {
             Some(parsed.priority)
         } else {
             self.qa_priority
         };
-        if !self.qa_dismissed.contains("priority")
-            && let Some(priority) = priority
-        {
-            chips.push((
-                "priority",
-                crate::state::PRIORITY_LABELS[priority.clamp(0, 5) as usize].to_string(),
-            ));
+        if let Some(priority) = priority {
+            let key = format!("priority:{priority}");
+            if !self.qa_dismissed.contains(&key) {
+                chips.push((
+                    key,
+                    crate::state::PRIORITY_LABELS[priority.clamp(0, 5) as usize].to_string(),
+                ));
+            }
         }
-        if !self.qa_dismissed.contains("project")
-            && let Some(project_id) = parsed.project_id.or(self.qa_project)
+        if let Some(project_id) = parsed.project_id.or(self.qa_project)
             && let Some(project) = snapshot.projects.iter().find(|p| p.id == project_id)
         {
-            chips.push(("project", project.title.clone()));
+            let key = format!("project:{project_id}");
+            if !self.qa_dismissed.contains(&key) {
+                chips.push((key, project.title.clone()));
+            }
         }
-        if !self.qa_dismissed.contains("label") && !parsed.label_ids.is_empty() {
+        if !parsed.label_ids.is_empty() {
+            let key = format!(
+                "label:{}",
+                parsed
+                    .label_ids
+                    .iter()
+                    .map(|id| id.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
             let names: Vec<&str> = parsed
                 .label_ids
                 .iter()
@@ -3594,33 +3608,40 @@ impl OrbitApp {
                         .map(|label| label.title.as_str())
                 })
                 .collect();
-            if !names.is_empty() {
-                chips.push(("label", names.join("、")));
+            if !names.is_empty() && !self.qa_dismissed.contains(&key) {
+                chips.push((key, names.join("、")));
             }
         }
-        if !self.qa_dismissed.contains("duration")
-            && let Some(minutes) = parsed.duration_minutes
-        {
-            chips.push(("duration", format!("{minutes} 分钟")));
+        if let Some(minutes) = parsed.duration_minutes {
+            let key = format!("duration:{minutes}");
+            if !self.qa_dismissed.contains(&key) {
+                chips.push((key, format!("{minutes} 分钟")));
+            }
         }
-        if !self.qa_dismissed.contains("repeat")
-            && let Some(repeat) = parsed.repeat
-        {
-            chips.push((
-                "repeat",
-                logic::repeat_label(logic::RepeatLabelInput {
-                    mode: repeat.mode,
-                    after: repeat.after as i64,
-                    weekdays: repeat.weekdays,
-                    ..Default::default()
-                }),
-            ));
+        if let Some(repeat) = parsed.repeat {
+            let key = format!(
+                "repeat:{}:{}:{}",
+                repeat.mode, repeat.after, repeat.weekdays
+            );
+            if !self.qa_dismissed.contains(&key) {
+                chips.push((
+                    key,
+                    logic::repeat_label(logic::RepeatLabelInput {
+                        mode: repeat.mode,
+                        after: repeat.after as i64,
+                        weekdays: repeat.weekdays,
+                        ..Default::default()
+                    }),
+                ));
+            }
         }
-        if !self.qa_dismissed.contains("reminder")
-            && let Some(remind_at) = self.qa_reminder
+        if let Some(remind_at) = self.qa_reminder
             && let Some(dt) = Local.timestamp_millis_opt(remind_at).single()
         {
-            chips.push(("reminder", format!("提醒 {}", dt.format("%m-%d %H:%M"))));
+            let key = format!("reminder:{remind_at}");
+            if !self.qa_dismissed.contains(&key) {
+                chips.push((key, format!("提醒 {}", dt.format("%m-%d %H:%M"))));
+            }
         }
         if chips.is_empty() {
             return None;
@@ -3643,7 +3664,7 @@ impl OrbitApp {
                     .child(label)
                     .child(widgets::icon(icons::X, 10., p.accent))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.qa_dismissed.insert(key.to_string());
+                        this.qa_dismissed.insert(key.clone());
                         cx.notify();
                     })),
             );
@@ -3698,41 +3719,56 @@ impl OrbitApp {
             Selection::Project(id) => Some(id),
             _ => None,
         };
-        let project_id = if dismissed.contains("project") {
-            None
-        } else {
-            parsed.project_id.or(self.qa_project).or(fallback_project)
+        let project_value = parsed.project_id.or(self.qa_project).or(fallback_project);
+        let project_id = match project_value {
+            Some(id) if !dismissed.contains(&format!("project:{id}")) => Some(id),
+            _ => None,
         };
-        let due_date = if dismissed.contains("due") {
-            None
-        } else {
-            parsed.due_date.or(self.qa_due).or(view_due)
+        let due_value = parsed.due_date.or(self.qa_due).or(view_due);
+        let due_date = match due_value {
+            Some(due) if !dismissed.contains(&format!("due:{due}")) => Some(due),
+            _ => None,
         };
-        let priority = if dismissed.contains("priority") {
-            0
-        } else if parsed.priority > 0 {
+        let priority_value = if parsed.priority > 0 {
             parsed.priority
         } else {
             self.qa_priority.unwrap_or(0)
         };
-        let reminder_at = if dismissed.contains("reminder") {
-            None
-        } else {
-            self.qa_reminder
+        let priority =
+            if priority_value > 0 && dismissed.contains(&format!("priority:{priority_value}")) {
+                0
+            } else {
+                priority_value
+            };
+        let reminder_at = match self.qa_reminder {
+            Some(ms) if !dismissed.contains(&format!("reminder:{ms}")) => Some(ms),
+            _ => None,
         };
-        let repeat = if dismissed.contains("repeat") {
-            None
-        } else {
+        let repeat_value = parsed
+            .repeat
+            .map(|repeat| (repeat.mode, repeat.after, repeat.weekdays));
+        let repeat = match repeat_value {
+            Some((mode, after, weekdays))
+                if !dismissed.contains(&format!("repeat:{mode}:{after}:{weekdays}")) =>
+            {
+                Some((mode, after, weekdays))
+            }
+            _ => None,
+        };
+        let duration_minutes = match parsed.duration_minutes {
+            Some(minutes) if !dismissed.contains(&format!("duration:{minutes}")) => Some(minutes),
+            _ => None,
+        };
+        let label_dismissed_key = format!(
+            "label:{}",
             parsed
-                .repeat
-                .map(|repeat| (repeat.mode, repeat.after, repeat.weekdays))
-        };
-        let duration_minutes = if dismissed.contains("duration") {
-            None
-        } else {
-            parsed.duration_minutes
-        };
-        let label_ids = if dismissed.contains("label") {
+                .label_ids
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let label_ids = if dismissed.contains(&label_dismissed_key) {
             Vec::new()
         } else {
             parsed.label_ids.clone()
@@ -4792,6 +4828,14 @@ impl OrbitApp {
         self.prefs.save();
         self.sync_views(cx);
         cx.notify();
+    }
+
+    /// 持久化列表分段/项目树折叠集合（本机视图态，300ms 去抖写盘）。
+    fn persist_collapsible_state(&self) {
+        let mut settings = settings::load();
+        settings.collapsed_sections = self.collapsed.iter().cloned().collect();
+        settings.collapsed_projects = self.collapsed_projects.iter().copied().collect();
+        settings::save_debounced(&settings);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -6515,6 +6559,7 @@ impl OrbitApp {
                         } else {
                             this.collapsed_projects.insert(id);
                         }
+                        this.persist_collapsible_state();
                         // 折叠箭头只切展开态，不触发整行的「选中项目」。
                         cx.stop_propagation();
                         cx.notify();
@@ -6818,6 +6863,107 @@ impl OrbitApp {
                     .into_any_element(),
             );
         }
+        // A18：折叠条补未分组 / 保存筛选器 / 项目直达（Tauri rail 同口径）。
+        if let Some(snapshot) = self.snapshot.as_ref() {
+            if snapshot.ungrouped_undone > 0 {
+                let button = widgets::icon_button(
+                    &p,
+                    "rail-ungrouped",
+                    icons::INBOX,
+                    32.,
+                    self.selection == Selection::Ungrouped,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.selection = Selection::Ungrouped;
+                    this.active_filter = None;
+                    this.page = Page::Todo;
+                    cx.notify();
+                }));
+                children.push(
+                    div()
+                        .my(px(2.))
+                        .child(crate::ui::tooltip::trigger(
+                            "rail-tip-ungrouped",
+                            format!("未分组 · {}", snapshot.ungrouped_undone),
+                            button,
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            for filter in &snapshot.saved_filters {
+                let id = filter.id;
+                let name = filter.name.clone();
+                let conditions = logic::parse_saved_filter_conditions(&filter.conditions);
+                let active = self
+                    .active_filter
+                    .as_ref()
+                    .is_some_and(|(active_id, _, _)| *active_id == id);
+                let tip_name = name.clone();
+                let button = widgets::icon_button(
+                    &p,
+                    ("rail-filter", id as usize),
+                    icons::FILTER,
+                    32.,
+                    active,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    let Some(conditions) = conditions.clone() else {
+                        this.notice =
+                            Some(format!("筛选器「{name}」的条件无法解析，请重新保存").into());
+                        cx.notify();
+                        return;
+                    };
+                    this.apply_saved_filter(id, name.clone(), conditions, cx);
+                }));
+                children.push(
+                    div()
+                        .my(px(2.))
+                        .child(crate::ui::tooltip::trigger(
+                            ("rail-tip-filter", id as usize),
+                            tip_name,
+                            button,
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            for project in &snapshot.projects {
+                let id = project.id;
+                let title = project.title.clone();
+                let color = project_color(&project.hex_color);
+                let count = snapshot.project_undone.get(&id).copied().unwrap_or(0);
+                let selected = self.selection == Selection::Project(id);
+                let button = widgets::icon_button(
+                    &p,
+                    ("rail-project", id as usize),
+                    icons::FOLDER,
+                    32.,
+                    selected,
+                )
+                .text_color(color)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.selection = Selection::Project(id);
+                    this.active_filter = None;
+                    this.page = Page::Todo;
+                    this.selected_task = None;
+                    this.sync_views(cx);
+                    cx.notify();
+                }));
+                children.push(
+                    div()
+                        .my(px(2.))
+                        .child(crate::ui::tooltip::trigger(
+                            ("rail-tip-project", id as usize),
+                            format!("{title} · {count}"),
+                            button,
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+        }
+
         // 折叠条常驻入口：项目（展开侧栏）/ 回收站 / 统计 / 回顾（Tauri 折叠条同组）。
         for (id, icon, _tooltip, action) in [
             (
@@ -6879,7 +7025,18 @@ impl OrbitApp {
                         cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx)),
                     ),
             )
-            .children(children)
+            .child(
+                div()
+                    .id("rail-scroll")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(2.))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(children),
+            )
             .into_any_element()
     }
 
@@ -8287,6 +8444,7 @@ impl OrbitApp {
                     } else {
                         this.collapsed.insert(key_owned.clone());
                     }
+                    this.persist_collapsible_state();
                     cx.notify();
                 }))
                 .child(widgets::glyph(
@@ -10118,8 +10276,27 @@ impl OrbitApp {
                             }))
                             .children(cards)
                             // 列满 60 条：给出与 Tauri 看板一致的出口（剩余条目在列表视图全量可见）。
+                            // A7：能映射到工具栏筛选的分组档带上条件。
                             .when(shown < items.len(), |column| {
                                 let hidden = items.len() - shown;
+                                let more_priority = if group_by == kanban_group::GroupBy::Priority {
+                                    def.key
+                                        .strip_prefix("priority:")
+                                        .and_then(|suffix| suffix.parse::<i32>().ok())
+                                        .map(|value| value.clamp(0, 5))
+                                } else {
+                                    None
+                                };
+                                let more_status = if group_by == kanban_group::GroupBy::Status {
+                                    match def.key.as_str() {
+                                        "status:pending" => 1u8,
+                                        "status:doing" => 2,
+                                        "status:done" => 4,
+                                        _ => 0,
+                                    }
+                                } else {
+                                    0
+                                };
                                 column.child(
                                     div()
                                         .id(("kanban-more", column_index))
@@ -10132,7 +10309,13 @@ impl OrbitApp {
                                         .hover(move |style| style.bg(p.hover))
                                         .child(format!("还有 {hidden} 条 · 在列表查看"))
                                         .on_click(cx.listener(
-                                            |this, _: &ClickEvent, _window, cx| {
+                                            move |this, _: &ClickEvent, _window, cx| {
+                                                if let Some(priority) = more_priority {
+                                                    this.priority_filter = Some(priority);
+                                                }
+                                                if more_status != 0 {
+                                                    this.status_filter = more_status;
+                                                }
                                                 this.prefs.view_mode = ViewMode::List;
                                                 this.prefs.save();
                                                 cx.notify();
@@ -11479,6 +11662,29 @@ impl OrbitApp {
             }
         }
         let year_count: usize = by_day.values().sum();
+        // A15：春节（农历正月初一）红杠 / 初一蓝杠（全年预计算一次）。
+        let mut lunar_marks: HashMap<String, bool> = HashMap::new();
+        for index in 0..366 {
+            let day = month_start(
+                Local
+                    .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
+                    .single()
+                    .map(|dt| dt.timestamp_millis())
+                    .unwrap_or(self.calendar_month),
+            ) + index * DAY_MS;
+            let Some(dt) = Local.timestamp_millis_opt(day).single() else {
+                continue;
+            };
+            if dt.date_naive().year() != year {
+                break;
+            }
+            if let Some(lunar) = crate::lunar::solar_to_lunar(dt.date_naive())
+                && lunar.day == 1
+                && !lunar.is_leap_month
+            {
+                lunar_marks.insert(date_utils::day_key(day), lunar.month == 1);
+            }
+        }
         let header = self.calendar_nav_header(
             &p,
             format!("{year} 年 · {}", crate::lunar::lunar_year_label(year)),
@@ -11535,6 +11741,13 @@ impl OrbitApp {
                         let in_month = dt.month() == first.month() && dt.year() == first.year();
                         let key = date_utils::day_key(day);
                         let count = by_day.get(&key).copied().unwrap_or(0);
+                        let weekend = dt.weekday().num_days_from_monday() >= 5;
+                        let weekend_color = if p.dark {
+                            Hsla::from(gpui_kit::rgb(0x38bdf8))
+                        } else {
+                            Hsla::from(gpui_kit::rgb(0x0284c7))
+                        };
+                        let lunar_mark = lunar_marks.get(&key).copied();
                         let day_id = day;
                         let mut cell = div()
                             .id(("year-day", month_index as usize * 42 + index as usize))
@@ -11548,6 +11761,8 @@ impl OrbitApp {
                             .cursor_pointer()
                             .text_color(if day == today {
                                 p.on_accent
+                            } else if in_month && weekend {
+                                weekend_color
                             } else if in_month {
                                 p.ink
                             } else {
@@ -11555,6 +11770,23 @@ impl OrbitApp {
                             })
                             .bg(if day == today { p.accent } else { p.card() })
                             .child(dt.day().to_string())
+                            .when_some(lunar_mark, |cell, spring| {
+                                cell.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(2.))
+                                        .left(relative(0.5))
+                                        .ml(px(-6.))
+                                        .h(px(2.))
+                                        .w(px(12.))
+                                        .rounded(px(1.))
+                                        .bg(if spring {
+                                            Hsla::from(gpui_kit::rgb(0xf43f5e))
+                                        } else {
+                                            Hsla::from(gpui_kit::rgb(0x0ea5e9))
+                                        }),
+                                )
+                            })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.calendar_month = month_start(day_id);
                                 this.calendar_day = Some(day_id);
@@ -11581,10 +11813,19 @@ impl OrbitApp {
                         .border_color(p.stroke)
                         .child(
                             div()
+                                .id(("year-month", month_index as usize))
                                 .text_size(crate::theme::font(FONT_XS))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.ink)
-                                .child(format!("{} 月", first.month())),
+                                .cursor_pointer()
+                                .hover(|style| style.text_color(p.accent))
+                                .child(format!("{} 月", first.month()))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.calendar_month = month;
+                                    this.calendar_day = Some(month);
+                                    this.calendar_sub_mode = CalendarSubMode::Month;
+                                    cx.notify();
+                                })),
                         )
                         .child(cells),
                 );
@@ -14569,7 +14810,11 @@ impl Render for OrbitApp {
             Phase::Unlock => self.unlock_view(cx),
             Phase::BootFailed => self.boot_failed_view(cx),
             Phase::Ready => {
-                let collapsed = self.prefs.sidebar_collapsed.unwrap_or(false);
+                // A21：窄窗（<1024）默认收起为 rail；用户手动设置过则以其为准。
+                let collapsed = self
+                    .prefs
+                    .sidebar_collapsed
+                    .unwrap_or(window.viewport_size().width < px(1024.));
                 let sidebar = if collapsed {
                     self.sidebar_rail(cx)
                 } else {

@@ -73,8 +73,14 @@ pub struct TriageDialog {
     /// 正在选项目。
     picking_project: bool,
     message: Option<SharedString>,
-    /// 已处置计数（给用户反馈「这次分诊处理了 N 条」）。
+    /// 已分诊（指派项目/日期/优先级等）计数。
     handled: usize,
+    /// 跳过计数（Enter/S）。
+    skipped: usize,
+    /// 删除计数（Delete）。
+    deleted: usize,
+    /// 本轮开始时的队列总数（进度条分母）。
+    total: usize,
     /// 最近一次字段动作（Backspace 撤销）。
     last_undo: Option<TriageUndo>,
     focus: FocusHandle,
@@ -92,6 +98,9 @@ impl TriageDialog {
             picking_project: false,
             message: None,
             handled: 0,
+            skipped: 0,
+            deleted: 0,
+            total: 0,
             last_undo: None,
             focus: cx.focus_handle(),
         }
@@ -104,6 +113,9 @@ impl TriageDialog {
         self.picking_project = false;
         self.message = None;
         self.handled = 0;
+        self.skipped = 0;
+        self.deleted = 0;
+        self.total = 0;
         self.last_undo = None;
         self.refresh(cx);
         cx.notify();
@@ -159,6 +171,7 @@ impl TriageDialog {
                 this.loading = false;
                 match loaded {
                     Ok((tasks, projects)) => {
+                        this.total = this.total.max(tasks.len());
                         this.queue = tasks;
                         this.projects = projects;
                     }
@@ -287,7 +300,7 @@ impl TriageDialog {
             this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     this.queue.retain(|item| item.id != task.id);
-                    this.handled += 1;
+                    this.deleted += 1;
                     cx.emit(TriageEvent::Changed);
                     if this.queue.is_empty() {
                         this.open = false;
@@ -305,6 +318,7 @@ impl TriageDialog {
     /// 跳过：不写库，只把队首移到队尾（本轮不再看到它）。
     fn skip(&mut self, cx: &mut Context<Self>) {
         if !self.queue.is_empty() {
+            self.skipped += 1;
             let task = self.queue.remove(0);
             self.queue.push(task);
             self.picking_project = false;
@@ -494,13 +508,47 @@ impl Render for TriageDialog {
                             .text_color(p.faint)
                             .child(format!("待分诊 {} 条", remaining)),
                     )
+                    .child(widgets::progress(
+                        &p,
+                        if self.total == 0 {
+                            0.
+                        } else {
+                            (self.handled + self.skipped + self.deleted) as f32 / self.total as f32
+                        },
+                    ))
                     .child(
                         div()
                             .text_size(crate::theme::font(FONT_LG))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.ink)
                             .child(SharedString::from(title)),
-                    );
+                    )
+                    .child({
+                        // A17：当前卡元信息（截止/优先级）。
+                        let mut meta = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted);
+                        if let Some(due) = task.due_date {
+                            meta = meta.child(format!(
+                                "截止 {}",
+                                crate::date_utils::format_day_label(due)
+                            ));
+                        }
+                        if task.priority > 0 {
+                            meta = meta
+                                .child(widgets::priority_dot(crate::theme::priority_color(
+                                    task.priority,
+                                )))
+                                .child(
+                                    crate::state::PRIORITY_LABELS
+                                        [task.priority.clamp(0, 5) as usize],
+                                );
+                        }
+                        meta
+                    });
 
                 if self.picking_project {
                     let mut list = div()
@@ -662,7 +710,10 @@ impl Render for TriageDialog {
                 .flex_1()
                 .text_size(crate::theme::font(FONT_XS))
                 .text_color(p.muted)
-                .child(format!("本次已处理 {}", self.handled)),
+                .child(format!(
+                    "已分诊 {} · 跳过 {} · 删除 {}",
+                    self.handled, self.skipped, self.deleted
+                )),
         );
         if let Some(message) = &self.message {
             footer = footer.child(

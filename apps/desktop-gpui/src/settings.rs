@@ -40,6 +40,10 @@ pub struct Settings {
     pub hide_done: bool,
     /// `orbit.sidebar.manualCollapsed`：None = 跟随窗口宽度自动折叠。
     pub sidebar_collapsed: Option<bool>,
+    /// 列表分段/逾期条折叠键（本机视图态，对齐 Tauri `todo_section_collapsed`）。
+    pub collapsed_sections: Vec<String>,
+    /// 项目树折叠的项目本地 id（本机视图态）。
+    pub collapsed_projects: Vec<i64>,
     /// `todo_kanban_group`：project / status / priority / label / due。
     pub kanban_group: String,
     /// 详情描述悬浮预览（本机视图态，不随云同步；默认开启）。
@@ -102,6 +106,8 @@ impl Default for Settings {
             sort_dir: None,
             hide_done: true,
             sidebar_collapsed: None,
+            collapsed_sections: Vec::new(),
+            collapsed_projects: Vec::new(),
             kanban_group: "project".into(),
             desc_preview_enabled: true,
             desc_preview_delay_ms: 800,

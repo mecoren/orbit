@@ -191,6 +191,52 @@ impl StatsPage {
         let prev = self.year_step(-1);
         let next = self.year_step(1);
 
+        // A14：年份标签点开全部可用年份（原只能 ◀/▶ 步进）。
+        let years = data.available_years.clone();
+        let year_entity = cx.entity().downgrade();
+        let mut year_pick = div()
+            .id("stats-year-pick")
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(2.))
+            .min_w(px(64.))
+            .text_center()
+            .text_size(crate::theme::font(FONT_XS))
+            .text_color(p.ink)
+            .child(format_year_label(year));
+        if years.len() > 1 {
+            year_pick = year_pick
+                .cursor_pointer()
+                .rounded(px(RADIUS))
+                .when(true, |element| element)
+                .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 11.))
+                .on_click(move |_: &ClickEvent, window, cx: &mut App| {
+                    let entity = year_entity.clone();
+                    let years_for_menu = years.clone();
+                    let items: Vec<crate::ui::menu::MenuItem> = years_for_menu
+                        .iter()
+                        .rev()
+                        .map(|target| {
+                            let entity = entity.clone();
+                            let target = *target;
+                            crate::ui::menu::MenuItem::new(format!("{target} 年")).on_click(
+                                move |_window, cx| {
+                                    entity
+                                        .update(cx, |this, cx| this.set_year(Some(target), cx))
+                                        .ok();
+                                },
+                            )
+                        })
+                        .collect();
+                    crate::ui::menu::open_global(
+                        crate::ui::menu::MenuAnchor::Point(window.mouse_position()),
+                        items,
+                        window,
+                        cx,
+                    );
+                });
+        }
         let header = div()
             .flex()
             .items_center()
@@ -204,14 +250,7 @@ impl StatsPage {
             )
             .child(div().flex_1())
             .child(year_button(p, "stats-year-prev", "◀", prev, cx))
-            .child(
-                div()
-                    .min_w(px(64.))
-                    .text_center()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.ink)
-                    .child(format_year_label(year)),
-            )
+            .child(year_pick)
             .child(year_button(p, "stats-year-next", "▶", next, cx));
 
         let mut counts: HashMap<String, i64> = HashMap::with_capacity(data.heatmap.cells.len());
@@ -222,7 +261,7 @@ impl StatsPage {
             .zip(parse_day(&data.heatmap.end_date))
             .map(|(start, end)| layout_heatmap(start, end, &counts));
         let body = match layout {
-            Some(layout) => heatmap_body(p, &layout),
+            Some(layout) => heatmap_body(p, &layout, cx),
             None => div()
                 .py(px(SPACE_XXL))
                 .text_size(crate::theme::font(FONT_XS))
@@ -755,8 +794,14 @@ fn vital_card(
 }
 
 /// 热力图主体：7 行年历网格 + 月份标签行 + 「少 → 多」图例。
-fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
+///
+/// A14：每格挂 500ms 悬停提示（日期 + 完成数），图例不挂。
+fn heatmap_body(p: &Palette, layout: &HeatmapLayout, cx: &mut Context<StatsPage>) -> AnyElement {
     let columns = layout.total_columns.max(1);
+    let mut meta: HashMap<(usize, usize), (&str, i64)> = HashMap::new();
+    for cell in &layout.cells {
+        meta.insert((cell.col, cell.row), (cell.day.as_str(), cell.value));
+    }
     let mut levels = vec![0u8; columns * HEATMAP_ROWS];
     for cell in &layout.cells {
         if cell.col == 0 || cell.row == 0 || cell.col > columns || cell.row > HEATMAP_ROWS {
@@ -769,7 +814,21 @@ fn heatmap_body(p: &Palette, layout: &HeatmapLayout) -> AnyElement {
     for column in 0..columns {
         let mut cells = div().flex().flex_col().gap(px(HEATMAP_GAP));
         for row in 0..HEATMAP_ROWS {
-            cells = cells.child(heatmap_cell(p, levels[column * HEATMAP_ROWS + row]));
+            let level = levels[column * HEATMAP_ROWS + row];
+            let cell = heatmap_cell(p, level);
+            let element: AnyElement =
+                if let Some((day, value)) = meta.get(&(column + 1, row + 1)).copied() {
+                    crate::ui::tooltip::trigger(
+                        ("heat-cell", column * HEATMAP_ROWS + row),
+                        format!("{day} · 完成 {value} 项"),
+                        cell,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    cell.into_any_element()
+                };
+            cells = cells.child(element);
         }
         grid = grid.child(cells);
     }
