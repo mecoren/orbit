@@ -7904,7 +7904,8 @@ impl OrbitApp {
                 label,
                 count,
                 overdue,
-            }) => self.group_header(&p, key, label, *count, *overdue, cx),
+                collapsible,
+            }) => self.group_header(&p, key, label, *count, *overdue, *collapsible, cx),
             Some(ListRow::DoneDay { label, count, .. }) => {
                 self.logbook_day_header(&p, label, *count)
             }
@@ -8005,6 +8006,7 @@ impl OrbitApp {
         row.child(div().w(px(48.)).flex_shrink_0())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn group_header(
         &self,
         p: &Palette,
@@ -8012,9 +8014,10 @@ impl OrbitApp {
         label: &str,
         count: usize,
         overdue: bool,
+        collapsible: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = !self.collapsed.contains(key);
+        let open = collapsible && !self.collapsed.contains(key);
         let color = if overdue { p.danger } else { p.accent };
         let key_owned = key.to_string();
         let mut head = div()
@@ -8031,31 +8034,35 @@ impl OrbitApp {
                 p.accent.opacity(0.08)
             })
             .border_b_1()
-            .border_color(p.stroke)
-            .cursor_pointer()
-            .hover(move |style| {
-                style.bg(if overdue {
-                    p.danger.opacity(0.12)
-                } else {
-                    p.accent.opacity(0.12)
+            .border_color(p.stroke);
+        if collapsible {
+            head = head
+                .cursor_pointer()
+                .hover(move |style| {
+                    style.bg(if overdue {
+                        p.danger.opacity(0.12)
+                    } else {
+                        p.accent.opacity(0.12)
+                    })
                 })
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                if this.collapsed.contains(&key_owned) {
-                    this.collapsed.remove(&key_owned);
-                } else {
-                    this.collapsed.insert(key_owned.clone());
-                }
-                cx.notify();
-            }))
-            .child(widgets::glyph(
-                if open {
-                    "icons/chevron-down.svg"
-                } else {
-                    "icons/chevron-right.svg"
-                },
-                12.,
-            ))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if this.collapsed.contains(&key_owned) {
+                        this.collapsed.remove(&key_owned);
+                    } else {
+                        this.collapsed.insert(key_owned.clone());
+                    }
+                    cx.notify();
+                }))
+                .child(widgets::glyph(
+                    if open {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    },
+                    12.,
+                ));
+        }
+        head = head
             .child(div().size(px(7.)).rounded(px(RADIUS_PILL)).bg(color))
             .child(
                 div()

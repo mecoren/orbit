@@ -1403,3 +1403,57 @@ fn font_weight_levels_map_to_absolute_weights_and_clamp() {
     theme::set_font_weight_level(1);
     assert_eq!(theme::body_weight().0, 400.);
 }
+
+/// A4：manual（拖拽顺序）档不抽逾期段——逾期行留在 position 序原位，
+/// 顶部只保留不可折叠的只读总览条。
+#[test]
+fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic::{DAY_MS, ListRow, build_list_rows, today_zero};
+    use orbit_gpui::state::{Prefs, QuickView, Selection};
+
+    let task = |id: i64, position: f64, due: Option<i64>| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".into(),
+        done: 0,
+        done_at: None,
+        due_date: due,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1_000 + id,
+        updated_at: 1_000 + id,
+    };
+    let today = today_zero();
+    // 输入顺序故意把逾期行放前面：输出必须按 position（1 在 2 前）。
+    let rows = build_list_rows(
+        &[
+            task(2, 2.0, Some(today - DAY_MS)),
+            task(1, 1.0, None),
+        ],
+        Selection::QuickView(QuickView::All),
+        &Prefs::default(),
+        "",
+        &Default::default(),
+    );
+    assert!(matches!(
+        &rows[0],
+        ListRow::Header {
+            overdue: true,
+            collapsible: false,
+            count: 1,
+            ..
+        }
+    ));
+    assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
+    assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
+}

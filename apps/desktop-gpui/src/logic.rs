@@ -223,6 +223,8 @@ pub enum ListRow {
         count: usize,
         /// true = 红色逾期段头（bg-destructive/5）
         overdue: bool,
+        /// false = 只读总览条（manual 档的逾期条：不可折叠、无 chevron）。
+        collapsible: bool,
     },
     /// Logbook 完成日头（与 Tauri `logbook-view.tsx` 同款：勾选图标 + 日期 + N 条）。
     ///
@@ -398,6 +400,7 @@ pub fn build_list_rows(
                 label: labels[index].to_string(),
                 count: bucket.len(),
                 overdue: index == 0,
+                collapsible: true,
             });
             if !collapsed_here {
                 rows.extend(bucket.into_iter().map(ListRow::Task));
@@ -406,7 +409,28 @@ pub fn build_list_rows(
         return rows;
     }
 
-    // 其余视图：逾期置顶段 + 其余（逾期段为 undone 且 due < now）。
+    // Manual（拖拽顺序）：逾期不抽段、已完成不沉尾——顺序即 position 序，
+    // 拖到哪就是哪；逾期条降级为只读总览（不可折叠），逾期行留在原位参与拖拽。
+    // （Tauri `pinOverdue = sortKey !== "manual"` 同口径。）
+    if prefs.sort_key == SortKey::Manual {
+        let overdue_count = visible
+            .iter()
+            .filter(|task| task.done == 0 && task.due_date.is_some_and(|due| due < now))
+            .count();
+        if overdue_count > 0 {
+            rows.push(ListRow::Header {
+                key: "overdue".to_string(),
+                label: "已逾期".to_string(),
+                count: overdue_count,
+                overdue: true,
+                collapsible: false,
+            });
+        }
+        rows.extend(visible.into_iter().map(ListRow::Task));
+        return rows;
+    }
+
+    // 其余排序档：逾期置顶段 + 其余（逾期段为 undone 且 due < now）。
     let mut overdue = Vec::new();
     let mut rest = Vec::new();
     for task in visible {
@@ -425,6 +449,7 @@ pub fn build_list_rows(
             label: "已逾期".to_string(),
             count: overdue.len(),
             overdue: true,
+            collapsible: true,
         });
         if !collapsed.contains(OVERDUE_KEY) {
             // 逾期段不截断：列表是虚拟滚动（`v_virtual_list`），渲染成本只与
@@ -547,7 +572,10 @@ mod tests {
         let rows = build_list_rows(
             &tasks,
             Selection::QuickView(QuickView::All),
-            &Prefs::default(),
+            &Prefs {
+                sort_key: SortKey::Due,
+                ..Prefs::default()
+            },
             "",
             &Default::default(),
         );
@@ -555,6 +583,7 @@ mod tests {
             rows[0],
             ListRow::Header {
                 overdue: true,
+                collapsible: true,
                 count: 3,
                 ..
             }
@@ -564,6 +593,36 @@ mod tests {
             .filter(|row| matches!(row, ListRow::Task(_)))
             .count();
         assert_eq!(task_rows, 4);
+    }
+
+    /// A4：manual（拖拽顺序）档不抽逾期段——逾期行留在 position 序原位，
+    /// 顶部只保留不可折叠的只读总览条。
+    #[test]
+    fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
+        let today = today_zero();
+        let mut first = task(1, 0);
+        first.position = 1.0;
+        let mut second = task(2, 0);
+        second.position = 2.0;
+        second.due_date = Some(today - DAY_MS);
+        let rows = build_list_rows(
+            &[second, first],
+            Selection::QuickView(QuickView::All),
+            &Prefs::default(),
+            "",
+            &Default::default(),
+        );
+        assert!(matches!(
+            &rows[0],
+            ListRow::Header {
+                overdue: true,
+                collapsible: false,
+                count: 1,
+                ..
+            }
+        ));
+        assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
+        assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
     }
 
     #[test]
