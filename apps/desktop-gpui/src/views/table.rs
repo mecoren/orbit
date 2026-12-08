@@ -125,6 +125,39 @@ impl Column {
 }
 
 const COL_ACTION: f32 = 28.;
+/// 表头尾部操作区（排序 select + 列选择）与表体行尾（收藏钮）共用宽度。
+///
+/// 两侧保留同一段尾部宽度，表头可选列才会与表体单元格逐列对齐；
+/// 否则表头的 sort/columns 控件会把列整体左推约 120px（2026-12-08 18r 实测）。
+const TRAILING_WIDTH: f32 = 160.;
+
+/// 表头拖拽载荷：只携带被拖动的列；拖拽过程与列位置由表自身持有。
+#[derive(Clone, Copy)]
+struct ColumnDrag {
+    column: Column,
+}
+
+/// 表头拖拽载具：Argus 同款空视图（视觉由抬起条与本列内容承担）。
+struct ColumnDragGhost;
+
+impl Render for ColumnDragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// 一次表头拖拽：窗口坐标里的抓取点/指针、被拖列起点与当前可见列布局。
+struct HeaderDrag {
+    column: Column,
+    grab_x: f32,
+    pointer_x: f32,
+    /// 被拖列按下时的窗口 x（列内容左沿）。
+    start_x: f32,
+    /// 第一个可见可选列的窗口 x（重排后按宽度重算位置）。
+    origin_x: f32,
+    /// 可见可选列当前布局位置（窗口 x）。
+    places: HashMap<Column, f32>,
+}
 
 /// 渲染行模型：把任务 + 项目映射预计算成只读展示数据，避免每帧查表/格式化。
 struct TableRow {
@@ -174,6 +207,14 @@ pub struct TableView {
     restored: Option<(Column, std::time::Instant, u64)>,
     /// 列复位 wash 代次（每次双击递增，重启同列动画）。
     restore_seq: u64,
+    /// 表头整列拖拽状态（一次只有一个列被拖动）。
+    column_drag: Option<HeaderDrag>,
+    /// 拖拽/落位后仍抬起的列（滑行归位期间继续画贯通抬起条）。
+    column_lifted: Option<Column>,
+    /// 列 FLIP：key = Column::key()，坐标为列 x（Argus header.rs 220ms 滑行）。
+    column_flip: crate::ui::flip::Flips,
+    /// 截图辅助：`ORBIT_START_TABLE_DRAG=1` 启动后合成一次拖动中状态（只开一次）。
+    drag_probed: bool,
     /// C7：表头单元格窗口 bounds（wash 定位用，prepaint 每帧刷新）。
     header_bounds: Rc<std::cell::RefCell<HashMap<Column, Bounds<Pixels>>>>,
     /// C7：表格容器窗口 bounds。
@@ -216,6 +257,10 @@ impl TableView {
             resize: None,
             restored: None,
             restore_seq: 0,
+            column_drag: None,
+            column_lifted: None,
+            column_flip: crate::ui::flip::Flips::default(),
+            drag_probed: false,
             header_bounds: Rc::new(std::cell::RefCell::new(HashMap::new())),
             table_bounds: Rc::new(std::cell::Cell::new(None)),
             edge: None,
@@ -310,6 +355,241 @@ impl TableView {
 
     fn width(&self, column: Column) -> f32 {
         self.widths[column.index()]
+    }
+
+    /// 当前可见的可选列（隐藏列不参与拖拽排序与列位置计算）。
+    fn visible_columns(&self) -> Vec<Column> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|column| !self.hidden.contains(column))
+            .collect()
+    }
+
+    /// 从 `origin`（第一个可见可选列的窗口 x）起按列宽 + 表头 gap 重算各列位置。
+    fn column_places_from(&self, origin: f32) -> HashMap<Column, f32> {
+        let mut places = HashMap::new();
+        let mut x = origin;
+        for (index, column) in self.visible_columns().into_iter().enumerate() {
+            if index > 0 {
+                x += SPACE_MD;
+            }
+            places.insert(column, x);
+            x += self.width(column);
+        }
+        places
+    }
+
+    /// 列在绘制上相对当前布局的 x 偏移：被拖列跟随指针，其余列按 FLIP 滑行。
+    fn column_shift(&self, column: Column, now: std::time::Instant) -> f32 {
+        if let Some(drag) = &self.column_drag
+            && drag.column == column
+        {
+            let place = drag.places.get(&column).copied().unwrap_or(drag.start_x);
+            return drag.start_x + drag.pointer_x - drag.grab_x - place;
+        }
+        self.column_flip.offset(column.key(), now)
+    }
+
+    /// 该列正被拖动或仍在 220ms 归位（绘制提升到最上层）。
+    ///
+    /// Argus 用 priority 3；本仓虚拟列表行在重放层之后绘制，实测 20 才稳定压住邻居。
+    fn column_is_lifted(&self, column: Column) -> bool {
+        self.column_drag
+            .as_ref()
+            .is_some_and(|drag| drag.column == column)
+            || self.column_lifted == Some(column)
+    }
+
+    /// 拖动列抬起的矩形是否压到该列（拖动期把被压住的邻居内容留空，避免叠字）。
+    fn column_overlapped_by_drag(&self, column: Column) -> bool {
+        let Some(drag) = &self.column_drag else {
+            return false;
+        };
+        if drag.column == column {
+            return false;
+        }
+        let shift = self.column_shift(drag.column, std::time::Instant::now());
+        let mut x = 0.;
+        let mut dragged = (0., 0.);
+        let mut target = (0., 0.);
+        for (index, item) in self.visible_columns().into_iter().enumerate() {
+            if index > 0 {
+                x += SPACE_MD;
+            }
+            let width = self.width(item);
+            let span = (x, x + width);
+            if item == drag.column {
+                dragged = span;
+            }
+            if item == column {
+                target = span;
+            }
+            x += width;
+        }
+        let lifted = (dragged.0 + shift, dragged.1 + shift);
+        target.0 < lifted.1 && target.1 > lifted.0
+    }
+
+    /// 表体单元格的列偏移（与表头同 delta，布局/命中测试不动）。
+    fn shifted_cell(&self, column: Column, cell: Div) -> AnyElement {
+        let offset = self.column_shift(column, std::time::Instant::now());
+        let element = if offset.abs() <= 0.01 {
+            cell.into_any_element()
+        } else {
+            // 直接按当前偏移绘制：拖动期是实时的，释放后由 Flips 按时间衰减。
+            cell.paint_transform(gpui_kit::LiveTransformValue {
+                offset: point(px(offset), px(0.)),
+                ..Default::default()
+            })
+            .into_any_element()
+        };
+        if self.column_is_lifted(column) {
+            deferred(element).with_priority(20).into_any_element()
+        } else {
+            element
+        }
+    }
+
+    /// 开始拖拽一列：记录抓取点、起点与当前可见列布局。
+    fn begin_column_drag(&mut self, column: Column, window: &mut Window, cx: &mut Context<Self>) {
+        let bounds = self.header_bounds.borrow().get(&column).copied();
+        let Some(bounds) = bounds else {
+            return;
+        };
+        let visible = self.visible_columns();
+        let Some(first) = visible.first().copied() else {
+            return;
+        };
+        let origin_x = self
+            .header_bounds
+            .borrow()
+            .get(&first)
+            .map(|bounds| f32::from(bounds.left()))
+            .unwrap_or(0.);
+        let places = visible
+            .iter()
+            .filter_map(|column| {
+                self.header_bounds
+                    .borrow()
+                    .get(column)
+                    .map(|bounds| (*column, f32::from(bounds.left())))
+            })
+            .collect();
+        let pointer = f32::from(window.mouse_position().x);
+        self.column_drag = Some(HeaderDrag {
+            column,
+            grab_x: pointer,
+            pointer_x: pointer,
+            start_x: f32::from(bounds.left()),
+            origin_x,
+            places,
+        });
+        self.column_lifted = Some(column);
+        cx.notify();
+    }
+
+    /// 跟随指针：被拖列中心越过邻列中心即交换，其余列记 220ms FLIP。
+    // `while let` 会把不可变借用拖到 order 交换处，无法编译；loop + 显式 break 是刻意写法。
+    #[allow(clippy::while_let_loop)]
+    fn move_column_drag(&mut self, pointer_x: f32, cx: &mut Context<Self>) {
+        let Some(drag) = self.column_drag.as_ref() else {
+            return;
+        };
+        if (drag.pointer_x - pointer_x).abs() < 0.01 {
+            return;
+        }
+        let now = std::time::Instant::now();
+        loop {
+            let Some(drag) = self.column_drag.as_ref() else {
+                break;
+            };
+            let column = drag.column;
+            let visible = self.visible_columns();
+            let Some(index) = visible.iter().position(|item| *item == column) else {
+                break;
+            };
+            let width = self.width(column);
+            let reach = drag.start_x + pointer_x - drag.grab_x;
+            let middle = reach + width / 2.;
+            let next = visible.get(index + 1).copied();
+            let previous = index.checked_sub(1).and_then(|at| visible.get(at).copied());
+            let passed_next = next.is_some_and(|neighbor| {
+                let middle_next =
+                    drag.places.get(&neighbor).copied().unwrap_or(0.) + self.width(neighbor) / 2.;
+                middle > middle_next
+            });
+            let passed_previous = previous.is_some_and(|neighbor| {
+                let middle_prev =
+                    drag.places.get(&neighbor).copied().unwrap_or(0.) + self.width(neighbor) / 2.;
+                middle < middle_prev
+            });
+            let direction = if passed_next {
+                1
+            } else if passed_previous {
+                -1
+            } else {
+                break;
+            };
+            if crate::logic::swap_with_visible_neighbor(
+                &mut self.order,
+                &column,
+                &self.hidden,
+                direction,
+            )
+            .is_none()
+            {
+                break;
+            }
+
+            let old_places = drag.places.clone();
+            let new_places = self.column_places_from(drag.origin_x);
+            for item in self.visible_columns() {
+                if item == column {
+                    continue;
+                }
+                let old = old_places.get(&item).copied().unwrap_or(0.);
+                let new = new_places.get(&item).copied().unwrap_or(0.);
+                if (new - old).abs() > 0.01 {
+                    self.column_flip.moved(item.key(), new - old, now);
+                }
+            }
+            if let Some(drag) = self.column_drag.as_mut() {
+                drag.pointer_x = pointer_x;
+                drag.places = new_places;
+            }
+            cx.notify();
+        }
+        // 指针移动但未发生交换时也要更新被拖列位置。
+        if let Some(drag) = self.column_drag.as_mut()
+            && (drag.pointer_x - pointer_x).abs() >= 0.01
+        {
+            drag.pointer_x = pointer_x;
+            cx.notify();
+        }
+    }
+
+    /// 释放：被拖列从当前视觉位置滑入新列位，顺序落盘。
+    fn end_column_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.column_drag.take() else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let place = drag
+            .places
+            .get(&drag.column)
+            .copied()
+            .unwrap_or(drag.start_x);
+        let reach = drag.start_x + drag.pointer_x - drag.grab_x;
+        let delta = place - reach;
+        if delta.abs() > 0.01 && !crate::theme::reduced_motion() {
+            self.column_flip.moved(drag.column.key(), delta, now);
+            self.column_lifted = Some(drag.column);
+        } else {
+            self.column_lifted = None;
+        }
+        self.persist_layout(cx);
+        cx.notify();
     }
 
     fn persist_layout(&self, cx: &mut Context<Self>) {
@@ -533,7 +813,11 @@ impl TableView {
                 continue;
             }
             let width = self.width(column);
-            cells.push(match column {
+            if self.column_overlapped_by_drag(column) {
+                cells.push(div().w(px(width)).flex_shrink_0().into_any_element());
+                continue;
+            }
+            let cell = match column {
                 Column::Project => match project.clone() {
                     Some((name, color)) => div()
                         .w(px(width))
@@ -541,16 +825,14 @@ impl TableView {
                         .truncate()
                         .text_size(crate::theme::font(13.))
                         .text_color(color)
-                        .child(name)
-                        .into_any_element(),
+                        .child(name),
                     None => div()
                         .w(px(width))
                         .flex_shrink_0()
                         .truncate()
                         .text_size(crate::theme::font(13.))
                         .text_color(p.muted)
-                        .child("未分组")
-                        .into_any_element(),
+                        .child("未分组"),
                 },
                 Column::Labels => {
                     let mut labels_cell = div()
@@ -592,7 +874,7 @@ impl TableView {
                             );
                         }
                     }
-                    labels_cell.into_any_element()
+                    labels_cell
                 }
                 Column::Duration => div()
                     .w(px(width))
@@ -608,8 +890,7 @@ impl TableView {
                         duration_text
                             .clone()
                             .unwrap_or_else(|| SharedString::from("—")),
-                    )
-                    .into_any_element(),
+                    ),
                 Column::Due => {
                     let color = if overdue { p.danger } else { p.muted };
                     date_cell("icons/clock.svg", due_text.as_ref(), width, color)
@@ -620,7 +901,8 @@ impl TableView {
                     width,
                     p.muted,
                 ),
-            });
+            };
+            cells.push(self.shifted_cell(column, cell));
         }
 
         let (star_icon, star_color) = if favorite {
@@ -630,18 +912,18 @@ impl TableView {
         };
         cells.push(
             div()
-                .w(px(COL_ACTION))
+                .w(px(TRAILING_WIDTH))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .justify_center()
+                .justify_end()
                 .child(
                     div()
                         .id(("table-star", task_id as usize))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(28.))
+                        .size(px(COL_ACTION))
                         .rounded(px(theme::RADIUS_SM))
                         .cursor_pointer()
                         .text_color(star_color)
@@ -706,6 +988,54 @@ impl TableView {
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
+        // 拖动期与 220ms 归位期逐帧重绘（偏移由指针 / Flips 时间函数直接计算）。
+        if self.column_drag.is_some() || self.column_flip.active(std::time::Instant::now()) {
+            cx.notify();
+        }
+        // R1：拖拽在表外松手时不会派发 drop；活动拖拽消失后在本帧收尾（defer 避开渲染期改 App）。
+        if self.column_drag.is_some() && !self.drag_probed && !cx.has_active_drag() {
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.end_column_drag(cx));
+            });
+        }
+        // 截图辅助：合成「表头拖动中」状态（无真实指针，只为 58 号证据图）。
+        if !self.drag_probed
+            && std::env::var("ORBIT_START_TABLE_DRAG").is_ok_and(|value| value == "1")
+        {
+            let bounds = self.header_bounds.borrow().clone();
+            let visible = self.visible_columns();
+            if bounds.is_empty() {
+                // 首帧 prepaint 才写入 header_bounds；下一帧再合成拖动状态。
+                let view = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |_this, cx| cx.notify());
+                });
+            } else if let Some(column) = visible.first().copied()
+                && let Some(start) = bounds.get(&column)
+            {
+                let start_x = f32::from(start.left());
+                let places = visible
+                    .iter()
+                    .filter_map(|column| {
+                        bounds
+                            .get(column)
+                            .map(|bounds| (*column, f32::from(bounds.left())))
+                    })
+                    .collect();
+                self.column_drag = Some(HeaderDrag {
+                    column,
+                    grab_x: start_x + 8.,
+                    pointer_x: start_x + 78.,
+                    start_x,
+                    origin_x: start_x,
+                    places,
+                });
+                self.column_lifted = Some(column);
+                self.drag_probed = true;
+                cx.notify();
+            }
+        }
         // 截图辅助：启动后以合成锚点展开排序 listbox（C14 视觉证据）。
         if !self.select_probed
             && std::env::var("ORBIT_START_SELECT").is_ok_and(|value| value == "1")
@@ -773,8 +1103,12 @@ impl Render for TableView {
         };
 
         let wash = self.column_wash(&p);
+        let strip = self.lifted_strip(&p);
         let table_bounds = self.table_bounds.clone();
+        let drag_view = cx.entity().downgrade();
+        let drop_view = drag_view.clone();
         div()
+            .id("table-root")
             .relative()
             .flex()
             .flex_col()
@@ -782,13 +1116,64 @@ impl Render for TableView {
             .min_h_0()
             .w_full()
             .on_prepaint(move |bounds, _window, _cx| table_bounds.set(Some(bounds)))
+            .on_drag_move::<ColumnDrag>(move |event: &DragMoveEvent<ColumnDrag>, _window, cx| {
+                let x = f32::from(event.event.position.x);
+                let _ = drag_view.update(cx, |this, cx| this.move_column_drag(x, cx));
+            })
+            .on_drop(move |_drag: &ColumnDrag, _window, cx| {
+                let _ = drop_view.update(cx, |this, cx| this.end_column_drag(cx));
+            })
             .child(self.table_header(&p, cx))
             .child(body)
             .when_some(wash, |table, wash| table.child(wash))
+            .when_some(strip, |table, strip| table.child(strip))
     }
 }
 
 impl TableView {
+    /// R1：被拖列抬起的贯通条（表头到行底；Argus `header.rs::lifted_strip`）。
+    ///
+    /// 不透明卡面 + 强调色叠加，先于被拖列的内容（priority 20）绘制：
+    /// 盖住邻居内容，但本列表头/单元格仍显示在最上层。
+    fn lifted_strip(&mut self, p: &Palette) -> Option<AnyElement> {
+        let now = std::time::Instant::now();
+        let column = self.column_lifted?;
+        if self.column_drag.is_none() && self.column_flip.offset(column.key(), now).abs() <= 0.01 {
+            self.column_lifted = None;
+            return None;
+        }
+        let bounds = self.header_bounds.borrow().get(&column).copied()?;
+        let table = self.table_bounds.get()?;
+        let shift = self.column_shift(column, now);
+        let left = f32::from(bounds.left()) - f32::from(table.left()) + shift;
+        let top = f32::from(bounds.top()) - f32::from(table.top());
+        let width = f32::from(bounds.size.width);
+        let height = f32::from(table.bottom()) - f32::from(bounds.top());
+        Some(
+            deferred(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(theme::RADIUS_MENU))
+                    .bg(p.background)
+                    .border_1()
+                    .border_color(p.accent.opacity(0.45))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(theme::RADIUS_MENU))
+                            .bg(p.accent.opacity(0.07)),
+                    ),
+            )
+            .with_priority(10)
+            .into_any_element(),
+        )
+    }
+
     /// C7：列宽双击复位后的 700ms 强调 wash（Argus `tables/header.rs:291-336`）。
     fn column_wash(&self, p: &Palette) -> Option<AnyElement> {
         let p = *p;
@@ -852,30 +1237,43 @@ impl TableView {
             if self.hidden.contains(column) {
                 continue;
             }
+            if self.column_overlapped_by_drag(*column) {
+                // 拖动列盖住邻居：留出同宽空位，避免两列文字叠在一起。
+                header = header.child(div().w(px(self.width(*column))).flex_shrink_0());
+                continue;
+            }
             header = header.child(self.column_header_cell(p, *column, cx));
         }
         header
             .child(
-                select_button(
-                    p,
-                    "table-sort-select",
-                    self.sort_key.label(),
-                    sort_options,
-                    move |index, _window, cx| {
-                        let key = SortKey::ALL[index].key();
-                        let _ = sort_app.update(cx, |app, cx| app.set_sort_key_public(key, cx));
-                    },
-                )
-                .flex_shrink_0(),
-            )
-            .child(
-                widgets::icon_button(p, "table-columns", "icons/columns-3.svg", 24., false)
+                div()
+                    .w(px(TRAILING_WIDTH))
                     .flex_shrink_0()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_column_menu(window, cx)
-                    })),
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        select_button(
+                            p,
+                            "table-sort-select",
+                            self.sort_key.label(),
+                            sort_options,
+                            move |index, _window, cx| {
+                                let key = SortKey::ALL[index].key();
+                                let _ =
+                                    sort_app.update(cx, |app, cx| app.set_sort_key_public(key, cx));
+                            },
+                        )
+                        .flex_shrink_0(),
+                    )
+                    .child(
+                        widgets::icon_button(p, "table-columns", "icons/columns-3.svg", 24., false)
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_column_menu(window, cx)
+                            })),
+                    ),
             )
-            .child(div().w(px(COL_ACTION)).flex_shrink_0())
             .into_any_element()
     }
 
@@ -1056,7 +1454,30 @@ impl TableView {
                     }
                 })),
         );
-        cell.into_any_element()
+
+        // R1：整列可拖拽重排（标题/操作列固定；列宽热区在子节点上 stop_propagation）。
+        let view = cx.entity().downgrade();
+        cell = cell.on_drag(ColumnDrag { column }, move |drag, _, window, cx| {
+            let column = drag.column;
+            let _ = view.update(cx, |this, cx| this.begin_column_drag(column, window, cx));
+            cx.new(|_| ColumnDragGhost)
+        });
+
+        let offset = self.column_shift(column, std::time::Instant::now());
+        let element = if offset.abs() > 0.01 {
+            cell.paint_transform(gpui_kit::LiveTransformValue {
+                offset: point(px(offset), px(0.)),
+                ..Default::default()
+            })
+            .into_any_element()
+        } else {
+            cell.into_any_element()
+        };
+        if self.column_is_lifted(column) {
+            deferred(element).with_priority(20).into_any_element()
+        } else {
+            element
+        }
     }
 
     fn sort_cell(
@@ -1104,12 +1525,7 @@ impl TableView {
 }
 
 /// 日期列：小图标 + `MM-DD`；无日期显示占位「—」保持列对齐。
-fn date_cell(
-    icon: &'static str,
-    text: Option<&SharedString>,
-    width: f32,
-    color: Hsla,
-) -> AnyElement {
+fn date_cell(icon: &'static str, text: Option<&SharedString>, width: f32, color: Hsla) -> Div {
     let mut cell = div()
         .w(px(width))
         .flex_shrink_0()
@@ -1123,7 +1539,7 @@ fn date_cell(
     } else {
         cell = cell.child("—");
     }
-    cell.into_any_element()
+    cell
 }
 
 /// 空态：表格整体无任务时的居中提示。

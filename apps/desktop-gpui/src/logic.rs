@@ -1348,3 +1348,35 @@ pub fn capacity_hint(load: i64, budget: Option<i64>) -> String {
         ),
     }
 }
+
+/// 表头拖拽重排：把 `dragged` 与相邻的可见项交换槽位。
+///
+/// `hidden` 中的项保持原槽位（跳过它们找邻居），用于表格列拖拽；
+/// `direction` < 0 向左、> 0 向右；没有可见邻居时返回 `None` 且不改顺序。
+pub fn swap_with_visible_neighbor<T>(
+    order: &mut [T],
+    dragged: &T,
+    hidden: &std::collections::HashSet<T>,
+    direction: isize,
+) -> Option<T>
+where
+    T: PartialEq + Eq + std::hash::Hash + Clone,
+{
+    let from = order.iter().position(|item| item == dragged)?;
+    let mut at = from;
+    loop {
+        if direction < 0 {
+            at = at.checked_sub(1)?;
+        } else {
+            at += 1;
+            if at >= order.len() {
+                return None;
+            }
+        }
+        if !hidden.contains(&order[at]) {
+            break;
+        }
+    }
+    order.swap(from, at);
+    Some(order[from].clone())
+}

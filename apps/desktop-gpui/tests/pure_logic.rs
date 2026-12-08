@@ -14,6 +14,7 @@ use orbit_gpui::state;
 use orbit_gpui::stats_data;
 use orbit_gpui::theme;
 use orbit_gpui::ui::tokens;
+use std::collections::HashSet;
 
 #[test]
 fn date_utils_day_buckets_are_monotonic() {
@@ -1330,4 +1331,40 @@ fn settings_custom_theme_and_table_layout_roundtrip() {
     assert_eq!(back.table_column_widths, settings.table_column_widths);
     assert_eq!(back.table_column_order, settings.table_column_order);
     assert_eq!(back.table_hidden_columns, settings.table_hidden_columns);
+}
+
+#[test]
+fn column_drag_swaps_visible_neighbor_and_skips_hidden() {
+    let mut order = [0usize, 1, 2, 3];
+    let hidden: HashSet<usize> = HashSet::new();
+    assert_eq!(
+        orbit_gpui::logic::swap_with_visible_neighbor(&mut order, &1, &hidden, 1),
+        Some(2)
+    );
+    assert_eq!(order, [0, 2, 1, 3]);
+
+    // 隐藏项保持原槽位：向右拖 0 直接与 2 交换。
+    let mut order = [0usize, 1, 2, 3];
+    let hidden: HashSet<usize> = [1].into_iter().collect();
+    assert_eq!(
+        orbit_gpui::logic::swap_with_visible_neighbor(&mut order, &0, &hidden, 1),
+        Some(2)
+    );
+    assert_eq!(order, [2, 1, 0, 3]);
+}
+
+#[test]
+fn column_drag_without_visible_neighbor_is_noop() {
+    let mut order = [0usize, 1, 2];
+    let hidden: HashSet<usize> = HashSet::new();
+    assert_eq!(
+        orbit_gpui::logic::swap_with_visible_neighbor(&mut order, &2, &hidden, 1),
+        None
+    );
+    assert_eq!(order, [0, 1, 2]);
+    assert_eq!(
+        orbit_gpui::logic::swap_with_visible_neighbor(&mut order, &0, &hidden, -1),
+        None
+    );
+    assert_eq!(order, [0, 1, 2]);
 }
