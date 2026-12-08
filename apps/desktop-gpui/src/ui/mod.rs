@@ -9,6 +9,7 @@
 //! - [`menu`] Argus 规格弹出菜单（根级 MenuHost）；
 //! - [`toggle`] 40×20 开关；
 //! - [`tooltip`] 12px 系统提示浮层；
+//! - [`scrollbar`] Argus 自绘滚动条（10px 槽 / 4px 拇指 / 轨道按压连翻）；
 //! - [`shell`] 窗口按钮、页签、导航行、状态栏片段。
 
 pub mod field;
@@ -16,6 +17,7 @@ pub mod flip;
 pub mod icon_motion;
 pub mod menu;
 pub mod motion;
+pub mod scrollbar;
 pub mod segmented;
 pub mod select;
 pub mod settings;

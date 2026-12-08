@@ -7329,7 +7329,21 @@ impl OrbitApp {
             .flex_1()
             .min_h_0()
             .w_full();
-            div().flex_1().min_h_0().child(list).into_any_element()
+            // C16：Argus 自绘滚动条（虚拟列表本身不画条），轨道按压 87.5% 翻页 +
+            // 250ms 后每 50ms 连翻；滚轮 capture 阶段走 glide（Argus 同款）。
+            let list_scrollbar =
+                crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark);
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.list_scroll,
+                    &self.list_scroll,
+                    cx.entity().entity_id(),
+                ))
+                .child(list)
+                .child(list_scrollbar)
+                .into_any_element()
         };
 
         let mut card = widgets::card(&p)
@@ -11165,7 +11179,7 @@ impl OrbitApp {
                     })
                     .collect::<Vec<_>>(),
             );
-            v_virtual_list(
+            let list = v_virtual_list(
                 cx.entity(),
                 "calendar-agenda-rows",
                 sizes,
@@ -11178,8 +11192,22 @@ impl OrbitApp {
             .track_scroll(&self.agenda_scroll)
             .flex_1()
             .min_h_0()
-            .w_full()
-            .into_any_element()
+            .w_full();
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.agenda_scroll,
+                    &self.agenda_scroll,
+                    cx.entity().entity_id(),
+                ))
+                .child(list)
+                .child(crate::ui::scrollbar::scrollbar(
+                    "agenda-scrollbar",
+                    &self.agenda_scroll,
+                    p.dark,
+                ))
+                .into_any_element()
         };
 
         let card = widgets::card(&p)
@@ -11966,7 +11994,7 @@ impl OrbitApp {
                     .collect::<Vec<_>>(),
             );
             let tasks_for_render = tasks.clone();
-            v_virtual_list(
+            let list = v_virtual_list(
                 cx.entity(),
                 "trash-rows",
                 sizes,
@@ -11979,8 +12007,22 @@ impl OrbitApp {
             .track_scroll(&self.trash_scroll)
             .flex_1()
             .min_h_0()
-            .w_full()
-            .into_any_element()
+            .w_full();
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.trash_scroll,
+                    &self.trash_scroll,
+                    cx.entity().entity_id(),
+                ))
+                .child(list)
+                .child(crate::ui::scrollbar::scrollbar(
+                    "trash-scrollbar",
+                    &self.trash_scroll,
+                    p.dark,
+                ))
+                .into_any_element()
         };
 
         let mut card = widgets::card(&p)

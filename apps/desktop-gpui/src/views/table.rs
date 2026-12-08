@@ -720,7 +720,22 @@ impl Render for TableView {
             .flex_1()
             .min_h_0()
             .w_full();
-            div().flex_1().min_h_0().child(list).into_any_element()
+            // C16：Argus 自绘滚动条 + 滚轮 glide（虚拟列表本身不画条）。
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.scroll,
+                    &self.scroll,
+                    cx.entity().entity_id(),
+                ))
+                .child(list)
+                .child(crate::ui::scrollbar::scrollbar(
+                    "table-scrollbar",
+                    &self.scroll,
+                    p.dark,
+                ))
+                .into_any_element()
         };
 
         let wash = self.column_wash(&p);
