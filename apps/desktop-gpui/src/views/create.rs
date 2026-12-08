@@ -682,6 +682,11 @@ impl CreateDrawer {
         }
     }
 
+    /// 外部（根级日期选择器）回写提醒时刻。
+    pub fn set_reminder_public(&mut self, at: Option<i64>, cx: &mut Context<Self>) {
+        self.set_reminder(at, cx);
+    }
+
     fn set_reminder(&mut self, at: Option<i64>, cx: &mut Context<Self>) {
         self.reminder_at = at;
         cx.notify();
@@ -1471,6 +1476,7 @@ impl CreateDrawer {
             .unwrap_or_else(|| "不提醒".to_string());
         let selected = self.reminder_at;
         let constant_checked = self.reminder_constant;
+        let app = self.app.clone();
         let menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
             for (label, value) in options {
                 let entity = entity.clone();
@@ -1493,6 +1499,14 @@ impl CreateDrawer {
                         });
                     }),
             );
+            let app = app.clone();
+            menu = menu.item(OrbitMenuItem::new("自定义日期和时间…").on_click(
+                move |_window, cx| {
+                    if let Some(app) = app.upgrade() {
+                        app.update(cx, |app, cx| app.open_create_reminder_picker(selected, cx));
+                    }
+                },
+            ));
             menu
         };
         Self::info_cell(

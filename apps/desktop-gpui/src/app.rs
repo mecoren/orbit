@@ -531,6 +531,12 @@ struct UndoEntry {
 enum PickerTarget {
     TaskDue(i64),
     TaskReminder(i64),
+    /// 快速添加自定义截止日期。
+    QuickAddDue,
+    /// 快速添加自定义提醒。
+    QuickAddReminder,
+    /// 新建抽屉自定义提醒。
+    CreateReminder,
 }
 
 /// 标题栏同步徽标（Tauri `sync-status-button` 同口径）：
@@ -725,6 +731,10 @@ pub struct OrbitApp {
     calendar_panel_scrolled_day: std::cell::Cell<Option<i64>>,
     /// 右栏分组清单缓存（避免每帧全量扫任务，P2）。
     calendar_panel_cache: std::cell::RefCell<Option<CalendarPanelCache>>,
+    /// 待提交的项目删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
+    pending_project_delete: Option<(TodoProject, usize, u64)>,
+    /// 实体删除递增序号（撤销窗之间互斥）。
+    delete_entity_seq: u64,
     /// 「规划今天」弹层（core day_planner 预览 + 勾选应用）。
     plan_day_view: Option<Entity<PlanDayDialog>>,
     /// 标签管理弹层。
@@ -1097,6 +1107,8 @@ impl OrbitApp {
             calendar_panel_scroll: VirtualListScrollHandle::new(),
             calendar_panel_scrolled_day: std::cell::Cell::new(None),
             calendar_panel_cache: std::cell::RefCell::new(None),
+            pending_project_delete: None,
+            delete_entity_seq: 0,
             plan_day_view: None,
             label_manager_view: None,
             saved_filter_view: None,
@@ -2365,6 +2377,15 @@ impl OrbitApp {
                     this.next_overdue_ms
                         .set(logic::next_overdue_boundary(&snapshot.tasks, now));
                     this.snapshot = Some(snapshot);
+                    // A9：待删项目在撤销窗内不被 reload 拉回。
+                    if let Some((pending, _, _)) = &this.pending_project_delete
+                        && let Some(snapshot) = this.snapshot.as_mut()
+                    {
+                        snapshot.projects.retain(|project| project.id != pending.id);
+                        snapshot
+                            .archived_projects
+                            .retain(|project| project.id != pending.id);
+                    }
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                     this.stats_loaded = false;
                     this.settings_loaded = false;
@@ -3333,32 +3354,124 @@ impl OrbitApp {
     }
 
     /// 确认删除项目。
+    /// A9：项目删除走 5 秒撤销窗——先本地移除 + Toast「撤销」，超时才落库。
     fn delete_project_confirmed(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        // 上一个待删项目立即落库（单槽只保留最新撤销窗）。
+        if let Some((previous, _, _)) = self.pending_project_delete.take() {
+            let handle = self.service.handle();
+            let previous_pool = pool.clone();
+            cx.spawn(async move |this, cx| {
+                let _ = handle
+                    .spawn(
+                        async move { service::delete_project(&previous_pool, previous.id).await },
+                    )
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.reload(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        let Some(index) = snapshot
+            .projects
+            .iter()
+            .position(|project| project.id == id)
+        else {
+            return;
+        };
+        let project = snapshot.projects.remove(index);
+        snapshot.archived_projects.retain(|item| item.id != id);
+        let name = project.title.clone();
+        if self.selection == Selection::Project(id) {
+            self.selection = Selection::QuickView(QuickView::All);
+        }
+        self.delete_entity_seq = self.delete_entity_seq.wrapping_add(1);
+        let seq = self.delete_entity_seq;
+        self.pending_project_delete = Some((project, index, seq));
+        self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        self.sync_views(cx);
+
+        let weak = cx.entity().downgrade();
+        let entry = crate::ui::toast::ToastEntry::new(
+            0,
+            format!("已删除项目「{name}」"),
+            crate::ui::toast::ToastKind::Info,
+        )
+        .action(crate::ui::toast::ToastActionItem::new(
+            "撤销",
+            move |_window, cx| {
+                weak.update(cx, |this, cx| this.undo_project_delete(seq, cx))
+                    .ok();
+            },
+        ));
+        self.push_toast_entry(entry, cx);
+
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move { service::delete_project(&pool, id).await })
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
             this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        if this.selection == Selection::Project(id) {
-                            this.selection = Selection::QuickView(QuickView::All);
-                        }
-                        this.notice = Some("项目已移入回收站".into());
-                        this.reload(cx);
-                    }
-                    Err(error) => this.notice = Some(format!("删除项目失败：{error}").into()),
+                if !this
+                    .pending_project_delete
+                    .as_ref()
+                    .is_some_and(|(_, _, pending)| *pending == seq)
+                {
+                    return;
                 }
+                this.pending_project_delete = None;
+                let handle = handle.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move { service::delete_project(&pool, id).await })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    this.update(cx, |this, cx| {
+                        if let Err(error) = result {
+                            this.notice = Some(format!("删除项目失败：{error}").into());
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
                 cx.notify();
             })
             .ok();
         })
         .detach();
+        cx.notify();
+    }
+
+    /// A9：撤销项目删除（把本地移除的原记录按原索引放回，不触库）。
+    fn undo_project_delete(&mut self, seq: u64, cx: &mut Context<Self>) {
+        if !self
+            .pending_project_delete
+            .as_ref()
+            .is_some_and(|(_, _, pending)| *pending == seq)
+        {
+            return;
+        }
+        let Some((project, index, _)) = self.pending_project_delete.take() else {
+            return;
+        };
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            let at = index.min(snapshot.projects.len());
+            snapshot.projects.insert(at, project);
+        }
+        self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        self.sync_views(cx);
+        self.notice = Some("已恢复项目".into());
+        cx.notify();
     }
 
     fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
@@ -4471,6 +4584,31 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 快速添加：自定义截止日期（全月历 + 时分）。
+    fn open_quick_add_due_picker(&mut self, cx: &mut Context<Self>) {
+        self.picker_target = Some(PickerTarget::QuickAddDue);
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(self.qa_due, "截止日期", cx));
+        cx.notify();
+    }
+
+    /// 快速添加：自定义提醒时刻。
+    fn open_quick_add_reminder_picker(&mut self, cx: &mut Context<Self>) {
+        self.picker_target = Some(PickerTarget::QuickAddReminder);
+        self.date_picker.update(cx, |picker, cx| {
+            picker.open(self.qa_reminder, "提醒时间", cx)
+        });
+        cx.notify();
+    }
+
+    /// 新建抽屉：自定义提醒时刻（结果回写草稿）。
+    pub fn open_create_reminder_picker(&mut self, current: Option<i64>, cx: &mut Context<Self>) {
+        self.picker_target = Some(PickerTarget::CreateReminder);
+        self.date_picker
+            .update(cx, |picker, cx| picker.open(current, "提醒时间", cx));
+        cx.notify();
+    }
+
     fn open_reminder_picker(&mut self, id: i64, cx: &mut Context<Self>) {
         self.picker_target = Some(PickerTarget::TaskReminder(id));
         let now = self.now_ms();
@@ -4494,6 +4632,17 @@ impl OrbitApp {
                     );
                 } else {
                     self.clear_due(id, cx);
+                }
+            }
+            PickerTarget::QuickAddDue => {
+                self.qa_due = value;
+            }
+            PickerTarget::QuickAddReminder => {
+                self.qa_reminder = value;
+            }
+            PickerTarget::CreateReminder => {
+                if let Some(view) = self.create_view.clone() {
+                    view.update(cx, |view, cx| view.set_reminder_public(value, cx));
                 }
             }
             PickerTarget::TaskReminder(id) => {
@@ -7490,7 +7639,7 @@ impl OrbitApp {
                 ("下周", Some(now + 7 * DAY_MS)),
                 ("清除日期", None),
             ];
-            let items: Vec<OrbitMenuItem> = options
+            let mut items: Vec<OrbitMenuItem> = options
                 .into_iter()
                 .map(|(label, value)| {
                     let entity = entity.clone();
@@ -7502,6 +7651,14 @@ impl OrbitApp {
                     })
                 })
                 .collect();
+            let pick_entity = entity.clone();
+            items.push(
+                OrbitMenuItem::new("选择日期和时间…").on_click(move |_window, cx| {
+                    let _ = pick_entity.update(cx, |this, cx| {
+                        this.open_quick_add_due_picker(cx);
+                    });
+                }),
+            );
             let mut btn = Button::new("qa-due")
                 .ghost()
                 .compact()
@@ -7543,7 +7700,7 @@ impl OrbitApp {
                 ("明早 09:00", Some(local_at(1, 9, 0))),
                 ("不提醒", None),
             ];
-            let items: Vec<OrbitMenuItem> = options
+            let mut items: Vec<OrbitMenuItem> = options
                 .into_iter()
                 .map(|(label, value)| {
                     let entity = entity.clone();
@@ -7555,6 +7712,14 @@ impl OrbitApp {
                     })
                 })
                 .collect();
+            let pick_entity = entity.clone();
+            items.push(
+                OrbitMenuItem::new("自定义提醒…").on_click(move |_window, cx| {
+                    let _ = pick_entity.update(cx, |this, cx| {
+                        this.open_quick_add_reminder_picker(cx);
+                    });
+                }),
+            );
             let mut btn = Button::new("qa-reminder")
                 .ghost()
                 .compact()
