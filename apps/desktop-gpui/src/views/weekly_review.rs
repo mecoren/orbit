@@ -587,10 +587,13 @@ impl Render for WeeklyReviewDialog {
                 )
                 .into_any_element()
         } else {
-            // P11：虚拟列表只建可见行（原整列表建 Element）。
+            // P11：虚拟列表只建可见行（原整列表建 Element）；外层给固定高度，
+            // 让库内 `size_full` 的滚动容器拿到确定视口。
+            const ROW_PITCH: f32 = ROW_HEIGHT + 2.;
+            let height = (list.len() as f32 * ROW_PITCH).min(320.);
             let sizes = std::rc::Rc::new(
                 (0..list.len())
-                    .map(|_| size(px(CARD_WIDTH - 40.), px(ROW_HEIGHT)))
+                    .map(|_| size(px(CARD_WIDTH - 40.), px(ROW_PITCH)))
                     .collect::<Vec<_>>(),
             );
             let list_for_rows = list.clone();
@@ -603,9 +606,8 @@ impl Render for WeeklyReviewDialog {
                         .map(|index| this.row(&p, &list_for_rows[index], cx))
                         .collect::<Vec<_>>()
                 },
-            )
-            .max_h(px(320.));
-            rows.into_any_element()
+            );
+            div().h(px(height)).w_full().child(rows).into_any_element()
         };
         card = card.child(body);
 
