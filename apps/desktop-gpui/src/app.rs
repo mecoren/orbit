@@ -799,54 +799,6 @@ struct RowsCache {
     done_count: i64,
 }
 
-/// 右键「设置提醒」相对档（与详情面板同口径：结束时 / 截止当天 09:00 /
-/// 截止前 1h·30m·15m，同刻去重）。结束时刻 = start 带时刻且有正时长取
-/// start+dur，否则 due 带时刻取 due（Tauri `reminderEndMs`）。
-fn reminder_presets(
-    due: Option<i64>,
-    start: Option<i64>,
-    duration: Option<i64>,
-) -> Vec<(String, Option<String>, i64)> {
-    use crate::views::detail::{has_time_part, hm_text, local_hm_on};
-    let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
-    if let Some(due) = due {
-        let day9 = local_hm_on(due, 9, 0);
-        relative.push(("截止当天 09:00".to_string(), Some(hm_text(day9)), day9));
-        for (label, minutes) in [
-            ("截止前 1 小时", 60i64),
-            ("截止前 30 分钟", 30),
-            ("截止前 15 分钟", 15),
-        ] {
-            let at = due - minutes * 60_000;
-            relative.push((label.to_string(), Some(hm_text(at)), at));
-        }
-    }
-    let end = if let Some(start) = start
-        && has_time_part(start)
-        && let Some(minutes) = duration
-        && minutes > 0
-    {
-        Some(start + minutes * 60_000)
-    } else {
-        due.filter(|due| has_time_part(*due))
-    };
-    if let Some(end) = end {
-        relative.insert(0, ("结束时".to_string(), Some(hm_text(end)), end));
-    }
-    let mut seen: Vec<i64> = Vec::new();
-    relative
-        .into_iter()
-        .filter(|(_, _, at)| {
-            if seen.contains(at) {
-                false
-            } else {
-                seen.push(*at);
-                true
-            }
-        })
-        .collect()
-}
-
 impl OrbitApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings::load();
@@ -8504,7 +8456,7 @@ impl OrbitApp {
                 crate::state::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize],
                 project_options,
                 label_options,
-                reminder_presets(task_due, task.start_date, task.duration_minutes),
+                logic::reminder_presets(task_due, task.start_date, task.duration_minutes),
             )
         };
         let menu_palette = p;

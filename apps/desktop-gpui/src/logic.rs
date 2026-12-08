@@ -938,6 +938,74 @@ pub fn task_time_block(task: &TodoTaskListItem) -> Option<TaskTimeBlock> {
     })
 }
 
+/// 提醒相对档（详情与右键菜单同口径）：结束时 / 截止当天 09:00 /
+/// 截止前 1h·30m·15m；同刻去重，按「结束时优先」排序。
+///
+/// 结束时刻 = start 带时刻且有正时长取 start+dur，否则 due 带时刻取 due
+/// （Tauri `reminderEndMs`）。
+pub fn reminder_presets(
+    due: Option<i64>,
+    start: Option<i64>,
+    duration: Option<i64>,
+) -> Vec<(String, Option<String>, i64)> {
+    let hm = |ms: i64| {
+        Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .map(|dt| dt.format("%H:%M").to_string())
+            .unwrap_or_default()
+    };
+    let hm_on = |ms: i64, hour: u32, minute: u32| {
+        Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .and_then(|dt| {
+                dt.date_naive()
+                    .and_hms_opt(hour, minute, 0)
+                    .and_then(|naive| Local.from_local_datetime(&naive).single())
+            })
+            .map(|at| at.timestamp_millis())
+            .unwrap_or(ms)
+    };
+    let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
+    if let Some(due) = due {
+        let day9 = hm_on(due, 9, 0);
+        relative.push(("截止当天 09:00".to_string(), Some(hm(day9)), day9));
+        for (label, minutes) in [
+            ("截止前 1 小时", 60i64),
+            ("截止前 30 分钟", 30),
+            ("截止前 15 分钟", 15),
+        ] {
+            let at = due - minutes * 60_000;
+            relative.push((label.to_string(), Some(hm(at)), at));
+        }
+    }
+    let end = if let Some(start) = start
+        && has_time_part(Some(start))
+        && let Some(minutes) = duration
+        && minutes > 0
+    {
+        Some(start + minutes * 60_000)
+    } else {
+        due.filter(|due| has_time_part(Some(*due)))
+    };
+    if let Some(end) = end {
+        relative.insert(0, ("结束时".to_string(), Some(hm(end)), end));
+    }
+    let mut seen: Vec<i64> = Vec::new();
+    relative
+        .into_iter()
+        .filter(|(_, _, at)| {
+            if seen.contains(at) {
+                false
+            } else {
+                seen.push(*at);
+                true
+            }
+        })
+        .collect()
+}
+
 /// 块在某一日的渲染比例（起止 clamp 到该日 [00:00, 24:00]）：
 /// 返回 (top_ratio, height_ratio)。
 pub fn layout_time_block(block: &TaskTimeBlock, day_start_ms: i64) -> (f64, f64) {

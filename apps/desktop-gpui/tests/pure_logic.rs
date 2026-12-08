@@ -1236,6 +1236,47 @@ fn flips_place_detects_layout_moves_and_quiet_settles() {
 }
 
 #[test]
+fn reminder_presets_cover_end_day9_and_offsets() {
+    use chrono::TimeZone as _;
+    let at = |hour: u32, minute: u32| {
+        chrono::Local
+            .with_ymd_and_hms(2026, 12, 10, hour, minute, 0)
+            .single()
+            .expect("local datetime")
+            .timestamp_millis()
+    };
+    let due = at(18, 0);
+    let start = at(16, 0);
+    let list = orbit_gpui::logic::reminder_presets(Some(due), Some(start), Some(30));
+    // 结束时 = start + 30m，置组首。
+    assert_eq!(list[0].0, "结束时");
+    assert_eq!(list[0].2, start + 30 * 60_000);
+    assert!(
+        list.iter()
+            .any(|(label, _, value)| label == "截止当天 09:00" && *value == at(9, 0))
+    );
+    assert!(
+        list.iter()
+            .any(|(label, _, value)| label == "截止前 1 小时" && *value == due - 3_600_000)
+    );
+    assert!(
+        list.iter()
+            .any(|(label, _, value)| label == "截止前 30 分钟" && *value == due - 1_800_000)
+    );
+    // 同刻去重。
+    let dedup = orbit_gpui::logic::reminder_presets(Some(due), None, None);
+    assert_eq!(
+        dedup
+            .iter()
+            .filter(|(_, _, value)| *value == due - 1_800_000)
+            .count(),
+        1
+    );
+    // 无截止且无带时刻的起点 → 空。
+    assert!(orbit_gpui::logic::reminder_presets(None, None, None).is_empty());
+}
+
+#[test]
 fn capacity_hint_matches_tauri_wording() {
     use orbit_gpui::logic::{CapacityLevel, capacity_hint, capacity_status, format_minutes_short};
     assert_eq!(format_minutes_short(480), "8h");

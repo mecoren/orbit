@@ -129,7 +129,7 @@ fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
 }
 
 /// 毫秒时刻是否带时分（零点视为「无时刻」，Tauri `hasTimePart` 同口径）。
-pub(crate) fn has_time_part(ms: i64) -> bool {
+fn has_time_part(ms: i64) -> bool {
     use chrono::TimeZone as _;
     chrono::Local
         .timestamp_millis_opt(ms)
@@ -141,7 +141,7 @@ pub(crate) fn has_time_part(ms: i64) -> bool {
 }
 
 /// 把某毫秒所在本地日期的 `hour:minute` 换成绝对毫秒。
-pub(crate) fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
+fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
     use chrono::{Datelike as _, TimeZone as _};
     let Some(dt) = chrono::Local.timestamp_millis_opt(ms).single() else {
         return ms;
@@ -155,7 +155,7 @@ pub(crate) fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
 
 /// 任务结束时刻（Tauri `reminderEndMs` 同口径）：start 带时刻且有正时长用
 /// start+时长；否则 due 带时刻取 due；都没有返回 None。
-pub(crate) fn reminder_end_ms(task: &orbit_core::models::business::TodoTask) -> Option<i64> {
+fn reminder_end_ms(task: &orbit_core::models::business::TodoTask) -> Option<i64> {
     if let Some(start) = task.start_date
         && has_time_part(start)
         && let Some(minutes) = task.duration_minutes
@@ -167,7 +167,7 @@ pub(crate) fn reminder_end_ms(task: &orbit_core::models::business::TodoTask) -> 
 }
 
 /// `HH:mm` 提示文案。
-pub(crate) fn hm_text(ms: i64) -> String {
+fn hm_text(ms: i64) -> String {
     use chrono::TimeZone as _;
     chrono::Local
         .timestamp_millis_opt(ms)
