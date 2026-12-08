@@ -65,6 +65,11 @@ pub fn ease_move() -> impl Fn(f32) -> f32 + 'static {
     bezier(0.33, 0., 0.1, 1.)
 }
 
+/// 对话框落位曲线（Argus `dialogs/presence.rs` 的 `settle`：cubic-bezier(0,0,0,1)）。
+pub fn dialog_settle() -> impl Fn(f32) -> f32 + 'static {
+    bezier(0., 0., 0., 1.)
+}
+
 /// 167ms 过渡。
 pub fn transition() -> Transition {
     Transition::new(duration(FAST)).ease(ease_out())

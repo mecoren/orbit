@@ -42,6 +42,8 @@ pub struct Flips {
     // bounded-by-data: 键 = 当前列表行 id，上限为快照任务/项目数（20k 由数据约束）；
     // 滑行结束即被 `active` 淘汰。
     glides: RefCell<HashMap<String, Glide>>,
+    // bounded-by-data: 同上；仅记录每个键最近一次布局位置（f32），`clear` 整体清空。
+    places: RefCell<HashMap<String, f32>>,
 }
 
 impl Flips {
@@ -60,6 +62,23 @@ impl Flips {
         );
     }
 
+    /// 记录 `key` 本次布局位置；与上次不同则从旧位置滑到新位置。
+    /// 与 Argus `Flips::place` 同口径（每帧调用即自动发现位移）。
+    pub fn place(&self, key: &str, place: f32, now: Instant) {
+        let previous = self.places.borrow_mut().insert(key.to_owned(), place);
+        if let Some(previous) = previous
+            && previous != place
+        {
+            self.moved(key, place - previous, now);
+        }
+    }
+
+    /// 记录 `key` 的布局位置但不滑行（指针正拖着的行，或减少动效）。
+    pub fn quiet(&self, key: &str, place: f32) {
+        self.places.borrow_mut().insert(key.to_owned(), place);
+        self.glides.borrow_mut().remove(key);
+    }
+
     /// `key` 此刻相对新布局的绘制偏移（0 = 已在位）。
     pub fn offset(&self, key: &str, now: Instant) -> f32 {
         self.glides
@@ -75,9 +94,10 @@ impl Flips {
         !glides.is_empty()
     }
 
-    /// 清空全部滑行（列表整体换数据/换视图时）。
+    /// 清空全部滑行与布局记录（列表整体换数据/换视图时）。
     pub fn clear(&self) {
         self.glides.borrow_mut().clear();
+        self.places.borrow_mut().clear();
     }
 
     /// 行已不在列表里：丢掉它的滑行状态。

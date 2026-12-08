@@ -1208,6 +1208,34 @@ fn flips_glide_from_offset_and_compose_interruptions() {
 }
 
 #[test]
+fn flips_place_detects_layout_moves_and_quiet_settles() {
+    use orbit_gpui::ui::flip::{Flips, GLIDE};
+    let flips = Flips::default();
+    let t0 = std::time::Instant::now();
+    // 首次 place 只记账，不滑行。
+    flips.place("a", 100.0, t0);
+    assert_eq!(flips.offset("a", t0), 0.0);
+    // 100 → 140：新位置更靠后 40px，绘制从旧位置（上移 40）滑回。
+    flips.place("a", 140.0, t0);
+    assert_eq!(flips.offset("a", t0), -40.0);
+    let mid = flips.offset("a", t0 + GLIDE / 2);
+    assert!(mid > -40.0 && mid < 0.0, "mid glide offset={mid}");
+    assert_eq!(flips.offset("a", t0 + GLIDE), 0.0);
+    // quiet 直接落位并清掉滑行。
+    flips.place("a", 200.0, t0 + GLIDE);
+    assert_eq!(flips.offset("a", t0 + GLIDE), -60.0);
+    flips.quiet("a", 260.0);
+    assert_eq!(flips.offset("a", t0 + GLIDE), 0.0);
+    // quiet 后的位置作为新基线：260 → 300 只滑 -40。
+    flips.place("a", 300.0, t0 + GLIDE);
+    assert_eq!(flips.offset("a", t0 + GLIDE), -40.0);
+    // clear 同时清空 places 与 glides：下一次 place 重新记账。
+    flips.clear();
+    flips.place("a", 999.0, t0 + GLIDE);
+    assert_eq!(flips.offset("a", t0 + GLIDE), 0.0);
+}
+
+#[test]
 fn capacity_hint_matches_tauri_wording() {
     use orbit_gpui::logic::{CapacityLevel, capacity_hint, capacity_status, format_minutes_short};
     assert_eq!(format_minutes_short(480), "8h");

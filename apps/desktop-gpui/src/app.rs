@@ -9119,7 +9119,12 @@ impl OrbitApp {
                         ("flip-settle", key),
                         Animation::new(motion::duration(std::time::Duration::from_millis(220)))
                             .with_easing(motion::ease_out()),
-                        move |row, progress| row.top(px(offset * (1.0 - progress))),
+                        move |row, progress| {
+                            row.paint_transform(gpui_kit::LiveTransformValue {
+                                offset: point(px(0.), px(offset * (1.0 - progress))),
+                                ..Default::default()
+                            })
+                        },
                     )
                     .into_any_element();
             }
@@ -13177,20 +13182,29 @@ impl OrbitApp {
                             })),
                     ),
             );
-        // 退场：卡片淡出并下移 6px、遮罩同步淡出（167ms）。
+        // 入/退场按 Argus `dialogs/presence.rs`：96%→100% 落位（250ms，settle 曲线），
+        // 淡入在前 83ms 完成；退场 167ms 回缩到 96%，淡出在前 100ms 完成。
+        // vendor 的 live transform 让阴影/底/内容整体缩放，且不改变布局。
+        let settle = motion::dialog_settle();
         let card = if self.confirm_leaving {
             card.with_animation(
                 "confirm-card-exit",
-                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_in()),
-                |card, delta| card.opacity(1. - delta).mt(px(6.0 * delta)),
+                Animation::new(motion::duration(motion::FAST)),
+                move |card, delta| {
+                    let scale = 1. - 0.04 * settle(delta);
+                    let opacity = 1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
+                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                },
             )
         } else {
             card.with_animation(
                 "confirm-card-enter",
-                Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
-                // GPUI 0.3.14 的 div 无 transform 通道：用 6px 下移+淡入近似
-                // Argus 对话框 96%→100% 的落位感。
-                |card, delta| card.opacity(delta).mt(px(6.0 * (1.0 - delta))),
+                Animation::new(motion::duration(motion::SLOW)),
+                move |card, delta| {
+                    let scale = 1. - 0.04 * (1. - settle(delta));
+                    let opacity = (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
+                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                },
             )
         };
         div()
@@ -13749,8 +13763,8 @@ impl Render for OrbitApp {
                     }
                     Page::About => self.about_page(cx),
                 };
-                // Argus 页面入场：250ms、侧导航 24px 纵向滑动、无淡入；用相对
-                // top 偏移（不改兄弟布局），切页序号为 0 时不播（首帧不进动画）。
+                // Argus 页面入场：250ms、侧导航 24px 纵向滑动、无淡入。用 vendor
+                // 的视觉变换只移动绘制，布局不随动画重排；切页序号 0 时不播。
                 let content: AnyElement = if self.page_seq == 0 {
                     content
                 } else {
@@ -13762,9 +13776,16 @@ impl Render for OrbitApp {
                                 .with_easing(motion::ease_enter()),
                             move |element, progress| {
                                 div()
-                                    .relative()
-                                    .top(px((1. - progress) * theme::PAGE_ENTER_SHIFT * direction))
                                     .child(element)
+                                    .paint_transform(gpui_kit::LiveTransformValue {
+                                        offset: point(
+                                            px(0.),
+                                            px((1. - progress)
+                                                * theme::PAGE_ENTER_SHIFT
+                                                * direction),
+                                        ),
+                                        ..Default::default()
+                                    })
                                     .into_any_element()
                             },
                         )
