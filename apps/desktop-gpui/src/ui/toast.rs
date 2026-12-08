@@ -213,27 +213,31 @@ pub fn card(
                 .gap(px(2.))
                 .line_height(relative(1.5))
                 .when_some(entry.title.clone(), |body, title| {
+                    // Argus：标题 500，正文换 muted + mt3（无标题时正文保持 ink）。
                     body.child(div().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(
+                            div()
+                                .mt(px(3.))
+                                .text_color(p.muted)
+                                .child(entry.text.clone()),
+                        )
                 })
-                .child(entry.text.clone())
+                .when(entry.title.is_none(), |body| body.child(entry.text.clone()))
                 .when(!actions.is_empty(), |body| {
                     body.child(
-                        div().flex().flex_wrap().gap(px(6.)).mt(px(4.)).children(
+                        div().flex().flex_wrap().gap(px(6.)).mt(px(8.)).children(
                             actions
                                 .iter()
                                 .enumerate()
-                                .map(|(index, (label, danger, action))| {
+                                .map(|(index, (label, _danger, action))| {
                                     let dismiss = dismiss.clone();
                                     let action = action.clone();
                                     widgets::button_small(
                                         &p,
                                         SharedString::from(format!("toast-action-{id}-{index}")),
                                         label.clone(),
-                                        if *danger {
-                                            widgets::ButtonKind::DangerGhost
-                                        } else {
-                                            widgets::ButtonKind::Ghost
-                                        },
+                                        // Argus Toast 动作钮固定 Plain（控件面 + 描边 + 底缘）。
+                                        widgets::ButtonKind::Secondary,
                                     )
                                     .on_click(
                                         move |_, window, cx| {
@@ -253,7 +257,7 @@ pub fn card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(20.))
+                .size(px(24.))
                 .rounded(px(crate::theme::RADIUS))
                 .role(Role::Button)
                 .aria_label("关闭提示")
@@ -262,7 +266,7 @@ pub fn card(
                 .on_click(move |_, window, cx| {
                     close(id, window, cx);
                 })
-                .child(widgets::icon(widgets::icons::X, 14., p.muted)),
+                .child(widgets::icon(widgets::icons::X, 16., p.muted)),
         );
 
     let panel = if entry.leaving {

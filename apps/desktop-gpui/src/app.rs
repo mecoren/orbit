@@ -2847,7 +2847,10 @@ impl OrbitApp {
 
     /// 立即收掉一条 Toast（点 × / 动作钮）。
     fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.toasts.retain(|toast| toast.id != id);
+        // Argus：先播 167ms 退场再移除（与自动超时同一条 leaving 通道）。
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.leaving = true;
+        }
         cx.notify();
     }
 
