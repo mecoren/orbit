@@ -124,6 +124,19 @@ pub fn is_visible(
     keyword: &str,
     today_zero: i64,
 ) -> bool {
+    let keyword = keyword.trim();
+    let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
+    is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero)
+}
+
+/// 已裁剪小写关键词的可见性判定（P9：批量过滤时 needle 只转一次小写）。
+fn is_visible_prepared(
+    task: &TodoTaskListItem,
+    selection: Selection,
+    prefs: &Prefs,
+    lower_keyword: Option<&str>,
+    today_zero: i64,
+) -> bool {
     if !matches_selection(task, selection, today_zero) {
         return false;
     }
@@ -131,16 +144,14 @@ pub fn is_visible(
     if prefs.hide_done && task.done != 0 && selection.quick_view() != Some(QuickView::Done) {
         return false;
     }
-    let keyword = keyword.trim();
-    if keyword.is_empty() {
+    let Some(lower_keyword) = lower_keyword else {
         return true;
-    }
-    let keyword = keyword.to_lowercase();
-    task.title.to_lowercase().contains(&keyword)
+    };
+    task.title.to_lowercase().contains(lower_keyword)
         || task
             .description
             .as_deref()
-            .is_some_and(|description| description.to_lowercase().contains(&keyword))
+            .is_some_and(|description| description.to_lowercase().contains(lower_keyword))
 }
 
 fn cmp_optional_ms(
@@ -163,8 +174,43 @@ fn cmp_optional_ms(
     }
 }
 
+/// 标题排序键（P8）：小写标题只算一次，比较器内不再逐次 `to_lowercase`。
+#[derive(PartialEq, Eq)]
+struct TitleSortKey {
+    lower: String,
+    created: i64,
+    direction: SortDir,
+}
+
+impl Ord for TitleSortKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let ordering = self.lower.cmp(&other.lower);
+        let ordering = if self.direction == SortDir::Asc {
+            ordering
+        } else {
+            ordering.reverse()
+        };
+        // 同值一律以创建时间倒序稳定收尾（与其余排序档同口径）。
+        ordering.then_with(|| other.created.cmp(&self.created))
+    }
+}
+
+impl PartialOrd for TitleSortKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// 排序（React `sortTasks` 的 Rust 版；同值一律以创建时间倒序稳定收尾）。
 pub fn sort_tasks(tasks: &mut [TodoTaskListItem], key: SortKey, direction: SortDir) {
+    if key == SortKey::Title {
+        tasks.sort_by_cached_key(|task| TitleSortKey {
+            lower: task.title.to_lowercase(),
+            created: task.created_at,
+            direction,
+        });
+        return;
+    }
     tasks.sort_by(|left, right| {
         let tie = || right.created_at.cmp(&left.created_at);
         match key {
@@ -193,15 +239,7 @@ pub fn sort_tasks(tasks: &mut [TodoTaskListItem], key: SortKey, direction: SortD
                     })
                     .then_with(tie)
             }
-            SortKey::Title => {
-                let ordering = left.title.to_lowercase().cmp(&right.title.to_lowercase());
-                if direction == SortDir::Asc {
-                    ordering
-                } else {
-                    ordering.reverse()
-                }
-                .then_with(tie)
-            }
+            SortKey::Title => unreachable!("标题排序在函数入口走 sort_by_cached_key"),
             SortKey::Created => {
                 let ordering = left.created_at.cmp(&right.created_at);
                 if direction == SortDir::Asc {
@@ -249,9 +287,11 @@ pub fn count_visible(
     keyword: &str,
 ) -> i64 {
     let today_zero = today_zero();
+    let keyword = keyword.trim();
+    let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
     tasks
         .iter()
-        .filter(|task| is_visible(task, selection, prefs, keyword, today_zero))
+        .filter(|task| is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero))
         .count() as i64
 }
 
@@ -368,9 +408,12 @@ pub fn build_list_rows(
 ) -> Vec<ListRow> {
     let today_zero = today_zero();
     let now = chrono::Local::now().timestamp_millis();
+    // P9：批量过滤前只把 needle 转一次小写。
+    let keyword = keyword.trim();
+    let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
     let mut visible: Vec<TodoTaskListItem> = tasks
         .iter()
-        .filter(|task| is_visible(task, selection, prefs, keyword, today_zero))
+        .filter(|task| is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero))
         .cloned()
         .collect();
     sort_tasks(&mut visible, prefs.sort_key, prefs.effective_sort_dir());

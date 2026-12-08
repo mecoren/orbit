@@ -663,6 +663,34 @@ fn timeline_task(
 }
 
 #[test]
+fn sort_title_is_case_insensitive_and_ties_created_desc() {
+    use orbit_gpui::state::{SortDir, SortKey};
+    let mut lower = timeline_task(1, None, None, None);
+    lower.title = "beta".into();
+    lower.created_at = 10;
+    let mut upper = timeline_task(2, None, None, None);
+    upper.title = "Alpha".into();
+    upper.created_at = 20;
+    let mut tie = timeline_task(3, None, None, None);
+    tie.title = "Beta".into();
+    tie.created_at = 30;
+    let mut tasks = vec![lower, upper, tie];
+
+    // P8：小写标题只算一次；大小写不敏感，同值决胜 = 创建时间倒序。
+    logic::sort_tasks(&mut tasks, SortKey::Title, SortDir::Asc);
+    assert_eq!(
+        tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
+
+    logic::sort_tasks(&mut tasks, SortKey::Title, SortDir::Desc);
+    assert_eq!(
+        tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
+        vec![3, 1, 2]
+    );
+}
+
+#[test]
 fn timeline_has_time_part_uses_local_wall_clock() {
     assert!(!logic::has_time_part(None));
     assert!(!logic::has_time_part(Some(local_ms(2026, 1, 5, 0, 0))));
