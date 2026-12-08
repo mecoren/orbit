@@ -9962,6 +9962,8 @@ impl OrbitApp {
                         let delta = match event.delta {
                             ScrollDelta::Pixels(point) => f32::from(point.y),
                             ScrollDelta::Lines(point) => point.y,
+                            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
+                            ScrollDelta::Pages(point) => point.y,
                         };
                         if delta.abs() < 0.5 {
                             return;
@@ -10264,6 +10266,8 @@ impl OrbitApp {
                         let delta = match event.delta {
                             ScrollDelta::Pixels(point) => f32::from(point.y),
                             ScrollDelta::Lines(point) => point.y,
+                            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
+                            ScrollDelta::Pages(point) => point.y,
                         };
                         if delta.abs() < 0.5 {
                             return;
@@ -10526,6 +10530,8 @@ impl OrbitApp {
                 let (dx, dy) = match event.delta {
                     ScrollDelta::Pixels(point) => (f32::from(point.x), f32::from(point.y)),
                     ScrollDelta::Lines(point) => (0., point.y),
+                    // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
+                    ScrollDelta::Pages(point) => (point.x, point.y),
                 };
                 if dx.abs() < 0.5 || dx.abs() <= dy.abs() {
                     return;
@@ -10963,6 +10969,8 @@ impl OrbitApp {
                         let delta = match event.delta {
                             ScrollDelta::Pixels(point) => f32::from(point.y),
                             ScrollDelta::Lines(point) => point.y,
+                            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
+                            ScrollDelta::Pages(point) => point.y,
                         };
                         if delta.abs() < 0.5 {
                             return;

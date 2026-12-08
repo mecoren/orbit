@@ -9,6 +9,14 @@ description = "Orbit desktop shell built with GPUI and GPUI Kit"
 # 保证根 `cargo test --workspace` / CI 依赖图与构建时长不变。
 [workspace]
 
+# Argus 同版运行时：vendor 的 gpui-pre 0.3.15 补丁集（视觉变换 / 文本测量缓存 /
+# 滚轮滑行等，见 vendor/gpui-pre/ARGUS-PATCHES.md，Apache-2.0 许可证保留）。
+# gpui-pre-windows 是同一补丁集的 Windows 平台兼容层（匹配新增的 atlas 变体），
+# 两个 crate 必须同源；与 Argus 根 Cargo.toml 的 [patch.crates-io] 同口径。
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+
 [dependencies]
 gpui-kit = "=0.12.0"
 anyhow = "1"
