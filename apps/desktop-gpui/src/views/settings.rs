@@ -3965,11 +3965,11 @@ impl SettingsPage {
             SettingsSection::Data => self.data_card(p, window, cx),
             SettingsSection::Todo => self.todo_card(p, window, cx),
             SettingsSection::Calendar => self.calendar_card(p, cx),
-            SettingsSection::Security => self.security_card(p, cx),
+            SettingsSection::Security => self.security_card(p, window, cx),
             SettingsSection::Sync => self.sync_card(p, window, cx),
             SettingsSection::Backup => self.backup_card(p, window, cx),
             SettingsSection::Shortcuts => shortcuts_card(p),
-            SettingsSection::Templates => self.templates_card(p, cx),
+            SettingsSection::Templates => self.templates_card(p, window, cx),
             SettingsSection::SyncConflicts => self.conflicts_card(p, cx),
             SettingsSection::Notifications => self.notifications_card(p, cx),
             SettingsSection::Diagnostics => self.diagnostics_card(p, cx),
@@ -4170,7 +4170,12 @@ impl SettingsPage {
     }
 
     /// 快捷键分区：与 React 版「设置 → 快捷键」同一张只读清单（三组）。
-    fn templates_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn templates_card(
+        &mut self,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut card = widgets::card(p).child(card_header(
             p,
             "模板",
@@ -4307,13 +4312,18 @@ impl SettingsPage {
 
         let mut root = div().flex().flex_col().gap(px(SPACE_XL)).child(card);
         if self.template_editor_open {
-            root = root.child(self.template_editor_card(p, cx));
+            root = root.child(self.template_editor_card(p, window, cx));
         }
         root.into_any_element()
     }
 
     /// 模板编辑器卡：名称 + 五字段草稿（标题/备注/优先级/截止偏移/子任务）。
-    fn template_editor_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn template_editor_card(
+        &mut self,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let priority = match self.template_priority {
             1 => "1",
             2 => "2",
@@ -4332,8 +4342,8 @@ impl SettingsPage {
                 },
                 "只保存有值字段；空字符串不会写进 payload。",
             ))
-            .child(self.input_row(p, "名称", &self.template_name, false))
-            .child(self.input_row(p, "标题", &self.template_title, false))
+            .child(self.input_row(p, "名称", &self.template_name, false, window, cx))
+            .child(self.input_row(p, "标题", &self.template_title, false, window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "备注")).child(
                     div()
@@ -4367,7 +4377,7 @@ impl SettingsPage {
                 },
                 false,
             ))
-            .child(self.input_row(p, "截止偏移", &self.template_due_offset, false))
+            .child(self.input_row(p, "截止偏移", &self.template_due_offset, false, window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "子任务")).child(
                     div()
@@ -6353,7 +6363,12 @@ impl SettingsPage {
     /// 首次启用与清除都会把数据库整体迁移（明文↔SQLCipher），完成后必须重启；
     /// 当前连接池在迁移尾部已关闭，页面只保留只读快照，写操作会失败——这是
     /// 刻意让用户感知「需要重启」而不是静默半死。
-    fn security_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn security_card(
+        &mut self,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let has = service::master_auth_has(&self.data_dir);
         let status = if has {
             "已设置主密码：启动时需解锁；忘记密码无法恢复数据。"
@@ -6373,9 +6388,9 @@ impl SettingsPage {
 
         if has {
             card = card
-                .child(self.input_row(p, "当前密码", &self.old_password, false))
-                .child(self.input_row(p, "新密码", &self.new_password, false))
-                .child(self.input_row(p, "确认新密码", &self.confirm_password, false))
+                .child(self.input_row(p, "当前密码", &self.old_password, false, window, cx))
+                .child(self.input_row(p, "新密码", &self.new_password, false, window, cx))
+                .child(self.input_row(p, "确认新密码", &self.confirm_password, false, window, cx))
                 .child(
                     row_frame(p, false).child(label_cell(p, "修改")).child(
                         div().flex_1().flex().justify_end().child(
@@ -6468,8 +6483,8 @@ impl SettingsPage {
                 );
         } else {
             card = card
-                .child(self.input_row(p, "新密码", &self.new_password, false))
-                .child(self.input_row(p, "确认新密码", &self.confirm_password, false))
+                .child(self.input_row(p, "新密码", &self.new_password, false, window, cx))
+                .child(self.input_row(p, "确认新密码", &self.confirm_password, false, window, cx))
                 .child(
                     row_frame(p, false).child(label_cell(p, "启用加密")).child(
                         div()
@@ -6779,8 +6794,8 @@ impl SettingsPage {
                 ),
             )
             .when(self.sync_change_open, |card| {
-                card.child(self.input_row(p, "当前密码", &self.sync_old_password, false))
-                    .child(self.input_row(p, "新密码", &self.sync_new_password, false))
+                card.child(self.input_row(p, "当前密码", &self.sync_old_password, false, window, cx))
+                    .child(self.input_row(p, "新密码", &self.sync_new_password, false, window, cx))
                     .child(
                         row_frame(p, false).child(label_cell(p, "确认")).child(
                             div()
@@ -7029,13 +7044,13 @@ impl SettingsPage {
                         ),
                 )
             })
-            .child(self.input_row(p, "服务器", &self.endpoint_input, false))
-            .child(self.input_row(p, "存储桶", &self.bucket_input, false))
-            .child(self.input_row(p, "区域", &self.region_input, false))
-            .child(self.input_row(p, "用户名", &self.username_input, false))
-            .child(self.input_row(p, "密码", &self.password_input, false))
-            .child(self.input_row(p, "根路径", &self.base_path_input, false))
-            .child(self.input_row(p, "间隔(分钟)", &self.interval_input, false))
+            .child(self.input_row(p, "服务器", &self.endpoint_input, false, window, cx))
+            .child(self.input_row(p, "存储桶", &self.bucket_input, false, window, cx))
+            .child(self.input_row(p, "区域", &self.region_input, false, window, cx))
+            .child(self.input_row(p, "用户名", &self.username_input, false, window, cx))
+            .child(self.input_row(p, "密码", &self.password_input, false, window, cx))
+            .child(self.input_row(p, "根路径", &self.base_path_input, false, window, cx))
+            .child(self.input_row(p, "间隔(分钟)", &self.interval_input, false, window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "自动同步")).child(
                     div()
@@ -7096,7 +7111,7 @@ impl SettingsPage {
                         }),
                 ),
             )
-            .child(self.input_row(p, "超时(秒)", &self.timeout_input, false))
+            .child(self.input_row(p, "超时(秒)", &self.timeout_input, false, window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "跳过 TLS 校验")).child(
                     div()
@@ -7117,7 +7132,7 @@ impl SettingsPage {
                         }),
                 ),
             )
-            .child(self.input_row(p, "会话令牌", &self.session_input, false))
+            .child(self.input_row(p, "会话令牌", &self.session_input, false, window, cx))
             .child(
                 row_frame(p, true).child(label_cell(p, "操作")).child(
                     div()
@@ -7689,7 +7704,10 @@ impl SettingsPage {
         label: &'static str,
         input: &Entity<InputState>,
         last: bool,
+        window: &Window,
+        cx: &App,
     ) -> AnyElement {
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
         row_frame(p, last)
             .child(label_cell(p, label))
             .child(
@@ -7699,7 +7717,7 @@ impl SettingsPage {
                         .appearance(false)
                         .bordered(false),
                     crate::ui::field::FieldKind::Boxed,
-                    false,
+                    focused,
                 )),
             )
             .into_any_element()

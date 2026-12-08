@@ -42,17 +42,18 @@ pub enum ButtonKind {
     DangerGhost,
 }
 
-/// 键盘焦点环（Argus `:focus-visible`：2px accent，外扩 3px）。
+/// 键盘焦点环（库内 `focus_ring` 口径：3px 环、50% 透明度，外扩贴边）。
 ///
 /// `focus_visible` 只在键盘导航后显示，鼠标点击不画环（GPUI 按输入模态判定）。
-/// 外扩用 2px spread 阴影近似：阴影随控件圆角，与 Argus 的 2px 强调环同档。
+/// 外扩用 3px spread 阴影近似：阴影随控件圆角，与库内控件焦点态同档
+/// （`FOCUS_RING_WIDTH = 3.` / `FOCUS_RING_OPACITY = 0.5`）。
 pub fn keyboard_focus(mut element: Stateful<Div>, accent: Hsla) -> Stateful<Div> {
     element = element.tab_index(0).focus_visible(move |style| {
         style.shadow(vec![gpui_kit::BoxShadow {
-            color: accent,
+            color: accent.opacity(0.5),
             offset: point(px(0.), px(0.)),
             blur_radius: px(0.),
-            spread_radius: px(2.),
+            spread_radius: px(3.),
             inset: false,
         }])
     });
