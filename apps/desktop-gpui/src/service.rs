@@ -818,6 +818,13 @@ pub async fn delete_project(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 删除标签（core 软删；A9 延迟提交路径用）。
+pub async fn delete_label(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_label(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// 项目下未完成任务数（删除保护：有未完成任务时拒绝删除）。
 pub async fn project_undone_count(pool: &SqlitePool, id: i64) -> Result<i64, String> {
     let filter = ListFilter {

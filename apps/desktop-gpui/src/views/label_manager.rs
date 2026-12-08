@@ -47,6 +47,8 @@ const SWATCHES: [(&str, u32); 12] = [
 pub enum LabelManagerEvent {
     /// 标签发生增删改（宿主应 reload 以刷新快速添加解析与详情标签栏）。
     Changed,
+    /// A9：请求宿主持久化删除（弹层先本地摘行，宿主挂 5s 撤销窗）。
+    DeleteRequested { label: TodoLabel, index: usize },
     /// 用户关闭弹层。
     Closed,
 }
@@ -205,34 +207,22 @@ impl LabelManager {
         .detach();
     }
 
-    /// 删除标签（core 软删）。
+    /// 删除标签：本地先摘行并交给宿主延迟提交（A9：5 秒撤销窗，Tauri 同口径）。
     fn delete(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(pool) = self.pool.clone() else {
+        let Some(index) = self.labels.iter().position(|label| label.id == id) else {
             return;
         };
-        let handle = self.service.clone();
-        cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move {
-                    business_api::delete_todo_label(&pool, id)
-                        .await
-                        .map_err(|error| error.to_string())
-                })
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.labels.retain(|label| label.id != id);
-                        cx.emit(LabelManagerEvent::Changed);
-                    }
-                    Err(error) => this.message = Some(error.into()),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        let label = self.labels.remove(index);
+        self.confirm_delete = None;
+        cx.emit(LabelManagerEvent::DeleteRequested { label, index });
+        cx.notify();
+    }
+
+    /// 撤销删除：按原索引放回弹层列表（宿主同时恢复快照）。
+    pub fn restore_label(&mut self, label: TodoLabel, index: usize, cx: &mut Context<Self>) {
+        let at = index.min(self.labels.len());
+        self.labels.insert(at, label);
+        cx.notify();
     }
 
     /// 进入编辑态：回填标题与颜色。

@@ -730,6 +730,8 @@ pub struct OrbitApp {
     calendar_panel_cache: std::cell::RefCell<Option<CalendarPanelCache>>,
     /// 待提交的项目删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
     pending_project_delete: Option<(TodoProject, usize, u64)>,
+    /// 待提交的标签删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
+    pending_label_delete: Option<(orbit_core::models::business::TodoLabel, usize, u64)>,
     /// 实体删除递增序号（撤销窗之间互斥）。
     delete_entity_seq: u64,
     /// 「规划今天」弹层（core day_planner 预览 + 勾选应用）。
@@ -1103,6 +1105,7 @@ impl OrbitApp {
             calendar_panel_scrolled_day: std::cell::Cell::new(None),
             calendar_panel_cache: std::cell::RefCell::new(None),
             pending_project_delete: None,
+            pending_label_delete: None,
             delete_entity_seq: 0,
             plan_day_view: None,
             label_manager_view: None,
@@ -1852,6 +1855,9 @@ impl OrbitApp {
                 &view,
                 |this, _mgr, event: &LabelManagerEvent, cx| match event {
                     LabelManagerEvent::Changed => this.reload(cx),
+                    LabelManagerEvent::DeleteRequested { label, index } => {
+                        this.request_label_delete(label.clone(), *index, cx)
+                    }
                     LabelManagerEvent::Closed => cx.notify(),
                 },
             );
@@ -2380,6 +2386,18 @@ impl OrbitApp {
                         snapshot
                             .archived_projects
                             .retain(|project| project.id != pending.id);
+                    }
+                    // A9：待删标签同样保持隐藏（含任务上的关联投影）。
+                    if let Some((pending, _, _)) = &this.pending_label_delete
+                        && let Some(snapshot) = this.snapshot.as_mut()
+                    {
+                        snapshot.labels.retain(|label| label.id != pending.id);
+                        for ids in snapshot.task_label_index.values_mut() {
+                            ids.retain(|id| *id != pending.id);
+                        }
+                        snapshot
+                            .task_primary_label
+                            .retain(|_, id| *id != pending.id);
                     }
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                     this.stats_loaded = false;
@@ -3408,6 +3426,125 @@ impl OrbitApp {
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
         self.sync_views(cx);
         self.notice = Some("已恢复项目".into());
+        cx.notify();
+    }
+
+    /// A9：标签删除走 5 秒撤销窗——弹层先摘行，宿主本地隐藏 + Toast「撤销」，超时才落库。
+    fn request_label_delete(
+        &mut self,
+        label: orbit_core::models::business::TodoLabel,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        // 上一个待删标签立即落库（单槽只保留最新撤销窗）。
+        if let Some((previous, _, _)) = self.pending_label_delete.take() {
+            let handle = self.service.handle();
+            let previous_pool = pool.clone();
+            cx.spawn(async move |this, cx| {
+                let _ = handle
+                    .spawn(async move { service::delete_label(&previous_pool, previous.id).await })
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.reload(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        let label_id = label.id;
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            snapshot.labels.retain(|item| item.id != label_id);
+            for ids in snapshot.task_label_index.values_mut() {
+                ids.retain(|id| *id != label_id);
+            }
+            snapshot.task_primary_label.retain(|_, id| *id != label_id);
+        }
+        self.delete_entity_seq = self.delete_entity_seq.wrapping_add(1);
+        let seq = self.delete_entity_seq;
+        let title = label.title.clone();
+        self.pending_label_delete = Some((label, index, seq));
+        self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        self.sync_views(cx);
+
+        let weak = cx.entity().downgrade();
+        let entry = crate::ui::toast::ToastEntry::new(
+            0,
+            format!("已删除标签「{title}」"),
+            crate::ui::toast::ToastKind::Info,
+        )
+        .action(crate::ui::toast::ToastActionItem::new(
+            "撤销",
+            move |_window, cx| {
+                weak.update(cx, |this, cx| this.undo_label_delete(seq, cx))
+                    .ok();
+            },
+        ));
+        self.push_toast_entry(entry, cx);
+
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            this.update(cx, |this, cx| {
+                if !this
+                    .pending_label_delete
+                    .as_ref()
+                    .is_some_and(|(_, _, pending)| *pending == seq)
+                {
+                    return;
+                }
+                this.pending_label_delete = None;
+                let handle = handle.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = handle
+                        .spawn(async move { service::delete_label(&pool, label_id).await })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    this.update(cx, |this, cx| {
+                        if let Err(error) = result {
+                            this.notice = Some(format!("删除标签失败：{error}").into());
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A9：撤销标签删除（放回快照与弹层列表，不触库）。
+    fn undo_label_delete(&mut self, seq: u64, cx: &mut Context<Self>) {
+        if !self
+            .pending_label_delete
+            .as_ref()
+            .is_some_and(|(_, _, pending)| *pending == seq)
+        {
+            return;
+        }
+        let Some((label, index, _)) = self.pending_label_delete.take() else {
+            return;
+        };
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            let at = index.min(snapshot.labels.len());
+            snapshot.labels.insert(at, label.clone());
+        }
+        if let Some(manager) = self.label_manager_view.clone() {
+            manager.update(cx, |manager, cx| manager.restore_label(label, index, cx));
+        }
+        // 关联投影由 core 在 reload 时重建（DB 尚未删除）。
+        self.reload(cx);
+        self.notice = Some("已恢复标签".into());
         cx.notify();
     }
 
