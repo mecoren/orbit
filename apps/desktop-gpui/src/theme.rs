@@ -36,6 +36,31 @@ pub fn font(size: f32) -> Pixels {
     px(size * font_scale())
 }
 
+/// 全局字重档位（0..=4 → 300/400/500/600/700；默认 1=常规 400）。
+///
+/// 与 Tauri 的 `<html>` 内联 font-weight 同语义：只影响未显式指定字重的
+/// 「裸文字」；显式 MEDIUM/SEMIBOLD/BOLD（组件标题/按钮等）保持绝对值。
+static FONT_WEIGHT_LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn set_font_weight_level(level: u32) {
+    FONT_WEIGHT_LEVEL.store(level.min(4), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn font_weight_level() -> u32 {
+    FONT_WEIGHT_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 裸文字的全局基字重（根 `Font` 与 `text_width` 测量同源）。
+pub fn body_weight() -> FontWeight {
+    FontWeight(match font_weight_level() {
+        0 => 300.,
+        2 => 500.,
+        3 => 600.,
+        4 => 700.,
+        _ => 400.,
+    })
+}
+
 /// 用户自选强调色（`0xRRGGBB`）；`u32::MAX` = 未覆盖，跟随亮暗默认蓝。
 static ACCENT_OVERRIDE_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(u32::MAX);
@@ -235,7 +260,7 @@ pub fn page_enter_ms() -> u64 {
 pub mod fonts {
     use std::sync::Arc;
 
-    use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, SharedString};
+    use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, SharedString};
 
     /// 界面正文。
     pub const SANS: &str = "Segoe UI Variable Text";
@@ -292,7 +317,7 @@ pub mod fonts {
                 tabular()
             },
             fallbacks: fallbacks(if mono { MONO_FALLBACK } else { FALLBACK }),
-            weight: FontWeight::NORMAL,
+            weight: super::body_weight(),
             style: FontStyle::Normal,
         }
     }
@@ -586,7 +611,7 @@ pub fn brighter(color: Hsla) -> Hsla {
 /// 与渲染文本共用同一字体与 tabular 数字特性。
 pub fn text_width(text: &str, size: Pixels, window: &Window, _cx: &App) -> Pixels {
     let mut font = fonts::ui_font();
-    font.weight = FontWeight::NORMAL;
+    font.weight = body_weight();
     let run = TextRun {
         len: text.len(),
         font,

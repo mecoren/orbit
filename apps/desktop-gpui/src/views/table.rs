@@ -1295,7 +1295,7 @@ impl TableView {
             .border_b_1()
             .border_color(p.stroke)
             .text_size(crate::theme::font(FONT_XS))
-            .font_weight(FontWeight::NORMAL)
+            .font_weight(crate::theme::body_weight())
             .text_color(p.muted)
             .child(self.sort_cell(p, "标题", None, SortKey::Title, TITLE_INDENT, cx));
         for column in &self.order {

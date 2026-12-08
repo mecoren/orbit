@@ -811,6 +811,12 @@ impl OrbitApp {
             )
         });
         theme::set_font_scale(settings.font_scale());
+        // 截图辅助：ORBIT_START_FONT_WEIGHT=0..4 直接以指定字重启动（60 号证据图）。
+        let weight_level = std::env::var("ORBIT_START_FONT_WEIGHT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(settings.font_weight_level);
+        theme::set_font_weight_level(weight_level);
         theme::set_follow_system_accent(settings.follow_system_accent);
         theme::set_accent_override(
             settings
@@ -1273,7 +1279,9 @@ impl OrbitApp {
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
                     cx.notify();
                 }
-                SettingsEvent::FontWeightChanged(_) => {
+                SettingsEvent::FontWeightChanged(level) => {
+                    theme::set_font_weight_level(u32::from(*level));
+                    theme::apply(this.dark, Some(window), cx);
                     this.settings_view.update(cx, |page, cx| page.refresh(cx));
                     cx.notify();
                 }
@@ -7954,7 +7962,7 @@ impl OrbitApp {
                 .flex_shrink_0()
                 .whitespace_nowrap()
                 .text_size(crate::theme::font(FONT_XS))
-                .font_weight(FontWeight::NORMAL)
+                .font_weight(crate::theme::body_weight())
                 .text_color(p.muted)
                 .child(label)
         };
@@ -7974,7 +7982,7 @@ impl OrbitApp {
                     .min_w_0()
                     .truncate()
                     .text_size(crate::theme::font(FONT_XS))
-                    .font_weight(FontWeight::NORMAL)
+                    .font_weight(crate::theme::body_weight())
                     .text_color(p.muted)
                     .child("任务名称"),
             )
@@ -9958,7 +9966,7 @@ impl OrbitApp {
                                             .font_weight(if is_today {
                                                 FontWeight::SEMIBOLD
                                             } else {
-                                                FontWeight::NORMAL
+                                                crate::theme::body_weight()
                                             })
                                             .text_color(if is_today {
                                                 p.accent
@@ -10342,7 +10350,7 @@ impl OrbitApp {
                                             .font_weight(if is_today {
                                                 FontWeight::SEMIBOLD
                                             } else {
-                                                FontWeight::NORMAL
+                                                crate::theme::body_weight()
                                             })
                                             .text_color(if is_today { p.accent } else { p.ink })
                                             .child(format!("{} 日", dt.day())),

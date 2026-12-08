@@ -85,8 +85,16 @@ const THEME_MODES: [(&str, &str); 3] =
     [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")];
 /// 字号五档（settings.font_size_level 0..=4）。
 const FONT_SIZES: [(u8, &str); 5] = [(0, "很小"), (1, "小"), (2, "标准"), (3, "大"), (4, "很大")];
-/// 字重三档：0=细(300)、1=标准(400)、4=粗(700)，与 settings.font_weight_level 同一档位域。
-const FONT_WEIGHTS: [(u8, &str); 3] = [(0, "细"), (1, "标准"), (4, "粗")];
+/// 字重五档：0=细(300)、1=常规(400)、2=中等(500)、3=半粗(600)、4=粗体(700)。
+const FONT_WEIGHTS: [(u8, &str); 5] = [
+    (0, "细"),
+    (1, "常规"),
+    (2, "中等"),
+    (3, "半粗"),
+    (4, "粗体"),
+];
+/// 字重档位对应的绝对字重（分段标签自身按该值预览，Tauri 同款）。
+const FONT_WEIGHT_VALUES: [f32; 5] = [300., 400., 500., 600., 700.];
 /// 待办视图五档。
 const VIEW_MODES: [(&str, &str); 5] = [
     ("list", "列表"),
@@ -5440,11 +5448,12 @@ impl SettingsPage {
                 },
                 false,
             ))
-            .child(segmented_row(
+            .child(segmented_row_weighted(
                 p,
                 "字重",
                 "settings-font-weight",
                 &FONT_WEIGHTS,
+                &FONT_WEIGHT_VALUES,
                 weight,
                 |value, _| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -8092,6 +8101,7 @@ impl SettingsPage {
                             }
                         }))
                     },
+                    None,
                 ))
             });
         if let Some(job) = &self.csv_job {
@@ -8757,8 +8767,32 @@ fn segmented_row<T: Copy + PartialEq + 'static>(
             .flex_1()
             .flex()
             .justify_end()
-            .child(segmented(p, group_id, options, current, on_select)),
+            .child(segmented(p, group_id, options, current, on_select, None)),
     )
+}
+
+/// 带绝对字重预览的分段行（字重档位：每个标签按自身字重显示）。
+#[allow(clippy::too_many_arguments)] // 与 segmented_row 同构 + 一组预览字重；拆结构体只会更绕。
+fn segmented_row_weighted<T: Copy + PartialEq + 'static>(
+    p: &Palette,
+    title: &'static str,
+    group_id: &'static str,
+    options: &[(T, &'static str)],
+    weights: &[f32],
+    current: T,
+    on_select: impl Fn(T, usize) -> ClickFn,
+    last: bool,
+) -> Div {
+    row_frame(p, last)
+        .child(label_cell(p, title))
+        .child(div().flex_1().flex().justify_end().child(segmented(
+            p,
+            group_id,
+            options,
+            current,
+            on_select,
+            Some(weights),
+        )))
 }
 
 /// 分段选择器（Argus `.segmented`）：layer 底 + 1px stroke 的轨道，
@@ -8773,6 +8807,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
     options: &[(T, &'static str)],
     current: T,
     on_select: impl Fn(T, usize) -> ClickFn,
+    weights: Option<&[f32]>,
 ) -> Div {
     #[derive(Clone, Copy)]
     struct Anim {
@@ -8888,7 +8923,13 @@ fn segmented<T: Copy + PartialEq + 'static>(
             .rounded(px(RADIUS))
             .text_size(crate::theme::font(FONT_XS))
             .text_color(if active { p.ink } else { p.muted })
-            .when(active, |segment| segment.font_weight(FontWeight::MEDIUM))
+            .when_some(
+                weights.and_then(|weights| weights.get(index).copied()),
+                |segment, weight| segment.font_weight(FontWeight(weight)),
+            )
+            .when(weights.is_none() && active, |segment| {
+                segment.font_weight(FontWeight::MEDIUM)
+            })
             .when(!active, |segment| {
                 segment.hover(|style| style.bg(p.hover).text_color(p.ink))
             })
@@ -9299,13 +9340,9 @@ fn render_error_banner(p: &Palette, message: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// 把 settings.font_weight_level 映射到三档控件值（0 细 / 1 标准 / 4 粗）。
+/// 把 settings.font_weight_level 限制到五档控件域（0..=4）。
 fn weight_option(level: u32) -> u8 {
-    match level {
-        0 => 0,
-        4 => 4,
-        _ => 1,
-    }
+    level.min(4) as u8
 }
 
 /// 用系统文件管理器打开目录。

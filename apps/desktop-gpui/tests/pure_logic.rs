@@ -1379,3 +1379,16 @@ fn table_cell_truncation_estimate_is_conservative() {
         13.
     ));
 }
+
+#[test]
+fn font_weight_levels_map_to_absolute_weights_and_clamp() {
+    for (level, weight) in [(0, 300.), (1, 400.), (2, 500.), (3, 600.), (4, 700.)] {
+        theme::set_font_weight_level(level);
+        assert_eq!(theme::body_weight().0, weight);
+    }
+    theme::set_font_weight_level(9);
+    assert_eq!(theme::font_weight_level(), 4);
+    assert_eq!(theme::body_weight().0, 700.);
+    theme::set_font_weight_level(1);
+    assert_eq!(theme::body_weight().0, 400.);
+}

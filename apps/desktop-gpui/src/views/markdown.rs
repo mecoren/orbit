@@ -358,7 +358,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     .into_any_element()
             }
             Block::Paragraph(spans) => {
-                styled_line(&spans, &p, base_size, FontWeight::NORMAL, p.ink)
+                styled_line(&spans, &p, base_size, crate::theme::body_weight(), p.ink)
             }
             Block::ListItem {
                 ordered,
@@ -394,7 +394,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     &spans,
                     &p,
                     base_size,
-                    FontWeight::NORMAL,
+                    crate::theme::body_weight(),
                     p.ink,
                 )))
                 .into_any_element()
@@ -410,7 +410,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     &spans,
                     &p,
                     base_size,
-                    FontWeight::NORMAL,
+                    crate::theme::body_weight(),
                     p.muted,
                 ))
                 .into_any_element(),
