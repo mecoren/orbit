@@ -2259,11 +2259,35 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        // 撤销窗内重新打开标签管理：先落库待删项，弹层加载的才是库内真值。
+        self.flush_pending_label_delete(cx);
         let Some(view) = self.label_manager_view.clone() else {
             return;
         };
         view.update(cx, |manager, cx| manager.open(pool, window, cx));
         cx.notify();
+    }
+
+    /// A9：立即提交待删标签（撤销窗被下一次删除/重新打开打断时使用）。
+    fn flush_pending_label_delete(&mut self, cx: &mut Context<Self>) {
+        let Some((label, _, _)) = self.pending_label_delete.take() else {
+            return;
+        };
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let _ = handle
+                .spawn(async move { service::delete_label(&pool, label.id).await })
+                .await;
+            this.update(cx, |this, cx| {
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 打开「规划今天」弹层（需要已解锁的连接池）。
