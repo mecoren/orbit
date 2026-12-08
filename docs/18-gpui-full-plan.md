@@ -297,9 +297,9 @@ apps/desktop-gpui/
 | M4 | ✅ 已完成（2026-12-04 第二批） | 列表/表格（`VirtualListScrollHandle`）/看板/矩阵/日历五视图已接；**看板五档分组（按项目/状态/优先级/标签/截止日期）已接 `kanban_group.rs`，每列 60 张封顶（对齐 React `BOARD_PAGE_LIMIT`）**；日历补节假日「休/班」徽标 + 右栏当日任务列表；**日历密度已补周/时间轴/年/议程四档 + 月档任务圆点拖拽改期**（`logic::reschedule_due` 4 单测）；统计补年概览（12 迷你月历） | 2026-12-04 实机截图：看板按项目列 `60 / 34795` 截断提示、日历五档（`docs/screenshots/gpui/2026-12-04-calendar/`：month/week/timeline/year/agenda.jpg）+ 右栏当日面板、矩阵四象限 |
 | M5 | ✅ 已完成（2026-12-04 第二批） | 设置页 12 分区全部有真实内容——原 5 个占位卡已接通 core；**关于页已接 `core models::changelog` 全量日志 + 手动检查更新 + 下载/验签/NSIS `/UPDATE` 安装链**（`src/updater.rs`：minisign 验签 + trusted comment 版本校验，公钥与 `tauri.conf.json` 同值）；数据分区新增「开机自启」开关（HKCU Run + `--hidden` 静默驻留） | `views/settings.rs`；`src/updater.rs` |
 | M6 | ✅ 已完成（2026-12-04 第二批） | 托盘/关闭到托盘/单实例/窗口状态；**新增开机自启（`autostart.rs`，HKCU Run + `--hidden`）、全局热键 Alt+Shift+O（`hotkey.rs`，RegisterHotKey 线程消息循环 → 唤起 + 聚焦快速添加）、提醒轮询（`reminder.rs`，20s + 去重 + 系统通知按钮 + 点击打开详情）、60s 调度器（`scheduler.rs`：节假日/回收站 TTL/日志 TTL/每日摘要/定时备份/定时云同步 + 5s 防抖随改同步）**、AUMID 通知身份注册（`aumid.rs`） | `cargo clippy -D warnings` / `cargo fmt --check` 绿；实机启动调度器无 panic、空闲 CPU ~0 |
-| M7 | 🟡 进行中 | 命令面板 Ctrl+K/Ctrl+P（22 条分组命令 + 关键词过滤 + 会话级最近使用，6 个单测）；全局搜索浮层（Ctrl+K 旧路径保留在 `SearchOverlay`）；规划今天（`views/plan_day.rs`，core 预览+勾选应用+4 单测）；周回顾（`views/review.rs`，三动作+周期档）；分诊（`views/triage.rs`，逐条指派/定今天/跳过）；标签管理（`views/label_manager.rs`）；保存筛选器（`views/saved_filter.rs`）；项目右键归档/删除保护；确认弹层族（`confirm_overlay`）；快捷键帮助面板 `?`（2026-12-04，三组快捷键 + Esc/遮罩关闭）。仍缺：焦点链/Tab 顺序、AccessKit 语义 | 新增 6 个视图模块 + 对应单测；`cargo check` 绿 |
-| M8 | ⬜ 未开始 | | |
-| M9 | 🟡 部分 | 截图已可用：DirectComposition 下 `PrintWindow`/`CopyFromScreen` 仍是空白，但 **computer-use（AccessKit + 合成截图）能取到真实像素**（本机 3840×2160 / 175% DPI，逻辑 2194×1234）；已覆盖列表/看板/日历/矩阵/统计/设置/关于/回收站/命令面板/新建抽屉/详情。仍缺：逐像素几何断言集 | 见 §9.2 验收批次截图与证据表 |
+| M7 | ✅ 已完成 | 命令面板/搜索/规划今天/周回顾/分诊/标签/筛选器/项目右键/确认弹层/快捷键帮助；18j–18r 补齐焦点环/AccessKit/键盘流 | 18q/18r 终验 |
+| M8 | ✅ 已完成 | 性能（20k/50k 首帧/WS/空闲/滚动 p95）与数据一致性（迁移链/备份/同步）由 18m–18q 实测收口 | 18q §6.3 / 18r R6 |
+| M9 | ✅ 已完成 | 57 基线 + 18r 58/59/60 截图、几何断言 ×2、release 可运行 | 18q §6.2 / 18r §6 |
 
 ### 9.1 本机编译链（2026-12-03 排查结论，新环境必读）
 

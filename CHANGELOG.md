@@ -25,6 +25,29 @@
 
 ## [Unreleased]
 
+### 新增：GPUI 18r 终局补全——表头拖拽重排、单元格提示、五档字重与详情栏对齐（2026-12-08）
+
+计划、差距表与证据：[`docs/18r-gpui-final-gaps.md`](docs/18r-gpui-final-gaps.md)。
+
+- **表头整列拖拽重排**：可选列整列拖动，拖动列中心越过邻列中心即交换；邻列按
+  `ui::flip::Flips` 220ms `ease_out` 滑行，被拖列 `paint_transform` 跟随指针并画
+  贯通表头到行底的抬起条（priority 10/20 压住邻居）；释放后从指针位置滑入新列位，
+  顺序经 `table_column_order` 落盘。标题列/行尾操作列固定，隐藏列跳过。
+- **表头与表体列对齐修复**：表头尾部（排序 select + 列选择钮）与表体行尾（收藏 28px）
+  宽度不一致导致整列错位约 120px；两端统一 `TRAILING_WIDTH=160` 尾部区，收藏钮在
+  尾部区右对齐（2026-12-08 截图与真实鼠标拖拽实测）。
+- **表格截断单元格提示**：`tooltip` 原语增 `trigger_styled`（保持 flex 宽度）与
+  最大宽档；标题全量、项目/标签按 CJK/ASCII 估算仅截断时挂提示，按 Argus
+  `tips.rs` 上限 420px 换行，普通提示仍单行自然宽。
+- **五档字重全局生效**：外观页由三档改五档（细/常规/中等/半粗/粗体 =
+  300/400/500/600/700，每档标签按自身字重预览）；根 `Font` 与文本测量共用全局基字重，
+  启动与切换即时生效；显式 `MEDIUM/SEMIBOLD/BOLD` 保持绝对，显式 `NORMAL` 跟随基字重
+  （对齐 Tauri `<html>` 继承语义）；Markdown 正文同步。
+- **详情栏宽度对齐 Argus**：248–520 → **300–560**，并新增视口 **45%** 上限；启动读取、
+  拖拽、键盘步进与每帧展示共用 `clamp_details_width(width, viewport)`；默认 348 不变。
+- **验收**：check/clippy/fmt 0；`pure_logic` **71 passed**；几何断言默认档不漂移；
+  截图 57 基线 + 58 拖动中 + 59 单元格提示 + 60 粗字重；20k/50k 性能见 18r §6.3。
+
 ### 新增：GPUI 18q 后置项清零——Argus 同版运行时与 11 项长尾收口（2026-12-08）
 
 计划、差距表与证据：[`docs/18q-gpui-retained-parity-plan.md`](docs/18q-gpui-retained-parity-plan.md)。

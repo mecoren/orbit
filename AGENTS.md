@@ -141,6 +141,14 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 - rust-core 用 `--tests` 而非 `--lib` 的原因：`--lib` 口径下整份 `tests/` 都不执行，12 个集成测试文件（迁移链、备份流式、GC、取消、拼音索引台账守卫 `search_index_guard` 等）长期不在 CI，守卫翻红无人发现。`--tests` 同时覆盖库内单测与全部集成用例；`sync_fault_matrix` 自带零依赖假服务（`tests/common`，std `TcpListener` 内存假 WebDAV/S3），干净机器必全绿，是 F22 条件头上线、F23 分片协议的**唯一网络级证据**，已包含在该步骤内（含 9MiB 分片用例约 4.5 分钟），不再单独点名重复执行。「要真 WebDAV 的 m4_sync_e2e」带 `#[ignore]` 自动跳过，仍是本机口径的已知非回归失败；桌面壳（嵌套 workspace）不属根 workspace 且 clippy 有 21 处既有 `doc_lazy_continuation`，暂不入 CI。夹具的请求行解析必须容忍 origin-form 与 absolute-form 两种形态（本机常驻 `HTTP_PROXY` 时 reqwest 发后者）。
 - e2e/Playwright 专用端口 **5273**（非 vite 默认 5173，防撞其他项目 dev server）；strictPort 双保险。内存门禁端口 **5275**（`growth-curve` 自起 dist 静态服务）。
 
+## GPUI 桌面壳（apps/desktop-gpui）
+
+- **独立 Cargo workspace**（包名 `orbit-gpui`，不进根 workspace/CI）：gpui-kit `=0.12.0` + vendor `gpui-pre 0.3.15`（Argus 同版补丁集）+ 目录级 Rust 1.100。
+- 构建/验收：`cd apps/desktop-gpui` 后 `build_gpui.bat check|build|build --release|test --test pure_logic`；截图 `scripts/capture-screens.ps1`、几何 `node scripts/check-geometry.mjs`、性能 `scripts/perf-probe.ps1`。
+- **口径**：信息架构与功能面取 Tauri 桌面版；共享组件几何/材质/动效/性能架构取本地 Argus 源码；壳层冲突项按 `docs/18o` §2.3 裁决。
+- 当前状态源与剩余边界：`docs/18r-gpui-final-gaps.md`；历史批次见 `docs/18`–`18q`。
+- 改 UI 后必须跑 check/clippy/fmt + `pure_logic` + geometry；视觉变更用截图脚本留证，不手改单张基线图。
+
 ## 版本发布与更新流程（改版本号时自动执行）
 
 用户说「改版本号 / 升版本 / bump 到 X.Y.Z / 发版」时，按下列顺序**完整执行**，不是只改数字。流程权威文档 `docs/08_发布与更新流程.md`（优化蓝本 = qraft 的发布流程），签名矩阵见 `docs/adr/0004-release-engineering.md`。

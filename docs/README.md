@@ -85,6 +85,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18o_GPUI最终交付对齐.md](18o-gpui-final-parity-plan.md) | 2026-12-08：页面入场 24px 纵向/Toast 5s、标题栏同步徽标、任务卡头进度线、50k 压测（P7 关闭）、Tauri 布局 × Argus 组件口径裁决表 |
 | [18p_GPUI最终交付.md](18p-gpui-final-delivery-plan.md) | 2026-12-08：对齐 Argus 工具链（gpui-kit 0.12 / Rust 1.100）+ 三路审计 C1–C17/F1–F15 收口；§6.4 登记 11 项后置由 18q 清零 |
 | [18q_GPUI后置项清零.md](18q-gpui-retained-parity-plan.md) | 2026-12-08：18p §6.4 的 11 项全清（共享指示条/右键描边/列 wash/FLIP place/开关 disabled/系统强调色/listbox/文本缓存/滚动条连翻/右键提醒相对档/节假日范围）+ vendor gpui-pre 同版补丁集 |
+| [18r_GPUI终局补全.md](18r-gpui-final-gaps.md) | 2026-12-08：表头整列拖拽重排（邻列 220ms 滑行/抬起条）、表格截断单元格 420px 提示、五档字重全局生效、详情栏 300–560/45% 视口、表头与表体列对齐 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

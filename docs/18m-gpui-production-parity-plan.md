@@ -94,7 +94,7 @@
 | P4 | UI 线程建行/析构 + 每 60s 整份缓存重建 | `backend.rs:412-476`、`tables/rows.rs:201-209` | `app.rs:3912-4063`、`logic.rs:358-363` | 10–25ms UI 停顿 | ✅ M2 |
 | P5 | 首帧前 eager 建设置页/搜索浮层（25+ 输入）、同步托盘/AUMID 写盘 | `frontend.rs:405,886-896` | `app.rs:714-733`、`views/settings.rs:443-529`、`aumid.rs:30-35` | 5–20ms 首帧 | ✅ M2 |
 | P6 | 空闲无条件 3s 窗口落盘 + 托盘 100ms 轮询 | `window_state.rs:124-139`、`shell/tray.rs:1-6` | `main.rs:140-158`、`tray.rs:128-131` | 0.01–0.02s/5s + 20 次/分磁盘写 | ✅ M2 |
-| P7 | 50k 全量装载（core 已有分页/看板窗口化通道未接） | `backend.rs:782-820` | `service.rs:294-306` 固定 page_size=50_000 | WS -5~10MB、reload -10~30ms | ⬜ 登记（图表/角标需下推，后置） |
+| P7 | 50k 全量装载（core 已有分页/看板窗口化通道未接） | `backend.rs:782-820` | `service.rs:294-306` 固定 page_size=50_000 | WS -5~10MB、reload -10~30ms | ✅ 18o（50k 全量实测通过，登记为支持上限） |
 
 ## 3. 阶段计划（每阶段一个 commit，T0 = 2026-12-07 12:00）
 
