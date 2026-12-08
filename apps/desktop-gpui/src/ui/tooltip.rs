@@ -151,9 +151,11 @@ impl Render for TooltipHost {
             .left(x)
             .top(y)
             .w(px(width))
-            .px(px(6.))
-            .py(px(4.))
-            .rounded(px(theme::RADIUS))
+            // Argus 组件默认 tooltip：popover 底、px8/py2、r6（widgets.rs 只覆字体，
+            // 不覆内距/圆角；此前按 tips.rs 取到的 6/4/r4 系误读）。
+            .px(px(8.))
+            .py(px(2.))
+            .rounded(px(theme::RADIUS_MENU))
             .border_1()
             .border_color(p.stroke)
             .bg(p.tip)
