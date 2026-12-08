@@ -42,6 +42,8 @@ struct TooltipState {
     text: SharedString,
     anchor: Bounds<Pixels>,
     seq: u64,
+    /// 单元格提示的最大宽（Argus `tips.rs` 420 换行档）；None = 单行自然宽。
+    max_width: Option<f32>,
     #[allow(dead_code)]
     opened: Instant,
 }
@@ -71,11 +73,23 @@ impl TooltipHost {
         anchor: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> u64 {
+        self.show_limited(text, anchor, None, cx)
+    }
+
+    /// 指定最大宽的提示：超宽按 Argus 表格单元格提示换行（`tips.rs` 420）。
+    pub fn show_limited(
+        &mut self,
+        text: SharedString,
+        anchor: Bounds<Pixels>,
+        max_width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.seq += 1;
         self.state = Some(TooltipState {
             text,
             anchor,
             seq: self.seq,
+            max_width,
             opened: Instant::now(),
         });
         cx.notify();
@@ -104,15 +118,20 @@ impl Render for TooltipHost {
         let p = Palette::current(cx);
         let viewport = window.viewport_size();
         // 按字符估算宽度（CJK 12px/ASCII ~6.2px），避免首帧 DirectWrite；
-        // 长文案在 280 处换行，与 Argus tooltip 上限一致。
+        // 单元格提示超宽按 max_width 换行（Argus tips.rs 420），其余单行自然宽。
         let text_width: f32 = state
             .text
             .chars()
             .map(|ch| if ch.is_ascii() { 6.2 } else { 12. })
             .sum();
-        // 单行自然宽（Argus 普通 tooltip 不换行）；仅超视口时钳到窗口内。
-        let width = (text_width + 16.).clamp(24., f32::from(viewport.width) - 24.);
-        let height = 4. / 3. * 12. + 8.;
+        let content_width = (text_width + 16.).min(state.max_width.unwrap_or(f32::MAX));
+        let width = content_width.clamp(24., f32::from(viewport.width) - 24.);
+        let lines = if state.max_width.is_some() {
+            (text_width / (width - 16.).max(1.)).ceil().max(1.)
+        } else {
+            1.
+        };
+        let height = lines * (4. / 3. * 12.) + 8.;
         let center = state.anchor.center().x;
         let x = (center - px(width / 2.))
             .max(px(12.))
@@ -142,7 +161,8 @@ impl Render for TooltipHost {
             .text_size(crate::theme::font(12.))
             .line_height(relative(4. / 3.))
             .text_color(p.ink)
-            .whitespace_nowrap()
+            .when(state.max_width.is_some(), |tip| tip.whitespace_normal())
+            .when(state.max_width.is_none(), |tip| tip.whitespace_nowrap())
             .child(state.text.clone())
             .with_animation(
                 ("orbit-tooltip", state.seq),
@@ -200,6 +220,38 @@ pub fn trigger_delay<T: 'static>(
     child: impl IntoElement,
     cx: &mut Context<T>,
 ) -> TooltipTrigger {
+    trigger_with(id, text, delay, None, |inner| inner, child, cx)
+}
+
+/// 带布局样式与最大宽的悬停提示（表格截断单元格：保持 flex 宽度 + 420px 换行）。
+pub fn trigger_styled<T: 'static>(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    max_width: Option<f32>,
+    style: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    child: impl IntoElement,
+    cx: &mut Context<T>,
+) -> TooltipTrigger {
+    trigger_with(
+        id,
+        text,
+        Duration::from_millis(500),
+        max_width,
+        style,
+        child,
+        cx,
+    )
+}
+
+fn trigger_with<T: 'static>(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    delay: Duration,
+    max_width: Option<f32>,
+    style: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    child: impl IntoElement,
+    cx: &mut Context<T>,
+) -> TooltipTrigger {
     let text: SharedString = text.into();
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
     let token = Rc::new(Cell::new(0u64));
@@ -229,7 +281,9 @@ pub fn trigger_delay<T: 'static>(
                     if token.get() != next {
                         return;
                     }
-                    let seq = host.update(cx, |host, cx| host.show(text, bounds.get(), cx));
+                    let seq = host.update(cx, |host, cx| {
+                        host.show_limited(text, bounds.get(), max_width, cx)
+                    });
                     shown.set(seq);
                 })
                 .detach();
@@ -251,8 +305,8 @@ pub fn trigger_delay<T: 'static>(
                 })
                 .detach();
             }
-        }))
-        .child(child);
+        }));
+    let inner = style(inner).child(child);
     TooltipTrigger {
         inner,
         selected: false,

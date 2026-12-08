@@ -1380,3 +1380,20 @@ where
     order.swap(from, at);
     Some(order[from].clone())
 }
+
+/// 估算文本是否会在给定列宽内被截断（CJK 按 1em、ASCII 按 0.5em）。
+///
+/// 仅用于决定是否挂单元格 hover 提示；宁可多挂也不漏（500ms 延迟不打扰）。
+pub fn text_likely_truncated(text: &str, width: f32, font_size: f32) -> bool {
+    let estimate: f32 = text
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii() {
+                font_size * 0.5
+            } else {
+                font_size
+            }
+        })
+        .sum();
+    estimate > (width - 8.).max(1.)
+}

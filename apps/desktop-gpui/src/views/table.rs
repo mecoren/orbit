@@ -215,6 +215,8 @@ pub struct TableView {
     column_flip: crate::ui::flip::Flips,
     /// 截图辅助：`ORBIT_START_TABLE_DRAG=1` 启动后合成一次拖动中状态（只开一次）。
     drag_probed: bool,
+    /// 截图辅助：`ORBIT_START_TABLE_TIP=1` 启动后在首行标题处展示一次单元格提示。
+    tip_probed: bool,
     /// C7：表头单元格窗口 bounds（wash 定位用，prepaint 每帧刷新）。
     header_bounds: Rc<std::cell::RefCell<HashMap<Column, Bounds<Pixels>>>>,
     /// C7：表格容器窗口 bounds。
@@ -261,6 +263,7 @@ impl TableView {
             column_lifted: None,
             column_flip: crate::ui::flip::Flips::default(),
             drag_probed: false,
+            tip_probed: false,
             header_bounds: Rc::new(std::cell::RefCell::new(HashMap::new())),
             table_bounds: Rc::new(std::cell::Cell::new(None)),
             edge: None,
@@ -780,17 +783,21 @@ impl TableView {
             .items_center()
             .gap(px(SPACE_MD))
             .child(check_cell)
-            .child(
+            .child(crate::ui::tooltip::trigger_styled(
+                ("table-tip-title", task_id as usize),
+                title.clone(),
+                Some(420.),
+                |inner| inner.flex_1().min_w_0(),
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .w_full()
                     .truncate()
                     .text_size(crate::theme::font(FONT_SM))
                     .line_height(crate::theme::font(18.))
                     .text_color(title_color)
                     .when(done, |style| style.line_through())
-                    .child(title),
-            )
+                    .child(title.clone()),
+                cx,
+            ))
             .when(percent > 0. && percent < 100., |cell| {
                 cell.child(
                     div()
@@ -819,13 +826,27 @@ impl TableView {
             }
             let cell = match column {
                 Column::Project => match project.clone() {
-                    Some((name, color)) => div()
-                        .w(px(width))
-                        .flex_shrink_0()
-                        .truncate()
-                        .text_size(crate::theme::font(13.))
-                        .text_color(color)
-                        .child(name),
+                    Some((name, color)) => {
+                        let content = div()
+                            .w_full()
+                            .truncate()
+                            .text_size(crate::theme::font(13.))
+                            .text_color(color)
+                            .child(name.clone());
+                        let cell = div().w(px(width)).flex_shrink_0();
+                        if crate::logic::text_likely_truncated(&name, width, 13.) {
+                            cell.child(crate::ui::tooltip::trigger_styled(
+                                ("table-tip-project", task_id as usize),
+                                name,
+                                Some(420.),
+                                |inner| inner.w_full(),
+                                content,
+                                cx,
+                            ))
+                        } else {
+                            cell.child(content)
+                        }
+                    }
                     None => div()
                         .w(px(width))
                         .flex_shrink_0()
@@ -835,19 +856,18 @@ impl TableView {
                         .child("未分组"),
                 },
                 Column::Labels => {
-                    let mut labels_cell = div()
-                        .w(px(width))
-                        .flex_shrink_0()
+                    let mut content = div()
+                        .w_full()
                         .flex()
                         .items_center()
                         .gap(px(4.))
                         .overflow_hidden()
                         .text_size(crate::theme::font(FONT_XS));
                     if labels.is_empty() {
-                        labels_cell = labels_cell.text_color(p.faint).child("—");
+                        content = content.text_color(p.faint).child("—");
                     } else {
                         for (name, color) in labels.iter().take(2) {
-                            labels_cell = labels_cell.child(
+                            content = content.child(
                                 div()
                                     .flex()
                                     .items_center()
@@ -866,7 +886,7 @@ impl TableView {
                             );
                         }
                         if labels.len() > 2 {
-                            labels_cell = labels_cell.child(
+                            content = content.child(
                                 div()
                                     .flex_shrink_0()
                                     .text_color(p.faint)
@@ -874,7 +894,29 @@ impl TableView {
                             );
                         }
                     }
-                    labels_cell
+                    let cell = div().w(px(width)).flex_shrink_0();
+                    let truncated = labels.len() > 2
+                        || labels.iter().any(|(name, _)| {
+                            crate::logic::text_likely_truncated(name, width / 2., 12.)
+                        });
+                    if truncated {
+                        let tip: SharedString = labels
+                            .iter()
+                            .map(|(name, _)| name.as_ref())
+                            .collect::<Vec<_>>()
+                            .join("、")
+                            .into();
+                        cell.child(crate::ui::tooltip::trigger_styled(
+                            ("table-tip-labels", task_id as usize),
+                            tip,
+                            Some(420.),
+                            |inner| inner.w_full(),
+                            content,
+                            cx,
+                        ))
+                    } else {
+                        cell.child(content)
+                    }
                 }
                 Column::Duration => div()
                     .w(px(width))
@@ -1034,6 +1076,29 @@ impl Render for TableView {
                 self.column_lifted = Some(column);
                 self.drag_probed = true;
                 cx.notify();
+            }
+        }
+        // 截图辅助：在首行标题附近展示一次 420px 换行档单元格提示（59 号证据图）。
+        if !self.tip_probed
+            && std::env::var("ORBIT_START_TABLE_TIP").is_ok_and(|value| value == "1")
+            && let Some(table) = self.table_bounds.get()
+        {
+            self.tip_probed = true;
+            if let Some(handle) = cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>() {
+                let host = handle.0.clone();
+                let anchor = Bounds {
+                    origin: point(
+                        table.left() + px(90.),
+                        table.top() + px(HEADER_HEIGHT + 140.),
+                    ),
+                    size: size(px(120.), px(18.)),
+                };
+                let text: SharedString =
+                    "这是一个很长的任务标题，用来验证表格截断单元格的悬停提示会按 420px 换行显示完整内容"
+                        .into();
+                host.update(cx, |host, cx| {
+                    host.show_limited(text, anchor, Some(420.), cx);
+                });
             }
         }
         // 截图辅助：启动后以合成锚点展开排序 listbox（C14 视觉证据）。

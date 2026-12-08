@@ -1368,3 +1368,14 @@ fn column_drag_without_visible_neighbor_is_noop() {
     );
     assert_eq!(order, [0, 1, 2]);
 }
+
+#[test]
+fn table_cell_truncation_estimate_is_conservative() {
+    assert!(!logic::text_likely_truncated("abc", 100., 13.));
+    assert!(logic::text_likely_truncated("一二三四五六七八", 60., 13.));
+    assert!(logic::text_likely_truncated(
+        "a_very_long_project_name",
+        96.,
+        13.
+    ));
+}
