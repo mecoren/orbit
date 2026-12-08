@@ -1548,6 +1548,11 @@ impl OrbitApp {
         self.set_favorite(id, value, cx);
     }
 
+    /// 我的一天加入/移出（表格行尾快捷钮）。
+    pub fn toggle_my_day_public(&mut self, id: i64, in_my_day: bool, cx: &mut Context<Self>) {
+        self.toggle_my_day(id, in_my_day, cx);
+    }
+
     /// 打开右侧详情面板（Argus 348px 内联面板，与标题栏/行点击同一入口）。
     pub fn open_detail(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.select_task(id, window, cx);
@@ -1576,6 +1581,7 @@ impl OrbitApp {
                         projects,
                         &snapshot.labels,
                         &snapshot.task_label_index,
+                        &snapshot.reminder_task_ids,
                         cx,
                     );
                     view.set_selection(self.selected_ids.clone(), self.cursor, cx);

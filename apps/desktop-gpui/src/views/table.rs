@@ -177,6 +177,10 @@ struct TableRow {
     /// 预计时长（"45m" / "2h"）。
     duration_text: Option<SharedString>,
     overdue: bool,
+    /// 有提醒（截止列前置铃铛；Tauri ReminderChip 精简档）。
+    has_reminder: bool,
+    /// 已加入「我的一天」（行尾快捷钮高亮）。
+    my_day_today: bool,
 }
 
 /// 任务表格视图：数据由 `OrbitApp::sync_views` 推送，滚动位置视图自持。
@@ -345,9 +349,18 @@ impl TableView {
         projects: Vec<TodoProject>,
         labels: &[TodoLabel],
         task_label_index: &HashMap<i64, Vec<i64>>,
+        reminder_task_ids: &HashSet<i64>,
         cx: &mut Context<Self>,
     ) {
-        self.rows = Rc::new(build_rows(tasks, &projects, labels, task_label_index));
+        let today_zero = crate::logic::today_zero();
+        self.rows = Rc::new(build_rows(
+            tasks,
+            &projects,
+            labels,
+            task_label_index,
+            reminder_task_ids,
+            today_zero,
+        ));
         self.sizes = Rc::new(
             (0..self.rows.len())
                 .map(|_| size(px(1280.), px(ROW_HEIGHT)))
@@ -703,6 +716,8 @@ impl TableView {
         let start_text = row.start_text.clone();
         let duration_text = row.duration_text.clone();
         let overdue = row.overdue;
+        let has_reminder = row.has_reminder;
+        let my_day_today = row.my_day_today;
         let selected = self.selected.contains(&task_id) || self.cursor == Some(task_id);
         // 多选态：完成钮就地变多选框（Tauri `task-table-view.tsx` 2026-10-29 口径）。
         let multi = !self.selected.is_empty();
@@ -714,6 +729,7 @@ impl TableView {
             .is_some_and(|app| app.read(cx).context_row == Some(task_id));
 
         let app_toggle = self.app.clone();
+        let app_my_day = self.app.clone();
         let app_select = self.app.clone();
         let app_star = self.app.clone();
         let app_click = self.app.clone();
@@ -935,13 +951,20 @@ impl TableView {
                     ),
                 Column::Due => {
                     let color = if overdue { p.danger } else { p.muted };
-                    date_cell("icons/clock.svg", due_text.as_ref(), width, color)
+                    date_cell(
+                        "icons/clock.svg",
+                        due_text.as_ref(),
+                        width,
+                        color,
+                        has_reminder,
+                    )
                 }
                 Column::Start => date_cell(
                     "icons/calendar-days.svg",
                     start_text.as_ref(),
                     width,
                     p.muted,
+                    false,
                 ),
             };
             cells.push(self.shifted_cell(column, cell));
@@ -959,6 +982,30 @@ impl TableView {
                 .flex()
                 .items_center()
                 .justify_end()
+                // A13：行尾「我的一天」+ 星标（Tauri 表格行尾双钮，同位同序）。
+                .child(
+                    div()
+                        .id(("table-myday", task_id as usize))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(COL_ACTION))
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_color(if my_day_today {
+                            Hsla::from(rgb(crate::state::MY_DAY_COLOR))
+                        } else {
+                            p.muted.opacity(0.45)
+                        })
+                        .hover(move |style| style.bg(p.hover.opacity(0.6)))
+                        .child(widgets::glyph(widgets::icons::SUNRISE, 16.))
+                        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
+                            let _ = app_my_day.update(cx, |app, cx| {
+                                app.toggle_my_day_public(task_id, my_day_today, cx)
+                            });
+                        })),
+                )
                 .child(
                     div()
                         .id(("table-star", task_id as usize))
@@ -1603,7 +1650,15 @@ impl TableView {
 }
 
 /// 日期列：小图标 + `MM-DD`；无日期显示占位「—」保持列对齐。
-fn date_cell(icon: &'static str, text: Option<&SharedString>, width: f32, color: Hsla) -> Div {
+/// 日期列：小图标 + `MM-DD`；无日期显示占位「—」保持列对齐。
+/// `reminder = true` 时在日期前补铃铛（Tauri 截止列 ReminderChip 精简档）。
+fn date_cell(
+    icon: &'static str,
+    text: Option<&SharedString>,
+    width: f32,
+    color: Hsla,
+    reminder: bool,
+) -> Div {
     let mut cell = div()
         .w(px(width))
         .flex_shrink_0()
@@ -1612,6 +1667,9 @@ fn date_cell(icon: &'static str, text: Option<&SharedString>, width: f32, color:
         .gap(px(SPACE_XS))
         .text_size(crate::theme::font(FONT_XS))
         .text_color(color);
+    if reminder {
+        cell = cell.child(widgets::glyph("icons/bell.svg", 11.));
+    }
     if let Some(text) = text {
         cell = cell.child(widgets::glyph(icon, 11.)).child(text.clone());
     } else {
@@ -1656,6 +1714,8 @@ fn build_rows(
     projects: &[TodoProject],
     labels: &[TodoLabel],
     task_label_index: &HashMap<i64, Vec<i64>>,
+    reminder_task_ids: &HashSet<i64>,
+    today_zero: i64,
 ) -> Vec<TableRow> {
     let now = chrono::Local::now().timestamp_millis();
     let projects = project_map(projects);
@@ -1688,6 +1748,10 @@ fn build_rows(
                     .filter(|minutes| *minutes > 0)
                     .map(|minutes| SharedString::from(crate::logic::format_minutes_short(minutes))),
                 overdue: !done && task.due_date.is_some_and(|due| due < now),
+                has_reminder: reminder_task_ids.contains(&task.id),
+                my_day_today: task
+                    .my_day_date
+                    .is_some_and(|day| crate::date_utils::start_of_day(day) == today_zero),
             }
         })
         .collect()
