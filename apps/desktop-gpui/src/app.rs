@@ -7075,6 +7075,9 @@ impl OrbitApp {
             .gap(px(4.))
             .child(header)
             .when_some(chips, |column, chips| column.child(chips))
+            // A6：今日上下文条在列表/表格/看板/矩阵四视图共用（Tauri 放在
+            // 视图分支之前；GPUI 各视图共用 card_header，挂这里一次覆盖）。
+            .child(self.today_strip(&p))
     }
 
     /// 快速添加右侧四个弹层（日期 / 提醒 / 优先级 / 项目）。
@@ -7395,7 +7398,7 @@ impl OrbitApp {
                 .into_any_element()
         };
 
-        let mut card = widgets::card(&p)
+        let card = widgets::card(&p)
             .flex()
             .flex_col()
             .flex_1()
@@ -7410,7 +7413,7 @@ impl OrbitApp {
                         }))
                         .into_any_element()],
             ));
-        card = card.child(self.today_strip(&p));
+        // 今日条由共享 card_header 统一挂载（A6），列表卡不再重复。
         card.child(self.column_header(&p, TableLayout::List))
             .child(body)
             .into_any_element()
@@ -10084,6 +10087,7 @@ impl OrbitApp {
             .flex_1()
             .min_w_0()
             .child(header)
+            .child(self.today_strip(&p))
             .child(weekdays)
             .child(
                 div()
@@ -10388,6 +10392,7 @@ impl OrbitApp {
             .min_w_0()
             .min_h_0()
             .child(header)
+            .child(self.today_strip(&p))
             .child(weekdays)
             .child(
                 div()
@@ -10692,6 +10697,7 @@ impl OrbitApp {
                 }),
             )
             .child(header)
+            .child(self.today_strip(&p))
             .child(span_bar)
             .child(day_header)
             .child(scroll);
@@ -11092,6 +11098,7 @@ impl OrbitApp {
             .min_w_0()
             .min_h_0()
             .child(header)
+            .child(self.today_strip(&p))
             .child(
                 div()
                     .flex_1()
@@ -11290,6 +11297,7 @@ impl OrbitApp {
             .min_w_0()
             .min_h_0()
             .child(header)
+            .child(self.today_strip(&p))
             .child(div().flex_1().min_h_0().child(body));
         div()
             .flex()
