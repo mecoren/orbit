@@ -992,7 +992,8 @@ impl TableView {
             .px(px(SPACE_XL))
             .cursor_pointer()
             .when(selected, move |style| style.bg(p.accent_soft()))
-            .hover(move |style| style.bg(p.hover))
+            // Argus：选中行 hover 保持选中底（不叠中性 hover，否则选中态被盖掉）。
+            .hover(move |style| if selected { style } else { style.bg(p.hover) })
             .children(cells)
             .when(context, move |row| {
                 row.child(
@@ -1291,9 +1292,8 @@ impl TableView {
             .h(px(HEADER_HEIGHT))
             .w_full()
             .px(px(SPACE_XL))
-            .bg(p.layer)
-            .border_b_1()
-            .border_color(p.stroke)
+            // Argus：表头底与行分隔线都取透明 token（table_head/table_row_border
+            // = layer/stroke opacity 0），不另铺亮带与 1px 线。
             .text_size(crate::theme::font(FONT_XS))
             .font_weight(crate::theme::body_weight())
             .text_color(p.muted)
@@ -1352,15 +1352,7 @@ impl TableView {
         let width = self.width(column);
         let sort = column.sort_key();
         let active = sort.is_some_and(|key| self.sort_key == key);
-        let arrow = if active {
-            if self.sort_dir == SortDir::Desc {
-                " ↓"
-            } else {
-                " ↑"
-            }
-        } else {
-            ""
-        };
+        let desc = self.sort_dir == SortDir::Desc;
         let palette = *p;
         let app = self.app.clone();
         let mut cell = div()
@@ -1376,12 +1368,27 @@ impl TableView {
             cell = cell
                 .cursor_pointer()
                 .rounded(px(4.))
+                // Argus 排序列：文字 ink + 500，箭头为 12px chevron 图标。
+                .when(active, |style| {
+                    style
+                        .text_color(palette.ink)
+                        .font_weight(FontWeight::MEDIUM)
+                })
                 .hover(move |style| style.text_color(palette.ink))
                 .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                     let _ = app.update(cx, |app, cx| app.set_sort_public(key.key(), cx));
                 }))
                 .child(column.label())
-                .child(arrow);
+                .when(active, |cell| {
+                    cell.child(widgets::glyph(
+                        if desc {
+                            widgets::icons::CHEVRON_DOWN
+                        } else {
+                            widgets::icons::CHEVRON_UP
+                        },
+                        12.,
+                    ))
+                });
         } else {
             cell = cell.child(column.label());
         }
@@ -1556,15 +1563,7 @@ impl TableView {
     ) -> AnyElement {
         let palette = *p;
         let active = self.sort_key == key;
-        let arrow = if active {
-            if self.sort_dir == SortDir::Desc {
-                " ↓"
-            } else {
-                " ↑"
-            }
-        } else {
-            ""
-        };
+        let desc = self.sort_dir == SortDir::Desc;
         let app = self.app.clone();
         let cell = div()
             .id(label)
@@ -1574,13 +1573,27 @@ impl TableView {
             .pl(px(indent))
             .cursor_pointer()
             .rounded(px(4.))
+            .when(active, |style| {
+                style
+                    .text_color(palette.ink)
+                    .font_weight(FontWeight::MEDIUM)
+            })
             .hover(move |style| style.text_color(palette.ink))
             .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                 let key = key.key();
                 let _ = app.update(cx, |app, cx| app.set_sort_public(key, cx));
             }))
             .child(label)
-            .child(arrow);
+            .when(active, |cell| {
+                cell.child(widgets::glyph(
+                    if desc {
+                        widgets::icons::CHEVRON_DOWN
+                    } else {
+                        widgets::icons::CHEVRON_UP
+                    },
+                    12.,
+                ))
+            });
         match width {
             Some(width) => cell.w(px(width)).flex_shrink_0(),
             None => cell.flex_1().min_w_0(),

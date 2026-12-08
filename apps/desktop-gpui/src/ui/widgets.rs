@@ -534,6 +534,7 @@ pub mod icons {
     pub const CHECK: &str = "icons/check.svg";
     pub const X: &str = "icons/x.svg";
     pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
+    pub const CHEVRON_UP: &str = "icons/chevron-up.svg";
     pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
     pub const CHEVRONS_UP_DOWN: &str = "icons/chevrons-up-down.svg";
     pub const MORE: &str = "icons/ellipsis.svg";
