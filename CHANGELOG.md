@@ -25,6 +25,31 @@
 
 ## [Unreleased]
 
+### 新增：GPUI 18q 后置项清零——Argus 同版运行时与 11 项长尾收口（2026-12-08）
+
+计划、差距表与证据：[`docs/18q-gpui-retained-parity-plan.md`](docs/18q-gpui-retained-parity-plan.md)。
+
+- **Argus 同版运行时**：vendor `gpui-pre` 0.3.15 + `gpui-pre-windows`（Apache-2.0，
+  保留 `ARGUS-PATCHES.md`），`[patch.crates-io]` 指向本地路径——解锁视觉变换
+  （`with_visual_transform` / `Style::paint_transform`）、文本测量跨帧缓存与滚轮
+  滑行 glide；适配新增 `ScrollDelta::Pages`。
+- **11 项后置全清**：侧栏改单条 3×16 共享滑动指示条（250ms `ease_move`，去侧栏
+  宽度补间）；表格右键行 1px `selection` 描边（菜单 `on_close` 清态）；列宽双击
+  复位 700ms accent wash + 边缘静止 700ms 提示；FLIP 补 `place()/quiet()` 且行归位
+  与页面入场改 `paint_transform`（布局/命中测试不随绘制移动）；`toggle_with(disabled)`
+  禁用态；WinRT `UISettings` 系统强调色（亮 AccentDark1 / 暗 AccentLight2，外观页
+  「跟随系统强调色」开关，自选强调色优先）；select 改 Argus listbox（行 32 / 选中
+  3×16 强调条 / 键盘 + 点外关闭 / 上下翻转 / 167ms 展开，独立 `SelectHost`）；
+  自绘滚动条（10px 槽 / 4px 拇指 / 轨道按压 87.5% 翻页 + 250/50ms 连翻 + wheel
+  glide）接线列表/表格/议程/回收站；右键「设置提醒」相对档子菜单；设置-日历
+  「更新三年」（core `fetch_holiday_range`）。
+- **观感细节**：确认弹层由 6px 位移近似改为 Argus `dialogs/presence.rs` 的
+  96%→100% 真缩放（250ms settle + 前 83ms 淡入 / 退场 167ms）。
+- **验收**：check/clippy/fmt 0；`pure_logic` **67 ×2**；几何 ×2 不漂移；release
+  58,395,136 B；截图 **57/57**（新增禁用开关/select listbox/右键提醒菜单/表格右键
+  描边四景）；20k 首帧中位 **237ms** / WS 88.2–88.6MB / 滚动 p95 **0.525–0.618ms**，
+  50k 首帧中位 **242ms** / WS 112.3–112.5MB / p95 0.583–0.917ms（均不劣于 18p 基线）。
+
 ### 调整：GPUI 18p 最终交付——Argus 同版工具链与三路审计收口（2026-12-08）
 
 计划、差距表与证据：[`docs/18p-gpui-final-delivery-plan.md`](docs/18p-gpui-final-delivery-plan.md)。

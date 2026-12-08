@@ -123,7 +123,8 @@ $scenarios = @(
     @{ Name = "53-about-components-detail"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components"; ORBIT_START_COMPONENT_DETAIL = "1" } },
     @{ Name = "54-appearance-accent-locked"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "appearance"; ORBIT_START_ACCENT_LOCKED = "1" } },
     @{ Name = "55-table-select-listbox"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "table"; ORBIT_START_SELECT = "1" } },
-    @{ Name = "56-task-menu-reminder"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_TASK_MENU = "1" } }
+    @{ Name = "56-task-menu-reminder"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_TASK_MENU = "1" } },
+    @{ Name = "57-table-task-menu-border"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "table"; ORBIT_START_TASK_MENU = "1" } }
 )
 
 $ok = 0
