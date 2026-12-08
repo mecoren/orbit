@@ -24,7 +24,7 @@ use crate::state::{SortDir, SortKey, TODO_ACCENT};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem};
 use crate::ui::select::{SelectOption, select_button};
-use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_XL, SPACE_XS};
+use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_MD, SPACE_XS};
 use crate::ui::widgets;
 
 /// 表头高度（Argus 表格表头 30）。
@@ -386,10 +386,7 @@ impl TableView {
     fn column_places_from(&self, origin: f32) -> HashMap<Column, f32> {
         let mut places = HashMap::new();
         let mut x = origin;
-        for (index, column) in self.visible_columns().into_iter().enumerate() {
-            if index > 0 {
-                x += SPACE_MD;
-            }
+        for column in self.visible_columns() {
             places.insert(column, x);
             x += self.width(column);
         }
@@ -429,10 +426,7 @@ impl TableView {
         let mut x = 0.;
         let mut dragged = (0., 0.);
         let mut target = (0., 0.);
-        for (index, item) in self.visible_columns().into_iter().enumerate() {
-            if index > 0 {
-                x += SPACE_MD;
-            }
+        for item in self.visible_columns() {
             let width = self.width(item);
             let span = (x, x + width);
             if item == drag.column {
@@ -849,8 +843,8 @@ impl TableView {
                             .text_size(crate::theme::font(13.))
                             .text_color(color)
                             .child(name.clone());
-                        let cell = div().w(px(width)).flex_shrink_0();
-                        if crate::logic::text_likely_truncated(&name, width, 13.) {
+                        let cell = div().w(px(width)).flex_shrink_0().px(px(10.));
+                        if crate::logic::text_likely_truncated(&name, width - 20., 13.) {
                             cell.child(crate::ui::tooltip::trigger_styled(
                                 ("table-tip-project", task_id as usize),
                                 name,
@@ -866,6 +860,7 @@ impl TableView {
                     None => div()
                         .w(px(width))
                         .flex_shrink_0()
+                        .px(px(10.))
                         .truncate()
                         .text_size(crate::theme::font(13.))
                         .text_color(p.muted)
@@ -910,10 +905,10 @@ impl TableView {
                             );
                         }
                     }
-                    let cell = div().w(px(width)).flex_shrink_0();
+                    let cell = div().w(px(width)).flex_shrink_0().px(px(10.));
                     let truncated = labels.len() > 2
                         || labels.iter().any(|(name, _)| {
-                            crate::logic::text_likely_truncated(name, width / 2., 12.)
+                            crate::logic::text_likely_truncated(name, (width - 20.) / 2., 12.)
                         });
                     if truncated {
                         let tip: SharedString = labels
@@ -937,6 +932,7 @@ impl TableView {
                 Column::Duration => div()
                     .w(px(width))
                     .flex_shrink_0()
+                    .px(px(10.))
                     .truncate()
                     .text_size(crate::theme::font(FONT_XS))
                     .text_color(if duration_text.is_some() {
@@ -1033,10 +1029,10 @@ impl TableView {
             .relative()
             .flex()
             .items_center()
-            .gap(px(SPACE_MD))
+            .gap(px(0.))
             .h(px(ROW_HEIGHT))
             .w_full()
-            .px(px(SPACE_XL))
+            .px(px(6.))
             .cursor_pointer()
             .when(selected, move |style| style.bg(p.accent_soft()))
             // Argus：选中行 hover 保持选中底（不叠中性 hover，否则选中态被盖掉）。
@@ -1335,10 +1331,10 @@ impl TableView {
         let mut header = div()
             .flex()
             .items_center()
-            .gap(px(SPACE_MD))
+            .gap(px(0.))
             .h(px(HEADER_HEIGHT))
             .w_full()
-            .px(px(SPACE_XL))
+            .px(px(6.))
             // Argus：表头底与行分隔线都取透明 token（table_head/table_row_border
             // = layer/stroke opacity 0），不另铺亮带与 1px 线。
             .text_size(crate::theme::font(FONT_XS))
@@ -1410,6 +1406,7 @@ impl TableView {
             .gap(px(SPACE_XS))
             .w(px(width))
             .flex_shrink_0()
+            .px(px(10.))
             .truncate();
         if let Some(key) = sort {
             cell = cell
@@ -1617,7 +1614,8 @@ impl TableView {
             .flex()
             .items_center()
             .gap(px(SPACE_XS))
-            .pl(px(indent))
+            .px(px(10.))
+            .pl(px(indent + 10.))
             .cursor_pointer()
             .rounded(px(4.))
             .when(active, |style| {
@@ -1662,6 +1660,7 @@ fn date_cell(
     let mut cell = div()
         .w(px(width))
         .flex_shrink_0()
+        .px(px(10.))
         .flex()
         .items_center()
         .gap(px(SPACE_XS))
