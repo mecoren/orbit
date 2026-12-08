@@ -69,7 +69,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18a-1_UI功能面台账-应用壳.md](18a-1-ui-parity-inventory-shell.md) | 复刻功能面台账（应用壳 / 标题栏 / 全局浮层 / 系统集成），逐文件逐行为 |
 | [18a-2_UI功能面台账-待办内容.md](18a-2-ui-parity-inventory-content.md) | 复刻功能面台账（侧栏 / 列表 / 看板 / 日历 / 表格 / 矩阵 / 详情 / 快加 / 回收站 / 统计 / 回顾） |
 | [18a-3_UI功能面台账-设置与页面.md](18a-3-ui-parity-inventory-settings.md) | 复刻功能面台账（设置页 30 个 section / 关于 / 同步恢复 / 解锁） |
-| [18b_GPUI-Kit-API映射手册.md](18b-gpui-kit-api-map.md) | React/Tailwind → GPUI Kit 0.11 施工图：入口/标题栏/布局/组件/主题/状态/动画/测试/已知坑 |
+| [18b_GPUI-Kit-API映射手册.md](18b-gpui-kit-api-map.md) | React/Tailwind → GPUI Kit 施工图：入口/标题栏/布局/组件/主题/状态/动画/测试/已知坑（版本口径以 18p 为准：gpui-kit 0.12.0 / gpui-pre 0.3.15 / Rust 1.100） |
 | [18c_后端命令与服务层映射.md](18c-backend-service-map.md) | Tauri 命令 / 应用状态 / 事件 / 持久化路径 → GPUI 服务层映射手册 |
 | [18d_Argus视觉基线复刻方案.md](18d-argus-ui-plan.md) | Argus 设计令牌 / 壳层几何 / 组件规格 / 页面映射 / A0–A9 里程碑与进度 |
 | [18e_Argus视觉对照报告.md](18e-argus-parity-report.md) | 与 Argus 官方截图逐块几何对照、差异清单与测试构建修复 |
@@ -82,6 +82,9 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18l_GPUI全量复刻收口.md](18l-gpui-full-parity-plan.md) | 2026-12-07 R1–R15 全量收口：项目拖拽/右键多选/日历口径、详情开合与分隔条、重复规则、快加 chips、字号五档、同步状态、性能五项 |
 | [18m_GPUI生产就绪收口.md](18m-gpui-production-parity-plan.md) | 2026-12-07 M1–M5：Argus 图标动效/FLIP、写后 reload 去重、Tauri P1/P2 功能面、20k 终验；§2 长尾由 18n 收口 |
 | [18n_GPUI长尾全清.md](18n-gpui-longtail-close.md) | 2026-12-07 晚：F21/F22/F25/F27/F28/F29/F30/K12 + A3/A4/A8/A9 全清（同步账本/主题 CRUD/CSV 进度/快捷图标行/列布局/侧栏调宽/select 原语） |
+| [18o_GPUI最终交付对齐.md](18o-gpui-final-parity-plan.md) | 2026-12-08：页面入场 24px 纵向/Toast 5s、标题栏同步徽标、任务卡头进度线、50k 压测（P7 关闭）、Tauri 布局 × Argus 组件口径裁决表 |
+| [18p_GPUI最终交付.md](18p-gpui-final-delivery-plan.md) | 2026-12-08：对齐 Argus 工具链（gpui-kit 0.12 / Rust 1.100）+ 三路审计 C1–C17/F1–F15 收口；§6.4 登记 11 项后置由 18q 清零 |
+| [18q_GPUI后置项清零.md](18q-gpui-retained-parity-plan.md) | 2026-12-08：18p §6.4 的 11 项全清（共享指示条/右键描边/列 wash/FLIP place/开关 disabled/系统强调色/listbox/文本缓存/滚动条连翻/右键提醒相对档/节假日范围）+ vendor gpui-pre 同版补丁集 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

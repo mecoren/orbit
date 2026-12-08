@@ -120,7 +120,10 @@ $scenarios = @(
     @{ Name = "50-settings-sync-ledger"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "sync"; ORBIT_START_SYNC_LEDGER = "1" } },
     @{ Name = "51-todo-table-columns"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "table"; ORBIT_START_TABLE_LAYOUT = "1" } },
     @{ Name = "52-settings-diagnostics-mica"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "diagnostics" } },
-    @{ Name = "53-about-components-detail"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components"; ORBIT_START_COMPONENT_DETAIL = "1" } }
+    @{ Name = "53-about-components-detail"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "components"; ORBIT_START_COMPONENT_DETAIL = "1" } },
+    @{ Name = "54-appearance-accent-locked"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "appearance"; ORBIT_START_ACCENT_LOCKED = "1" } },
+    @{ Name = "55-table-select-listbox"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "table"; ORBIT_START_SELECT = "1" } },
+    @{ Name = "56-task-menu-reminder"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_TASK_MENU = "1" } }
 )
 
 $ok = 0
@@ -129,7 +132,7 @@ foreach ($scenario in $scenarios) {
     if ($Only -ne "" -and -not $scenario.Name.StartsWith($Only)) { continue }
     Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 700
-    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_START_MENU, Env:\ORBIT_START_TOOLTIP, Env:\ORBIT_START_TOAST, Env:\ORBIT_START_FOCUS, Env:\ORBIT_START_BATCH, Env:\ORBIT_START_CONFIRM, Env:\ORBIT_START_THEME_EDITOR, Env:\ORBIT_START_SYNC_LEDGER, Env:\ORBIT_START_TABLE_LAYOUT, Env:\ORBIT_START_COMPONENT_DETAIL, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
+    Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_START_MENU, Env:\ORBIT_START_TOOLTIP, Env:\ORBIT_START_TOAST, Env:\ORBIT_START_FOCUS, Env:\ORBIT_START_BATCH, Env:\ORBIT_START_CONFIRM, Env:\ORBIT_START_THEME_EDITOR, Env:\ORBIT_START_SYNC_LEDGER, Env:\ORBIT_START_TABLE_LAYOUT, Env:\ORBIT_START_COMPONENT_DETAIL, Env:\ORBIT_START_ACCENT_LOCKED, Env:\ORBIT_START_SELECT, Env:\ORBIT_START_TASK_MENU, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
     $env:ORBIT_DATA_DIR = $dataPath
     $env:ORBIT_OPAQUE_WINDOW = "1"
     $env:RUST_LOG = "error"

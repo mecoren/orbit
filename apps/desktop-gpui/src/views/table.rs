@@ -183,6 +183,8 @@ pub struct TableView {
     edge_seq: u64,
     /// 已展示的列宽提示宿主 seq（离场按 seq 收起）。
     edge_tooltip: Option<u64>,
+    /// 截图辅助：`ORBIT_START_SELECT=1` 启动后展开一次排序 listbox。
+    select_probed: bool,
 }
 
 impl TableView {
@@ -219,6 +221,7 @@ impl TableView {
             edge: None,
             edge_seq: 0,
             edge_tooltip: None,
+            select_probed: false,
         }
     }
 
@@ -701,11 +704,43 @@ impl TableView {
 }
 
 impl Render for TableView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
+        // 截图辅助：启动后以合成锚点展开排序 listbox（C14 视觉证据）。
+        if !self.select_probed
+            && std::env::var("ORBIT_START_SELECT").is_ok_and(|value| value == "1")
+        {
+            self.select_probed = true;
+            let options: Vec<SelectOption> = SortKey::ALL
+                .iter()
+                .map(|key| SelectOption::new(key.label(), *key == self.sort_key))
+                .collect();
+            let selected = options
+                .iter()
+                .position(|option| option.checked)
+                .unwrap_or(0);
+            let app = self.app.clone();
+            let on_pick = move |index: usize, _window: &mut Window, cx: &mut App| {
+                let key = SortKey::ALL[index].key();
+                let _ = app.update(cx, |app, cx| app.set_sort_key_public(key, cx));
+            };
+            crate::ui::select::open_global(
+                Bounds {
+                    origin: point(px(1000.), px(112.)),
+                    size: size(px(90.), px(24.)),
+                },
+                options,
+                selected,
+                std::rc::Rc::new(on_pick),
+                window,
+                cx,
+            );
+            cx.notify();
+        }
         let body: AnyElement = if self.rows.is_empty() {
             empty_state(&p)
         } else {
+            let content_height: f32 = self.sizes.iter().map(|size| f32::from(size.height)).sum();
             let list = v_virtual_list(
                 cx.entity(),
                 "table-rows",
@@ -730,11 +765,10 @@ impl Render for TableView {
                     cx.entity().entity_id(),
                 ))
                 .child(list)
-                .child(crate::ui::scrollbar::scrollbar(
-                    "table-scrollbar",
-                    &self.scroll,
-                    p.dark,
-                ))
+                .child(
+                    crate::ui::scrollbar::scrollbar("table-scrollbar", &self.scroll, p.dark)
+                        .content(px(content_height)),
+                )
                 .into_any_element()
         };
 

@@ -40,17 +40,17 @@
 
 | # | 后置项 | 现状（file:line） | 处置 | 状态 |
 | --- | --- | --- | --- | --- |
-| C5 | 侧栏共享滑动指示条/折叠栏 | `ui/shell.rs:127` 每行自绘静态 3px 条；rail 已有（`app.rs:6493`） | 行 bounds 注册表（`on_prepaint`，按 label 键）+ 容器 top；单条 3×16 指示条经 250ms `ease_move` 滑动；rail 同步。**另按 Argus `layout.rs:142-147`（侧栏宽度无过渡）去掉 orbit 现有 250ms 宽插值，改即时改宽**，只保留指示条动画 | ⬜ |
-| C6 | 表格右键行 1px 描边 | `views/table.rs:645` 只开菜单 | `context_row` 状态 + 行内 absolute 1px `selection` 描边（Argus `tables/body.rs:453-497`）；`MenuHost` 增 `on_close` 钩子清态 | ⬜ |
-| C7 | 列复位 wash + 拖拽提示 | `views/table.rs:862` 双击仅改宽 | 700ms wash（前 15% ease_out 点亮、后 85% ease_in 淡出；border accent 0.5 / bg accent 0.12，Argus `header.rs:291-336`）；静止 700ms 列宽提示（160ms 淡入） | ⬜ |
-| C9 | FLIP `place()` | `ui/flip.rs` 只有 `moved/offset` | 补 `place()/quiet()` + 单测（Argus `frontend/flip.rs:57-82`）；行渲染由 `.top()` 改 `paint_transform`（不改变布局与命中测试） | ⬜ |
-| C10 | 开关 disabled | `ui/toggle.rs:15` 无 disabled | 增 `disabled` 参数走 `inert`（Argus `widgets.rs:1078`） | ⬜ |
-| C12 | 系统强调色接管 | `theme.rs:44` 只接用户覆盖 | WinRT `UISettings`（亮=AccentDark1 / 暗=AccentLight2，Argus `crates/argus-core/src/theme.rs:19`）；外观页加「跟随系统强调色」开关，默认开，用户预设优先 | ⬜ |
-| C14 | select listbox 形态 | `ui/select.rs` 复用 MenuHost（行 30） | 新自绘 listbox（行 32 / 内边距 4 / r8 / solid flyout / stroke_strong；展开 167ms ease_out、收起 83ms；选中左 3×16 强调条；↑↓/Home/End/Enter/Space/Esc/Tab、点外关闭、上下翻转；Argus `widgets.rs:1618-1720`），`select_button` 签名不变 | ⬜ |
-| C15 | dirty-region/文本缓存 | 无机制（行级缓存已有） | vendor gpui-pre 带入 `TextLayoutInner::cached_size` 跨帧测量缓存（ARGUS-PATCHES.md）；以 20k/50k 实测复验 | ⬜ |
-| C16 | 滚动条按住连翻 | gpui-base 轨道单击单跳；虚拟列表无可见滚动条 | 移植 Argus `frontend/scrollbar.rs`（10px 槽/4px 拇指/hover 6px/最短 17px；轨道按压 87.5% 翻页，250ms 后每 50ms 连翻；水平/轨下变体）；接线主列表/表格/议程/回收站/详情/设置等 | ⬜ |
-| F3 | 右键「设置提醒」相对档 | `app.rs:~4250` 只开完整 picker | 子菜单复用详情档位：结束时 / 截止当天 09:00 / 截止前 1h·30m·15m（无截止时禁用）+「自定义…」；新增 `service::set_reminder_ms` 写路径 | ⬜ |
-| F4 | 节假日范围批量补写 | 仅按年 `settings.rs:876-905` | 接 core `holiday_api::fetch_holiday_range(pool, year-1, year+1)`，加「更新三年」按钮 + 结果 Toast | ⬜ |
+| C5 | 侧栏共享滑动指示条/折叠栏 | `ui/shell.rs:127` 每行自绘静态 3px 条；rail 已有（`app.rs:6493`） | 行 bounds 注册表（`on_prepaint`，按 label 键）+ 容器 top；单条 3×16 指示条经 250ms `ease_move` 滑动；rail 同步。**另按 Argus `layout.rs:142-147`（侧栏宽度无过渡）去掉 orbit 现有 250ms 宽插值，改即时改宽**，只保留指示条动画 | ✅ `8709055` |
+| C6 | 表格右键行 1px 描边 | `views/table.rs:645` 只开菜单 | `context_row` 状态 + 行内 absolute 1px `selection` 描边（Argus `tables/body.rs:453-497`）；`MenuHost` 增 `on_close` 钩子清态 | ✅ `8709055` |
+| C7 | 列复位 wash + 拖拽提示 | `views/table.rs:862` 双击仅改宽 | 700ms wash（前 15% ease_out 点亮、后 85% ease_in 淡出；border accent 0.5 / bg accent 0.12，Argus `header.rs:291-336`）；静止 700ms 列宽提示（160ms 淡入） | ✅ `8709055` |
+| C9 | FLIP `place()` | `ui/flip.rs` 只有 `moved/offset` | 补 `place()/quiet()` + 单测（Argus `frontend/flip.rs:57-82`）；行渲染由 `.top()` 改 `paint_transform`（不改变布局与命中测试） | ✅ `521a4ff`（vendor `254b83e`） |
+| C10 | 开关 disabled | `ui/toggle.rs:15` 无 disabled | 增 `disabled` 参数走 `inert`（Argus `widgets.rs:1078`） | ✅ `1ce9639` |
+| C12 | 系统强调色接管 | `theme.rs:44` 只接用户覆盖 | WinRT `UISettings`（亮=AccentDark1 / 暗=AccentLight2，Argus `crates/argus-core/src/theme.rs:19`）；外观页加「跟随系统强调色」开关，默认开，用户预设优先 | ✅ `1ce9639` |
+| C14 | select listbox 形态 | `ui/select.rs` 复用 MenuHost（行 30） | 新自绘 listbox（行 32 / 内边距 4 / r8 / solid flyout / stroke_strong；展开 167ms ease_out、收起 83ms；选中左 3×16 强调条；↑↓/Home/End/Enter/Space/Esc/Tab、点外关闭、上下翻转；Argus `widgets.rs:1618-1720`），`select_button` 签名不变 | ✅ `1ce9639` |
+| C15 | dirty-region/文本缓存 | 无机制（行级缓存已有） | vendor gpui-pre 带入 `TextLayoutInner::cached_size` 跨帧测量缓存（ARGUS-PATCHES.md）；以 20k/50k 实测复验 | ✅ `254b83e`（性能证据见 §6.3） |
+| C16 | 滚动条按住连翻 | gpui-base 轨道单击单跳；虚拟列表无可见滚动条 | 移植 Argus `frontend/scrollbar.rs`（10px 槽/4px 拇指/hover 6px/最短 17px；轨道按压 87.5% 翻页，250ms 后每 50ms 连翻；水平/轨下变体）；接线主列表/表格/议程/回收站/详情/设置等 | ✅ `bd0ff79`（详情/设置为库条，视觉同源） |
+| F3 | 右键「设置提醒」相对档 | `app.rs:~4250` 只开完整 picker | 子菜单复用详情档位：结束时 / 截止当天 09:00 / 截止前 1h·30m·15m（无截止时禁用）+「自定义…」；新增 `service::set_reminder_ms` 写路径 | ✅ `0120ca8` |
+| F4 | 节假日范围批量补写 | 仅按年 `settings.rs:876-905` | 接 core `holiday_api::fetch_holiday_range(pool, year-1, year+1)`，加「更新三年」按钮 + 结果 Toast | ✅ `0120ca8` |
 
 ### 2.2 结构性差距（本轮新发现）
 
@@ -157,7 +157,14 @@
 
 | 阶段 | 提交 | 内容 |
 | --- | --- | --- |
-| Q0 | | |
+| Q0 | `e7901f2` | 本文件入库 + §1 基线（check 7.21s / pure_logic 65 / geometry OK） |
+| Q1 | `254b83e` | vendor gpui-pre 0.3.15 + gpui-pre-windows（Argus 同版补丁集）+ ScrollDelta::Pages 适配 |
+| Q1 | `521a4ff` | FLIP place/quiet + paint_transform 行归位/页面入场；确认弹层 96%→100% 真缩放 |
+| Q2 | `8709055` | 侧栏共享滑动指示条（去宽度补间）+ 表格右键 1px 描边 + 列复位 700ms wash/边缘提示 |
+| Q3 | `1ce9639` | toggle disabled；系统强调色（WinRT UISettings + 外观开关）；select 改 Argus listbox |
+| Q4 | `bd0ff79` | 移植 Argus 自绘滚动条（轨道按压连翻）+ wheel glide；接线列表/表格/议程/回收站 |
+| Q5 | `0120ca8` | 右键提醒相对档；节假日「更新三年」 |
+| Q6 | `036c728` | reminder_presets 移入 logic + 纯函数用例（pure_logic 67） |
 
 ## 6. 验收证据
 

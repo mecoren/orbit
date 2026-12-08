@@ -714,6 +714,8 @@ pub struct OrbitApp {
     geometry_probed: bool,
     /// 截图辅助：`ORBIT_START_MENU=more` 启动后打开页签「⋯」菜单，只开一次。
     menu_probed: bool,
+    /// 截图辅助：`ORBIT_START_TASK_MENU=1` 启动后打开首条任务右键菜单（F3 档位）。
+    task_menu_probed: bool,
     /// 截图辅助：`ORBIT_START_TOOLTIP=1` 启动后展示一次 Argus 提示浮层。
     tooltip_probed: bool,
     /// 根级日期/时间选择器（任务截止日期、任务提醒共用）。
@@ -1033,6 +1035,7 @@ impl OrbitApp {
             trash_anchor: None,
             geometry_probed: false,
             menu_probed: false,
+            task_menu_probed: false,
             tooltip_probed: false,
             date_picker,
             picker_target: None,
@@ -7346,6 +7349,7 @@ impl OrbitApp {
         } else {
             let rows_for_render = rows.clone();
             let sizes = self.visible_row_sizes();
+            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             let list = v_virtual_list(
                 cx.entity(),
                 "list-rows",
@@ -7363,7 +7367,8 @@ impl OrbitApp {
             // C16：Argus 自绘滚动条（虚拟列表本身不画条），轨道按压 87.5% 翻页 +
             // 250ms 后每 50ms 连翻；滚轮 capture 阶段走 glide（Argus 同款）。
             let list_scrollbar =
-                crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark);
+                crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark)
+                    .content(px(content_height));
             div()
                 .flex_1()
                 .min_h_0()
@@ -11230,6 +11235,7 @@ impl OrbitApp {
                     })
                     .collect::<Vec<_>>(),
             );
+            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             let list = v_virtual_list(
                 cx.entity(),
                 "calendar-agenda-rows",
@@ -11253,11 +11259,14 @@ impl OrbitApp {
                     cx.entity().entity_id(),
                 ))
                 .child(list)
-                .child(crate::ui::scrollbar::scrollbar(
-                    "agenda-scrollbar",
-                    &self.agenda_scroll,
-                    p.dark,
-                ))
+                .child(
+                    crate::ui::scrollbar::scrollbar(
+                        "agenda-scrollbar",
+                        &self.agenda_scroll,
+                        p.dark,
+                    )
+                    .content(px(content_height)),
+                )
                 .into_any_element()
         };
 
@@ -12045,6 +12054,7 @@ impl OrbitApp {
                     .collect::<Vec<_>>(),
             );
             let tasks_for_render = tasks.clone();
+            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             let list = v_virtual_list(
                 cx.entity(),
                 "trash-rows",
@@ -12068,11 +12078,10 @@ impl OrbitApp {
                     cx.entity().entity_id(),
                 ))
                 .child(list)
-                .child(crate::ui::scrollbar::scrollbar(
-                    "trash-scrollbar",
-                    &self.trash_scroll,
-                    p.dark,
-                ))
+                .child(
+                    crate::ui::scrollbar::scrollbar("trash-scrollbar", &self.trash_scroll, p.dark)
+                        .content(px(content_height)),
+                )
                 .into_any_element()
         };
 
@@ -13755,6 +13764,16 @@ impl Render for OrbitApp {
                     });
                     cx.notify();
                 }
+            }
+        }
+        if !self.task_menu_probed
+            && self.phase == Phase::Ready
+            && std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1")
+        {
+            self.task_menu_probed = true;
+            if let Some(task) = self.visible_tasks().first().cloned() {
+                let task_id = task.id;
+                self.open_task_menu(task_id, point(px(420.), px(220.)), window, cx);
             }
         }
         if !self.menu_probed

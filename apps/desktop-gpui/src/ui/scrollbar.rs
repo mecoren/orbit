@@ -87,6 +87,8 @@ pub(crate) struct Scrollbar {
     /// A horizontal bar in its own rail just below this scroller (the process
     /// table's `.hscroll`), rather than over the scroller's bottom edge.
     rail_below: Option<ScrollHandle>,
+    /// 内容总长（虚拟列表不写 `ScrollHandle::max_offset`，由调用方按行高合计下发）。
+    content: Option<Pixels>,
     dark: bool,
 }
 
@@ -100,19 +102,46 @@ pub(crate) fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, dark: b
         border: px(0.),
         view: None,
         rail_below: None,
+        content: None,
         dark,
     }
 }
 
 impl Scrollbar {
+    /// 内容总长（虚拟列表可滚动高度的来源；不设则读 `ScrollHandle::max_offset`）。
+    pub fn content(mut self, length: Pixels) -> Self {
+        self.content = Some(length);
+        self
+    }
+
     fn geometry(&self) -> Option<Geometry> {
         let viewport = self.handle.bounds();
-        let max = self.handle.max_offset();
-        let offset = self.handle.offset();
         let border = self.border;
+        let offset = self.handle.offset();
+        // 虚拟列表只更新 offset/bounds，不写 max_offset：用内容总长推算。
+        let explicit_max = |extent: Pixels| -> Pixels {
+            match self.content {
+                Some(content) => (content - extent - border * 2.).max(px(0.)),
+                None => px(0.),
+            }
+        };
         let (length, max, offset) = match self.axis {
-            Axis::Vertical => (viewport.size.height, max.y, -offset.y),
-            Axis::Horizontal => (viewport.size.width, max.x, -offset.x),
+            Axis::Vertical => (
+                viewport.size.height,
+                match self.content {
+                    Some(_) => explicit_max(viewport.size.height),
+                    None => self.handle.max_offset().y,
+                },
+                -offset.y,
+            ),
+            Axis::Horizontal => (
+                viewport.size.width,
+                match self.content {
+                    Some(_) => explicit_max(viewport.size.width),
+                    None => self.handle.max_offset().x,
+                },
+                -offset.x,
+            ),
         };
         // Chromium shows no bar for an overflow under half a pixel either.
         if max < px(0.5) || length <= px(0.) {
