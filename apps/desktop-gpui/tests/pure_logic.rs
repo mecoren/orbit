@@ -691,6 +691,24 @@ fn sort_title_is_case_insensitive_and_ties_created_desc() {
 }
 
 #[test]
+fn daily_activity_buckets_created_and_done_by_local_day() {
+    let today = orbit_gpui::date_utils::start_of_day(local_ms(2026, 12, 9, 12, 0));
+    let mut today_task = timeline_task(1, None, None, None);
+    today_task.created_at = local_ms(2026, 12, 9, 9, 0);
+    let mut oldest = timeline_task(2, None, None, None);
+    oldest.created_at = local_ms(2026, 12, 3, 23, 50);
+    let mut outside = timeline_task(3, None, None, None);
+    outside.created_at = local_ms(2026, 11, 1, 10, 0);
+    outside.done = 1;
+    outside.done_at = Some(local_ms(2026, 12, 8, 18, 0));
+
+    let (created, done) = logic::daily_activity(&[today_task, oldest, outside], today);
+    // 下标 0 = 6 天前，6 = 今天；窗口外任务不计。
+    assert_eq!(created, [1, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(done, [0, 0, 0, 0, 0, 1, 0]);
+}
+
+#[test]
 fn timeline_has_time_part_uses_local_wall_clock() {
     assert!(!logic::has_time_part(None));
     assert!(!logic::has_time_part(Some(local_ms(2026, 1, 5, 0, 0))));

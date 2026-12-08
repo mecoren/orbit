@@ -78,6 +78,8 @@ pub struct StatsPage {
     year: Option<i64>,
     /// 首次 [`StatsPage::refresh`] 缓存的连接池，供年份切换与「重试」复用。
     pool: Option<SqlitePool>,
+    /// 热力图铺格缓存（P13：data 换代/切年后重算，不再每帧重建 HashMap）。
+    heatmap_layout: std::cell::RefCell<Option<HeatmapLayout>>,
 }
 
 impl StatsPage {
@@ -92,6 +94,7 @@ impl StatsPage {
             summary: None,
             year: None,
             pool: None,
+            heatmap_layout: std::cell::RefCell::new(None),
         }
     }
 
@@ -150,6 +153,7 @@ impl StatsPage {
                     Ok(data) => {
                         this.data = Some(data);
                         this.error = None;
+                        *this.heatmap_layout.borrow_mut() = None;
                     }
                     Err(error) => this.error = Some(SharedString::from(error)),
                 }
@@ -253,15 +257,20 @@ impl StatsPage {
             .child(year_pick)
             .child(year_button(p, "stats-year-next", "▶", next, cx));
 
-        let mut counts: HashMap<String, i64> = HashMap::with_capacity(data.heatmap.cells.len());
-        for cell in &data.heatmap.cells {
-            counts.insert(cell.date.clone(), cell.count);
+        // P13：铺格只在 data 换代/切年时重算一次（渲染不再逐帧重建 HashMap）。
+        if self.heatmap_layout.borrow().is_none() {
+            let mut counts: HashMap<String, i64> = HashMap::with_capacity(data.heatmap.cells.len());
+            for cell in &data.heatmap.cells {
+                counts.insert(cell.date.clone(), cell.count);
+            }
+            let layout = parse_day(&data.heatmap.start_date)
+                .zip(parse_day(&data.heatmap.end_date))
+                .map(|(start, end)| layout_heatmap(start, end, &counts));
+            *self.heatmap_layout.borrow_mut() = layout;
         }
-        let layout = parse_day(&data.heatmap.start_date)
-            .zip(parse_day(&data.heatmap.end_date))
-            .map(|(start, end)| layout_heatmap(start, end, &counts));
-        let body = match layout {
-            Some(layout) => heatmap_body(p, &layout, cx),
+        let layout = self.heatmap_layout.borrow();
+        let body = match layout.as_ref() {
+            Some(layout) => heatmap_body(p, layout, cx),
             None => div()
                 .py(px(SPACE_XXL))
                 .text_size(crate::theme::font(FONT_XS))

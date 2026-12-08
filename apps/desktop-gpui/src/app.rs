@@ -595,7 +595,9 @@ pub struct OrbitApp {
     /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
-    stats_cache: std::cell::RefCell<Option<(u64, i64, i64, StatsData)>>,
+    stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
+    /// 统计逾期计数的下一条截止时刻（P13：只在此刻失效，不再按分钟桶重算）。
+    stats_until: std::cell::Cell<Option<i64>>,
     /// 快捷视图计数缓存（MyDay/Planned 需扫全量）：键 = (snapshot_rev, today_zero)。
     quick_counts_cache: std::cell::RefCell<Option<(u64, i64, [i64; 8])>>,
     prefs: Prefs,
@@ -1021,6 +1023,7 @@ impl OrbitApp {
             last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
+            stats_until: std::cell::Cell::new(None),
             quick_counts_cache: std::cell::RefCell::new(None),
             prefs,
             keyword: String::new(),
@@ -5562,15 +5565,20 @@ impl OrbitApp {
             return StatsData::default();
         };
         let today_zero = date_utils::start_of_day(self.now_ms());
-        let now_bucket = self.now_ms() / 60_000;
-        if let Some((rev, day, bucket, stats)) = self.stats_cache.borrow().as_ref()
+        let now = self.now_ms();
+        // P13：逾期计数只在下一条截止时刻失效；其余字段随日界/快照代次失效。
+        if let Some(until) = self.stats_until.get()
+            && now >= until
+        {
+            *self.stats_cache.borrow_mut() = None;
+            self.stats_until.set(None);
+        }
+        if let Some((rev, day, stats)) = self.stats_cache.borrow().as_ref()
             && *rev == self.snapshot_rev
             && *day == today_zero
-            && *bucket == now_bucket
         {
             return stats.clone();
         }
-        let now = self.now_ms();
         let mut stats = StatsData {
             total: snapshot.all,
             today_done: 0,
@@ -5583,8 +5591,8 @@ impl OrbitApp {
             projects: snapshot.projects.len() as i64,
             ..Default::default()
         };
+        let day_end = today_zero + DAY_MS;
         for task in &snapshot.tasks {
-            let day_end = today_zero + DAY_MS;
             if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
                 stats.overdue += 1;
             }
@@ -5610,28 +5618,18 @@ impl OrbitApp {
                 stats.priority_counts[index] += 1;
             }
         }
+        // 近 7 天分桶并入同一派生周期（纯函数单遍扫描）。
+        let (created_days, done_days) = logic::daily_activity(&snapshot.tasks, today_zero);
         for offset in (0..7).rev() {
             let day = today_zero - offset * DAY_MS;
-            let next = day + DAY_MS;
             let label = date_utils::format_day_label_at(day, now);
-            let created = snapshot
-                .tasks
-                .iter()
-                .filter(|task| task.created_at >= day && task.created_at < next)
-                .count() as i64;
-            let done = snapshot
-                .tasks
-                .iter()
-                .filter(|task| {
-                    task.done != 0 && task.done_at.is_some_and(|at| at >= day && at < next)
-                })
-                .count() as i64;
+            let index = (6 - offset) as usize;
             stats
                 .daily_created
-                .push((format_weekday(label.as_str()), created));
+                .push((format_weekday(label.as_str()), created_days[index]));
             stats
                 .daily_done
-                .push((format_weekday(label.as_str()), done));
+                .push((format_weekday(label.as_str()), done_days[index]));
         }
         let mut project_rows: Vec<(String, Hsla, i64, i64)> = Vec::new();
         for project in &snapshot.projects {
@@ -5653,8 +5651,9 @@ impl OrbitApp {
         }
         project_rows.sort_by_key(|row| std::cmp::Reverse(row.2));
         stats.project_rows = project_rows.into_iter().take(6).collect();
-        *self.stats_cache.borrow_mut() =
-            Some((self.snapshot_rev, today_zero, now_bucket, stats.clone()));
+        self.stats_until
+            .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+        *self.stats_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, stats.clone()));
         stats
     }
 

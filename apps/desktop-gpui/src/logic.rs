@@ -399,6 +399,36 @@ pub fn next_overdue_boundary(tasks: &[TodoTaskListItem], now: i64) -> Option<i64
         .min()
 }
 
+/// 近 7 天创建/完成分桶（本地日界；下标 0 = 6 天前，6 = 今天）。
+///
+/// 单遍扫描（P13）：统计卡不再为每天各扫两趟全量任务。
+pub fn daily_activity(tasks: &[TodoTaskListItem], today_zero: i64) -> ([i64; 7], [i64; 7]) {
+    let window_start = today_zero - 6 * DAY_MS;
+    let mut created = [0i64; 7];
+    let mut done = [0i64; 7];
+    for task in tasks {
+        let created_day = crate::date_utils::start_of_day(task.created_at);
+        if created_day >= window_start && created_day <= today_zero {
+            let index = ((created_day - window_start) / DAY_MS) as usize;
+            if index < 7 {
+                created[index] += 1;
+            }
+        }
+        if task.done != 0
+            && let Some(at) = task.done_at
+        {
+            let done_day = crate::date_utils::start_of_day(at);
+            if done_day >= window_start && done_day <= today_zero {
+                let index = ((done_day - window_start) / DAY_MS) as usize;
+                if index < 7 {
+                    done[index] += 1;
+                }
+            }
+        }
+    }
+    (created, done)
+}
+
 pub fn build_list_rows(
     tasks: &[TodoTaskListItem],
     selection: Selection,
