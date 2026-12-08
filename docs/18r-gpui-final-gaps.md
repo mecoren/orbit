@@ -43,7 +43,7 @@
 | W1 | 字重档位只写盘不生效，且 UI 仅 3 档 | `theme.rs:26-37` 只有字号缩放；`app.rs:1276-1279` 只刷新设置页；`views/settings.rs:88-89,9302-9309` 三档 | R3：五档 300/400/500/600/700（默认 1）；根 `Font` 取全局基字重；显式 MEDIUM/SEMIBOLD/BOLD 绝对、显式 NORMAL 跟随基字重（Tauri `<html>` 继承语义） | ✅ R3 |
 | G1 | 详情栏宽度区间与 Argus 现行源码不一致 | GPUI `theme.rs:135-138` 248–520；Argus `pages/details.rs:120-133` 300–560 且视口 45% 上限 | R4：300–560 + `min(max, viewport*0.45)`；默认 348 不变 | ✅ R4 |
 | G2 | 表头列与表体单元格整体错位约 120px | 表头尾部是排序 select + 列选择钮 + 28 留白；表体行尾只有收藏 28，`title flex_1` 吃掉差值，导致同一列在表头/表体 x 不同（2026-12-08 截图实测） | R1 一并修复：表头/表体统一 `TRAILING_WIDTH=160` 尾部区，收藏钮在尾部区右对齐 | ✅ `a04b163` |
-| D1 | 账本/文档漂移 | 18q §6.4 漏 X2；18p §6.4 未标 18q 已关闭；18m P7 行未回填；18 §9 进度表过时；根 `AGENTS.md` 无 GPUI 段；README 索引止于 18q | R5 统一回填 | ⬜ |
+| D1 | 账本/文档漂移 | 18q §6.4 漏 X2；18p §6.4 未标 18q 已关闭；18m P7 行未回填；18 §9 进度表过时；根 `AGENTS.md` 无 GPUI 段；README 索引止于 18q | R5 统一回填 | ✅ `6ab0529` |
 
 ## 3. 阶段计划（T0 = 计划批准时刻）
 
@@ -54,8 +54,8 @@
 | R2 X2 截断单元格 Tooltip | T0+3h30min → T0+5h00min | `ui/tooltip.rs` styled 变体 + 420px 换行；标题/项目/标签接提示 | check/clippy/fmt 0；截断估算用例；截图 59；滚动 p95 复测 | `feat(gpui): 表格截断单元格悬停提示` |
 | R3 W1 五档字重全局生效 | T0+5h00min → T0+6h30min | 设置页五档；`theme::set_font_weight_level/body_weight()`；启动与切换即时生效 | check/clippy/fmt 0；档位映射用例；默认档零视觉差；档 0/4 截图 | `feat(gpui): 五档字重全局生效` |
 | R4 G1 详情栏宽度对齐 | T0+6h30min → T0+7h00min | `theme.rs` 300–560 + 45% 视口钳制；拖拽/键盘/落盘共用 | check/clippy/fmt 0；clamp 用例；几何 `details=348` 不漂移 | `fix(gpui): 详情栏宽度对齐 Argus 300–560` |
-| R5 D1 文档与账本回填 | T0+7h00min → T0+8h00min | README/18q/18p/18m/18/CHANGELOG/AGENTS.md/账本 | 互链无死链；无旧状态残留 | `docs(gpui): 18r 终验证据、CHANGELOG 与账本收口` |
-| R6 终验与交付 | T0+8h00min → T0+11h00min | release 重建；60 景截图；20k/50k 各 3 样本；推送 main | O1–O8 全证据；`git log origin/main..HEAD` 为空 | 证据提交 + `git push origin main` |
+| R5 D1 文档与账本回填 | T0+7h00min → T0+8h00min | README/18q/18p/18m/18/CHANGELOG/AGENTS.md/账本 | 互链无死链；无旧状态残留 | `docs(gpui): 18r 文档、CHANGELOG 与账本回填` |
+| R6 终验与交付 | T0+8h00min → T0+11h00min | release 重建；60 景截图；20k/50k 各 3 样本；推送 main | O1–O8 全证据；`git log origin/main..HEAD` 为空 | `docs(gpui): 18r 终验证据、CHANGELOG 与账本收口` + `git push origin main` |
 
 ## 4. 关键实现设计
 
@@ -98,6 +98,7 @@
 | R3 | `f91be0f` | 五档字重全局生效 + 外观页预览 + Markdown 正文 |
 | R4 | `12af9ae` | 详情栏 300–560 + 视口 45% 上限 |
 | R5 | `6ab0529` | 文档/CHANGELOG/账本回填（终验前） |
+| R6 | `a75df78` | 终验证据回填 + `main` 推送（427bf58..a75df78） |
 
 ## 6. 验收证据
 
