@@ -12182,7 +12182,9 @@ impl OrbitApp {
             .min_h_0()
             .child(header)
             .child(self.today_strip(&p))
-            .child(div().flex_1().min_h_0().child(body));
+            // 虚拟列表需要 display:flex 的中间层才能解析 flex_1（裸 div 会让
+            // body 高度塌成 0，议程曾因此整块空白）。
+            .child(div().flex().flex_col().flex_1().min_h_0().child(body));
         div()
             .flex()
             .flex_1()
