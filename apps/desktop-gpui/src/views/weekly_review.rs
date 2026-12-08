@@ -12,9 +12,10 @@
 use std::collections::HashSet;
 
 use chrono::{Datelike, Local, Weekday};
+use gpui_kit::base::v_virtual_list;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, SharedString, Window, div, px,
+    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, SharedString, Window, div, px, size,
 };
 use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
 use sqlx::SqlitePool;
@@ -145,6 +146,10 @@ pub struct WeeklyReviewDialog {
     project_id: Option<i64>,
     step: Step,
     tasks: Vec<TodoTaskListItem>,
+    /// 打开时一次归集的三步桶（P11：渲染不再每帧重扫全量任务）。
+    buckets: Option<logic::WeeklyReviewBuckets>,
+    /// 当前步骤可见列表缓存：键 = (步骤序号, 已处置数)。
+    current_cache: Option<(usize, usize, std::rc::Rc<Vec<TodoTaskListItem>>)>,
     /// 已处置（处理或跳过）的任务 id。
     handled: HashSet<i64>,
     busy: bool,
@@ -162,6 +167,8 @@ impl WeeklyReviewDialog {
             project_id: None,
             step: Step::Overdue,
             tasks: Vec::new(),
+            buckets: None,
+            current_cache: None,
             handled: HashSet::new(),
             busy: false,
             message: None,
@@ -195,6 +202,12 @@ impl WeeklyReviewDialog {
 
     fn open_inner(&mut self, tasks: Vec<TodoTaskListItem>, cx: &mut Context<Self>) {
         self.tasks = tasks;
+        // P11：三步桶在打开时一次归集（原每帧重算两次并复制全部任务）。
+        self.buckets = Some(logic::collect_weekly_review(
+            &self.tasks,
+            chrono::Local::now().timestamp_millis(),
+        ));
+        self.current_cache = None;
         self.handled.clear();
         self.step = Step::Overdue;
         self.busy = false;
@@ -206,30 +219,46 @@ impl WeeklyReviewDialog {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P11：关闭即释放任务/桶/可见列表，不在后台占用整份快照副本。
+            self.tasks.clear();
+            self.buckets = None;
+            self.current_cache = None;
+            self.handled.clear();
             cx.emit(WeeklyReviewEvent::Closed);
             cx.notify();
         }
     }
 
-    fn buckets(&self) -> logic::WeeklyReviewBuckets {
-        logic::collect_weekly_review(&self.tasks, chrono::Local::now().timestamp_millis())
+    fn buckets(&self) -> &logic::WeeklyReviewBuckets {
+        self.buckets.as_ref().expect("周回顾桶在打开时建立")
     }
 
-    fn current_list(&self) -> Vec<TodoTaskListItem> {
-        let buckets = self.buckets();
-        let list = match self.step {
-            Step::Overdue => buckets.overdue,
-            Step::Undated => buckets.undated,
-            Step::Stalled => buckets.stalled,
-        };
-        list.into_iter()
-            .filter(|task| !self.handled.contains(&task.id))
-            .collect()
+    /// 当前步骤可见列表（按 (步骤, 已处置数) 缓存，虚拟列表只读共享引用）。
+    fn current_list_shared(&mut self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
+        let key = (self.step.index(), self.handled.len());
+        if let Some((step, handled, list)) = &self.current_cache
+            && *step == key.0
+            && *handled == key.1
+        {
+            return list.clone();
+        }
+        let buckets = self.buckets.as_ref().expect("周回顾桶在打开时建立");
+        let list: Vec<TodoTaskListItem> = match self.step {
+            Step::Overdue => buckets.overdue.clone(),
+            Step::Undated => buckets.undated.clone(),
+            Step::Stalled => buckets.stalled.clone(),
+        }
+        .into_iter()
+        .filter(|task| !self.handled.contains(&task.id))
+        .collect();
+        let list = std::rc::Rc::new(list);
+        self.current_cache = Some((key.0, key.1, list.clone()));
+        list
     }
 
     fn remaining(&self) -> usize {
         let buckets = self.buckets();
-        [buckets.overdue, buckets.undated, buckets.stalled]
+        [&buckets.overdue, &buckets.undated, &buckets.stalled]
             .into_iter()
             .flatten()
             .filter(|task| !self.handled.contains(&task.id))
@@ -482,7 +511,7 @@ impl Render for WeeklyReviewDialog {
             return div().into_any_element();
         }
         let p = Palette::current(cx);
-        let list = self.current_list();
+        let list = self.current_list_shared();
         let remaining = self.remaining();
         let step_index = self.step.index();
 
@@ -558,16 +587,24 @@ impl Render for WeeklyReviewDialog {
                 )
                 .into_any_element()
         } else {
-            let mut rows = div()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_XXS))
-                .id("weekly-review-list")
-                .max_h(px(320.))
-                .overflow_y_scroll();
-            for task in &list {
-                rows = rows.child(self.row(&p, task, cx));
-            }
+            // P11：虚拟列表只建可见行（原整列表建 Element）。
+            let sizes = std::rc::Rc::new(
+                (0..list.len())
+                    .map(|_| size(px(CARD_WIDTH - 40.), px(ROW_HEIGHT)))
+                    .collect::<Vec<_>>(),
+            );
+            let list_for_rows = list.clone();
+            let rows = v_virtual_list(
+                cx.entity(),
+                "weekly-review-list",
+                sizes,
+                move |this, range, _window, cx| {
+                    range
+                        .map(|index| this.row(&p, &list_for_rows[index], cx))
+                        .collect::<Vec<_>>()
+                },
+            )
+            .max_h(px(320.));
             rows.into_any_element()
         };
         card = card.child(body);

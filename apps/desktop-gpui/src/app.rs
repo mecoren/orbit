@@ -15047,15 +15047,16 @@ impl Render for OrbitApp {
                 window.on_next_frame(move |window, cx| {
                     window.focus(&handle, cx);
                 });
-                // 危险操作冷静期：每 250ms 重绘一次，让「请阅读后果（Ns）」走字。
+                // 危险操作冷静期：「请阅读后果（Ns）」按秒走字即可；1s tick
+                // 而非 250ms，避免弹层期间整树 4 倍重绘（P14 剩余项）。
                 if let Some(hold) = self.confirm.as_ref().map(|confirm| confirm.hold_seconds)
                     && hold > 0
                 {
-                    let ticks = u32::from(hold) * 4;
+                    let ticks = u32::from(hold);
                     cx.spawn(async move |this, cx| {
                         for _ in 0..ticks {
                             cx.background_executor()
-                                .timer(std::time::Duration::from_millis(250))
+                                .timer(std::time::Duration::from_millis(1000))
                                 .await;
                             if this
                                 .update(cx, |this, cx| {

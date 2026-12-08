@@ -408,6 +408,7 @@ async fn fetch_all(
     pool: SqlitePool,
     task_id: i64,
     attachments_dir: String,
+    existing_thumbs: std::collections::HashMap<String, Arc<gpui_kit::RenderImage>>,
 ) -> Result<DetailBundle, String> {
     let detail = todo_api::get_todo_task_detail(&pool, task_id)
         .await
@@ -437,12 +438,17 @@ async fn fetch_all(
         .unwrap_or_default();
     // 图片附件缩略图：只解码本机已缓存、且 ≤ 12MiB 的图片（与 lightbox 同限）。
     // 单任务附件上限 20，缩略图总量天然有界；读失败静默退回文件图标。
+    // P12：同一 hash 的旧缩略图直接复用，字段写入后的 reload 不再重复解码。
     let mut attachment_thumbs = std::collections::HashMap::new();
     for attachment in &attachments {
         if !attachment.mime_type.starts_with("image/")
             || attachment.is_local_cached == 0
             || attachment.size_bytes > 12 * 1024 * 1024
         {
+            continue;
+        }
+        if let Some(existing) = existing_thumbs.get(&attachment.hash) {
+            attachment_thumbs.insert(attachment.hash.clone(), existing.clone());
             continue;
         }
         let path = std::path::Path::new(&attachments_dir).join(&attachment.hash);
@@ -738,14 +744,19 @@ impl DetailDrawer {
 
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
-            let loaded =
-                handle
-                    .spawn(async move {
-                        fetch_all(pool, task_id, crate::service::attachments_dir()).await
-                    })
+            let loaded = handle
+                .spawn(async move {
+                    fetch_all(
+                        pool,
+                        task_id,
+                        crate::service::attachments_dir(),
+                        std::collections::HashMap::new(),
+                    )
                     .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|result| result);
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
             this.update(cx, move |this, cx| {
                 this.loading = false;
                 match loaded {
@@ -789,15 +800,22 @@ impl DetailDrawer {
             return;
         };
         let handle = self.handle.clone();
+        // P12：复用当前缩略图（按 hash），reload 只解码新增图片。
+        let existing_thumbs = self.attachment_thumbs.clone();
         cx.spawn(async move |this, cx| {
-            let loaded =
-                handle
-                    .spawn(async move {
-                        fetch_all(pool, task_id, crate::service::attachments_dir()).await
-                    })
+            let loaded = handle
+                .spawn(async move {
+                    fetch_all(
+                        pool,
+                        task_id,
+                        crate::service::attachments_dir(),
+                        existing_thumbs,
+                    )
                     .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|result| result);
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
             this.update(cx, move |this, cx| {
                 match loaded {
                     Ok(bundle) => {
