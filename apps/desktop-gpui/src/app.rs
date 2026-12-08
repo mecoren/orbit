@@ -305,10 +305,34 @@ struct ProjectDragHover {
 }
 
 /// 看板卡片拖拽载荷（跨列 = 按分组维度改写字段）。
+/// 日历右栏派生缓存：键 = 任务 Rc 指针 + 档位 + 月份 + 选中日 + 口径 + 今天。
+struct CalendarPanelCache {
+    tasks_ptr: usize,
+    sub_mode: CalendarSubMode,
+    month: i64,
+    field: CalendarDateField,
+    today: i64,
+    rows: std::rc::Rc<Vec<CalendarPanelRow>>,
+    total: usize,
+    title: String,
+}
+
+/// 日历右栏行模型：月份小节 / 日分组头 / 任务行（存任务下标，不克隆任务）。
+enum CalendarPanelRow {
+    Month(i64),
+    Day(i64),
+    Task {
+        index: usize,
+        time: Option<SharedString>,
+    },
+}
+
 struct KanbanDrag {
     task_id: i64,
     title: String,
     group_by: kanban_group::GroupBy,
+    /// 起拖卡片所在列的编组键（同列落点判定用）。
+    column: String,
 }
 
 /// 时间轴块拖拽载荷：块体 = 移动（起点/换日），底部热区 = 改时长。
@@ -693,6 +717,14 @@ pub struct OrbitApp {
     table_view: Option<Entity<TableView>>,
     /// 表格行模型的数据代次（tasks Rc 指针；选中态变化不触发 set_data，P6）。
     table_data_ptr: Option<usize>,
+    /// 看板卡片拖拽悬停落点：（目标卡 id，是否插在其上方）。
+    kanban_drop_hint: Option<(i64, bool)>,
+    /// 日历右栏分组清单轴点（虚拟列表位置独立于主列表）。
+    calendar_panel_scroll: VirtualListScrollHandle,
+    /// 已定位过的选中日（仅变更时滚动，避免用户翻动被拖回）。
+    calendar_panel_scrolled_day: std::cell::Cell<Option<i64>>,
+    /// 右栏分组清单缓存（避免每帧全量扫任务，P2）。
+    calendar_panel_cache: std::cell::RefCell<Option<CalendarPanelCache>>,
     /// 「规划今天」弹层（core day_planner 预览 + 勾选应用）。
     plan_day_view: Option<Entity<PlanDayDialog>>,
     /// 标签管理弹层。
@@ -1061,6 +1093,10 @@ impl OrbitApp {
             create_view: None,
             table_view: None,
             table_data_ptr: None,
+            kanban_drop_hint: None,
+            calendar_panel_scroll: VirtualListScrollHandle::new(),
+            calendar_panel_scrolled_day: std::cell::Cell::new(None),
+            calendar_panel_cache: std::cell::RefCell::new(None),
             plan_day_view: None,
             label_manager_view: None,
             saved_filter_view: None,
@@ -9503,11 +9539,79 @@ impl OrbitApp {
     /// - priority：写 priority；
     /// - due：写桶代表时刻（18:00，各桶恒落自家桶）；
     /// - label：换主标签（解挂源、挂目标；其余标签不动）。
+    ///
+    /// A3：卡片级落点（Tauri 看板同口径）。
+    ///
+    /// 同列：仅 manual 排序档写 position 中值（落在目标卡上/下方）；
+    /// 异列：改归属并同时插到目标位置。
+    #[allow(clippy::too_many_arguments)]
+    fn kanban_card_drop(
+        &mut self,
+        dragged: i64,
+        group_by: kanban_group::GroupBy,
+        from_column: String,
+        target: i64,
+        to_column: String,
+        target_pos: f64,
+        prev_pos: Option<f64>,
+        next_pos: Option<f64>,
+        above: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged == target || group_by != self.prefs.kanban_group {
+            return;
+        }
+        let position = if above {
+            logic::midpoint(prev_pos, Some(target_pos))
+        } else {
+            logic::midpoint(Some(target_pos), next_pos)
+        };
+        if from_column != to_column {
+            // 异列：改归属后按目标位置插入（非 manual 档也允许改归属）。
+            self.kanban_move_task(dragged, to_column, group_by, Some(position), cx);
+            return;
+        }
+        if self.prefs.sort_key != SortKey::Manual {
+            self.push_toast(
+                "列内顺序由当前排序档决定".to_string(),
+                crate::ui::toast::ToastKind::Info,
+                cx,
+            );
+            return;
+        }
+        // 同列 manual：先乐观改 position，再写库并 reload 收敛。
+        let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
+            position: Some(position),
+            ..service::empty_task_update()
+        };
+        self.apply_task_update_optimistic(dragged, &optimistic, cx);
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let patch = serde_json::json!({ "position": position });
+            let result = handle
+                .spawn(async move { service::update_task_patch(&pool, dragged, patch).await })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
+                    this.notice = Some(format!("移动失败：{error}").into());
+                }
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn kanban_move_task(
         &mut self,
         task_id: i64,
         to_key: String,
         group_by: kanban_group::GroupBy,
+        position: Option<f64>,
         cx: &mut Context<Self>,
     ) {
         use kanban_group::GroupBy;
@@ -9528,7 +9632,7 @@ impl OrbitApp {
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
-                    match group_by {
+                    let result = match group_by {
                         GroupBy::Project => {
                             let project_id = to_key
                                 .strip_prefix("project:")
@@ -9539,6 +9643,7 @@ impl OrbitApp {
                                 task_id,
                                 &TodoTaskUpdateInput {
                                     project_id: Some(project_id),
+                                    position,
                                     ..service::empty_task_update()
                                 },
                             )
@@ -9565,6 +9670,7 @@ impl OrbitApp {
                                         status: Some(status),
                                         done: Some(0),
                                         done_at: Some(None),
+                                        position,
                                         ..service::empty_task_update()
                                     },
                                 )
@@ -9584,6 +9690,7 @@ impl OrbitApp {
                                 task_id,
                                 &TodoTaskUpdateInput {
                                     priority: Some(priority),
+                                    position,
                                     ..service::empty_task_update()
                                 },
                             )
@@ -9649,7 +9756,24 @@ impl OrbitApp {
                             }
                             Ok(())
                         }
+                    };
+                    if result.is_ok()
+                        && let Some(position) = position
+                    {
+                        // Due/Label 分支的归属写与落位同一轮完成，只 reload 一次。
+                        business_api::update_todo_task(
+                            &pool,
+                            task_id,
+                            &TodoTaskUpdateInput {
+                                position: Some(position),
+                                ..service::empty_task_update()
+                            },
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())?;
                     }
+                    result
                 })
                 .await
                 .map_err(|error| error.to_string())
@@ -9711,8 +9835,10 @@ impl OrbitApp {
             buckets.entry(key).or_default().push(task);
         }
 
+        let now = self.now_ms();
         let mut columns: Vec<AnyElement> = Vec::new();
         for (column_index, def) in defs.iter().enumerate() {
+            let card_column = def.key.clone();
             let items = buckets.get(&def.key).map(Vec::as_slice).unwrap_or(&[]);
             // 看板不虚拟化（列内自由滚动），全量卡片在万级数据下会打满 CPU；
             // 与 React 看板同口径只渲染每列前 60 条，剩余数量在列头标出。
@@ -9720,10 +9846,40 @@ impl OrbitApp {
             let cards: Vec<AnyElement> = items
                 .iter()
                 .take(shown)
-                .map(|task| {
+                .enumerate()
+                .map(|(card_index, task)| {
                     let id = task.id;
                     let done = task.done != 0;
-                    div()
+                    let target_pos = task.position;
+                    let prev_pos = card_index
+                        .checked_sub(1)
+                        .and_then(|index| items.get(index))
+                        .map(|item| item.position);
+                    let next_pos = items.get(card_index + 1).map(|item| item.position);
+                    let drop_column = card_column.clone();
+                    let favorite = task.is_favorite != 0;
+                    let due = task.due_date;
+                    let overdue = !done && due.is_some_and(|due| due < now);
+                    let percent = task.percent_done;
+                    let reminder = self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                    let chips: Vec<(String, Hsla)> = self
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.task_label_index.get(&id))
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(|label_id| labels.get(label_id))
+                                .take(2)
+                                .map(|(title, hex)| {
+                                    (title.clone(), crate::theme::project_color(hex))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut card = div()
                         .id(("kanban-card", id as usize))
                         .flex()
                         .flex_col()
@@ -9752,12 +9908,53 @@ impl OrbitApp {
                                 task_id: id,
                                 title: task.title.clone(),
                                 group_by,
+                                column: card_column.clone(),
                             },
                             move |drag, _, _, cx| {
                                 let title = drag.title.clone();
                                 cx.new(move |_| CalendarDragPreview { title })
                             },
                         )
+                        .drag_over::<KanbanDrag>(move |style, drag, _, _| {
+                            if drag.task_id == id {
+                                style
+                            } else {
+                                style.border_color(p.accent)
+                            }
+                        })
+                        .on_drag_move::<KanbanDrag>(cx.listener(
+                            move |this, event: &DragMoveEvent<KanbanDrag>, _window, cx| {
+                                if event.drag(cx).task_id == id {
+                                    return;
+                                }
+                                let middle = event.bounds.origin.y + event.bounds.size.height / 2.;
+                                let above = event.event.position.y < middle;
+                                if this.kanban_drop_hint != Some((id, above)) {
+                                    this.kanban_drop_hint = Some((id, above));
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                        .on_drop(cx.listener(move |this, drag: &KanbanDrag, _window, cx| {
+                            let above = this
+                                .kanban_drop_hint
+                                .filter(|(target, _)| *target == id)
+                                .map(|(_, above)| above)
+                                .unwrap_or(true);
+                            this.kanban_drop_hint = None;
+                            this.kanban_card_drop(
+                                drag.task_id,
+                                drag.group_by,
+                                drag.column.clone(),
+                                id,
+                                drop_column.clone(),
+                                target_pos,
+                                prev_pos,
+                                next_pos,
+                                above,
+                                cx,
+                            );
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -9776,28 +9973,88 @@ impl OrbitApp {
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .truncate()
                                         .text_size(crate::theme::font(FONT_XS))
                                         .when(done, |style| {
                                             style.line_through().text_color(p.faint)
                                         })
                                         .child(task.title.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
+                                )
+                                .when(favorite, |row| {
+                                    row.child(widgets::icon(
+                                        widgets::icons::STAR,
+                                        13.,
+                                        Hsla::from(gpui_kit::rgb(0xf5b83d)),
+                                    ))
+                                }),
+                        );
+                    // A2: card meta line (Tauri kanban parity): labels left,
+                    // percent/reminder/due right group pinned to bottom-right.
+                    if !chips.is_empty() || percent > 0. || reminder || due.is_some() {
+                        let mut meta = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.muted);
+                        if !chips.is_empty() {
+                            let mut chip_row = div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .gap(px(4.))
+                                .min_w_0()
+                                .overflow_hidden();
+                            for (title, color) in chips {
+                                chip_row = chip_row.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.))
+                                        .min_w_0()
+                                        .child(div().size(px(6.)).rounded_full().bg(color))
+                                        .child(div().truncate().text_color(p.muted).child(title)),
+                                );
+                            }
+                            meta = meta.child(chip_row);
+                        }
+                        let mut right = div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.))
+                            .ml_auto();
+                        if percent > 0. {
+                            right = right.child(format!("{:.0}%", percent));
+                        }
+                        if reminder {
+                            right = right.child(widgets::icon("icons/bell.svg", 11., p.muted));
+                        }
+                        if let Some(due) = due {
+                            let color = if overdue { p.danger } else { p.muted };
+                            let mut chip = div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.))
-                                .text_size(crate::theme::font(FONT_CAPTION))
-                                .text_color(p.faint)
-                                .child(
-                                    task.due_date
-                                        .map(|due| date_utils::format_due_label(due, self.now_ms()))
-                                        .unwrap_or_else(|| "无截止日期".into()),
-                                ),
-                        )
-                        .into_any_element()
+                                .flex_shrink_0()
+                                .gap(px(3.))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(RADIUS))
+                                .text_size(crate::theme::font(11.))
+                                .text_color(color);
+                            if overdue {
+                                chip = chip.bg(p.danger.opacity(0.1));
+                            }
+                            chip = chip
+                                .child(widgets::icon(widgets::icons::CALENDAR, 11., color))
+                                .child(date_utils::format_mm_dd(due));
+                            right = right.child(chip);
+                        }
+                        card = card.child(meta.child(right));
+                    }
+                    card.into_any_element()
                 })
                 .collect();
 
@@ -9854,6 +10111,7 @@ impl OrbitApp {
                                         drag.task_id,
                                         column_key.clone(),
                                         group_by,
+                                        None,
                                         cx,
                                     );
                                 }
@@ -10349,7 +10607,7 @@ impl OrbitApp {
             .w_full()
             .gap(px(SPACE_XL))
             .child(month_card)
-            .child(self.calendar_day_panel(&p, cx))
+            .child(self.calendar_range_panel(&p, cx))
             .into_any_element()
     }
 
@@ -10655,7 +10913,7 @@ impl OrbitApp {
             .w_full()
             .gap(px(SPACE_XL))
             .child(card)
-            .child(self.calendar_day_panel(&p, cx))
+            .child(self.calendar_range_panel(&p, cx))
             .into_any_element()
     }
 
@@ -10930,14 +11188,13 @@ impl OrbitApp {
             .child(day_header)
             .child(scroll);
 
+        // 时间轴档为全宽布局（Tauri 同口径，无右栏）。
         div()
             .flex()
             .flex_1()
             .min_h_0()
             .w_full()
-            .gap(px(SPACE_XL))
             .child(card)
-            .child(self.calendar_day_panel(&p, cx))
             .into_any_element()
     }
 
@@ -11373,7 +11630,7 @@ impl OrbitApp {
             .w_full()
             .gap(px(SPACE_XL))
             .child(card)
-            .child(self.calendar_day_panel(&p, cx))
+            .child(self.calendar_range_panel(&p, cx))
             .into_any_element()
     }
 
@@ -11549,7 +11806,6 @@ impl OrbitApp {
             .w_full()
             .gap(px(SPACE_XL))
             .child(card)
-            .child(self.calendar_day_panel(&p, cx))
             .into_any_element()
     }
 
@@ -11642,87 +11898,330 @@ impl OrbitApp {
     ///
     /// 与月历同一份 `visible_tasks()` 派生，按 due_date 落日；点击行直接打开
     /// 右侧详情面板（与列表行同一入口，不另开浮层）。
-    fn calendar_day_panel(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let day = self
-            .calendar_day
-            .unwrap_or_else(|| date_utils::start_of_day(self.now_ms()));
-        let dt = Local
-            .timestamp_millis_opt(day)
+    /// 日历右栏：当前范围任务的分组清单（A1，Tauri VirtualGroupedList 同口径）。
+    ///
+    /// 月/周按日分组；年按月分节。行模型只存任务下标（Rc 快照共享，不克隆任务），
+    /// 走 `v_virtual_list`，选中日变更时定位到对应日分组头。
+    fn calendar_range_panel(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.now_ms();
+        let today = date_utils::start_of_day(now);
+        let selected = self.calendar_day.unwrap_or(today);
+        let field = self.calendar_date_field;
+        let tasks = self.visible_tasks_shared();
+        let month_anchor = month_start(self.calendar_month);
+        let anchor_date = Local
+            .timestamp_millis_opt(month_anchor)
             .single()
             .unwrap_or_else(Local::now)
             .date_naive();
-        let key = date_utils::day_key(day);
-        let holiday = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.holidays.get(&key))
-            .cloned();
-        let tasks: Vec<TodoTaskListItem> = self
-            .visible_tasks_shared()
-            .iter()
-            .filter(|task| {
-                calendar_task_date(task, self.calendar_date_field)
-                    .map(|due| date_utils::day_key(due) == key)
-                    .unwrap_or(false)
+        let year = anchor_date.year();
+        let year_start = NaiveDate::from_ymd_opt(year, 1, 1)
+            .and_then(|date| {
+                Local
+                    .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
+                    .single()
             })
-            .cloned()
-            .collect();
-        let done = tasks.iter().filter(|task| task.done != 0).count();
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(month_anchor);
+        let next_year_start = NaiveDate::from_ymd_opt(year + 1, 1, 1)
+            .and_then(|date| {
+                Local
+                    .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
+                    .single()
+            })
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(month_anchor);
 
-        let mut column = div().flex().flex_col().flex_1().min_w_0();
-        let lunar_label = crate::lunar::solar_to_lunar(dt)
-            .map(|lunar| format!("农历{}", crate::lunar::full_label(&lunar)))
-            .unwrap_or_default();
-        let mut subtitle = if lunar_label.is_empty() {
-            format!("{} 月 {} 日 · {} 项", dt.month(), dt.day(), tasks.len())
+        let tasks_ptr = std::rc::Rc::as_ptr(&tasks) as usize;
+        let cached = self
+            .calendar_panel_cache
+            .borrow()
+            .as_ref()
+            .and_then(|cache| {
+                (cache.tasks_ptr == tasks_ptr
+                    && cache.sub_mode == self.calendar_sub_mode
+                    && cache.month == month_anchor
+                    && cache.field == field
+                    && cache.today == today)
+                    .then(|| (cache.rows.clone(), cache.total, cache.title.clone()))
+            });
+        let (rows, total, title) = if let Some(cached) = cached {
+            cached
         } else {
-            format!("{lunar_label} · {} 项", tasks.len())
+            let (range_start, range_end, title) = match self.calendar_sub_mode {
+                CalendarSubMode::Week => {
+                    let start = date_utils::start_of_week(selected);
+                    (start, start + 7 * DAY_MS, "本周任务".to_string())
+                }
+                CalendarSubMode::Year => (year_start, next_year_start, format!("{year} 年的任务")),
+                _ => (
+                    month_anchor,
+                    shift_month(month_anchor, 1),
+                    format!("{} 年 {} 月的任务", anchor_date.year(), anchor_date.month()),
+                ),
+            };
+
+            // day start → 任务下标（BTreeMap 保证日序）。
+            let mut groups: std::collections::BTreeMap<i64, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (index, task) in tasks.iter().enumerate() {
+                let Some(ms) = calendar_task_date(task, field) else {
+                    continue;
+                };
+                if ms < range_start || ms >= range_end {
+                    continue;
+                }
+                groups
+                    .entry(date_utils::start_of_day(ms))
+                    .or_default()
+                    .push(index);
+            }
+            let total: usize = groups.values().map(Vec::len).sum();
+
+            let mut rows: Vec<CalendarPanelRow> = Vec::with_capacity(total + groups.len() * 2);
+            let mut last_month: Option<u32> = None;
+            for (day_ms, indices) in groups {
+                let date = Local
+                    .timestamp_millis_opt(day_ms)
+                    .single()
+                    .map(|dt| dt.date_naive());
+                if self.calendar_sub_mode == CalendarSubMode::Year
+                    && let Some(date) = date
+                    && last_month != Some(date.month())
+                {
+                    last_month = Some(date.month());
+                    rows.push(CalendarPanelRow::Month(day_ms));
+                }
+                rows.push(CalendarPanelRow::Day(day_ms));
+                for index in indices {
+                    let time = calendar_task_date(&tasks[index], field).and_then(|ms| {
+                        let dt = Local.timestamp_millis_opt(ms).single()?;
+                        if dt.hour() == 0 && dt.minute() == 0 {
+                            None
+                        } else {
+                            Some(SharedString::from(dt.format("%H:%M").to_string()))
+                        }
+                    });
+                    rows.push(CalendarPanelRow::Task { index, time });
+                }
+            }
+
+            let rows = std::rc::Rc::new(rows);
+            *self.calendar_panel_cache.borrow_mut() = Some(CalendarPanelCache {
+                tasks_ptr,
+                sub_mode: self.calendar_sub_mode,
+                month: month_anchor,
+                field,
+                today,
+                rows: rows.clone(),
+                total,
+                title: title.clone(),
+            });
+            (rows, total, title)
         };
-        if done > 0 {
-            subtitle.push_str(&format!("（已完成 {done}）"));
+
+        // 选中日定位（仅变更时执行一次）。
+        if self.calendar_panel_scrolled_day.get() != Some(selected)
+            && let Some(index) = rows
+                .iter()
+                .position(|row| matches!(row, CalendarPanelRow::Day(day) if *day == selected))
+        {
+            self.calendar_panel_scrolled_day.set(Some(selected));
+            self.calendar_panel_scroll
+                .scroll_to_item(index, ScrollStrategy::Nearest);
         }
-        if let Some((is_holiday, name)) = &holiday {
-            subtitle.push_str(&format!(
-                " · {}{name}",
-                if *is_holiday { "休" } else { "班" }
-            ));
+
+        let sizes = std::rc::Rc::new(
+            rows.iter()
+                .map(|row| {
+                    let height = match row {
+                        CalendarPanelRow::Task { .. } => ROW_HEIGHT,
+                        CalendarPanelRow::Day(_) | CalendarPanelRow::Month(_) => {
+                            GROUP_HEADER_HEIGHT
+                        }
+                    };
+                    size(px(320.), px(height))
+                })
+                .collect::<Vec<_>>(),
+        );
+
+        let mut card = widgets::card(p)
+            .flex()
+            .flex_col()
+            .w(px(theme::DETAILS_WIDTH))
+            .min_w(px(theme::DETAILS_WIDTH));
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .px(px(SPACE_LG))
+            .py(px(SPACE_MD))
+            .border_b_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(title),
+            )
+            .child(widgets::count_pill(p, total.to_string()));
+        if total > 0 {
+            header = header.child(div().flex_1()).child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.faint)
+                    .child("点击日期定位"),
+            );
         }
-        if tasks.is_empty() {
-            column = column.child(
+        card = card.child(header);
+
+        if total == 0 {
+            return card
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(SPACE_SM))
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child("此范围没有带日期的任务"),
+                        )
+                        .child(
+                            widgets::button(
+                                p,
+                                "cal-range-create",
+                                "新建任务",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.pending_calendar_create = Some(selected);
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        let tasks_for_render = tasks.clone();
+        let rows_for_render = rows.clone();
+        let palette = *p;
+        let list = v_virtual_list(
+            cx.entity(),
+            "calendar-range-rows",
+            sizes,
+            move |this, range, _window, cx| {
+                range
+                    .map(|index| {
+                        this.calendar_range_row(
+                            &palette,
+                            &tasks_for_render,
+                            &rows_for_render,
+                            index,
+                            today,
+                            selected,
+                            field,
+                            cx,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&self.calendar_panel_scroll)
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        card.child(list).into_any_element()
+    }
+
+    /// 日历右栏单行：月份小节 / 日分组头 / 任务行。
+    #[allow(clippy::too_many_arguments)]
+    fn calendar_range_row(
+        &self,
+        p: &Palette,
+        tasks: &[TodoTaskListItem],
+        rows: &[CalendarPanelRow],
+        index: usize,
+        today: i64,
+        selected: i64,
+        _field: CalendarDateField,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match &rows[index] {
+            CalendarPanelRow::Month(day_ms) => {
+                let label = Local
+                    .timestamp_millis_opt(*day_ms)
+                    .single()
+                    .map(|dt| format!("{} 月", dt.date_naive().month()))
+                    .unwrap_or_default();
                 div()
                     .flex()
-                    .flex_1()
-                    .flex_col()
                     .items_center()
-                    .justify_center()
-                    .gap(px(SPACE_SM))
+                    .h(px(GROUP_HEADER_HEIGHT))
+                    .px(px(SPACE_LG))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(label)
+                    .into_any_element()
+            }
+            CalendarPanelRow::Day(day_ms) => {
+                let day = *day_ms;
+                let is_today = day == today;
+                let is_selected = day == selected;
+                let count = rows
+                    .iter()
+                    .skip(index + 1)
+                    .take_while(|row| {
+                        !matches!(row, CalendarPanelRow::Day(_) | CalendarPanelRow::Month(_))
+                    })
+                    .count();
+                div()
+                    .id(("cal-panel-day", day as usize))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .h(px(GROUP_HEADER_HEIGHT))
+                    .px(px(SPACE_LG))
+                    .when(is_selected, |row| row.bg(p.accent_soft()))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(p.hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.calendar_day = Some(day);
+                        this.calendar_month = month_start(day);
+                        this.calendar_panel_scrolled_day.set(None);
+                        cx.notify();
+                    }))
                     .child(
                         div()
                             .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
-                            .child("这一天没有任务"),
+                            .font_weight(if is_today || is_selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                crate::theme::body_weight()
+                            })
+                            .text_color(if is_today { p.accent } else { p.ink })
+                            .child(date_utils::calendar_group_label(day, today)),
                     )
-                    .child(
-                        widgets::button(p, "cal-day-create", "新建任务", ButtonKind::Secondary)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.pending_calendar_create = Some(day);
-                                cx.notify();
-                            })),
-                    ),
-            );
-        } else {
-            let snapshot = self.snapshot.as_ref();
-            let projects = self.project_map();
-            let mut rows = div()
-                .id("calendar-day-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll();
-            for task in tasks.iter() {
+                    .child(widgets::count_pill(p, count.to_string()))
+                    .into_any_element()
+            }
+            CalendarPanelRow::Task { index, time } => {
+                let task = &tasks[*index];
                 let id = task.id;
-                let row_done = task.done != 0;
+                let done = task.done != 0;
+                let snapshot = self.snapshot.as_ref();
+                let projects = self.project_map();
                 let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
                 let label = snapshot.and_then(|snapshot| {
                     let label_id = snapshot.task_primary_label.get(&id)?;
@@ -11731,111 +12230,75 @@ impl OrbitApp {
                 });
                 let has_reminder =
                     snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
-                let time = calendar_task_date(task, self.calendar_date_field)
-                    .and_then(|due| Local.timestamp_millis_opt(due).single())
-                    .map(|dt| dt.format("%H:%M").to_string());
-                rows = rows.child(
-                    div()
-                        .id(("cal-task", id as usize))
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_SM))
-                        .px(px(SPACE_LG))
-                        .py(px(SPACE_SM))
-                        .rounded(px(RADIUS))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(p.hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.select_task(id, window, cx)
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                this.open_task_menu(id, event.position, window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(widgets::checkbox(p, row_done, p.stroke_strong))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(crate::theme::font(FONT_SM))
-                                .text_color(if row_done { p.faint } else { p.ink })
-                                .child(SharedString::from(task.title.clone())),
-                        )
-                        .when_some(label, |row, (name, color)| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(3.))
-                                    .text_size(crate::theme::font(FONT_TINY))
-                                    .text_color(p.muted)
-                                    .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
-                                    .child(name),
-                            )
-                        })
-                        .when_some(project, |row, (name, color)| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(px(88.))
-                                    .truncate()
-                                    .text_size(crate::theme::font(FONT_TINY))
-                                    .text_color(color)
-                                    .child(name),
-                            )
-                        })
-                        .when(has_reminder, |row| {
-                            row.child(widgets::icon("icons/bell.svg", 11., p.faint))
-                        })
-                        .when_some(time, |row, time| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(crate::theme::font(FONT_TINY))
-                                    .text_color(p.faint)
-                                    .child(time),
-                            )
-                        }),
-                );
-            }
-            column = column.child(rows);
-        }
-
-        widgets::card(p)
-            .flex()
-            .flex_col()
-            .w(px(theme::DETAILS_WIDTH))
-            .min_w(px(theme::DETAILS_WIDTH))
-            .child(
                 div()
+                    .id(("cal-task", id as usize))
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .px(px(SPACE_XL))
-                    .py(px(SPACE_LG))
-                    .border_b_1()
-                    .border_color(p.stroke)
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_MD))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child(format!("{} 月 {} 日", dt.month(), dt.day())),
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .px(px(SPACE_LG))
+                    .py(px(SPACE_SM))
+                    .rounded(px(RADIUS))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(p.hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.select_task(id, window, cx)
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.open_task_menu(id, event.position, window, cx);
+                            cx.stop_propagation();
+                        }),
                     )
+                    .child(widgets::checkbox(p, done, p.stroke_strong))
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
-                            .child(SharedString::from(subtitle)),
-                    ),
-            )
-            .child(column)
-            .into_any_element()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_SM))
+                            .text_color(if done { p.faint } else { p.ink })
+                            .child(SharedString::from(task.title.clone())),
+                    )
+                    .when_some(label, |row, (name, color)| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(3.))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.muted)
+                                .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                                .child(name),
+                        )
+                    })
+                    .when_some(project, |row, (name, color)| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .max_w(px(88.))
+                                .truncate()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(color)
+                                .child(name),
+                        )
+                    })
+                    .when(has_reminder, |row| {
+                        row.child(widgets::icon("icons/bell.svg", 11., p.faint))
+                    })
+                    .when_some(time.clone(), |row, time| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(time),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
     }
 
     fn matrix_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {

@@ -199,6 +199,28 @@ pub fn format_date_time(ms: i64) -> String {
 /// 的结果（如「大约 9 小时内」「3 天内」「2 天前」），否则 `MM-dd`。
 ///
 /// `now_ms` 是 TS 里 `Date.now()` 的注入点，便于固定时间做单测。
+/// 日历右栏日分组头：今天 / `M月d日 周X`（Tauri `dayHeadLabel` 同口径）。
+pub fn calendar_group_label(day_ms: i64, now_ms: i64) -> String {
+    let Some(date) = local_date(day_ms) else {
+        return String::new();
+    };
+    if start_of_day(day_ms) == start_of_day(now_ms) {
+        return "今天".to_string();
+    }
+    const WEEKDAYS: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    let weekday = WEEKDAYS[date.weekday().num_days_from_monday() as usize];
+    format!("{} 月 {} 日 {}", date.month(), date.day(), weekday)
+}
+
+/// `MM-dd` 绝对日期（看板卡片截止胶囊等只放得下月日的位置）。
+pub fn format_mm_dd(ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%m-%d").to_string())
+        .unwrap_or_default()
+}
+
 pub fn format_due_label(due_ms: i64, now_ms: i64) -> String {
     if due_ms.abs_diff(now_ms) > DUE_WINDOW_MS {
         return month_day(due_ms);
