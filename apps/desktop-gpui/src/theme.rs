@@ -464,8 +464,8 @@ impl Palette {
                 selection: rgb(0x55a0fc).into(),
                 danger: rgb(0xff6a5c).into(),
                 on_danger: rgb(0x2a0400).into(),
-                ok: rgb(0x3fb950).into(),
-                warn: rgb(0xe3b341).into(),
+                ok: rgb(0x4fd18b).into(),
+                warn: rgb(0xf4b446).into(),
                 fav: rgb(0xf5b83d).into(),
                 scrim: rgba(0x000000, 0.45),
                 scroll_thumb: rgba(0xffffff, 0.20),
@@ -496,8 +496,8 @@ impl Palette {
                 selection: rgb(0x1d4ed8).into(),
                 danger: rgb(0xc42b1c).into(),
                 on_danger: rgb(0xffffff).into(),
-                ok: rgb(0x1a7f37).into(),
-                warn: rgb(0x9a6700).into(),
+                ok: rgb(0x1f9d55).into(),
+                warn: rgb(0xc27a00).into(),
                 fav: rgb(0xb07a2e).into(),
                 scrim: rgba(0x000000, 0.28),
                 scroll_thumb: rgba(0x000000, 0.22),
@@ -805,11 +805,20 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     theme.colors.button_primary_foreground = p.on_accent;
     theme.colors.button_primary_hover = mix(p.accent, p.on_accent, 0.08);
     theme.colors.button_primary_active = mix(p.accent, p.on_accent, 0.14);
-    theme.colors.chart_1 = p.accent;
-    theme.colors.chart_2 = rgb(0x9b8cff).into();
-    theme.colors.chart_3 = rgb(0xf4b446).into();
-    theme.colors.chart_4 = rgb(0x4fd18b).into();
-    theme.colors.chart_5 = rgb(0xff7aa8).into();
+    // Argus：chart_1..5 = cpu/mem/io/net/gpu（resources/theme.json 亮暗各一套）。
+    if dark {
+        theme.colors.chart_1 = rgb(0x46cff4).into();
+        theme.colors.chart_2 = rgb(0x9b8cff).into();
+        theme.colors.chart_3 = rgb(0xf4b446).into();
+        theme.colors.chart_4 = rgb(0x4fd18b).into();
+        theme.colors.chart_5 = rgb(0xff7aa8).into();
+    } else {
+        theme.colors.chart_1 = rgb(0x0a8bbd).into();
+        theme.colors.chart_2 = rgb(0x6a52ec).into();
+        theme.colors.chart_3 = rgb(0xc27a00).into();
+        theme.colors.chart_4 = rgb(0x1f9d55).into();
+        theme.colors.chart_5 = rgb(0xd6336c).into();
+    }
     theme.colors.popover = p.flyout;
     theme.colors.popover_foreground = p.ink;
     theme.colors.primary_hover = mix(p.accent, p.on_accent, 0.08);
