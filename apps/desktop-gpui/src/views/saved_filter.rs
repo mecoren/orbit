@@ -241,6 +241,8 @@ pub struct SavedFilterDialog {
     done_from_input: Entity<InputState>,
     /// 正在编辑的筛选器 id（改名 + 改条件）。
     renaming: Option<i64>,
+    /// 条件 JSON 损坏：禁止保存，绝不能用空条件覆盖原筛选器（不可逆）。
+    conditions_broken: bool,
 }
 
 impl SavedFilterDialog {
@@ -269,6 +271,7 @@ impl SavedFilterDialog {
             created_from_input,
             done_from_input,
             renaming: None,
+            conditions_broken: false,
         }
     }
 
@@ -284,6 +287,7 @@ impl SavedFilterDialog {
         self.open = true;
         self.renaming = None;
         self.message = None;
+        self.conditions_broken = false;
         self.conditions = Conditions {
             status: preset.status,
             priority_min: preset.priority_min,
@@ -377,6 +381,13 @@ impl SavedFilterDialog {
         let name = self.name_input.read(cx).value().trim().to_string();
         if name.is_empty() {
             self.message = Some("请输入筛选器名称".into());
+            cx.notify();
+            return;
+        }
+        // 条件损坏 → 禁止保存（Tauri `conditionsBroken` 同口径）：空表单拼出的
+        // "{}" 会把原条件不可逆清空。
+        if self.conditions_broken {
+            self.message = Some("筛选条件数据损坏，已禁止保存；请删除后重新创建该筛选器".into());
             cx.notify();
             return;
         }
@@ -886,6 +897,7 @@ impl Render for SavedFilterDialog {
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| {
                                     this.renaming = Some(id);
+                                    this.conditions_broken = false;
                                     this.name_input.update(cx, |state, cx| {
                                         state.set_value(rename_name.clone(), window, cx)
                                     });
@@ -906,13 +918,15 @@ impl Render for SavedFilterDialog {
                                     match Conditions::parse_json(&conditions_raw) {
                                         Ok(conditions) => {
                                             this.conditions = conditions;
+                                            this.conditions_broken = false;
                                             this.message = None;
                                         }
                                         Err(error) => {
                                             this.conditions = Conditions::default();
+                                            this.conditions_broken = true;
                                             this.message = Some(
                                                 format!(
-                                                    "{error}，已按空条件打开，保存后覆盖旧条件"
+                                                    "{error}；为避免用空条件覆盖原设置，已禁止保存，请删除后重新创建"
                                                 )
                                                 .into(),
                                             );
