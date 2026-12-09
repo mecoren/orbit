@@ -2115,14 +2115,15 @@ impl OrbitApp {
         let Some(view) = self.weekly_review_view.clone() else {
             return;
         };
-        let tasks = self
+        // P1 审计：按快照直接归集三组子集，弹层不再复制 50k 全量任务。
+        let buckets = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.tasks.clone())
+            .map(|snapshot| logic::collect_weekly_review(&snapshot.tasks, self.now_ms()))
             .unwrap_or_default();
         view.update(cx, |dialog, cx| {
             dialog.set_pool(pool);
-            dialog.open(tasks, cx);
+            dialog.open(buckets, cx);
         });
         cx.notify();
     }
@@ -2154,7 +2155,7 @@ impl OrbitApp {
         }
         let scope: std::collections::HashSet<i64> =
             self.project_scope_ids(project_id).into_iter().collect();
-        let tasks = self
+        let tasks: Vec<orbit_core::models::business::TodoTaskListItem> = self
             .snapshot
             .as_ref()
             .map(|snapshot| {
@@ -2169,8 +2170,9 @@ impl OrbitApp {
                     .collect()
             })
             .unwrap_or_default();
+        let buckets = logic::collect_weekly_review(&tasks, self.now_ms());
         view.update(cx, |dialog, cx| {
-            dialog.open_for_project(project_id, format!("项目回顾 · {title}"), tasks, cx)
+            dialog.open_for_project(project_id, format!("项目回顾 · {title}"), buckets, cx)
         });
         cx.notify();
     }

@@ -145,8 +145,7 @@ pub struct WeeklyReviewDialog {
     /// 项目回顾的来源项目（完成向导时写 last_at；全局回顾为 None）。
     project_id: Option<i64>,
     step: Step,
-    tasks: Vec<TodoTaskListItem>,
-    /// 打开时一次归集的三步桶（P11：渲染不再每帧重扫全量任务）。
+    /// 打开时一次归集的三步桶（P11：不再持有整份快照副本；只存三组子集）。
     buckets: Option<logic::WeeklyReviewBuckets>,
     /// 当前步骤可见列表缓存：键 = (步骤序号, 已处置数)。
     current_cache: Option<(usize, usize, std::rc::Rc<Vec<TodoTaskListItem>>)>,
@@ -166,7 +165,6 @@ impl WeeklyReviewDialog {
             title: "周回顾".into(),
             project_id: None,
             step: Step::Overdue,
-            tasks: Vec::new(),
             buckets: None,
             current_cache: None,
             handled: HashSet::new(),
@@ -180,10 +178,10 @@ impl WeeklyReviewDialog {
     }
 
     /// 打开向导并注入当前全量任务（未完成项在三步里归集）。
-    pub fn open(&mut self, tasks: Vec<TodoTaskListItem>, cx: &mut Context<Self>) {
+    pub fn open(&mut self, buckets: logic::WeeklyReviewBuckets, cx: &mut Context<Self>) {
         self.title = "周回顾".into();
         self.project_id = None;
-        self.open_inner(tasks, cx);
+        self.open_inner(buckets, cx);
     }
 
     /// 项目回顾入口：同一向导按项目任务子集运行，标题带项目名；
@@ -192,21 +190,17 @@ impl WeeklyReviewDialog {
         &mut self,
         project_id: i64,
         title: impl Into<SharedString>,
-        tasks: Vec<TodoTaskListItem>,
+        buckets: logic::WeeklyReviewBuckets,
         cx: &mut Context<Self>,
     ) {
         self.title = title.into();
         self.project_id = Some(project_id);
-        self.open_inner(tasks, cx);
+        self.open_inner(buckets, cx);
     }
 
-    fn open_inner(&mut self, tasks: Vec<TodoTaskListItem>, cx: &mut Context<Self>) {
-        self.tasks = tasks;
-        // P11：三步桶在打开时一次归集（原每帧重算两次并复制全部任务）。
-        self.buckets = Some(logic::collect_weekly_review(
-            &self.tasks,
-            chrono::Local::now().timestamp_millis(),
-        ));
+    fn open_inner(&mut self, buckets: logic::WeeklyReviewBuckets, cx: &mut Context<Self>) {
+        // P11：调用方按快照直接归集三组子集，弹层不再持有整份任务副本。
+        self.buckets = Some(buckets);
         self.current_cache = None;
         self.handled.clear();
         self.step = Step::Overdue;
@@ -219,8 +213,7 @@ impl WeeklyReviewDialog {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
-            // P11：关闭即释放任务/桶/可见列表，不在后台占用整份快照副本。
-            self.tasks.clear();
+            // P11：关闭即释放桶/可见列表，不在后台占用任务副本。
             self.buckets = None;
             self.current_cache = None;
             self.handled.clear();
