@@ -211,45 +211,70 @@ pub fn sort_tasks(tasks: &mut [TodoTaskListItem], key: SortKey, direction: SortD
         });
         return;
     }
-    tasks.sort_by(|left, right| {
-        let tie = || right.created_at.cmp(&left.created_at);
-        match key {
-            SortKey::Manual => left
-                .position
-                .partial_cmp(&right.position)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(tie),
-            SortKey::Due => {
-                cmp_optional_ms(left.due_date, right.due_date, direction).then_with(tie)
-            }
-            SortKey::Start => {
-                cmp_optional_ms(left.start_date, right.start_date, direction).then_with(tie)
-            }
-            SortKey::Priority => {
-                let ordering = if direction == SortDir::Asc {
-                    left.priority.cmp(&right.priority)
-                } else {
-                    right.priority.cmp(&left.priority)
-                };
+    tasks.sort_by(|left, right| compare_task_fields(left, right, key, direction));
+}
+
+/// 按任务字段比较（标题档在入口走缓存键，不进这里）。
+fn compare_task_fields(
+    left: &TodoTaskListItem,
+    right: &TodoTaskListItem,
+    key: SortKey,
+    direction: SortDir,
+) -> std::cmp::Ordering {
+    let tie = || right.created_at.cmp(&left.created_at);
+    match key {
+        SortKey::Manual => left
+            .position
+            .partial_cmp(&right.position)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(tie),
+        SortKey::Due => cmp_optional_ms(left.due_date, right.due_date, direction).then_with(tie),
+        SortKey::Start => {
+            cmp_optional_ms(left.start_date, right.start_date, direction).then_with(tie)
+        }
+        SortKey::Priority => {
+            let ordering = if direction == SortDir::Asc {
+                left.priority.cmp(&right.priority)
+            } else {
+                right.priority.cmp(&left.priority)
+            };
+            ordering
+                .then_with(|| {
+                    left.position
+                        .partial_cmp(&right.position)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(tie)
+        }
+        SortKey::Title => unreachable!("标题排序在函数入口走 sort_by_cached_key"),
+        SortKey::Created => {
+            let ordering = left.created_at.cmp(&right.created_at);
+            if direction == SortDir::Asc {
                 ordering
-                    .then_with(|| {
-                        left.position
-                            .partial_cmp(&right.position)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
-                    .then_with(tie)
-            }
-            SortKey::Title => unreachable!("标题排序在函数入口走 sort_by_cached_key"),
-            SortKey::Created => {
-                let ordering = left.created_at.cmp(&right.created_at);
-                if direction == SortDir::Asc {
-                    ordering
-                } else {
-                    ordering.reverse()
-                }
+            } else {
+                ordering.reverse()
             }
         }
-    });
+    }
+}
+
+/// 对下标数组按任务字段排序（逾期段等局部重排；任务本体不搬动）。
+fn sort_task_indices(
+    indices: &mut [usize],
+    tasks: &[TodoTaskListItem],
+    key: SortKey,
+    direction: SortDir,
+) {
+    if key == SortKey::Title {
+        indices.sort_by_cached_key(|index| TitleSortKey {
+            lower: tasks[*index].title.to_lowercase(),
+            created: tasks[*index].created_at,
+            direction,
+        });
+        return;
+    }
+    indices
+        .sort_by(|left, right| compare_task_fields(&tasks[*left], &tasks[*right], key, direction));
 }
 
 /// 列表行：段头（逾期/计划内四段）或任务行。
@@ -273,7 +298,17 @@ pub enum ListRow {
         label: String,
         count: usize,
     },
-    Task(TodoTaskListItem),
+    /// 任务行：指向 [`ListProjection::tasks`] 的下标。
+    ///
+    /// 行模型不拥有任务数据（P5）：20k 任务下整表行只存 usize，任务唯一副本
+    /// 由行缓存持有，列表与日历/看板等投影共用同一份。
+    Task(usize),
+}
+
+/// 列表投影：行模型 + 行引用的可见任务（过滤 + 排序后的唯一副本）。
+pub struct ListProjection {
+    pub rows: Vec<ListRow>,
+    pub tasks: Vec<TodoTaskListItem>,
 }
 
 /// 构建当前视图的有序行：先过滤/排序，再按 React 规则分段。
@@ -325,17 +360,19 @@ fn logbook_day_label(day: i64, today_day: i64) -> String {
 ///
 /// 组序 = 完成日倒序（最近的一天在前）；组内 = `done_at` 倒序，同一时刻按 id
 /// 倒序稳定收尾。`done_at` 缺失的脏行归入「更早」并沉到最后，不丢行。
-fn build_logbook_rows(tasks: Vec<TodoTaskListItem>, today_zero: i64) -> Vec<ListRow> {
+fn build_logbook_rows(tasks: &[TodoTaskListItem], today_zero: i64) -> Vec<ListRow> {
     let today_day = local_day_index(today_zero).unwrap_or(0);
-    let mut groups: std::collections::BTreeMap<i64, Vec<TodoTaskListItem>> = Default::default();
-    for task in tasks {
+    let mut groups: std::collections::BTreeMap<i64, Vec<usize>> = Default::default();
+    for (index, task) in tasks.iter().enumerate() {
         let day = task.done_at.and_then(local_day_index).unwrap_or(i64::MIN);
-        groups.entry(day).or_default().push(task);
+        groups.entry(day).or_default().push(index);
     }
     let total: usize = groups.values().map(Vec::len).sum();
     let mut rows = Vec::with_capacity(total + groups.len());
     for (day, mut items) in groups.into_iter().rev() {
         items.sort_by(|left, right| {
+            let left = &tasks[*left];
+            let right = &tasks[*right];
             right
                 .done_at
                 .unwrap_or(0)
@@ -429,13 +466,17 @@ pub fn daily_activity(tasks: &[TodoTaskListItem], today_zero: i64) -> ([i64; 7],
     (created, done)
 }
 
-pub fn build_list_rows(
+/// 构建当前视图的行投影：先过滤/排序出唯一任务副本，再用下标分段。
+///
+/// `collapsed` 保存已折叠段头 key；折叠段的成员行跳过但段头仍显示。
+/// 行模型只存下标，任务数据只在本结果的 `tasks` 里出现一次（P5）。
+pub fn build_list_projection(
     tasks: &[TodoTaskListItem],
     selection: Selection,
     prefs: &Prefs,
     keyword: &str,
     collapsed: &std::collections::HashSet<String>,
-) -> Vec<ListRow> {
+) -> ListProjection {
     let today_zero = today_zero();
     let now = chrono::Local::now().timestamp_millis();
     // P9：批量过滤前只把 needle 转一次小写。
@@ -455,22 +496,25 @@ pub fn build_list_rows(
         // Logbook（Tauri `logbook-view.tsx`）：完成日倒序分组、组内完成时刻倒序。
         // 不复用 prefs 排序档——完成历史按「最近成就排最前」是固定语义，
         // 与列表排序偏好无关。
-        rows.extend(build_logbook_rows(visible, today_zero));
-        return rows;
+        rows.extend(build_logbook_rows(&visible, today_zero));
+        return ListProjection {
+            rows,
+            tasks: visible,
+        };
     }
 
     if view == Some(QuickView::Planned) {
-        let mut buckets: [Vec<TodoTaskListItem>; 4] = Default::default();
-        for task in visible {
+        let mut buckets: [Vec<usize>; 4] = Default::default();
+        for (index, task) in visible.iter().enumerate() {
             let Some(due) = task.due_date else { continue };
             let today_day = local_day_index(today_zero).unwrap_or(0);
-            let index = match local_day_index(due) {
+            let bucket = match local_day_index(due) {
                 Some(day) if day < today_day => 0,
                 Some(day) if day == today_day => 1,
                 Some(day) if day == today_day + 1 => 2,
                 _ => 3,
             };
-            buckets[index].push(task);
+            buckets[bucket].push(index);
         }
         let labels = ["先前", "今天", "明天", "稍后"];
         for (index, bucket) in buckets.into_iter().enumerate() {
@@ -490,7 +534,10 @@ pub fn build_list_rows(
                 rows.extend(bucket.into_iter().map(ListRow::Task));
             }
         }
-        return rows;
+        return ListProjection {
+            rows,
+            tasks: visible,
+        };
     }
 
     // Manual（拖拽顺序）：逾期不抽段、已完成不沉尾——顺序即 position 序，
@@ -510,21 +557,24 @@ pub fn build_list_rows(
                 collapsible: false,
             });
         }
-        rows.extend(visible.into_iter().map(ListRow::Task));
-        return rows;
+        rows.extend((0..visible.len()).map(ListRow::Task));
+        return ListProjection {
+            rows,
+            tasks: visible,
+        };
     }
 
     // 其余排序档：逾期置顶段 + 其余（逾期段为 undone 且 due < now）。
     let mut overdue = Vec::new();
     let mut rest = Vec::new();
-    for task in visible {
+    for (index, task) in visible.iter().enumerate() {
         if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
-            overdue.push(task);
+            overdue.push(index);
         } else {
-            rest.push(task);
+            rest.push(index);
         }
     }
-    sort_tasks(&mut overdue, SortKey::Due, SortDir::Asc);
+    sort_task_indices(&mut overdue, &visible, SortKey::Due, SortDir::Asc);
 
     const OVERDUE_KEY: &str = "overdue";
     if !overdue.is_empty() {
@@ -543,7 +593,10 @@ pub fn build_list_rows(
         }
     }
     rows.extend(rest.into_iter().map(ListRow::Task));
-    rows
+    ListProjection {
+        rows,
+        tasks: visible,
+    }
 }
 
 #[cfg(test)]
@@ -580,14 +633,14 @@ mod tests {
             hide_done: true,
             ..Prefs::default()
         };
-        let rows = build_list_rows(
+        let projection = build_list_projection(
             &[task(1, 1)],
             Selection::QuickView(QuickView::Done),
             &prefs,
             "",
             &Default::default(),
         );
-        assert_eq!(rows.len(), 1);
+        assert_eq!(projection.rows.len(), 1);
     }
 
     #[test]
@@ -599,24 +652,25 @@ mod tests {
         today_early.done_at = Some(today + 3_600_000);
         let mut today_late = task(3, 1);
         today_late.done_at = Some(today + 7_200_000);
-        let rows = build_list_rows(
+        let projection = build_list_projection(
             &[older, today_early, today_late],
             Selection::QuickView(QuickView::Done),
             &Prefs::default(),
             "",
             &Default::default(),
         );
+        let rows = &projection.rows;
         assert!(matches!(
             &rows[0],
             ListRow::DoneDay { label, count: 2, .. } if label == "今天"
         ));
-        assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 3));
-        assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
+        assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 3));
+        assert!(matches!(&rows[2], ListRow::Task(t) if projection.tasks[*t].id == 2));
         assert!(matches!(
             &rows[3],
             ListRow::DoneDay { count: 1, label, .. } if label != "今天"
         ));
-        assert!(matches!(&rows[4], ListRow::Task(t) if t.id == 1));
+        assert!(matches!(&rows[4], ListRow::Task(t) if projection.tasks[*t].id == 1));
     }
 
     #[test]
@@ -626,17 +680,18 @@ mod tests {
         done_today.done_at = Some(today + 3_600_000);
         let mut legacy = task(2, 1);
         legacy.done_at = None;
-        let rows = build_list_rows(
+        let projection = build_list_projection(
             &[legacy, done_today],
             Selection::QuickView(QuickView::Done),
             &Prefs::default(),
             "",
             &Default::default(),
         );
+        let rows = &projection.rows;
         assert!(matches!(&rows[0], ListRow::DoneDay { label, .. } if label == "今天"));
-        assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
+        assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 1));
         assert!(matches!(&rows[2], ListRow::DoneDay { label, .. } if label == "更早"));
-        assert!(matches!(&rows[3], ListRow::Task(t) if t.id == 2));
+        assert!(matches!(&rows[3], ListRow::Task(t) if projection.tasks[*t].id == 2));
     }
 
     #[test]
@@ -653,7 +708,7 @@ mod tests {
             item.due_date = Some(today + 2 * DAY_MS);
             item
         });
-        let rows = build_list_rows(
+        let projection = build_list_projection(
             &tasks,
             Selection::QuickView(QuickView::All),
             &Prefs {
@@ -663,6 +718,7 @@ mod tests {
             "",
             &Default::default(),
         );
+        let rows = &projection.rows;
         assert!(matches!(
             rows[0],
             ListRow::Header {
@@ -689,13 +745,14 @@ mod tests {
         let mut second = task(2, 0);
         second.position = 2.0;
         second.due_date = Some(today - DAY_MS);
-        let rows = build_list_rows(
+        let projection = build_list_projection(
             &[second, first],
             Selection::QuickView(QuickView::All),
             &Prefs::default(),
             "",
             &Default::default(),
         );
+        let rows = &projection.rows;
         assert!(matches!(
             &rows[0],
             ListRow::Header {
@@ -705,8 +762,8 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
-        assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
+        assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 1));
+        assert!(matches!(&rows[2], ListRow::Task(t) if projection.tasks[*t].id == 2));
     }
 
     #[test]
@@ -763,13 +820,14 @@ mod tests {
         tomorrow.due_date = Some(today + 30 * 3_600_000);
         let mut later = task(4, 0);
         later.due_date = Some(today + 5 * DAY_MS);
-        let rows = build_list_rows(
+        let projection = build_list_projection(
             &[earlier, today_task, tomorrow, later],
             Selection::QuickView(QuickView::Planned),
             &Prefs::default(),
             "",
             &Default::default(),
         );
+        let rows = &projection.rows;
         let headers: Vec<_> = rows
             .iter()
             .filter_map(|row| match row {
@@ -1038,6 +1096,62 @@ pub fn timeline_initial_offset_hours(now_hour: f64, has_today: bool) -> f64 {
     } else {
         7.
     }
+}
+
+/// 时间轴可视窗上下缓冲（px）：窗口内滚动不触发重渲染。
+pub const TIMELINE_WINDOW_BUFFER_PX: f32 = HOUR_PX;
+
+/// 时间轴可视窗（px，相对网格顶部）：视口上下各留一屏外缓冲并钳到网格内。
+///
+/// `offset_px` 是正向滚动位置（= -ScrollHandle.offset().y），不是句柄的负值坐标。
+pub fn timeline_visible_window(
+    offset_px: f32,
+    viewport_px: f32,
+    grid_px: f32,
+    buffer_px: f32,
+) -> (f32, f32) {
+    if !grid_px.is_finite() || grid_px <= 0. {
+        return (0., 0.);
+    }
+    let offset = if offset_px.is_finite() {
+        offset_px.clamp(0., grid_px)
+    } else {
+        0.
+    };
+    let viewport = if viewport_px.is_finite() {
+        viewport_px.max(0.)
+    } else {
+        0.
+    };
+    let buffer = if buffer_px.is_finite() {
+        buffer_px.max(0.)
+    } else {
+        0.
+    };
+    let start = (offset - buffer).max(0.);
+    let end = (offset + viewport + buffer).min(grid_px);
+    (start, end.max(start))
+}
+
+/// 已渲染窗口是否仍覆盖视口（视口末端按网格高度钳制，滚到底不会恒不覆盖）。
+pub fn timeline_window_covers(
+    window: (f32, f32),
+    offset_px: f32,
+    viewport_px: f32,
+    grid_px: f32,
+) -> bool {
+    if !grid_px.is_finite() || grid_px <= 0. {
+        return true;
+    }
+    let start = offset_px.clamp(0., grid_px);
+    let end = (offset_px + viewport_px.max(0.)).min(grid_px);
+    window.0 <= start && window.1 >= end
+}
+
+/// 时间轴块（top/height，px）是否与可视窗相交；零/负高块按 1px 参与判定。
+pub fn time_block_intersects(top_px: f32, height_px: f32, window: (f32, f32)) -> bool {
+    let bottom = top_px + height_px.max(1.);
+    top_px < window.1 && bottom > window.0
 }
 /// 未设时长任务的默认块长（分钟）。
 pub const DEFAULT_BLOCK_MINUTES: i64 = 30;

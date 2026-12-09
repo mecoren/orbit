@@ -722,6 +722,20 @@ pub struct OrbitApp {
     calendar_span: i64,
     /// 时间轴纵向滚动位置（默认 07:00，切档复用）。
     timeline_scroll: ScrollHandle,
+    /// 时间轴可视窗（px 正值，相对网格顶部）：刻度/网格/块按窗裁剪（P3）。
+    ///
+    /// `Rc<Cell>` 供 prepaint 监听在滚动时扩窗并请求重绘；滚动本身不重跑 render。
+    timeline_window: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
+    /// 布局完成后补一次首屏定位（布局前 `set_offset` 会被按 `max_offset=0` 钳掉）。
+    timeline_pending_scroll: std::cell::Cell<bool>,
+    /// `ORBIT_START_TIMELINE_SCROLL` 验收钩子只消费一次。
+    timeline_scroll_probe: std::cell::Cell<bool>,
+    /// 装载期补帧重试次数（上限 8 帧，防止时间轴未挂载时空转）。
+    timeline_scroll_retries: std::cell::Cell<u8>,
+    /// 时间轴卡片已渲染的次数（补帧定位只在卡片真正上屏后调度）。
+    timeline_rendered_gen: std::cell::Cell<u32>,
+    /// 已为哪一代渲染调度过补帧定位（防止同一帧重复挂回调）。
+    timeline_scroll_scheduled_gen: std::cell::Cell<u32>,
     /// 时间轴拖拽落点预览（松手清空）。
     timeline_preview: Option<TimelinePreview>,
     /// 时间轴拖拽起点（task_id, 指针坐标, 原始起点, 原始时长）。
@@ -883,8 +897,8 @@ struct RowsCache {
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
     rows: std::rc::Rc<Vec<ListRow>>,
-    /// 任务投影（非列表视图消费；首次请求时从行缓存构建，列表视图不付这份拷贝）。
-    tasks: std::cell::RefCell<Option<std::rc::Rc<Vec<TodoTaskListItem>>>>,
+    /// 行模型引用的可见任务（唯一副本；列表行与各视图投影共用同一份）。
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
     sizes: std::rc::Rc<Vec<Size<Pixels>>>,
     /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
@@ -991,7 +1005,14 @@ impl OrbitApp {
             startup_hour,
             calendar_sub_mode == CalendarSubMode::Timeline,
         );
-        timeline_scroll.set_offset(point(px(0.), px(startup_hours as f32 * logic::HOUR_PX)));
+        // P3：首帧按启动时刻估算可视窗；布局完成后由补帧定位/监听校正。
+        let timeline_window =
+            std::rc::Rc::new(std::cell::Cell::new(logic::timeline_visible_window(
+                startup_hours as f32 * logic::HOUR_PX,
+                (f32::from(window.viewport_size().height) - 260.).max(320.),
+                24. * logic::HOUR_PX,
+                logic::TIMELINE_WINDOW_BUFFER_PX,
+            )));
         let comment_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("写点什么…"));
         let capacity_input = cx.new(|cx| InputState::new(window, cx).placeholder("480"));
         if let Some(minutes) = settings.capacity_minutes {
@@ -1116,6 +1137,12 @@ impl OrbitApp {
             calendar_date_field: CalendarDateField::from_key(&settings.calendar_date_field),
             calendar_span: 7,
             timeline_scroll,
+            timeline_window,
+            timeline_pending_scroll: std::cell::Cell::new(true),
+            timeline_scroll_probe: std::cell::Cell::new(false),
+            timeline_scroll_retries: std::cell::Cell::new(0),
+            timeline_rendered_gen: std::cell::Cell::new(0),
+            timeline_scroll_scheduled_gen: std::cell::Cell::new(0),
             timeline_preview: None,
             timeline_drag_origin: None,
             focus,
@@ -5384,13 +5411,17 @@ impl OrbitApp {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
             selection => selection,
         };
-        let rows = std::rc::Rc::new(logic::build_list_rows(
+        let projection = logic::build_list_projection(
             tasks,
             rows_selection,
             &self.prefs,
             &self.keyword,
             &self.collapsed,
-        ));
+        );
+        let rows = std::rc::Rc::new(projection.rows);
+        // P5：行只存下标，任务数据在本缓存里只出现一次；列表行与
+        // `visible_tasks_shared()` 的消费者（日历/看板/矩阵/表格）共用这一份。
+        let task_list = std::rc::Rc::new(projection.tasks);
         let task_count = rows
             .iter()
             .filter(|row| matches!(row, ListRow::Task(_)))
@@ -5398,7 +5429,7 @@ impl OrbitApp {
         let done_count = rows
             .iter()
             .filter_map(|row| match row {
-                ListRow::Task(task) if task.done != 0 => Some(1i64),
+                ListRow::Task(index) if task_list[*index].done != 0 => Some(1i64),
                 _ => None,
             })
             .sum();
@@ -5425,7 +5456,7 @@ impl OrbitApp {
                     })
                     .collect(),
             ),
-            tasks: std::cell::RefCell::new(None),
+            tasks: task_list,
             task_count,
             done_count,
             nav: std::cell::RefCell::new(None),
@@ -5575,7 +5606,8 @@ impl OrbitApp {
         let mut order = std::collections::HashMap::new();
         let mut row = std::collections::HashMap::new();
         for (index, item) in cache.rows.iter().enumerate() {
-            if let ListRow::Task(task) = item {
+            if let ListRow::Task(task_index) = item {
+                let task = &cache.tasks[*task_index];
                 order.insert(task.id, ids.len());
                 row.insert(task.id, index);
                 ids.push(task.id);
@@ -5587,31 +5619,15 @@ impl OrbitApp {
     }
 
     fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
-        if let Some(cache) = self.rows_cache.borrow().as_ref()
-            && let Some(tasks) = cache.tasks.borrow().as_ref().cloned()
-        {
-            return tasks;
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.tasks.clone();
         }
         self.visible_rows();
-        let cache = self.rows_cache.borrow();
-        let Some(cache) = cache.as_ref() else {
-            return std::rc::Rc::new(Vec::new());
-        };
-        if let Some(tasks) = cache.tasks.borrow().as_ref().cloned() {
-            return tasks;
-        }
-        let tasks = std::rc::Rc::new(
-            cache
-                .rows
-                .iter()
-                .filter_map(|row| match row {
-                    ListRow::Task(task) => Some(task.clone()),
-                    ListRow::Header { .. } | ListRow::DoneDay { .. } => None,
-                })
-                .collect::<Vec<_>>(),
-        );
-        *cache.tasks.borrow_mut() = Some(tasks.clone());
-        tasks
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.tasks.clone())
+            .unwrap_or_else(|| std::rc::Rc::new(Vec::new()))
     }
 
     /// 兼容旧调用点（需要独有 Vec 时用；热路径改用 [`Self::visible_tasks_shared`]）。
@@ -7479,6 +7495,27 @@ impl OrbitApp {
         if let Some(bar) = self.batch_bar(&p, cx) {
             page = page.child(bar);
         }
+        // A16/P3：时间轴首屏定位必须在布局完成后补一次——构造函数里的
+        // set_offset 会被 ScrollHandle 按 max_offset=0 钳成 0。
+        // 调度点放在卡片构建之后：本帧时间轴确实上屏（gen 变化）才排下一帧，
+        // 装载期（卡片未构建）不空耗重试。
+        if self.timeline_pending_scroll.get()
+            && self.prefs.view_mode == ViewMode::Calendar
+            && self.calendar_sub_mode == CalendarSubMode::Timeline
+            && self.timeline_rendered_gen.get() != self.timeline_scroll_scheduled_gen.get()
+        {
+            self.timeline_scroll_scheduled_gen
+                .set(self.timeline_rendered_gen.get());
+            let this = cx.entity().downgrade();
+            window.on_next_frame(move |_window, cx| {
+                this.update(cx, |this, cx| {
+                    if this.timeline_pending_scroll.get() {
+                        this.apply_timeline_scroll(cx);
+                    }
+                })
+                .ok();
+            });
+        }
         page.into_any_element()
     }
 
@@ -8034,6 +8071,7 @@ impl OrbitApp {
             }
         } else {
             let rows_for_render = rows.clone();
+            let tasks_for_render = self.visible_tasks_shared();
             let sizes = self.visible_row_sizes();
             let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             let list = v_virtual_list(
@@ -8042,7 +8080,9 @@ impl OrbitApp {
                 sizes,
                 move |this, range, _window, cx| {
                     range
-                        .map(|index| this.render_list_row(&rows_for_render, index, cx))
+                        .map(|index| {
+                            this.render_list_row(&rows_for_render, &tasks_for_render, index, cx)
+                        })
                         .collect::<Vec<_>>()
                 },
             )
@@ -8568,6 +8608,7 @@ impl OrbitApp {
     fn render_list_row(
         &self,
         rows: &[ListRow],
+        tasks: &[TodoTaskListItem],
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -8583,7 +8624,12 @@ impl OrbitApp {
             Some(ListRow::DoneDay { label, count, .. }) => {
                 self.logbook_day_header(&p, label, *count)
             }
-            Some(ListRow::Task(task)) => self.task_row(&p, TableLayout::List, task, cx),
+            Some(ListRow::Task(task_index)) => {
+                let Some(task) = tasks.get(*task_index) else {
+                    return div().into_any_element();
+                };
+                self.task_row(&p, TableLayout::List, task, cx)
+            }
             None => div().into_any_element(),
         }
     }
@@ -8909,11 +8955,14 @@ impl OrbitApp {
     /// 当前列表每个任务行相对列表顶部的 Y（FLIP 基线；含分组头高度）。
     fn task_row_positions(&self) -> HashMap<i64, f32> {
         let rows = self.visible_rows();
+        let tasks = self.visible_tasks_shared();
         let sizes = self.visible_row_sizes();
         let mut y = 0f32;
         let mut positions = HashMap::new();
         for (index, row) in rows.iter().enumerate() {
-            if let ListRow::Task(task) = row {
+            if let ListRow::Task(task_index) = row
+                && let Some(task) = tasks.get(*task_index)
+            {
                 positions.insert(task.id, y);
             }
             y += sizes
@@ -10808,7 +10857,7 @@ impl OrbitApp {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.calendar_sub_mode = mode;
                         if mode == CalendarSubMode::Timeline {
-                            this.scroll_timeline_to_initial();
+                            this.scroll_timeline_to_initial(cx);
                         }
                         cx.notify();
                     })),
@@ -11487,6 +11536,9 @@ impl OrbitApp {
     /// 纯几何口径在 [`logic::resolve_timeslot_move`] / [`logic::resolve_timeslot_resize`]。
     fn calendar_timeline_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
+        // 补帧定位的调度闸门：本代卡片已上屏才允许下一帧落位。
+        self.timeline_rendered_gen
+            .set(self.timeline_rendered_gen.get().wrapping_add(1));
         let today = date_utils::start_of_day(self.now_ms());
         let selected_day = self.calendar_day.unwrap_or(today);
         let day_count = self.calendar_span.max(1);
@@ -11582,6 +11634,26 @@ impl OrbitApp {
             .unwrap_or(0.0);
         let grid_height = 24.0 * logic::HOUR_PX;
 
+        // P3：只构建与可视窗相交的刻度/网格/块（窗口外滚不到，构建了也白费）。
+        let scroll_top = (-f32::from(self.timeline_scroll.offset().y)).max(0.);
+        let viewport_h = f32::from(self.timeline_scroll.bounds().size.height);
+        if viewport_h > 0.
+            && !logic::timeline_window_covers(
+                self.timeline_window.get(),
+                scroll_top,
+                viewport_h,
+                grid_height,
+            )
+        {
+            self.timeline_window.set(logic::timeline_visible_window(
+                scroll_top,
+                viewport_h,
+                grid_height,
+                logic::TIMELINE_WINDOW_BUFFER_PX,
+            ));
+        }
+        let timeline_window = self.timeline_window.get();
+
         // 左侧刻度列：每整点一行，绝对定位到该小时高度处。
         let mut scale = div()
             .relative()
@@ -11589,10 +11661,14 @@ impl OrbitApp {
             .h(px(grid_height))
             .flex_shrink_0();
         for hour in 0..24 {
+            let top = hour as f32 * logic::HOUR_PX;
+            if !logic::time_block_intersects(top - 7., 14., timeline_window) {
+                continue;
+            }
             scale = scale.child(
                 div()
                     .absolute()
-                    .top(px(hour as f32 * logic::HOUR_PX - 7.))
+                    .top(px(top - 7.))
                     .right(px(6.))
                     .text_size(crate::theme::font(10.))
                     .text_color(p.faint)
@@ -11657,28 +11733,43 @@ impl OrbitApp {
                 .border_color(p.stroke)
                 .when(is_today, |style| style.bg(p.accent_soft()));
             for hour in 1..24 {
+                let top = hour as f32 * logic::HOUR_PX;
+                if !logic::time_block_intersects(top, 1., timeline_window) {
+                    continue;
+                }
                 column = column.child(
                     div()
                         .absolute()
                         .left(px(0.))
                         .right(px(0.))
-                        .top(px(hour as f32 * logic::HOUR_PX))
+                        .top(px(top))
                         .h(px(1.))
                         .bg(p.stroke.opacity(0.6)),
                 );
             }
             if is_today {
-                column = column.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .top(relative((now_minutes / 1440.0) as f32))
-                        .h(px(1.))
-                        .bg(p.danger),
-                );
+                let now_top = (now_minutes / 1440.0) as f32 * grid_height;
+                if logic::time_block_intersects(now_top, 1., timeline_window) {
+                    column = column.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .right(px(0.))
+                            .top(px(now_top))
+                            .h(px(1.))
+                            .bg(p.danger),
+                    );
+                }
             }
-            for ((task, block), lane) in day_blocks.iter().zip(lanes.iter()) {
+            for (index, ((task, block), lane)) in day_blocks.iter().zip(lanes.iter()).enumerate() {
+                let (top_ratio, height_ratio) = layouts[index];
+                if !logic::time_block_intersects(
+                    top_ratio as f32 * grid_height,
+                    height_ratio as f32 * grid_height,
+                    timeline_window,
+                ) {
+                    continue;
+                }
                 if self
                     .timeline_preview
                     .as_ref()
@@ -11714,6 +11805,26 @@ impl OrbitApp {
             .overflow_y_scroll()
             // F15：横向滚轮/触控板翻页（纵向滚轮仍留给 24h 时间轴滚动）。
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                // P3：纵向滚出已渲染窗口时扩窗（视口内滚动不重绘）。
+                let grid = 24. * logic::HOUR_PX;
+                let offset_px = (-f32::from(this.timeline_scroll.offset().y)).max(0.);
+                let viewport_px = f32::from(this.timeline_scroll.bounds().size.height);
+                if viewport_px > 0.
+                    && !logic::timeline_window_covers(
+                        this.timeline_window.get(),
+                        offset_px,
+                        viewport_px,
+                        grid,
+                    )
+                {
+                    this.timeline_window.set(logic::timeline_visible_window(
+                        offset_px,
+                        viewport_px,
+                        grid,
+                        logic::TIMELINE_WINDOW_BUFFER_PX,
+                    ));
+                    cx.notify();
+                }
                 let (dx, dy) = match event.delta {
                     ScrollDelta::Pixels(point) => (f32::from(point.x), f32::from(point.y)),
                     ScrollDelta::Lines(point) => (0., point.y),
@@ -11727,7 +11838,40 @@ impl OrbitApp {
                 this.shift_calendar_range(if dx > 0. { span } else { -span }, cx);
                 cx.stop_propagation();
             }))
-            .child(div().flex().h(px(grid_height)).child(scale).child(columns));
+            .child(
+                div()
+                    .flex()
+                    .h(px(grid_height))
+                    .on_children_prepainted({
+                        // P3：滚动只重绘不重跑 render；窗口被滚出视口时在此扩窗并
+                        // 请求重绘（迟滞 = 上下各 1 小时，视口内滚动零额外帧）。
+                        let window_cell = self.timeline_window.clone();
+                        let scroll_handle = self.timeline_scroll.clone();
+                        let this = cx.entity().downgrade();
+                        move |_, _window, cx| {
+                            let offset_px = (-f32::from(scroll_handle.offset().y)).max(0.);
+                            let viewport_px = f32::from(scroll_handle.bounds().size.height);
+                            if viewport_px > 0.
+                                && !logic::timeline_window_covers(
+                                    window_cell.get(),
+                                    offset_px,
+                                    viewport_px,
+                                    grid_height,
+                                )
+                            {
+                                window_cell.set(logic::timeline_visible_window(
+                                    offset_px,
+                                    viewport_px,
+                                    grid_height,
+                                    logic::TIMELINE_WINDOW_BUFFER_PX,
+                                ));
+                                this.update(cx, |_, cx| cx.notify()).ok();
+                            }
+                        }
+                    })
+                    .child(scale)
+                    .child(columns),
+            );
 
         let card = widgets::card(&p)
             .flex()
@@ -11761,19 +11905,63 @@ impl OrbitApp {
             .into_any_element()
     }
 
-    /// A16：进入时间轴时把视口滚到「含今天 → 当前时刻前 1.5h；否则第 7 小时」。
-    fn scroll_timeline_to_initial(&mut self) {
-        let now = self.now_ms();
-        let today = date_utils::start_of_day(now);
-        let selected = self.calendar_day.unwrap_or(today);
-        let anchor = date_utils::start_of_week(selected);
-        let count = self.calendar_span.max(1);
-        let end = anchor + (count - 1) * DAY_MS;
-        let has_today = today >= anchor && today <= end;
-        let hour = (now - today) as f64 / 3_600_000.;
-        let hours = logic::timeline_initial_offset_hours(hour, has_today) as f32;
-        self.timeline_scroll
-            .set_offset(point(px(0.), px(hours * logic::HOUR_PX)));
+    /// A16/P3：进入时间轴时把视口滚到「含今天 → 当前时刻前 1.5h；否则第 7 小时」。
+    ///
+    /// 布局前的 `set_offset` 会被 ScrollHandle 按 `max_offset=0` 钳成 0，因此这里
+    /// 先尽力设置，同时挂 pending 由下一帧（布局完成后）补一次。
+    fn scroll_timeline_to_initial(&mut self, cx: &mut Context<Self>) {
+        self.timeline_pending_scroll.set(true);
+        self.timeline_scroll_retries.set(0);
+        self.apply_timeline_scroll(cx);
+    }
+
+    /// 时间轴定位落点：负向 offset（ScrollHandle 语义）+ 同步可视窗。
+    ///
+    /// `ORBIT_START_TIMELINE_SCROLL=<hour>` 为验收/截图钩子，只消费一次。
+    fn apply_timeline_scroll(&mut self, cx: &mut Context<Self>) {
+        let grid = 24. * logic::HOUR_PX;
+        let probe = (!self.timeline_scroll_probe.get())
+            .then(|| std::env::var("ORBIT_START_TIMELINE_SCROLL").ok())
+            .flatten()
+            .and_then(|value| value.parse::<f32>().ok());
+        let target_hours = if let Some(hours) = probe {
+            self.timeline_scroll_probe.set(true);
+            hours
+        } else {
+            let now = self.now_ms();
+            let today = date_utils::start_of_day(now);
+            let selected = self.calendar_day.unwrap_or(today);
+            let anchor = date_utils::start_of_week(selected);
+            let count = self.calendar_span.max(1);
+            let end = anchor + (count - 1) * DAY_MS;
+            let has_today = today >= anchor && today <= end;
+            let hour = (now - today) as f64 / 3_600_000.;
+            logic::timeline_initial_offset_hours(hour, has_today) as f32
+        };
+        let max = f32::from(self.timeline_scroll.max_offset().y).max(0.);
+        let viewport_now = f32::from(self.timeline_scroll.bounds().size.height);
+        // 内容比视口还矮（超大窗口）时无需滚动，直接接受 0 落位。
+        if max <= 0. && target_hours > 0. && viewport_now < 24. * logic::HOUR_PX - 1. {
+            // 时间轴还没布局出高度（装载期/首帧）：有限帧内保留 pending 重试。
+            let retries = self.timeline_scroll_retries.get().saturating_add(1);
+            self.timeline_scroll_retries.set(retries);
+            self.timeline_pending_scroll.set(retries < 8);
+            cx.notify();
+            return;
+        }
+        self.timeline_pending_scroll.set(false);
+        self.timeline_scroll_retries.set(0);
+        let y = (-(target_hours * logic::HOUR_PX)).clamp(-max, 0.);
+        self.timeline_scroll.set_offset(point(px(0.), px(y)));
+        let viewport = f32::from(self.timeline_scroll.bounds().size.height);
+        let viewport = if viewport > 0. { viewport } else { 600. };
+        self.timeline_window.set(logic::timeline_visible_window(
+            -y,
+            viewport,
+            grid,
+            logic::TIMELINE_WINDOW_BUFFER_PX,
+        ));
+        cx.notify();
     }
 
     /// 前/后翻时间轴范围（7 天步进，与页头左右箭头一致）。
@@ -15519,8 +15707,9 @@ impl Render for OrbitApp {
                     && ((key == "f10" && modifiers.shift) || key == "menu")
                 {
                     let target = this.cursor.or(this.selected_task).or_else(|| {
+                        let tasks = this.visible_tasks_shared();
                         this.visible_rows().iter().find_map(|row| match row {
-                            ListRow::Task(task) => Some(task.id),
+                            ListRow::Task(task_index) => tasks.get(*task_index).map(|task| task.id),
                             _ => None,
                         })
                     });

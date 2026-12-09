@@ -414,7 +414,7 @@ fn saved_filter_conditions_match() {
 #[test]
 fn logbook_groups_done_by_day_desc() {
     use orbit_core::models::business::TodoTaskListItem;
-    use orbit_gpui::logic::{DAY_MS, ListRow, build_list_rows, today_zero};
+    use orbit_gpui::logic::{DAY_MS, ListRow, build_list_projection, today_zero};
     use orbit_gpui::state::{Prefs, QuickView, Selection};
 
     let done_task = |id: i64, done_at: i64| TodoTaskListItem {
@@ -439,7 +439,7 @@ fn logbook_groups_done_by_day_desc() {
         updated_at: 1_000 + id,
     };
     let today = today_zero();
-    let rows = build_list_rows(
+    let projection = build_list_projection(
         &[
             // 昨天完成（组 2），今早完成（组 1 内较早），上午完成（组 1 内较晚）。
             done_task(1, today - DAY_MS + 3_600_000),
@@ -451,18 +451,19 @@ fn logbook_groups_done_by_day_desc() {
         "",
         &Default::default(),
     );
+    let rows = &projection.rows;
 
     assert!(
         matches!(&rows[0], ListRow::DoneDay { label, count: 2, .. } if label == "今天"),
         "最新完成日应排在最前，且今天组含两条"
     );
-    assert!(matches!(&rows[1], ListRow::Task(task) if task.id == 3));
-    assert!(matches!(&rows[2], ListRow::Task(task) if task.id == 2));
+    assert!(matches!(&rows[1], ListRow::Task(task) if projection.tasks[*task].id == 3));
+    assert!(matches!(&rows[2], ListRow::Task(task) if projection.tasks[*task].id == 2));
     assert!(
         matches!(&rows[3], ListRow::DoneDay { label, count: 1, .. } if label != "今天"),
         "昨天组应带具体日期与条数"
     );
-    assert!(matches!(&rows[4], ListRow::Task(task) if task.id == 1));
+    assert!(matches!(&rows[4], ListRow::Task(task) if projection.tasks[*task].id == 1));
 }
 
 #[test]
@@ -1468,7 +1469,7 @@ fn font_weight_levels_map_to_absolute_weights_and_clamp() {
 #[test]
 fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
     use orbit_core::models::business::TodoTaskListItem;
-    use orbit_gpui::logic::{DAY_MS, ListRow, build_list_rows, today_zero};
+    use orbit_gpui::logic::{DAY_MS, ListRow, build_list_projection, today_zero};
     use orbit_gpui::state::{Prefs, QuickView, Selection};
 
     let task = |id: i64, position: f64, due: Option<i64>| TodoTaskListItem {
@@ -1494,13 +1495,14 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
     };
     let today = today_zero();
     // 输入顺序故意把逾期行放前面：输出必须按 position（1 在 2 前）。
-    let rows = build_list_rows(
+    let projection = build_list_projection(
         &[task(2, 2.0, Some(today - DAY_MS)), task(1, 1.0, None)],
         Selection::QuickView(QuickView::All),
         &Prefs::default(),
         "",
         &Default::default(),
     );
+    let rows = &projection.rows;
     assert!(matches!(
         &rows[0],
         ListRow::Header {
@@ -1510,8 +1512,8 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
             ..
         }
     ));
-    assert!(matches!(&rows[1], ListRow::Task(t) if t.id == 1));
-    assert!(matches!(&rows[2], ListRow::Task(t) if t.id == 2));
+    assert!(matches!(&rows[1], ListRow::Task(t) if projection.tasks[*t].id == 1));
+    assert!(matches!(&rows[2], ListRow::Task(t) if projection.tasks[*t].id == 2));
 }
 
 /// A16：时间轴首屏滚动——含今天时贴当前时刻前 1.5h（下限 0），否则第 7 小时。
@@ -1520,6 +1522,55 @@ fn timeline_initial_offset_prefers_now_when_today_visible() {
     assert!((logic::timeline_initial_offset_hours(15.0, true) - 13.5).abs() < 1e-6);
     assert!(logic::timeline_initial_offset_hours(1.0, true).abs() < 1e-6);
     assert_eq!(logic::timeline_initial_offset_hours(15.0, false), 7.0);
+}
+
+/// P3：可视窗在视口上下各留一小时缓冲，并在网格边界钳制。
+#[test]
+fn timeline_visible_window_buffers_and_clamps_to_grid() {
+    let grid = 24.0 * logic::HOUR_PX;
+    assert_eq!(
+        logic::timeline_visible_window(0., 600., grid, logic::HOUR_PX),
+        (0., 648.)
+    );
+    let (start, end) = logic::timeline_visible_window(700., 300., grid, logic::HOUR_PX);
+    assert_eq!(start, 652.);
+    assert_eq!(end, 1048.);
+    // 网格尾部：越过底部时 offset 与 end 一起钳到网格高。
+    let (start, end) = logic::timeline_visible_window(grid + 100., 900., grid, logic::HOUR_PX);
+    assert_eq!(end, grid);
+    assert_eq!(start, grid - 48.);
+    // 非法尺寸回退空窗，不 panic。
+    assert_eq!(logic::timeline_visible_window(0., 600., 0., 48.), (0., 0.));
+}
+
+/// P3：覆盖判定按网格钳制视口末端——滚到底不会恒不覆盖（否则每帧重渲染）。
+#[test]
+fn timeline_window_covers_clamps_viewport_to_grid() {
+    let grid = 24.0 * logic::HOUR_PX;
+    let window = logic::timeline_visible_window(700., 300., grid, logic::HOUR_PX);
+    assert!(logic::timeline_window_covers(window, 700., 300., grid));
+    // 恰好用满下向缓冲仍覆盖，越过 1px 即失效。
+    assert!(logic::timeline_window_covers(window, 748., 300., grid));
+    assert!(!logic::timeline_window_covers(window, 749., 300., grid));
+    let bottom = logic::timeline_visible_window(grid - 100., 900., grid, logic::HOUR_PX);
+    assert!(logic::timeline_window_covers(
+        bottom,
+        grid - 100.,
+        900.,
+        grid
+    ));
+}
+
+/// P3：块体按 [top, top+height) 与窗口相交；窗口外一律裁掉。
+#[test]
+fn timeline_block_intersection_excludes_offscreen_blocks() {
+    let window = (600., 1200.);
+    assert!(logic::time_block_intersects(700., 24., window));
+    assert!(logic::time_block_intersects(576., 48., window));
+    assert!(!logic::time_block_intersects(1200., 24., window));
+    assert!(!logic::time_block_intersects(100., 24., window));
+    // 零高块按 1px 参与，恰好落在窗口内仍可见。
+    assert!(logic::time_block_intersects(700., 0., window));
 }
 
 /// P15：逾期强制重算边界 = 未完成任务中 > now 的最小截止。
