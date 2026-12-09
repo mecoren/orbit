@@ -1412,13 +1412,14 @@ impl TableView {
             cell = cell
                 .cursor_pointer()
                 .rounded(px(4.))
-                // Argus 排序列：文字 ink + 500，箭头为 12px chevron 图标。
+                // Argus 排序列：文字 ink + 500，hover 面色 / 按下 control 面色。
                 .when(active, |style| {
                     style
                         .text_color(palette.ink)
                         .font_weight(FontWeight::MEDIUM)
                 })
-                .hover(move |style| style.text_color(palette.ink))
+                .hover(move |style| style.bg(palette.hover).text_color(palette.ink))
+                .active(move |style| style.bg(palette.press))
                 .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                     let _ = app.update(cx, |app, cx| app.set_sort_public(key.key(), cx));
                 }))

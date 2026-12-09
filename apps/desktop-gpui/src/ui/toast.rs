@@ -403,7 +403,7 @@ pub fn card(
                 .on_click(move |_, window, cx| {
                     close(id, window, cx);
                 })
-                .child(widgets::icon(widgets::icons::X, 16., p.muted)),
+                .child(widgets::icon(widgets::icons::X, 16., p.ink)),
         );
 
     let panel = if entry.leaving {

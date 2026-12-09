@@ -111,7 +111,7 @@ pub fn toggle_with(
                 // Argus：开/关文字恒 muted，且右对齐贴近轨道（justify_end）。
                 .flex()
                 .justify_end()
-                .text_size(crate::theme::font(12.))
+                .text_size(crate::theme::font(crate::ui::tokens::FONT_SM))
                 .text_color(palette.muted)
                 .child(if value { "开" } else { "关" }),
         )

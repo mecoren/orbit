@@ -2710,6 +2710,8 @@ impl OrbitApp {
             self.selected_ids.clear();
             self.select_task(id, window, cx);
         }
+        // 表格行多选/光标由 TableView 自持，点击后同步一次（列表视图无额外成本）。
+        self.sync_views(cx);
     }
 
     /// 多选：Shift+点击从上一次光标到当前行的区间。

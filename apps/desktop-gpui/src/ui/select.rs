@@ -103,7 +103,10 @@ pub fn select_button(
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press).text_color(p.muted))
         .child(current)
-        .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 12.))
+        .child(
+            // Argus：触发钮 chevron 取 muted（widgets.rs 1424）。
+            widgets::glyph(widgets::icons::CHEVRON_DOWN, 12.).text_color(p.muted),
+        )
         .on_prepaint(move |bounds, _window, _cx| prepaint_bounds.set(Some(bounds)));
     let key_options = options.clone();
     let key_pick = on_pick.clone();

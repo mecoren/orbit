@@ -938,9 +938,11 @@ impl MenuHost {
             card = card.children(rows);
         }
         // Argus `flyout-in`：167ms 纯淡入（缩放只参与落位计算，不改卡面尺寸）。
+        // 减少动效时 duration 归零，直接落定（Argus menus.rs reduce 分支同口径）。
         card.with_animation(
             ("orbit-menu-enter", seq),
-            Animation::new(Duration::from_millis(ENTER_MS)).with_easing(motion::ease_out()),
+            Animation::new(motion::duration(Duration::from_millis(ENTER_MS)))
+                .with_easing(motion::ease_out()),
             move |card, delta| card.opacity(delta),
         )
         .into_any_element()
