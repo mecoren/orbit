@@ -6174,15 +6174,21 @@ impl OrbitApp {
         }
 
         let labels = entity.clone();
-        items.push(
-            OrbitMenuItem::new("标签管理")
-                .icon(icons::TAG, p.muted)
-                .on_click(move |window, cx| {
-                    let _ = labels.update(cx, |this, cx| {
-                        this.open_label_manager(window, cx);
-                    });
-                }),
-        );
+        let label_count = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.labels.len())
+            .unwrap_or(0);
+        let mut label_item = OrbitMenuItem::new("标签管理").icon(icons::TAG, p.muted);
+        if label_count > 0 {
+            // B16：行尾 detail 第二列（Argus menus.rs 计数位）。
+            label_item = label_item.detail(label_count.to_string());
+        }
+        items.push(label_item.on_click(move |window, cx| {
+            let _ = labels.update(cx, |this, cx| {
+                this.open_label_manager(window, cx);
+            });
+        }));
         items.push(OrbitMenuItem::separator());
 
         for key in SortKey::ALL {

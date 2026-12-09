@@ -90,6 +90,8 @@ pub struct MenuItem {
     label: SharedString,
     icon: Option<(SharedString, f32, Hsla)>,
     hint: Option<SharedString>,
+    /// 行尾第二列（Argus `menus.rs` detail）：计数/状态这类弱化右对齐文本。
+    detail: Option<SharedString>,
     checked: bool,
     disabled: bool,
     danger: bool,
@@ -105,6 +107,7 @@ impl MenuItem {
             label: label.into(),
             icon: None,
             hint: None,
+            detail: None,
             checked: false,
             disabled: false,
             danger: false,
@@ -120,6 +123,7 @@ impl MenuItem {
             label: SharedString::default(),
             icon: None,
             hint: None,
+            detail: None,
             checked: false,
             disabled: false,
             danger: false,
@@ -147,6 +151,12 @@ impl MenuItem {
 
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// 行尾第二列（弱化右对齐；与 hint 同尺寸，子菜单 chevron 在其后）。
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
 
@@ -228,6 +238,28 @@ struct MenuLayout {
     tops: Vec<f32>,
 }
 
+/// 菜单行内容宽：图标位 + 标签 + 可选 hint/detail 第二列 + 子菜单箭头。
+///
+/// 与行渲染共用同一口径；`measure` 只负责量文本宽度后调用它。
+pub fn menu_row_width(
+    label_w: f32,
+    hint_w: Option<f32>,
+    detail_w: Option<f32>,
+    has_children: bool,
+) -> f32 {
+    let mut row = GAP + ICON + GAP + label_w + GAP;
+    if let Some(hint) = hint_w {
+        row += GAP + hint;
+    }
+    if let Some(detail) = detail_w {
+        row += GAP + detail;
+    }
+    if has_children {
+        row += GAP + CHEVRON;
+    }
+    row
+}
+
 fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
     let text = crate::theme::font(13.);
     let hint = crate::theme::font(12.);
@@ -247,13 +279,12 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
             y += ICON_ROW;
             continue;
         }
-        let mut row = GAP + ICON + GAP + width(&item.label, text) + GAP;
-        if let Some(hint_text) = &item.hint {
-            row += GAP + width(hint_text, hint);
-        }
-        if !item.children.is_empty() {
-            row += GAP + CHEVRON;
-        }
+        let row = menu_row_width(
+            width(&item.label, text),
+            item.hint.as_deref().map(|value| width(value, hint)),
+            item.detail.as_deref().map(|value| width(value, hint)),
+            !item.children.is_empty(),
+        );
         widest = widest.max(row + 2. * (INSET + 1.));
         y += ROW;
     }
@@ -787,6 +818,16 @@ impl MenuHost {
                             .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.faint)
                             .child(hint),
+                    )
+                })
+                .when_some(item.detail.clone(), |row, detail| {
+                    row.child(
+                        div()
+                            .ml_auto()
+                            .flex_shrink_0()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.faint)
+                            .child(detail),
                     )
                 })
                 .when(!item.children.is_empty(), |row| {

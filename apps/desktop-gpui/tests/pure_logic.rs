@@ -1607,3 +1607,14 @@ fn next_overdue_boundary_is_nearest_future_due() {
     assert_eq!(logic::next_overdue_boundary(&tasks, 100), Some(300));
     assert_eq!(logic::next_overdue_boundary(&tasks, 999), None);
 }
+
+/// B16：菜单行宽 = 图标位 + 标签 + hint/detail 第二列 + 子菜单箭头。
+/// 几何取自 Argus `menus.rs`（行 30、gap 10、图标 16、chevron 12）。
+#[test]
+fn menu_row_width_accounts_for_detail_column() {
+    use orbit_gpui::ui::menu::menu_row_width;
+    assert_eq!(menu_row_width(100., None, None, false), 146.);
+    assert_eq!(menu_row_width(100., Some(40.), None, false), 196.);
+    assert_eq!(menu_row_width(100., None, Some(20.), false), 176.);
+    assert_eq!(menu_row_width(100., Some(40.), Some(20.), true), 248.);
+}
