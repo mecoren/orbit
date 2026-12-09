@@ -487,6 +487,8 @@ pub struct DetailDrawer {
     inline: bool,
     pool: Option<SqlitePool>,
     task_id: i64,
+    /// 加载代次：快速切换任务时丢弃旧响应，防止先点的任务后返回覆盖新详情。
+    load_seq: u64,
     detail: Option<TodoTaskDetail>,
     projects: Vec<TodoProject>,
     labels: Vec<TodoLabel>,
@@ -584,6 +586,7 @@ impl DetailDrawer {
             inline: false,
             pool: None,
             task_id: 0,
+            load_seq: 0,
             detail: None,
             projects: Vec::new(),
             labels: Vec::new(),
@@ -717,6 +720,8 @@ impl DetailDrawer {
     fn load_task(&mut self, pool: SqlitePool, task_id: i64, cx: &mut Context<Self>) {
         self.pool = Some(pool.clone());
         self.task_id = task_id;
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let load_seq = self.load_seq;
         self.open = true;
         self.loading = true;
         self.error = None;
@@ -758,6 +763,10 @@ impl DetailDrawer {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
             this.update(cx, move |this, cx| {
+                // P1 审计：切换任务后旧响应直接丢弃（不覆盖新任务详情）。
+                if this.load_seq != load_seq {
+                    return;
+                }
                 this.loading = false;
                 match loaded {
                     Ok(bundle) => {
@@ -800,6 +809,7 @@ impl DetailDrawer {
             return;
         };
         let handle = self.handle.clone();
+        let load_seq = self.load_seq;
         // P12：复用当前缩略图（按 hash），reload 只解码新增图片。
         let existing_thumbs = self.attachment_thumbs.clone();
         cx.spawn(async move |this, cx| {
@@ -817,6 +827,9 @@ impl DetailDrawer {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
             this.update(cx, move |this, cx| {
+                if this.load_seq != load_seq {
+                    return;
+                }
                 match loaded {
                     Ok(bundle) => {
                         if this.title_input.is_none() {

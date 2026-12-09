@@ -311,13 +311,18 @@ struct KanbanCache {
     group_by: kanban_group::GroupBy,
     today_zero: i64,
     buckets: HashMap<String, Vec<usize>>,
+    /// 列定义（标签列依赖全量 task_label 扫描；随分桶一起缓存）。
+    columns: std::rc::Rc<Vec<kanban_group::ColumnDef>>,
+    /// 标签卡片 chip（id → 标题/染色；随分桶缓存，卡片渲染不再逐帧查标签表）。
+    label_chips: HashMap<i64, (SharedString, Hsla)>,
 }
 
 /// 矩阵四象限缓存（P7）：键 = 视图任务 Rc + 今天日界；含格内行高。
 struct MatrixCache {
     tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     today_end: i64,
-    quadrants: [Vec<usize>; 4],
+    /// 四象限下标（Rc：render 每帧只克隆指针，不复制下标数组）。
+    quadrants: [std::rc::Rc<Vec<usize>>; 4],
     sizes: [std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>; 4],
 }
 
@@ -760,6 +765,9 @@ pub struct OrbitApp {
     table_view: Option<Entity<TableView>>,
     /// 表格行模型的数据代次（持有 tasks Rc 防地址复用；选中态变化不触发 set_data，P6）。
     table_data: Option<std::rc::Rc<Vec<TodoTaskListItem>>>,
+    /// 表格行模型最近一次同步的（逾期代次, 今日日界）：跨过截止/跨日时补一次
+    /// set_data，否则表格的逾期与我的一天标记会停在构建时刻（P2 审计）。
+    table_synced: std::cell::Cell<(u64, i64)>,
     /// 看板卡片拖拽悬停落点：（目标卡 id，是否插在其上方）。
     kanban_drop_hint: Option<(i64, bool)>,
     /// 日历右栏分组清单轴点（虚拟列表位置独立于主列表）。
@@ -901,6 +909,8 @@ struct RowsCache {
     tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     /// 行高数组（v_virtual_list 需要 Rc<Vec<Size>>；随行缓存一次构建）。
     sizes: std::rc::Rc<Vec<Size<Pixels>>>,
+    /// 列表内容总高（滚动条 content 与虚拟列表共用；不再每帧求和）。
+    content_height: f32,
     /// 任务行计数与已完成数（卡片头每帧读取，不再折叠全量行）。
     task_count: i64,
     done_count: i64,
@@ -1160,6 +1170,7 @@ impl OrbitApp {
             create_view: None,
             table_view: None,
             table_data: None,
+            table_synced: std::cell::Cell::new((0, 0)),
             kanban_drop_hint: None,
             calendar_panel_scroll: VirtualListScrollHandle::new(),
             calendar_panel_scrolled_day: std::cell::Cell::new(None),
@@ -5433,6 +5444,18 @@ impl OrbitApp {
                 _ => None,
             })
             .sum();
+        let sizes: std::rc::Rc<Vec<Size<Pixels>>> = std::rc::Rc::new(
+            rows.iter()
+                .map(|row| {
+                    let height = match row {
+                        ListRow::Header { .. } | ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
+                        ListRow::Task(_) => ROW_HEIGHT,
+                    };
+                    size(px(1280.), px(height))
+                })
+                .collect(),
+        );
+        let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
@@ -5445,17 +5468,8 @@ impl OrbitApp {
             status_filter: self.status_filter,
             priority_filter: self.priority_filter,
             label_filter: self.label_filter,
-            sizes: std::rc::Rc::new(
-                rows.iter()
-                    .map(|row| {
-                        let height = match row {
-                            ListRow::Header { .. } | ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
-                            ListRow::Task(_) => ROW_HEIGHT,
-                        };
-                        size(px(1280.), px(height))
-                    })
-                    .collect(),
-            ),
+            sizes,
+            content_height,
             tasks: task_list,
             task_count,
             done_count,
@@ -5489,6 +5503,19 @@ impl OrbitApp {
             .as_ref()
             .map(|cache| cache.sizes.clone())
             .unwrap_or_default()
+    }
+
+    /// 列表内容总高（滚动条 content 口径；随行缓存一次求得，不再每帧求和）。
+    fn visible_content_height(&self) -> f32 {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.content_height;
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.content_height)
+            .unwrap_or(0.)
     }
 
     /// 当前可见任务投影（Rc 缓存；非列表视图按引用迭代，不再每帧深拷贝）。
@@ -7447,6 +7474,18 @@ impl OrbitApp {
     // ───────────────────────────── 渲染：页面分发 ─────────────────────────────
 
     fn todo_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // P2 审计：表格行模型缓存了逾期/我的一天标记，跨过下一条截止或跨日
+        // 时需要补一次数据同步；数据没变时 sync_views 只重设选中（Rc 判重）。
+        if self.prefs.view_mode == ViewMode::Table {
+            let today_zero = date_utils::start_of_day(self.now_ms());
+            // 先把逾期边界检查跑一遍（行缓存命中时 O(1)）。
+            let _ = self.visible_rows();
+            let synced = (self.overdue_gen.get(), today_zero);
+            if self.table_synced.get() != synced {
+                self.sync_views(cx);
+                self.table_synced.set(synced);
+            }
+        }
         let p = Palette::current(cx);
         let body = div()
             .flex()
@@ -8079,7 +8118,7 @@ impl OrbitApp {
             let rows_for_render = rows.clone();
             let tasks_for_render = self.visible_tasks_shared();
             let sizes = self.visible_row_sizes();
-            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
+            let content_height = self.visible_content_height();
             let list = v_virtual_list(
                 cx.entity(),
                 "list-rows",
@@ -10297,17 +10336,6 @@ impl OrbitApp {
             .as_ref()
             .map(|snapshot| snapshot.projects.as_slice())
             .unwrap_or(&empty_projects);
-        let labels: HashMap<i64, (String, String)> = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                snapshot
-                    .labels
-                    .iter()
-                    .map(|label| (label.id, (label.title.clone(), label.hex_color.clone())))
-                    .collect()
-            })
-            .unwrap_or_default();
         let empty_task_label = HashMap::new();
         let task_label = self
             .snapshot
@@ -10315,16 +10343,8 @@ impl OrbitApp {
             .map(|snapshot| &snapshot.task_primary_label)
             .unwrap_or(&empty_task_label);
 
-        let context = kanban_group::GroupContext {
-            projects,
-            task_label,
-            labels: &labels,
-            today_zero,
-            week_end,
-        };
-        let defs = kanban_group::columns(group_by, &context);
-
-        // P7：分桶只在视图任务换代 / 分组档 / 日界变化时重算（持有 Rc 防地址复用）。
+        // P7：分桶与列定义只在视图任务换代 / 分组档 / 日界变化时重算（持有 Rc
+        // 防地址复用）；标签/项目映射也只在换代时构建，不再每帧克隆。
         {
             let mut cache = self.kanban_cache.borrow_mut();
             let stale = !cache.as_ref().is_some_and(|cached| {
@@ -10333,6 +10353,48 @@ impl OrbitApp {
                     && cached.today_zero == today_zero
             });
             if stale {
+                let labels: HashMap<i64, (String, String)> = self
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| {
+                        snapshot
+                            .labels
+                            .iter()
+                            .map(|label| (label.id, (label.title.clone(), label.hex_color.clone())))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // P5 审计：按项目分组用 id 集 O(1) 判定，避免 N×P 线性扫描。
+                let project_ids: std::collections::HashSet<i64> =
+                    projects.iter().map(|project| project.id).collect();
+                let context = kanban_group::GroupContext {
+                    projects,
+                    project_ids: &project_ids,
+                    task_label,
+                    labels: &labels,
+                    today_zero,
+                    week_end,
+                };
+                let defs = kanban_group::columns(group_by, &context);
+                let label_chips: HashMap<i64, (SharedString, Hsla)> = self
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| {
+                        snapshot
+                            .labels
+                            .iter()
+                            .map(|label| {
+                                (
+                                    label.id,
+                                    (
+                                        SharedString::from(label.title.clone()),
+                                        crate::theme::project_color(&label.hex_color),
+                                    ),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
                 for (index, task) in tasks.iter().enumerate() {
                     let key = kanban_group::task_column_key(task, group_by, &context);
@@ -10343,11 +10405,14 @@ impl OrbitApp {
                     group_by,
                     today_zero,
                     buckets,
+                    columns: std::rc::Rc::new(defs),
+                    label_chips,
                 });
             }
         }
         let kanban_cache = self.kanban_cache.borrow();
         let kanban_cache = kanban_cache.as_ref().expect("看板分桶缓存已建立");
+        let defs = kanban_cache.columns.clone();
 
         let now = self.now_ms();
         let mut columns: Vec<AnyElement> = Vec::new();
@@ -10390,17 +10455,15 @@ impl OrbitApp {
                         .snapshot
                         .as_ref()
                         .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
-                    let chips: Vec<(String, Hsla)> = self
+                    let chips: Vec<(SharedString, Hsla)> = self
                         .snapshot
                         .as_ref()
                         .and_then(|snapshot| snapshot.task_label_index.get(&id))
                         .map(|ids| {
                             ids.iter()
-                                .filter_map(|label_id| labels.get(label_id))
+                                .filter_map(|label_id| kanban_cache.label_chips.get(label_id))
                                 .take(2)
-                                .map(|(title, hex)| {
-                                    (title.clone(), crate::theme::project_color(hex))
-                                })
+                                .cloned()
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -13140,6 +13203,7 @@ impl OrbitApp {
                     };
                     quadrants[index].push(task_index);
                 }
+                let quadrants = quadrants.map(std::rc::Rc::new);
                 let sizes = quadrants.each_ref().map(|indices| {
                     std::rc::Rc::new(
                         (0..indices.len())
@@ -13171,7 +13235,7 @@ impl OrbitApp {
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
         for (index, (label, color)) in labels.into_iter().enumerate() {
-            let indices = std::rc::Rc::new(matrix_cache.quadrants[index].clone());
+            let indices = matrix_cache.quadrants[index].clone();
             let sizes = matrix_cache.sizes[index].clone();
             let tasks_for_list = tasks.clone();
             let list = v_virtual_list(

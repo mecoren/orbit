@@ -200,7 +200,9 @@ impl ToastHost {
     pub fn push(&mut self, mut entry: ToastEntry, cx: &mut Context<Self>) {
         self.seq += 1;
         entry.id = self.seq;
-        if self.toasts.len() >= 4
+        // 上限只数「还在显示」的卡（退场中的不占位，Argus toasts.rs 126-146）。
+        let live = self.toasts.iter().filter(|toast| !toast.leaving).count();
+        if live >= 4
             && let Some(oldest) = self.toasts.iter_mut().find(|toast| !toast.leaving)
         {
             oldest.leaving = true;
@@ -208,6 +210,12 @@ impl ToastHost {
             oldest.hovered = false;
         }
         self.toasts.push(entry);
+        // bounded: 队列硬上限 8 条；突发推送超过时丢弃最旧的（含退场中），
+        // 防止只剩 leaving 卡时无限堆积到 ticker 回收。
+        const TOAST_QUEUE_MAX: usize = 8;
+        while self.toasts.len() > TOAST_QUEUE_MAX {
+            self.toasts.remove(0);
+        }
         if !self.ticker {
             self.ticker = true;
             cx.spawn(async move |this, cx| {

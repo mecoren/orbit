@@ -95,6 +95,8 @@ pub struct ColumnDef {
 /// 排序/分组所需的上下文（一次算好，避免逐任务重复查）。
 pub struct GroupContext<'a> {
     pub projects: &'a [TodoProject],
+    /// 在列项目 id 集（按项目分组时逐任务 O(1) 判定，避免 N×P 扫描）。
+    pub project_ids: &'a std::collections::HashSet<i64>,
     /// 任务 id → 最小标签 id（多标签取最小归属）。
     pub task_label: &'a std::collections::HashMap<i64, i64>,
     /// 标签 id → (标题, 颜色)。
@@ -210,9 +212,7 @@ pub fn task_column_key(
 ) -> String {
     match group_by {
         GroupBy::Project => match task.project_id {
-            Some(id) if ctx.projects.iter().any(|project| project.id == id) => {
-                format!("project:{id}")
-            }
+            Some(id) if ctx.project_ids.contains(&id) => format!("project:{id}"),
             // 归档/已删项目的任务回落未分组（与 React 一致）。
             _ => "project:none".into(),
         },
@@ -286,8 +286,12 @@ mod tests {
         task_label: &'a HashMap<i64, i64>,
         labels: &'a HashMap<i64, (String, String)>,
     ) -> GroupContext<'a> {
+        // 测试只覆盖空项目集（项目列分桶由 app 侧快照驱动）；生产集在调用点构建。
+        static EMPTY_IDS: std::sync::OnceLock<std::collections::HashSet<i64>> =
+            std::sync::OnceLock::new();
         GroupContext {
             projects,
+            project_ids: EMPTY_IDS.get_or_init(Default::default),
             task_label,
             labels,
             today_zero: 1_000_000,
