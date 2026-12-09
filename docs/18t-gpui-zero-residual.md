@@ -20,7 +20,7 @@
 | O3 | 几何基线不漂移 | `node scripts/check-geometry.mjs` 两次退出码 0 |
 | O4 | release 可运行 | `build --release` 0；exe 启动出窗，主路径可操作 |
 | O5 | 视觉无偏差 | 截图全集（60 基线 + 本轮新增景）全过并逐张目检 |
-| O6 | 审计项清零 | 18s 尾项 + 三路审计 P0/P1/P2 均有 ✅ 或源码/实测证明的不适用结论。本轮关闭 39 项；尚有 4 个 P1（全量 reload、乐观 patch 换代、详情渲染深拷贝、周回顾/命令面板克隆）与长尾 P2 逐条登记在 §2.2 |
+| O6 | 审计项清零 | 18s 尾项 + 三路审计 P0/P1/P2 均有 ✅ 或源码/实测证明的不适用结论。本轮关闭 40 项；尚有 3 个 P1（全量 reload、乐观 patch 换代、详情渲染深拷贝）+ 命令面板最近任务排序与长尾 P2 逐条登记在 §2.2 |
 | O7 | 性能达标 | 20k 首帧中位 ≤350ms、WS ≤110MB、空闲 ≤0.2s/5s、滚动 p95 ≤2ms；50k 首帧中位 ≤400ms、WS ≤120MB、滚动 p95 ≤2ms（各 3 样本）。本机采样窗口 CPU 68–93%，绝对首帧中位未取得安静样本，状态与证据见 §6.3 |
 | O8 | 长时资源稳定 | ✅ 50k 持续滚动 120s：WS 134.1→131.9MB（delta −2.2MB），无单调增长（§6.3） |
 | O9 | 文档和 Git 收口 | 18s 尾项、CHANGELOG、README/账本与 main 提交一致 |
@@ -140,7 +140,7 @@
 | P-P1-8 | P1 | 任务行每帧重建项目 Map/线性查标签 | ✅ `a547618`：project_map 按 snapshot_rev 缓存为 Rc，任务行/日历行 O(1) 查 |
 | P-P1-9 | P1 | 详情每帧 6 次深拷贝 + 项目/标签克隆 | 🟡 登记（render 借用 detail，项目/标签用快照 Rc） |
 | P-P1-10 | P1 | 详情加载无代次，旧响应覆盖新任务 | ✅ `cc693c8`：`load_seq` 守卫 load/reload |
-| P-P1-11 | P1 | 周回顾/命令面板打开时全量克隆或全表 find | 🟡 登记 |
+| P-P1-11 | P1 | 周回顾/命令面板打开时全量克隆或全表 find | 周回顾 ✅ `ccb4d6e`（只传三组桶，不再复制 50k）；命令面板最近任务 🟡 登记（不足 5 条时按 updated_at 全表排序，量级毫秒） |
 | P-P2-12 | P2 | 详情字段写入同时详情 reload + 主壳全量 reload | 🟡 登记 |
 | P-P2-13 | P2 | 筛选链逐级克隆整表 | 🟡 登记 |
 | P-P2-14 | P2 | RowsCache 键含整个 Prefs 过度失效 | 🟡 登记（拆行缓存键） |
@@ -219,6 +219,7 @@
 | 功能 P1 批 | `d0dd4a1` | 日历详情、多选点击语义、表数据一致性、Space/`?`/主题三态/计数/托盘收起等 |
 | 原语/会话 P1 批 | `af5a015` | Select 收尾、Toggle/Toast/表头/菜单动效、表格点击同步 |
 | P1 收口批 | `a547618` | 撤销栈 30 条、同步密码 Credential Manager 会话、Select 收起/回焦、菜单 SHUT_CLICK/键盘滚动、Tooltip 收起、设置 field accent_edge、项目/日历/议程缓存 |
+| 周回顾批 | `ccb4d6e` | 周回顾改传三组桶，移除全量任务副本 |
 | T6 | 本节末提交 | 终验证据（62 截图 / 81 测试 / geometry / release）+ CHANGELOG/README/账本 + 推送 main |
 
 ## 6. 验收证据
@@ -234,7 +235,7 @@
 | `fmt --check` | 退出码 0 |
 | `pure_logic` ×2 | **81 passed / 0 failed**（1.87s / 1.87s；基线 77 + 时间轴窗口 3 + 菜单 detail 1） |
 | `check-geometry.mjs` ×2 | `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34`（两版 release 各跑两次，退出码 0） |
-| release | 终版 `target/release/orbit-gpui.exe` **59,276,288 B**（2026-12-09 18:31，sha256 前 16 位 `d06e148bc26056ba`）；首版 59,196,416 B（14:27） |
+| release | 终版 `target/release/orbit-gpui.exe` **59,276,288 B**（2026-12-09 19:13，sha256 前 16 位 `a4ef0765dc9bb0b5`）；首版 59,196,416 B（14:27） |
 | 工具链 | gpui-kit 0.12.0 / gpui-pre 0.3.15（vendor）/ Rust 1.100 |
 
 ### 6.2 截图
