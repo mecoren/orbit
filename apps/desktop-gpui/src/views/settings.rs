@@ -2269,6 +2269,7 @@ impl SettingsPage {
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let password_for_engine = password.clone();
+            let password_for_cache = password.clone();
             let result = handle
                 .spawn(async move {
                     if has_password {
@@ -2279,6 +2280,10 @@ impl SettingsPage {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
+            if result.is_ok() {
+                // 持久会话：下次启动静默恢复（Tauri cache_sync_password 同口径）。
+                crate::keystore::cache_sync_password(&password_for_cache);
+            }
             if result.is_ok()
                 && let Some(engine) = engine
             {
@@ -2313,9 +2318,10 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// 忘记会话：锁定并清空密码输入（本壳不写系统钥匙串，没有持久会话）。
+    /// 忘记会话：锁定并清空密码输入，同时删除钥匙串缓存（下次启动需重输）。
     fn forget_sync_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lock_sync(cx);
+        crate::keystore::clear_cached_sync_password();
         self.sync_password
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.sync_message = Some("已清除本机会话：同步密码与内存密钥均已清空".into());
@@ -2346,6 +2352,7 @@ impl SettingsPage {
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let password_for_cache = new_password.clone();
             let result = handle
                 .spawn(async move {
                     service::sync_change_password(
@@ -2359,9 +2366,11 @@ impl SettingsPage {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update(cx, move |this, cx| {
                 match result {
                     Ok(message) => {
+                        // 改密成功：钥匙串缓存换成新密码（旧密码已失效）。
+                        crate::keystore::cache_sync_password(&password_for_cache);
                         this.sync_change_open = false;
                         this.sync_status = (true, true);
                         this.sync_message = Some(message);
@@ -2578,10 +2587,14 @@ impl SettingsPage {
         self.recovery_busy = true;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
+            let password_for_cache = password.clone();
             let result = handle
                 .spawn(async move { service::sync_crypto_unlock(&crypto, &password) })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
+            if result.is_ok() {
+                crate::keystore::cache_sync_password(&password_for_cache);
+            }
             this.update(cx, |this, cx| {
                 this.recovery_busy = false;
                 match result {
@@ -5062,7 +5075,12 @@ impl SettingsPage {
     }
 
     /// 自定义主题区（F22）：卡片网格 + 新增/编辑/删除（删除走行内确认）。
-    fn custom_themes_section(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn custom_themes_section(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let themes = self.settings.custom_themes.clone();
         let current = self.settings.current_custom_theme_id.clone();
         const THEME_ACCENTS: [(&str, &str); 7] = [
@@ -5268,22 +5286,16 @@ impl SettingsPage {
                 .bg(p.control)
                 .child(
                     row_frame(p, false).child(label_cell(p, "主题名称")).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(32.))
-                            .px(px(SPACE_SM))
-                            .rounded(px(theme::RADIUS_SM))
-                            .border_1()
-                            .border_color(p.stroke)
-                            .bg(p.card())
-                            .child(
-                                div().flex().items_center().h_full().child(
-                                    crate::ui::field::input(&name_input)
-                                        .appearance(false)
-                                        .bordered(false),
-                                ),
-                            ),
+                        crate::ui::field::field(
+                            p,
+                            crate::ui::field::input(&name_input)
+                                .appearance(false)
+                                .bordered(false),
+                            crate::ui::field::FieldKind::Boxed,
+                            name_input.read(cx).focus_handle(cx).is_focused(window),
+                        )
+                        .flex_1()
+                        .min_w_0(),
                     ),
                 )
                 .child(segmented_row(
@@ -5633,7 +5645,7 @@ impl SettingsPage {
             ))
             .child(accent_row)
             .child(follow_row)
-            .child(self.custom_themes_section(p, cx))
+            .child(self.custom_themes_section(p, window, cx))
             .child(card_footer(p, format!("设置文件：{settings_path}")))
             .into_any_element()
     }
@@ -6868,22 +6880,16 @@ impl SettingsPage {
                         .items_center()
                         .gap(px(SPACE_MD))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(32.))
-                                .px(px(SPACE_SM))
-                                .rounded(px(theme::RADIUS_SM))
-                                .border_1()
-                                .border_color(p.stroke)
-                                .bg(p.control)
-                                .child(
-                                    div().flex().items_center().h_full().child(
-                                        crate::ui::field::input(&self.sync_password)
-                                            .appearance(false)
-                                            .bordered(false),
-                                    ),
-                                ),
+                            crate::ui::field::field(
+                                p,
+                                crate::ui::field::input(&self.sync_password)
+                                    .appearance(false)
+                                    .bordered(false),
+                                crate::ui::field::FieldKind::Boxed,
+                                self.sync_password.read(cx).focus_handle(cx).is_focused(window),
+                            )
+                            .flex_1()
+                            .min_w_0(),
                         )
                         .child(
                             widgets::button(
@@ -8867,19 +8873,17 @@ impl Render for SettingsPage {
                 div()
                     .mx(px(SPACE_SM))
                     .mb(px(SPACE_SM))
-                    .h(px(30.))
-                    .px(px(SPACE_SM))
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(palette.stroke)
-                    .bg(palette.control)
-                    .flex()
-                    .items_center()
-                    .child(
+                    .child(crate::ui::field::field(
+                        &palette,
                         crate::ui::field::input(&self.section_search)
                             .appearance(false)
                             .bordered(false),
-                    ),
+                        crate::ui::field::FieldKind::Boxed,
+                        self.section_search
+                            .read(cx)
+                            .focus_handle(cx)
+                            .is_focused(window),
+                    )),
             )
             .children(
                 SettingsSection::ALL

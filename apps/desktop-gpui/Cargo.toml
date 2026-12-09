@@ -42,6 +42,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui-pre = { version = "=0.3.15", default-features = false, features = ["windows-manifest"] }
+# 同步密码持久会话（Tauri sync_runtime 同口径：Windows Credential Manager）。
+keyring = { version = "3", features = ["windows-native"] }
 # 主窗口收进托盘（SW_HIDE / SW_SHOW）：从 gpui Window 取 HWND（已在依赖图内）。
 raw-window-handle = "0.6"
 # 系统强调色（C12）：WinRT UISettings（Argus argus-core/src/theme.rs 同 API）。

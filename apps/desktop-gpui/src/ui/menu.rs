@@ -343,6 +343,8 @@ struct Submenu {
     origin: Point<Pixels>,
     size: Size<Pixels>,
     scrollable: bool,
+    /// 子菜单滚动句柄（键盘移动高亮时行内跟随）。
+    scroll: ScrollHandle,
 }
 
 struct MenuState {
@@ -360,6 +362,8 @@ struct MenuState {
     sub: Option<Submenu>,
     sub_pending: Option<usize>,
     sub_token: u64,
+    /// 主列表滚动句柄（键盘移动高亮时把当前行滚进可视区）。
+    scroll: ScrollHandle,
     /// 关闭时回调（打开新菜单时也会先清掉旧菜单的钩子）。
     on_close: Option<MenuClose>,
 }
@@ -384,6 +388,9 @@ pub struct MenuHost {
     state: Option<MenuState>,
     seq: u64,
     sub_token: u64,
+    /// SHUT_CLICK：触发钮上的点击刚把菜单关掉时，1s 内同锚点的 open 直接吞掉，
+    /// 否则「点开→再点触发钮」会先关后立刻又开（Argus menus.rs 487-494）。
+    shut: Option<(Point<Pixels>, std::time::Instant)>,
 }
 
 impl MenuHost {
@@ -393,6 +400,7 @@ impl MenuHost {
             state: None,
             seq: 0,
             sub_token: 0,
+            shut: None,
         }
     }
 
@@ -422,6 +430,24 @@ impl MenuHost {
         if items.iter().all(|item| item.separator) {
             return;
         }
+        // SHUT_CLICK：刚被这次点击关掉的菜单不再同一锚点重开。
+        // 只对控件锚点（Bounds）生效；右键 Point 锚点在不同行上应正常开新菜单。
+        if let Some((point, at)) = self.shut {
+            let in_anchor = match anchor {
+                MenuAnchor::Point(_) => false,
+                MenuAnchor::Bounds(bounds) => {
+                    point.x >= bounds.origin.x
+                        && point.x <= bounds.origin.x + bounds.size.width
+                        && point.y >= bounds.origin.y
+                        && point.y <= bounds.origin.y + bounds.size.height
+                }
+            };
+            if at.elapsed() < Duration::from_secs(1) && in_anchor {
+                self.shut = None;
+                return;
+            }
+        }
+        self.shut = None;
         // 旧菜单被替换：先清掉它挂的状态（如右键行描边）。
         if let Some(previous) = self.state.take()
             && let Some(on_close) = previous.on_close
@@ -448,6 +474,7 @@ impl MenuHost {
             sub: None,
             sub_pending: None,
             sub_token: self.sub_token,
+            scroll: ScrollHandle::new(),
             on_close,
         });
         self.focus.focus(window, cx);
@@ -540,6 +567,7 @@ impl MenuHost {
             origin: point(x.max(px(0.)), y.max(px(0.))),
             size,
             scrollable,
+            scroll: ScrollHandle::new(),
         });
         state.active = Some(index);
         state.sub_active = state.items.get(index).and_then(|item| {
@@ -614,6 +642,12 @@ impl MenuHost {
                     break;
                 }
             }
+            // 键盘移动高亮后把该行滚进可视区（Argus menus.rs 981-991）。
+            if let Some(sub) = &state.sub
+                && let Some(active) = state.sub_active
+            {
+                sub.scroll.scroll_to_item(active);
+            }
             cx.notify();
             return;
         }
@@ -636,6 +670,9 @@ impl MenuHost {
                 state.sub = None;
                 break;
             }
+        }
+        if let Some(active) = state.active {
+            state.scroll.scroll_to_item(active);
         }
         cx.notify();
     }
@@ -892,6 +929,7 @@ impl MenuHost {
         sub_owner: Option<usize>,
         seq: u64,
         submenu: bool,
+        scroll: Option<&ScrollHandle>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = self.render_rows(palette, items, &layout.tops, active, sub_owner, submenu, cx);
@@ -932,6 +970,7 @@ impl MenuHost {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .when_some(scroll, |list, handle| list.track_scroll(handle))
                     .children(rows),
             );
         } else {
@@ -976,6 +1015,8 @@ impl Render for MenuHost {
                     && event.position.y >= origin.y
                     && event.position.y <= origin.y + height;
                 if !inside {
+                    // 记录这次点击位置：若同一次点击落到触发钮上，open 会吞掉重开。
+                    this.shut = Some((event.position, std::time::Instant::now()));
                     this.close(cx);
                 }
             }));
@@ -990,6 +1031,7 @@ impl Render for MenuHost {
             state.sub.as_ref().map(|sub| sub.owner),
             state.seq,
             false,
+            Some(&state.scroll),
             cx,
         ));
         if let Some(sub) = &state.sub
@@ -1006,6 +1048,7 @@ impl Render for MenuHost {
                 None,
                 state.seq + (sub.owner as u64 + 1) * 1000,
                 true,
+                Some(&sub.scroll),
                 cx,
             ));
         }

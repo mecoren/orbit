@@ -31,8 +31,10 @@ const GAP: f32 = 4.;
 const MARGIN: f32 = 8.;
 /// 卡内边距。
 const PAD: f32 = 4.;
-/// 打开动画 167ms（收起与 MenuHost 同口径即时摘层）。
+/// 打开动画 167ms（Argus widgets.rs 1582-1647）。
 const ENTER_MS: u64 = 167;
+/// 关闭收回动画 83ms（Argus leaving 档；减少动效时立即摘层）。
+const LEAVE_MS: u64 = 83;
 
 /// 选择回调：被点选项下标（浮层宿主与视图解耦）。
 pub type SelectPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -72,8 +74,8 @@ pub fn select_button(
 ) -> Stateful<Div> {
     let current: SharedString = current.into();
     let accessible = current.clone();
-    let hover = p.hover;
-    let press = p.press;
+    let hover = p.control_hover;
+    let press = p.control_checked;
     let on_pick: SelectPick = Rc::new(on_pick);
     let selected = options
         .iter()
@@ -93,7 +95,7 @@ pub fn select_button(
         .rounded(px(RADIUS))
         // Argus 非 compact select：1px stroke + 控件面，13px/ChevronDown 12。
         .border_1()
-        .border_color(p.stroke)
+        .border_color(p.control_edge)
         .bg(p.control)
         .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
@@ -113,7 +115,11 @@ pub fn select_button(
     let key_bounds = trigger_bounds.clone();
     widgets::keyboard_focus(button, p.accent)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "enter" || event.keystroke.key == "space" {
+            // Argus SelectUp/SelectDown：关闭态按 ↑/↓ 也直接展开 listbox。
+            if matches!(
+                event.keystroke.key.as_str(),
+                "enter" | "space" | "down" | "up"
+            ) {
                 let anchor = key_bounds.get().unwrap_or(Bounds {
                     origin: window.mouse_position(),
                     size: size(px(120.), px(32.)),
@@ -184,6 +190,10 @@ struct SelectState {
     opened: Instant,
     scroll: ScrollHandle,
     on_pick: SelectPick,
+    /// 打开前的焦点：关闭/选中后归还触发钮（Argus widgets.rs 1604-1609）。
+    previous_focus: Option<FocusHandle>,
+    /// 收起动画起点（83ms 高度收拢；None = 展开中/已落定）。
+    leaving_at: Option<Instant>,
 }
 
 /// 根级 listbox 宿主：独立实体，列表状态不触发整页重绘。
@@ -264,34 +274,60 @@ impl SelectHost {
             opened: Instant::now(),
             scroll: ScrollHandle::new(),
             on_pick,
+            previous_focus: window.focused(cx),
+            leaving_at: None,
         });
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
-        if self.state.take().is_some() {
-            cx.notify();
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_leave(window, cx);
+    }
+
+    /// 收起：83ms 高度收拢后摘层；同样先把焦点还给触发钮。
+    fn begin_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.state else {
+            return;
+        };
+        if state.leaving_at.is_some() {
+            return;
         }
+        state.leaving_at = Some(Instant::now());
+        if let Some(focus) = state.previous_focus.clone() {
+            focus.focus(window, cx);
+        }
+        if theme::reduced_motion() {
+            self.state = None;
+        }
+        cx.notify();
     }
 
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.state.take() else {
+        let Some(state) = &self.state else {
             return;
         };
-        if index >= state.options.len() {
+        if state.leaving_at.is_some() || index >= state.options.len() {
             return;
         }
-        (state.on_pick)(index, window, cx);
-        cx.notify();
+        let on_pick = state.on_pick.clone();
+        self.begin_leave(window, cx);
+        on_pick(index, window, cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(len) = self.state.as_ref().map(|state| state.options.len()) else {
             return;
         };
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.leaving_at.is_some())
+        {
+            return;
+        }
         match event.keystroke.key.as_str() {
-            "escape" | "tab" => self.close(cx),
+            "escape" | "tab" => self.close(window, cx),
             "down" => {
                 if let Some(state) = &mut self.state {
                     state.active = (state.active + 1).min(len.saturating_sub(1));
@@ -328,19 +364,35 @@ impl SelectHost {
 
 impl Render for SelectHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 83ms 收起落下后摘层（Argus leaving 档同口径）。
+        let leave_done = self
+            .state
+            .as_ref()
+            .and_then(|state| state.leaving_at)
+            .is_some_and(|started| started.elapsed().as_millis() as u64 >= LEAVE_MS);
+        if leave_done {
+            self.state = None;
+            return div().into_any_element();
+        }
         let Some(state) = &self.state else {
             return div().into_any_element();
         };
         let p = Palette::current(cx);
         let now = Instant::now();
         let motion = !theme::reduced_motion();
-        let progress = if motion {
+        let progress = if let Some(started) = state.leaving_at {
+            let elapsed = now.saturating_duration_since(started).as_secs_f32();
+            if elapsed * 1000. < LEAVE_MS as f32 {
+                window.request_animation_frame();
+            }
+            1. - super::motion::ease_in()((elapsed * 1000. / LEAVE_MS as f32).min(1.))
+        } else if motion {
             let elapsed = now.saturating_duration_since(state.opened).as_secs_f32();
             super::motion::ease_out()((elapsed * 1000. / ENTER_MS as f32).min(1.))
         } else {
             1.
         };
-        if progress < 1. {
+        if progress < 1. && state.leaving_at.is_none() && motion {
             window.request_animation_frame();
         }
         let height = state.full_height * progress;
@@ -390,6 +442,13 @@ impl Render for SelectHost {
                     })
                     .child(option.label.clone())
                     .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _window, cx| {
+                        if this
+                            .state
+                            .as_ref()
+                            .is_none_or(|state| state.leaving_at.is_some())
+                        {
+                            return;
+                        }
                         if let Some(state) = &mut this.state
                             && state.active != index
                         {
@@ -400,6 +459,13 @@ impl Render for SelectHost {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            if this
+                                .state
+                                .as_ref()
+                                .is_some_and(|state| state.leaving_at.is_some())
+                            {
+                                return;
+                            }
                             this.pick(index, window, cx);
                             cx.stop_propagation();
                         }),
@@ -447,18 +513,24 @@ impl Render for SelectHost {
             .inset_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                if this.state.is_none() {
-                    return;
-                }
-                let inside = event.position.x >= hit_origin.x
-                    && event.position.x <= hit_origin.x + hit_size.width
-                    && event.position.y >= hit_origin.y
-                    && event.position.y <= hit_origin.y + hit_size.height;
-                if !inside {
-                    this.close(cx);
-                }
-            }))
+            .on_any_mouse_down(
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if this
+                        .state
+                        .as_ref()
+                        .is_none_or(|state| state.leaving_at.is_some())
+                    {
+                        return;
+                    }
+                    let inside = event.position.x >= hit_origin.x
+                        && event.position.x <= hit_origin.x + hit_size.width
+                        && event.position.y >= hit_origin.y
+                        && event.position.y <= hit_origin.y + hit_size.height;
+                    if !inside {
+                        this.close(window, cx);
+                    }
+                }),
+            )
             .child(card)
             .into_any_element()
     }

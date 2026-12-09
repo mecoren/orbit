@@ -53,7 +53,10 @@ pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focu
                 .border_1()
                 .border_color(palette.stroke)
                 .bg(palette.on_card(palette.control));
-            if !focused {
+            // Argus widgets.rs 847-880：聚焦态底部换 2px accent_edge。
+            if focused {
+                face = face.child(accent_edge(palette));
+            } else {
                 face = face.child(control_edge(palette));
             }
         }

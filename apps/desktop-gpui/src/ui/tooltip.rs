@@ -146,7 +146,7 @@ impl Render for TooltipHost {
         } else {
             (state.anchor.origin.y - px(height) - px(12.)).max(px(12.))
         };
-        div()
+        let tip = div()
             .absolute()
             .left(x)
             .top(y)
@@ -172,7 +172,80 @@ impl Render for TooltipHost {
                     .with_easing(crate::ui::motion::ease_out()),
                 |tip, delta| tip.opacity(delta),
             )
-            .into_any_element()
+            .into_any_element();
+        InputDismiss {
+            child: tip,
+            weak: cx.entity().downgrade(),
+        }
+        .into_any_element()
+    }
+}
+
+/// 在提示渲染期挂全局输入监听：按下 / 滚轮 / 任意键盘输入立即收起
+/// （Argus `tips.rs` 397-457：键盘隐藏 + capture 阶段 mousedown/scroll dismiss）。
+struct InputDismiss {
+    child: AnyElement,
+    weak: WeakEntity<TooltipHost>,
+}
+
+impl Element for InputDismiss {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // 只在 paint 阶段注册（window.debug_assert_paint 约束）。
+        let weak = self.weak.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, _phase, _window, cx| {
+            weak.update(cx, |host, cx| host.hide(cx)).ok();
+        });
+        let weak = self.weak.clone();
+        window.on_mouse_event(move |_: &ScrollEvent, _phase, _window, cx| {
+            weak.update(cx, |host, cx| host.hide(cx)).ok();
+        });
+        let weak = self.weak.clone();
+        window.on_key_event(move |_: &KeyDownEvent, _phase, _window, cx| {
+            weak.update(cx, |host, cx| host.hide(cx)).ok();
+        });
+        self.child.paint(window, cx);
     }
 }
 

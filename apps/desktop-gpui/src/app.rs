@@ -342,6 +342,7 @@ struct CalendarPanelCache {
     field: CalendarDateField,
     today: i64,
     rows: std::rc::Rc<Vec<CalendarPanelRow>>,
+    sizes: std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>,
     total: usize,
     title: String,
 }
@@ -349,7 +350,10 @@ struct CalendarPanelCache {
 /// 日历右栏行模型：月份小节 / 日分组头 / 任务行（存任务下标，不克隆任务）。
 enum CalendarPanelRow {
     Month(i64),
-    Day(i64),
+    Day {
+        day: i64,
+        count: usize,
+    },
     Task {
         index: usize,
         time: Option<SharedString>,
@@ -623,6 +627,8 @@ pub struct OrbitApp {
     /// （debug 实测），任何子视图重绘都会连带父视图重绘，不缓存会把
     /// 光标闪烁变成整核空转。键 = 快照代次 + 选中态 + 偏好 + 关键词 + 折叠集。
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
+    /// 项目 id →（标题, 染色）快照映射（按 snapshot_rev 缓存；任务行不再逐行重建）。
+    project_map_cache: ProjectMapCache,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
     stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
     /// 统计逾期计数的下一条截止时刻（P13：只在此刻失效，不再按分钟桶重算）。
@@ -714,8 +720,10 @@ pub struct OrbitApp {
     trash_scroll: VirtualListScrollHandle,
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
-    /// 删除撤销条（5 秒后自动清）。
+    /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
     undo_delete: Option<UndoEntry>,
+    /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
+    undo_stack: std::collections::VecDeque<UndoEntry>,
     undo_seq: u64,
     calendar_month: i64,
     calendar_day: Option<i64>,
@@ -776,6 +784,8 @@ pub struct OrbitApp {
     calendar_panel_scrolled_day: std::cell::Cell<Option<i64>>,
     /// 右栏分组清单缓存（避免每帧全量扫任务，P2）。
     calendar_panel_cache: std::cell::RefCell<Option<CalendarPanelCache>>,
+    /// 议程档行模型缓存（键 = 任务 Rc + 月份 + 日期口径；含虚拟列表行高）。
+    agenda_cache: std::cell::RefCell<Option<AgendaCache>>,
     /// 看板分桶缓存（P7：按视图任务 Rc + 分组档命中，不逐帧 O(N) 分桶）。
     kanban_cache: std::cell::RefCell<Option<KanbanCache>>,
     /// 矩阵四象限缓存（P7：按视图任务 Rc + 日界命中）。
@@ -878,6 +888,19 @@ enum AgendaRow {
         time: String,
     },
 }
+
+/// 议程档派生缓存：键 = 任务 Rc + 月份 + 日期口径（含行高与总数）。
+struct AgendaCache {
+    tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
+    month: i64,
+    field: CalendarDateField,
+    rows: std::rc::Rc<Vec<AgendaRow>>,
+    sizes: std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>,
+    total: usize,
+}
+
+/// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
+type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
 
 /// 键盘/批量导航索引（随行缓存一次构建）：任务 id → 任务序号 / 行号。
 ///
@@ -1083,6 +1106,7 @@ impl OrbitApp {
             reload_pending: false,
             last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
+            project_map_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
             stats_until: std::cell::Cell::new(None),
             quick_counts_cache: std::cell::RefCell::new(None),
@@ -1140,6 +1164,7 @@ impl OrbitApp {
             trash_scroll: VirtualListScrollHandle::new(),
             selected_ids: HashSet::new(),
             undo_delete: None,
+            undo_stack: std::collections::VecDeque::new(),
             undo_seq: 0,
             calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_day: Some(date_utils::start_of_day(Local::now().timestamp_millis())),
@@ -1175,6 +1200,7 @@ impl OrbitApp {
             calendar_panel_scroll: VirtualListScrollHandle::new(),
             calendar_panel_scrolled_day: std::cell::Cell::new(None),
             calendar_panel_cache: std::cell::RefCell::new(None),
+            agenda_cache: std::cell::RefCell::new(None),
             kanban_cache: std::cell::RefCell::new(None),
             matrix_cache: std::cell::RefCell::new(None),
             calendar_index: std::cell::RefCell::new(None),
@@ -1523,7 +1549,34 @@ impl OrbitApp {
                     engine: self.service.sync_engine().ok(),
                 };
                 crate::scheduler::start(self.service.handle(), deps.clone());
-                crate::scheduler::startup_sync(self.service.handle(), deps.clone());
+                // 启动静默恢复会话：用钥匙串缓存的同步密码解锁后，再跑启动同步，
+                // 否则 startup_sync 会因未解锁直接跳过（Tauri sync_crypto_restore_session 同口径）。
+                {
+                    let restore_handle = self.service.handle();
+                    let launch = restore_handle.clone();
+                    let deps = deps.clone();
+                    launch.spawn(async move {
+                        if deps.crypto.has_sync_password()
+                            && !deps.crypto.is_unlocked()
+                            && let Some(password) = crate::keystore::read_cached_sync_password()
+                        {
+                            match crate::service::sync_crypto_unlock(&deps.crypto, &password) {
+                                Ok(()) => {
+                                    if let Some(engine) = deps.engine.as_ref() {
+                                        engine.set_sync_password(password);
+                                    }
+                                }
+                                Err(error) => {
+                                    log::warn!(
+                                        "[sync-crypto] 会话恢复失败（缓存密码可能已失效）: {error}"
+                                    );
+                                    crate::keystore::clear_cached_sync_password();
+                                }
+                            }
+                        }
+                        crate::scheduler::startup_sync(restore_handle, deps);
+                    });
+                }
                 crate::scheduler::start_on_change_watcher(self.service.handle(), deps);
                 self.snapshot = Some(snapshot);
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
@@ -3108,14 +3161,25 @@ impl OrbitApp {
         .detach();
     }
 
-    /// 挂 5 秒撤销条；token 防止旧计时器清掉新一条。
+    /// 压入撤销历史（30 条 LIFO，超出丢最旧；Tauri undo-stack 同口径）。
+    fn push_undo_stack(&mut self, entry: UndoEntry) {
+        // bounded: 30 条历史（Tauri undo-stack 上限），超出丢最旧。
+        while self.undo_stack.len() >= 30 {
+            self.undo_stack.pop_back();
+        }
+        self.undo_stack.push_front(entry);
+    }
+
+    /// 挂 5 秒撤销条；token 防止旧计时器清掉新一条（历史仍留在撤销栈）。
     fn arm_undo(&mut self, id: i64, title: String, cx: &mut Context<Self>) {
         self.undo_seq += 1;
         let token = self.undo_seq;
-        self.undo_delete = Some(UndoEntry {
+        let entry = UndoEntry {
             kind: UndoKind::RestoreTask { id, title },
             token,
-        });
+        };
+        self.push_undo_stack(entry.clone());
+        self.undo_delete = Some(entry);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
@@ -3136,55 +3200,51 @@ impl OrbitApp {
     }
 
     /// 回收站彻底删除：先乐观隐藏行并挂 5 秒撤销条，到期才真正物理删除
-    /// （对齐 Tauri `useUndoableDeleteAction`）。窗口内又发起一次删除时，先把
-    /// 上一笔立即提交——撤销条只有一个槽位，不提交会让上一笔永远悬空。
+    /// （对齐 Tauri `useUndoableDeleteAction`）。多笔彻底删除各持自己的 5 秒
+    /// 计时；撤销栈里的对应项被撤销后，计时器找不到 token 即跳过提交。
     fn arm_purge_undo(&mut self, ids: Vec<i64>, all: bool, label: String, cx: &mut Context<Self>) {
         if ids.is_empty() && !all {
             return;
         }
-        self.flush_pending_purge(cx);
         self.trash.retain(|task| !ids.contains(&task.id));
         self.trash_selected.clear();
         self.undo_seq += 1;
         let token = self.undo_seq;
-        self.undo_delete = Some(UndoEntry {
+        let entry = UndoEntry {
             kind: UndoKind::Purge {
                 ids: ids.clone(),
                 all,
                 label,
             },
             token,
-        });
+        };
+        self.push_undo_stack(entry.clone());
+        self.undo_delete = Some(entry);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
                 .await;
             this.update(cx, |this, cx| {
-                let current = this
+                let found = this.undo_stack.iter().position(|item| item.token == token);
+                if let Some(index) = found
+                    && let Some(entry) = this.undo_stack.remove(index)
+                    && let UndoKind::Purge { ids, all, .. } = entry.kind
+                {
+                    this.commit_purge(ids, all, cx);
+                }
+                if this
                     .undo_delete
                     .as_ref()
-                    .is_some_and(|entry| entry.token == token);
-                if !current {
-                    return;
+                    .is_some_and(|entry| entry.token == token)
+                {
+                    this.undo_delete = None;
                 }
-                this.undo_delete = None;
-                this.commit_purge(ids, all, cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
         cx.notify();
-    }
-
-    /// 立即提交上一笔尚未到期的彻底删除（被新删除顶掉时调用）。
-    fn flush_pending_purge(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.undo_delete.take() else {
-            return;
-        };
-        if let UndoKind::Purge { ids, all, .. } = entry.kind {
-            self.commit_purge(ids, all, cx);
-        }
     }
 
     /// 真正落库的彻底删除：批量逐条 `purge_task`，清空走 `purge_all_tasks`。
@@ -3643,9 +3703,16 @@ impl OrbitApp {
     }
 
     fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.undo_delete.take() else {
+        let Some(entry) = self.undo_stack.pop_front() else {
             return;
         };
+        if self
+            .undo_delete
+            .as_ref()
+            .is_some_and(|undo| undo.token == entry.token)
+        {
+            self.undo_delete = None;
+        }
         match entry.kind {
             UndoKind::RestoreTask { id, title } => {
                 self.notice = Some(format!("已恢复「{title}」").into());
@@ -3774,12 +3841,23 @@ impl OrbitApp {
     fn arm_undo_entry(&mut self, kind: UndoKind, cx: &mut Context<Self>) {
         self.undo_seq += 1;
         let token = self.undo_seq;
-        self.undo_delete = Some(UndoEntry { kind, token });
+        // 字段级撤销超过 5s 再执行会覆盖后续编辑（完成态还会连带软删新实例），
+        // 因此这两类只保留 5s 窗口；软删恢复类留在栈里。
+        let expires = matches!(
+            kind,
+            UndoKind::ToggleDone { .. } | UndoKind::BatchRestoreFields { .. }
+        );
+        let entry = UndoEntry { kind, token };
+        self.push_undo_stack(entry.clone());
+        self.undo_delete = Some(entry);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
                 .await;
             this.update(cx, |this, cx| {
+                if expires {
+                    this.undo_stack.retain(|item| item.token != token);
+                }
                 if this
                     .undo_delete
                     .as_ref()
@@ -5202,6 +5280,22 @@ impl OrbitApp {
                 );
             }
         }
+        map
+    }
+
+    /// 项目映射的共享副本：按 snapshot_rev 缓存，任务行/日历行按 id O(1) 取。
+    fn project_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+        let cached = self
+            .project_map_cache
+            .borrow()
+            .as_ref()
+            .filter(|(rev, _)| *rev == self.snapshot_rev)
+            .map(|(_, map)| map.clone());
+        if let Some(map) = cached {
+            return map;
+        }
+        let map = std::rc::Rc::new(self.project_map());
+        *self.project_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
         map
     }
 
@@ -8216,6 +8310,19 @@ impl OrbitApp {
         } else {
             date_utils::add_days(today_zero, 1)
         };
+        // 顺延可撤销（Tauri batch-actions 入撤销栈）：按 id 记录原截止时刻。
+        let undo_patches: Vec<(i64, TodoTaskUpdateInput)> = ids
+            .iter()
+            .map(|(id, due)| {
+                (
+                    *id,
+                    TodoTaskUpdateInput {
+                        due_date: Some(Some(*due)),
+                        ..service::empty_task_update()
+                    },
+                )
+            })
+            .collect();
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -8227,7 +8334,7 @@ impl OrbitApp {
                     Ok::<(), String>(())
                 })
                 .await;
-            this.update(cx, |this, cx| {
+            this.update(cx, move |this, cx| {
                 match result.unwrap_or_else(|error| Err(error.to_string())) {
                     Ok(()) => {
                         this.push_toast(
@@ -8239,6 +8346,13 @@ impl OrbitApp {
                             cx,
                         );
                         this.reload(cx);
+                        this.arm_undo_entry(
+                            UndoKind::BatchRestoreFields {
+                                patches: undo_patches,
+                                label: "顺延".to_string(),
+                            },
+                            cx,
+                        );
                     }
                     Err(error) => this.push_toast(
                         format!("顺延失败：{error}"),
@@ -9659,7 +9773,7 @@ impl OrbitApp {
         let selected = self.selected_task == Some(id) || self.cursor == Some(id);
         let project = task
             .project_id
-            .and_then(|pid| self.project_map().get(&pid).cloned());
+            .and_then(|pid| self.project_map_shared().get(&pid).cloned());
         // 行内标签 chips：全部标签（最多两枚再「+N」，与表格标签列同口径）。
         let all_labels: Vec<(String, Hsla)> = self
             .snapshot
@@ -12548,18 +12662,95 @@ impl OrbitApp {
             .unwrap_or_else(Local::now)
             .date_naive();
         let tasks = self.visible_tasks_shared();
-        self.ensure_calendar_index(&tasks);
-        let calendar_index = self.calendar_index.borrow();
-        let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
-        let month_prefix = format!("{}-{:02}-", first.year(), first.month());
-        let mut day_keys: Vec<(&str, &Vec<usize>)> = calendar_index
-            .by_day
-            .iter()
-            .filter(|(key, _)| key.starts_with(&month_prefix))
-            .map(|(key, items)| (key.as_str(), items))
-            .collect();
-        day_keys.sort_by(|left, right| left.0.cmp(right.0));
-        let total: usize = day_keys.iter().map(|(_, items)| items.len()).sum();
+        let field = self.calendar_date_field;
+        // P1 审计：议程行模型/行高按（任务 Rc, 月份, 日期口径）缓存，不再逐帧重建。
+        let stale = !self.agenda_cache.borrow().as_ref().is_some_and(|cached| {
+            std::rc::Rc::ptr_eq(&cached.tasks, &tasks)
+                && cached.month == month
+                && cached.field == field
+        });
+        if stale {
+            self.ensure_calendar_index(&tasks);
+            let calendar_index = self.calendar_index.borrow();
+            let calendar_index = calendar_index.as_ref().expect("日历索引已建立");
+            let month_prefix = format!("{}-{:02}-", first.year(), first.month());
+            let mut day_keys: Vec<(&str, &Vec<usize>)> = calendar_index
+                .by_day
+                .iter()
+                .filter(|(key, _)| key.starts_with(&month_prefix))
+                .map(|(key, items)| (key.as_str(), items))
+                .collect();
+            day_keys.sort_by(|left, right| left.0.cmp(right.0));
+            let total: usize = day_keys.iter().map(|(_, items)| items.len()).sum();
+            let mut rows: Vec<AgendaRow> = Vec::new();
+            let projects = self.project_map_shared();
+            for (_, indices) in day_keys {
+                let mut day_tasks: Vec<&TodoTaskListItem> =
+                    indices.iter().map(|index| &tasks[*index]).collect();
+                day_tasks.sort_by_key(|task| calendar_task_date(task, field).unwrap_or(0));
+                let day = day_tasks
+                    .first()
+                    .and_then(|task| calendar_task_date(task, field))
+                    .map(date_utils::start_of_day)
+                    .unwrap_or(month);
+                let dt = Local
+                    .timestamp_millis_opt(day)
+                    .single()
+                    .unwrap_or_else(Local::now)
+                    .date_naive();
+                let is_today = day == date_utils::start_of_day(self.now_ms());
+                rows.push(AgendaRow::Header {
+                    label: format!("{} 月 {} 日", dt.month(), dt.day()),
+                    count: day_tasks.len(),
+                    today: is_today,
+                });
+                for task in day_tasks {
+                    let id = task.id;
+                    let done = task.done != 0;
+                    let time = calendar_task_date(task, field)
+                        .and_then(|due| Local.timestamp_millis_opt(due).single())
+                        .map(|dt| dt.format("%H:%M").to_string())
+                        .unwrap_or_default();
+                    let project = task
+                        .project_id
+                        .and_then(|project_id| {
+                            projects.get(&project_id).map(|(title, _)| title.clone())
+                        })
+                        .unwrap_or_default();
+                    rows.push(AgendaRow::Task {
+                        id,
+                        title: task.title.clone(),
+                        done,
+                        priority: task.priority,
+                        project,
+                        time,
+                    });
+                }
+            }
+            let rows = std::rc::Rc::new(rows);
+            let sizes = std::rc::Rc::new(
+                rows.iter()
+                    .map(|row| {
+                        let height = match row {
+                            AgendaRow::Header { .. } => 30.,
+                            AgendaRow::Task { .. } => 40.,
+                        };
+                        size(px(1280.), px(height))
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            *self.agenda_cache.borrow_mut() = Some(AgendaCache {
+                tasks: tasks.clone(),
+                month,
+                field,
+                rows,
+                sizes,
+                total,
+            });
+        }
+        let agenda_cache = self.agenda_cache.borrow();
+        let agenda_cache = agenda_cache.as_ref().expect("议程缓存已建立");
+        let total = agenda_cache.total;
         let header = self.calendar_nav_header(
             &p,
             format!("{} 年 {} 月", first.year(), first.month()),
@@ -12582,58 +12773,7 @@ impl OrbitApp {
         );
 
         // 扁平化成虚拟列表行：日头 30 + 任务行 40（只渲染可见窗口）。
-        let mut rows: Vec<AgendaRow> = Vec::new();
-        for (_, indices) in day_keys {
-            let field = self.calendar_date_field;
-            let mut day_tasks: Vec<&TodoTaskListItem> =
-                indices.iter().map(|index| &tasks[*index]).collect();
-            day_tasks.sort_by_key(|task| calendar_task_date(task, field).unwrap_or(0));
-            let day = day_tasks
-                .first()
-                .and_then(|task| calendar_task_date(task, field))
-                .map(date_utils::start_of_day)
-                .unwrap_or(month);
-            let dt = Local
-                .timestamp_millis_opt(day)
-                .single()
-                .unwrap_or_else(Local::now)
-                .date_naive();
-            let is_today = day == date_utils::start_of_day(self.now_ms());
-            rows.push(AgendaRow::Header {
-                label: format!("{} 月 {} 日", dt.month(), dt.day()),
-                count: day_tasks.len(),
-                today: is_today,
-            });
-            for task in day_tasks {
-                let id = task.id;
-                let done = task.done != 0;
-                let time = calendar_task_date(task, field)
-                    .and_then(|due| Local.timestamp_millis_opt(due).single())
-                    .map(|dt| dt.format("%H:%M").to_string())
-                    .unwrap_or_default();
-                let project = task
-                    .project_id
-                    .and_then(|project_id| {
-                        self.snapshot
-                            .as_ref()?
-                            .projects
-                            .iter()
-                            .find(|project| project.id == project_id)
-                            .map(|project| project.title.clone())
-                    })
-                    .unwrap_or_default();
-                rows.push(AgendaRow::Task {
-                    id,
-                    title: task.title.clone(),
-                    done,
-                    priority: task.priority,
-                    project,
-                    time,
-                });
-            }
-        }
-
-        let body: AnyElement = if rows.is_empty() {
+        let body: AnyElement = if agenda_cache.rows.is_empty() {
             div()
                 .py(px(48.))
                 .flex()
@@ -12643,19 +12783,8 @@ impl OrbitApp {
                 .child("本月没有带截止日期的任务")
                 .into_any_element()
         } else {
-            let rows_for_render = std::rc::Rc::new(rows);
-            let sizes = std::rc::Rc::new(
-                rows_for_render
-                    .iter()
-                    .map(|row| {
-                        let height = match row {
-                            AgendaRow::Header { .. } => 30.,
-                            AgendaRow::Task { .. } => 40.,
-                        };
-                        size(px(1280.), px(height))
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            let rows_for_render = agenda_cache.rows.clone();
+            let sizes = agenda_cache.sizes.clone();
             let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             let list = v_virtual_list(
                 cx.entity(),
@@ -12846,9 +12975,16 @@ impl OrbitApp {
                     && cache.selected == selected
                     && cache.field == field
                     && cache.today == today)
-                    .then(|| (cache.rows.clone(), cache.total, cache.title.clone()))
+                    .then(|| {
+                        (
+                            cache.rows.clone(),
+                            cache.sizes.clone(),
+                            cache.total,
+                            cache.title.clone(),
+                        )
+                    })
             });
-        let (rows, total, title) = if let Some(cached) = cached {
+        let (rows, sizes, total, title) = if let Some(cached) = cached {
             cached
         } else {
             let (range_start, range_end, title) = match self.calendar_sub_mode {
@@ -12895,7 +13031,10 @@ impl OrbitApp {
                     last_month = Some(date.month());
                     rows.push(CalendarPanelRow::Month(day_ms));
                 }
-                rows.push(CalendarPanelRow::Day(day_ms));
+                rows.push(CalendarPanelRow::Day {
+                    day: day_ms,
+                    count: indices.len(),
+                });
                 for index in indices {
                     let time = calendar_task_date(&tasks[index], field).and_then(|ms| {
                         let dt = Local.timestamp_millis_opt(ms).single()?;
@@ -12910,6 +13049,19 @@ impl OrbitApp {
             }
 
             let rows = std::rc::Rc::new(rows);
+            let sizes = std::rc::Rc::new(
+                rows.iter()
+                    .map(|row| {
+                        let height = match row {
+                            CalendarPanelRow::Task { .. } => ROW_HEIGHT,
+                            CalendarPanelRow::Day { .. } | CalendarPanelRow::Month(_) => {
+                                GROUP_HEADER_HEIGHT
+                            }
+                        };
+                        size(px(320.), px(height))
+                    })
+                    .collect::<Vec<_>>(),
+            );
             *self.calendar_panel_cache.borrow_mut() = Some(CalendarPanelCache {
                 tasks: tasks.clone(),
                 sub_mode: self.calendar_sub_mode,
@@ -12918,36 +13070,23 @@ impl OrbitApp {
                 field,
                 today,
                 rows: rows.clone(),
+                sizes: sizes.clone(),
                 total,
                 title: title.clone(),
             });
-            (rows, total, title)
+            (rows, sizes, total, title)
         };
 
         // 选中日定位（仅变更时执行一次）。
         if self.calendar_panel_scrolled_day.get() != Some(selected)
-            && let Some(index) = rows
-                .iter()
-                .position(|row| matches!(row, CalendarPanelRow::Day(day) if *day == selected))
+            && let Some(index) = rows.iter().position(
+                |row| matches!(row, CalendarPanelRow::Day { day, .. } if *day == selected),
+            )
         {
             self.calendar_panel_scrolled_day.set(Some(selected));
             self.calendar_panel_scroll
                 .scroll_to_item(index, ScrollStrategy::Nearest);
         }
-
-        let sizes = std::rc::Rc::new(
-            rows.iter()
-                .map(|row| {
-                    let height = match row {
-                        CalendarPanelRow::Task { .. } => ROW_HEIGHT,
-                        CalendarPanelRow::Day(_) | CalendarPanelRow::Month(_) => {
-                            GROUP_HEADER_HEIGHT
-                        }
-                    };
-                    size(px(320.), px(height))
-                })
-                .collect::<Vec<_>>(),
-        );
 
         let mut card = widgets::card(p)
             .flex()
@@ -13079,17 +13218,11 @@ impl OrbitApp {
                     .child(label)
                     .into_any_element()
             }
-            CalendarPanelRow::Day(day_ms) => {
+            CalendarPanelRow::Day { day: day_ms, count } => {
                 let day = *day_ms;
                 let is_today = day == today;
                 let is_selected = day == selected;
-                let count = rows
-                    .iter()
-                    .skip(index + 1)
-                    .take_while(|row| {
-                        !matches!(row, CalendarPanelRow::Day(_) | CalendarPanelRow::Month(_))
-                    })
-                    .count();
+                let count = *count;
                 div()
                     .id(("cal-panel-day", day as usize))
                     .flex()
@@ -13125,7 +13258,7 @@ impl OrbitApp {
                 let id = task.id;
                 let done = task.done != 0;
                 let snapshot = self.snapshot.as_ref();
-                let projects = self.project_map();
+                let projects = self.project_map_shared();
                 let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
                 let label = snapshot.and_then(|snapshot| {
                     let label_id = snapshot.task_primary_label.get(&id)?;
