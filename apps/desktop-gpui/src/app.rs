@@ -629,6 +629,8 @@ pub struct OrbitApp {
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
     /// 项目 id →（标题, 染色）快照映射（按 snapshot_rev 缓存；任务行不再逐行重建）。
     project_map_cache: ProjectMapCache,
+    /// 命令面板「最近任务」补全池：snapshot_rev → 按 updated_at 前 5（一次线性扫描）。
+    recent_pool_cache: RecentPoolCache,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
     stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
     /// 统计逾期计数的下一条截止时刻（P13：只在此刻失效，不再按分钟桶重算）。
@@ -724,6 +726,9 @@ pub struct OrbitApp {
     undo_delete: Option<UndoEntry>,
     /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
     undo_stack: std::collections::VecDeque<UndoEntry>,
+    /// 自写事件抑制：乐观补丁写过的任务 id → 记录时刻。db-change 回来时
+    /// 同一行的 Update 事件不再触发全量 reload（快照已是真值）；5s 窗口。
+    self_events: std::cell::RefCell<HashMap<i64, std::time::Instant>>,
     undo_seq: u64,
     calendar_month: i64,
     calendar_day: Option<i64>,
@@ -901,6 +906,9 @@ struct AgendaCache {
 
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
 type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+
+/// 命令面板最近任务补全池：snapshot_rev +（id, 标题）前 5。
+type RecentPoolCache = std::cell::RefCell<Option<(u64, Vec<(i64, String)>)>>;
 
 /// 键盘/批量导航索引（随行缓存一次构建）：任务 id → 任务序号 / 行号。
 ///
@@ -1107,6 +1115,7 @@ impl OrbitApp {
             last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
             project_map_cache: std::cell::RefCell::new(None),
+            recent_pool_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
             stats_until: std::cell::Cell::new(None),
             quick_counts_cache: std::cell::RefCell::new(None),
@@ -1165,6 +1174,7 @@ impl OrbitApp {
             selected_ids: HashSet::new(),
             undo_delete: None,
             undo_stack: std::collections::VecDeque::new(),
+            self_events: std::cell::RefCell::new(HashMap::new()),
             undo_seq: 0,
             calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_day: Some(date_utils::start_of_day(Local::now().timestamp_millis())),
@@ -1684,14 +1694,42 @@ impl OrbitApp {
                 }
                 let mut received_at = std::time::Instant::now();
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                while receiver.try_recv().is_ok() {
+                let mut events = Vec::new();
+                while let Ok(event) = receiver.try_recv() {
+                    events.push(event);
                     received_at = std::time::Instant::now();
                 }
-                this.update(cx, |this, cx| {
+                this.update(cx, move |this, cx| {
                     let covered = this
                         .last_reload_started
                         .is_some_and(|started| started >= received_at);
-                    if !covered {
+                    if covered {
+                        return;
+                    }
+                    // 乐观写自己的 todo_tasks Update 事件不触发全量 reload：
+                    // 快照已被同一笔补丁写到真值，避免一次写两次重建派生缓存。
+                    let mut needs_reload = false;
+                    {
+                        let now = std::time::Instant::now();
+                        let mut pending = this.self_events.borrow_mut();
+                        pending.retain(|_, at| {
+                            now.saturating_duration_since(*at) < std::time::Duration::from_secs(5)
+                        });
+                        for event in &events {
+                            if event.table == "todo_tasks"
+                                && event.op == orbit_core::eventbus::events::DbOp::Update
+                                && pending.remove(&event.record_id).is_some()
+                            {
+                                continue;
+                            }
+                            needs_reload = true;
+                        }
+                        // 没有任何事件（异常空批）：保守 reload。
+                        if events.is_empty() {
+                            needs_reload = true;
+                        }
+                    }
+                    if needs_reload {
                         this.reload(cx);
                     }
                 })
@@ -2511,6 +2549,8 @@ impl OrbitApp {
             return;
         }
         self.reload_inflight = true;
+        // 全量快照会覆盖一切乐观补丁：自写事件抑制表随之清空。
+        self.self_events.borrow_mut().clear();
         self.last_reload_started = Some(std::time::Instant::now());
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
@@ -2659,7 +2699,13 @@ impl OrbitApp {
                     },
                     cx,
                 );
-                this.reload(cx);
+                // 重复任务完成会派生下一期，必须 reload 带入新行；普通任务
+                // 已由乐观 patch 收敛，不再全量重载（P1 审计）。
+                if next_instance.is_some() {
+                    this.reload(cx);
+                } else {
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -2690,7 +2736,8 @@ impl OrbitApp {
                 .ok();
                 return;
             }
-            this.update(cx, |this, cx| this.reload(cx)).ok();
+            // 纯字段写：乐观 patch 即真值，成功后不再全量 reload（P1 审计）。
+            this.update(cx, |_this, cx| cx.notify()).ok();
         })
         .detach();
     }
@@ -4400,6 +4447,7 @@ impl OrbitApp {
                 .spawn(async move { service::set_my_day(&pool, id, today).await })
                 .await;
             this.update(cx, |this, cx| {
+                let success = matches!(result, Ok(Ok(())));
                 match result {
                     Ok(Ok(())) => {
                         this.notice = Some("已加入我的一天".into());
@@ -4412,7 +4460,10 @@ impl OrbitApp {
                         this.notice = Some(format!("加入失败：{error}").into());
                     }
                 }
-                this.reload(cx);
+                // 成功走乐观快照；失败 reload 回滚（P1 审计）。
+                if !success {
+                    this.reload(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -4490,10 +4541,9 @@ impl OrbitApp {
             .recent_task_ids
             .iter()
             .filter_map(|id| {
-                snapshot
-                    .tasks
-                    .iter()
-                    .find(|task| task.id == *id)
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
                     .map(|task| RecentTask {
                         id: *id,
                         title: task.title.clone(),
@@ -4501,17 +4551,41 @@ impl OrbitApp {
             })
             .collect();
         if out.len() < 5 {
-            let mut rest: Vec<&orbit_core::models::business::TodoTaskListItem> = snapshot
-                .tasks
-                .iter()
-                .filter(|task| !self.recent_task_ids.contains(&task.id))
-                .collect();
-            rest.sort_unstable_by_key(|task| std::cmp::Reverse(task.updated_at));
-            for task in rest.into_iter().take(5 - out.len()) {
-                out.push(RecentTask {
-                    id: task.id,
-                    title: task.title.clone(),
-                });
+            // P1 审计：补全池按 snapshot_rev 缓存（一次线性取前 5），不再每次打开
+            // 命令面板都对全表排序。
+            let cached = self
+                .recent_pool_cache
+                .borrow()
+                .as_ref()
+                .filter(|(rev, _)| *rev == self.snapshot_rev)
+                .map(|(_, pool)| pool.clone());
+            let pool = if let Some(pool) = cached {
+                pool
+            } else {
+                let mut top: Vec<(i64, i64, String)> = Vec::with_capacity(6);
+                for task in &snapshot.tasks {
+                    let position = top
+                        .iter()
+                        .position(|(_, updated, _)| task.updated_at > *updated)
+                        .unwrap_or(top.len());
+                    if position < 5 {
+                        top.insert(position, (task.id, task.updated_at, task.title.clone()));
+                        top.truncate(5);
+                    }
+                }
+                let pool: Vec<(i64, String)> =
+                    top.into_iter().map(|(id, _, title)| (id, title)).collect();
+                *self.recent_pool_cache.borrow_mut() = Some((self.snapshot_rev, pool.clone()));
+                pool
+            };
+            for (id, title) in pool {
+                if out.len() >= 5 {
+                    break;
+                }
+                if !self.recent_task_ids.contains(&id) && !out.iter().any(|recent| recent.id == id)
+                {
+                    out.push(RecentTask { id, title });
+                }
             }
         }
         out
@@ -4566,7 +4640,8 @@ impl OrbitApp {
                 Ok(()) => {
                     this.update(cx, |this, cx| {
                         this.notice = Some(message);
-                        this.reload(cx);
+                        // P1 审计：纯字段写以乐观快照为准，不再成功后全量 reload；
+                        // 失败分支仍 reload 回滚。
                         cx.notify();
                     })
                     .ok();
@@ -5700,6 +5775,17 @@ impl OrbitApp {
                 .set(logic::next_overdue_boundary(&snapshot.tasks, now));
         }
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        {
+            let now = std::time::Instant::now();
+            let mut pending = self.self_events.borrow_mut();
+            // bounded: 5s 时间窗 + 乐观写过的任务 id；reload 时整体清空。
+            pending.retain(|_, at| {
+                now.saturating_duration_since(*at) < std::time::Duration::from_secs(5)
+            });
+            for id in ids {
+                pending.insert(*id, now);
+            }
+        }
         self.sync_views(cx);
         cx.notify();
     }
@@ -8438,7 +8524,8 @@ impl OrbitApp {
                             crate::ui::toast::ToastKind::Success,
                             cx,
                         );
-                        this.reload(cx);
+                        // 批量纯字段写：乐观快照即真值；失败分支才 reload 回滚。
+                        cx.notify();
                     }
                     Err(error) => {
                         // 回滚乐观批量 patch。

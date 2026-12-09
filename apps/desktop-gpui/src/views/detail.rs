@@ -489,7 +489,8 @@ pub struct DetailDrawer {
     task_id: i64,
     /// 加载代次：快速切换任务时丢弃旧响应，防止先点的任务后返回覆盖新详情。
     load_seq: u64,
-    detail: Option<TodoTaskDetail>,
+    /// 详情包用 Rc 持有：render 各分区只克隆指针（原每帧 6 次深拷贝）。
+    detail: Option<std::rc::Rc<TodoTaskDetail>>,
     projects: Vec<TodoProject>,
     labels: Vec<TodoLabel>,
     /// 新建标签输入（回车即创建并挂到当前任务）。
@@ -773,7 +774,7 @@ impl DetailDrawer {
                         this.title_draft = bundle.detail.task.title.clone();
                         this.desc_draft =
                             bundle.detail.task.description.clone().unwrap_or_default();
-                        this.detail = Some(bundle.detail);
+                        this.detail = Some(std::rc::Rc::new(bundle.detail));
                         this.projects = bundle.projects;
                         this.labels = bundle.labels;
                         this.activity = bundle.activity;
@@ -839,7 +840,7 @@ impl DetailDrawer {
                             this.desc_draft =
                                 bundle.detail.task.description.clone().unwrap_or_default();
                         }
-                        this.detail = Some(bundle.detail);
+                        this.detail = Some(std::rc::Rc::new(bundle.detail));
                         this.projects = bundle.projects;
                         this.labels = bundle.labels;
                         this.activity = bundle.activity;
@@ -2558,7 +2559,7 @@ impl DetailDrawer {
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
         };
-        let task = detail.task;
+        let task = detail.task.clone();
         let done = task.done != 0;
         let priority_color = if task.priority > 0 {
             theme::priority_color(task.priority)
