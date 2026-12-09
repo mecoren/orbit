@@ -5683,6 +5683,7 @@ dependencies = [
  "minisign-verify",
  "notify-rust",
  "orbit-core",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "semver",

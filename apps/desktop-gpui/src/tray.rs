@@ -4,7 +4,7 @@
 //! `tray-icon` 0.19 自建托盘，托盘事件在 GPUI 主线程用 100ms 轮询消费
 //! （`tray-icon` 内部有自己的消息窗口，事件通过全局 channel 派发）。
 //!
-//! 关闭行为：点窗口 X 默认最小化到任务栏（不退出）；托盘菜单「退出」才真正退出。
+//! 关闭行为：点窗口 X 收进托盘（SW_HIDE，任务栏不残留）；托盘菜单「退出」才真正退出。
 //! 关闭拦截走 `Window::on_window_should_close`，用 [`ALLOW_CLOSE`] 放行。
 
 use std::sync::OnceLock;
@@ -14,6 +14,35 @@ use std::time::Duration;
 use gpui_kit::{AnyWindowHandle, App};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+/// 主窗口显示/隐藏：Tauri 壳 `window.hide()` 同口径，收起后任务栏不残留按钮。
+///
+/// gpui 只暴露 `minimize_window`（任务栏仍留最小化按钮），故 Windows 直接对
+/// HWND 调 `ShowWindow`；托盘「显示」时再 `SW_SHOW` + 激活。
+#[cfg(target_os = "windows")]
+pub fn set_window_visible(window: &mut gpui_kit::Window, visible: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, ShowWindow};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+        unsafe {
+            ShowWindow(
+                win32.hwnd.get() as HWND,
+                if visible { SW_SHOW } else { SW_HIDE },
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_window_visible(window: &mut gpui_kit::Window, visible: bool) {
+    if !visible {
+        window.minimize_window();
+    }
+}
 
 /// 是否允许窗口真正关闭（`OrbitApp::request_quit` 完成退出前同步后才置 true）。
 pub static ALLOW_CLOSE: AtomicBool = AtomicBool::new(false);
@@ -154,7 +183,8 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) -> bool {
                     QUICK_CREATE.store(true, Ordering::SeqCst);
                 } else if event.id == *tray.hide.id() {
                     cx.update(|app| {
-                        let _ = window.update(app, |_view, window, _app| window.minimize_window());
+                        let _ = window
+                            .update(app, |_view, window, _app| set_window_visible(window, false));
                     });
                 } else if event.id == *tray.quit.id() {
                     // 不立即 quit：交给 OrbitApp 的「退出前自动同步」（R10），
@@ -171,7 +201,11 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) -> bool {
 }
 
 fn activate(app: &mut App, window: AnyWindowHandle) {
-    let _ = window.update(app, |_view, window, _app| window.activate_window());
+    let _ = window.update(app, |_view, window, _app| {
+        // 窗口可能是 SW_HIDE 收起的（任务栏无按钮），先显形再激活。
+        set_window_visible(window, true);
+        window.activate_window();
+    });
 }
 
 fn load_icon() -> Option<tray_icon::Icon> {

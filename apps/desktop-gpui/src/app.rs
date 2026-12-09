@@ -1329,6 +1329,7 @@ impl OrbitApp {
                     this.label_filter = None;
                     this.page = Page::Todo;
                     this.selected_task = None;
+                    this.sync_views(cx);
                     cx.notify();
                 }
                 SearchEvent::OpenLabel(id) => {
@@ -1341,6 +1342,7 @@ impl OrbitApp {
                     this.label_filter = Some(*id);
                     this.page = Page::Todo;
                     this.selected_task = None;
+                    this.sync_views(cx);
                     cx.notify();
                 }
                 SearchEvent::Closed => cx.notify(),
@@ -2002,10 +2004,7 @@ impl OrbitApp {
             Command::PageTrash => self.switch_page(Page::Trash, cx),
             Command::PageSettings => self.switch_page(Page::Settings, cx),
             Command::PageAbout => self.switch_page(Page::About, cx),
-            Command::ToggleTheme => {
-                let target = if self.dark { "light" } else { "dark" };
-                self.set_theme_mode(target, window, cx);
-            }
+            Command::ToggleTheme => self.toggle_theme(window, cx),
             Command::ToggleSidebar => self.toggle_sidebar(cx),
             Command::ToggleDetails => {
                 self.details_open = !self.details_open;
@@ -2703,7 +2702,9 @@ impl OrbitApp {
     ) {
         if shift {
             self.select_range(id, cx);
-        } else if control {
+        } else if control || !self.selected_ids.is_empty() {
+            // 多选态下普通点击 = 切换勾选（Tauri task-list/table-view 同口径），
+            // 不因误触退出多选并弹详情。
             self.toggle_selected(id, cx);
         } else {
             self.selected_ids.clear();
@@ -2974,20 +2975,11 @@ impl OrbitApp {
         let Some(id) = self.cursor else {
             return false;
         };
-        let task = self
-            .visible_tasks_shared()
-            .iter()
-            .find(|task| task.id == id)
-            .cloned();
         match key {
-            "enter" => {
+            "enter" | "space" => {
+                // Tauri list-keyboard 同口径：Enter / Space 都打开详情，
+                // 完成切换走勾选框或 x。
                 self.select_task(id, window, cx);
-                true
-            }
-            "space" => {
-                if let Some(task) = task {
-                    self.toggle_task(id, task.done != 0, cx);
-                }
                 true
             }
             "x" => {
@@ -5064,7 +5056,12 @@ impl OrbitApp {
     }
 
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = if self.dark { "light" } else { "dark" };
+        // Tauri color-theme 同口径：system → light → dark → system 三态循环。
+        let mode = match self.theme_mode.as_str() {
+            "system" => "light",
+            "light" => "dark",
+            _ => "system",
+        };
         self.set_theme_mode(mode, window, cx);
     }
 
@@ -5147,6 +5144,12 @@ impl OrbitApp {
     }
 
     fn toggle_hide_done(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.selection.quick_view(),
+            Some(QuickView::Done) | Some(QuickView::Planned)
+        ) {
+            return;
+        }
         self.prefs.hide_done = !self.prefs.hide_done;
         self.prefs.save();
         self.sync_views(cx);
@@ -6296,6 +6299,7 @@ impl OrbitApp {
                             Some(priority) if priority < 5 => Some(priority + 1),
                             _ => None,
                         };
+                        this.sync_views(cx);
                         cx.notify();
                     });
                 }),
@@ -6307,6 +6311,7 @@ impl OrbitApp {
                     move |_window, cx| {
                         let _ = label.update(cx, |this, cx| {
                             this.label_filter = None;
+                            this.sync_views(cx);
                             cx.notify();
                         });
                     },
@@ -6315,10 +6320,16 @@ impl OrbitApp {
         }
         items.push(OrbitMenuItem::separator());
         let hidden = entity;
+        // Tauri `hideDoneDisabled`：完成历史/计划内按定义就带已完成语义，开关禁用。
+        let hide_done_disabled = matches!(
+            self.selection.quick_view(),
+            Some(QuickView::Done) | Some(QuickView::Planned)
+        );
         items.push(
             OrbitMenuItem::new("隐藏已完成")
                 .icon(icons::CIRCLE_CHECK, p.muted)
                 .checked(hide_done)
+                .disabled(hide_done_disabled)
                 .on_click(move |_window, cx| {
                     let _ = hidden.update(cx, |this, cx| this.toggle_hide_done(cx));
                 }),
@@ -6357,7 +6368,8 @@ impl OrbitApp {
                     ("quick-view", index),
                     view.icon(),
                     view.label(),
-                    Some(counts[index]),
+                    // Tauri 侧栏同口径：0 不渲染徽标（不再显示「0」）。
+                    (counts[index] > 0).then_some(counts[index]),
                     selected,
                     None,
                 )
@@ -7187,6 +7199,7 @@ impl OrbitApp {
                         move |this, _: &ClickEvent, _window, cx| {
                             this.selection = Selection::QuickView(*view);
                             this.page = Page::Todo;
+                            this.sync_views(cx);
                             cx.notify();
                         },
                     )))
@@ -7207,6 +7220,7 @@ impl OrbitApp {
                     this.selection = Selection::Ungrouped;
                     this.active_filter = None;
                     this.page = Page::Todo;
+                    this.sync_views(cx);
                     cx.notify();
                 }));
                 children.push(
@@ -7496,8 +7510,8 @@ impl OrbitApp {
             .child(self.todo_card(&p, cx));
         let mut body = body;
         // 详情宽度过渡始终采样（关闭时目标 0），打开才能从 0 长到 348；
-        // 拖动期零缓动，跟手。
-        let details_target = if self.details_open && self.prefs.view_mode != ViewMode::Calendar {
+        // 拖动期零缓动，跟手。日历档同样渲染详情（Tauri 右栏/议程行直接开壳层抽屉）。
+        let details_target = if self.details_open {
             // 视口变窄时详情栏按 Argus 的 45% 上限收缩，拖拽值本身不丢。
             self.details_width
                 .min(f32::from(window.viewport_size().width) * theme::DETAILS_WINDOW_SHARE)
@@ -7754,6 +7768,7 @@ impl OrbitApp {
                         this.status_filter = 0;
                         this.priority_filter = None;
                         this.label_filter = None;
+                        this.sync_views(cx);
                         cx.notify();
                     }))
                     .child(widgets::pill(
@@ -8091,7 +8106,8 @@ impl OrbitApp {
                 if logbook {
                     "完成的任务会按完成日归档在这里，形成你的完成历史"
                 } else if self.keyword.is_empty() {
-                    "在右上角的输入框里输入任务标题，回车即可创建。"
+                    // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
+                    "在顶部「添加任务」栏输入标题，回车即可创建。"
                 } else {
                     "换个关键词，或清空搜索后再看看。"
                 },
@@ -9725,28 +9741,34 @@ impl OrbitApp {
                 };
                 if shift {
                     this.select_range(id, cx);
-                } else if control {
+                } else if control || !this.selected_ids.is_empty() {
                     this.toggle_selected(id, cx);
                 } else {
                     this.selected_ids.clear();
                     this.select_task(id, window, cx);
                 }
             }))
-            .child(
+            .child({
+                let multi = !self.selected_ids.is_empty();
+                let marked = self.selected_ids.contains(&id);
                 div()
                     .id(("check-cell", id as usize))
                     .w(px(26.))
                     .flex_shrink_0()
                     .flex()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.toggle_task(id, done, cx)
+                        if this.selected_ids.is_empty() {
+                            this.toggle_task(id, done, cx);
+                        } else {
+                            this.toggle_selected(id, cx);
+                        }
                     }))
                     .child(widgets::checkbox(
                         &p,
-                        done,
+                        if multi { marked } else { done },
                         if overdue { p.danger } else { p.accent },
-                    )),
-            )
+                    ))
+            })
             .child({
                 let mut cell = div()
                     .flex_1()
@@ -10801,6 +10823,7 @@ impl OrbitApp {
                                                 }
                                                 this.prefs.view_mode = ViewMode::List;
                                                 this.prefs.save();
+                                                this.sync_views(cx);
                                                 cx.notify();
                                             },
                                         )),
@@ -11289,7 +11312,7 @@ impl OrbitApp {
             .flex()
             .flex_1()
             .min_h_0()
-            .w_full()
+            .min_w_0()
             .gap(px(SPACE_XL))
             .child(month_card)
             .child(self.calendar_range_panel(&p, cx))
@@ -11591,7 +11614,7 @@ impl OrbitApp {
             .flex()
             .flex_1()
             .min_h_0()
-            .w_full()
+            .min_w_0()
             .gap(px(SPACE_XL))
             .child(card)
             .child(self.calendar_range_panel(&p, cx))
@@ -11969,7 +11992,7 @@ impl OrbitApp {
             .flex()
             .flex_1()
             .min_h_0()
-            .w_full()
+            .min_w_0()
             .child(card)
             .into_any_element()
     }
@@ -12506,7 +12529,7 @@ impl OrbitApp {
             .flex()
             .flex_1()
             .min_h_0()
-            .w_full()
+            .min_w_0()
             .gap(px(SPACE_XL))
             .child(card)
             .child(self.calendar_range_panel(&p, cx))
@@ -12681,7 +12704,7 @@ impl OrbitApp {
             .flex()
             .flex_1()
             .min_h_0()
-            .w_full()
+            .min_w_0()
             .gap(px(SPACE_XL))
             .child(card)
             .into_any_element()
@@ -15863,6 +15886,10 @@ impl Render for OrbitApp {
                     && !modifiers.control
                     && !modifiers.alt
                 {
+                    // 文本输入里 `?` 是正常字符（Tauri title-bar 同豁免）。
+                    if this.text_field_focused(window, cx) {
+                        return;
+                    }
                     this.help_open = !this.help_open;
                     cx.notify();
                     cx.stop_propagation();

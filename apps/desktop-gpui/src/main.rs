@@ -102,7 +102,7 @@ fn main() {
                         let _ = settings::save(&hint);
                         reminder::notify_tray_hint();
                     }
-                    window.minimize_window();
+                    tray::set_window_visible(window, false);
                     false
                 });
                 let view = cx.new(|cx| app::OrbitApp::new(window, cx));

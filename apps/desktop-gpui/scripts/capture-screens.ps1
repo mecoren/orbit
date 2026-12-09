@@ -129,7 +129,9 @@ $scenarios = @(
     @{ Name = "59-table-cell-tooltip"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "table"; ORBIT_START_TABLE_TIP = "1" } },
     @{ Name = "60-todo-list-bold"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "list"; ORBIT_START_FONT_WEIGHT = "4" } },
     # 18t P3：时间轴滚到 13:00（可视窗裁剪 + 首屏定位同一路径）。
-    @{ Name = "61-calendar-timeline-scrolled"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "timeline"; ORBIT_START_TIMELINE_SCROLL = "13" } }
+    @{ Name = "61-calendar-timeline-scrolled"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "timeline"; ORBIT_START_TIMELINE_SCROLL = "13" } },
+    # 18t 功能审计：日历档详情面板（Tauri 右栏行直接开详情抽屉）。
+    @{ Name = "62-calendar-detail"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "month"; ORBIT_START_DETAIL = "1" } }
 )
 
 $ok = 0
