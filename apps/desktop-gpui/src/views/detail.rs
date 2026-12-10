@@ -1484,6 +1484,7 @@ impl DetailDrawer {
         kind: DetailDeleteKind,
         prefix: &'static str,
         icon: &'static str,
+        reveal_group: Option<SharedString>,
         delete: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1514,12 +1515,20 @@ impl DetailDrawer {
                 )
                 .into_any_element()
         } else {
-            widgets::icon_button(&p, (prefix, id as usize), icon, 20., false)
+            let button = widgets::icon_button(&p, (prefix, id as usize), icon, 20., false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.delete_confirm = Some(kind);
                     cx.notify();
-                }))
-                .into_any_element()
+                }));
+            match reveal_group {
+                // Tauri 同口径：行内删除只在行 hover/focus 时显现。
+                Some(group) => div()
+                    .opacity(0.)
+                    .group_hover(group, |style| style.opacity(1.))
+                    .child(button)
+                    .into_any_element(),
+                None => button.into_any_element(),
+            }
         }
     }
 
@@ -3504,6 +3513,7 @@ impl DetailDrawer {
             }
             list = list.child(
                 div()
+                    .group(SharedString::from(format!("sub-row-{subtask_id}")))
                     .flex()
                     .items_center()
                     .gap(px(SPACE_MD))
@@ -3567,6 +3577,7 @@ impl DetailDrawer {
                         DetailDeleteKind::SubTask(subtask_id),
                         "sub-delete",
                         widgets::icons::TRASH,
+                        Some(SharedString::from(format!("sub-row-{subtask_id}"))),
                         move |this, cx| this.delete_subtask(subtask_id, cx),
                         cx,
                     )),
@@ -3932,6 +3943,7 @@ impl DetailDrawer {
             }
             let fired = detail.task.done == 0 && remind_at <= now_ms;
             let mut row = div()
+                .group(SharedString::from(format!("reminder-row-{id}")))
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
@@ -3983,17 +3995,26 @@ impl DetailDrawer {
                 );
             }
             row = row.child(
-                widgets::icon_button(
-                    p,
-                    ("del-reminder", id as usize),
-                    widgets::icons::X,
-                    20.,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.reminder_confirm = Some(id);
-                    cx.notify();
-                })),
+                div()
+                    .opacity(0.)
+                    .group_hover(SharedString::from(format!("reminder-row-{id}")), |style| {
+                        style.opacity(1.)
+                    })
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("del-reminder", id as usize),
+                            widgets::icons::TRASH,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.reminder_confirm = Some(id);
+                                cx.notify();
+                            },
+                        )),
+                    ),
             );
             reminders = reminders.child(row);
         }
@@ -4159,6 +4180,7 @@ impl DetailDrawer {
                 .unwrap_or_else(|| format!("#{}", relation.other_task_id));
             relations = relations.child(
                 div()
+                    .group(SharedString::from(format!("relation-row-{id}")))
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
@@ -4192,6 +4214,7 @@ impl DetailDrawer {
                         DetailDeleteKind::Relation(id),
                         "del-relation",
                         widgets::icons::X,
+                        Some(SharedString::from(format!("relation-row-{id}"))),
                         move |this, cx| this.delete_relation(id, cx),
                         cx,
                     )),
@@ -4211,6 +4234,7 @@ impl DetailDrawer {
             let id = comment.id;
             comments = comments.child(
                 div()
+                    .group(SharedString::from(format!("comment-row-{id}")))
                     .flex()
                     .items_start()
                     .gap(px(SPACE_SM))
@@ -4238,7 +4262,8 @@ impl DetailDrawer {
                         p,
                         DetailDeleteKind::Comment(id),
                         "del-comment",
-                        widgets::icons::X,
+                        widgets::icons::TRASH,
+                        Some(SharedString::from(format!("comment-row-{id}"))),
                         move |this, cx| this.delete_comment(id, cx),
                         cx,
                     )),
