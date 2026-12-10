@@ -37,7 +37,7 @@
 | C2 | `bump-version` 只同步五处清单/两个 lock，GPUI 版本与 lock 可漂移 | 加 `apps/desktop-gpui/Cargo.toml` 与 `apps/desktop-gpui/Cargo.lock`；release-consistency 补断言；release audit 加 GPUI lock | ✅ `0a7760d` |
 | C3 | 没有 GPUI 安装包，无法交付/升级 | NSIS 脚本 + PowerShell 构建器；默认侧装、`-Replace` 覆盖 Tauri 主程序；`/UPDATE` 静默升级 | ✅ `5bcd402` |
 | C4 | GPUI 更新器读 Tauri 的 `latest.json`，会装回 Tauri 包 | 独立 `latest-gpui.json` + `publish-gpui-manifest`；updater 默认 GPUI 通道 | ✅ `5bcd402`（待实跑） |
-| C5 | 核心控件 Role/aria 覆盖薄 | 菜单项已由 18u 接入；列表/复选/图标钮/设置行待补 | ⬜ P6 |
+| C5 | 核心控件 Role/aria 覆盖薄 | 菜单项由 18u 接入；窗口三键已补 Role/aria；列表/复选/图标钮/设置行待补 | 🟡 部分（`96f2375`） |
 | C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 本轮明确边界：Windows 全量；Tauri 继续承担三平台 | ⛔ 不做（另立 18w） |
 | C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 先非阻断留证 | 🟡 待 CI/真机复验 |
 | C8 | 开源组件清单未覆盖 GPUI 依赖，关于页会静默缺项 | `oss-parity` 增加 GPUI Cargo.toml；补 9 个直接依赖条目 | ✅ `fe4c775` |
