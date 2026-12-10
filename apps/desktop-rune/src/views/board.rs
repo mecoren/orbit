@@ -358,7 +358,16 @@ fn board_card(s: &State, p: &Palette, task: &logic::TaskRef, today_end: i64) -> 
         .border(1.0, p.stroke)
         .fill(p.card())
         .hover(p.hover)
-        .on_press(move |s: &mut State| s.open_detail(id))
+        .on_press(move |s: &mut State| {
+            if s.multi_mode {
+                s.toggle_multi(id);
+            } else {
+                s.open_detail(id);
+            }
+        })
+        .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+            s.open_task_menu(id, press, tx);
+        })
         .child(
             row()
                 .gap(SPACE_MD)

@@ -71,7 +71,7 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
     let today = logic::local_today_zero();
     let _ = today;
 
-    row()
+    let mut header = row()
         .key("card-header")
         .w_full()
         .h(40.0)
@@ -91,8 +91,42 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
                 .font(theme::TEXT_CAPTION)
                 .color(p.faint),
         )
-        .child(el().grow(1.0))
-        .child(tail)
+        .child(el().grow(1.0));
+    if s.multi_mode {
+        header = header
+            .child(
+                text(format!("已选 {}", s.multi.len()))
+                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .color(p.accent),
+            )
+            .child(batch_button(
+                p,
+                "batch-complete",
+                "完成",
+                |s: &mut State| s.batch_complete(),
+            ))
+            .child(batch_button(
+                p,
+                "batch-myday",
+                "我的一天",
+                |s: &mut State| s.batch_my_day(),
+            ))
+            .child(batch_button(
+                p,
+                "batch-delete",
+                "删除",
+                |s: &mut State| s.batch_delete(),
+            ))
+            .child(batch_button(
+                p,
+                "batch-cancel",
+                "取消",
+                |s: &mut State| s.clear_multi(),
+            ));
+    } else {
+        header = header.child(tail);
+    }
+    header
 }
 
 fn list_body(s: &State, p: &Palette) -> El {
@@ -256,13 +290,36 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         .h(ROW_HEIGHT)
         .px(CELL_PADDING)
         .center_y()
-        .fill(if selected {
+        .fill(if s.multi.contains(&id) || selected {
             widgets::selection_fill(p)
         } else {
             NONE
         })
         .hover(widgets::row_hover_fill(p))
-        .on_press(move |s: &mut State| s.open_detail(id))
+        .on_press(move |s: &mut State| {
+            if s.multi_mode {
+                s.toggle_multi(id);
+            } else {
+                s.open_detail(id);
+            }
+        })
+        .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+            s.open_task_menu(id, press, tx);
+        })
+        .on_drag(
+            move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                if drag.phase == rune::Phase::Up {
+                    if drag.cancelled() {
+                        s.drag_task = None;
+                        s.drag_steps = 0;
+                    } else {
+                        s.commit_task_drag(id, s.drag_steps);
+                    }
+                } else {
+                    s.drag_task_by(id, drag.dy);
+                }
+            },
+        )
         .child(
             row()
                 .key("check-cell")
@@ -395,4 +452,23 @@ fn parse_hex(raw: &str, fallback: Color) -> Color {
     u32::from_str_radix(raw, 16)
         .map(theme::rgb)
         .unwrap_or(fallback)
+}
+
+fn batch_button(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .h(24.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
 }

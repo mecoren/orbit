@@ -117,7 +117,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(labels_section(s, p, detail, kit))
         .child(subtasks_section(s, p, detail, kit))
         .child(reminders_section(s, p, detail, kit))
-        .child(attachments_section(s, p, s.detail_data.as_ref()))
+        .child(attachments_section(p, s.detail_data.as_ref()))
         .child(comments_section(s, p, detail, kit))
         .child(activity_section(s, p, s.detail_data.as_ref()));
 
@@ -609,7 +609,7 @@ fn reminders_section(
         )
 }
 
-fn attachments_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
+fn attachments_section(p: &Palette, data: Option<&DetailData>) -> El {
     let mut list = col().key("detail-attachments").w_full().gap(2.0);
     let attachments = data.map(|d| d.attachments.as_slice()).unwrap_or(&[]);
     for item in attachments {
@@ -658,13 +658,41 @@ fn attachments_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El 
                 .pl(SPACE_XS),
         );
     }
-    let _ = s;
     col()
         .key("detail-attachments-section")
         .w_full()
         .gap(SPACE_SM)
         .child(section_title(p, &icons::PAPERCLIP, "附件", None))
         .child(list)
+        .child(
+            row().justify_end().child(
+                el().key("attachment-pick")
+                    .role("button")
+                    .label("添加附件")
+                    .help("选择本地文件挂到任务")
+                    .focusable(true)
+                    .h(24.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(|_: &mut State, tx: &mut rune::Tx| {
+                        tx.open_file(
+                            rune::FileDialogOptions {
+                                title: "选择附件".to_string(),
+                                ..Default::default()
+                            },
+                            |s: &mut State, result, _| {
+                                if let Ok(Some(path)) = result {
+                                    s.add_attachments(&[path]);
+                                }
+                            },
+                        );
+                    })
+                    .child(text("添加附件").font(theme::TEXT_CAPTION).color(p.muted)),
+            ),
+        )
 }
 
 fn comments_section(

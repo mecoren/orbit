@@ -42,7 +42,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(titlebar(s, &p, dark, insets))
         .child(body)
         .child(status_bar(s, &p));
-    if s.palette_open {
+    let root = if s.palette_open {
         el().key("orbit-root-overlay")
             .w_full()
             .h_full()
@@ -56,7 +56,63 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(search_overlay(s, &p))
     } else {
         shell
+    };
+    if s.toast.is_some() {
+        el().key("orbit-toast-root")
+            .w_full()
+            .h_full()
+            .child(root)
+            .child(toast_overlay(s, &p))
+    } else {
+        root
     }
+}
+
+fn toast_overlay(s: &State, p: &Palette) -> El {
+    let Some((message, task_id)) = &s.toast else {
+        return el();
+    };
+    let task_id = *task_id;
+    el().key("toast-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .justify_end()
+                .items_center()
+                .pb(52.0)
+                .child(
+                    row()
+                        .key("toast")
+                        .max_w(520.0)
+                        .px(SPACE_XL)
+                        .py(SPACE_MD)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS_CARD)
+                        .border(1.0, p.stroke_strong)
+                        .fill(p.flyout)
+                        .shadow(12.0, 24.0, p.scrim)
+                        .on_press(move |s: &mut State| {
+                            s.toast = None;
+                            if let Some(id) = task_id {
+                                s.open_detail(id);
+                            }
+                        })
+                        .child(icon(&icons::BELL, ICON_MD).color(p.accent))
+                        .child(
+                            text(message.clone())
+                                .font(theme::TEXT_SMALL)
+                                .color(p.ink)
+                                .grow(1.0)
+                                .truncate(),
+                        )
+                        .child(widgets::kbd(p, "点击查看")),
+                ),
+        )
 }
 
 fn search_overlay(s: &State, p: &Palette) -> El {
@@ -913,6 +969,17 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     },
                 ))
                 .child(views)
+                .child(widgets::icon_button_small(
+                    p,
+                    "multi-toggle",
+                    &icons::SQUARE,
+                    "多选",
+                    s.multi_mode,
+                    |s: &mut State| {
+                        s.multi_mode = !s.multi_mode;
+                        s.multi.clear();
+                    },
+                ))
                 .child(widgets::icon_button_small(
                     p,
                     "toggle-details",

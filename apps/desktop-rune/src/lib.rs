@@ -94,6 +94,71 @@ mod tests {
         assert_eq!(rt.state.quick, crate::state::QuickView::Week);
     }
 
+    /// 多选批量、右键菜单与 toast：真实任务行上手势/菜单/提示均可触发。
+    #[test]
+    fn multi_select_context_menu_and_toast() {
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+        use orbit_core::models::business::TodoTaskCreateInput;
+
+        let dir = std::env::temp_dir().join(format!("orbit-rune-multi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let task = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "批量操作".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let snapshot = tokio_rt
+            .block_on(crate::service::load_snapshot(&pool))
+            .expect("snapshot");
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.multi_mode = true;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find(&format!("task-{}", task.id)).expect("task row");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.multi.contains(&task.id), "row toggles multi");
+        assert!(rt.find("batch-complete").is_some(), "batch bar");
+        assert!(rt.find("batch-delete").is_some(), "batch delete");
+
+        rt.update(|s, _| s.multi_mode = false);
+        rt.frame(0.0);
+        let (x, y) = rt.find(&format!("task-{}", task.id)).expect("task row");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.popup_menu().is_some(), "context menu requested");
+
+        rt.update(|s, _| {
+            s.toast = Some(("提醒：批量操作".to_string(), Some(task.id)));
+            s.toast_until = 1000.0;
+        });
+        rt.frame(0.0);
+        assert!(rt.find("toast").is_some(), "toast rendered");
+
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 视图增强：看板分组循环、表格排序、日历四档、统计热力图。
     #[test]
     fn view_enhancements_are_interactive() {

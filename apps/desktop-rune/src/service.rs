@@ -154,6 +154,8 @@ pub enum Msg {
         generation: u64,
         result: Box<orbit_core::api::business_api::GlobalSearchResult>,
     },
+    /// 到期提醒 / 每日摘要轮询结果。
+    Notifications(NotificationPoll),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -506,6 +508,13 @@ pub async fn update_task_text(
     .map_err(|e| e.to_string())
 }
 
+/// 拖拽排序：只改 position（其余字段不动）。
+pub async fn update_task_position(pool: &SqlitePool, id: i64, position: f64) -> Result<(), String> {
+    orbit_core::api::todo_api::update_todo_task_position(pool, id, position)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 pub async fn delete_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
     business_api::delete_todo_task(pool, id)
         .await
@@ -569,6 +578,28 @@ pub async fn set_due(pool: &SqlitePool, id: i64, due: Option<i64>) -> Result<(),
 }
 
 /// 重复规则预设写入（无/每天/每周/工作日/每月/每年）。
+/// 20 秒轮询载荷：到期提醒 + 每日摘要偏好。
+#[derive(Default)]
+pub struct NotificationPoll {
+    pub reminders: Vec<orbit_core::api::todo_api::DueReminderRow>,
+    pub digest: Option<orbit_core::api::digest_api::DigestPrefs>,
+}
+
+/// 轮询到期提醒（24h 窗口，最多 8 条）并按核心规则续排/清理。
+pub async fn poll_notifications(pool: &SqlitePool) -> Result<NotificationPoll, String> {
+    let now = chrono::Local::now().timestamp_millis();
+    let mut reminders = orbit_core::api::todo_api::list_due_reminders(pool, now, 86_400_000, 8)
+        .await
+        .map_err(|e| e.to_string())?;
+    // 持续提醒原地顺延、一次性提醒清理/重复续排，全部走 core。
+    for row in &reminders {
+        let _ = orbit_core::api::todo_api::advance_fired_reminder(pool, row).await;
+    }
+    reminders.truncate(3);
+    let digest = orbit_core::api::digest_api::digest_prefs(pool).await.ok();
+    Ok(NotificationPoll { reminders, digest })
+}
+
 /// 全局搜索（任务 / 项目 / 评论；FTS + 拼音兜底由 core 负责）。
 pub async fn search_all(
     pool: &SqlitePool,

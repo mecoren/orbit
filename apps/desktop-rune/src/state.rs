@@ -4,6 +4,8 @@
 //! 写路径统一走 `State` 上的命令式方法（与 GPUI `OrbitApp` 同名动作对齐）。
 
 use std::collections::HashSet;
+
+use chrono::Timelike;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -15,6 +17,7 @@ use tokio::runtime::Runtime;
 use crate::logic::{self, ListQuery, ListRow, TaskRef};
 use crate::service::{self, BootOutcome, Msg, Snapshot};
 use crate::theme::{self, Palette};
+use crate::ui::tokens::ROW_HEIGHT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -304,6 +307,14 @@ pub struct State {
     pub calendar_week_offset: i32,
     pub calendar_year: i32,
     pub board_group: BoardGroup,
+    pub multi_mode: bool,
+    pub multi: std::collections::HashSet<i64>,
+    pub drag_task: Option<i64>,
+    pub drag_steps: i32,
+    pub toast: Option<(String, Option<i64>)>,
+    pub toast_until: f64,
+    pub last_reminder_poll: f64,
+    pub last_digest_day: Option<i64>,
     pub table_sort: TableSort,
     pub table_sort_desc: bool,
     /// 表格列宽：截止 / 优先级 / 项目 / 时长。
@@ -395,6 +406,14 @@ impl Default for State {
             calendar_week_offset: 0,
             calendar_year: 0,
             board_group: BoardGroup::Project,
+            multi_mode: false,
+            multi: HashSet::new(),
+            drag_task: None,
+            drag_steps: 0,
+            toast: None,
+            toast_until: 0.0,
+            last_reminder_poll: 0.0,
+            last_digest_day: None,
             table_sort: TableSort::Manual,
             table_sort_desc: false,
             table_widths: [78.0, 92.0, 96.0, 58.0],
@@ -1702,6 +1721,237 @@ impl State {
         let _ = rune::open_path(&self.data_dir);
     }
 
+    // ── 多选批量 ────────────────────────────────────────────────────────────
+
+    pub fn toggle_multi(&mut self, id: i64) {
+        if !self.multi.remove(&id) {
+            self.multi.insert(id);
+        }
+    }
+
+    pub fn clear_multi(&mut self) {
+        self.multi.clear();
+        self.multi_mode = false;
+    }
+
+    pub fn batch_complete(&mut self) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::complete(&pool, id).await?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn batch_delete(&mut self) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::delete_task(&pool, id).await?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn batch_my_day(&mut self) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::set_my_day(&pool, id, true).await?;
+            }
+            Ok(())
+        });
+    }
+
+    // ── 右键菜单 ────────────────────────────────────────────────────────────
+
+    pub fn open_task_menu(&mut self, id: i64, press: rune::PointerPress, tx: &mut rune::Tx) {
+        let Some(task) = self.task(id) else {
+            return;
+        };
+        let done = task.done != 0;
+        let favorite = task.is_favorite != 0;
+        let my_day = task.my_day_date == Some(logic::local_today_zero());
+        let mut priority = rune::PopupMenu::new();
+        for (value, label) in logic::PRIORITY_LABELS.iter().enumerate() {
+            priority = priority.item(rune::PopupItem::new(
+                format!("priority:{value}"),
+                if *label == "无" {
+                    "无优先级"
+                } else {
+                    label
+                },
+            ));
+        }
+        let due = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("due:today", "今天"))
+            .item(rune::PopupItem::new("due:tomorrow", "明天"))
+            .item(rune::PopupItem::new("due:clear", "清除日期"));
+        let mut projects =
+            rune::PopupMenu::new().item(rune::PopupItem::new("project:none", "未分组"));
+        if let Some(snapshot) = &self.snapshot {
+            for project in snapshot.projects.iter().take(30) {
+                projects = projects.item(rune::PopupItem::new(
+                    format!("project:{}", project.id),
+                    project.title.clone(),
+                ));
+            }
+        }
+        let menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new(
+                "toggle",
+                if done { "取消完成" } else { "完成" },
+            ))
+            .item(rune::PopupItem::new(
+                "fav",
+                if favorite { "取消收藏" } else { "收藏" },
+            ))
+            .item(rune::PopupItem::new(
+                "myday",
+                if my_day {
+                    "移出我的一天"
+                } else {
+                    "加入我的一天"
+                },
+            ))
+            .separator()
+            .submenu("优先级", priority)
+            .submenu("截止日期", due)
+            .submenu("移动到项目", projects)
+            .separator()
+            .item(rune::PopupItem::new("duplicate", "复制任务"))
+            .item(rune::PopupItem::new("delete", "删除任务"));
+        tx.popup_menu(menu, press, move |s: &mut State, picked, _| {
+            s.task_menu_pick(id, picked);
+        });
+    }
+
+    pub fn task_menu_pick(&mut self, id: i64, picked: Option<&str>) {
+        let Some(picked) = picked else {
+            return;
+        };
+        if picked == "toggle" {
+            self.toggle_complete(id);
+        } else if picked == "fav" {
+            self.toggle_favorite(id);
+        } else if picked == "myday" {
+            self.toggle_my_day(id);
+        } else if picked == "duplicate" {
+            self.duplicate_task(id);
+        } else if picked == "delete" {
+            self.delete_task(id);
+        } else if let Some(value) = picked.strip_prefix("priority:") {
+            if let Ok(priority) = value.parse::<i32>() {
+                self.set_priority(id, priority.clamp(0, 5));
+            }
+        } else if picked == "due:today" {
+            self.set_due(
+                id,
+                Some(logic::day_start(logic::local_today_zero()) + 18 * 3_600_000),
+            );
+        } else if picked == "due:tomorrow" {
+            self.set_due(
+                id,
+                Some(logic::day_start(logic::local_today_zero()) + 86_400_000 + 18 * 3_600_000),
+            );
+        } else if picked == "due:clear" {
+            self.set_due(id, None);
+        } else if picked == "project:none" {
+            self.set_project_for_task(id, None);
+        } else if let Some(value) = picked.strip_prefix("project:")
+            && let Ok(project) = value.parse::<i64>()
+        {
+            self.set_project_for_task(id, Some(project));
+        }
+    }
+
+    pub fn drag_task_by(&mut self, id: i64, dy: f32) {
+        self.drag_task = Some(id);
+        self.drag_steps = (dy / ROW_HEIGHT).round() as i32;
+    }
+
+    /// 把任务按可见顺序移动 `steps` 行并落库（位置 = 目标邻居中点）。
+    pub fn commit_task_drag(&mut self, id: i64, steps: i32) {
+        self.drag_task = None;
+        self.drag_steps = 0;
+        if steps == 0 {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let ordered: Vec<i64> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                logic::ListRow::Task(idx) => self.task_refs.get(*idx).map(|t| t.id),
+                _ => None,
+            })
+            .collect();
+        let Some(current) = ordered.iter().position(|task| *task == id) else {
+            return;
+        };
+        let target =
+            (current as i32 + steps).clamp(0, ordered.len().saturating_sub(1) as i32) as usize;
+        if target == current {
+            return;
+        }
+        let position_of = |task_id: i64| {
+            self.task_refs
+                .iter()
+                .find(|task| task.id == task_id)
+                .map(|task| task.position)
+                .unwrap_or(0.0)
+        };
+        let mut rest = ordered;
+        rest.remove(current);
+        let new_position = if rest.is_empty() {
+            1.0
+        } else if target == 0 {
+            position_of(rest[0]) - 0.5
+        } else if target >= rest.len() {
+            position_of(*rest.last().unwrap()) + 0.5
+        } else {
+            (position_of(rest[target - 1]) + position_of(rest[target])) / 2.0
+        };
+        if let Some(task) = self
+            .snapshot
+            .as_mut()
+            .and_then(|snap| snap.tasks.iter_mut().find(|task| task.id == id))
+        {
+            task.position = new_position;
+        }
+        self.rebuild_rows();
+        self.spawn_write(
+            async move { service::update_task_position(&pool, id, new_position).await },
+        );
+    }
+
     pub fn begin_table_resize(&mut self, column: u8) {
         let width = self
             .table_widths
@@ -1808,6 +2058,34 @@ impl State {
                 if generation == self.search_generation {
                     self.search_results = Some(*result);
                     self.search_selected = 0;
+                }
+            }
+            Msg::Notifications(poll) => {
+                if let Some(first) = poll.reminders.first() {
+                    self.toast = Some((
+                        format!(
+                            "提醒：{}（{}）",
+                            first.title,
+                            logic::format_local_datetime(first.remind_at)
+                        ),
+                        Some(first.task_id),
+                    ));
+                    self.toast_until = self.last_reminder_poll + 8.0;
+                }
+                if let Some(digest) = poll.digest
+                    && digest.enabled
+                {
+                    let now = chrono::Local::now();
+                    let today = logic::local_today_zero();
+                    if now.hour() as i64 == digest.hour
+                        && now.minute() as i64 >= digest.minute
+                        && self.last_digest_day != Some(today)
+                    {
+                        self.last_digest_day = Some(today);
+                        let undone = self.snapshot.as_ref().map(|s| s.undone).unwrap_or(0);
+                        self.toast = Some((format!("今日摘要：还有 {undone} 项未完成"), None));
+                        self.toast_until = self.last_reminder_poll + 10.0;
+                    }
                 }
             }
         }
@@ -2092,7 +2370,7 @@ pub fn setup(s: &mut State, waker: Waker) {
 }
 
 /// 每帧消费后台消息；返回 true 时 Rune 会重新提交视图。
-pub fn poll(s: &mut State, _t: f64, _tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut State, t: f64, _tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     if let Some(rx) = s.rx.take() {
         while let Ok(msg) = rx.try_recv() {
@@ -2100,6 +2378,22 @@ pub fn poll(s: &mut State, _t: f64, _tx: &mut rune::Tx) -> bool {
             changed = true;
         }
         s.rx = Some(rx);
+    }
+    if s.toast.is_some() && t > s.toast_until {
+        s.toast = None;
+        changed = true;
+    }
+    if s.boot == Boot::Ready
+        && let Some(pool) = s.pool.clone()
+        && t - s.last_reminder_poll >= 20.0
+    {
+        s.last_reminder_poll = t;
+        s.spawn(async move {
+            match service::poll_notifications(&pool).await {
+                Ok(poll) => Msg::Notifications(poll),
+                Err(_) => Msg::Notifications(service::NotificationPoll::default()),
+            }
+        });
     }
     changed
 }

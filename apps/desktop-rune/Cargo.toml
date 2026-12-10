@@ -15,7 +15,7 @@ default = []
 tooling = ["rune/tooling"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "82bf8554d3e0f76b8d518ab29421be7866ec6e43" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "82bf8554d3e0f76b8d518ab29421be7866ec6e43", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "82bf8554d3e0f76b8d518ab29421be7866ec6e43" }
 orbit-core = { path = "../../crates/orbit-core" }
 anyhow = "1"

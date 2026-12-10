@@ -191,13 +191,22 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         .h(ROW_HEIGHT)
         .px(SPACE_LG)
         .center_y()
-        .fill(if selected {
+        .fill(if s.multi.contains(&id) || selected {
             widgets::selection_fill(p)
         } else {
             NONE
         })
         .hover(widgets::row_hover_fill(p))
-        .on_press(move |s: &mut State| s.open_detail(id))
+        .on_press(move |s: &mut State| {
+            if s.multi_mode {
+                s.toggle_multi(id);
+            } else {
+                s.open_detail(id);
+            }
+        })
+        .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+            s.open_task_menu(id, press, tx);
+        })
         .child(
             row()
                 .key("table-title")
