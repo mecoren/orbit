@@ -43,6 +43,22 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
+## 功能面（R2，2026-12-11）
+
+- **壳层**：1280×832 / min 900×600、48 标题栏（品牌/搜索/动作/窗控）、184 侧栏
+  （rail 48）、32 动作行、31 状态栏；亮/暗 Palette 与 GPUI/Argus 同源。
+- **任务**：列表/看板（项目·标签·优先级·截止·状态五维）/日历（月·周·议程·年）/
+  表格（排序 + 列宽拖拽）/矩阵；新建、快速添加、详情编辑、勾选、收藏、我的一天、
+  删除撤销、多选批量、右键菜单、列表拖拽排序。
+- **详情**：标签勾选与新建、子任务、评论、提醒、附件（文件选择/拖入/打开/移除）、
+  项目/日期/重复规则、活动流。
+- **搜索**：全局搜索（任务/项目/评论分组、键盘上下/回车）；命令面板 21 条动作。
+- **设置**：外观/待办/日历/通知/同步/备份/模板/快捷键/诊断/安全/关于 11 分区；
+  WebDAV/S3 配置与连接测试、同步密钥、手动同步、同步历史、全量备份导出/恢复/
+  删除、明文 JSON/CSV、ICS、数据库维护、主密码设置/修改/清除。
+- **系统集成**：托盘（显示/退出）、单实例、原生文件对话框、20 秒提醒轮询 + 应用内
+  toast；自动更新签名链仍由 Tauri 壳承担（docs/19 §6 D2）。
+
 截图/夹具：
 ```bash
 cargo run --example seed_demo -- --dir <data-dir> --count 40 --reset
@@ -74,8 +90,8 @@ src/main.rs      窗口装配（1280×832 / min 900×600 / Titlebar 48 / Mica）
 src/app.rs       根视图：标题栏 + 侧栏 + 页面区 + 状态栏
 src/theme.rs     Palette（亮/暗，Argus 令牌）+ 字体/文本样式
 src/state.rs     主题档 / 页面 / 快捷视图等 UI 状态
-src/service.rs   orbit-core 数据服务（tokio runtime + Msg/poll）
-src/settings.rs  rune_settings.json（设备 ID/主题等壳层偏好）
+src/service.rs   orbit-core 数据服务（快照/CRUD/同步/备份/提醒轮询）
+src/settings.rs  rune_settings.json（设备 ID/主题/日历等壳层偏好）
 src/ui/          设计 token / lucide 图标 / 原语 / 壳层控件
-src/views/       列表 / 表格 / 看板 / 日历 / 详情 / 设置 / 统计 / 搜索
+src/views/       列表 / 表格 / 看板 / 日历 / 详情 / 设置 / 统计 / 回收站
 ```
