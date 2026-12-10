@@ -11,6 +11,7 @@
 
 use serde_json::json;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -26,6 +27,7 @@ use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
 use crate::theme::{Palette, RADIUS_CARD};
+use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -195,6 +197,14 @@ fn cycle_row(
                 .child(value),
         )
         .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint))
+}
+
+/// 条件编辑里用菜单选档的三行（其余行仍循环/多选）。
+#[derive(Clone, Copy)]
+enum ConditionField {
+    Status,
+    Priority,
+    Due,
 }
 
 /// 本地毫秒 → `YYYY-MM-DD`（编辑回填用）。
@@ -518,6 +528,138 @@ impl SavedFilterDialog {
         cx.notify();
     }
 
+    /// 条件档位选项（显示文案 + 是否当前档）。
+    fn condition_options(&self, field: ConditionField) -> Vec<(&'static str, bool)> {
+        match field {
+            ConditionField::Status => {
+                let current = self.conditions.status.as_deref();
+                vec![
+                    ("不限", current.is_none()),
+                    ("待处理", current == Some("pending")),
+                    ("进行中", current == Some("doing")),
+                    ("已完成", current == Some("done")),
+                ]
+            }
+            ConditionField::Priority => {
+                let mut options = vec![("不限", self.conditions.priority_min.is_none())];
+                for (index, label) in crate::state::PRIORITY_LABELS.iter().enumerate() {
+                    options.push((label, self.conditions.priority_min == Some(index as i32)));
+                }
+                options
+            }
+            ConditionField::Due => {
+                let current = if self.conditions.due_overdue == Some(true) {
+                    3
+                } else {
+                    match self.conditions.due_within_days {
+                        Some(7) => 1,
+                        Some(30) => 2,
+                        _ => 0,
+                    }
+                };
+                vec![
+                    ("不限", current == 0),
+                    ("7 天内到期", current == 1),
+                    ("30 天内到期", current == 2),
+                    ("仅逾期", current == 3),
+                ]
+            }
+        }
+    }
+
+    fn apply_condition(&mut self, field: ConditionField, index: usize) {
+        match field {
+            ConditionField::Status => {
+                self.conditions.status = match index {
+                    1 => Some("pending".into()),
+                    2 => Some("doing".into()),
+                    3 => Some("done".into()),
+                    _ => None,
+                };
+            }
+            ConditionField::Priority => {
+                self.conditions.priority_min = (index > 0).then_some(index as i32 - 1);
+            }
+            ConditionField::Due => {
+                self.conditions.due_overdue = (index == 3).then_some(true);
+                self.conditions.due_within_days = match index {
+                    1 => Some(7),
+                    2 => Some(30),
+                    _ => None,
+                };
+            }
+        }
+    }
+
+    /// 档位行：点击贴行下沿弹出玻璃菜单，当前档打勾（Tauri 下拉同口径）。
+    fn condition_menu_row(
+        &self,
+        p: &Palette,
+        label: &'static str,
+        value: String,
+        id: &'static str,
+        field: ConditionField,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .h(px(30.))
+            .px(px(SPACE_SM))
+            .rounded(px(RADIUS))
+            .cursor_pointer()
+            .hover(|style| style.bg(p.hover))
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let dialog = cx.entity().downgrade();
+                let items: Vec<OrbitMenuItem> = this
+                    .condition_options(field)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (label, checked))| {
+                        let dialog = dialog.clone();
+                        OrbitMenuItem::new(label)
+                            .checked(checked)
+                            .on_click(move |_window, cx| {
+                                let _ = dialog.update(cx, |this, cx| {
+                                    this.apply_condition(field, index);
+                                    cx.notify();
+                                });
+                            })
+                    })
+                    .collect();
+                orbit_menu::open_global(
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
+                    items,
+                    window,
+                    cx,
+                );
+            }))
+            .child(
+                div()
+                    .w(px(88.))
+                    .flex_shrink_0()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.ink)
+                    .child(value),
+            )
+            .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint))
+            .into_any_element()
+    }
+
     /// 14 键条件编辑区：状态/优先级/截止预设/收藏/项目/标签/日期/存在性。
     fn conditions_form(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         // 14 键条件编辑区（点行循环档位；项目/标签为多选 chips）。
@@ -528,50 +670,41 @@ impl SavedFilterDialog {
             .id("saved-filter-form")
             .max_h(px(360.))
             .overflow_y_scroll();
-        form = form.child(cycle_row(
-            p,
-            "状态",
-            match self.conditions.status.as_deref() {
-                Some("pending") => "待处理",
-                Some("doing") => "进行中",
-                Some("done") => "已完成",
-                _ => "不限",
-            }
-            .to_string(),
-            "filter-status",
-            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.conditions.status = match this.conditions.status.as_deref() {
-                    None => Some("pending".into()),
-                    Some("pending") => Some("doing".into()),
-                    Some("doing") => Some("done".into()),
-                    _ => None,
-                };
-                cx.notify();
-            }),
-        ));
-        form = form.child(cycle_row(
-            p,
-            "优先级下限",
-            self.conditions
-                .priority_min
-                .map(|priority| {
-                    crate::state::PRIORITY_LABELS
-                        .get(priority as usize)
-                        .copied()
-                        .unwrap_or("无")
-                        .to_string()
-                })
-                .unwrap_or_else(|| "不限".to_string()),
-            "filter-priority",
-            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.conditions.priority_min = match this.conditions.priority_min {
-                    None => Some(0),
-                    Some(priority) if priority < 5 => Some(priority + 1),
-                    _ => None,
-                };
-                cx.notify();
-            }),
-        ));
+        form = form.child(
+            self.condition_menu_row(
+                p,
+                "状态",
+                match self.conditions.status.as_deref() {
+                    Some("pending") => "待处理",
+                    Some("doing") => "进行中",
+                    Some("done") => "已完成",
+                    _ => "不限",
+                }
+                .to_string(),
+                "filter-status",
+                ConditionField::Status,
+                cx,
+            ),
+        );
+        form = form.child(
+            self.condition_menu_row(
+                p,
+                "优先级下限",
+                self.conditions
+                    .priority_min
+                    .map(|priority| {
+                        crate::state::PRIORITY_LABELS
+                            .get(priority as usize)
+                            .copied()
+                            .unwrap_or("无")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "不限".to_string()),
+                "filter-priority",
+                ConditionField::Priority,
+                cx,
+            ),
+        );
         let due_label = if self.conditions.due_overdue == Some(true) {
             "仅逾期"
         } else {
@@ -581,24 +714,13 @@ impl SavedFilterDialog {
                 _ => "不限",
             }
         };
-        form = form.child(cycle_row(
+        form = form.child(self.condition_menu_row(
             p,
             "截止范围",
             due_label.to_string(),
             "filter-due-preset",
-            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                if this.conditions.due_overdue == Some(true) {
-                    this.conditions.due_overdue = None;
-                    this.conditions.due_within_days = Some(7);
-                } else {
-                    match this.conditions.due_within_days {
-                        Some(7) => this.conditions.due_within_days = Some(30),
-                        Some(_) => this.conditions.due_within_days = None,
-                        None => this.conditions.due_overdue = Some(true),
-                    }
-                }
-                cx.notify();
-            }),
+            ConditionField::Due,
+            cx,
         ));
         form = form.child(cycle_row(
             p,
