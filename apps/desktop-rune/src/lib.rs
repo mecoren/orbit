@@ -224,6 +224,8 @@ mod tests {
         state.snapshot = Some(crate::service::Snapshot::default());
         state.settings_data = Some(crate::service::SettingsData::default());
         state.page = crate::state::Page::Settings;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-settings-ui-{}", std::process::id()));
         let expected: [(u8, &str); 11] = [
             (0, "theme-segment"),
             (1, "retention-segment"),

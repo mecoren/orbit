@@ -285,6 +285,7 @@ pub struct State {
     pub sync_region: TextEdit,
     pub sync_user: TextEdit,
     pub sync_password: TextEdit,
+    pub sync_crypto_password: TextEdit,
     pub sync_path: TextEdit,
     pub sync_timeout: i64,
     pub sync_skip_tls: bool,
@@ -385,6 +386,7 @@ impl Default for State {
             sync_region: TextEdit::new(""),
             sync_user: TextEdit::new(""),
             sync_password: TextEdit::new(""),
+            sync_crypto_password: TextEdit::new(""),
             sync_path: TextEdit::new(""),
             sync_timeout: 30,
             sync_skip_tls: false,
@@ -1355,6 +1357,27 @@ impl State {
         });
     }
 
+    /// 首次设置 / 解锁同步密码（同一入口，按是否已设置分流）。
+    pub fn submit_sync_crypto_password(&mut self) {
+        let password = self.sync_crypto_password.text.clone();
+        if password.is_empty() {
+            self.settings_message = Some((false, "请填写同步密码".to_string()));
+            return;
+        }
+        let dir = self.data_dir.clone();
+        let (has, _) = service::sync_crypto_status(&dir);
+        self.sync_crypto_password = TextEdit::new("");
+        self.spawn_operation(async move {
+            if has {
+                service::sync_crypto_unlock(&dir, &password)?;
+                Ok("同步密钥已解锁".to_string())
+            } else {
+                service::sync_crypto_init(&dir, &password)?;
+                Ok("同步密码已设置并解锁".to_string())
+            }
+        });
+    }
+
     pub fn test_sync_connection(&mut self) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -2033,6 +2056,7 @@ impl State {
                 self.rebuild_rows();
             }
             Msg::Settings(data) => {
+                self.apply_settings_prefill(&data);
                 self.settings_data = Some(*data);
                 self.settings_loading = false;
                 self.busy = false;
@@ -2042,6 +2066,7 @@ impl State {
                 snapshot,
                 message,
             } => {
+                self.apply_settings_prefill(&data);
                 self.settings_data = Some(*data);
                 self.snapshot = Some(*snapshot);
                 self.settings_loading = false;
@@ -2088,6 +2113,26 @@ impl State {
                     }
                 }
             }
+        }
+    }
+
+    fn apply_settings_prefill(&mut self, data: &service::SettingsData) {
+        if let Some(config) = &data.sync_config
+            && self.sync_endpoint.text.is_empty()
+        {
+            self.sync_endpoint = TextEdit::new(config.endpoint.clone());
+            self.sync_bucket = TextEdit::new(config.bucket.clone());
+            self.sync_region = TextEdit::new(config.region.clone());
+            self.sync_user = TextEdit::new(config.device_id.clone());
+            self.sync_path = TextEdit::new(config.path.clone());
+            self.sync_protocol = if config.protocol.eq_ignore_ascii_case("s3") {
+                1
+            } else {
+                0
+            };
+            self.sync_timeout = config.timeout;
+            self.sync_skip_tls = config.skip_tls_verify != 0;
+            self.sync_auto_sync = config.is_auto_sync != 0;
         }
     }
 

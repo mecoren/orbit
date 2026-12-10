@@ -597,8 +597,50 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         );
     }
 
+    let (has_sync, unlocked) = crate::service::sync_crypto_status(&s.data_dir);
     let fields = vec![
         setting_row(p, "同步方式", Some(proto)),
+        setting_row(
+            p,
+            "同步密钥",
+            Some(info_text(
+                p,
+                if unlocked {
+                    "已解锁".to_string()
+                } else if has_sync {
+                    "已设置，未解锁".to_string()
+                } else {
+                    "未设置".to_string()
+                },
+            )),
+        ),
+        text_field_row(
+            p,
+            "同步密码",
+            TextInput::new(&s.sync_crypto_password)
+                .placeholder(if has_sync {
+                    "输入同步密码解锁"
+                } else {
+                    "首次设置同步密码"
+                })
+                .secure()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.sync_crypto_password)
+                .on_submit(|s: &mut State, _| s.submit_sync_crypto_password())
+                .build(kit),
+        ),
+        action_row(
+            p,
+            "同步密钥操作",
+            if has_sync {
+                "解锁本机 Data Key"
+            } else {
+                "生成并保存 Data Key"
+            },
+            if has_sync { "解锁" } else { "设置" },
+            |s: &mut State| s.submit_sync_crypto_password(),
+        ),
         text_field_row(
             p,
             "服务器地址",

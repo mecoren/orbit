@@ -1078,14 +1078,26 @@ pub async fn purge_all(pool: &SqlitePool) -> Result<u64, String> {
 
 // ═════════════════════ 同步 / 备份 / 安全 / 诊断（设置页数据面） ═════════════════════
 
-static SYNC_CRYPTO: OnceLock<orbit_core::sync_crypto::SyncCryptoService> = OnceLock::new();
+static SYNC_CRYPTO: std::sync::Mutex<
+    Option<(PathBuf, orbit_core::sync_crypto::SyncCryptoService)>,
+> = std::sync::Mutex::new(None);
 static SYNC_ENGINE: OnceLock<orbit_core::cloud_sync::engine::SyncEngine> = OnceLock::new();
 
 /// 进程内同步加密服务单例（Data Key 内存态必须跨命令存活）。
+///
+/// 缓存键带数据目录：测试/多库场景切换目录时重建服务，生产仍是单目录单例。
 pub fn sync_crypto(data_dir: &Path) -> orbit_core::sync_crypto::SyncCryptoService {
-    SYNC_CRYPTO
-        .get_or_init(|| orbit_core::sync_crypto::SyncCryptoService::new(data_dir))
-        .clone()
+    let mut guard = SYNC_CRYPTO
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((dir, service)) = guard.as_ref()
+        && dir == data_dir
+    {
+        return service.clone();
+    }
+    let service = orbit_core::sync_crypto::SyncCryptoService::new(data_dir);
+    *guard = Some((data_dir.to_path_buf(), service.clone()));
+    service
 }
 
 /// 进程内同步引擎单例（互斥锁/取消令牌/状态缓存跨调用持久）。
@@ -1137,6 +1149,28 @@ pub async fn save_sync_config(
         .save_config(&input)
         .await
         .map_err(|error| format!("[database] 保存同步配置失败：{error}"))
+}
+
+/// 同步加密状态：(已设置同步密码, 已解锁)。
+pub fn sync_crypto_status(data_dir: &Path) -> (bool, bool) {
+    let svc = sync_crypto(data_dir);
+    (svc.has_sync_password(), svc.is_unlocked())
+}
+
+/// 首次设置同步密码（生成 Data Key 并持久化 meta）。
+pub fn sync_crypto_init(data_dir: &Path, password: &str) -> Result<(), String> {
+    sync_crypto(data_dir)
+        .init(password)
+        .map(|_| ())
+        .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 解锁同步加密（验证密码并把 Data Key 载入内存）。
+pub fn sync_crypto_unlock(data_dir: &Path, password: &str) -> Result<(), String> {
+    sync_crypto(data_dir)
+        .unlock(password)
+        .map(|_| ())
+        .map_err(|error| format!("[sync_crypto] {error}"))
 }
 
 /// 测试连接（不落盘）：validate → 建适配器 → list 探测。
@@ -1795,7 +1829,14 @@ mod tests {
     use orbit_core::models::business::TodoTaskCreateInput;
 
     fn unique_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orbit-rune-svc-{tag}-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-rune-svc-{tag}-{}-{stamp}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp data dir");
         dir
@@ -1860,6 +1901,76 @@ mod tests {
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.reminders.len(), 1);
         assert_eq!(detail.labels.len(), 1);
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 设置页数据面：设置装载、同步密码、全量备份导出、附件落盘与提醒轮询。
+    #[test]
+    fn settings_backup_attachment_and_reminder_poll() {
+        let dir = unique_dir("settings");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let task = rt
+            .block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "设置面".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+
+        let settings = rt.block_on(load_settings(&pool, &dir)).expect("settings");
+        assert_eq!(settings.trash_retention_days, 30);
+        assert!(settings.sync_config.is_none());
+
+        sync_crypto_init(&dir, "backup-pass").expect("sync crypto init");
+        let (has, unlocked) = sync_crypto_status(&dir);
+        assert!(has && unlocked);
+        sync_crypto_unlock(&dir, "backup-pass").expect("unlock");
+
+        let (path, size) = rt
+            .block_on(backup_export(&pool, &dir, false))
+            .expect("export backup");
+        assert!(std::path::Path::new(&path).exists(), "{path}");
+        assert!(size > 0);
+        let backups = rt.block_on(backup_list(&dir)).expect("list backups");
+        assert_eq!(backups.len(), 1);
+
+        // 附件：内容寻址落盘 + 关联行 + 卸载。
+        let source = dir.join("note.txt");
+        std::fs::write(&source, b"hello attachment").expect("write source");
+        rt.block_on(add_attachment_from_path(
+            &pool,
+            &dir,
+            task.id,
+            "note.txt".to_string(),
+            source,
+        ))
+        .expect("attach");
+        let attachments = rt
+            .block_on(orbit_core::api::asset_api::get_task_attachments(
+                &pool, task.id,
+            ))
+            .expect("list attachments");
+        assert_eq!(attachments.len(), 1);
+        rt.block_on(remove_attachment(&pool, attachments[0].link_id))
+            .expect("remove");
+
+        // 提醒：过去时刻应被轮询命中并推进（一次性提醒被清理）。
+        rt.block_on(create_reminder(
+            &pool,
+            task.id,
+            chrono::Local::now().timestamp_millis() - 1_000,
+        ))
+        .expect("reminder");
+        let poll = rt.block_on(poll_notifications(&pool)).expect("poll");
+        assert_eq!(poll.reminders.len(), 1);
+        assert_eq!(poll.reminders[0].title, "设置面");
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
