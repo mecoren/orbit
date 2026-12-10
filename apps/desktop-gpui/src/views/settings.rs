@@ -55,6 +55,7 @@ enum RestoreSource {
 }
 
 /// 待确认的恢复：预览已解密（未写库），确认后才覆盖当前数据。
+#[derive(Clone)]
 struct PendingRestore {
     source: RestoreSource,
     preview: orbit_core::api::full_sync_backup_api::BackupPreview,
@@ -455,6 +456,8 @@ pub struct SettingsPage {
     cloud_backups_loaded: bool,
     /// 待确认的恢复（预览已解密，确认前不写库）。
     pending_restore: Option<PendingRestore>,
+    /// 恢复写入进行中（时停：禁止重入，确认卡保留到完成）。
+    restoring: bool,
     /// 同步配置表单（空白 = 沿用已存值；密码不回显）。
     engine_choice: String,
     endpoint_input: Entity<InputState>,
@@ -650,6 +653,7 @@ impl SettingsPage {
             cloud_backups: Vec::new(),
             cloud_backups_loaded: false,
             pending_restore: None,
+            restoring: false,
             engine_choice: "webdav".to_string(),
             endpoint_input,
             bucket_input,
@@ -760,6 +764,8 @@ impl SettingsPage {
     pub fn set_pool(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         self.pool = Some(pool);
         self.refresh_sync(cx);
+        // 冲突计数徽标要求进设置即知道待处理数：无条件预载一次（幂等）。
+        self.load_conflicts(cx);
         // 直接用 `ORBIT_START_SETTINGS_SECTION` 打开非默认分区时，首次进入
         // 不会走 `select_section`；这里补一次与点击相同的懒加载。
         match self.section {
@@ -3083,7 +3089,11 @@ impl SettingsPage {
 
     /// 确认恢复：按来源走本地文件 / 云端下载 / 外部文件导入。
     fn restore_pending(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.pending_restore.take() else {
+        // 恢复是长写路径：进行中禁止重入（按钮同时置灰）。
+        if self.restoring {
+            return;
+        }
+        let Some(pending) = self.pending_restore.clone() else {
             return;
         };
         let (Some(pool), Some(crypto)) = (self.pool.clone(), self.crypto.clone()) else {
@@ -3099,6 +3109,7 @@ impl SettingsPage {
         let ignore_schema_mismatch = pending.preview.schema_mismatch;
         let source = pending.source.clone();
         let handle = self.service.clone();
+        self.restoring = true;
         self.sync_message = Some("恢复中…".into());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -3124,11 +3135,15 @@ impl SettingsPage {
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| match result {
                 Ok((success, errors)) => {
+                    this.restoring = false;
                     this.sync_message =
                         Some(format!("恢复完成：成功 {success} 张表，失败 {errors}"));
                     cx.emit(SettingsEvent::DataChanged);
                 }
-                Err(error) => this.sync_message = Some(error),
+                Err(error) => {
+                    this.restoring = false;
+                    this.sync_message = Some(error);
+                }
             })
             .ok();
         })
@@ -7936,9 +7951,10 @@ impl SettingsPage {
                                 widgets::button(
                                     p,
                                     "backup-confirm",
-                                    "确认恢复",
+                                    if self.restoring { "恢复中…" } else { "确认恢复" },
                                     ButtonKind::Danger,
                                 )
+                                .when(self.restoring, |button| button.opacity(0.45))
                                 .on_click(cx.listener(
                                     |this, _: &ClickEvent, _window, cx| this.restore_pending(cx),
                                 )),
@@ -8923,10 +8939,18 @@ impl Render for SettingsPage {
                     .map(|section| {
                         let section = *section;
                         let active = section == current;
+                        // 同步冲突未处理数徽标（进设置即预载，不必先点开分区）。
+                        let badge = (section == SettingsSection::SyncConflicts).then(|| {
+                            self.conflicts
+                                .iter()
+                                .filter(|conflict| conflict.resolution == "unresolved")
+                                .count()
+                        });
                         nav_item(
                             &palette,
                             section,
                             active,
+                            badge,
                             cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.select_section(section, cx)
                             }),
@@ -9008,6 +9032,7 @@ fn nav_item(
     p: &Palette,
     section: SettingsSection,
     active: bool,
+    badge: Option<usize>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let mut item = div()
@@ -9031,6 +9056,9 @@ fn nav_item(
     let hover_bg = if active { p.accent_soft() } else { p.hover };
     item.child(widgets::icon(section.icon(), ICON_MD, icon_color))
         .child(div().flex_1().min_w_0().truncate().child(section.label()))
+        .when_some(badge.filter(|count| *count > 0), |item, count| {
+            item.child(crate::ui::shell::status_badge(p, count.to_string(), true))
+        })
         .id(section.id())
         .role(Role::Button)
         .aria_label(section.label())

@@ -243,6 +243,8 @@ pub struct SavedFilterDialog {
     renaming: Option<i64>,
     /// 条件 JSON 损坏：禁止保存，绝不能用空条件覆盖原筛选器（不可逆）。
     conditions_broken: bool,
+    /// 待删除筛选器的行内二次确认（None = 无）。
+    confirm_delete: Option<i64>,
 }
 
 impl SavedFilterDialog {
@@ -272,6 +274,7 @@ impl SavedFilterDialog {
             done_from_input,
             renaming: None,
             conditions_broken: false,
+            confirm_delete: None,
         }
     }
 
@@ -951,17 +954,54 @@ impl Render for SavedFilterDialog {
                                 },
                             )),
                         )
-                        .child(
+                        .child(if self.confirm_delete == Some(id) {
+                            let cancel: SharedString =
+                                format!("filter-del-cancel-{id}").into();
+                            let confirm: SharedString = format!("filter-del-ok-{id}").into();
+                            let cancel_click = cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.confirm_delete = None;
+                                cx.notify();
+                            });
+                            let confirm_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.confirm_delete = None;
+                                this.delete(id, cx);
+                            });
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(SPACE_XS))
+                                .child(
+                                    widgets::button_small(
+                                        &p,
+                                        cancel,
+                                        "取消",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .on_click(cancel_click),
+                                )
+                                .child(
+                                    widgets::button_small(
+                                        &p,
+                                        confirm,
+                                        "删除",
+                                        ButtonKind::Danger,
+                                    )
+                                    .on_click(confirm_click),
+                                )
+                                .into_any_element()
+                        } else {
                             widgets::button(
                                 &p,
                                 ("filter-del", id as usize),
                                 "删除",
                                 ButtonKind::Ghost,
                             )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _window, cx| this.delete(id, cx),
-                            )),
-                        ),
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.confirm_delete = Some(id);
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                        }),
                 );
             }
         }
