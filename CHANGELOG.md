@@ -43,6 +43,9 @@
   reload、统计代次守卫与年概览/热力图缓存、年视图农历缓存、关于页去 fs stat 与
   changelog 单拷贝、议程/回收站高度缓存、侧栏作用域/回顾/筛选器/项目树缓存、快速添加
   NLP 缓存、偏好写盘防抖、切页释放统计/设置/详情大对象。
+- **修复**：切页关闭详情改 `close_silent`，避免 `OrbitApp::update` 内再次 `app.update`
+  造成同一实体双重借用 panic；启动清理计划通知按标记懒初始化 WinRT，无提醒用户不再为
+  系统通知库付常驻内存（50k WS 因此回落）。
 
 验证：check/clippy/fmt 0；pure_logic 82 ×2；geometry ×2；release 重建；62/62 截图；
 20k/50k 性能见 18u §6。设置页段落级虚拟化与弹层懒创建登记为独立批次。
