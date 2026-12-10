@@ -11753,11 +11753,30 @@ impl OrbitApp {
                 icons::KANBAN,
                 ButtonKind::Ghost,
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.prefs.kanban_group = this.prefs.kanban_group.next();
-                this.prefs.save();
-                cx.notify();
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let current = this.prefs.kanban_group;
+                    let app = cx.entity().downgrade();
+                    let items: Vec<OrbitMenuItem> = kanban_group::GroupBy::ALL
+                        .into_iter()
+                        .map(|group| {
+                            let app = app.clone();
+                            OrbitMenuItem::new(group.label())
+                                .checked(group == current)
+                                .on_click(move |_window, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        this.prefs.kanban_group = group;
+                                        this.prefs.save();
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .collect();
+                    this.open_menu_at(MenuAnchor::Point(event.position), items, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .into_any_element(),
         ];
 
