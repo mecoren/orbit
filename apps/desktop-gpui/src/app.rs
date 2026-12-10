@@ -851,7 +851,7 @@ pub struct OrbitApp {
     /// 保存筛选器弹层。
     saved_filter_view: Option<Entity<SavedFilterDialog>>,
     /// 当前生效的保存筛选器（id / 名称 / 解析后的条件；侧栏应用）。
-    active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
+    active_filter: Option<(i64, String, std::rc::Rc<logic::SavedFilterConditions>)>,
     /// 侧栏筛选器行内删除确认（None = 无）。
     filter_delete_confirm: Option<i64>,
     /// 行拖拽悬停位置（目标行 id, 是否落在上半区）；未拖拽 = None。
@@ -1019,7 +1019,7 @@ struct RowsCache {
     /// 逾期代次：仅在跨过下一条截止时间时自增（P15；取代每分钟强制重算）。
     overdue_gen: u64,
     /// 当前生效的保存筛选器（id + 条件；None = 无）。
-    active_filter: Option<(i64, logic::SavedFilterConditions)>,
+    active_filter: Option<(i64, std::rc::Rc<logic::SavedFilterConditions>)>,
     status_filter: u8,
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
@@ -2495,7 +2495,7 @@ impl OrbitApp {
         conditions: logic::SavedFilterConditions,
         cx: &mut Context<Self>,
     ) {
-        self.active_filter = Some((id, name, conditions));
+        self.active_filter = Some((id, name, std::rc::Rc::new(conditions)));
         self.selection = Selection::QuickView(QuickView::All);
         self.page = Page::Todo;
         self.selected_task = None;
@@ -5896,7 +5896,15 @@ impl OrbitApp {
             && cached.collapsed == self.collapsed
             && cached.today_zero == today_zero
             && cached.overdue_gen == overdue_gen
-            && cached.active_filter == active_key
+            && cached.active_filter.as_ref().map(|(id, _)| *id)
+                == active_key.as_ref().map(|(id, _)| *id)
+            && cached
+                .active_filter
+                .as_ref()
+                .map(|(_, conditions)| std::rc::Rc::as_ptr(conditions))
+                == active_key
+                    .as_ref()
+                    .map(|(_, conditions)| std::rc::Rc::as_ptr(conditions))
             && cached.status_filter == self.status_filter
             && cached.priority_filter == self.priority_filter
             && cached.label_filter == self.label_filter
