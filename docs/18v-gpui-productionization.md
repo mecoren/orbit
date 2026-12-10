@@ -41,6 +41,7 @@
 | C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 本轮明确边界：Windows 全量；Tauri 继续承担三平台 | ⛔ 不做（另立 18w） |
 | C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 先非阻断留证 | 🟡 待 CI/真机复验 |
 | C8 | 开源组件清单未覆盖 GPUI 依赖，关于页会静默缺项 | `oss-parity` 增加 GPUI Cargo.toml；补 9 个直接依赖条目 | ✅ `fe4c775` |
+| C9 | Tauri 清单收尾会删全部 `*.sig`，与 GPUI 清单 job 竞态 | 清理循环显式保留 `Orbit-GPUI_*.sig` | ✅ `2817c91` |
 
 ## 3. 关键实现
 
@@ -89,6 +90,7 @@
 | `5bcd402` | NSIS 安装包、构建脚本、独立 `latest-gpui.json`、updater 通道切换 |
 | `37672e7` | 安装器仅 `/UPDATE` 时自动重启（`/S` smoke 不启动应用） |
 | `fe4c775` | 开源组件清单纳入 GPUI 直接依赖 + `oss-parity` 覆盖 GPUI Cargo.toml |
+| `2817c91` | 保留 GPUI `.sig`，避免 Tauri 清单收尾清理与 `latest-gpui.json` 竞态 |
 | `ca7a29d` | 18v 计划/边界/证据文档与 README/CHANGELOG 索引 |
 | `28a6d0c` / `4a49c3f` / `8a4593d` | 并行 18u 功能批：拼音序、表格导航、空态、日历快加、退出排程；详情删除/清日期/关联；备份时停/冲突徽标/筛选器删除 |
 
