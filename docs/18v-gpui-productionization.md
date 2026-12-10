@@ -105,7 +105,7 @@
 | `pnpm test`（桌面全量） | **77 files / 834 tests passed**（9.41s） |
 | YAML 解析 | `ci.yml` / `release.yml` `YAML_OK` |
 | `rustfmt --check apps/desktop-gpui/src/updater.rs` | `RUSTFMT_OK` |
-| NSIS 构建 | `INSTALLER_OK`，14,035,004 B（59MB exe 压缩到 23.6%） |
+| NSIS 构建 | `INSTALLER_OK`，14,035,004 B（59MB exe 压缩到 23.6%）；`7z l` 确认 NSIS-3 Unicode 载荷含 `orbit-gpui.exe` + `uninstall.exe` |
 | `node perf-metrics/oss-parity.mjs --gate` | **通过**：128 条清单 / 129 条直接依赖（GPUI 9 个新增已登记） |
 | `node perf-metrics/audit-unbounded.mjs --gate` | **0 处 / 0 组**（无未登记的无界累加容器） |
 | CI 等价检查（本地） | `cargo check --all-targets` / `fmt --check` / `clippy --lib -D warnings` / `test --test pure_logic` 全 0；GitHub `gpui-shell` job 待首次 runner 验证 |
