@@ -14256,13 +14256,8 @@ impl OrbitApp {
             if stale {
                 let mut quadrants: [Vec<usize>; 4] = Default::default();
                 for (task_index, task) in tasks.iter().enumerate() {
-                    let urgent = task.due_date.is_some_and(|due| due < today_end);
-                    let important = task.priority >= 3;
-                    let index = match (urgent, important) {
-                        (true, true) => 0,
-                        (false, true) => 1,
-                        (true, false) => 2,
-                        (false, false) => 3,
+                    let Some(index) = logic::matrix_quadrant(task, today_end) else {
+                        continue;
                     };
                     quadrants[index].push(task_index);
                 }

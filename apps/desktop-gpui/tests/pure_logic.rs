@@ -1648,3 +1648,38 @@ fn time_unit_parse_and_format() {
     assert_eq!(logic::format_time_unit(7), "07");
     assert_eq!(logic::format_time_unit(23), "23");
 }
+
+/// 四象限归属：已完成任务不入桶（Tauri groupEisenhower 同口径）。
+#[test]
+fn matrix_quadrant_skips_done_and_maps_priority_due() {
+    use orbit_core::models::business::TodoTaskListItem;
+    let task = |done: i32, priority: i32, due: Option<i64>| TodoTaskListItem {
+        id: 1,
+        title: "t".into(),
+        description: None,
+        project_id: None,
+        priority,
+        status: "todo".into(),
+        done,
+        done_at: None,
+        due_date: due,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.,
+        position: 0.,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let end = 1_000;
+    assert_eq!(logic::matrix_quadrant(&task(1, 5, Some(999)), end), None);
+    assert_eq!(logic::matrix_quadrant(&task(0, 5, Some(999)), end), Some(0));
+    assert_eq!(logic::matrix_quadrant(&task(0, 3, None), end), Some(1));
+    assert_eq!(logic::matrix_quadrant(&task(0, 2, Some(999)), end), Some(2));
+    assert_eq!(logic::matrix_quadrant(&task(0, 0, None), end), Some(3));
+    // 截止恰在今日结束（>= end）不算紧急。
+    assert_eq!(logic::matrix_quadrant(&task(0, 5, Some(end)), end), Some(1));
+}

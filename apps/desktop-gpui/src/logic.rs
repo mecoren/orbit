@@ -1204,6 +1204,24 @@ pub fn has_time_part(ms: Option<i64>) -> bool {
     dt.hour() != 0 || dt.minute() != 0 || dt.second() != 0 || dt.timestamp_subsec_millis() != 0
 }
 
+/// 四象限归属（0 紧急且重要 / 1 重要不紧急 / 2 紧急不重要 / 3 都不）。
+///
+/// Tauri `groupEisenhower` 同口径：已完成任务不入任何象限（返回 `None`）；
+/// 紧急 = 截止早于今日结束，重要 = 优先级 ≥ 3。
+pub fn matrix_quadrant(task: &TodoTaskListItem, today_end: i64) -> Option<usize> {
+    if task.done != 0 {
+        return None;
+    }
+    let urgent = task.due_date.is_some_and(|due| due < today_end);
+    let important = task.priority >= 3;
+    Some(match (urgent, important) {
+        (true, true) => 0,
+        (false, true) => 1,
+        (true, false) => 2,
+        (false, false) => 3,
+    })
+}
+
 /// 任务 → 时间块：显式 start 带时刻优先；否则带时刻的 due 向截止收拢
 /// （起点 = due − 时长）；两者都无时刻 → None（属月/周日格，不进时间轴）。
 pub fn task_time_block(task: &TodoTaskListItem) -> Option<TaskTimeBlock> {
