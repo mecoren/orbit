@@ -92,6 +92,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18v_GPUI生产化.md](18v-gpui-productionization.md) | 2026-12-10：GPUI 进 CI（Windows check/fmt/clippy/pure_logic）、六处版本清单 + 三个 lock、NSIS 安装包（侧装/替换、`/UPDATE`）、独立 `latest-gpui.json` 更新通道；macOS/Linux 与运行时 smoke 边界登记 |
 | [18w_GPUI残余清零.md](18w-gpui-residual-close.md) | 2026-12-10：18t 最后两项 P2——弹层实体按需创建/关闭释放、设置数据行去逐帧克隆（200 行上限 + Argus 同构证据）；可访问性数据行补口；release/63 截图/20k·50k 同数据集 A/B/安装包终验 |
 | [18x_GPUI终局审计收口.md](18x-gpui-final-audit-close.md) | 2026-12-10：新一轮三路审计（Tauri 功能面 / Argus 原语 / 性能架构）差距清零、`18t §2.2` 状态回填、全量终验与投产收口 |
+| [18y_GPUI全面终态.md](18y-gpui-complete-parity.md) | 2026-12-11：第 20 轮三路审计与 18x §2.3 的 12 项性能长尾清零；Y0–Y6 阶段、全量终验与投产复验 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
