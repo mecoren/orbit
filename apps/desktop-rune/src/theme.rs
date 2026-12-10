@@ -95,6 +95,7 @@ pub const TEXT_UI_MEDIUM: TextStyle = TextStyle::new(FONT_SM, WEIGHT_MEDIUM).lh(
 pub const TEXT_UI_SEMIBOLD: TextStyle = TextStyle::new(FONT_SM, WEIGHT_SEMIBOLD).lh(18.2);
 pub const TEXT_14_MEDIUM: TextStyle = TextStyle::new(FONT_MD, WEIGHT_MEDIUM).lh(19.6);
 pub const TEXT_14_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(19.6);
+pub const TEXT_XS: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(16.8);
 pub const TEXT_SMALL: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(16.8);
 pub const TEXT_SMALL_MEDIUM: TextStyle = TextStyle::new(FONT_XS, WEIGHT_MEDIUM).lh(16.8);
 pub const TEXT_CAPTION: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(15.4);
@@ -102,6 +103,8 @@ pub const TEXT_CAPTION_MEDIUM: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_MEDI
 pub const TEXT_MICRO: TextStyle = TextStyle::new(FONT_CAPTION, WEIGHT_NORMAL).lh(14.0);
 pub const TEXT_TITLE: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
 pub const TEXT_20_SEMIBOLD: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
+pub const TEXT_MD_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(19.6);
+pub const TEXT_DETAIL_TITLE: TextStyle = TextStyle::new(FONT_LG, WEIGHT_SEMIBOLD).lh(19.0);
 pub const TEXT_METRIC: TextStyle = TextStyle::new(FONT_METRIC, WEIGHT_SEMIBOLD).lh(38.0);
 pub const TEXT_MONO: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(16.8);
 
@@ -271,4 +274,84 @@ impl Palette {
         };
         rgb(hex)
     }
+}
+
+// ── Rune Kit 适配 ────────────────────────────────────────────────────────────
+
+/// 用 Orbit/Argus 令牌覆盖 `Kit::neutral` 的语义色，供 rune-kit 输入框/浮层使用。
+///
+/// 只覆写组件真正读取的字段；`Kit` 的阴影/动效沿用 Rune 的解析弹簧（R9）。
+pub fn build_kit(dark: bool) -> rune_kit::Kit {
+    let p = Palette::of(dark);
+    let mut k = rune_kit::Kit::neutral(dark);
+    let card = p.card();
+    k.c.page = p.background;
+    k.c.bg_base = card;
+    k.c.bg_deep = p.background;
+    k.c.layer_01 = card;
+    k.c.layer_02 = p.control;
+    k.c.layer_03 = p.control_hover;
+    k.c.layer_04 = p.hover_strong;
+    k.c.bg_inverse = p.ink;
+    k.c.bg_contrast = p.ink;
+    k.c.bg_button_neutral = p.control_hover;
+    k.c.bg_icon_button_contrast = p.ink;
+    k.c.bg_accent = p.accent;
+    k.c.submit_fg = p.on_accent;
+    k.c.text_base = p.ink;
+    k.c.text_muted = p.muted;
+    k.c.text_faint = p.faint;
+    k.c.text_inverse = p.background;
+    k.c.text_contrast = p.on_accent;
+    k.c.text_accent = p.accent;
+    k.c.icon_base = p.ink;
+    k.c.icon_muted = p.muted;
+    k.c.icon_faint = p.faint;
+    k.c.icon_inverse = p.background;
+    k.c.icon_contrast = p.on_accent;
+    k.c.icon_accent = p.accent;
+    k.c.border_muted = p.stroke;
+    k.c.border_base = over(p.background, p.stroke);
+    k.c.border_strong = over(p.background, p.stroke_strong);
+    k.c.border_focus = p.accent;
+    k.c.hover = p.hover;
+    k.c.pressed = p.press;
+    k.c.scrim = p.scrim;
+    k.c.knob = p.control_checked;
+    k.c.knob_on = p.accent;
+    k.c.surface_base = p.control;
+    k.c.surface_weak = p.control_hover;
+    k.c.surface_hover = p.hover;
+    k.c.surface_raised = card;
+    k.c.surface_raised_base = card;
+    k.c.surface_raised_hover = p.hover;
+    k.c.surface_float = p.flyout;
+    k.c.surface_disabled = p.control_hover;
+    k.c.border_weak = p.stroke;
+    k.c.border_hover = p.stroke_strong;
+    k.c.border_active = p.accent;
+    k.c.border_disabled = p.stroke;
+    k.c.text_strong = p.ink;
+    k.c.text_weak = p.muted;
+    k.c.text_invert_strong = p.background;
+    k.c.icon_weaker = p.faint;
+    k.c.std_border = p.stroke;
+    k.c.std_icon = p.muted;
+    k.c.std_icon_invert = p.background;
+    k.c.std_icon_strong = p.ink;
+    k.c.std_text = p.ink;
+    k.c.danger = rune_kit::StateColors {
+        bg: p.danger,
+        fg: p.danger,
+        border: p.danger,
+        icon: p.danger,
+    };
+    k.radius = rune_kit::Radius {
+        xs: 4.0,
+        sm: 4.0,
+        md: 6.0,
+        lg: 8.0,
+        xl: 10.0,
+    };
+    k
 }

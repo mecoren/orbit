@@ -16,7 +16,11 @@ fn main() {
     let opaque = std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
     let mut app = App::new(desktop_spec())
         .titlebar(Titlebar::new(48.0))
-        .color_scheme(ColorScheme::System);
+        .color_scheme(ColorScheme::System)
+        // 无头截图/脚本：等数据库 boot 出结果（Ready/Unlock/Failed）再落帧。
+        .settle_ready(std::time::Duration::from_secs(20), |s: &State| {
+            !matches!(s.boot, orbit_rune::state::Boot::Checking)
+        });
     if !opaque {
         app = app
             .window_options(WindowOptions::default().transparent(true))

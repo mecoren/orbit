@@ -1,0 +1,168 @@
+//! 回收站：软删任务列表（行 30）、恢复/彻底删除、清空（二次确认）。
+//!
+//! 彻底删除是唯一物理 DELETE 路径（ADR 0005 延迟提交边界）。
+
+use chrono::{Local, TimeZone};
+use rune::{El, col, el, row, text};
+
+use crate::state::State;
+use crate::theme::{self, Palette};
+use crate::ui::icons;
+use crate::ui::tokens::*;
+use crate::ui::widgets;
+
+pub fn render(s: &State, p: &Palette) -> El {
+    let mut rows = col().key("trash-rows").w_full();
+    for (i, task) in s.trash.iter().enumerate() {
+        let id = task.id;
+        let deleted = task
+            .deleted_at
+            .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+            .map(|d| d.format("%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "—".to_string());
+        rows = rows.child(
+            row()
+                .key(format!("trash-{id}"))
+                .w_full()
+                .h(ROW_HEIGHT)
+                .px(SPACE_LG)
+                .gap(SPACE_MD)
+                .center_y()
+                .border_sides(
+                    if i + 1 == s.trash.len() {
+                        [0.0; 4]
+                    } else {
+                        [0.0, 0.0, 1.0, 0.0]
+                    },
+                    p.stroke,
+                )
+                .child(
+                    text(task.title.clone())
+                        .font(theme::TEXT_SMALL)
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(text(deleted).font(theme::TEXT_CAPTION).color(p.faint))
+                .child(action(
+                    p,
+                    format!("restore-{id}"),
+                    "恢复",
+                    move |s: &mut State| s.restore_trash(id),
+                ))
+                .child(action_danger(
+                    p,
+                    format!("purge-{id}"),
+                    "彻底删除",
+                    move |s: &mut State| s.purge_trash(id),
+                )),
+        );
+    }
+
+    let header = row()
+        .key("trash-header")
+        .w_full()
+        .h(40.0)
+        .px(SPACE_LG)
+        .gap(SPACE_MD)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(el().size(8.0, 8.0).radius(4.0).fill(p.danger))
+        .child(text("回收站").font(theme::TEXT_UI_SEMIBOLD).color(p.ink))
+        .child(widgets::count_pill(p, s.trash.len()))
+        .child(el().grow(1.0))
+        .child(action_danger(
+            p,
+            "purge-all",
+            if s.trash_confirm {
+                "确认清空"
+            } else {
+                "清空回收站"
+            },
+            |s: &mut State| {
+                if s.trash_confirm {
+                    s.trash_confirm = false;
+                    s.purge_all_trash();
+                } else {
+                    s.trash_confirm = true;
+                }
+            },
+        ));
+
+    col()
+        .key("trash-page")
+        .w_full()
+        .h_full()
+        .padding(SPACE_LG)
+        .child(
+            widgets::card(p)
+                .key("trash-card")
+                .grow(1.0)
+                .h_full()
+                .child(header)
+                .child(if s.trash.is_empty() {
+                    col()
+                        .key("trash-empty")
+                        .grow(1.0)
+                        .center()
+                        .child(widgets::empty_state(
+                            p,
+                            &icons::TRASH_2,
+                            "回收站是空的",
+                            "删除的任务会在这里保留 30 天，可随时恢复。",
+                        ))
+                } else {
+                    col()
+                        .key("trash-scroll")
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec::default())
+                        .child(rows)
+                }),
+        )
+}
+
+fn action(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    label: &'static str,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .h(24.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
+}
+
+fn action_danger(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    label: &'static str,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .h(24.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .hover(if label.starts_with("确认") {
+            rune::Color {
+                a: 0.16,
+                ..p.danger
+            }
+        } else {
+            p.hover
+        })
+        .press(p.press)
+        .on_press(on_press)
+        .child(text(label).font(theme::TEXT_CAPTION).color(p.danger))
+}

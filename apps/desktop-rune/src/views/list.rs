@@ -1,0 +1,398 @@
+//! 列表视图：卡头（标题/计数/快速添加）+ 分组虚拟行。
+//!
+//! 几何照 GPUI `app.rs`：行高 30、列宽 `[勾选 26 | 标题 flex | 截止 120 |
+//! 优先级 92 | 项目 118 | 行尾 48]`；分组头 30，逾期底 `danger@8%`、
+//! 其余 `accent@8%`。
+
+use std::borrow::Cow;
+
+use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{Kit, TextInput};
+
+use crate::logic::{self, HeaderKind, ListRow};
+use crate::state::State;
+use crate::theme::{self, Palette, over};
+use crate::ui::icons;
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, NONE};
+
+pub fn render(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    widgets::card(p)
+        .key("todo-card")
+        .grow(1.0)
+        .h_full()
+        .child(card_header(s, p, kit))
+        .child(if s.rows.is_empty() {
+            col()
+                .key("todo-empty")
+                .grow(1.0)
+                .min_h(0.0)
+                .center()
+                .child(widgets::empty_state(
+                    p,
+                    &icons::INBOX,
+                    "没有符合条件的任务",
+                    "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
+                ))
+        } else {
+            list_body(s, p)
+        })
+}
+
+fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
+    let count = s.visible_task_count();
+    let completed = s.completed_in_view();
+    let mut tail = row()
+        .key("quick-add")
+        .w(400.0)
+        .h(CONTROL_HEIGHT)
+        .pl(SPACE_MD)
+        .pr(SPACE_SM)
+        .gap(SPACE_SM)
+        .center_y()
+        .radius(RADIUS)
+        .border(1.0, p.stroke)
+        .fill(p.control)
+        .child(icon(&icons::PLUS, ICON_SM).color(p.faint))
+        .child(
+            TextInput::new(&s.quick_add)
+                .placeholder("添加任务，回车创建…")
+                .plain()
+                .width(None)
+                .height(24.0)
+                .on_edit(|s: &mut State| &mut s.quick_add)
+                .on_submit(|s: &mut State, _| s.submit_quick_add())
+                .build(kit)
+                .key("quick-add-input"),
+        )
+        .child(widgets::kbd(p, "Enter"));
+    tail = tail.child(el().size(1.0, 16.0).mx(2.0).fill(p.stroke));
+    let today = logic::local_today_zero();
+    let _ = today;
+
+    row()
+        .key("card-header")
+        .w_full()
+        .h(40.0)
+        .px(SPACE_LG)
+        .gap(SPACE_MD)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
+        .child(
+            text(s.view_title())
+                .font(theme::TEXT_UI_SEMIBOLD)
+                .color(p.ink),
+        )
+        .child(widgets::count_pill(p, count))
+        .child(
+            text(format!("已完成 {completed}"))
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        )
+        .child(el().grow(1.0))
+        .child(tail)
+}
+
+fn list_body(s: &State, p: &Palette) -> El {
+    let p = *p;
+    let rows = col()
+        .key("list-rows")
+        .w_full()
+        .gap(0.0)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            s.rows.len(),
+            ROW_HEIGHT,
+            |s: &State, i| row_key(s, i),
+            move |s: &State, i| build_row(s, i, &p),
+        );
+    col()
+        .key("list-scroll")
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(rows)
+}
+
+fn row_key<'a>(s: &'a State, i: usize) -> Cow<'a, str> {
+    match &s.rows[i] {
+        ListRow::Header { key, .. } => Cow::Borrowed(key.as_str()),
+        ListRow::Task(idx) => Cow::Owned(format!("task-{}", s.task_refs[*idx].id)),
+    }
+}
+
+fn build_row(s: &State, i: usize, p: &Palette) -> El {
+    match &s.rows[i] {
+        ListRow::Header {
+            key,
+            title,
+            count,
+            kind,
+        } => header_row(p, key, title, *count, *kind),
+        ListRow::Task(idx) => task_row(s, *idx, p),
+    }
+}
+
+fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKind) -> El {
+    let danger = kind == HeaderKind::Overdue;
+    let base = if danger { p.danger } else { p.accent };
+    let bg = over(p.card(), Color { a: 0.08, ..base });
+    let hover = over(p.card(), Color { a: 0.12, ..base });
+    let key_owned = key.to_string();
+    row()
+        .key(format!("header-{key}"))
+        .w_full()
+        .h(GROUP_HEADER_HEIGHT)
+        .px(CELL_PADDING)
+        .gap(SPACE_MD)
+        .center_y()
+        .fill(bg)
+        .hover(hover)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .on_press(move |s: &mut State| s.toggle_group(&key_owned))
+        .child(icon(&icons::CHEVRON_DOWN, ICON_XS).color(if danger { p.danger } else { p.accent }))
+        .child(
+            el().size(7.0, 7.0)
+                .radius(3.5)
+                .fill(if danger { p.danger } else { p.accent }),
+        )
+        .child(
+            text(title.to_string())
+                .font(theme::TEXT_SMALL_MEDIUM)
+                .color(if danger { p.danger } else { p.accent }),
+        )
+        .child(
+            text(count.to_string())
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        )
+        .child(el().grow(1.0))
+}
+
+fn task_row(s: &State, idx: usize, p: &Palette) -> El {
+    let task = &s.task_refs[idx];
+    let id = task.id;
+    let done = task.done;
+    let today = logic::local_today_zero();
+    let (due_text, overdue) = logic::due_label(task.due, today);
+    let title_color = if done { p.faint } else { p.ink };
+    let selected = s.selected == Some(id);
+
+    let mut title_cell = row()
+        .key("title-cell")
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(SPACE_MD)
+        .center_y()
+        .pr(SPACE_MD)
+        .child(
+            text(task.title.clone())
+                .font(theme::TEXT_SMALL)
+                .color(title_color)
+                .grow(1.0)
+                .truncate(),
+        );
+    if overdue && !done {
+        title_cell = title_cell.child(
+            el().px(SPACE_XS)
+                .py(1.0)
+                .radius(RADIUS)
+                .fill(Color {
+                    a: 0.10,
+                    ..p.danger
+                })
+                .child(text("已逾期").font(theme::TEXT_CAPTION).color(p.danger)),
+        );
+    }
+    if let Some(labels) = s
+        .snapshot
+        .as_ref()
+        .and_then(|snap| snap.task_labels.get(&id))
+    {
+        for (i, label) in labels.iter().take(2).enumerate() {
+            title_cell = title_cell.child(
+                row()
+                    .key(format!("label-{i}"))
+                    .h(18.0)
+                    .px(SPACE_SM)
+                    .gap(SPACE_XS)
+                    .center_y()
+                    .radius(RADIUS_PILL)
+                    .fill(p.hover)
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(parse_hex(&label.hex_color, p.accent)),
+                    )
+                    .child(
+                        text(label.title.clone())
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.muted),
+                    ),
+            );
+        }
+        if labels.len() > 2 {
+            title_cell = title_cell.child(
+                text(format!("+{}", labels.len() - 2))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.faint),
+            );
+        }
+    }
+
+    let project = task.project.and_then(|pid| {
+        s.snapshot
+            .as_ref()?
+            .projects
+            .iter()
+            .find(|proj| proj.id == pid)
+    });
+
+    let mut r = row()
+        .key(format!("task-{id}"))
+        .w_full()
+        .h(ROW_HEIGHT)
+        .px(CELL_PADDING)
+        .center_y()
+        .fill(if selected {
+            widgets::selection_fill(p)
+        } else {
+            NONE
+        })
+        .hover(widgets::row_hover_fill(p))
+        .on_press(move |s: &mut State| s.open_detail(id))
+        .child(
+            row()
+                .key("check-cell")
+                .w(26.0)
+                .center_y()
+                .child(widgets::checkbox(
+                    p,
+                    format!("check-{id}"),
+                    done,
+                    format!("完成 {}", task.title),
+                    if overdue { Some(p.danger) } else { None },
+                    move |s: &mut State| s.toggle_complete(id),
+                )),
+        )
+        .child(title_cell);
+
+    // 截止 120 / 优先级 92 / 项目 118
+    r = r.child(
+        row()
+            .key("due-cell")
+            .w(120.0)
+            .gap(SPACE_XS)
+            .center_y()
+            .child(text(due_text).font(theme::TEXT_XS).color(if done {
+                p.faint
+            } else if overdue {
+                p.danger
+            } else {
+                p.muted
+            })),
+    );
+    let priority = task.priority.clamp(0, 5) as usize;
+    r = r.child(
+        row()
+            .key("priority-cell")
+            .w(92.0)
+            .gap(SPACE_SM)
+            .center_y()
+            .child(
+                el().size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(p.priority(task.priority)),
+            )
+            .child(
+                text(logic::PRIORITY_LABELS[priority])
+                    .font(theme::TEXT_XS)
+                    .color(p.muted),
+            ),
+    );
+    let (project_name, project_color) = match project {
+        Some(proj) => (proj.title.clone(), parse_hex(&proj.hex_color, p.accent)),
+        None => ("—".to_string(), p.faint),
+    };
+    r = r.child(
+        row()
+            .key("project-cell")
+            .w(118.0)
+            .gap(SPACE_SM)
+            .center_y()
+            .child(if project.is_some() {
+                icon(&icons::FOLDER, ICON_XS).color(project_color)
+            } else {
+                el().size(1.0, 1.0)
+            })
+            .child(
+                text(project_name)
+                    .font(theme::TEXT_XS)
+                    .color(if project.is_some() { p.muted } else { p.faint })
+                    .truncate(),
+            ),
+    );
+
+    let my_day = task.my_day == Some(today);
+    r = r.child(
+        row()
+            .key("row-actions")
+            .w(48.0)
+            .gap(0.0)
+            .center_y()
+            .justify_end()
+            .child(row_action(
+                p,
+                format!("myday-{id}"),
+                &icons::SUN_MEDIUM,
+                "我的一天",
+                my_day,
+                if my_day { p.warn } else { p.faint },
+                move |s: &mut State| s.toggle_my_day(id),
+            ))
+            .child(row_action(
+                p,
+                format!("fav-{id}"),
+                &icons::STAR,
+                "收藏",
+                task.favorite,
+                if task.favorite { p.fav } else { p.faint },
+                move |s: &mut State| s.toggle_favorite(id),
+            )),
+    );
+    r
+}
+
+fn row_action(
+    p: &Palette,
+    key: String,
+    ic: &'static rune::Icon,
+    name: &'static str,
+    active: bool,
+    color: Color,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(name)
+        .help(name)
+        .size(24.0, 24.0)
+        .radius(RADIUS)
+        .center()
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(icon(ic, ICON_SM).color(if active { color } else { p.faint }))
+}
+
+fn parse_hex(raw: &str, fallback: Color) -> Color {
+    let raw = raw.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return fallback;
+    }
+    u32::from_str_radix(raw, 16)
+        .map(theme::rgb)
+        .unwrap_or(fallback)
+}

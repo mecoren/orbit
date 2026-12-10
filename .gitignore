@@ -82,3 +82,6 @@ docs/config-snapshot.json
 *.orfullsync
 *.waitfullsync
 *.orsync
+
+# Rune 本地离线开发配置（路径指向本机 checkout，不入库）
+apps/desktop-rune/.cargo/local.toml

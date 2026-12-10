@@ -1,53 +1,171 @@
-//! 根视图：标题栏 48 + 侧栏 184 + 状态栏 31 + 页面区。
+//! 根视图：标题栏 48 + 侧栏 184 + 页面区 + 状态栏 31。
 //!
 //! 几何照 `apps/desktop-gpui/src/app.rs`（Argus 基线）：1280×832 下
 //! `48 + 内容 753 + 31 = 832`；Todo 页另有 6+32+6 的动作行，内容 709。
-//! P1 只装配壳层与空态，数据接线在 P4/P5。
+//! 数据由 `state::setup/poll` 驱动；本文件只做装配与事件转发。
 
 use rune::{Color, Cx, El, col, el, icon, row, text};
+use rune_kit::TextInput;
 
-use crate::state::{Page, QuickView, State, ThemeMode};
+use crate::logic;
+use crate::state::{self, Boot, Page, QuickView, State, ThemeMode, ViewMode};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets;
-use crate::ui::widgets::NONE;
+use crate::ui::widgets::{self, NONE};
+use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
     let p = Palette::of(dark);
     let insets = cx.chrome_insets();
 
-    let body = row()
-        .key("shell-body")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(if s.sidebar_collapsed {
-            sidebar_rail(s, &p)
-        } else {
-            sidebar(s, &p)
-        })
-        .child(page_area(s, &p));
+    let body = match &s.boot {
+        Boot::Checking => boot_page(&p, "正在打开本地数据库…"),
+        Boot::Unlock => unlock_page(s, &p, dark),
+        Boot::Failed(error) => boot_failed_page(&p, error),
+        Boot::Ready => shell_body(s, &p, dark),
+    };
 
-    col()
+    let shell = col()
         .key("orbit-root")
         .w_full()
         .h_full()
         .fill(p.background)
-        .child(titlebar(s, &p, insets))
+        .child(titlebar(s, &p, dark, insets))
         .child(body)
-        .child(status_bar(s, &p))
+        .child(status_bar(s, &p));
+    if s.palette_open {
+        el().key("orbit-root-overlay")
+            .w_full()
+            .h_full()
+            .child(shell)
+            .child(palette_overlay(s, &p, dark))
+    } else {
+        shell
+    }
+}
+
+fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
+    let rows = s.palette_rows();
+    let mut list = col().key("palette-list").w_full().gap(0.0);
+    for (pos, &idx) in rows.iter().enumerate() {
+        let (label, shortcut) = state::COMMANDS[idx];
+        let selected = pos == s.palette_selected.min(rows.len().saturating_sub(1));
+        list = list.child(
+            row()
+                .key(format!("palette-row-{idx}"))
+                .w_full()
+                .h(36.0)
+                .px(SPACE_LG)
+                .gap(SPACE_MD)
+                .center_y()
+                .radius(RADIUS)
+                .fill(if selected { p.accent_soft() } else { NONE })
+                .hover(p.hover)
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                    s.run_command(idx, tx);
+                })
+                .child(
+                    text(label)
+                        .font(theme::TEXT_SMALL)
+                        .color(if selected { p.accent } else { p.ink })
+                        .grow(1.0),
+                )
+                .child(if shortcut.is_empty() {
+                    el()
+                } else {
+                    widgets::kbd(p, shortcut)
+                }),
+        );
+    }
+    if rows.is_empty() {
+        list = list.child(
+            col().w_full().py(SPACE_XXL).center().child(
+                text("没有匹配的命令")
+                    .font(theme::TEXT_SMALL)
+                    .color(p.muted),
+            ),
+        );
+    }
+
+    el().key("palette-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .on_press(|s: &mut State| s.close_palette())
+        .child(
+            col().w_full().h_full().pt(96.0).items_center().child(
+                col()
+                    .key("palette-card")
+                    .w(560.0)
+                    .max_h(440.0)
+                    .radius(RADIUS_CARD)
+                    .border(1.0, p.stroke)
+                    .fill(p.flyout)
+                    .shadow(16.0, 32.0, p.scrim)
+                    .clip_rounded(RADIUS_CARD)
+                    .on_press(|_: &mut State| {})
+                    .child(
+                        row()
+                            .key("palette-input-row")
+                            .w_full()
+                            .h(44.0)
+                            .px(SPACE_XL)
+                            .gap(SPACE_MD)
+                            .center_y()
+                            .child(icon(&icons::SEARCH, ICON_MD).color(p.faint))
+                            .child(
+                                TextInput::new(&s.palette_query)
+                                    .placeholder("搜索命令…")
+                                    .plain()
+                                    .width(None)
+                                    .height(24.0)
+                                    .on_edit(|s: &mut State| &mut s.palette_query)
+                                    .on_change(|s: &mut State, _| s.palette_selected = 0)
+                                    .on_submit(|s: &mut State, tx| s.run_selected_command(tx))
+                                    .build(s.kit(dark))
+                                    .key("palette-input"),
+                            )
+                            .child(widgets::kbd(p, "Esc")),
+                    )
+                    .child(
+                        col()
+                            .key("palette-results")
+                            .w_full()
+                            .max_h(360.0)
+                            .scroll(rune::ScrollSpec::default())
+                            .px(SPACE_XS)
+                            .pb(SPACE_XS)
+                            .child(list),
+                    )
+                    .child(
+                        row()
+                            .key("palette-footer")
+                            .w_full()
+                            .h(30.0)
+                            .px(SPACE_LG)
+                            .gap(SPACE_LG)
+                            .center_y()
+                            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                            .child(text("↑↓ 选择").font(theme::TEXT_CAPTION).color(p.faint))
+                            .child(text("Enter 执行").font(theme::TEXT_CAPTION).color(p.faint))
+                            .child(text("Esc 关闭").font(theme::TEXT_CAPTION).color(p.faint)),
+                    ),
+            ),
+        )
 }
 
 // ── 标题栏 ───────────────────────────────────────────────────────────────────
 
-fn titlebar(s: &State, p: &Palette, insets: rune::ChromeInsets) -> El {
+fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> El {
     let theme_icon = match s.theme_mode {
         ThemeMode::System => &icons::MONITOR,
         ThemeMode::Light => &icons::SUN,
         ThemeMode::Dark => &icons::MOON,
     };
+    let search_width = 384.0_f32;
     row()
         .key("titlebar")
         .w_full()
@@ -63,7 +181,32 @@ fn titlebar(s: &State, p: &Palette, insets: rune::ChromeInsets) -> El {
                 .min_w(0.0)
                 .justify_center()
                 .px(SPACE_LG)
-                .child(search_box(p)),
+                .child(
+                    row()
+                        .key("global-search")
+                        .w(search_width)
+                        .h(CONTROL_HEIGHT)
+                        .pl(SPACE_TEN)
+                        .pr(SPACE_SM)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS)
+                        .border(1.0, p.stroke)
+                        .fill(p.control)
+                        .child(icon(&icons::SEARCH, ICON_MD).color(p.muted))
+                        .child(
+                            TextInput::new(&s.search)
+                                .placeholder("搜索任务名称、项目或标签")
+                                .plain()
+                                .width(None)
+                                .height(24.0)
+                                .on_edit(|s: &mut State| &mut s.search)
+                                .on_change(|s: &mut State, _| s.rebuild_rows())
+                                .build(s.kit(dark))
+                                .key("search-input"),
+                        )
+                        .child(widgets::kbd(p, "Ctrl+F")),
+                ),
         )
         .child(
             row()
@@ -77,7 +220,10 @@ fn titlebar(s: &State, p: &Palette, insets: rune::ChromeInsets) -> El {
                     &icons::CLOUD,
                     "同步",
                     false,
-                    |_: &mut State| {},
+                    |s: &mut State| {
+                        s.page = Page::Settings;
+                        s.settings_section = 2;
+                    },
                 ))
                 .child(widgets::icon_button(
                     p,
@@ -85,7 +231,7 @@ fn titlebar(s: &State, p: &Palette, insets: rune::ChromeInsets) -> El {
                     &icons::REFRESH_CW,
                     "刷新",
                     false,
-                    |_: &mut State| {},
+                    |s: &mut State| s.reload(),
                 ))
                 .child(widgets::icon_button(
                     p,
@@ -93,7 +239,10 @@ fn titlebar(s: &State, p: &Palette, insets: rune::ChromeInsets) -> El {
                     theme_icon,
                     s.theme_mode.label(),
                     s.theme_mode != ThemeMode::System,
-                    |s: &mut State| s.theme_mode = s.theme_mode.cycle(),
+                    |s: &mut State| {
+                        s.theme_mode = s.theme_mode.cycle();
+                        state::save_prefs(s);
+                    },
                 ))
                 .child(widgets::icon_button(
                     p,
@@ -105,7 +254,10 @@ fn titlebar(s: &State, p: &Palette, insets: rune::ChromeInsets) -> El {
                         "折叠侧栏"
                     },
                     s.sidebar_collapsed,
-                    |s: &mut State| s.sidebar_collapsed = !s.sidebar_collapsed,
+                    |s: &mut State| {
+                        s.sidebar_collapsed = !s.sidebar_collapsed;
+                        state::save_prefs(s);
+                    },
                 )),
         )
 }
@@ -130,31 +282,57 @@ fn brand(p: &Palette) -> El {
         .child(text("循迹").font(theme::TEXT_14_SEMIBOLD).color(p.ink))
 }
 
-fn search_box(p: &Palette) -> El {
-    row()
-        .key("global-search")
-        .w(360.0)
-        .h(CONTROL_HEIGHT)
-        .px(SPACE_TEN)
-        .gap(SPACE_MD)
-        .center_y()
-        .radius(RADIUS)
-        .border(1.0, p.stroke)
-        .fill(p.control)
-        .child(icon(&icons::SEARCH, ICON_MD).color(p.muted))
-        .child(
-            text("搜索任务、项目或标签")
-                .font(theme::TEXT_SMALL)
-                .color(p.faint)
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(widgets::kbd(p, "Ctrl+F"))
-}
-
 // ── 侧栏 ─────────────────────────────────────────────────────────────────────
 
+fn shell_body(s: &State, p: &Palette, dark: bool) -> El {
+    let shell = row()
+        .key("shell-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(if s.sidebar_collapsed {
+            sidebar_rail(s, p)
+        } else {
+            sidebar(s, p)
+        })
+        .child(page_area(s, p, dark));
+    if let Some(error) = &s.error {
+        row()
+            .key("shell-with-error")
+            .w_full()
+            .child(shell)
+            .child(error_banner(p, error))
+    } else {
+        shell
+    }
+}
+
 fn sidebar(s: &State, p: &Palette) -> El {
+    let today = logic::local_today_zero();
+    let counts = |q: QuickView| -> i64 {
+        let Some(snap) = &s.snapshot else {
+            return 0;
+        };
+        match q {
+            QuickView::MyDay => snap
+                .tasks
+                .iter()
+                .filter(|t| t.done == 0 && t.my_day_date == Some(today))
+                .count() as i64,
+            QuickView::All => snap.all,
+            QuickView::Undone => snap.undone,
+            QuickView::Done => snap.done,
+            QuickView::Today => snap.today,
+            QuickView::Planned => snap
+                .tasks
+                .iter()
+                .filter(|t| t.done == 0 && t.due_date.is_some())
+                .count() as i64,
+            QuickView::Week => snap.week,
+            QuickView::Favorite => snap.favorite,
+        }
+    };
+
     let mut views = col()
         .key("sidebar-views")
         .w_full()
@@ -163,18 +341,40 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .pb(SPACE_MD);
     views = views.child(widgets::nav_section::<State>(p, "视图", None));
     for q in QuickView::ALL {
-        let active = s.page == Page::Todo && s.quick == q;
+        let active = s.page == Page::Todo && s.project_filter.is_none() && s.quick == q;
         views = views.child(widgets::nav_row(
             p,
-            format!("quick-{:?}", q),
+            format!("quick-{}", q.key()),
             quick_icon(q),
             q.label(),
-            Some(0),
+            Some(counts(q)),
             active,
-            move |s: &mut State| {
-                s.page = Page::Todo;
-                s.quick = q;
-            },
+            move |s: &mut State| s.set_quick(q),
+        ));
+    }
+
+    let mut projects = col().key("sidebar-projects").w_full().gap(2.0).pt(SPACE_MD);
+    projects = projects.child(widgets::nav_section::<State>(p, "项目", None));
+    if let Some(snap) = &s.snapshot {
+        for proj in snap.projects.iter().take(200) {
+            let count = snap.project_undone.get(&proj.id).copied().unwrap_or(0);
+            let active = s.project_filter == Some(Some(proj.id));
+            projects = projects.child(project_row(
+                p,
+                proj.id,
+                &proj.title,
+                &proj.hex_color,
+                count,
+                active,
+            ));
+        }
+        let active = s.project_filter == Some(None);
+        projects = projects.child(project_row_plain(
+            p,
+            "未分组",
+            p.faint,
+            snap.ungrouped_undone,
+            active,
         ));
     }
 
@@ -185,10 +385,13 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .fill(p.background)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
         .child(
-            views
-                .scroll(rune::ScrollSpec::default())
+            col()
+                .key("sidebar-scroll")
                 .grow(1.0)
-                .min_h(0.0),
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(views)
+                .child(projects),
         )
         .child(
             col()
@@ -213,7 +416,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     "回收站",
                     None,
                     s.page == Page::Trash,
-                    |s: &mut State| s.page = Page::Trash,
+                    |s: &mut State| s.open_trash(),
                 ))
                 .child(widgets::nav_row(
                     p,
@@ -236,6 +439,79 @@ fn sidebar(s: &State, p: &Palette) -> El {
         )
 }
 
+fn project_row(p: &Palette, id: i64, title: &str, hex: &str, count: i64, active: bool) -> El {
+    let color = parse_hex(hex, p.accent);
+    row()
+        .key(format!("project-{id}"))
+        .role("button")
+        .label(title.to_string())
+        .focusable(true)
+        .w_full()
+        .h(PROJECT_ROW_HEIGHT)
+        .mx(NAV_INSET)
+        .pl(SPACE_SM + 16.0)
+        .pr(SPACE_MD)
+        .gap(SPACE_SM)
+        .center_y()
+        .radius(RADIUS_MENU)
+        .fill(if active { p.accent_soft() } else { NONE })
+        .hover(if active {
+            p.accent_on_control()
+        } else {
+            p.hover
+        })
+        .on_press(move |s: &mut State| s.set_project(Some(id)))
+        .child(icon(&icons::FOLDER, 15.0).color(color))
+        .child(
+            text(title.to_string())
+                .font(theme::TEXT_SMALL)
+                .color(if active { p.accent } else { p.ink })
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(count.to_string())
+                .font(theme::TEXT_CAPTION)
+                .color(if active { p.accent } else { p.faint }),
+        )
+}
+
+fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active: bool) -> El {
+    row()
+        .key("project-ungrouped")
+        .role("button")
+        .label(title.to_string())
+        .focusable(true)
+        .w_full()
+        .h(PROJECT_ROW_HEIGHT)
+        .mx(NAV_INSET)
+        .pl(SPACE_SM + 16.0)
+        .pr(SPACE_MD)
+        .gap(SPACE_SM)
+        .center_y()
+        .radius(RADIUS_MENU)
+        .fill(if active { p.accent_soft() } else { NONE })
+        .hover(if active {
+            p.accent_on_control()
+        } else {
+            p.hover
+        })
+        .on_press(|s: &mut State| s.set_project(None))
+        .child(icon(&icons::INBOX, 15.0).color(color))
+        .child(
+            text(title.to_string())
+                .font(theme::TEXT_SMALL)
+                .color(if active { p.accent } else { p.ink })
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(count.to_string())
+                .font(theme::TEXT_CAPTION)
+                .color(if active { p.accent } else { p.faint }),
+        )
+}
+
 fn sidebar_rail(s: &State, p: &Palette) -> El {
     let mut rail = col()
         .key("sidebar-rail")
@@ -255,32 +531,35 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             |s: &mut State| s.sidebar_collapsed = false,
         ));
     for q in QuickView::ALL {
-        let active = s.page == Page::Todo && s.quick == q;
-        rail = rail.child(
-            col()
-                .key(format!("rail-{:?}", q))
-                .my(2.0)
-                .child(widgets::icon_button(
-                    p,
-                    format!("rail-btn-{:?}", q),
-                    quick_icon(q),
-                    q.label(),
-                    active,
-                    move |s: &mut State| {
-                        s.page = Page::Todo;
-                        s.quick = q;
-                    },
-                )),
-        );
+        let active = s.page == Page::Todo && s.project_filter.is_none() && s.quick == q;
+        rail = rail.child(col().key(format!("rail-{}", q.key())).my(2.0).child(
+            widgets::icon_button(
+                p,
+                format!("rail-btn-{}", q.key()),
+                quick_icon(q),
+                q.label(),
+                active,
+                move |s: &mut State| s.set_quick(q),
+            ),
+        ));
     }
-    rail.child(el().grow(1.0)).child(widgets::icon_button(
-        p,
-        "rail-stats",
-        &icons::BAR_CHART_3,
-        "统计",
-        s.page == Page::Stats,
-        |s: &mut State| s.page = Page::Stats,
-    ))
+    rail.child(el().grow(1.0))
+        .child(widgets::icon_button(
+            p,
+            "rail-stats",
+            &icons::BAR_CHART_3,
+            "统计",
+            s.page == Page::Stats,
+            |s: &mut State| s.page = Page::Stats,
+        ))
+        .child(widgets::icon_button(
+            p,
+            "rail-settings",
+            &icons::SETTINGS,
+            "设置",
+            s.page == Page::Settings,
+            |s: &mut State| s.page = Page::Settings,
+        ))
 }
 
 fn quick_icon(q: QuickView) -> &'static rune::Icon {
@@ -298,21 +577,45 @@ fn quick_icon(q: QuickView) -> &'static rune::Icon {
 
 // ── 页面区 ───────────────────────────────────────────────────────────────────
 
-fn page_area(s: &State, p: &Palette) -> El {
+fn page_area(s: &State, p: &Palette, dark: bool) -> El {
     col()
         .key("page-area")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(match s.page {
-            Page::Todo => todo_page(s, p),
-            Page::Stats => simple_page(p, "统计", "完成趋势与分布", &icons::BAR_CHART_3),
-            Page::Trash => {
-                simple_page(p, "回收站", "已删除的任务在这里保留 30 天", &icons::TRASH_2)
-            }
-            Page::Settings => settings_page(p),
+            Page::Todo => todo_page(s, p, dark),
+            Page::Stats => views::stats::render(s, p),
+            Page::Trash => views::trash::render(s, p),
+            Page::Settings => views::settings::render(s, p),
             Page::About => about_page(p),
         })
+}
+
+fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
+    let mut content = row()
+        .key("todo-content")
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SPACE_LG)
+        .pb(SPACE_LG)
+        .gap(SPACE_TEN);
+    content = content.child(match s.view_mode {
+        ViewMode::List => views::list::render(s, p, dark),
+        ViewMode::Board => views::board::render(s, p),
+        ViewMode::Calendar => views::calendar::render(s, p),
+        ViewMode::Table => views::table::render(s, p),
+        ViewMode::Matrix => views::matrix::render(s, p),
+    });
+    if s.detail_open && s.selected.is_some() {
+        content = content.child(views::detail::render(s, p, dark));
+    }
+    col()
+        .key("todo-page")
+        .w_full()
+        .h_full()
+        .child(page_action_bar(s, p))
+        .child(content)
 }
 
 fn page_action_bar(s: &State, p: &Palette) -> El {
@@ -324,26 +627,28 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .radius(RADIUS_MENU)
         .border(1.0, p.stroke)
         .fill(p.control);
-    for (key, ic, name, on) in [
-        ("view-list", &icons::LIST, "列表", true),
-        ("view-boards", &icons::COLUMNS_3, "看板", false),
-        ("view-calendar", &icons::CALENDAR, "日历", false),
-        ("view-table", &icons::TABLE, "表格", false),
-        ("view-matrix", &icons::LAYOUT_GRID, "矩阵", false),
+    for (key, ic, mode) in [
+        ("view-list", &icons::LIST, ViewMode::List),
+        ("view-board", &icons::COLUMNS_3, ViewMode::Board),
+        ("view-calendar", &icons::CALENDAR, ViewMode::Calendar),
+        ("view-table", &icons::TABLE, ViewMode::Table),
+        ("view-matrix", &icons::LAYOUT_GRID, ViewMode::Matrix),
     ] {
+        let on = s.view_mode == mode;
         views = views.child(
             el().key(key)
                 .role("button")
-                .label(name)
-                .help(name)
-                .size(if on { 52.0 } else { 32.0 }, CONTROL_MEDIUM)
+                .label(mode.label())
+                .help(mode.label())
+                .focusable(true)
+                .size(32.0, CONTROL_MEDIUM)
                 .radius(RADIUS)
                 .center()
                 .fill(if on { p.control_checked } else { NONE })
                 .border(if on { 1.0 } else { 0.0 }, if on { p.stroke } else { NONE })
                 .hover(p.hover)
                 .press(p.press)
-                .on_press(|_: &mut State| {})
+                .on_press(move |s: &mut State| s.view_mode = mode)
                 .child(icon(ic, ICON_MD).color(if on { p.ink } else { p.muted })),
         );
     }
@@ -368,14 +673,21 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     "new-task",
                     &icons::PLUS,
                     "新建",
-                    |_: &mut State| {},
+                    |s: &mut State| {
+                        s.quick_add.replace_text("新任务");
+                        s.quick_add.anchor = 0;
+                        s.quick_add.focus = 0;
+                        s.quick_add.focused = true;
+                    },
                 ))
                 .child(ghost_button(
                     p,
                     "templates",
                     &icons::LAYERS,
                     "模板",
-                    |_: &mut State| {},
+                    |s: &mut State, tx: &mut rune::Tx| {
+                        s.open_palette(tx);
+                    },
                 ))
                 .child(views)
                 .child(widgets::icon_button_small(
@@ -383,18 +695,29 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     "toggle-details",
                     &icons::PANEL_LEFT,
                     "任务详情",
-                    false,
-                    |_: &mut State| {},
+                    s.detail_open,
+                    |s: &mut State| {
+                        s.detail_open = !s.detail_open;
+                        if !s.detail_open {
+                            s.selected = None;
+                        }
+                    },
                 ))
                 .child(widgets::v_divider(p))
-                .child(widgets::icon_button_small(
-                    p,
-                    "page-more",
-                    &icons::ELLIPSIS,
-                    "更多",
-                    false,
-                    |_: &mut State| {},
-                )),
+                .child(
+                    el().key("page-more")
+                        .role("button")
+                        .label("更多")
+                        .help("更多")
+                        .focusable(true)
+                        .size(24.0, 24.0)
+                        .radius(RADIUS)
+                        .center()
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_palette(tx))
+                        .child(icon(&icons::ELLIPSIS, ICON_SM).color(p.muted)),
+                ),
         )
 }
 
@@ -431,7 +754,7 @@ fn ghost_button<S: 'static>(
     key: impl Into<String> + rune::IntoMemoKey,
     ic: &'static rune::Icon,
     name: &'static str,
-    on_press: impl Fn(&mut S) + 'static,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     row()
         .key(key)
@@ -448,226 +771,6 @@ fn ghost_button<S: 'static>(
         .on_press(on_press)
         .child(icon(ic, ICON_SM).color(p.muted))
         .child(text(name).font(theme::TEXT_SMALL).color(p.muted))
-}
-
-fn todo_page(s: &State, p: &Palette) -> El {
-    col()
-        .key("todo-page")
-        .w_full()
-        .h_full()
-        .child(page_action_bar(s, p))
-        .child(
-            row()
-                .key("todo-content")
-                .grow(1.0)
-                .min_h(0.0)
-                .px(SPACE_LG)
-                .pb(SPACE_LG)
-                .child(
-                    widgets::card(p)
-                        .key("todo-card")
-                        .grow(1.0)
-                        .h_full()
-                        .child(card_header(s, p))
-                        .child(col().key("todo-empty").grow(1.0).min_h(0.0).center().child(
-                            widgets::empty_state(
-                                p,
-                                &icons::INBOX,
-                                "没有符合条件的任务",
-                                "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
-                            ),
-                        )),
-                ),
-        )
-}
-
-fn card_header(s: &State, p: &Palette) -> El {
-    row()
-        .key("card-header")
-        .w_full()
-        .h(40.0)
-        .px(SPACE_LG)
-        .gap(SPACE_MD)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-        .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
-        .child(
-            text(s.quick.label())
-                .font(theme::TEXT_UI_SEMIBOLD)
-                .color(p.ink),
-        )
-        .child(widgets::count_pill(p, 0))
-        .child(text("已完成 0").font(theme::TEXT_CAPTION).color(p.faint))
-        .child(el().grow(1.0))
-        .child(
-            row()
-                .key("quick-add")
-                .w(400.0)
-                .h(CONTROL_HEIGHT)
-                .px(SPACE_MD)
-                .gap(SPACE_SM)
-                .center_y()
-                .radius(RADIUS)
-                .border(1.0, p.stroke)
-                .fill(p.control)
-                .child(icon(&icons::PLUS, ICON_SM).color(p.faint))
-                .child(
-                    text("添加任务，回车创建…")
-                        .font(theme::TEXT_SMALL)
-                        .color(p.faint)
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(widgets::kbd(p, "Enter")),
-        )
-}
-
-fn simple_page(
-    p: &Palette,
-    title: &'static str,
-    hint: &'static str,
-    ic: &'static rune::Icon,
-) -> El {
-    col()
-        .key(format!("page-{title}"))
-        .w_full()
-        .h_full()
-        .px(SPACE_LG)
-        .py(SPACE_LG)
-        .child(
-            widgets::card(p)
-                .grow(1.0)
-                .h_full()
-                .center()
-                .child(widgets::empty_state(p, ic, title, hint)),
-        )
-}
-
-fn settings_page(p: &Palette) -> El {
-    row()
-        .key("settings-page")
-        .w_full()
-        .h_full()
-        .child(
-            col()
-                .key("settings-nav")
-                .w(NAV_WIDTH)
-                .h_full()
-                .padding(SPACE_MD)
-                .gap(2.0)
-                .fill(p.layer)
-                .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
-                .child(
-                    text("设置")
-                        .font(theme::TEXT_14_SEMIBOLD)
-                        .color(p.ink)
-                        .px(SPACE_LG)
-                        .pt(SPACE_MD)
-                        .pb(SPACE_LG),
-                )
-                .child(settings_nav_row(p, "外观", &icons::SUN, true))
-                .child(settings_nav_row(p, "数据", &icons::INBOX, false))
-                .child(settings_nav_row(p, "待办", &icons::LIST_TODO, false))
-                .child(settings_nav_row(p, "日历", &icons::CALENDAR, false))
-                .child(settings_nav_row(p, "安全", &icons::LOCK, false))
-                .child(settings_nav_row(p, "通知", &icons::BELL, false))
-                .child(settings_nav_row(p, "快捷键", &icons::KEYBOARD, false))
-                .child(settings_nav_row(p, "关于", &icons::INFO, false)),
-        )
-        .child(
-            col()
-                .key("settings-scroll")
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .scroll(rune::ScrollSpec::default())
-                .px(40.0)
-                .py(SPACE_XXL)
-                .items_center()
-                .child(
-                    col()
-                        .key("settings-column")
-                        .w_full()
-                        .max_w(720.0)
-                        .gap(SPACE_XL)
-                        .child(settings_card(
-                            p,
-                            "外观",
-                            "主题、强调色与字号",
-                            &["主题：跟随系统", "强调色：系统默认", "字号：默认"],
-                        )),
-                ),
-        )
-}
-
-fn settings_nav_row(p: &Palette, name: &'static str, ic: &'static rune::Icon, active: bool) -> El {
-    row()
-        .key(format!("settings-nav-{name}"))
-        .w_full()
-        .h(44.0)
-        .px(SPACE_LG)
-        .gap(SPACE_LG)
-        .center_y()
-        .radius(RADIUS_MENU)
-        .fill(if active { p.accent_soft() } else { NONE })
-        .hover(if active {
-            p.accent_on_control()
-        } else {
-            p.hover
-        })
-        .on_press(|_: &mut State| {})
-        .child(icon(ic, ICON_MD).color(if active { p.accent } else { p.muted }))
-        .child(
-            text(name)
-                .font(theme::TEXT_SMALL)
-                .color(if active { p.accent } else { p.ink }),
-        )
-}
-
-fn settings_card(
-    p: &Palette,
-    title: &'static str,
-    desc: &'static str,
-    rows: &[&'static str],
-) -> El {
-    let mut body = col().key("settings-card-body").w_full();
-    for (i, r) in rows.iter().enumerate() {
-        body = body.child(
-            row()
-                .key(format!("setting-{i}"))
-                .w_full()
-                .h(44.0)
-                .px(SPACE_XL)
-                .gap(SPACE_XL)
-                .center_y()
-                .border_sides(
-                    if i + 1 == rows.len() {
-                        [0.0; 4]
-                    } else {
-                        [0.0, 0.0, 1.0, 0.0]
-                    },
-                    p.stroke,
-                )
-                .child(text(*r).font(theme::TEXT_SMALL).color(p.ink).w(132.0)),
-        );
-    }
-    widgets::card(p).w_full().child(
-        col()
-            .key("settings-card")
-            .w_full()
-            .child(
-                col()
-                    .key("settings-card-head")
-                    .w_full()
-                    .px(SPACE_XL)
-                    .pt(SPACE_XL)
-                    .pb(SPACE_LG)
-                    .gap(SPACE_XS)
-                    .child(text(title).font(theme::TEXT_20_SEMIBOLD).color(p.ink))
-                    .child(text(desc).font(theme::TEXT_SMALL).color(p.muted)),
-            )
-            .child(body),
-    )
 }
 
 fn about_page(p: &Palette) -> El {
@@ -703,9 +806,105 @@ fn about_page(p: &Palette) -> El {
     )
 }
 
+fn error_banner(p: &Palette, error: &str) -> El {
+    row()
+        .key("error-banner")
+        .w(360.0)
+        .px(SPACE_MD)
+        .py(SPACE_SM)
+        .radius(RADIUS)
+        .fill(Color {
+            a: 0.12,
+            ..p.danger
+        })
+        .child(
+            text(error.to_string())
+                .font(theme::TEXT_CAPTION)
+                .color(p.danger),
+        )
+}
+
+// ── 启动 / 解锁 ──────────────────────────────────────────────────────────────
+
+fn boot_page(p: &Palette, message: &'static str) -> El {
+    col().key("boot-page").w_full().grow(1.0).center().child(
+        widgets::card(p)
+            .w(380.0)
+            .padding(SPACE_XXXL)
+            .gap(SPACE_MD)
+            .items_center()
+            .child(el().size(28.0, 28.0).radius(14.0).fill(p.accent_soft()))
+            .child(text(message).font(theme::TEXT_SMALL_MEDIUM).color(p.ink)),
+    )
+}
+
+fn boot_failed_page(p: &Palette, error: &str) -> El {
+    col().key("boot-failed").w_full().grow(1.0).center().child(
+        widgets::card(p)
+            .w(380.0)
+            .padding(SPACE_XXXL)
+            .gap(SPACE_MD)
+            .child(icon(&icons::TRIANGLE_ALERT, 24.0).color(p.danger))
+            .child(
+                text("打开本地数据库失败")
+                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .color(p.ink),
+            )
+            .child(
+                text(error.to_string())
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted)
+                    .wrap(),
+            ),
+    )
+}
+
+fn unlock_page(s: &State, p: &Palette, dark: bool) -> El {
+    col().key("unlock-page").w_full().grow(1.0).center().child(
+        widgets::card(p)
+            .w(380.0)
+            .padding(SPACE_XXXL)
+            .gap(SPACE_LG)
+            .items_center()
+            .child(
+                el().size(40.0, 40.0)
+                    .radius(RADIUS_CARD)
+                    .fill(p.accent_soft())
+                    .center()
+                    .child(icon(&icons::LOCK, 20.0).color(p.accent)),
+            )
+            .child(text("解锁循迹").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+            .child(
+                text("输入主密码以打开本地加密数据库。")
+                    .font(theme::TEXT_SMALL)
+                    .color(p.muted),
+            )
+            .child(
+                TextInput::new(&s.password)
+                    .placeholder("主密码")
+                    .secure()
+                    .width(None)
+                    .height(CONTROL_HEIGHT)
+                    .on_edit(|s: &mut State| &mut s.password)
+                    .on_submit(|s: &mut State, _| s.unlock())
+                    .build(s.kit(dark))
+                    .key("password-input"),
+            )
+            .child(row().w_full().justify_end().child(primary_button(
+                p,
+                "unlock",
+                &icons::LOCK,
+                "解锁",
+                |s: &mut State| s.unlock(),
+            ))),
+    )
+}
+
 // ── 状态栏 ───────────────────────────────────────────────────────────────────
 
 fn status_bar(s: &State, p: &Palette) -> El {
+    let snap = s.snapshot.as_ref();
+    let figure = |label: &'static str, value: i64| widgets::status_figure(p, label, value);
     row()
         .key("statusbar")
         .w_full()
@@ -726,12 +925,42 @@ fn status_bar(s: &State, p: &Palette) -> El {
                     format!("v{}", env!("CARGO_PKG_VERSION")),
                     false,
                 ))
-                .child(widgets::status_figure(p, "任务", 0))
-                .child(widgets::status_figure(p, "未完成", 0))
-                .child(widgets::status_figure(p, "已完成", 0))
-                .child(widgets::status_figure(p, "今日", 0)),
+                .child(figure("任务", snap.map(|x| x.all).unwrap_or(0)))
+                .child(figure("未完成", snap.map(|x| x.undone).unwrap_or(0)))
+                .child(figure("已完成", snap.map(|x| x.done).unwrap_or(0)))
+                .child(figure("今日", snap.map(|x| x.today).unwrap_or(0))),
         )
-        .child(
+        .child(if let Some((_, title)) = &s.last_deleted {
+            row()
+                .key("status-undo")
+                .gap(SPACE_MD)
+                .center_y()
+                .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
+                .child(
+                    text(format!("已删除「{}」", title))
+                        .font(theme::TEXT_SMALL)
+                        .color(p.muted)
+                        .max_w(260.0)
+                        .truncate(),
+                )
+                .child(
+                    el().key("undo-delete")
+                        .role("button")
+                        .label("撤销")
+                        .h(22.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.undo_delete())
+                        .child(
+                            text("撤销")
+                                .font(theme::TEXT_CAPTION_MEDIUM)
+                                .color(p.accent),
+                        ),
+                )
+        } else {
             row()
                 .gap(SPACE_XXL)
                 .center_y()
@@ -745,6 +974,24 @@ fn status_bar(s: &State, p: &Palette) -> El {
                         .font(theme::TEXT_SMALL)
                         .color(p.faint),
                 )
-                .child(widgets::status_badge(p, "未加密", false)),
-        )
+                .child(widgets::status_badge(
+                    p,
+                    if s.encrypted {
+                        "已加密"
+                    } else {
+                        "未加密"
+                    },
+                    s.encrypted,
+                ))
+        })
+}
+
+fn parse_hex(raw: &str, fallback: Color) -> Color {
+    let raw = raw.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return fallback;
+    }
+    u32::from_str_radix(raw, 16)
+        .map(theme::rgb)
+        .unwrap_or(fallback)
 }

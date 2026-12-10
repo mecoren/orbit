@@ -4,9 +4,13 @@
 //! 无头测试（`rune::Runtime`）直接驱动 `app::view`。
 
 pub mod app;
+pub mod logic;
+pub mod service;
+pub mod settings;
 pub mod state;
 pub mod theme;
 pub mod ui;
+pub mod views;
 
 use rune::AppSpec;
 
@@ -17,6 +21,9 @@ pub fn desktop_spec() -> AppSpec<State> {
     AppSpec {
         min_size: Some((900.0, 600.0)),
         families: (theme::FAMILY_UI, theme::FAMILY_MONO),
+        setup: Some(state::setup),
+        poll: Some(state::poll),
+        on_key: Some(state::on_key),
         ..AppSpec::new("循迹", (1280.0, 832.0), State::default, app::view)
     }
 }
@@ -27,12 +34,10 @@ mod tests {
     use rune::{Env, Runtime};
 
     fn boot() -> Runtime<State> {
-        let mut rt = Runtime::new(
-            State::default(),
-            app::view,
-            (1280.0, 832.0),
-            Env::new(true, 1.0),
-        );
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
         rt
     }
@@ -82,7 +87,7 @@ mod tests {
     #[test]
     fn quick_view_click_updates_state() {
         let mut rt = boot();
-        let (x, y) = rt.find("quick-Week").expect("week row");
+        let (x, y) = rt.find("quick-week").expect("week row");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);

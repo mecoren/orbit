@@ -122,6 +122,7 @@ pub fn nav_row<S: 'static>(
 }
 
 /// 侧栏分组头：28 高、px 12、11px SEMIBOLD、faint；可选尾部 22 高图标钮。
+#[allow(clippy::type_complexity)] // 原语签名：图标 + 无障碍文案 + 动作。
 pub fn nav_section<S: 'static>(
     p: &Palette,
     name: &'static str,
@@ -287,7 +288,7 @@ pub fn checkbox<S: 'static>(
         .on_press(on_press);
     if checked {
         r = r
-            .fill(if p.dark { p.muted } else { p.muted })
+            .fill(p.muted)
             .child(icon(&icons::CHECK, 12.0).color(p.card()));
     }
     r

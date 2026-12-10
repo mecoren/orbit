@@ -11,7 +11,8 @@
 
 ```bash
 cd apps/desktop-rune
-cargo run                 # 开发运行（1280×832，Mica）
+cargo run                 # 开发运行（1280×832，Mica）；需能访问 GitHub 拉 Rune git 依赖
+cargo --config .cargo/local.toml run  # 离线：把 Rune 补丁到本机 checkout
 ORBIT_OPAQUE_WINDOW=1 cargo run   # 不透明窗（截图/自动化）
 cargo test                # 无头 Runtime 用例
 cargo clippy --all-targets -- -D warnings
@@ -20,6 +21,30 @@ cargo clippy --all-targets -- -D warnings
 Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.99.1（本目录
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
+
+本地离线开发：复制下面的补丁配置到 `.cargo/local.toml`（已 gitignore），
+把 git 依赖指到本机 Rune checkout，然后所有 cargo 命令加
+`--config .cargo/local.toml`：
+
+```toml
+[patch."https://github.com/anomalyco/rune"]
+rune = { path = "<rune>/crates/rune" }
+rune-kit = { path = "<rune>/crates/rune-kit" }
+
+[patch.crates-io]
+winit = { path = "<rune>/vendor/winit" }
+sctk-adwaita = { path = "<rune>/vendor/sctk-adwaita" }
+parley_engine = { path = "<rune>/vendor/parley_engine" }
+wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
+naga = { path = "<rune>/vendor/naga" }
+```
+
+截图/夹具：
+```bash
+cargo run --example seed_demo -- --dir <data-dir> --count 40 --reset
+ORBIT_DATA_DIR=<data-dir> cargo run -- --snap out.png --size 1280x832 --settle --script script.json
+# script: {"events":[{"t":0.2,"type":"tap","key":"view-board"}]}
+```
 
 ### 本机构建注意（Windows，非代码问题）
 

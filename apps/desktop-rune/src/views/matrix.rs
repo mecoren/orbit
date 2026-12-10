@@ -1,0 +1,139 @@
+//! 四象限（艾森豪威尔）：紧急 = 截止 < 明天；重要 = 优先级 ≥ 3。
+
+use rune::{El, col, el, row, text};
+
+use crate::logic;
+use crate::state::State;
+use crate::theme::{self, Palette};
+use crate::ui::tokens::*;
+use crate::ui::widgets;
+
+pub fn render(s: &State, p: &Palette) -> El {
+    let today_end = logic::day_start(logic::local_today_zero()) + 86_400_000;
+    let quadrants = [
+        ("紧急且重要", true, true, p.danger),
+        ("重要不紧急", false, true, p.accent),
+        ("紧急不重要", true, false, p.warn),
+        ("不紧急不重要", false, false, p.muted),
+    ];
+    let mut grid = col()
+        .key("matrix-grid")
+        .w_full()
+        .gap(SPACE_TEN)
+        .padding(SPACE_LG);
+    for pair in [0usize, 2] {
+        let mut line = row()
+            .key(format!("matrix-row-{pair}"))
+            .w_full()
+            .gap(SPACE_TEN);
+        for &slot in &[pair, pair + 1] {
+            let (label, urgent, important, color) = quadrants[slot];
+            let items: Vec<usize> = s
+                .task_refs
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !t.done)
+                .filter(|(_, t)| {
+                    let is_urgent = t.due.is_some_and(|d| d < today_end);
+                    let is_important = t.priority >= 3;
+                    is_urgent == urgent && is_important == important
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let mut rows = col().key("matrix-rows").w_full().gap(2.0);
+            for idx in items.iter().take(80) {
+                let task = &s.task_refs[*idx];
+                let id = task.id;
+                rows = rows.child(
+                    row()
+                        .key(format!("matrix-task-{id}"))
+                        .w_full()
+                        .h(28.0)
+                        .px(SPACE_SM)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS)
+                        .hover(widgets::row_hover_fill(p))
+                        .on_press(move |s: &mut State| s.open_detail(id))
+                        .child(widgets::checkbox(
+                            p,
+                            format!("matrix-check-{id}"),
+                            false,
+                            format!("完成 {}", task.title),
+                            None,
+                            move |s: &mut State| s.toggle_complete(id),
+                        ))
+                        .child(
+                            text(task.title.clone())
+                                .font(theme::TEXT_XS)
+                                .color(p.ink)
+                                .grow(1.0)
+                                .truncate(),
+                        ),
+                );
+            }
+            line = line.child(
+                col()
+                    .key(format!("matrix-cell-{slot}"))
+                    .grow(1.0)
+                    .h(320.0)
+                    .gap(SPACE_SM)
+                    .padding(SPACE_LG)
+                    .radius(RADIUS_CARD)
+                    .border(1.0, p.stroke)
+                    .fill(p.card())
+                    .child(
+                        row()
+                            .gap(SPACE_SM)
+                            .center_y()
+                            .child(el().size(7.0, 7.0).radius(3.5).fill(color))
+                            .child(
+                                text(label)
+                                    .font(theme::TEXT_SMALL_MEDIUM)
+                                    .color(p.ink)
+                                    .grow(1.0),
+                            )
+                            .child(
+                                text(items.len().to_string())
+                                    .font(theme::TEXT_CAPTION)
+                                    .color(p.faint),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .key("matrix-scroll")
+                            .grow(1.0)
+                            .min_h(0.0)
+                            .scroll(rune::ScrollSpec::default())
+                            .child(rows),
+                    ),
+            );
+        }
+        grid = grid.child(line);
+    }
+
+    widgets::card(p)
+        .key("matrix-card")
+        .grow(1.0)
+        .h_full()
+        .child(
+            row()
+                .key("matrix-header")
+                .w_full()
+                .h(40.0)
+                .px(SPACE_LG)
+                .gap(SPACE_MD)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
+                .child(text("四象限").font(theme::TEXT_UI_SEMIBOLD).color(p.ink)),
+        )
+        .child(
+            col()
+                .key("matrix-body")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(grid),
+        )
+}
