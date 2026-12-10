@@ -659,6 +659,8 @@ pub struct OrbitApp {
     sidebar_tree_cache: SidebarTreeCache,
     /// 项目根 → 自身+全部后代 id（snapshot_rev 键；侧栏每行查 O(1)）。
     project_scope_cache: ProjectScopeCache,
+    /// 时间轴按天分组（可见任务 Rc + 范围键；渲染帧零克隆）。
+    timeline_cache: TimelineCache,
     /// 到期回顾项目 id 集：键 = (snapshot_rev, 今天 day index)。
     review_due_cache: ReviewDueCache,
     /// 快速添加解析用的项目/标签引用（snapshot_rev 键，一次构建）。
@@ -947,6 +949,19 @@ struct AgendaCache {
 
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
 type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+/// 时间轴按天分组缓存：键 =（可见任务 Rc 身份, 范围首日, 天数）。
+///
+/// 时间轴档每帧都会重绘；先前实现每帧遍历全部可见任务并 `task.clone()` 入
+/// by_day，再逐日整表 clone（50k 库滚动时 p95 被这条路径抬高）。按引用身份
+/// 缓存后，仅在行模型或范围变化时重建一次。
+type TimelineCache = std::cell::RefCell<
+    Option<(
+        std::rc::Rc<Vec<TodoTaskListItem>>,
+        i64,
+        i64,
+        std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>>,
+    )>,
+>;
 
 /// 标签映射缓存：snapshot_rev + 共享映射（行内标签 O(1)，不再逐行线性扫标签表）。
 type LabelMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
@@ -1237,6 +1252,7 @@ impl OrbitApp {
             saved_filter_cache: std::cell::RefCell::new(None),
             sidebar_tree_cache: std::cell::RefCell::new(None),
             project_scope_cache: std::cell::RefCell::new(None),
+            timeline_cache: std::cell::RefCell::new(None),
             review_due_cache: std::cell::RefCell::new(None),
             quick_refs_cache: std::cell::RefCell::new(None),
             quick_parse_cache: std::cell::RefCell::new(None),
@@ -5857,6 +5873,44 @@ impl OrbitApp {
         map.get(&root)
             .cloned()
             .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
+    }
+
+    /// 时间轴按天分组（键 = 可见任务 Rc 身份 + 范围首日 + 天数）。
+    ///
+    /// 分组内已按 `block.start_ms` 排序，渲染期逐日直接借用，不再 clone 整表。
+    fn timeline_by_day(
+        &self,
+        tasks: &std::rc::Rc<Vec<TodoTaskListItem>>,
+        range_anchor: i64,
+        day_count: i64,
+    ) -> std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>> {
+        if let Some((cached_tasks, cached_anchor, cached_days, map)) =
+            self.timeline_cache.borrow().as_ref()
+            && std::rc::Rc::ptr_eq(cached_tasks, tasks)
+            && *cached_anchor == range_anchor
+            && *cached_days == day_count
+        {
+            return map.clone();
+        }
+        let mut map: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> = HashMap::new();
+        for task in tasks.iter() {
+            let Some(block) = logic::task_time_block(task) else {
+                continue;
+            };
+            let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
+                continue;
+            };
+            map.entry(range_anchor + index * DAY_MS)
+                .or_default()
+                .push((task.clone(), block));
+        }
+        for blocks in map.values_mut() {
+            blocks.sort_by_key(|(_, block)| block.start_ms);
+        }
+        let map = std::rc::Rc::new(map);
+        *self.timeline_cache.borrow_mut() =
+            Some((tasks.clone(), range_anchor, day_count, map.clone()));
+        map
     }
 
     /// 行缓存相关偏好子集（见 [`RowsCache::rows_key`]）。
@@ -12505,21 +12559,9 @@ impl OrbitApp {
         let range_end = range_anchor + (day_count - 1) * DAY_MS;
 
         let tasks = self.visible_tasks_shared();
-        let mut by_day: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> =
-            HashMap::new();
-        for task in tasks.iter() {
-            let Some(block) = logic::task_time_block(task) else {
-                continue;
-            };
-            let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
-                continue;
-            };
-            by_day
-                .entry(range_anchor + index * DAY_MS)
-                .or_default()
-                .push((task.clone(), block));
-        }
+        let by_day = self.timeline_by_day(&tasks, range_anchor, day_count);
         let timeline_count: usize = by_day.values().map(Vec::len).sum();
+        let project_map = self.project_map_shared();
 
         let header = self.calendar_nav_header(
             &p,
@@ -12674,8 +12716,8 @@ impl OrbitApp {
                     .child(format!("{} {}日", weekday, dt.day())),
             );
 
-            let mut day_blocks = by_day.get(&day).cloned().unwrap_or_default();
-            day_blocks.sort_by_key(|(_, block)| block.start_ms);
+            let day_blocks: &[(TodoTaskListItem, logic::TaskTimeBlock)] =
+                by_day.get(&day).map(Vec::as_slice).unwrap_or_default();
             let layouts: Vec<(f64, f64)> = day_blocks
                 .iter()
                 .map(|(_, block)| logic::layout_time_block(block, day))
@@ -12738,12 +12780,7 @@ impl OrbitApp {
                 }
                 let color = task
                     .project_id
-                    .and_then(|id| {
-                        self.snapshot.as_ref().and_then(|snapshot| {
-                            snapshot.projects.iter().find(|project| project.id == id)
-                        })
-                    })
-                    .map(|project| project_color(&project.hex_color))
+                    .and_then(|id| project_map.get(&id).map(|(_, color)| *color))
                     .unwrap_or(p.accent);
                 column = column
                     .child(self.timeline_block(task, block, day, *lane, lane_count, color, &p, cx));
