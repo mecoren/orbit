@@ -125,6 +125,7 @@ async fn seed(dir: PathBuf, count: usize) -> i64 {
         "清理桌面与下载目录",
     ];
     let mut created = 0i64;
+    let mut first_task: Option<i64> = None;
     for i in 0..count {
         let title = format!("{} · {}", titles[i % titles.len()], i + 1);
         let due = match i % 6 {
@@ -183,7 +184,66 @@ async fn seed(dir: PathBuf, count: usize) -> i64 {
         if i % 9 == 0 {
             let _ = orbit_core::api::todo_api::complete_todo_task(&pool, task.id).await;
         }
+        first_task.get_or_insert(task.id);
         created += 1;
+    }
+
+    // 首条任务补详情演示数据（标签/子任务/评论/提醒），供截图与目检。
+    if let Some(task_id) = first_task {
+        if let Ok(label) = business_api::create_todo_label(
+            &pool,
+            &orbit_core::models::business::TodoLabelCreateInput {
+                title: "重点".to_string(),
+                hex_color: Some("#ef4444".to_string()),
+            },
+        )
+        .await
+        {
+            let _ = business_api::create_todo_task_label(
+                &pool,
+                &orbit_core::models::business::TodoTaskLabelCreateInput {
+                    task_id,
+                    label_id: label.id,
+                },
+            )
+            .await;
+        }
+        for (idx, title) in ["确认议程", "预约会议室", "整理数据"].iter().enumerate() {
+            if let Ok(subtask) = business_api::create_todo_subtask(
+                &pool,
+                &orbit_core::models::business::TodoSubtaskCreateInput {
+                    task_id,
+                    title: (*title).to_string(),
+                    position: Some(idx as f64),
+                    parent_uuid: None,
+                },
+            )
+            .await
+                && idx == 0
+            {
+                let _ =
+                    orbit_core::api::todo_api::toggle_todo_subtask_done(&pool, subtask.id, true)
+                        .await;
+            }
+        }
+        let _ = business_api::create_todo_comment(
+            &pool,
+            &orbit_core::models::business::TodoCommentCreateInput {
+                task_id,
+                content: "记得附上上周的完成数据。".to_string(),
+            },
+        )
+        .await;
+        let _ = business_api::create_todo_reminder(
+            &pool,
+            &orbit_core::models::business::TodoReminderCreateInput {
+                task_id,
+                remind_at: today + 2 * 3_600_000,
+                is_constant: 0,
+                constant_interval_ms: 300_000,
+            },
+        )
+        .await;
     }
     created
 }

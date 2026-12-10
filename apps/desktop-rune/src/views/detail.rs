@@ -54,7 +54,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(
             TextInput::new(&s.detail_title)
                 .plain()
-                .width(Some(150.0))
+                .width(Some(160.0))
                 .height(32.0)
                 .text_style(theme::TEXT_DETAIL_TITLE)
                 .on_edit(|s: &mut State| &mut s.detail_title)
@@ -77,14 +77,6 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             "我的一天",
             my_day,
             move |s: &mut State| s.toggle_my_day(id),
-        ))
-        .child(widgets::icon_button_small(
-            p,
-            "detail-duplicate",
-            &icons::COPY,
-            "复制任务",
-            false,
-            move |s: &mut State| s.duplicate_task(id),
         ))
         .child(widgets::icon_button_small(
             p,

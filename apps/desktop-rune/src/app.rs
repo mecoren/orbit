@@ -279,7 +279,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
         .fill(p.scrim)
         .on_press(|s: &mut State| s.close_search())
         .child(
-            col().w_full().h_full().pt(64.0).items_center().child(
+            col().w_full().h_full().pt(96.0).items_center().child(
                 col()
                     .key("search-card")
                     .w(560.0)

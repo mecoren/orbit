@@ -205,7 +205,12 @@ fn week_view(s: &State, p: &Palette) -> El {
         week_start(today, s.calendar_week_start) + Duration::weeks(s.calendar_week_offset as i64);
     let by_day = tasks_by_day(s);
     let holidays = s.snapshot.as_ref().map(|snap| &snap.holidays);
-    let mut cols = row().key("cal-week-columns").w_full().gap(2.0);
+    let mut cols = row()
+        .key("cal-week-columns")
+        .w_full()
+        .h_full()
+        .min_h(520.0)
+        .gap(2.0);
     let weekdays = weekday_names(s.calendar_week_start);
     for (slot, weekday) in weekdays.iter().enumerate() {
         let date = start + Duration::days(slot as i64);
