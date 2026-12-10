@@ -174,6 +174,14 @@ fn cmp_optional_ms(
     }
 }
 
+/// 标题排序键：按拼音全拼串比较（与 Tauri/移动端拼音序同口径），
+/// 汉字经 core `pinyin_index_text` 转写、非汉字原样保留后统一小写。
+/// 键在排序入口一次算好，比较器内不再逐次转写。
+fn title_sort_key(title: &str) -> String {
+    let (full, _) = orbit_core::db::search_pinyin::pinyin_index_text(title);
+    full.to_lowercase()
+}
+
 /// 标题排序键（P8）：小写标题只算一次，比较器内不再逐次 `to_lowercase`。
 #[derive(PartialEq, Eq)]
 struct TitleSortKey {
@@ -205,7 +213,7 @@ impl PartialOrd for TitleSortKey {
 pub fn sort_tasks(tasks: &mut [TodoTaskListItem], key: SortKey, direction: SortDir) {
     if key == SortKey::Title {
         tasks.sort_by_cached_key(|task| TitleSortKey {
-            lower: task.title.to_lowercase(),
+            lower: title_sort_key(&task.title),
             created: task.created_at,
             direction,
         });
@@ -267,7 +275,7 @@ fn sort_task_indices(
 ) {
     if key == SortKey::Title {
         indices.sort_by_cached_key(|index| TitleSortKey {
-            lower: tasks[*index].title.to_lowercase(),
+            lower: title_sort_key(&tasks[*index].title),
             created: tasks[*index].created_at,
             direction,
         });
@@ -836,6 +844,21 @@ mod tests {
             })
             .collect();
         assert_eq!(headers, vec!["先前", "今天", "明天", "稍后"]);
+    }
+
+    /// 标题排序按拼音全拼（与 Tauri/移动端口径一致）：李四 < 王五 < 张三。
+    #[test]
+    fn title_sort_uses_pinyin_order() {
+        let mut li = task(1, 0);
+        li.title = "李四".into();
+        let mut wang = task(2, 0);
+        wang.title = "王五".into();
+        let mut zhang = task(3, 0);
+        zhang.title = "张三".into();
+        let mut tasks = vec![zhang, li, wang];
+        sort_tasks(&mut tasks, SortKey::Title, SortDir::Asc);
+        let titles: Vec<&str> = tasks.iter().map(|task| task.title.as_str()).collect();
+        assert_eq!(titles, vec!["李四", "王五", "张三"]);
     }
 }
 

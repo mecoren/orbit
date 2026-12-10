@@ -6,6 +6,9 @@
 //! 任务栏/开始菜单读同一 `IconUri`，必须给 `.ico`（PNG 会回落成系统占位图）。
 //! 幂等写入，失败静默（只影响通知横幅身份，不阻断启动）。
 
+/// 应用 AUMID（系统通知归组身份；与 Tauri 壳同一值）。
+pub const APP_ID: &str = "cn.wait.orbit";
+
 #[cfg(target_os = "windows")]
 const AUMID_KEY: &str = r"Software\Classes\AppUserModelId\cn.wait.orbit";
 #[cfg(target_os = "windows")]

@@ -31,6 +31,7 @@ pub mod mica;
 pub mod project_tree;
 pub mod quick_add;
 pub mod reminder;
+pub mod scheduled_toast;
 pub mod scheduler;
 pub mod service;
 pub mod settings;

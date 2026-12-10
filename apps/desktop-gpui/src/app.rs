@@ -620,6 +620,8 @@ pub struct OrbitApp {
     /// 快照重拉单飞：在途时后续请求折叠为一次 pending（R14）。
     reload_inflight: bool,
     reload_pending: bool,
+    /// 后台全量刷新失败原因（顶部错误条 + 重试；成功后清空）。
+    reload_error: Option<SharedString>,
     /// 最近一次快照重拉开始时刻：事件泵据此判定「该写入是否已被快照覆盖」，
     /// 避免写路径显式 reload 与 db-change 事件各拉一整份快照（M2 双跑）。
     last_reload_started: Option<std::time::Instant>,
@@ -1112,6 +1114,7 @@ impl OrbitApp {
             overdue_gen: std::cell::Cell::new(0),
             reload_inflight: false,
             reload_pending: false,
+            reload_error: None,
             last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
             project_map_cache: std::cell::RefCell::new(None),
@@ -1345,10 +1348,12 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.new_project,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
+            |this, _, event: &InputEvent, window, cx| match event {
+                // Enter / 失焦都提交（Tauri 新建项目同口径；空标题直接忽略）。
+                InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
                     this.create_project(window, cx);
                 }
+                _ => {}
             },
         ));
 
@@ -1545,6 +1550,9 @@ impl OrbitApp {
                 window.focus(&handle, cx);
             }
             Ok(BootOutcome::Ready { pool, snapshot }) => {
+                // 上次退出排进 Windows 调度器的计划提醒先清空：运行中由轮询
+                // 通道接管，同一提醒不能双弹。
+                crate::scheduled_toast::clear_schedule_on_startup();
                 // 提醒轮询守护：数据库就绪后启动（幂等；DB 未就绪时不能起，
                 // 否则首轮会把「历史遗留跳过」误当成已处理）。
                 crate::reminder::start(self.service.handle(), pool.clone());
@@ -2560,7 +2568,12 @@ impl OrbitApp {
             this.update(cx, |this, cx| {
                 this.reload_inflight = false;
                 let pending = std::mem::take(&mut this.reload_pending);
-                if let Ok(Ok(snapshot)) = result {
+                if let Err(error) = &result {
+                    this.reload_error = Some(format!("刷新失败：{error}").into());
+                } else if let Ok(Err(error)) = &result {
+                    this.reload_error = Some(format!("刷新失败：{error}").into());
+                } else if let Ok(Ok(snapshot)) = result {
+                    this.reload_error = None;
                     this.task_by_id = snapshot
                         .tasks
                         .iter()
@@ -2995,6 +3008,7 @@ impl OrbitApp {
         };
         self.cursor = Some(nav.ids[next]);
         self.scroll_cursor_into_view();
+        self.scroll_table_cursor(cx);
         cx.notify();
     }
 
@@ -3010,6 +3024,16 @@ impl OrbitApp {
         }
     }
 
+    /// 表格视图的光标滚动（列表滚动条归 `scroll_cursor_into_view`；
+    /// 表格是独立虚拟列表实体，按自己的行索引定位）。
+    fn scroll_table_cursor(&self, cx: &mut Context<Self>) {
+        if self.prefs.view_mode == ViewMode::Table
+            && let (Some(view), Some(cursor)) = (self.table_view.clone(), self.cursor)
+        {
+            view.update(cx, |view, _cx| view.scroll_to_task(cursor));
+        }
+    }
+
     /// Home / End：光标跳到可见任务首/末。
     fn cursor_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
         let nav = self.nav_index();
@@ -3018,6 +3042,7 @@ impl OrbitApp {
         };
         self.cursor = Some(id);
         self.scroll_cursor_into_view();
+        self.scroll_table_cursor(cx);
         cx.notify();
     }
 
@@ -3377,6 +3402,21 @@ impl OrbitApp {
                             }
                             .into(),
                         );
+                        // 归档正在查看的项目：切到下一个项目，没有则回「全部」。
+                        if archived && this.selection == Selection::Project(id) {
+                            let next = this.snapshot.as_ref().and_then(|snapshot| {
+                                snapshot
+                                    .projects
+                                    .iter()
+                                    .find(|project| project.id != id)
+                                    .map(|project| project.id)
+                            });
+                            this.selection = next
+                                .map(Selection::Project)
+                                .unwrap_or(Selection::QuickView(QuickView::All));
+                            this.selected_task = None;
+                            this.sync_views(cx);
+                        }
                         this.reload(cx);
                     }
                     Err(error) => this.notice = Some(format!("归档项目失败：{error}").into()),
@@ -4834,6 +4874,15 @@ impl OrbitApp {
         self.quitting = true;
         let settings = settings::load();
         let want_sync = settings.sync_on_exit && self.sync_configured && !self.syncing;
+        // 退出前排程未来 24h 提醒：进程结束后由 Windows 计划 Toast 到点弹出
+        // （与 Tauri scheduled_toast 同口径；启动时清残留防双弹）。
+        let quit_pool = self.db.clone();
+        let quit_handle = self.service.handle();
+        let schedule = move || {
+            if let Some(pool) = quit_pool.as_ref() {
+                crate::scheduled_toast::schedule_all_on_quit(&quit_handle, pool);
+            }
+        };
         let finish = |cx: &mut Context<Self>| {
             settings::flush_pending();
             crate::tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -4844,10 +4893,12 @@ impl OrbitApp {
             return;
         };
         let Ok(engine) = self.service.sync_engine() else {
+            schedule();
             finish(cx);
             return;
         };
         if !want_sync {
+            schedule();
             finish(cx);
             return;
         }
@@ -4875,6 +4926,7 @@ impl OrbitApp {
                 Err(_) => log::warn!("退出前同步超时（12s），直接退出"),
             }
             cx.update(|cx| {
+                schedule();
                 settings::flush_pending();
                 crate::tray::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
                 cx.quit();
@@ -6462,31 +6514,53 @@ impl OrbitApp {
                 .icon(icons::FILTER, p.muted)
                 .children(status_items),
         );
+        // 优先级筛选取值六档 + 不限：单选子菜单（Tauri 侧同口径），不再循环切换。
         let priority_text = match priority_current {
             Some(priority) => format!(
-                "优先级筛选：{} → 下一档",
+                "优先级筛选：{}",
                 state::PRIORITY_LABELS
                     .get(priority as usize)
                     .copied()
                     .unwrap_or("无")
             ),
-            None => "优先级筛选：不限 → 无".to_string(),
+            None => "优先级筛选：不限".to_string(),
         };
-        let priority = entity.clone();
+        let mut priority_items = vec![
+            OrbitMenuItem::new("不限")
+                .checked(priority_current.is_none())
+                .on_click({
+                    let priority = entity.clone();
+                    move |_window, cx| {
+                        let _ = priority.update(cx, |this, cx| {
+                            this.priority_filter = None;
+                            this.sync_views(cx);
+                            cx.notify();
+                        });
+                    }
+                }),
+        ];
+        for value in 0..6i32 {
+            let label = state::PRIORITY_LABELS
+                .get(value as usize)
+                .copied()
+                .unwrap_or("无");
+            let priority = entity.clone();
+            priority_items.push(
+                OrbitMenuItem::new(label)
+                    .checked(priority_current == Some(value))
+                    .on_click(move |_window, cx| {
+                        let _ = priority.update(cx, |this, cx| {
+                            this.priority_filter = Some(value);
+                            this.sync_views(cx);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
         items.push(
             OrbitMenuItem::new(priority_text)
                 .icon(icons::FILTER, p.muted)
-                .on_click(move |_window, cx| {
-                    let _ = priority.update(cx, |this, cx| {
-                        this.priority_filter = match this.priority_filter {
-                            None => Some(0),
-                            Some(priority) if priority < 5 => Some(priority + 1),
-                            _ => None,
-                        };
-                        this.sync_views(cx);
-                        cx.notify();
-                    });
-                }),
+                .children(priority_items),
         );
         if let Some(label_name) = label_filter_name {
             let label = entity.clone();
@@ -6734,28 +6808,6 @@ impl OrbitApp {
         );
         children.push(project_header.into_any_element());
 
-        if self.show_new_project {
-            children.push(
-                div()
-                    .mx(px(theme::NAV_INSET))
-                    .my(px(4.))
-                    .h(px(32.))
-                    .px(px(6.))
-                    .rounded(px(RADIUS))
-                    .border_1()
-                    .border_color(p.accent)
-                    .bg(p.control)
-                    .flex()
-                    .items_center()
-                    .child(
-                        crate::ui::field::input(&self.new_project)
-                            .appearance(false)
-                            .bordered(false),
-                    )
-                    .into_any_element(),
-            );
-        }
-
         let projects: Vec<TodoProject> = self
             .snapshot
             .as_ref()
@@ -6785,6 +6837,34 @@ impl OrbitApp {
                 expanded,
                 cx,
             ));
+        }
+
+        if self.show_new_project {
+            children.push(
+                div()
+                    .id("new-project-input")
+                    .mx(px(theme::NAV_INSET))
+                    .my(px(4.))
+                    .h(px(32.))
+                    .px(px(6.))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.accent)
+                    .bg(p.control)
+                    .flex()
+                    .items_center()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key.as_str() == "escape" {
+                            this.create_project(window, cx);
+                        }
+                    }))
+                    .child(
+                        crate::ui::field::input(&self.new_project)
+                            .appearance(false)
+                            .bordered(false),
+                    )
+                    .into_any_element(),
+            );
         }
 
         let ungrouped = self
@@ -7244,10 +7324,15 @@ impl OrbitApp {
                         this.open_project_edit(&edit_target, window, cx)
                     });
                 }));
+                // 归档可逆但会移出当前列表：菜单内联二级确认（保持菜单展开，
+                // 不先收菜单再弹外部小窗），确认后若正在看该项目则跳走。
                 let open_project = entity.clone();
-                menu = menu.item(OrbitMenuItem::new("归档项目").on_click(move |_window, cx| {
-                    let _ = open_project.update(cx, |this, cx| this.archive_project(id, true, cx));
-                }));
+                menu = menu.item(OrbitMenuItem::new("归档项目").children(vec![
+                    OrbitMenuItem::new("确认归档").on_click(move |_window, cx| {
+                        let _ =
+                            open_project.update(cx, |this, cx| this.archive_project(id, true, cx));
+                    }),
+                ]));
                 menu = menu.separator();
                 let delete = entity.clone();
                 let label = format!("删除「{project_title}」");
@@ -7419,6 +7504,22 @@ impl OrbitApp {
                         .into_any_element(),
                 );
             }
+            // 保存当前筛选：与侧栏展开态同名同动作（Tauri rail 同口径）。
+            let save_filter = widgets::icon_button(&p, "rail-save-filter", icons::PLUS, 32., false)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_saved_filter(window, cx);
+                }));
+            children.push(
+                div()
+                    .my(px(2.))
+                    .child(crate::ui::tooltip::trigger(
+                        "rail-tip-save-filter",
+                        "保存当前筛选",
+                        save_filter,
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
             for filter in &snapshot.saved_filters {
                 let id = filter.id;
                 let name = filter.name.clone();
@@ -7493,7 +7594,7 @@ impl OrbitApp {
         }
 
         // 折叠条常驻入口：项目（展开侧栏）/ 回收站 / 统计 / 回顾（Tauri 折叠条同组）。
-        for (id, icon, _tooltip, action) in [
+        for (id, icon, tip, action) in [
             (
                 "rail-projects",
                 "icons/folder.svg",
@@ -7517,7 +7618,9 @@ impl OrbitApp {
             children.push(
                 div()
                     .my(px(2.))
-                    .child(
+                    .child(crate::ui::tooltip::trigger(
+                        id,
+                        tip,
                         widgets::icon_button(&p, id, icon, 32., false).on_click(cx.listener(
                             move |this, _: &ClickEvent, _window, cx| match action {
                                 RailAction::Expand => this.toggle_sidebar(cx),
@@ -7532,7 +7635,8 @@ impl OrbitApp {
                                 RailAction::Review => this.open_review(cx),
                             },
                         )),
-                    )
+                        cx,
+                    ))
                     .into_any_element(),
             );
         }
@@ -7733,8 +7837,76 @@ impl OrbitApp {
             .w_full()
             .px(px(12.))
             .pt(px(12.))
-            .pb(px(12.))
-            .child(body);
+            .pb(px(12.));
+        // 50k 装载上限命中：明确告知只显示前 50000 条（不静默截断）。
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.tasks_truncated)
+        {
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(SPACE_SM))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.accent.opacity(0.35))
+                    .bg(p.accent.opacity(0.06))
+                    .child(widgets::glyph(icons::INFO, 14.).text_color(p.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.ink)
+                            .child("任务超过 50000 条：当前视图只加载前 50000 条，请归档或清理已完成任务"),
+                    ),
+            );
+        }
+        if let Some(error) = self.reload_error.clone() {
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(SPACE_SM))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.danger.opacity(0.35))
+                    .bg(p.danger.opacity(0.06))
+                    .child(widgets::glyph(icons::INFO, 14.).text_color(p.danger))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.danger)
+                            .child(error),
+                    )
+                    .child(
+                        widgets::button_small(
+                            &p,
+                            "reload-retry",
+                            "重试",
+                            widgets::ButtonKind::Secondary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                this.reload_error = None;
+                                this.reload(cx);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            );
+        }
+        page = page.child(body);
         if let Some(bar) = self.batch_bar(&p, cx) {
             page = page.child(bar);
         }
@@ -7966,29 +8138,7 @@ impl OrbitApp {
         header = header.child(div().flex_1());
 
         // 快速添加：Argus 搜索框同款 32 高 / 圆角 4 / 1px 描边。
-        let quick = div()
-            .flex()
-            .items_center()
-            .w(px(400.))
-            .h(px(32.))
-            .rounded(px(RADIUS))
-            .border_1()
-            .border_color(p.stroke)
-            .bg(p.control)
-            .pl(px(8.))
-            .pr(px(6.))
-            .gap(px(6.))
-            .child(widgets::icon(icons::PLUS, 14., p.faint))
-            .child(
-                div().flex_1().min_w_0().child(
-                    crate::ui::field::input(&self.quick_add)
-                        .appearance(false)
-                        .bordered(false),
-                ),
-            )
-            .child(self.quick_add_tools(&p, cx))
-            .child(widgets::kbd(&p, "Enter"));
-        header = header.child(quick);
+        header = header.child(self.quick_add_input(&p, cx));
         // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，
         // 2px 主题色贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
         if done > 0 && done < count {
@@ -8013,6 +8163,48 @@ impl OrbitApp {
             // A6：今日上下文条在列表/表格/看板/矩阵四视图共用（Tauri 放在
             // 视图分支之前；GPUI 各视图共用 card_header，挂这里一次覆盖）。
             .child(self.today_strip(&p))
+    }
+
+    /// 快速添加输入条：卡头与日历页共用（Argus 搜索框同款 32 高/圆角 4/1px 描边）。
+    fn quick_add_input(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let p = *p;
+        div()
+            .flex()
+            .items_center()
+            .w(px(400.))
+            .h(px(32.))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.control)
+            .pl(px(8.))
+            .pr(px(6.))
+            .gap(px(6.))
+            .child(widgets::icon(icons::PLUS, 14., p.faint))
+            .child(
+                div().flex_1().min_w_0().child(
+                    crate::ui::field::input(&self.quick_add)
+                        .appearance(false)
+                        .bordered(false),
+                ),
+            )
+            .child(self.quick_add_tools(&p, cx))
+            .child(widgets::kbd(&p, "Enter"))
+    }
+
+    /// 日历页顶部快捷添加栏（输入条 + 解析 chips；Tauri 日历页同入口）。
+    fn calendar_quick_add(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .px(px(12.))
+            .pt(px(8.))
+            .child(div().flex().child(self.quick_add_input(p, cx)))
+            .when_some(self.quick_add_chips(p, cx), |column, chips| {
+                column.child(chips)
+            })
+            .into_any_element()
     }
 
     /// 快速添加右侧四个弹层（日期 / 提醒 / 优先级 / 项目）。
@@ -8343,6 +8535,10 @@ impl OrbitApp {
             div()
                 .flex_1()
                 .min_h_0()
+                // 拖到列表空白区（行 hitbox 之外）= 追加到末尾。
+                .on_drop::<ListDrag>(cx.listener(|this, drag: &ListDrag, _window, cx| {
+                    this.drop_task_to_end(drag.task_id, cx);
+                }))
                 .child(crate::ui::scrollbar::wheel_glide(
                     &self.list_scroll,
                     &self.list_scroll,
@@ -9150,6 +9346,23 @@ impl OrbitApp {
     ///
     /// position 语义与 React `position.ts` 一致（prev 缺省 0 / next 缺省 100000），
     /// 拖拽期间不重排本地快照，写库后由 db-change → reload 收敛。
+    /// 拖到空白区：落到当前可见序列的末尾（manual 档 only）。
+    fn drop_task_to_end(&mut self, dragged_id: i64, cx: &mut Context<Self>) {
+        if self.prefs.sort_key != SortKey::Manual {
+            return;
+        }
+        let tasks = self.visible_tasks_shared();
+        let Some(last) = tasks
+            .iter()
+            .rev()
+            .find(|task| task.id != dragged_id)
+            .map(|task| task.id)
+        else {
+            return;
+        };
+        self.drop_task_row(dragged_id, last, false, cx);
+    }
+
     fn drop_task_row(
         &mut self,
         dragged_id: i64,
@@ -10553,6 +10766,22 @@ impl OrbitApp {
     fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let tasks = self.visible_tasks_shared();
+        // 视图级空态：无任务时不再铺空列（Tauri 看板同口径）。
+        if tasks.is_empty() {
+            return widgets::card(&p)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(self.card_header(&p, cx, Vec::new()))
+                .child(widgets::empty_state(
+                    &p,
+                    icons::KANBAN,
+                    "还没有任务",
+                    "创建任务或调整筛选后，在这里按分组查看",
+                ))
+                .into_any_element();
+        }
         let group_by = self.prefs.kanban_group;
         let today_zero = date_utils::start_of_day(self.now_ms());
         let week_end = today_zero + 7 * DAY_MS;
@@ -11077,13 +11306,23 @@ impl OrbitApp {
 
     /// 日历入口：按密度档分派到月 / 周 / 时间轴 / 年 / 议程。
     fn calendar_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        match self.calendar_sub_mode {
+        let card = match self.calendar_sub_mode {
             CalendarSubMode::Month => self.calendar_month_card(p, cx),
             CalendarSubMode::Week => self.calendar_week_card(p, cx),
             CalendarSubMode::Timeline => self.calendar_timeline_card(p, cx),
             CalendarSubMode::Year => self.calendar_year_card(p, cx),
             CalendarSubMode::Agenda => self.calendar_agenda_card(p, cx),
-        }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .gap(px(SPACE_MD))
+            .child(self.calendar_quick_add(p, cx))
+            .child(card)
+            .into_any_element()
     }
 
     /// 日历密度切换条（月/周/时间轴/年/议程）。
@@ -13430,6 +13669,21 @@ impl OrbitApp {
     fn matrix_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let tasks = self.visible_tasks_shared();
+        if tasks.is_empty() {
+            return widgets::card(&p)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(self.card_header(&p, cx, Vec::new()))
+                .child(widgets::empty_state(
+                    &p,
+                    icons::MATRIX,
+                    "还没有任务",
+                    "创建任务或调整筛选后，在这里按象限查看",
+                ))
+                .into_any_element();
+        }
         let today_end = date_utils::start_of_day(self.now_ms()) + DAY_MS;
         // P7：四象限分桶与行高只在视图任务换代 / 跨日时重算，不逐帧全量扫。
         {

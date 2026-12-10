@@ -155,6 +155,8 @@ pub struct Snapshot {
     /// 未分组（project_id 为空）的未完成计数。
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
+    /// 任务数超过 50000 装载上限（列表/统计只覆盖前 50000 条，UI 出提示条）。
+    pub tasks_truncated: bool,
     /// 任务 id → 主标签 id（多标签取最小 id，与 React `kanban-group.ts`
     /// 的 label 档单归属同口径；无标签任务不出现）。
     ///
@@ -329,19 +331,23 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
 
     // M2：一次装载全部任务（当前真实库 1200 行量级），由 UI 侧按选中态/
     // 关键词/隐藏已完成过滤并排序（React 的谓词下推在 M3 虚拟滚动窗口化时再切）。
-    let tasks = business_api::list_todo_tasks(
+    let mut tasks = business_api::list_todo_tasks(
         pool,
         &ListFilter {
             page: 1,
             // 50k 与 perf 文档的压测档一致：桌面端全量装载的内存上界
-            // （50k × ~250B ≈ 12MB）。React 壳走服务端分页 + 虚拟滚动，
-            // 本壳在接入窗口化查询前先按此上限保证「看得全」。
-            page_size: 50_000,
+            // （50k × ~250B ≈ 12MB）。取 50001 条只为判定「是否被截断」，
+            // 截断后 UI 明确提示（不再静默丢数据）。
+            page_size: 50_001,
             ..Default::default()
         },
     )
     .await
     .map_err(|e| e.to_string())?;
+    let tasks_truncated = tasks.len() > 50_000;
+    if tasks_truncated {
+        tasks.truncate(50_000);
+    }
 
     // 侧栏计数与 vitals 总数：从已装载任务单遍聚合，替代旧版 5 路
     // `todo_task_overview`（每路 1 次 COUNT + 5 份重复的按项目 GROUP BY）。
@@ -479,6 +485,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         project_undone,
         ungrouped_undone,
         tasks,
+        tasks_truncated,
         task_primary_label,
         holidays,
         templates,
@@ -746,11 +753,18 @@ pub async fn clear_due_date(pool: &SqlitePool, id: i64) -> Result<(), String> {
 
 /// 侧栏内联新建项目（默认色 = 10 色预设的蓝色档）。
 pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), String> {
+    // 新项目落在树尾：sort_order = 当前最大 + 1（与 Tauri 侧「树尾插入」同口径）。
+    let next: f64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(sort_order), 0) FROM todo_projects WHERE is_deleted = 0",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     let input = TodoProjectCreateInput {
         title,
         description: None,
         hex_color: Some("#3B82F6".to_string()),
-        sort_order: None,
+        sort_order: Some(next + 1.),
         parent_uuid: None,
     };
     business_api::create_todo_project(pool, &input)

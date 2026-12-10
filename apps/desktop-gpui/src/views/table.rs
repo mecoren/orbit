@@ -334,6 +334,14 @@ impl TableView {
         }
     }
 
+    /// 键盘光标滚进视野：表格虚拟列表按行索引（宿主 move_cursor 后调用）。
+    /// 表格不接管键事件——宿主根键路由统一处理 ↑↓/Home/End，这里只做滚动定位。
+    pub fn scroll_to_task(&self, id: i64) {
+        if let Some(index) = self.rows.iter().position(|row| row.id == id) {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+    }
+
     /// 宿主同步排序档（表头点击后由宿主回推，保证箭头与列表一致）。
     pub fn set_sort(&mut self, key: SortKey, dir: SortDir, cx: &mut Context<Self>) {
         if self.sort_key != key || self.sort_dir != dir {

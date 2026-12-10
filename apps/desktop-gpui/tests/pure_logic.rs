@@ -1618,3 +1618,18 @@ fn menu_row_width_accounts_for_detail_column() {
     assert_eq!(menu_row_width(100., None, Some(20.), false), 176.);
     assert_eq!(menu_row_width(100., Some(40.), Some(20.), true), 248.);
 }
+
+/// 退出前排程：Unix ms → WinRT DateTime（1601 元年 100ns）+ XML 转义。
+#[test]
+fn scheduled_toast_datetime_and_xml() {
+    use orbit_gpui::scheduled_toast::{scheduled_toast_xml, winrt_datetime, xml_escape};
+    // 1970-01-01T00:00:00Z = 11644473600000 ms 偏移 × 10_000。
+    assert_eq!(winrt_datetime(0), 116_444_736_000_000_000);
+    assert_eq!(
+        xml_escape(r#"a&b<c>d"e'f"#),
+        "a&amp;b&lt;c&gt;d&quot;e&apos;f"
+    );
+    let xml = scheduled_toast_xml("买 <牛奶>", "待办提醒 · 12-10 18:00");
+    assert!(xml.contains("买 &lt;牛奶&gt;"));
+    assert!(xml.contains("scenario=\"reminder\""));
+}
