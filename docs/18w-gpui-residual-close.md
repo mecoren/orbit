@@ -185,3 +185,6 @@
   性能边界；CI `gpui-shell` 仍以该命令覆盖，首次 runner 结果待外部环境。
 - **Git**：W0–W4 提交在 `main`；W5 收口提交后 `git status --short` 干净、
   `git log origin/main..HEAD` 为空。
+
+> 后续轮次：`docs/18x-gpui-final-audit-close.md`（2026-12-10/11 新一轮三路审计 46 项、
+> 功能/原语/性能三批与全量终验）。
