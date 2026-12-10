@@ -1,6 +1,7 @@
 //! 桌面端更新检查 + 下载 + 安装（与 Tauri 壳 tauri-plugin-updater 同源清单）。
 //!
-//! - 清单 = GitHub Releases 的 `latest.json`（`release.yml` 单点合成）；
+//! - 清单 = GitHub Releases 的 `latest-gpui.json`（GPUI 独立更新通道；构建期可用
+//!   `ORBIT_GPUI_UPDATE_MANIFEST` 覆盖为 `latest.json`，便于与 Tauri 通道做 A/B）；
 //! - 平台键先试 `windows-x86_64-nsis`，回落到 `windows-x86_64`；
 //! - 下载后按 minisign 公钥验签（公钥与 `tauri.conf.json` 的
 //!   `plugins.updater.pubkey` 同一把；版本号同时校验 trusted comment）；
@@ -14,7 +15,16 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde::Deserialize;
 
-const MANIFEST_URL: &str = "https://github.com/mecoren/orbit/releases/latest/download/latest.json";
+const RELEASE_BASE: &str = "https://github.com/mecoren/orbit/releases/latest/download";
+const DEFAULT_MANIFEST: &str = "latest-gpui.json";
+
+/// 更新清单 URL。GPUI 走独立清单，发版链不需要为了 GPUI 改写 Tauri 的
+/// `latest.json`；需要回退到 Tauri 通道时在构建期设置
+/// `ORBIT_GPUI_UPDATE_MANIFEST=latest.json` 即可。
+fn manifest_url() -> String {
+    let file = option_env!("ORBIT_GPUI_UPDATE_MANIFEST").unwrap_or(DEFAULT_MANIFEST);
+    format!("{RELEASE_BASE}/{file}")
+}
 /// 与 `apps/desktop/src-tauri/tauri.conf.json#plugins.updater.pubkey` 同值
 /// （发布签名密钥单一真相源在 CI Secrets；这里只放公钥）。
 pub const UPDATE_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU2OEQyQ0JCOEUyREEzNTkKUldSWm95Mk91eXlONWovS2tld08wYlhWdzZjeXErTFRQT2hSVk5vNEMxRG5MUjZpd0ZTM1BsaE0K";
@@ -83,7 +93,7 @@ pub async fn check_available() -> Result<Option<DesktopUpdate>, String> {
         .build()
         .map_err(|error| format!("初始化网络客户端失败：{error}"))?;
     let response = client
-        .get(MANIFEST_URL)
+        .get(manifest_url())
         .send()
         .await
         .map_err(|error| format!("请求更新清单失败：{error}"))?;
@@ -228,5 +238,10 @@ mod tests {
     #[test]
     fn platform_keys_cover_current_target() {
         assert!(!platform_keys().is_empty());
+    }
+
+    #[test]
+    fn manifest_defaults_to_gpui_channel() {
+        assert!(manifest_url().ends_with("/latest-gpui.json"));
     }
 }

@@ -321,6 +321,117 @@ jobs:
           retention-days: 7
 
   # ────────────────────────────────────────────────────────────────────────
+  # GPUI Windows 安装包：独立通道。构建 release exe → NSIS → minisign →
+  # 上传 Orbit-GPUI_<ver>_x64-setup.exe + .sig。不触碰 Tauri 的 latest.json。
+  # ────────────────────────────────────────────────────────────────────────
+  gpui-windows:
+    name: gpui windows installer
+    needs: [audit, ci, desktop]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: 安装依赖（Tauri signer）
+        run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@1.100.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+
+      - name: 构建 GPUI release
+        working-directory: apps/desktop-gpui
+        run: cargo build --release --locked
+
+      - name: 安装 NSIS
+        run: choco install nsis -y --no-progress
+
+      - name: 构建安装包
+        run: powershell -ExecutionPolicy Bypass -File apps/desktop-gpui/scripts/build-installer.ps1 -Exe apps/desktop-gpui/target/release/orbit-gpui.exe -OutDir apps/desktop-gpui/target/release
+
+      # runner 无交互桌面时安装器可能起不来；先留非阻断证据，稳定后再转硬门禁。
+      - name: 安装包静默安装/卸载 smoke（非阻断）
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ver = node -p "require('./apps/desktop/package.json').version"
+          $setup = "apps/desktop-gpui/target/release/Orbit-GPUI_${ver}_x64-setup.exe"
+          $dir = Join-Path $env:RUNNER_TEMP "orbit-gpui-smoke"
+          $p = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "install exit $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "orbit-gpui.exe"))) { throw "orbit-gpui.exe missing" }
+          $u = Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exit $($u.ExitCode)" }
+
+      - name: 签名安装包（minisign）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          SETUP="$(pwd)/apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x64-setup.exe"
+          pnpm --filter orbit tauri signer sign "$SETUP"
+          test -s "${SETUP}.sig"
+
+      - name: 上传 GPUI 安装包与签名
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          SETUP="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x64-setup.exe"
+          gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
+
+  publish-gpui-manifest:
+    name: 生成 GPUI 更新清单 latest-gpui.json
+    needs: [gpui-windows]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 合成并上传 latest-gpui.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ASSET="Orbit-GPUI_${VER}_x64-setup.exe"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          API="repos/{owner}/{repo}"
+          TMP=$(mktemp -d)
+          gh release download "$TAG" --pattern "${ASSET}.sig" --dir "$TMP"
+          SIG=$(tr -d '[:space:]' < "$TMP/${ASSET}.sig")
+          jq -n --arg v "$VER" --arg s "$SIG" --arg u "${BASE}/${ASSET}" \
+            '{ version: $v,
+               notes: "更多细节见 CHANGELOG.md（仓库根目录）。",
+               pub_date: (now | strftime("%Y-%m-%dT%H:%M:%S.000Z")),
+               platforms: {
+                 "windows-x86_64": { signature: $s, url: $u },
+                 "windows-x86_64-nsis": { signature: $s, url: $u }
+               } }' > latest-gpui.json
+          gh release upload "$TAG" latest-gpui.json --clobber
+
+  # ────────────────────────────────────────────────────────────────────────
   # 应用内更新清单 latest.json：单点生成，读各平台已上传的 .sig 内容合成，
   # 清单发布完成后统一清理 *.sig 资产（签名已内联，下载页不露中间文件）。
   # 资产名不做任何改名（与 tauri-action 默认产物名逐字节一致），改名会让
