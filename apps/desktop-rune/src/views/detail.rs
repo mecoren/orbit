@@ -1,12 +1,14 @@
-//! 任务详情面板（内联右侧，默认 348 宽）：头部 + 属性盒 + 描述 + 占位分区。
+//! 任务详情面板（内联右侧，默认 348 宽）：头部 + 属性 + 描述 + 标签/子任务/
+//! 评论/提醒/附件/活动流，全部读写真源都是 `orbit-core`。
 //!
 //! 几何照 GPUI `views/detail.rs`：头 `px20 pt20 pb12`、体 `px20 pt12 pb20 gap12`、
-//! 属性盒 `p12 gap6 radius8`、值按钮高 26。
+//! 属性盒 `p12 gap6 radius8`、值按钮高 26；分区标题 13 MEDIUM。
 
-use rune::{El, col, el, icon, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 use rune_kit::{TextArea, TextInput};
 
 use crate::logic;
+use crate::service::DetailData;
 use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
@@ -16,26 +18,21 @@ use crate::ui::widgets;
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let Some(id) = s.selected else {
-        return col()
-            .key("detail-empty")
-            .w(DETAILS_WIDTH)
-            .h_full()
-            .fill(p.card());
+        return empty_panel(p);
     };
-    let Some(task) = s
-        .snapshot
+    let detail = s
+        .detail_data
         .as_ref()
-        .and_then(|snap| snap.tasks.iter().find(|t| t.id == id))
-    else {
-        return col()
-            .key("detail-empty")
-            .w(DETAILS_WIDTH)
-            .h_full()
-            .fill(p.card());
+        .filter(|data| data.task_id == id)
+        .and_then(|data| data.detail.as_ref());
+    let Some(detail) = detail else {
+        return loading_panel(p, s.detail_loading);
     };
+    let task = &detail.task;
     let done = task.done != 0;
     let favorite = task.is_favorite != 0;
     let my_day = task.my_day_date == Some(logic::local_today_zero());
+    let today = logic::local_today_zero();
 
     let header = row()
         .key("detail-header")
@@ -57,7 +54,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(
             TextInput::new(&s.detail_title)
                 .plain()
-                .width(Some(160.0))
+                .width(Some(150.0))
                 .height(32.0)
                 .text_style(theme::TEXT_DETAIL_TITLE)
                 .on_edit(|s: &mut State| &mut s.detail_title)
@@ -83,6 +80,14 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         ))
         .child(widgets::icon_button_small(
             p,
+            "detail-duplicate",
+            &icons::COPY,
+            "复制任务",
+            false,
+            move |s: &mut State| s.duplicate_task(id),
+        ))
+        .child(widgets::icon_button_small(
+            p,
             "detail-delete",
             &icons::TRASH_2,
             "删除",
@@ -98,7 +103,69 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.close_detail(),
         ));
 
-    let today = logic::local_today_zero();
+    let body = col()
+        .key("detail-scroll")
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .px(SPACE_XXL)
+        .pt(SPACE_LG)
+        .pb(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(properties(s, p, id, task, today, kit))
+        .child(description(s, p, kit))
+        .child(labels_section(s, p, detail, kit))
+        .child(subtasks_section(s, p, detail, kit))
+        .child(reminders_section(s, p, detail, kit))
+        .child(attachments_section(s, p, s.detail_data.as_ref()))
+        .child(comments_section(s, p, detail, kit))
+        .child(activity_section(s, p, s.detail_data.as_ref()));
+
+    col()
+        .key("detail-panel")
+        .w(DETAILS_WIDTH)
+        .h_full()
+        .fill(p.card())
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke)
+        .child(header)
+        .child(body)
+        .on_drop_files(|s: &mut State, files, _| s.add_attachments(files))
+}
+
+fn empty_panel(p: &Palette) -> El {
+    col()
+        .key("detail-empty")
+        .w(DETAILS_WIDTH)
+        .h_full()
+        .fill(p.card())
+}
+
+fn loading_panel(p: &Palette, loading: bool) -> El {
+    col()
+        .key("detail-loading")
+        .w(DETAILS_WIDTH)
+        .h_full()
+        .fill(p.card())
+        .center()
+        .child(
+            text(if loading {
+                "正在装载详情…"
+            } else {
+                "选择一条任务查看详情"
+            })
+            .font(theme::TEXT_SMALL)
+            .color(p.faint),
+        )
+}
+
+fn properties(
+    s: &State,
+    p: &Palette,
+    id: i64,
+    task: &orbit_core::models::business::TodoTask,
+    today: i64,
+    kit: &rune_kit::Kit,
+) -> El {
     let (due_text, overdue) = logic::due_label(task.due_date, today);
     let priority = task.priority.clamp(0, 5);
     let project = task.project_id.and_then(|pid| {
@@ -111,8 +178,9 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let project_name = project
         .map(|p| p.title.clone())
         .unwrap_or_else(|| "未分组".to_string());
+    let repeat = logic::repeat_label(task.repeat_mode, task.repeat_weekdays);
 
-    let properties = col()
+    let mut box_ = col()
         .key("detail-properties")
         .w_full()
         .padding(SPACE_LG)
@@ -133,19 +201,11 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             "截止",
             &due_text,
             if overdue { p.danger } else { p.ink },
-            move |s: &mut State| s.set_due(id, Some(today_plus(1))),
-        ))
-        .child(prop_row(
-            p,
-            &icons::FOLDER,
-            "项目",
-            &project_name,
-            p.ink,
             |_: &mut State| {},
         ))
         .child(
             row()
-                .key("detail-due-actions")
+                .key("detail-due-quick")
                 .w_full()
                 .gap(SPACE_SM)
                 .center_y()
@@ -163,17 +223,119 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 ))
                 .child(small_action(
                     p,
+                    "due-week",
+                    "下周",
+                    move |s: &mut State| s.set_due(id, Some(today_plus(7))),
+                ))
+                .child(small_action(
+                    p,
                     "due-clear",
-                    "清除日期",
+                    "清除",
                     move |s: &mut State| s.set_due(id, None),
                 )),
-        );
+        )
+        .child(
+            row()
+                .key("detail-due-input")
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(icon(&icons::CALENDAR, ICON_XS).color(p.faint))
+                .child(
+                    TextInput::new(&s.due_input)
+                        .placeholder("自定义日期时间，如 2026-12-31 18:00")
+                        .plain()
+                        .width(None)
+                        .height(26.0)
+                        .on_edit(|s: &mut State| &mut s.due_input)
+                        .on_submit(|s: &mut State, _| s.set_due_from_input())
+                        .build(kit),
+                ),
+        )
+        .child(prop_row(
+            p,
+            &icons::FOLDER,
+            "项目",
+            &project_name,
+            p.ink,
+            |s: &mut State| s.detail_project_open = !s.detail_project_open,
+        ))
+        .child(prop_row(
+            p,
+            &icons::REPEAT,
+            "重复",
+            repeat,
+            if task.repeat_mode > 0 {
+                p.accent
+            } else {
+                p.muted
+            },
+            move |s: &mut State| s.cycle_repeat(),
+        ));
 
-    let description = col()
+    if s.detail_project_open
+        && let Some(snapshot) = &s.snapshot
+    {
+        let mut list = col().key("detail-projects").w_full().gap(2.0).pt(SPACE_XS);
+        list = list.child(project_pick_row(p, "未分组", None, task.project_id, None));
+        for proj in snapshot.projects.iter().take(200) {
+            list = list.child(project_pick_row(
+                p,
+                &proj.title,
+                Some(proj.id),
+                task.project_id,
+                Some(parse_hex(&proj.hex_color, p.accent)),
+            ));
+        }
+        box_ = box_.child(list);
+    }
+    box_
+}
+
+fn project_pick_row(
+    p: &Palette,
+    title: &str,
+    id: Option<i64>,
+    current: Option<i64>,
+    dot: Option<Color>,
+) -> El {
+    let active = current == id;
+    row()
+        .key(format!("detail-project-{title}"))
+        .role("button")
+        .label(title.to_string())
+        .w_full()
+        .h(26.0)
+        .px(SPACE_SM)
+        .gap(SPACE_SM)
+        .center_y()
+        .radius(RADIUS)
+        .fill(if active {
+            p.accent_soft()
+        } else {
+            widgets::NONE
+        })
+        .hover(p.hover)
+        .on_press(move |s: &mut State| s.set_task_project(id))
+        .child(match dot {
+            Some(color) => icon(&icons::FOLDER, ICON_XS).color(color),
+            None => icon(&icons::INBOX, ICON_XS).color(p.faint),
+        })
+        .child(
+            text(title.to_string())
+                .font(theme::TEXT_SMALL)
+                .color(if active { p.accent } else { p.muted })
+                .grow(1.0)
+                .truncate(),
+        )
+}
+
+fn description(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
+    col()
         .key("detail-description")
         .w_full()
         .gap(SPACE_SM)
-        .child(section_title(p, &icons::SQUARE_PEN, "描述"))
+        .child(section_title(p, &icons::SQUARE_PEN, "描述", None))
         .child(
             TextArea::new(&s.detail_desc)
                 .plain()
@@ -183,42 +345,454 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 .on_edit(|s: &mut State| &mut s.detail_desc)
                 .on_blur(|s: &mut State, _| s.save_detail())
                 .build(kit),
-        );
-
-    let meta = col()
-        .key("detail-meta")
-        .w_full()
-        .gap(SPACE_LG)
-        .child(section_title(p, &icons::LIST_TODO, "子任务"))
-        .child(hint(p, "暂无子任务"))
-        .child(section_title(p, &icons::BELL, "提醒"))
-        .child(hint(p, "无提醒"))
-        .child(section_title(p, &icons::LAYERS, "标签"))
-        .child(hint(p, "暂无标签"))
-        .child(section_title(p, &icons::ELLIPSIS, "评论"))
-        .child(hint(p, "暂无评论"));
-
-    col()
-        .key("detail-panel")
-        .w(DETAILS_WIDTH)
-        .h_full()
-        .fill(p.card())
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke)
-        .child(header)
-        .child(
-            col()
-                .key("detail-scroll")
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .px(SPACE_XXL)
-                .pt(SPACE_LG)
-                .pb(SPACE_XXL)
-                .gap(SPACE_LG)
-                .child(properties)
-                .child(description)
-                .child(meta),
         )
+}
+
+fn labels_section(
+    s: &State,
+    p: &Palette,
+    detail: &orbit_core::api::todo_api::TodoTaskDetail,
+    kit: &rune_kit::Kit,
+) -> El {
+    let mut attached = row().w_full().gap(SPACE_XS);
+    if detail.labels.is_empty() {
+        attached = attached.child(text("暂无标签").font(theme::TEXT_XS).color(p.faint));
+    }
+    for item in &detail.labels {
+        let label_id = item.label.id;
+        let color = parse_hex(&item.label.hex_color, p.accent);
+        attached = attached.child(
+            row()
+                .key(format!("detail-label-{}", label_id))
+                .h(20.0)
+                .px(SPACE_SM)
+                .gap(SPACE_XS)
+                .center_y()
+                .radius(RADIUS_PILL)
+                .fill(p.hover)
+                .on_press(move |s: &mut State| s.toggle_task_label(label_id))
+                .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+                .child(
+                    text(item.label.title.clone())
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.muted),
+                )
+                .child(icon(&icons::X, 10.0).color(p.faint)),
+        );
+    }
+
+    let mut section = col()
+        .key("detail-labels")
+        .w_full()
+        .gap(SPACE_SM)
+        .child(section_title(
+            p,
+            &icons::TAG,
+            "标签",
+            Some((
+                "detail-labels-toggle",
+                if s.detail_labels_open {
+                    "收起"
+                } else {
+                    "选择"
+                },
+                |s: &mut State| s.detail_labels_open = !s.detail_labels_open,
+            )),
+        ))
+        .child(attached)
+        .child(
+            row()
+                .key("detail-label-add")
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    TextInput::new(&s.label_input)
+                        .placeholder("新建标签，回车添加")
+                        .plain()
+                        .width(None)
+                        .height(26.0)
+                        .on_edit(|s: &mut State| &mut s.label_input)
+                        .on_submit(|s: &mut State, _| s.create_and_attach_label())
+                        .build(kit),
+                ),
+        );
+    if s.detail_labels_open {
+        let mut picker = col()
+            .key("detail-label-picker")
+            .w_full()
+            .gap(2.0)
+            .pt(SPACE_XS);
+        let linked: Vec<i64> = detail.labels.iter().map(|l| l.label.id).collect();
+        let labels = s
+            .snapshot
+            .as_ref()
+            .map(|s| s.labels.as_slice())
+            .unwrap_or(&[]);
+        for label in labels {
+            let id = label.id;
+            let on = linked.contains(&id);
+            picker = picker.child(
+                row()
+                    .key(format!("detail-label-pick-{id}"))
+                    .role("checkbox")
+                    .label(label.title.clone())
+                    .checked(on)
+                    .w_full()
+                    .h(26.0)
+                    .px(SPACE_SM)
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .radius(RADIUS)
+                    .fill(if on { p.accent_soft() } else { widgets::NONE })
+                    .hover(p.hover)
+                    .on_press(move |s: &mut State| s.toggle_task_label(id))
+                    .child(
+                        icon(if on { &icons::CHECK } else { &icons::SQUARE }, ICON_XS)
+                            .color(if on { p.accent } else { p.faint }),
+                    )
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(parse_hex(&label.hex_color, p.accent)),
+                    )
+                    .child(
+                        text(label.title.clone())
+                            .font(theme::TEXT_SMALL)
+                            .color(if on { p.accent } else { p.muted })
+                            .grow(1.0),
+                    ),
+            );
+        }
+        section = section.child(picker);
+    }
+    section
+}
+
+fn subtasks_section(
+    s: &State,
+    p: &Palette,
+    detail: &orbit_core::api::todo_api::TodoTaskDetail,
+    kit: &rune_kit::Kit,
+) -> El {
+    let done = detail.subtasks.iter().filter(|t| t.done != 0).count();
+    let mut list = col().key("detail-subtasks").w_full().gap(2.0);
+    for item in &detail.subtasks {
+        let id = item.id;
+        let is_done = item.done != 0;
+        list = list.child(
+            row()
+                .key(format!("detail-subtask-{id}"))
+                .w_full()
+                .h(28.0)
+                .gap(SPACE_SM)
+                .center_y()
+                .child(widgets::checkbox(
+                    p,
+                    format!("subtask-check-{id}"),
+                    is_done,
+                    format!("完成 {}", item.title),
+                    None,
+                    move |s: &mut State| s.toggle_subtask(id, !is_done),
+                ))
+                .child(
+                    text(item.title.clone())
+                        .font(theme::TEXT_SMALL)
+                        .color(if is_done { p.faint } else { p.ink })
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("subtask-del-{id}"),
+                    &icons::X,
+                    "删除子任务",
+                    false,
+                    move |s: &mut State| s.delete_subtask(id),
+                )),
+        );
+    }
+    if detail.subtasks.is_empty() {
+        list = list.child(
+            text("暂无子任务")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .pl(SPACE_XS),
+        );
+    }
+    col()
+        .key("detail-subtasks-section")
+        .w_full()
+        .gap(SPACE_SM)
+        .child(section_title(p, &icons::LIST_TODO, "子任务", None))
+        .child(
+            text(format!("{done}/{}", detail.subtasks.len()))
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        )
+        .child(list)
+        .child(
+            TextInput::new(&s.subtask_input)
+                .placeholder("添加子任务，回车确认")
+                .plain()
+                .width(None)
+                .height(26.0)
+                .on_edit(|s: &mut State| &mut s.subtask_input)
+                .on_submit(|s: &mut State, _| s.add_subtask())
+                .build(kit),
+        )
+}
+
+fn reminders_section(
+    s: &State,
+    p: &Palette,
+    detail: &orbit_core::api::todo_api::TodoTaskDetail,
+    kit: &rune_kit::Kit,
+) -> El {
+    let now = chrono::Local::now().timestamp_millis();
+    let mut list = col().key("detail-reminders").w_full().gap(2.0);
+    for item in &detail.reminders {
+        let id = item.id;
+        list = list.child(
+            row()
+                .key(format!("detail-reminder-{id}"))
+                .w_full()
+                .h(26.0)
+                .px(SPACE_SM)
+                .gap(SPACE_SM)
+                .center_y()
+                .child(icon(&icons::BELL, ICON_XS).color(p.warn))
+                .child(
+                    text(logic::format_relative(item.remind_at, now))
+                        .font(theme::TEXT_SMALL)
+                        .color(p.ink),
+                )
+                .child(
+                    text(logic::format_local_datetime(item.remind_at))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .grow(1.0),
+                )
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("reminder-del-{id}"),
+                    &icons::X,
+                    "删除提醒",
+                    false,
+                    move |s: &mut State| s.delete_reminder(id),
+                )),
+        );
+    }
+    if detail.reminders.is_empty() {
+        list = list.child(
+            text("无提醒")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .pl(SPACE_XS),
+        );
+    }
+    col()
+        .key("detail-reminders-section")
+        .w_full()
+        .gap(SPACE_SM)
+        .child(section_title(p, &icons::BELL, "提醒", None))
+        .child(list)
+        .child(
+            TextInput::new(&s.reminder_input)
+                .placeholder("提醒时间，如 2026-12-31 09:00（空 = 1 小时后）")
+                .plain()
+                .width(None)
+                .height(26.0)
+                .on_edit(|s: &mut State| &mut s.reminder_input)
+                .on_submit(|s: &mut State, _| s.add_reminder())
+                .build(kit),
+        )
+}
+
+fn attachments_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
+    let mut list = col().key("detail-attachments").w_full().gap(2.0);
+    let attachments = data.map(|d| d.attachments.as_slice()).unwrap_or(&[]);
+    for item in attachments {
+        let link_id = item.link_id;
+        let hash = item.hash.clone();
+        let name = item.original_name.clone();
+        list = list.child(
+            row()
+                .key(format!("detail-attachment-{link_id}"))
+                .w_full()
+                .h(28.0)
+                .px(SPACE_SM)
+                .gap(SPACE_SM)
+                .center_y()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.open_attachment(hash.clone(), name.clone()))
+                .child(icon(&icons::PAPERCLIP, ICON_XS).color(p.muted))
+                .child(
+                    text(item.original_name.clone())
+                        .font(theme::TEXT_SMALL)
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    text(format_bytes(item.size_bytes))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                )
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("attachment-del-{link_id}"),
+                    &icons::X,
+                    "移除附件",
+                    false,
+                    move |s: &mut State| s.remove_attachment(link_id),
+                )),
+        );
+    }
+    if attachments.is_empty() {
+        list = list.child(
+            text("把文件拖到详情面板即可添加附件")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .pl(SPACE_XS),
+        );
+    }
+    let _ = s;
+    col()
+        .key("detail-attachments-section")
+        .w_full()
+        .gap(SPACE_SM)
+        .child(section_title(p, &icons::PAPERCLIP, "附件", None))
+        .child(list)
+}
+
+fn comments_section(
+    s: &State,
+    p: &Palette,
+    detail: &orbit_core::api::todo_api::TodoTaskDetail,
+    kit: &rune_kit::Kit,
+) -> El {
+    let now = chrono::Local::now().timestamp_millis();
+    let mut list = col().key("detail-comments").w_full().gap(SPACE_SM);
+    for item in &detail.comments {
+        let id = item.id;
+        list = list.child(
+            row()
+                .key(format!("detail-comment-{id}"))
+                .w_full()
+                .gap(SPACE_SM)
+                .child(el().size(1.0, 26.0).fill(p.stroke))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text(item.content.clone())
+                                .font(theme::TEXT_SMALL)
+                                .color(p.ink)
+                                .wrap(),
+                        )
+                        .child(
+                            text(logic::format_relative(item.created_at, now))
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.faint),
+                        ),
+                )
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("comment-del-{id}"),
+                    &icons::X,
+                    "删除评论",
+                    false,
+                    move |s: &mut State| s.delete_comment(id),
+                )),
+        );
+    }
+    if detail.comments.is_empty() {
+        list = list.child(
+            text("暂无评论")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .pl(SPACE_XS),
+        );
+    }
+    col()
+        .key("detail-comments-section")
+        .w_full()
+        .gap(SPACE_SM)
+        .child(section_title(p, &icons::MESSAGE_SQUARE, "评论", None))
+        .child(list)
+        .child(
+            TextInput::new(&s.comment_input)
+                .placeholder("添加评论，回车提交")
+                .plain()
+                .width(None)
+                .height(26.0)
+                .on_edit(|s: &mut State| &mut s.comment_input)
+                .on_submit(|s: &mut State, _| s.add_comment())
+                .build(kit),
+        )
+}
+
+fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
+    let now = chrono::Local::now().timestamp_millis();
+    let mut list = col().key("detail-activity").w_full().gap(2.0);
+    let rows = data.map(|d| d.activity.as_slice()).unwrap_or(&[]);
+    for item in rows.iter().take(10) {
+        list = list.child(
+            row()
+                .key(format!("activity-{}", item.id))
+                .w_full()
+                .h(22.0)
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text(activity_label(&item.action))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.muted)
+                        .w(72.0),
+                )
+                .child(
+                    text(logic::format_relative(item.created_at, now))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .grow(1.0),
+                ),
+        );
+    }
+    if rows.is_empty() {
+        list = list.child(text("暂无活动记录").font(theme::TEXT_XS).color(p.faint));
+    }
+    let _ = s;
+    col()
+        .key("detail-activity-section")
+        .w_full()
+        .gap(SPACE_SM)
+        .pt(SPACE_SM)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(section_title(p, &icons::CLOCK, "活动", None))
+        .child(list)
+}
+
+fn activity_label(action: &str) -> &'static str {
+    match action {
+        "create" => "创建",
+        "update" => "更新",
+        "complete" => "完成",
+        "uncomplete" => "取消完成",
+        "delete" => "删除",
+        "restore" => "恢复",
+        "subtask_add" => "子任务",
+        "subtask_delete" => "删子任务",
+        "comment_add" => "评论",
+        "comment_delete" => "删评论",
+        "reminder_add" => "提醒",
+        "reminder_delete" => "删提醒",
+        "attachment_delete" => "删附件",
+        _ => "操作",
+    }
 }
 
 fn prop_row(
@@ -235,7 +809,7 @@ fn prop_row(
         .gap(SPACE_SM)
         .center_y()
         .child(icon(ic, ICON_XS).color(p.muted))
-        .child(text(label).font(theme::TEXT_XS).color(p.muted).w(52.0))
+        .child(text(label).font(theme::TEXT_XS).color(p.muted).w(40.0))
         .child(
             el().key(format!("prop-value-{label}"))
                 .h(26.0)
@@ -272,22 +846,58 @@ fn small_action(
         .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
 }
 
-fn section_title(p: &Palette, ic: &'static rune::Icon, label: &'static str) -> El {
-    row()
+#[allow(clippy::type_complexity)] // 原语签名：标题按钮（key/文案/动作）
+fn section_title(
+    p: &Palette,
+    ic: &'static rune::Icon,
+    label: &'static str,
+    action: Option<(&'static str, &'static str, fn(&mut State))>,
+) -> El {
+    let mut r = row()
         .key(format!("detail-section-{label}"))
+        .w_full()
         .gap(SPACE_SM)
         .center_y()
         .child(icon(ic, ICON_SM).color(p.muted))
         .child(text(label).font(theme::TEXT_SMALL_MEDIUM).color(p.muted))
-}
-
-fn hint(p: &Palette, label: &'static str) -> El {
-    text(label)
-        .font(theme::TEXT_XS)
-        .color(p.faint)
-        .pl(SPACE_XXL)
+        .child(el().grow(1.0));
+    if let Some((key, text_label, f)) = action {
+        r = r.child(
+            el().key(key)
+                .role("button")
+                .label(text_label)
+                .h(20.0)
+                .px(SPACE_SM)
+                .center()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(f)
+                .child(text(text_label).font(theme::TEXT_CAPTION).color(p.faint)),
+        );
+    }
+    r
 }
 
 fn today_plus(days: i64) -> i64 {
     logic::day_start(logic::local_today_zero()) + days * 86_400_000 + 18 * 3_600_000
+}
+
+fn parse_hex(raw: &str, fallback: Color) -> Color {
+    let raw = raw.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return fallback;
+    }
+    u32::from_str_radix(raw, 16)
+        .map(theme::rgb)
+        .unwrap_or(fallback)
+}
+
+fn format_bytes(bytes: i64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
 }

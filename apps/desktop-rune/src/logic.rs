@@ -599,3 +599,88 @@ mod quick_tests {
         assert_eq!(p.priority, 0);
     }
 }
+
+/// 解析本地时间文本 `YYYY-MM-DD HH:mm` / `YYYY-MM-DD`（缺时刻按 18:00）。
+pub fn parse_local_datetime(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let formats = ["%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M"];
+    for fmt in formats {
+        if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, fmt) {
+            return Local
+                .from_local_datetime(&dt)
+                .single()
+                .map(|dt| dt.timestamp_millis());
+        }
+    }
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        let dt = date.and_hms_opt(18, 0, 0)?;
+        return Local
+            .from_local_datetime(&dt)
+            .single()
+            .map(|dt| dt.timestamp_millis());
+    }
+    None
+}
+
+pub fn format_local_datetime(ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "—".to_string())
+}
+
+/// 相对时间：刚刚 / N 分钟前 / N 小时前 / M月d日。
+pub fn format_relative(ms: i64, now: i64) -> String {
+    let delta = now.saturating_sub(ms);
+    if delta < 60_000 {
+        "刚刚".to_string()
+    } else if delta < 3_600_000 {
+        format!("{} 分钟前", delta / 60_000)
+    } else if delta < 86_400_000 {
+        format!("{} 小时前", delta / 3_600_000)
+    } else {
+        Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .map(|dt| format!("{}月{}日", dt.month(), dt.day()))
+            .unwrap_or_else(|| "更早".to_string())
+    }
+}
+
+/// 重复档位：`(mode, after, weekdays)` 的下一档（详情点行循环）。
+pub fn next_repeat_preset(current: (i32, i64, i32)) -> (i32, i64, i32) {
+    let today_weekday = Local::now().weekday().num_days_from_monday() as i32;
+    match current.0 {
+        0 => (1, 1, 0),
+        1 => (2, 1, 1 << today_weekday),
+        2 => {
+            if current.2 == 0b11111 {
+                (3, 1, 0)
+            } else {
+                (2, 1, 0b11111)
+            }
+        }
+        3 => (4, 1, 0),
+        _ => (0, 1, 0),
+    }
+}
+
+pub fn repeat_label(mode: i32, weekdays: i32) -> &'static str {
+    match mode {
+        1 => "每天",
+        2 => {
+            if weekdays == 0b11111 {
+                "工作日"
+            } else {
+                "每周"
+            }
+        }
+        3 => "每月",
+        4 => "每年",
+        _ => "不重复",
+    }
+}

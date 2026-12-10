@@ -170,6 +170,16 @@ pub struct State {
     pub password: TextEdit,
     pub detail_title: TextEdit,
     pub detail_desc: TextEdit,
+    /// 详情面板的关联输入与按需装载结果。
+    pub subtask_input: TextEdit,
+    pub comment_input: TextEdit,
+    pub label_input: TextEdit,
+    pub reminder_input: TextEdit,
+    pub due_input: TextEdit,
+    pub detail_data: Option<service::DetailData>,
+    pub detail_loading: bool,
+    pub detail_project_open: bool,
+    pub detail_labels_open: bool,
 
     pub project_filter: Option<Option<i64>>,
     pub hide_completed: bool,
@@ -217,6 +227,15 @@ impl Default for State {
             password: TextEdit::new(""),
             detail_title: TextEdit::new(""),
             detail_desc: TextEdit::new(""),
+            subtask_input: TextEdit::new(""),
+            comment_input: TextEdit::new(""),
+            label_input: TextEdit::new(""),
+            reminder_input: TextEdit::new(""),
+            due_input: TextEdit::new(""),
+            detail_data: None,
+            detail_loading: false,
+            detail_project_open: false,
+            detail_labels_open: false,
             project_filter: None,
             hide_completed: false,
             calendar_month: 0,
@@ -372,16 +391,34 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let detail_id = if self.detail_open {
+            self.selected
+        } else {
+            None
+        };
         if let (Some(rt), Some(tx), Some(w)) =
             (self.rt.clone(), self.tx.clone(), self.waker.clone())
         {
             self.busy = true;
             service::kick(&rt, &tx, &w, async move {
                 match fut.await {
-                    Ok(()) => match service::load_snapshot(&pool).await {
-                        Ok(snapshot) => Msg::Snapshot(Box::new(snapshot)),
-                        Err(e) => Msg::Error(e),
-                    },
+                    Ok(()) => {
+                        let snapshot = service::load_snapshot(&pool).await;
+                        if let Some(id) = detail_id {
+                            let detail = service::load_detail(&pool, id).await;
+                            return match (snapshot, detail) {
+                                (Ok(snapshot), Ok(data)) => Msg::DetailAndSnapshot {
+                                    data: Box::new(data),
+                                    snapshot: Box::new(snapshot),
+                                },
+                                (Err(e), _) | (_, Err(e)) => Msg::Error(e),
+                            };
+                        }
+                        match snapshot {
+                            Ok(snapshot) => Msg::Snapshot(Box::new(snapshot)),
+                            Err(e) => Msg::Error(e),
+                        }
+                    }
                     Err(e) => Msg::Error(e),
                 }
             });
@@ -569,13 +606,321 @@ impl State {
         let description = task.description.clone().unwrap_or_default();
         self.detail_title = TextEdit::new(title);
         self.detail_desc = TextEdit::new(description);
+        self.subtask_input = TextEdit::new("");
+        self.comment_input = TextEdit::new("");
+        self.label_input = TextEdit::new("");
+        self.reminder_input = TextEdit::new("");
+        self.due_input = TextEdit::new("");
+        self.detail_data = None;
+        self.detail_project_open = false;
+        self.detail_labels_open = false;
         self.selected = Some(id);
         self.detail_open = true;
+        self.load_detail(id);
+    }
+
+    /// 装载当前详情（切换任务时丢弃旧结果由 apply 校验 task_id）。
+    pub fn load_detail(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.detail_loading = true;
+        self.spawn(async move {
+            match service::load_detail(&pool, id).await {
+                Ok(data) => Msg::Detail(Box::new(data)),
+                Err(e) => Msg::Error(e),
+            }
+        });
     }
 
     pub fn close_detail(&mut self) {
         self.detail_open = false;
         self.selected = None;
+        self.detail_data = None;
+        self.detail_project_open = false;
+        self.detail_labels_open = false;
+    }
+
+    // ── 详情关联写路径 ──────────────────────────────────────────────────────
+
+    /// 详情写路径：成功后同时重载详情包与首屏快照。
+    fn spawn_detail_write<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.busy = true;
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => {
+                    let detail = service::load_detail(&pool, task_id).await;
+                    let snapshot = service::load_snapshot(&pool).await;
+                    match (detail, snapshot) {
+                        (Ok(data), Ok(snapshot)) => Msg::DetailAndSnapshot {
+                            data: Box::new(data),
+                            snapshot: Box::new(snapshot),
+                        },
+                        (Err(e), _) | (_, Err(e)) => Msg::Error(e),
+                    }
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    pub fn toggle_task_label(&mut self, label_id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let linked = self
+            .detail_data
+            .as_ref()
+            .and_then(|d| d.detail.as_ref())
+            .is_some_and(|d| d.labels.iter().any(|l| l.label.id == label_id));
+        self.spawn_detail_write(async move {
+            service::toggle_task_label(&pool, task_id, label_id, linked).await
+        });
+    }
+
+    /// 详情「新建标签」：回车创建并立即挂到当前任务。
+    pub fn create_and_attach_label(&mut self) {
+        let title = self.label_input.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        self.label_input = TextEdit::new("");
+        self.spawn_detail_write(async move {
+            let palette = ["#3b82f6", "#f59e0b", "#ef4444", "#10b981", "#8b5cf6"];
+            let color = palette[(task_id as usize) % palette.len()].to_string();
+            let label_id = service::create_label(&pool, title, Some(color)).await?;
+            service::toggle_task_label(&pool, task_id, label_id, false).await
+        });
+    }
+
+    pub fn add_subtask(&mut self) {
+        let title = self.subtask_input.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        self.subtask_input = TextEdit::new("");
+        self.spawn_detail_write(
+            async move { service::create_subtask(&pool, task_id, title).await },
+        );
+    }
+
+    pub fn toggle_subtask(&mut self, id: i64, done: bool) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move { service::toggle_subtask(&pool, id, done).await });
+    }
+
+    pub fn delete_subtask(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move { service::delete_subtask(&pool, id).await });
+    }
+
+    pub fn add_comment(&mut self) {
+        let content = self.comment_input.text.trim().to_string();
+        if content.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        self.comment_input = TextEdit::new("");
+        self.spawn_detail_write(
+            async move { service::create_comment(&pool, task_id, content).await },
+        );
+    }
+
+    pub fn delete_comment(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move { service::delete_comment(&pool, id).await });
+    }
+
+    /// 提醒：输入 `YYYY-MM-DD HH:mm`，空则默认 1 小时后。
+    pub fn add_reminder(&mut self) {
+        let raw = self.reminder_input.text.trim().to_string();
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let remind_at = logic::parse_local_datetime(&raw)
+            .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000);
+        self.reminder_input = TextEdit::new("");
+        self.spawn_detail_write(async move {
+            service::create_reminder(&pool, task_id, remind_at).await
+        });
+    }
+
+    pub fn delete_reminder(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move { service::delete_reminder(&pool, id).await });
+    }
+
+    /// 详情日期：输入 `YYYY-MM-DD HH:mm`；空 = 清除。
+    pub fn set_due_from_input(&mut self) {
+        let raw = self.due_input.text.trim().to_string();
+        let due = logic::parse_local_datetime(&raw);
+        let Some(id) = self.selected else {
+            return;
+        };
+        self.set_due(id, due);
+        self.due_input = TextEdit::new("");
+    }
+
+    /// 重复档位循环：无 → 每天 → 每周 → 工作日 → 每月 → 每年。
+    pub fn cycle_repeat(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let current = self
+            .detail_data
+            .as_ref()
+            .and_then(|d| d.detail.as_ref())
+            .map(|d| {
+                (
+                    d.task.repeat_mode,
+                    d.task.repeat_after,
+                    d.task.repeat_weekdays,
+                )
+            })
+            .unwrap_or((0, 1, 0));
+        let (mode, after, weekdays) = logic::next_repeat_preset(current);
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move {
+            service::set_repeat(&pool, id, mode, after, weekdays).await
+        });
+    }
+
+    pub fn set_task_project(&mut self, project_id: Option<i64>) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        self.detail_project_open = false;
+        self.set_project_for_task(id, project_id);
+    }
+
+    /// 复制任务（字段与子任务由 core 克隆，完成态重置）。
+    pub fn duplicate_task(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_write(async move { service::duplicate_task(&pool, id).await.map(|_| ()) });
+    }
+
+    pub fn add_attachments(&mut self, paths: &[std::path::PathBuf]) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let paths = paths.to_vec();
+        self.spawn_detail_write(async move {
+            for path in paths {
+                if !path.is_file() {
+                    continue;
+                }
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "附件".to_string());
+                service::add_attachment_from_path(&pool, &data_dir, task_id, name, path).await?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn remove_attachment(&mut self, link_id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move { service::remove_attachment(&pool, link_id).await });
+    }
+
+    /// 打开附件：先流式导出到数据目录 `preview/` 再交系统程序。
+    pub fn open_attachment(&mut self, hash: String, name: String) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let dir = self.data_dir.join("preview");
+        let _ = std::fs::create_dir_all(&dir);
+        let target = dir.join(sanitize_file_name(&name));
+        let Some(rt) = self.rt.clone() else {
+            return;
+        };
+        let Some(tx) = self.tx.clone() else {
+            return;
+        };
+        let Some(w) = self.waker.clone() else {
+            return;
+        };
+        let open_target = target.clone();
+        service::kick(&rt, &tx, &w, async move {
+            match service::export_attachment(&pool, &dir, &hash, &target).await {
+                Ok(()) => {
+                    let _ = rune::open_path(&open_target);
+                    Msg::Reloading
+                }
+                Err(e) => Msg::Error(e),
+            }
+        });
+    }
+
+    fn set_project_for_task(&mut self, id: i64, project_id: Option<i64>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let Some(task) = self.task_mut(id) {
+            task.project_id = project_id;
+        }
+        if let Some(data) = &mut self.detail_data
+            && let Some(detail) = &mut data.detail
+        {
+            detail.task.project_id = project_id;
+        }
+        self.rebuild_rows();
+        self.spawn_write(async move { service::set_project(&pool, id, project_id).await });
     }
 
     /// 详情头部/描述落库（标题空则回滚）。
@@ -645,7 +990,29 @@ impl State {
                 self.trash = tasks;
                 self.busy = false;
             }
+            Msg::Detail(data) => {
+                if self.selected == Some(data.task_id) {
+                    self.detail_data = Some(*data);
+                }
+                self.detail_loading = false;
+                self.busy = false;
+            }
+            Msg::DetailAndSnapshot { data, snapshot } => {
+                if self.selected == Some(data.task_id) {
+                    self.detail_data = Some(*data);
+                }
+                self.snapshot = Some(*snapshot);
+                self.detail_loading = false;
+                self.busy = false;
+                self.error = None;
+                self.rebuild_rows();
+            }
         }
+    }
+
+    /// 详情/附件导出用：去掉路径分隔符与 Windows 非法字符。
+    pub fn preview_path_for(name: &str) -> String {
+        sanitize_file_name(name)
     }
 
     /// 手动重载首屏（Ctrl+R / 刷新钮）。
@@ -894,4 +1261,28 @@ pub fn save_prefs(s: &State) {
     prefs.hide_completed = Some(s.hide_completed);
     prefs.sidebar_collapsed = Some(s.sidebar_collapsed);
     crate::settings::save(&s.data_dir, &prefs);
+}
+
+/// 文件名清洗（预览导出用；仅取最后一段并替换非法字符）。
+pub fn sanitize_file_name(name: &str) -> String {
+    let base = name
+        .rsplit(['/', std::path::MAIN_SEPARATOR])
+        .next()
+        .unwrap_or(name)
+        .trim();
+    let out: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        "attachment".to_string()
+    } else {
+        out
+    }
 }

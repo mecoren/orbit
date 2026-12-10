@@ -93,4 +93,96 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.quick, crate::state::QuickView::Week);
     }
+
+    /// 详情面板：真实库写入标签/子任务/评论/提醒后，六个分区全部渲染。
+    #[test]
+    fn detail_panel_renders_all_sections() {
+        use orbit_core::db::{lifecycle, pool::init_pool_unencrypted};
+        use orbit_core::models::business::TodoTaskCreateInput;
+
+        let dir = std::env::temp_dir().join(format!("orbit-rune-detail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let pool = tokio_rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let task = tokio_rt
+            .block_on(orbit_core::api::business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "详情渲染".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let label = tokio_rt
+            .block_on(crate::service::create_label(
+                &pool,
+                "工作".to_string(),
+                Some("#3b82f6".to_string()),
+            ))
+            .expect("label");
+        tokio_rt
+            .block_on(crate::service::toggle_task_label(
+                &pool, task.id, label, false,
+            ))
+            .expect("attach");
+        tokio_rt
+            .block_on(crate::service::create_subtask(
+                &pool,
+                task.id,
+                "子任务".to_string(),
+            ))
+            .expect("subtask");
+        tokio_rt
+            .block_on(crate::service::create_comment(
+                &pool,
+                task.id,
+                "评论".to_string(),
+            ))
+            .expect("comment");
+        tokio_rt
+            .block_on(crate::service::create_reminder(
+                &pool,
+                task.id,
+                crate::logic::local_today_zero() + 3_600_000,
+            ))
+            .expect("reminder");
+        let snapshot = tokio_rt
+            .block_on(crate::service::load_snapshot(&pool))
+            .expect("snapshot");
+        let detail = tokio_rt
+            .block_on(crate::service::load_detail(&pool, task.id))
+            .expect("detail");
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.selected = Some(task.id);
+        state.detail_open = true;
+        state.detail_data = Some(detail);
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "detail-panel",
+            "detail-properties",
+            "detail-description",
+            "detail-labels",
+            "detail-subtasks-section",
+            "detail-reminders-section",
+            "detail-attachments-section",
+            "detail-comments-section",
+            "detail-activity-section",
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+
+        tokio_rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

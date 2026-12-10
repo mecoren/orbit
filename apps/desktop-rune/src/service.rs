@@ -130,6 +130,13 @@ pub enum Msg {
     Reloading,
     /// 回收站装载完成。
     Trash(Vec<orbit_core::models::business::TodoTask>),
+    /// 详情关联数据装载完成。
+    Detail(Box<DetailData>),
+    /// 详情写路径：详情包与首屏快照同时更新。
+    DetailAndSnapshot {
+        data: Box<DetailData>,
+        snapshot: Box<Snapshot>,
+    },
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -536,6 +543,29 @@ pub async fn set_due(pool: &SqlitePool, id: i64, due: Option<i64>) -> Result<(),
         id,
         &TodoTaskUpdateInput {
             due_date: Some(due),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 重复规则预设写入（无/每天/每周/工作日/每月/每年）。
+pub async fn set_repeat(
+    pool: &SqlitePool,
+    id: i64,
+    mode: i32,
+    after: i64,
+    weekdays: i32,
+) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            repeat_mode: Some(mode),
+            repeat_after: Some(after.max(1)),
+            repeat_weekdays: Some(weekdays),
             ..empty_task_update()
         },
     )
