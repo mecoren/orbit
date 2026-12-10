@@ -576,6 +576,11 @@ jobs:
           # 告警不回滚清单）；SHA256SUMS 由后置 publish-extras 生成，天然不含 .sig。
           for aname in "${!ASSET_ID[@]}"; do
             case "$aname" in
+              Orbit-GPUI_*.sig)
+                # GPUI 独立清单由 publish-gpui-manifest 读取该签名；不能随
+                # Tauri latest.json 的收尾清理一起删（两个 job 可能并发）。
+                echo "保留 GPUI 签名资产 ${aname}（供 latest-gpui.json 使用）"
+                ;;
               *.sig)
                 if gh api -X DELETE "${API}/releases/assets/${ASSET_ID[$aname]}" >/dev/null; then
                   echo "已清理签名资产 ${aname}"
