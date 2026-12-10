@@ -186,6 +186,13 @@ impl PlanDayDialog {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P-P2-25：关闭即释放排程预览与勾选集。
+            self.plan = None;
+            self.selected.clear();
+            self.prefs_loaded = false;
+            self.applying = false;
+            self.message = None;
+            self.pool = None;
             cx.emit(PlanDayEvent::Closed);
             cx.notify();
         }

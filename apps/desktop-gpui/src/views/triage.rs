@@ -125,6 +125,11 @@ impl TriageDialog {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P-P2-25：关闭即释放队列/项目全集，实体只留轻量输入态。
+            self.queue.clear();
+            self.projects.clear();
+            self.last_undo = None;
+            self.pool = None;
             cx.emit(TriageEvent::Closed);
             cx.notify();
         }

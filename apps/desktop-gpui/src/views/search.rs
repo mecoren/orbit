@@ -244,6 +244,7 @@ impl SearchOverlay {
         self.query_generation = self.query_generation.wrapping_add(1);
         self.debounce = None;
         self.interceptor = None;
+        self.pool = None;
         cx.emit(SearchEvent::Closed);
         cx.notify();
     }

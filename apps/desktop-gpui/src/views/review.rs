@@ -84,6 +84,10 @@ impl ReviewCenter {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P-P2-25：关闭即释放待回顾清单。
+            self.rows.clear();
+            self.editing_interval = None;
+            self.pool = None;
             cx.emit(ReviewEvent::Closed);
             cx.notify();
         }

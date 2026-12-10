@@ -13,7 +13,8 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Subscription, Window, div, px,
+    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription,
+    Window, div, px,
 };
 
 use crate::theme::{Palette, RADIUS_CARD};
@@ -315,6 +316,9 @@ impl CommandPalette {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P-P2-25：最近任务由宿主每次打开注入，关闭即释放。
+            self.recent_tasks.clear();
+            self.cursor = 0;
             cx.emit(CommandEvent::Closed);
             cx.notify();
         }
@@ -429,6 +433,8 @@ impl Render for CommandPalette {
             let highlighted = index == self.cursor;
             let mut row = div()
                 .id(("command-item", index))
+                .role(Role::MenuItem)
+                .aria_label(SharedString::from(label.clone()))
                 .flex()
                 .items_center()
                 .gap(px(SPACE_MD))

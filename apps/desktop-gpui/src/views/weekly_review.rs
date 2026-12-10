@@ -217,6 +217,7 @@ impl WeeklyReviewDialog {
             self.buckets = None;
             self.current_cache = None;
             self.handled.clear();
+            self.pool = None;
             cx.emit(WeeklyReviewEvent::Closed);
             cx.notify();
         }

@@ -318,6 +318,14 @@ impl SavedFilterDialog {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P-P2-25：关闭即释放筛选器/项目/标签全集，输入框实体保留复用。
+            self.filters.clear();
+            self.projects.clear();
+            self.labels.clear();
+            self.renaming = None;
+            self.confirm_delete = None;
+            self.conditions_broken = false;
+            self.pool = None;
             cx.emit(SavedFilterEvent::Closed);
             cx.notify();
         }

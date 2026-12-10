@@ -103,6 +103,11 @@ impl LabelManager {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
+            // P-P2-25：关闭即释放标签全集。
+            self.labels.clear();
+            self.editing = None;
+            self.confirm_delete = None;
+            self.pool = None;
             cx.emit(LabelManagerEvent::Closed);
             cx.notify();
         }

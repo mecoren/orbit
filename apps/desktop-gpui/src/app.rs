@@ -782,7 +782,8 @@ pub struct OrbitApp {
     edit_project_title: Entity<InputState>,
     detail_title: Entity<InputState>,
     detail_desc: Entity<TextareaState>,
-    search_overlay: Entity<SearchOverlay>,
+    /// 全局搜索浮层（首次 Ctrl+K / 菜单打开时创建，关闭时清结果）。
+    search_overlay: Option<Entity<SearchOverlay>>,
     stats_view: Entity<StatsPage>,
     settings_view: Entity<SettingsPage>,
     /// 348 内联详情面板（启动成功后才创建：需要可用 pool 与宿主弱引用）。
@@ -1128,7 +1129,6 @@ impl OrbitApp {
             });
         }
 
-        let search_overlay = cx.new(|cx| SearchOverlay::new(service.handle(), dark, window, cx));
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
         let menu_host = cx.new(MenuHost::new);
@@ -1271,7 +1271,7 @@ impl OrbitApp {
             edit_project_title,
             detail_title,
             detail_desc,
-            search_overlay,
+            search_overlay: None,
             stats_view,
             settings_view,
             detail_view: None,
@@ -1427,39 +1427,6 @@ impl OrbitApp {
                     this.create_project(window, cx);
                 }
                 _ => {}
-            },
-        ));
-
-        this._subs.push(cx.subscribe_in(
-            &this.search_overlay,
-            window,
-            |this, _, event: &SearchEvent, window, cx| match event {
-                SearchEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
-                SearchEvent::OpenProject(id) => {
-                    this.selection = Selection::Project(*id);
-                    this.active_filter = None;
-                    this.status_filter = 0;
-                    this.priority_filter = None;
-                    this.label_filter = None;
-                    this.page = Page::Todo;
-                    this.selected_task = None;
-                    this.sync_views(cx);
-                    cx.notify();
-                }
-                SearchEvent::OpenLabel(id) => {
-                    // 标签结果落到列表的标签筛选；选中态回到「全部任务」，
-                    // 与 Tauri 全局搜索选中标签后的落点同语义。
-                    this.selection = Selection::QuickView(QuickView::All);
-                    this.active_filter = None;
-                    this.status_filter = 0;
-                    this.priority_filter = None;
-                    this.label_filter = Some(*id);
-                    this.page = Page::Todo;
-                    this.selected_task = None;
-                    this.sync_views(cx);
-                    cx.notify();
-                }
-                SearchEvent::Closed => cx.notify(),
             },
         ));
 
@@ -2014,144 +1981,263 @@ impl OrbitApp {
         self.create_view = Some(view);
     }
 
-    /// 启动成功后创建详情 / 新建两个独立视图实体（都需要宿主弱引用）。
+    /// 启动成功后只创建表格视图（虚拟滚动；数据由宿主 push）。
+    ///
+    /// 弹层实体不再随启动批量创建：命令面板/分诊/回顾/筛选器/标签/规划今天各自在
+    /// 首次打开时由 `ensure_*` 建，关闭时清空业务数据（P-P2-25）。
     fn ensure_task_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.table_view.is_some() {
+            return;
+        }
         let weak = cx.entity().downgrade();
-        let dark = self.dark;
-        if self.table_view.is_none() {
-            let widths = self.prefs.table_column_widths.clone();
-            let order = self.prefs.table_column_order.clone();
-            let hidden = self.prefs.table_hidden_columns.clone();
-            let view = cx.new(|cx| TableView::new(weak.clone(), dark, window, cx));
-            view.update(cx, |view, cx| {
-                view.set_layout(widths.as_deref(), order.as_deref(), hidden.as_deref(), cx)
-            });
-            self.table_view = Some(view);
+        let widths = self.prefs.table_column_widths.clone();
+        let order = self.prefs.table_column_order.clone();
+        let hidden = self.prefs.table_hidden_columns.clone();
+        let view = cx.new(|cx| TableView::new(weak, self.dark, window, cx));
+        view.update(cx, |view, cx| {
+            view.set_layout(widths.as_deref(), order.as_deref(), hidden.as_deref(), cx)
+        });
+        self.table_view = Some(view);
+    }
+
+    /// 命令面板按需创建（首次 Ctrl+K / 命令入口）。
+    fn ensure_command_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CommandPalette> {
+        if let Some(view) = self.command_view.clone() {
+            return view;
         }
-        if self.command_view.is_none() {
-            let view = cx.new(|cx| CommandPalette::new(window, cx));
-            let sub = view.update(cx, |palette, cx| palette.install_input_subscription(cx));
-            self._subs.push(sub);
-            let exec = cx.subscribe_in(
-                &view,
-                window,
-                |this, _palette, event: &CommandEvent, window, cx| {
-                    match event {
-                        CommandEvent::Execute(command) => {
-                            this.execute_command(*command, window, cx)
-                        }
-                        CommandEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
-                        CommandEvent::Closed => {}
-                    }
-                    cx.notify();
-                },
-            );
-            self._subs.push(exec);
-            self.command_view = Some(view);
+        let view = cx.new(|cx| CommandPalette::new(window, cx));
+        let sub = view.update(cx, |palette, cx| palette.install_input_subscription(cx));
+        self._subs.push(sub);
+        let exec = cx.subscribe_in(
+            &view,
+            window,
+            |this, _palette, event: &CommandEvent, window, cx| {
+                match event {
+                    CommandEvent::Execute(command) => this.execute_command(*command, window, cx),
+                    CommandEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
+                    CommandEvent::Closed => {}
+                }
+                cx.notify();
+            },
+        );
+        self._subs.push(exec);
+        self.command_view = Some(view.clone());
+        view
+    }
+
+    /// 分诊弹层按需创建（首次打开分诊时）。
+    fn ensure_triage_view(&mut self, cx: &mut Context<Self>) -> Entity<TriageDialog> {
+        if let Some(view) = self.triage_view.clone() {
+            return view;
         }
-        if self.triage_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| TriageDialog::new(handle, cx));
-            let sub = cx.subscribe(&view, |this, _view, event: &TriageEvent, cx| match event {
-                TriageEvent::Changed => this.reload(cx),
-                TriageEvent::Closed => cx.notify(),
-            });
-            self._subs.push(sub);
-            self.triage_view = Some(view);
+        let handle = self.service.handle();
+        let view = cx.new(|cx| TriageDialog::new(handle, cx));
+        let sub = cx.subscribe(&view, |this, _view, event: &TriageEvent, cx| match event {
+            TriageEvent::Changed => this.reload(cx),
+            TriageEvent::Closed => cx.notify(),
+        });
+        self._subs.push(sub);
+        self.triage_view = Some(view.clone());
+        view
+    }
+
+    /// 项目回顾弹层按需创建（首次打开回顾中心时）。
+    fn ensure_review_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ReviewCenter> {
+        if let Some(view) = self.review_view.clone() {
+            return view;
         }
-        if self.review_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| ReviewCenter::new(handle, cx));
-            let sub = cx.subscribe(&view, |this, _view, event: &ReviewEvent, cx| match event {
+        let handle = self.service.handle();
+        let view = cx.new(|cx| ReviewCenter::new(handle, cx));
+        let sub = cx.subscribe_in(
+            &view,
+            window,
+            |this, _view, event: &ReviewEvent, window, cx| match event {
                 ReviewEvent::Changed => this.reload(cx),
                 ReviewEvent::Closed => cx.notify(),
                 ReviewEvent::StartReview { id, title } => {
-                    this.open_weekly_review_for_project(*id, title.clone(), cx)
+                    this.open_weekly_review_for_project(*id, title.clone(), window, cx)
                 }
-            });
-            self._subs.push(sub);
-            self.review_view = Some(view);
+            },
+        );
+        self._subs.push(sub);
+        self.review_view = Some(view.clone());
+        view
+    }
+
+    /// 周回顾向导按需创建（首次打开周回顾时）。
+    fn ensure_weekly_review_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<WeeklyReviewDialog> {
+        if let Some(view) = self.weekly_review_view.clone() {
+            return view;
         }
-        if self.weekly_review_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| WeeklyReviewDialog::new(handle, window, cx));
-            let sub = cx.subscribe(
-                &view,
-                |this, _view, event: &WeeklyReviewEvent, cx| match event {
-                    WeeklyReviewEvent::Changed => this.reload(cx),
-                    WeeklyReviewEvent::Closed => cx.notify(),
-                },
-            );
-            self._subs.push(sub);
-            self.weekly_review_view = Some(view);
+        let handle = self.service.handle();
+        let view = cx.new(|cx| WeeklyReviewDialog::new(handle, window, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this, _view, event: &WeeklyReviewEvent, cx| match event {
+                WeeklyReviewEvent::Changed => this.reload(cx),
+                WeeklyReviewEvent::Closed => cx.notify(),
+            },
+        );
+        self._subs.push(sub);
+        self.weekly_review_view = Some(view.clone());
+        view
+    }
+
+    /// 保存筛选器弹层按需创建（首次打开时）。
+    fn ensure_saved_filter_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SavedFilterDialog> {
+        if let Some(view) = self.saved_filter_view.clone() {
+            return view;
         }
-        if self.saved_filter_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| SavedFilterDialog::new(handle, window, cx));
-            let sub = cx.subscribe(
-                &view,
-                |this, _dialog, event: &SavedFilterEvent, cx| match event {
-                    SavedFilterEvent::Changed => this.reload(cx),
-                    SavedFilterEvent::Closed => cx.notify(),
-                },
-            );
-            self._subs.push(sub);
-            self.saved_filter_view = Some(view);
+        let handle = self.service.handle();
+        let view = cx.new(|cx| SavedFilterDialog::new(handle, window, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this, _dialog, event: &SavedFilterEvent, cx| match event {
+                SavedFilterEvent::Changed => this.reload(cx),
+                SavedFilterEvent::Closed => cx.notify(),
+            },
+        );
+        self._subs.push(sub);
+        self.saved_filter_view = Some(view.clone());
+        view
+    }
+
+    /// 标签管理弹层按需创建（首次打开时）。
+    fn ensure_label_manager_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<LabelManager> {
+        if let Some(view) = self.label_manager_view.clone() {
+            return view;
         }
-        if self.label_manager_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| LabelManager::new(handle, window, cx));
-            let sub = cx.subscribe(
-                &view,
-                |this, _mgr, event: &LabelManagerEvent, cx| match event {
-                    LabelManagerEvent::Changed => this.reload(cx),
-                    LabelManagerEvent::DeleteRequested { label, index } => {
-                        this.request_label_delete(label.clone(), *index, cx)
+        let handle = self.service.handle();
+        let view = cx.new(|cx| LabelManager::new(handle, window, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this, _mgr, event: &LabelManagerEvent, cx| match event {
+                LabelManagerEvent::Changed => this.reload(cx),
+                LabelManagerEvent::DeleteRequested { label, index } => {
+                    this.request_label_delete(label.clone(), *index, cx)
+                }
+                LabelManagerEvent::Closed => cx.notify(),
+            },
+        );
+        self._subs.push(sub);
+        self.label_manager_view = Some(view.clone());
+        view
+    }
+
+    /// 规划今天弹层按需创建（首次打开时）。
+    fn ensure_plan_day_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PlanDayDialog> {
+        if let Some(view) = self.plan_day_view.clone() {
+            return view;
+        }
+        let handle = self.service.handle();
+        let view = cx.new(|cx| PlanDayDialog::new(handle, window, cx));
+        let sub = cx.subscribe(
+            &view,
+            |this, _dialog, event: &PlanDayEvent, cx| match event {
+                PlanDayEvent::Applied(rows) => {
+                    this.notice = Some(format!("已应用 {} 个排程槽位", rows.len()).into());
+                    if !rows.is_empty() {
+                        let patches: Vec<(i64, TodoTaskUpdateInput)> = rows
+                            .iter()
+                            .map(|row| {
+                                (
+                                    row.task_id,
+                                    TodoTaskUpdateInput {
+                                        my_day_date: Some(row.prev_my_day_date),
+                                        start_date: Some(row.prev_start_date),
+                                        ..service::empty_task_update()
+                                    },
+                                )
+                            })
+                            .collect();
+                        this.arm_undo_entry(
+                            UndoKind::BatchRestoreFields {
+                                patches,
+                                label: "应用排程".to_string(),
+                            },
+                            cx,
+                        );
                     }
-                    LabelManagerEvent::Closed => cx.notify(),
-                },
-            );
-            self._subs.push(sub);
-            self.label_manager_view = Some(view);
+                    this.reload(cx);
+                }
+                PlanDayEvent::Closed => cx.notify(),
+            },
+        );
+        self._subs.push(sub);
+        self.plan_day_view = Some(view.clone());
+        view
+    }
+
+    /// 全局搜索浮层按需创建（首次 Ctrl+K）；订阅与其他弹层同口径只注册一次。
+    fn ensure_search_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SearchOverlay> {
+        if let Some(view) = self.search_overlay.clone() {
+            return view;
         }
-        if self.plan_day_view.is_none() {
-            let handle = self.service.handle();
-            let view = cx.new(|cx| PlanDayDialog::new(handle, window, cx));
-            let sub = cx.subscribe(
+        let view = cx.new(|cx| SearchOverlay::new(self.service.handle(), self.dark, window, cx));
+        let sub =
+            cx.subscribe_in(
                 &view,
-                |this, _dialog, event: &PlanDayEvent, cx| match event {
-                    PlanDayEvent::Applied(rows) => {
-                        this.notice = Some(format!("已应用 {} 个排程槽位", rows.len()).into());
-                        if !rows.is_empty() {
-                            let patches: Vec<(i64, TodoTaskUpdateInput)> = rows
-                                .iter()
-                                .map(|row| {
-                                    (
-                                        row.task_id,
-                                        TodoTaskUpdateInput {
-                                            my_day_date: Some(row.prev_my_day_date),
-                                            start_date: Some(row.prev_start_date),
-                                            ..service::empty_task_update()
-                                        },
-                                    )
-                                })
-                                .collect();
-                            this.arm_undo_entry(
-                                UndoKind::BatchRestoreFields {
-                                    patches,
-                                    label: "应用排程".to_string(),
-                                },
-                                cx,
-                            );
-                        }
-                        this.reload(cx);
+                window,
+                |this, _, event: &SearchEvent, window, cx| match event {
+                    SearchEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
+                    SearchEvent::OpenProject(id) => {
+                        this.selection = Selection::Project(*id);
+                        this.active_filter = None;
+                        this.status_filter = 0;
+                        this.priority_filter = None;
+                        this.label_filter = None;
+                        this.page = Page::Todo;
+                        this.selected_task = None;
+                        this.sync_views(cx);
+                        cx.notify();
                     }
-                    PlanDayEvent::Closed => cx.notify(),
+                    SearchEvent::OpenLabel(id) => {
+                        // 标签结果落到列表的标签筛选；选中态回到「全部任务」，
+                        // 与 Tauri 全局搜索选中标签后的落点同语义。
+                        this.selection = Selection::QuickView(QuickView::All);
+                        this.active_filter = None;
+                        this.status_filter = 0;
+                        this.priority_filter = None;
+                        this.label_filter = Some(*id);
+                        this.page = Page::Todo;
+                        this.selected_task = None;
+                        this.sync_views(cx);
+                        cx.notify();
+                    }
+                    SearchEvent::Closed => cx.notify(),
                 },
             );
-            self._subs.push(sub);
-            self.plan_day_view = Some(view);
-        }
+        self._subs.push(sub);
+        self.search_overlay = Some(view.clone());
+        view
     }
 
     /// 执行命令面板选中项：全部转调壳层既有方法。
@@ -2164,7 +2250,7 @@ impl OrbitApp {
             }
             Command::LabelManager => self.open_label_manager(window, cx),
             Command::SavedFilter => self.open_saved_filter(window, cx),
-            Command::WeeklyReview => self.open_weekly_review(cx),
+            Command::WeeklyReview => self.open_weekly_review(window, cx),
             Command::Triage => self.open_triage(cx),
             Command::ViewList => self.set_view_mode(ViewMode::List, cx),
             Command::ViewTable => self.set_view_mode(ViewMode::Table, cx),
@@ -2193,9 +2279,7 @@ impl OrbitApp {
 
     /// 打开命令面板。
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.command_view.clone() else {
-            return;
-        };
+        let view = self.ensure_command_view(window, cx);
         let tasks = self.recent_tasks();
         view.update(cx, |palette, cx| {
             palette.set_recent_tasks(tasks, cx);
@@ -2209,8 +2293,8 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        self.search_overlay
-            .update(cx, |overlay, cx| overlay.open(pool, window, cx));
+        let view = self.ensure_search_overlay(window, cx);
+        view.update(cx, |overlay, cx| overlay.open(pool, window, cx));
         cx.notify();
     }
 
@@ -2219,21 +2303,17 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let Some(view) = self.triage_view.clone() else {
-            return;
-        };
+        let view = self.ensure_triage_view(cx);
         view.update(cx, |triage, cx| triage.open(pool, cx));
         cx.notify();
     }
 
     /// 打开任务级「周回顾」向导（逾期/无日期/停滞三步）。
-    fn open_weekly_review(&mut self, cx: &mut Context<Self>) {
+    fn open_weekly_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let Some(view) = self.weekly_review_view.clone() else {
-            return;
-        };
+        let view = self.ensure_weekly_review_view(window, cx);
         // P1 审计：按快照直接归集三组子集，弹层不再复制 50k 全量任务。
         let buckets = self
             .snapshot
@@ -2248,13 +2328,11 @@ impl OrbitApp {
     }
 
     /// 打开项目级回顾中心弹层。
-    fn open_review(&mut self, cx: &mut Context<Self>) {
+    fn open_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let Some(view) = self.review_view.clone() else {
-            return;
-        };
+        let view = self.ensure_review_view(window, cx);
         view.update(cx, |review, cx| review.open(pool, cx));
         cx.notify();
     }
@@ -2264,11 +2342,10 @@ impl OrbitApp {
         &mut self,
         project_id: i64,
         title: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.weekly_review_view.clone() else {
-            return;
-        };
+        let view = self.ensure_weekly_review_view(window, cx);
         if let Some(pool) = self.db.clone() {
             view.update(cx, |dialog, _cx| dialog.set_pool(pool));
         }
@@ -2300,9 +2377,7 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let Some(view) = self.saved_filter_view.clone() else {
-            return;
-        };
+        let view = self.ensure_saved_filter_view(window, cx);
         // 当前视图里用户可见的条件：项目/标签/状态/优先级筛选一并带进保存弹层。
         let single_status = if self.status_filter.count_ones() == 1 {
             (0..3u8)
@@ -2338,9 +2413,7 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let Some(view) = self.saved_filter_view.clone() else {
-            return;
-        };
+        let view = self.ensure_saved_filter_view(window, cx);
         let preset = ConditionsPreset {
             status: conditions.status.clone(),
             priority_min: conditions.priority_min,
@@ -2471,9 +2544,7 @@ impl OrbitApp {
         };
         // 撤销窗内重新打开标签管理：先落库待删项，弹层加载的才是库内真值。
         self.flush_pending_label_delete(cx);
-        let Some(view) = self.label_manager_view.clone() else {
-            return;
-        };
+        let view = self.ensure_label_manager_view(window, cx);
         view.update(cx, |manager, cx| manager.open(pool, window, cx));
         cx.notify();
     }
@@ -2505,9 +2576,7 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let Some(view) = self.plan_day_view.clone() else {
-            return;
-        };
+        let view = self.ensure_plan_day_view(window, cx);
         view.update(cx, |dialog, cx| dialog.open(pool, now_ms, window, cx));
         cx.notify();
     }
@@ -6539,16 +6608,16 @@ impl OrbitApp {
         items.push(
             OrbitMenuItem::new("周回顾")
                 .icon(icons::CLOCK, p.muted)
-                .on_click(move |_window, cx| {
-                    let _ = weekly.update(cx, |this, cx| this.open_weekly_review(cx));
+                .on_click(move |window, cx| {
+                    let _ = weekly.update(cx, |this, cx| this.open_weekly_review(window, cx));
                 }),
         );
         let review = entity.clone();
         items.push(
             OrbitMenuItem::new("项目回顾")
                 .icon("icons/folder-sync.svg", p.muted)
-                .on_click(move |_window, cx| {
-                    let _ = review.update(cx, |this, cx| this.open_review(cx));
+                .on_click(move |window, cx| {
+                    let _ = review.update(cx, |this, cx| this.open_review(window, cx));
                 }),
         );
         let plan = entity.clone();
@@ -6807,7 +6876,7 @@ impl OrbitApp {
                 false,
                 None,
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.open_review(cx)))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_review(window, cx)))
             .into_any_element(),
         );
 
@@ -7295,9 +7364,9 @@ impl OrbitApp {
                     .rounded(px(RADIUS_PILL))
                     .bg(p.accent)
                     .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.open_review(cx);
+                        this.open_review(window, cx);
                     })),
             );
         }
@@ -7724,7 +7793,7 @@ impl OrbitApp {
                         id,
                         tip,
                         widgets::icon_button(&p, id, icon, 32., false).on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| match action {
+                            move |this, _: &ClickEvent, window, cx| match action {
                                 RailAction::Expand => this.toggle_sidebar(cx),
                                 RailAction::Trash => {
                                     this.page = Page::Trash;
@@ -7734,7 +7803,7 @@ impl OrbitApp {
                                     this.page = Page::Stats;
                                     cx.notify();
                                 }
-                                RailAction::Review => this.open_review(cx),
+                                RailAction::Review => this.open_review(window, cx),
                             },
                         )),
                         cx,
@@ -16346,7 +16415,9 @@ impl Render for OrbitApp {
         root_children.push(confirm);
         root_children.push(self.project_edit_overlay(&p, cx));
         if self.phase == Phase::Ready {
-            root_children.push(self.search_overlay.clone().into_any_element());
+            if let Some(search) = self.search_overlay.clone() {
+                root_children.push(search.into_any_element());
+            }
             if let Some(create) = self.create_view.clone() {
                 root_children.push(create.into_any_element());
             }
