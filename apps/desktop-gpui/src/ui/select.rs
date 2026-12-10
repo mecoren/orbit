@@ -97,8 +97,11 @@ pub fn select_button(
         .rounded(px(RADIUS))
         // Argus 非 compact select：1px stroke + 控件面，13px/ChevronDown 12。
         .border_1()
-        .border_color(p.control_edge)
+        .border_color(p.stroke)
         .bg(p.control)
+        .relative()
+        // 底缘强边与输入框同档（Argus widgets.rs 1393-1407）。
+        .child(crate::ui::field::control_edge(p))
         .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
         .role(Role::ComboBox)
@@ -291,7 +294,16 @@ impl SelectHost {
             previous_focus: window.focused(cx),
             leaving_at: None,
         });
+        // 菜单/下拉打开期间收起背景提示（Argus 同口径）。
+        if let Some(handle) = cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>() {
+            let host = handle.0.clone();
+            host.update(cx, |host, cx| host.dismiss(cx));
+        }
         self.focus.focus(window, cx);
+        // 打开即把当前项滚进可视区（Argus widgets.rs 1549；60 项分钟列表必需）。
+        if let Some(state) = &self.state {
+            state.scroll.scroll_to_item(active);
+        }
         cx.notify();
     }
 
@@ -373,6 +385,10 @@ impl SelectHost {
             }
             _ => {}
         }
+        // 键盘移动后把高亮行滚进可视区（Argus widgets.rs 60-64）。
+        if let Some(state) = &self.state {
+            state.scroll.scroll_to_item(state.active);
+        }
     }
 }
 
@@ -442,6 +458,7 @@ impl Render for SelectHost {
                     .rounded(px(4.))
                     .whitespace_nowrap()
                     .when(index == active, |row| row.bg(p.hover))
+                    .active(move |style| style.bg(p.press))
                     .when(is_selected, move |row| {
                         row.child(
                             div()
@@ -527,6 +544,11 @@ impl Render for SelectHost {
             .inset_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            // Argus widgets.rs 1755-1768：列表外滚轮收起 listbox 且不滚背后页面。
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, window, cx| {
+                this.close(window, cx);
+                cx.stop_propagation();
+            }))
             .on_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if this

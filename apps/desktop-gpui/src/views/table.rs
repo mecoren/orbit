@@ -651,7 +651,12 @@ impl TableView {
     }
 
     /// 列选择器：勾选可见列 + 「调整顺序」子菜单（左移/右移）。
-    fn open_column_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_column_menu(
+        &mut self,
+        anchor: MenuAnchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.entity().downgrade();
         let hidden = self.hidden.clone();
         let order = self.order.clone();
@@ -690,12 +695,7 @@ impl TableView {
             );
         }
         items.push(OrbitMenuItem::new("调整顺序").children(adjust));
-        orbit_menu::open_global(
-            MenuAnchor::Point(window.mouse_position()),
-            items,
-            window,
-            cx,
-        );
+        orbit_menu::open_global(anchor, items, window, cx);
     }
 
     /// 单行：完成/多选勾选框 + 标题（弹性列） + 可选列（宿主顺序） + 星标。
@@ -1412,13 +1412,20 @@ impl TableView {
                         )
                         .flex_shrink_0(),
                     )
-                    .child(
+                    .child({
+                        let trigger_bounds = orbit_menu::trigger_bounds();
+                        let slot = trigger_bounds.clone();
                         widgets::icon_button(p, "table-columns", "icons/columns-3.svg", 24., false)
                             .flex_shrink_0()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_column_menu(window, cx)
-                            })),
-                    ),
+                            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_column_menu(
+                                    orbit_menu::trigger_anchor(&trigger_bounds, window),
+                                    window,
+                                    cx,
+                                )
+                            }))
+                    }),
             )
             .into_any_element()
     }
@@ -1665,7 +1672,11 @@ impl TableView {
                     .text_color(palette.ink)
                     .font_weight(FontWeight::MEDIUM)
             })
-            .hover(move |style| style.text_color(palette.ink))
+            // Argus tables/delegate.rs 597-616：可排序列 hover/press 都有底面。
+            .hover(move |style| style.text_color(palette.ink).bg(palette.hover))
+            .active(move |style| style.bg(palette.press))
+            .role(Role::Button)
+            .aria_label(SharedString::from(label))
             .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                 let key = key.key();
                 let _ = app.update(cx, |app, cx| app.set_sort_public(key, cx));

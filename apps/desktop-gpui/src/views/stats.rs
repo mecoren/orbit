@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 
 use chrono::{Datelike, Local, NaiveDate};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::api::stats_api::{self, ProjectDistRow, StatsAggregate, StatsOverview, StreakData};
@@ -242,11 +243,14 @@ impl StatsPage {
             .text_color(p.ink)
             .child(format_year_label(year));
         if years.len() > 1 {
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
+            let slot = trigger_bounds.clone();
             year_pick = year_pick
                 .cursor_pointer()
                 .rounded(px(RADIUS))
                 .when(true, |element| element)
                 .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 11.))
+                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(move |_: &ClickEvent, window, cx: &mut App| {
                     let entity = year_entity.clone();
                     let years_for_menu = years.clone();
@@ -266,7 +270,7 @@ impl StatsPage {
                         })
                         .collect();
                     crate::ui::menu::open_global(
-                        crate::ui::menu::MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items,
                         window,
                         cx,

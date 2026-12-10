@@ -18,12 +18,13 @@
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
-use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
     FONT_LG, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets;
 use gpui_kit::base::Disableable as _;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -808,10 +809,13 @@ impl CreateDrawer {
             button = button.icon(widgets::icon(icon_path, 10., icon_color));
         }
         let items = builder(cx.entity(), MenuItems::default()).into_vec();
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         button
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    MenuAnchor::Point(window.mouse_position()),
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,
@@ -831,6 +835,8 @@ impl CreateDrawer {
     where
         F: Fn(Entity<CreateDrawer>, MenuItems) -> MenuItems + 'static,
     {
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         Button::new(id)
             .ghost()
             .h(px(24.))
@@ -842,11 +848,12 @@ impl CreateDrawer {
             .border_dashed()
             .border_color(p.muted.opacity(0.5))
             .label(label)
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click({
                 let items = builder(cx.entity(), MenuItems::default()).into_vec();
                 cx.listener(move |_this, _: &ClickEvent, window, cx| {
                     orbit_menu::open_global(
-                        MenuAnchor::Point(window.mouse_position()),
+                        orbit_menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,

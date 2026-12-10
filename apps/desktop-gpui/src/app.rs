@@ -1129,7 +1129,7 @@ impl OrbitApp {
 
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
-        let menu_host = cx.new(MenuHost::new);
+        let menu_host = cx.new(|cx| MenuHost::new(window, cx));
         cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
         let select_host = cx.new(SelectHost::new);
         cx.set_global(crate::ui::select::SelectHostGlobal(select_host.clone()));
@@ -2860,21 +2860,21 @@ impl OrbitApp {
                     Some((_, due)) => {
                         this.reload(cx);
                         // Tauri `task-actions.ts` 同口径：明确告知列表里多出的那条从哪来。
-                        if let Some(due) = due {
-                            if let Some(dt) = Local.timestamp_millis_opt(due).single() {
-                                let weekday = ["一", "二", "三", "四", "五", "六", "日"]
-                                    [dt.weekday().num_days_from_monday() as usize];
-                                this.push_toast(
-                                    format!(
-                                        "已完成，已生成下一期：{}月{}日（周{}）",
-                                        dt.month(),
-                                        dt.day(),
-                                        weekday
-                                    ),
-                                    crate::ui::toast::ToastKind::Success,
-                                    cx,
-                                );
-                            }
+                        if let Some(due) = due
+                            && let Some(dt) = Local.timestamp_millis_opt(due).single()
+                        {
+                            let weekday = ["一", "二", "三", "四", "五", "六", "日"]
+                                [dt.weekday().num_days_from_monday() as usize];
+                            this.push_toast(
+                                format!(
+                                    "已完成，已生成下一期：{}月{}日（周{}）",
+                                    dt.month(),
+                                    dt.day(),
+                                    weekday
+                                ),
+                                crate::ui::toast::ToastKind::Success,
+                                cx,
+                            );
                         }
                     }
                     None => cx.notify(),
@@ -4939,7 +4939,7 @@ impl OrbitApp {
 
     /// 右键「设置提醒」：同一选择器换标题，确认后写入一条一次性提醒。
     /// 云同步入口菜单：立即同步 / 取消 / 同步设置（未配置时直接进设置页）。
-    fn open_sync_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_sync_menu(&mut self, anchor: MenuAnchor, window: &mut Window, cx: &mut Context<Self>) {
         if !self.sync_configured {
             self.open_sync_settings(cx);
             return;
@@ -4969,12 +4969,7 @@ impl OrbitApp {
                 let _ = settings_entity.update(cx, |this, cx| this.open_sync_settings(cx));
             }),
         );
-        self.open_menu_at(
-            MenuAnchor::Point(window.mouse_position()),
-            menu.into_vec(),
-            window,
-            cx,
-        );
+        self.open_menu_at(anchor, menu.into_vec(), window, cx);
     }
 
     fn open_sync_settings(&mut self, cx: &mut Context<Self>) {
@@ -6266,6 +6261,10 @@ impl OrbitApp {
             .border_1()
             .border_color(border)
             .bg(bg)
+            // Argus layout.rs 947-978：空闲未过滤时 hover 出 control_hover 面。
+            .when(!self.search_focused && !filled, move |frame| {
+                frame.hover(move |style| style.bg(p.control_hover))
+            })
             .pl(px(10.))
             .pr(px(7.))
             .gap(px(8.))
@@ -6278,7 +6277,8 @@ impl OrbitApp {
                 div().flex_1().min_w_0().ml(px(0.)).child(
                     crate::ui::field::input(&self.search)
                         .appearance(false)
-                        .bordered(false),
+                        .bordered(false) // 清空钮（Argus `.cleanable(true)`）。
+                        .cleanable(true),
                 ),
             );
         if !filled && !self.search_focused {
@@ -6329,10 +6329,14 @@ impl OrbitApp {
             } else {
                 p.muted
             };
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
+            let slot = trigger_bounds.clone();
             let button = widgets::toolbar_icon_button(&p, "tb-sync", glyph)
                 .text_color(color)
+                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(move |_, window, cx: &mut App| {
-                    sync.update(cx, |this, cx| this.open_sync_menu(window, cx));
+                    let anchor = crate::ui::menu::trigger_anchor(&trigger_bounds, window);
+                    sync.update(cx, |this, cx| this.open_sync_menu(anchor, window, cx));
                 });
             // 失败红点在按钮右上角（套一层相对容器，不动按钮内部布局）。
             let button = div().relative().child(button).when(failed, |wrap| {
@@ -6408,9 +6412,8 @@ impl OrbitApp {
             .items_center()
             .h(px(theme::TOOLBAR_HEIGHT))
             .w_full()
+            // Argus layout.rs：标题栏无底部分隔线（内容自身留白分层）。
             .bg(p.background)
-            .border_b_1()
-            .border_color(p.stroke)
             // 拖拽区只标在品牌块与中部空白：整条 toolbar 若也挂 Drag，
             // 其命中框先于子级 caption 按钮注册，右上三键会被抢成拖动。
             .child(
@@ -6459,7 +6462,9 @@ impl OrbitApp {
                     .into_any_element(),
             );
             // 工具栏独立「模板」下拉（Tauri `task-panel.tsx` 同入口）。
-            trailing.push(
+            trailing.push({
+                let trigger_bounds = crate::ui::menu::trigger_bounds();
+                let slot = trigger_bounds.clone();
                 widgets::button_with_icon(
                     &p,
                     "page-templates",
@@ -6467,6 +6472,7 @@ impl OrbitApp {
                     "icons/layers.svg",
                     ButtonKind::Ghost,
                 )
+                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     let icon_color = p.muted;
                     let templates = this
@@ -6492,14 +6498,14 @@ impl OrbitApp {
                         );
                     }
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         menu.into_vec(),
                         window,
                         cx,
                     );
                 }))
-                .into_any_element(),
-            );
+                .into_any_element()
+            });
             // Argus 分段控件：五个视图是同一轨道里的选项，选中胶囊 250ms 滑动。
             let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
                 .into_iter()
@@ -6569,17 +6575,20 @@ impl OrbitApp {
     fn page_overflow_menu(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let entity = cx.entity().downgrade();
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         let button = Button::new("page-more")
             .ghost()
             .compact()
             .rounded(px(theme::RADIUS))
             .icon(widgets::icon(icons::MORE, 16., p.ink))
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let items = this.page_more_items(&p, entity.clone());
                 let host = this.menu_host.clone();
                 host.update(cx, |host, cx| {
                     host.open(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items,
                         window,
                         cx,
@@ -8454,12 +8463,17 @@ impl OrbitApp {
             if self.qa_due.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-due",
                 "截止日期",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -8515,12 +8529,17 @@ impl OrbitApp {
             if self.qa_reminder.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-reminder",
                 "提醒",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -8568,12 +8587,17 @@ impl OrbitApp {
             if self.qa_priority.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-priority",
                 "优先级",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -8634,12 +8658,17 @@ impl OrbitApp {
             if self.qa_project.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-project",
                 "项目",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -9120,19 +9149,23 @@ impl OrbitApp {
                     })
             })
             .collect();
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(tip_button!(
             "batch-tip-priority",
             "设置优先级",
-            widgets::icon_button(&p, "batch-priority", "icons/flag.svg", 32., false).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+            widgets::icon_button(&p, "batch-priority", "icons/flag.svg", 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         priority_items.clone(),
                         window,
                         cx,
                     );
-                }),
-            ),
+                }),),
         ));
         // 改期：今天 / 明天 / 下周一 / 清除（零点归 18:00，与 React 同口径）。
         let today_zero = date_utils::start_of_day(self.now_ms());
@@ -9172,19 +9205,23 @@ impl OrbitApp {
                     .ok();
             }),
         ];
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(tip_button!(
             "batch-tip-due",
             "批量改期",
-            widgets::icon_button(&p, "batch-due", icons::CALENDAR_CLOCK, 32., false).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+            widgets::icon_button(&p, "batch-due", icons::CALENDAR_CLOCK, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         due_items.clone(),
                         window,
                         cx,
                     );
-                }),
-            ),
+                }),),
         ));
         // 移动到项目（未分组 + 全部活跃项目）。
         let entity = cx.entity().downgrade();
@@ -9208,19 +9245,23 @@ impl OrbitApp {
                 );
             }
         }
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(tip_button!(
             "batch-tip-project",
             "移动到项目",
-            widgets::icon_button(&p, "batch-project", icons::FOLDER, 32., false).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+            widgets::icon_button(&p, "batch-project", icons::FOLDER, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         project_items.clone(),
                         window,
                         cx,
                     );
-                }),
-            ),
+                }),),
         ));
         bar = bar
             .child(tip_button!(
@@ -9465,6 +9506,8 @@ impl OrbitApp {
                         .ok();
                 }),
             ];
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
+            let slot = trigger_bounds.clone();
             head = head.child(div().flex_1()).child(
                 div()
                     .id("group-rollover")
@@ -9479,9 +9522,10 @@ impl OrbitApp {
                     .cursor_pointer()
                     .hover(move |style| style.bg(p.danger.opacity(0.1)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_menu_at(
-                            MenuAnchor::Point(window.mouse_position()),
+                            crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                             items.clone(),
                             window,
                             cx,
@@ -14269,9 +14313,11 @@ impl OrbitApp {
                     .into_any_element()
             };
         // R2：内容从右侧 24px 滑入并淡入；关闭时随宽度收缩同步退场。
+        // Argus widgets.rs 1812-1828：位移按设备像素取整，避免动画期间正文发虚。
+        let slide = window.pixel_snap_point(point(px(24. * (1. - progress)), px(0.)));
         let inner = div()
             .relative()
-            .left(px(24. * (1. - progress)))
+            .left(slide.x)
             .h_full()
             .w_full()
             .child(inner);
@@ -15661,7 +15707,8 @@ impl OrbitApp {
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(167))
+                // Argus presence.rs：卡片淡出 100ms 完成即移除（不再多拦 67ms）。
+                .timer(std::time::Duration::from_millis(100))
                 .await;
             this.update(cx, |this, cx| {
                 if this.confirm_leaving {
@@ -15731,10 +15778,12 @@ impl OrbitApp {
         cx.notify();
     }
 
-    fn confirm_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn confirm_overlay(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(confirm) = &self.confirm else {
             return div().into_any_element();
         };
+        // Argus dialogs/frame.rs 662-707：卡片随视口限高，body 超出滚动。
+        let body_max = (f32::from(window.viewport_size().height) - 180.).max(120.);
         let kind = confirm.kind;
         let title = confirm.title;
         let message = confirm.message.clone();
@@ -15745,15 +15794,16 @@ impl OrbitApp {
         let remaining = (f32::from(hold) - elapsed).ceil().max(0.) as u8;
 
         let scrim = if self.confirm_leaving {
+            // Argus dialogs/scrim.rs：线性 ramp；presence 100ms 后整体移除。
             div().absolute().inset_0().bg(p.scrim).with_animation(
                 "confirm-scrim-exit",
-                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_in()),
+                Animation::new(std::time::Duration::from_millis(100)),
                 |layer, delta| layer.opacity(1. - delta),
             )
         } else {
             div().absolute().inset_0().bg(p.scrim).with_animation(
                 "confirm-scrim-enter",
-                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_out()),
+                Animation::new(motion::duration(motion::FAST)),
                 |layer, delta| layer.opacity(delta),
             )
         };
@@ -15811,8 +15861,11 @@ impl OrbitApp {
                     )
                     .child(
                         div()
+                            .id("confirm-body")
                             .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.muted)
+                            .max_h(px(body_max))
+                            .overflow_y_scroll()
                             .child(message),
                     ),
             )
@@ -16039,22 +16092,25 @@ impl OrbitApp {
                     .justify_between()
                     .gap(px(12.))
                     .child(widgets::section_label(p, "上级文件夹"))
-                    .child(
+                    .child({
+                        let trigger_bounds = crate::ui::menu::trigger_bounds();
+                        let slot = trigger_bounds.clone();
                         Button::new("edit-project-parent")
                             .ghost()
                             .compact()
                             .rounded(px(RADIUS))
                             .label(parent_title)
                             .icon(widgets::icon(icons::CHEVRON_DOWN, 12., p.muted))
+                            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_menu_at(
-                                    MenuAnchor::Point(window.mouse_position()),
+                                    crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                                     parent_items.clone(),
                                     window,
                                     cx,
                                 );
-                            })),
-                    ),
+                            }))
+                    }),
             )
             .child(
                 div()
@@ -16508,7 +16564,7 @@ impl Render for OrbitApp {
         };
 
         let confirm = if self.phase == Phase::Ready {
-            self.confirm_overlay(&p, cx)
+            self.confirm_overlay(&p, window, cx)
         } else {
             div().into_any_element()
         };

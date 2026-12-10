@@ -122,41 +122,54 @@ pub fn nav_indicator(palette: &Palette, label: &str) -> Option<AnyElement> {
 }
 
 /// 窗口右上三枚按钮（46×32）：拖动/最大化/最小化/关闭交给系统命中测试。
+///
+/// Argus caption.rs 58-90：48 高列内三键顶对齐（32 高），下方 16px 留给
+/// flex_grow 拖拽带（不是垂直居中）。
 pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
     div()
         .flex()
-        // 与左侧工具按钮同一条垂直中线（标题栏 48 / 按钮 32）。
-        .items_center()
+        .flex_col()
         .h_full()
         .on_mouse_down(MouseButton::Left, |_, _, _| {})
-        .child(window_control(
-            "caption-min",
-            icons::MINUS,
-            false,
-            WindowControlArea::Min,
-            "最小化",
-            palette,
-        ))
-        .child(window_control(
-            "caption-max",
-            if maximized {
-                icons::COPY
-            } else {
-                "icons/square.svg"
-            },
-            false,
-            WindowControlArea::Max,
-            if maximized { "还原" } else { "最大化" },
-            palette,
-        ))
-        .child(window_control(
-            "caption-close",
-            icons::X,
-            true,
-            WindowControlArea::Close,
-            "关闭",
-            palette,
-        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(window_control(
+                    "caption-min",
+                    icons::MINUS,
+                    false,
+                    WindowControlArea::Min,
+                    "最小化",
+                    palette,
+                ))
+                .child(window_control(
+                    "caption-max",
+                    if maximized {
+                        icons::COPY
+                    } else {
+                        "icons/square.svg"
+                    },
+                    false,
+                    WindowControlArea::Max,
+                    if maximized { "还原" } else { "最大化" },
+                    palette,
+                ))
+                .child(window_control(
+                    "caption-close",
+                    icons::X,
+                    true,
+                    WindowControlArea::Close,
+                    "关闭",
+                    palette,
+                )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .window_control_area(WindowControlArea::Drag),
+        )
 }
 
 fn window_control(

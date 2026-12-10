@@ -20,13 +20,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
-use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use crate::views::repeat_editor::{RepeatDraft, RepeatEditor, RepeatEditorEvent};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::popover::Popover;
@@ -2624,6 +2625,8 @@ impl DetailDrawer {
     {
         let _ = p;
         let items = builder(cx.entity(), MenuItems::default()).into_vec();
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         Button::new(id)
             .ghost()
             .h(px(26.))
@@ -2633,9 +2636,10 @@ impl DetailDrawer {
             .text_color(text_color)
             .icon(widgets::icon(icon_path, 10., icon_color))
             .label(value)
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    MenuAnchor::Point(window.mouse_position()),
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,
@@ -2650,10 +2654,13 @@ impl DetailDrawer {
         items: Vec<OrbitMenuItem>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         button
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    MenuAnchor::Point(window.mouse_position()),
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,

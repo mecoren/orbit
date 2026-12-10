@@ -110,6 +110,11 @@ impl TooltipHost {
         self.state.is_some()
     }
 
+    /// 菜单/浮层打开时立即收起（Argus `menus::in_the_way` 同口径）。
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.hide(cx);
+    }
+
     fn hide(&mut self, cx: &mut Context<Self>) {
         if self.state.take().is_some() {
             cx.notify();

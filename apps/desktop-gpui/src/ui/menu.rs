@@ -231,6 +231,22 @@ pub enum MenuAnchor {
     Bounds(Bounds<Pixels>),
 }
 
+/// 触发钮 bounds 捕获槽：配合 `.on_prepaint(...)` 让菜单锚在该控件下沿。
+pub type MenuTriggerBounds = Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
+
+/// 新建捕获槽（每个触发钮一份）。
+pub fn trigger_bounds() -> MenuTriggerBounds {
+    Rc::new(std::cell::Cell::new(None))
+}
+
+/// 打开菜单的锚点：优先触发钮 bounds（贴下沿 +4，SHUT_CLICK 才生效）；
+/// 未捕获到（键盘触发等）退回鼠标点。
+pub fn trigger_anchor(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnchor {
+    slot.get()
+        .map(MenuAnchor::Bounds)
+        .unwrap_or_else(|| MenuAnchor::Point(window.mouse_position()))
+}
+
 /// 菜单布局（卡尺寸 + 每行在卡内的 y 起点）。
 struct MenuLayout {
     width: Pixels,
@@ -301,7 +317,8 @@ fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -
         MenuAnchor::Point(point) => (point.x, point.y),
         MenuAnchor::Bounds(bounds) => (
             bounds.origin.x,
-            bounds.origin.y + bounds.size.height + px(2.),
+            // Argus `open_anchored`：控件下沿 +4 展开，不压住触发钮。
+            bounds.origin.y + bounds.size.height + px(4.),
         ),
     };
     let x = if x + size.width > viewport.width - margin {
@@ -357,13 +374,22 @@ struct MenuState {
     #[allow(dead_code)] // 动效阶段（P2）按打开时刻做 scale 采样。
     opened: std::time::Instant,
     seq: u64,
+    /// 键盘高亮行（打开时落在首项；未按方向键前不亮）。
     active: Option<usize>,
+    /// 键盘是否已接管高亮（Argus：打开后首项只作为键盘起点，不预亮）。
+    keyboard: bool,
+    /// 指针悬停行（离开即清；与键盘 active 分开，避免残留假选中）。
+    hovered: Option<usize>,
     sub_active: Option<usize>,
+    /// 子菜单指针悬停行（与键盘 sub_active 分开）。
+    sub_hovered: Option<usize>,
     sub: Option<Submenu>,
     sub_pending: Option<usize>,
     sub_token: u64,
     /// 主列表滚动句柄（键盘移动高亮时把当前行滚进可视区）。
     scroll: ScrollHandle,
+    /// 打开前的焦点：关闭/选中后归还（Argus menus.rs 731-751）。
+    previous_focus: Option<FocusHandle>,
     /// 关闭时回调（打开新菜单时也会先清掉旧菜单的钩子）。
     on_close: Option<MenuClose>,
 }
@@ -391,16 +417,30 @@ pub struct MenuHost {
     /// SHUT_CLICK：触发钮上的点击刚把菜单关掉时，1s 内同锚点的 open 直接吞掉，
     /// 否则「点开→再点触发钮」会先关后立刻又开（Argus menus.rs 487-494）。
     shut: Option<(Point<Pixels>, std::time::Instant)>,
+    /// 窗口失活/改尺寸时关闭（Argus menus.rs 755-777）。
+    _window_subs: Vec<Subscription>,
 }
 
 impl MenuHost {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut subs = Vec::new();
+        subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.close(window, cx);
+            }
+        }));
+        subs.push(cx.observe_window_bounds(window, |this, window, cx| {
+            if this.state.is_some() {
+                this.close(window, cx);
+            }
+        }));
         Self {
             focus: cx.focus_handle(),
             state: None,
             seq: 0,
             sub_token: 0,
             shut: None,
+            _window_subs: subs,
         }
     }
 
@@ -448,6 +488,11 @@ impl MenuHost {
             }
         }
         self.shut = None;
+        // 菜单打开期间不再弹背景提示（Argus widgets.rs 491-503）。
+        if let Some(handle) = cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>() {
+            let host = handle.0.clone();
+            host.update(cx, |host, cx| host.dismiss(cx));
+        }
         // 旧菜单被替换：先清掉它挂的状态（如右键行描边）。
         if let Some(previous) = self.state.take()
             && let Some(on_close) = previous.on_close
@@ -459,6 +504,11 @@ impl MenuHost {
         let layout = measure(&items, window, cx);
         let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
         let origin = menu_origin(anchor, size, window.viewport_size());
+        // Argus：打开时键盘焦点落在首项（视觉不亮），Down 走第二项；
+        // 指针悬停独立记在 hovered，不污染键盘起点。
+        let first = items
+            .iter()
+            .position(|item| !item.separator && !item.disabled && !item.is_icon_row());
         self.state = Some(MenuState {
             anchor,
             items,
@@ -468,22 +518,28 @@ impl MenuHost {
             scrollable,
             opened: std::time::Instant::now(),
             seq: self.seq,
-            // Argus 打开时不预亮首项：鼠标刚打开菜单，首项不应像已选中。
-            active: None,
+            active: first,
+            keyboard: false,
+            hovered: None,
             sub_active: None,
+            sub_hovered: None,
             sub: None,
             sub_pending: None,
             sub_token: self.sub_token,
             scroll: ScrollHandle::new(),
+            previous_focus: window.focused(cx),
             on_close,
         });
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.state.take() {
             self.sub_token += 1;
+            if let Some(focus) = state.previous_focus {
+                focus.focus(window, cx);
+            }
             if let Some(on_close) = state.on_close {
                 on_close(cx);
             }
@@ -502,11 +558,11 @@ impl MenuHost {
             return;
         }
         if !item.children.is_empty() {
-            self.open_submenu(index, window, cx);
+            self.open_submenu(index, true, window, cx);
             return;
         }
         let action = item.action.clone();
-        self.close(cx);
+        self.close(window, cx);
         if let Some(action) = action {
             action(window, cx);
         }
@@ -530,13 +586,19 @@ impl MenuHost {
             return;
         }
         let action = item.action.clone();
-        self.close(cx);
+        self.close(window, cx);
         if let Some(action) = action {
             action(window, cx);
         }
     }
 
-    fn open_submenu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_submenu(
+        &mut self,
+        index: usize,
+        from_keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = &mut self.state else {
             return;
         };
@@ -574,59 +636,51 @@ impl MenuHost {
             scrollable,
             scroll: ScrollHandle::new(),
         });
-        state.active = Some(index);
-        state.sub_active = state.items.get(index).and_then(|item| {
-            item.children
-                .iter()
-                .position(|child| !child.separator && !child.disabled)
-        });
+        // Argus：悬停打开子菜单只负责展开，不预亮首项、也不移动键盘焦点；
+        // 键盘（Enter/→）打开才把首项设为键盘焦点。
+        state.sub_hovered = None;
+        if from_keyboard {
+            state.sub_active = state.items.get(index).and_then(|item| {
+                item.children
+                    .iter()
+                    .position(|child| !child.separator && !child.disabled)
+            });
+        } else {
+            state.sub_active = None;
+        }
         cx.notify();
     }
 
     fn schedule_submenu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = &mut self.state else {
-            return;
-        };
-        let has_children = state
-            .items
-            .get(index)
-            .is_some_and(|item| !item.children.is_empty());
+        let has_children = self.state.as_ref().is_some_and(|state| {
+            state
+                .items
+                .get(index)
+                .is_some_and(|item| !item.children.is_empty())
+        });
         if !has_children {
-            // Argus `submenu_later(None)`：离开子菜单所属行后 250ms 才收起，
-            // 期间移回或移到另一个带子菜单的行会取消（token 失效）。
-            let had_sub = state.sub.is_some();
-            self.sub_token += 1;
-            let token = self.sub_token;
-            state.sub_pending = None;
-            if had_sub {
-                cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(SUBMENU_DELAY_MS))
-                        .await;
-                    this.update_in(cx, |this, _window, cx| {
-                        if let Some(state) = &mut this.state
-                            && state.sub_token == token
-                            && state.sub_pending.is_none()
-                        {
-                            state.sub = None;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
-            } else {
-                state.sub = None;
-            }
-            cx.notify();
+            // 移到不带子菜单的行：250ms 后收起（Argus `submenu_later(None)`）。
+            self.schedule_close(window, cx);
             return;
         }
-        if state.sub.as_ref().is_some_and(|sub| sub.owner == index) {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.sub.as_ref().is_some_and(|sub| sub.owner == index))
+        {
+            // 离开后又移回所属行：递增 token 取消仍在路上的 250ms 收起
+            // （Argus `submenu_later` 的 timer 被替换即取消）。
+            self.sub_token += 1;
+            if let Some(state) = &mut self.state {
+                state.sub_token = self.sub_token;
+                state.sub_pending = None;
+            }
             return;
         }
         self.sub_token += 1;
         let token = self.sub_token;
         if let Some(state) = &mut self.state {
+            state.sub_token = token;
             state.sub_pending = Some(index);
             state.sub = None;
         }
@@ -640,12 +694,45 @@ impl MenuHost {
                     && state.sub_pending == Some(index)
                     && state.sub_token == token
                 {
-                    this.open_submenu(index, window, cx);
+                    this.open_submenu(index, false, window, cx);
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// 离开子菜单所属行 250ms 后收起；移回所属行或进入子菜单会递增 token 取消。
+    fn schedule_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(had_sub) = self.state.as_ref().map(|state| state.sub.is_some()) else {
+            return;
+        };
+        self.sub_token += 1;
+        let token = self.sub_token;
+        if let Some(state) = &mut self.state {
+            state.sub_token = token;
+            state.sub_pending = None;
+        }
+        if had_sub {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(SUBMENU_DELAY_MS))
+                    .await;
+                this.update_in(cx, |this, _window, cx| {
+                    if let Some(state) = &mut this.state
+                        && state.sub_token == token
+                        && state.sub_pending.is_none()
+                    {
+                        state.sub = None;
+                        state.sub_hovered = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
     }
 
     fn move_active(&mut self, delta: i32, cx: &mut Context<Self>) {
@@ -667,6 +754,7 @@ impl MenuHost {
                     && !item.disabled
                 {
                     state.sub_active = Some(index as usize);
+                    state.keyboard = true;
                     break;
                 }
             }
@@ -695,7 +783,11 @@ impl MenuHost {
                 && !item.is_icon_row()
             {
                 state.active = Some(index as usize);
+                state.keyboard = true;
                 state.sub = None;
+                state.sub_pending = None;
+                self.sub_token += 1;
+                state.sub_token = self.sub_token;
                 break;
             }
         }
@@ -718,24 +810,26 @@ impl MenuHost {
                     state.sub = None;
                     state.sub_pending = None;
                     self.sub_token += 1;
+                    state.sub_token = self.sub_token;
                     cx.notify();
                 } else {
-                    self.close(cx);
+                    self.close(window, cx);
                 }
             }
             "down" => self.move_active(1, cx),
             "up" => self.move_active(-1, cx),
             "right" => {
                 if let Some(index) = self.state.as_ref().and_then(|state| state.active) {
-                    self.open_submenu(index, window, cx);
+                    self.open_submenu(index, true, window, cx);
                 }
             }
             "left" => {
+                self.sub_token += 1;
                 if let Some(state) = &mut self.state {
                     state.sub = None;
                     state.sub_pending = None;
+                    state.sub_token = self.sub_token;
                 }
-                self.sub_token += 1;
                 cx.notify();
             }
             "enter" | "space" => {
@@ -749,7 +843,7 @@ impl MenuHost {
                 }
             }
             // K12：菜单独占键盘，Tab 不把焦点漏到背后的页面控件。
-            "tab" => self.close(cx),
+            "tab" => self.close(window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -762,6 +856,8 @@ impl MenuHost {
         items: &[MenuItem],
         tops: &[f32],
         active: Option<usize>,
+        lit_active: bool,
+        hovered: Option<usize>,
         sub_owner: Option<usize>,
         submenu: bool,
         cx: &mut Context<Self>,
@@ -816,7 +912,7 @@ impl MenuHost {
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
-                                            this.close(cx);
+                                            this.close(window, cx);
                                             if let Some(action) = action.clone() {
                                                 action(window, cx);
                                             }
@@ -830,8 +926,10 @@ impl MenuHost {
                 rows.push(row.into_any_element());
                 continue;
             }
-            let lit =
-                !item.disabled && (active == Some(index) || (!submenu && sub_owner == Some(index)));
+            let lit = !item.disabled
+                && (hovered == Some(index)
+                    || (lit_active && active == Some(index))
+                    || (!submenu && sub_owner == Some(index)));
             let color = if item.disabled {
                 p.faint
             } else if item.danger {
@@ -913,21 +1011,38 @@ impl MenuHost {
                 })
                 .when(!item.disabled, |row| {
                     if submenu {
-                        row.on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                            if *hovered && let Some(state) = &mut this.state {
-                                state.sub_active = Some(index);
-                                cx.notify();
+                        row.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            if let Some(state) = &mut this.state {
+                                if *hovered {
+                                    state.sub_hovered = Some(index);
+                                } else if state.sub_hovered == Some(index) {
+                                    state.sub_hovered = None;
+                                }
                             }
+                            if *hovered {
+                                // 进入子菜单取消离开所属行时排上的 250ms 收起。
+                                this.sub_token += 1;
+                                if let Some(state) = &mut this.state {
+                                    state.sub_token = this.sub_token;
+                                    state.sub_pending = None;
+                                }
+                            } else {
+                                this.schedule_close(window, cx);
+                            }
+                            cx.notify();
                         }))
                     } else {
                         let owner = index;
                         row.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                            if !*hovered {
-                                return;
-                            }
                             if let Some(state) = &mut this.state {
-                                state.active = Some(owner);
+                                if *hovered {
+                                    state.hovered = Some(owner);
+                                } else if state.hovered == Some(owner) {
+                                    state.hovered = None;
+                                }
                             }
+                            // 悬停任一主行都重排：有子菜单项开子菜单，否则 250ms 收起；
+                            // 回到所属行会递增 token 取消（Argus 同口径）。
                             this.schedule_submenu(owner, window, cx);
                             cx.notify();
                         }))
@@ -961,13 +1076,25 @@ impl MenuHost {
         size: Size<Pixels>,
         scrollable: bool,
         active: Option<usize>,
+        lit_active: bool,
+        hovered: Option<usize>,
         sub_owner: Option<usize>,
         seq: u64,
         submenu: bool,
         scroll: Option<&ScrollHandle>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = self.render_rows(palette, items, &layout.tops, active, sub_owner, submenu, cx);
+        let rows = self.render_rows(
+            palette,
+            items,
+            &layout.tops,
+            active,
+            lit_active,
+            hovered,
+            sub_owner,
+            submenu,
+            cx,
+        );
         let mut card = div()
             .id(if submenu {
                 "orbit-submenu"
@@ -1037,8 +1164,10 @@ impl Render for MenuHost {
             .inset_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            // Argus menus.rs 1017：菜单打开期间滚轮不再滚背后页面。
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             // Argus：点菜单外关闭且**同一次点击**落到下方控件（不 occlude）。
-            .on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            .on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let Some(state) = &this.state else {
                     return;
                 };
@@ -1052,7 +1181,7 @@ impl Render for MenuHost {
                 if !inside {
                     // 记录这次点击位置：若同一次点击落到触发钮上，open 会吞掉重开。
                     this.shut = Some((event.position, std::time::Instant::now()));
-                    this.close(cx);
+                    this.close(window, cx);
                 }
             }));
         layer = layer.child(self.card(
@@ -1063,6 +1192,8 @@ impl Render for MenuHost {
             state.size,
             state.scrollable,
             state.active,
+            state.keyboard,
+            state.hovered,
             state.sub.as_ref().map(|sub| sub.owner),
             state.seq,
             false,
@@ -1080,6 +1211,8 @@ impl Render for MenuHost {
                 sub.size,
                 sub.scrollable,
                 state.sub_active,
+                state.keyboard,
+                state.sub_hovered,
                 None,
                 state.seq + (sub.owner as u64 + 1) * 1000,
                 true,
