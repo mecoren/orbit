@@ -18,6 +18,13 @@ use crate::views;
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
     let p = Palette::of(dark);
+    // 桌面口径：tooltip 用主题色底 + 白字（AGENTS「悬浮提示统一主题色底白字」）。
+    cx.help_look(
+        rune::HelpLook::system(dark)
+            .fill(p.accent)
+            .ink(p.on_accent)
+            .radius(RADIUS),
+    );
     let insets = cx.chrome_insets();
 
     let body = match &s.boot {

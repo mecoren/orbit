@@ -307,13 +307,13 @@ apps/desktop-rune/
 | --- | --- | --- |
 | P0 计划 | `da1ce89b` | docs/19 + 索引 + CHANGELOG |
 | P1 骨架/令牌 | `623cdf7e` | `cargo check` 0；4 条 Runtime 用例；真实窗口/`--snap` 出帧 |
-| P2 原语 | 本批 | `ui/{tokens,icons,widgets}`；标题栏/侧栏/状态栏/卡片/勾选/胶囊 |
-| P3 壳层 | 本批 | 48/32/184/31 几何；亮暗主题；侧栏 rail；动作行 |
-| P4 服务层 | 本批 | 数据目录/解锁/池/首屏快照/写路径；`Msg`+`poll`；共用库验证 |
-| P5 列表/详情 | 本批 | 分组/虚拟行/勾选/收藏/我的一天/删除/撤销/快加/详情标题与描述 |
-| P6 其余视图 | 本批 | 看板（按项目）/月历/表格/四象限/统计/回收站/设置 4 分区/命令面板 |
-| P7 快捷键 | 本批 | Ctrl+K/N/F/R、Ctrl+1..8、Esc；命令面板；删除撤销 |
-| P8 终验 | 进行中 | `cargo test`/clippy/fmt；release 与 20k/50k 性能见 §9.4 |
+| P2 原语 | `5a89b49d` | `ui/{tokens,icons,widgets}`；标题栏/侧栏/状态栏/卡片/勾选/胶囊 |
+| P3 壳层 | `5a89b49d` | 48/32/184/31 几何；亮暗主题；侧栏 rail；动作行 |
+| P4 服务层 | `5a89b49d` | 数据目录/解锁/池/首屏快照/写路径；`Msg`+`poll`；共用库验证 |
+| P5 列表/详情 | `5a89b49d` | 分组/虚拟行/勾选/收藏/我的一天/删除/撤销/快加/详情标题与描述 |
+| P6 其余视图 | `5a89b49d` | 看板（按项目）/月历/表格/四象限/统计/回收站/设置 4 分区/命令面板 |
+| P7 快捷键 | `5a89b49d` | Ctrl+K/N/F/R、Ctrl+1..8、Esc；命令面板；删除撤销 |
+| P8 终验 | 进行中 | `cargo test` 13 通过；clippy `-D warnings` 0；fmt 0；release/20k·50k 见 §9.4 |
 
 ### 9.2 已验证能力（真实库 + 无头脚本）
 
@@ -332,6 +332,7 @@ apps/desktop-rune/
 `docs/screenshots/rune/`（已 gitignore，仅本机留存）：`list/detail/board/calendar/table/
 matrix/stats/settings/palette/trash/delete.png`。与 GPUI 版并排比对：标题栏 48、
 动作行 32+6/6、侧栏 184、状态栏 31、卡片圆角 8、行高 30、色板逐字一致。
+Tooltip 已通过 `cx.help_look` 统一为主题色底白字（AGENTS 口径）。
 
 ### 9.4 未在本批的明确缺口（后续批次按优先级）
 
