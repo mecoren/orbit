@@ -14286,16 +14286,17 @@ impl OrbitApp {
             matrix_cache.quadrants[3].len(),
         ];
         let labels = [
-            ("紧急且重要", 0xef4444),
-            ("重要不紧急", 0x3b82f6),
-            ("紧急不重要", 0xf59e0b),
-            ("不紧急不重要", 0x8e92a0),
+            ("重要且紧急", 0xF44336, "Ⅰ"),
+            ("重要不紧急", 0xF59E0B, "Ⅱ"),
+            ("不重要但紧急", 0x3B82F6, "Ⅲ"),
+            ("不重要不紧急", 0x22C55E, "Ⅳ"),
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
-        for (index, (label, color)) in labels.into_iter().enumerate() {
+        for (index, (label, color, roman)) in labels.into_iter().enumerate() {
             let indices = matrix_cache.quadrants[index].clone();
             let sizes = matrix_cache.sizes[index].clone();
             let tasks_for_list = tasks.clone();
+            let quadrant_color = Hsla::from(rgb(color));
             let list = v_virtual_list(
                 cx.entity(),
                 ("matrix-list", index),
@@ -14312,6 +14313,20 @@ impl OrbitApp {
             .flex_1()
             .min_h_0()
             .w_full();
+            let body: AnyElement = if quadrant_counts[index] == 0 {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .pb(px(16.))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted.opacity(0.7))
+                    .child("暂无任务")
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            };
             grid.push(
                 div()
                     .flex()
@@ -14319,38 +14334,53 @@ impl OrbitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .gap(px(4.))
-                    .p(px(12.))
                     .rounded(px(RADIUS_CARD))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.card())
+                    .overflow_hidden()
+                    .child(div().h(px(3.)).w_full().flex_shrink_0().bg(quadrant_color))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(8.))
+                            .px(px(12.))
+                            .pt(px(8.))
+                            .pb(px(4.))
                             .child(
                                 div()
-                                    .size(px(7.))
+                                    .size(px(16.))
+                                    .flex_shrink_0()
                                     .rounded(px(RADIUS_PILL))
-                                    .bg(Hsla::from(rgb(color))),
+                                    .bg(quadrant_color)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(crate::theme::font(9.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(Hsla::from(rgb(0xffffff)))
+                                    .child(roman),
                             )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(quadrant_color)
+                                    .child(label),
+                            )
+                            .child(div().flex_1())
                             .child(
                                 div()
                                     .text_size(crate::theme::font(FONT_XS))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.ink)
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_TINY))
-                                    .text_color(p.faint)
+                                    .text_color(p.muted)
                                     .child(quadrant_counts[index].to_string()),
                             ),
                     )
-                    .child(list)
+                    .child(body)
                     .into_any_element(),
             );
         }
