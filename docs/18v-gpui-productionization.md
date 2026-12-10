@@ -1,0 +1,107 @@
+# 18v GPUI 生产化：CI / 安装包 / 独立更新链
+
+> 触发：2026-12-10 用户要求「全面优化 GPUI 至可完全替代 Tauri 的状态」。
+>
+> 范围裁决（用户未指定平台档位时按推荐档执行）：**Windows x64 全量替代**；Tauri 保留为
+> macOS/Linux 与回退壳，不删除、不改 18o §2.3 的 Argus 壳布局裁决。macOS/Linux 运行时、
+> 打包与自启/更新不在本轮验收内，只保留 `cfg` 编译兼容。
+>
+> 并行会话正在跑 `docs/18u-gpui-p2-zero.md`（18t §2.2 的 P2 长尾）。本文件只做**不与 18u
+> 重叠的生产化工作**：CI、版本同步、Windows 安装包、独立更新清单、可访问性与终验。
+> 18u 的 P2 项不在本文件重复登记。
+
+## 0. 完成判据
+
+| # | 判据 | 验证方式 | 状态 |
+| --- | --- | --- | --- |
+| P1 | GPUI 进 CI | `ci.yml` 的 `gpui-shell` job：check/fmt/clippy/pure_logic | ✅ `0a7760d`（YAML 校验通过，待首次 runner 验证） |
+| P2 | 版本同步含 GPUI | `pnpm bump:check` 六处清单 + 三个 lock 全等；release audit 覆盖 GPUI lock | ✅ `0a7760d`（`VERSION_SYNC_OK: 0.1.4`） |
+| P3 | Windows 安装包 | `scripts/build-installer.ps1` + `installer/orbit-gpui.nsi`；默认侧装 / `-Replace` 替换 | ✅ `5bcd402`（makensis 构建通过，14,038,666 B） |
+| P4 | 独立更新清单 | `latest-gpui.json` 由 `publish-gpui-manifest` 合成；Tauri `latest.json` 不动 | ✅ 代码 `5bcd402`；待 tag/secret 实跑 |
+| P5 | GPUI 更新入口 | `updater.rs` 默认 `latest-gpui.json`，构建期 `ORBIT_GPUI_UPDATE_MANIFEST` 可回退 | ✅ `5bcd402`（纯逻辑测试 + rustfmt 通过） |
+| P6 | 核心控件可访问性 | 菜单/列表/复选/图标钮补 Role/aria | ⬜ 待 18u 原语批次落定后做，避免与并行会话改同一批文件 |
+| P7 | 终验 | release / 62+ 截图 / geometry / 20k·50k / 安装包 smoke | ⬜ 待 18u 收口 |
+
+## 1. 基线（2026-12-10，HEAD `41e00e8`）
+
+- 18t 已推 main：P0/P1 清零，`pure_logic` 81、62/62 截图、release 59,281,408 B。
+- 18t §2.2 剩余 P2 由并行 18u 会话处理；本文件不重复。
+- 工具链：gpui-kit `0.12.0` / vendor `gpui-pre 0.3.15` / Rust 1.100。
+- NSIS：本机使用 Tauri 工具链自带 `%LOCALAPPDATA%\tauri\NSIS\makensis.exe`。
+
+## 2. 差距与处置
+
+| # | 差距 | 处置 | 状态 |
+| --- | --- | --- | --- |
+| C1 | GPUI 独立 workspace 不在 CI，编译/测试无人守 | 新增 Windows `gpui-shell` job（check/fmt/clippy/pure_logic + rust-cache） | ✅ `0a7760d` |
+| C2 | `bump-version` 只同步五处清单/两个 lock，GPUI 版本与 lock 可漂移 | 加 `apps/desktop-gpui/Cargo.toml` 与 `apps/desktop-gpui/Cargo.lock`；release-consistency 补断言；release audit 加 GPUI lock | ✅ `0a7760d` |
+| C3 | 没有 GPUI 安装包，无法交付/升级 | NSIS 脚本 + PowerShell 构建器；默认侧装、`-Replace` 覆盖 Tauri 主程序；`/UPDATE` 静默升级 | ✅ `5bcd402` |
+| C4 | GPUI 更新器读 Tauri 的 `latest.json`，会装回 Tauri 包 | 独立 `latest-gpui.json` + `publish-gpui-manifest`；updater 默认 GPUI 通道 | ✅ `5bcd402`（待实跑） |
+| C5 | 核心控件 Role/aria 覆盖薄 | 菜单项已由 18u 接入；列表/复选/图标钮/设置行待补 | ⬜ P6 |
+| C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 本轮明确边界：Windows 全量；Tauri 继续承担三平台 | ⛔ 不做（另立 18w） |
+| C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 先非阻断留证 | 🟡 待 CI/真机复验 |
+
+## 3. 关键实现
+
+### 3.1 CI `gpui-shell`
+
+- Windows runner、Rust 1.100、`Swatinem/rust-cache`（`workspaces: apps/desktop-gpui`）。
+- 步骤：`cargo check --all-targets` → `cargo fmt --check` → `cargo clippy --lib -- -D warnings`
+  → `cargo test --test pure_logic`。
+- 几何/截图依赖交互桌面，留在本机脚本，不进 CI。
+
+### 3.2 版本同步
+
+- `scripts/bump-version.mjs`：`FILES` 加 GPUI `Cargo.toml`，`LOCKS` 加 GPUI `Cargo.lock`
+  （`orbit-gpui` + `orbit-core`）。
+- `release-consistency.test.ts`：新增 GPUI Cargo 版本与两个 lock 行的断言。
+- `release.yml` audit：`cargo audit` 循环加 GPUI lock；版本步骤文案改六处/三个。
+
+### 3.3 Windows 安装包
+
+- `apps/desktop-gpui/installer/orbit-gpui.nsi`
+  - 默认：产品名 `Orbit GPUI`，装到 `%LOCALAPPDATA%\Orbit GPUI`，保留 Tauri 并存；
+  - `-Replace`：产品名 `Orbit`，装到 `%LOCALAPPDATA%\Orbit`，二进制命名 `orbit.exe`，覆盖 Tauri；
+  - `/UPDATE`：静默覆盖安装，完成后重新拉起应用；不触碰用户数据目录。
+- `apps/desktop-gpui/scripts/build-installer.ps1`
+  - 版本取 `apps/desktop/package.json`；自动查找 `makensis`（Tauri 工具链或 Program Files）；
+  - 产出 `Orbit-GPUI_<ver>_x64-setup.exe` / `Orbit_<ver>_x64-setup.exe`。
+
+### 3.4 独立更新通道
+
+- `updater.rs`：`latest-gpui.json` 默认入口；`ORBIT_GPUI_UPDATE_MANIFEST=latest.json`
+  可构建期回退到 Tauri 通道。
+- `release.yml` 新增：
+  - `gpui-windows`：release exe → NSIS → 非阻断安装 smoke → minisign → 上传
+    `Orbit-GPUI_<ver>_x64-setup.exe` + `.sig`；
+  - `publish-gpui-manifest`：合成 `latest-gpui.json`（`windows-x86_64` /
+    `windows-x86_64-nsis` 两键），不触碰 Tauri 的 `latest.json`。
+- 正式切换更新入口前，先验证安装/升级/卸载三条路径；`-Replace` 包只在确认要覆盖 Tauri 时使用。
+
+## 4. 提交记录
+
+| 提交 | 内容 |
+| --- | --- |
+| `0a7760d` | CI `gpui-shell`、六处清单/三个 lock、release audit 与 release-consistency 护栏 |
+| `5bcd402` | NSIS 安装包、构建脚本、独立 `latest-gpui.json`、updater 通道切换 |
+
+## 5. 验收证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `node scripts/bump-version.mjs --check` | **VERSION_SYNC_OK: 0.1.4**（六处 + 三个 lock 全 ok） |
+| `pnpm vitest run src/test/release-consistency.test.ts` | **9 passed** |
+| YAML 解析 | `ci.yml` / `release.yml` `YAML_OK` |
+| `rustfmt --check apps/desktop-gpui/src/updater.rs` | `RUSTFMT_OK` |
+| NSIS 构建 | `INSTALLER_OK`，14,038,666 B（59MB exe 压缩到 23.6%） |
+| 安装器运行 smoke | 本机宿主 exit 2；最小 NSIS 安装器同样 exit 2，判定宿主限制；CI step 先 `continue-on-error` |
+
+## 6. 边界与待办
+
+- **Windows only**：macOS/Linux 的 autostart/hotkey/single-instance/keystore/tray/updater 仍是 stub，
+  本轮不承诺；Tauri 继续作为三平台壳。
+- **安装器实跑**：需在普通桌面会话/CI runner 复验；本机被宿主拦截，不能据此判脚本失败。
+- **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议
+  `workflow_dispatch dry_run` 只构建不发布。
+- **P6 可访问性**：等 18u 原语批次提交后做，避免与并行会话改同一批文件。
+- **P7 终验**：等 18u 收口后统一 release/截图/性能/安装包验证。

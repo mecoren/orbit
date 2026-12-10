@@ -88,6 +88,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18r_GPUI终局补全.md](18r-gpui-final-gaps.md) | 2026-12-08：表头整列拖拽重排（邻列 220ms 滑行/抬起条）、表格截断单元格 420px 提示、五档字重全局生效、详情栏 300–560/45% 视口、表头与表体列对齐 |
 | [18s_GPUI收官对齐.md](18s-gpui-parity-close.md) | 2026-12-09：三路审计 58 项（功能 A1–A25 / 原语 B1–B18 / 性能 P1–P15）；日历分组右栏、看板卡片与落点、今日条跨视图、项目删除撤销、乐观 patch 与导航索引；延后项见 §7 |
 | [18t_GPUI增量清零.md](18t-gpui-zero-residual.md) | 2026-12-09：18s 尾项全关（时间轴窗口化 + 首屏定位、ListRow 索引化单一来源、菜单 detail、18r 遗留）；三路审计 90 项首批关闭（日历详情、多选语义、看板/矩阵/详情/表格性能、托盘收起）；余项逐条登记 §2.2 |
+| [18v_GPUI生产化.md](18v-gpui-productionization.md) | 2026-12-10：GPUI 进 CI（Windows check/fmt/clippy/pure_logic）、六处版本清单 + 三个 lock、NSIS 安装包（侧装/替换、`/UPDATE`）、独立 `latest-gpui.json` 更新通道；macOS/Linux 与运行时 smoke 边界登记 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 

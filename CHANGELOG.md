@@ -25,6 +25,22 @@
 
 ## [Unreleased]
 
+### 新增：GPUI 18v 生产化——CI、Windows 安装包与独立更新链（2026-12-10）
+
+计划、边界与证据：[`docs/18v-gpui-productionization.md`](docs/18v-gpui-productionization.md)。
+
+- **CI**：新增 Windows `gpui-shell` job，覆盖 `cargo check --all-targets`、`fmt`、
+  `clippy --lib -D warnings`、`test --test pure_logic`；GPUI 独立 workspace 不再游离于门禁之外。
+- **版本同步**：`bump-version` 纳入 GPUI `Cargo.toml` 与独立 `Cargo.lock`（六处清单 + 三个 lock）；
+  `release-consistency` 与 release audit 同步补断言，避免 GPUI 更新检查基准静默漂移。
+- **Windows 安装包**：新增 NSIS 安装器与构建脚本；默认侧装 `Orbit GPUI`，`-Replace` 覆盖
+  `%LOCALAPPDATA%\Orbit\orbit.exe`，`/UPDATE` 静默升级并保留用户数据。
+- **独立更新链**：新增 `latest-gpui.json`（`gpui-windows` + `publish-gpui-manifest`），
+  GPUI `updater.rs` 默认读该清单，构建期可用 `ORBIT_GPUI_UPDATE_MANIFEST=latest.json` 回退；
+  现有 Tauri `latest.json` 与三平台发布矩阵不动。
+- **边界**：macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub，本轮只承诺 Windows x64；
+  安装器运行时 smoke 在本机被宿主拦截（最小 NSIS 安装器同样 exit 2），CI 先非阻断留证。
+
 ### 新增：GPUI 18t 增量清零——时间轴窗口化、ListRow 单一来源与三路审计首批（2026-12-09）
 
 计划、审计台账与证据：[`docs/18t-gpui-zero-residual.md`](docs/18t-gpui-zero-residual.md)。
