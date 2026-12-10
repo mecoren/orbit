@@ -958,7 +958,8 @@ type SavedFilterCache = std::cell::RefCell<
         std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>>,
     )>,
 >;
-type ProjectScopeCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, HashSet<i64>>>)>>;
+type ProjectScopeCache =
+    std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, std::rc::Rc<HashSet<i64>>>>)>>;
 type ReviewDueCache = std::cell::RefCell<Option<(u64, i64, std::rc::Rc<HashSet<i64>>)>>;
 type QuickRefsCache = std::cell::RefCell<
     Option<(
@@ -1034,6 +1035,35 @@ struct RowsCache {
     done_count: i64,
     /// 导航索引（首次键盘/批量操作时构建，随本缓存换代回收）。
     nav: std::cell::RefCell<Option<std::rc::Rc<NavIndex>>>,
+}
+
+/// 验收/截图环境变量（`ORBIT_START_*` / `ORBIT_GEOMETRY_PROBE`）启动时读一次。
+///
+/// 这些闸门位于 `render` 首帧分支：生产环境变量缺失时闸门恒成立，若每帧直接
+/// `std::env::var` 等于每帧 7–8 次加锁 + 分配（18x P15）。
+struct ProbeEnv {
+    geometry: bool,
+    toast: bool,
+    focus: bool,
+    batch: bool,
+    confirm: bool,
+    task_menu: bool,
+    menu_more: bool,
+    tooltip: bool,
+}
+
+fn probe_env() -> &'static ProbeEnv {
+    static PROBE_ENV: std::sync::OnceLock<ProbeEnv> = std::sync::OnceLock::new();
+    PROBE_ENV.get_or_init(|| ProbeEnv {
+        geometry: std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some(),
+        toast: std::env::var("ORBIT_START_TOAST").is_ok_and(|value| value == "1"),
+        focus: std::env::var("ORBIT_START_FOCUS").is_ok_and(|value| value == "1"),
+        batch: std::env::var("ORBIT_START_BATCH").is_ok_and(|value| value == "1"),
+        confirm: std::env::var("ORBIT_START_CONFIRM").is_ok_and(|value| value == "1"),
+        task_menu: std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1"),
+        menu_more: std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more"),
+        tooltip: std::env::var_os("ORBIT_START_TOOLTIP").is_some(),
+    })
 }
 
 impl OrbitApp {
@@ -2377,7 +2407,7 @@ impl OrbitApp {
         if let Some(pool) = self.db.clone() {
             view.update(cx, |dialog, _cx| dialog.set_pool(pool));
         }
-        let scope: std::collections::HashSet<i64> = (*self.project_scope_ids(project_id)).clone();
+        let scope = self.project_scope_ids(project_id);
         let tasks: Vec<orbit_core::models::business::TodoTaskListItem> = self
             .snapshot
             .as_ref()
@@ -5786,7 +5816,7 @@ impl OrbitApp {
             && *rev == self.snapshot_rev
             && let Some(scope) = map.get(&root)
         {
-            return std::rc::Rc::new(scope.clone());
+            return scope.clone();
         }
         // 全量作用域一次建好（snapshot_rev 键）：children 邻接表 + 每个根一次 DFS，
         // 取代旧实现「每行各建一次 uuid 映射 + 迭代闭包」的 O(P²)。
@@ -5807,7 +5837,8 @@ impl OrbitApp {
                 children.entry(*parent_id).or_default().push(project.id);
             }
         }
-        let mut map: HashMap<i64, HashSet<i64>> = HashMap::with_capacity(snapshot.projects.len());
+        let mut map: HashMap<i64, std::rc::Rc<HashSet<i64>>> =
+            HashMap::with_capacity(snapshot.projects.len());
         for project in &snapshot.projects {
             let mut ids: HashSet<i64> = HashSet::new();
             let mut stack = vec![project.id];
@@ -5819,12 +5850,12 @@ impl OrbitApp {
                     stack.extend(next.iter().copied());
                 }
             }
-            map.insert(project.id, ids);
+            map.insert(project.id, std::rc::Rc::new(ids));
         }
         let map = std::rc::Rc::new(map);
         *self.project_scope_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
         map.get(&root)
-            .map(|scope| std::rc::Rc::new(scope.clone()))
+            .cloned()
             .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
     }
 
@@ -16295,9 +16326,10 @@ impl Render for OrbitApp {
         // 减少动效：Argus 全局闸门。GPUI 用该开关自动跳过 AnimationExt 动画；
         // 自定义 motion::duration 也读同一开关（系统动画关闭/标记文件）。
         cx.set_reduce_motion(theme::reduced_motion());
+        let probes = probe_env();
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
-        if !self.geometry_probed && std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some() {
+        if !self.geometry_probed && probes.geometry {
             self.geometry_probed = true;
             let bounds = window.bounds();
             let first_frame_ms = crate::PROCESS_START
@@ -16368,9 +16400,7 @@ impl Render for OrbitApp {
         }
         if self.phase == Phase::Ready {
             // 验收探针：Toast 栈（成功 + 错误两条，亮/暗各采一张）。
-            if !self.toast_probed
-                && std::env::var("ORBIT_START_TOAST").is_ok_and(|value| value == "1")
-            {
+            if !self.toast_probed && probes.toast {
                 self.toast_probed = true;
                 self.push_toast(
                     "已复制任务到「示例项目」",
@@ -16384,9 +16414,7 @@ impl Render for OrbitApp {
                 );
             }
             // 验收探针：下一帧发一次真实 Tab，键盘焦点环才会按输入模态显示。
-            if self.focus_probe == 0
-                && std::env::var("ORBIT_START_FOCUS").is_ok_and(|value| value == "1")
-            {
+            if self.focus_probe == 0 && probes.focus {
                 self.focus_probe = 1;
                 window.on_next_frame(|window, cx| {
                     let keystroke = Keystroke::parse("tab").expect("tab 是合法键位");
@@ -16397,9 +16425,7 @@ impl Render for OrbitApp {
                 cx.notify();
             }
             // 验收探针：批量工具条（选中前 3 条）与 Argus 确认弹层各采一张。
-            if !self.batch_probed
-                && std::env::var("ORBIT_START_BATCH").is_ok_and(|value| value == "1")
-            {
+            if !self.batch_probed && probes.batch {
                 self.batch_probed = true;
                 self.selected_ids = self
                     .visible_tasks()
@@ -16409,9 +16435,7 @@ impl Render for OrbitApp {
                     .collect();
                 cx.notify();
             }
-            if !self.confirm_probed
-                && std::env::var("ORBIT_START_CONFIRM").is_ok_and(|value| value == "1")
-            {
+            if !self.confirm_probed && probes.confirm {
                 self.confirm_probed = true;
                 if let Some(task) = self.visible_tasks().first().cloned() {
                     self.confirm = Some(Confirm {
@@ -16429,20 +16453,14 @@ impl Render for OrbitApp {
                 }
             }
         }
-        if !self.task_menu_probed
-            && self.phase == Phase::Ready
-            && std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1")
-        {
+        if !self.task_menu_probed && self.phase == Phase::Ready && probes.task_menu {
             self.task_menu_probed = true;
             if let Some(task) = self.visible_tasks().first().cloned() {
                 let task_id = task.id;
                 self.open_task_menu(task_id, point(px(420.), px(220.)), window, cx);
             }
         }
-        if !self.menu_probed
-            && self.phase == Phase::Ready
-            && std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more")
-        {
+        if !self.menu_probed && self.phase == Phase::Ready && probes.menu_more {
             self.menu_probed = true;
             let p = Palette::current(cx);
             let items = self.page_more_items(&p, cx.entity().downgrade());
@@ -16453,10 +16471,7 @@ impl Render for OrbitApp {
                 host.open(MenuAnchor::Point(anchor), items, window, cx)
             });
         }
-        if !self.tooltip_probed
-            && self.phase == Phase::Ready
-            && std::env::var_os("ORBIT_START_TOOLTIP").is_some()
-        {
+        if !self.tooltip_probed && self.phase == Phase::Ready && probes.tooltip {
             self.tooltip_probed = true;
             let anchor = Bounds::new(point(px(560.), px(24.)), size(px(120.), px(32.)));
             let host = self.tooltip_host.clone();
