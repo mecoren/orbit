@@ -19,7 +19,7 @@
 | P3 | Windows 安装包 | `scripts/build-installer.ps1` + `installer/orbit-gpui.nsi`；默认侧装 / `-Replace` 替换 | ✅ `5bcd402` + `6b65918`（末版 14,074,430 B） |
 | P4 | 独立更新清单 | `latest-gpui.json` 由 `publish-gpui-manifest` 合成；Tauri `latest.json` 不动 | ✅ 代码 `5bcd402`；待 tag/secret 实跑 |
 | P5 | GPUI 更新入口 | `updater.rs` 默认 `latest-gpui.json`，构建期 `ORBIT_GPUI_UPDATE_MANIFEST` 可回退 | ✅ `5bcd402`（纯逻辑测试 + rustfmt 通过） |
-| P6 | 核心控件可访问性 | 菜单/窗口三键已补；列表/复选/图标钮/设置行待补 | 🟡 部分（无 `aria_checked` API，复选框勾选态为上游边界） |
+| P6 | 核心控件可访问性 | 菜单/窗口三键已补；列表/复选/图标钮/设置行待补 | 🟡 部分（18w `4fc21e84`/`ca434099` 补命令面板与设置数据行 Role/aria；复选框勾选态受上游 `aria_checked` 缺失限制） |
 | P7 | 终验 | release / 62+ 截图 / geometry / 20k·50k / 安装包 smoke | ✅ 代码与构建全过；安装器运行时 smoke 与 CI runner 待外部环境 |
 
 ## 1. 基线（2026-12-10，HEAD `41e00e8`）
@@ -128,9 +128,10 @@
 - **安装器实跑**：需在普通桌面会话/CI runner 复验；本机被宿主拦截，不能据此判脚本失败。
 - **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议
   `workflow_dispatch dry_run` 只构建不发布。
-- **P6 可访问性**：菜单项（18u U1）与窗口三键（`96f2375`）已补；列表/复选/图标钮/设置行
-  仍待补。GPUI 当前只暴露 `role/aria_label/aria_selected/aria_expanded/aria_disabled`，
-  没有 `aria_checked`，复选框勾选态无法完整进 AccessKit——登记为上游 API 边界。
+- **P6 可访问性**：菜单项（18u U1）与窗口三键（`96f2375`）已补；18w 补命令面板结果行
+  与设置页五类数据行（冲突/模板/通知/本地与云端备份）的 Role/aria_label。GPUI 当前只暴露
+  `role/aria_label/aria_selected/aria_expanded/aria_disabled`，没有 `aria_checked`，复选框
+  勾选态无法完整进 AccessKit——与 Argus 同档，登记为上游 API 边界。
 - **P7 终验**：18u 功能三批 + 性能批（`dadc6a1`）+ U3-fix（`14a26b6` / `fc09f82`）已并入；
   check/fmt/clippy/pure_logic、release **59,639,296 B**、几何 ×2、62/62 截图、
   20k **264ms / 93.4MB**、50k **263ms / 119.6MB**、安装包 **14,074,430 B** 均通过。
