@@ -1,0 +1,349 @@
+//! 原语层控件：图标钮、导航行、分段、胶囊、键帽、卡片、状态栏片段。
+//!
+//! 与 `apps/desktop-gpui/src/ui/{widgets,shell}.rs` 同口径：尺寸/颜色只从
+//! `tokens` 与 `Palette` 取，页面不手搓控件级样式。
+
+#![allow(dead_code)]
+
+use rune::{Color, El, Icon, TextStyle, col, el, icon, row, text};
+
+use super::icons;
+use super::tokens::*;
+use crate::theme::{Palette, mix, over};
+
+/// 透明（用于「无底色」占位，避免页面写 `Color::TRANSPARENT` 语义不明）。
+pub const NONE: Color = Color::TRANSPARENT;
+
+/// 常用文本：`text(content).font(style).color(color)`。
+pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
+    text(content).font(style).color(color)
+}
+
+/// 工具栏图标钮：32×32、圆角 4、图标 16；hover/press 走 `control_hover`/`press`。
+pub fn icon_button<S: 'static>(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    ic: &'static Icon,
+    name: &'static str,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let bg = if active { p.accent_soft() } else { NONE };
+    let fg = if active { p.accent } else { p.muted };
+    el().key(key)
+        .role("button")
+        .label(name)
+        .help(name)
+        .focusable(true)
+        .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+        .radius(RADIUS)
+        .center()
+        .fill(bg)
+        .hover(if active {
+            p.accent_on_control()
+        } else {
+            p.control_hover
+        })
+        .press(p.press)
+        .on_press(on_press)
+        .child(icon(ic, ICON_MD).color(fg))
+}
+
+/// 标题栏 / 分段里的小图标钮：24×24。
+pub fn icon_button_small<S: 'static>(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    ic: &'static Icon,
+    name: &'static str,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let fg = if active { p.accent } else { p.muted };
+    el().key(key)
+        .role("button")
+        .label(name)
+        .help(name)
+        .focusable(true)
+        .size(CONTROL_SMALL, CONTROL_SMALL)
+        .radius(RADIUS)
+        .center()
+        .fill(if active { p.accent_soft() } else { NONE })
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(icon(ic, ICON_SM).color(fg))
+}
+
+/// 侧导航行：36 高、mx 4、px 8、gap 8、圆角 4；选中 `hover_strong` + ink。
+pub fn nav_row<S: 'static>(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    ic: &'static Icon,
+    name: impl Into<String>,
+    count: Option<i64>,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let name: String = name.into();
+    let bg = if active { p.hover_strong } else { NONE };
+    let fg = if active { p.ink } else { p.muted };
+    let mut r = row()
+        .key(key)
+        .role("button")
+        .label(name.clone())
+        .focusable(true)
+        .w_full()
+        .h(NAV_ROW_HEIGHT)
+        .mx(NAV_INSET)
+        .px(SPACE_MD)
+        .gap(SPACE_MD)
+        .center_y()
+        .radius(RADIUS)
+        .fill(bg)
+        .hover(if active { p.hover_strong } else { p.hover })
+        .press(p.press)
+        .on_press(on_press)
+        .child(icon(ic, ICON_MD).color(fg))
+        .child(
+            text(name)
+                .font(crate::theme::TEXT_SMALL_MEDIUM)
+                .color(fg)
+                .grow(1.0)
+                .truncate(),
+        );
+    if let Some(count) = count {
+        r = r.child(
+            text(count.to_string())
+                .font(crate::theme::TEXT_CAPTION)
+                .color(if active { p.accent } else { p.faint }),
+        );
+    }
+    r
+}
+
+/// 侧栏分组头：28 高、px 12、11px SEMIBOLD、faint；可选尾部 22 高图标钮。
+pub fn nav_section<S: 'static>(
+    p: &Palette,
+    name: &'static str,
+    action: Option<(&'static Icon, &'static str, fn(&mut S))>,
+) -> El {
+    let mut r = row()
+        .key(format!("section-{name}"))
+        .w_full()
+        .h(NAV_SECTION_HEIGHT)
+        .px(SPACE_LG)
+        .center_y()
+        .justify_between()
+        .child(
+            text(name)
+                .font(crate::theme::TEXT_CAPTION_MEDIUM)
+                .color(p.faint),
+        );
+    if let Some((ic, help, f)) = action {
+        r = r.child(
+            el().key(format!("section-{name}-add"))
+                .role("button")
+                .label(help)
+                .help(help)
+                .size(22.0, 22.0)
+                .radius(RADIUS)
+                .center()
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(f)
+                .child(icon(ic, ICON_SM).color(p.muted)),
+        );
+    }
+    r
+}
+
+/// 计数胶囊：18 高、px 6、圆角 999、11px MEDIUM。
+pub fn count_pill(p: &Palette, count: impl ToString) -> El {
+    el().h(18.0)
+        .px(SPACE_SM)
+        .radius(RADIUS_PILL)
+        .center()
+        .fill(p.hover)
+        .child(
+            text(count.to_string())
+                .font(crate::theme::TEXT_CAPTION_MEDIUM)
+                .color(p.muted),
+        )
+}
+
+/// 键帽：18 高、px 5、圆角 3、11px、1px `stroke` 底 `control`。
+pub fn kbd(p: &Palette, keys: &'static str) -> El {
+    el().h(18.0)
+        .px(5.0)
+        .radius(3.0)
+        .center()
+        .border(1.0, p.stroke)
+        .fill(p.control)
+        .child(text(keys).font(crate::theme::TEXT_CAPTION).color(p.faint))
+}
+
+/// 卡片：圆角 8、1px `stroke`、不透明 `card()` 底。
+pub fn card(p: &Palette) -> El {
+    col()
+        .radius(RADIUS_CARD)
+        .border(1.0, p.stroke)
+        .fill(p.card())
+        .clip_rounded(RADIUS_CARD)
+}
+
+/// 列表标签胶囊：18 高、px 6、圆角 999、11px；可选 6px 色点。
+pub fn tag_chip(p: &Palette, name: impl Into<String>, dot: Option<Color>) -> El {
+    let mut r = row()
+        .h(18.0)
+        .px(SPACE_SM)
+        .gap(SPACE_XS)
+        .center_y()
+        .radius(RADIUS_PILL)
+        .fill(p.hover);
+    if let Some(c) = dot {
+        r = r.child(el().size(6.0, 6.0).radius(3.0).fill(c));
+    }
+    r.child(
+        text(name.into())
+            .font(crate::theme::TEXT_CAPTION)
+            .color(p.muted),
+    )
+}
+
+/// 状态栏片段：标签 faint + 数值 muted（12px，内部 gap 4）。
+pub fn status_figure(p: &Palette, name: impl Into<String>, value: impl ToString) -> El {
+    row()
+        .gap(SPACE_XS)
+        .center_y()
+        .child(
+            text(name.into())
+                .font(crate::theme::TEXT_SMALL)
+                .color(p.faint),
+        )
+        .child(
+            text(value.to_string())
+                .font(crate::theme::TEXT_SMALL)
+                .color(p.muted),
+        )
+}
+
+/// 状态栏胶囊：20 高、px 8、圆角 999、1px 边框；`active` = 强调态。
+pub fn status_badge(p: &Palette, name: impl Into<String>, active: bool) -> El {
+    el().h(20.0)
+        .px(SPACE_MD)
+        .radius(RADIUS_PILL)
+        .border(
+            1.0,
+            if active {
+                Color { a: 0.4, ..p.accent }
+            } else {
+                p.stroke
+            },
+        )
+        .fill(if active {
+            Color {
+                a: 0.08,
+                ..p.accent
+            }
+        } else {
+            NONE
+        })
+        .center()
+        .child(
+            text(name.into())
+                .font(crate::theme::TEXT_SMALL)
+                .color(if active { p.accent } else { p.muted }),
+        )
+}
+
+/// 竖分隔线：1×20、mx 6、`stroke`。
+pub fn v_divider(p: &Palette) -> El {
+    el().size(1.0, 20.0).mx(SPACE_SM).fill(p.stroke)
+}
+
+/// 复选框：20×20、圆角 4、2px 描边；完成态实底 + 白勾。
+///
+/// `ring` 默认取 `accent`，逾期行传 `danger`。
+pub fn checkbox<S: 'static>(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    checked: bool,
+    name: impl Into<String>,
+    ring: Option<Color>,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let ring = ring.unwrap_or(p.accent);
+    let mut r = el()
+        .key(key)
+        .role("checkbox")
+        .label(name)
+        .checked(checked)
+        .focusable(true)
+        .size(20.0, 20.0)
+        .radius(RADIUS)
+        .center()
+        .border(2.0, if checked { p.muted } else { ring })
+        .press_scale(0.92)
+        .on_press(on_press);
+    if checked {
+        r = r
+            .fill(if p.dark { p.muted } else { p.muted })
+            .child(icon(&icons::CHECK, 12.0).color(p.card()));
+    }
+    r
+}
+
+/// 行内元信息图标 + 文本（11px faint，gap 2）。
+pub fn meta(p: &Palette, ic: &'static Icon, value: impl Into<String>) -> El {
+    row()
+        .gap(2.0)
+        .center_y()
+        .child(icon(ic, 11.0).color(p.faint))
+        .child(
+            text(value.into())
+                .font(crate::theme::TEXT_CAPTION)
+                .color(p.faint),
+        )
+}
+
+/// 空态：图标 36 + 标题 13 SEMIBOLD + 说明 12 muted，垂直居中。
+pub fn empty_state(
+    p: &Palette,
+    ic: &'static Icon,
+    title: impl Into<String>,
+    hint: impl Into<String>,
+) -> El {
+    col()
+        .w_full()
+        .py(48.0)
+        .gap(SPACE_MD)
+        .center()
+        .child(icon(ic, 36.0).color(p.faint))
+        .child(
+            text(title.into())
+                .font(crate::theme::TEXT_UI_SEMIBOLD)
+                .color(p.ink),
+        )
+        .child(
+            text(hint.into())
+                .font(crate::theme::TEXT_SMALL)
+                .color(p.muted)
+                .max_w(320.0)
+                .wrap(),
+        )
+}
+
+/// 选中行底色：accent 15%（不透明等效，压在大块卡片上不随 Mica 漂移）。
+pub fn selection_fill(p: &Palette) -> Color {
+    over(p.card(), p.accent_soft())
+}
+
+/// 行 hover 底色：`hover` 叠在卡片上的不透明等效色。
+pub fn row_hover_fill(p: &Palette) -> Color {
+    over(p.card(), p.hover)
+}
+
+/// `mix` 的语义别名：控件面上强调选中的底。
+pub fn accent_checked(p: &Palette) -> Color {
+    mix(p.control, p.accent, 0.15)
+}

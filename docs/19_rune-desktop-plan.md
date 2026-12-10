@@ -2,7 +2,7 @@
 
 > 状态：**进行中**（2026-12-10 立项，T0 = 2026-12-10 22:30）。
 > 目标一句话：在 `apps/desktop-rune/` 用 **Rune + Rune Kit**（2026-12-10 `dev` 最新技术，
-> rev `4b25a52`）复刻 Orbit 桌面端。信息架构与功能面以本仓 **Tauri 桌面版**为准，
+> rev `82bf855`）复刻 Orbit 桌面端。信息架构与功能面以本仓 **Tauri 桌面版**为准，
 > 共享组件几何/材质/动效/交互语义/性能架构以 **GPUI 壳**（`apps/desktop-gpui`，其视觉
 > 基线为本地 `D:\DevTools\project\Argus`）为 1:1 基准；最终产出可直接启动、可日常使用
 > 的 `orbit-rune.exe`。
@@ -41,7 +41,7 @@
 
 | 维度 | 取值 |
 | --- | --- |
-| 框架 | Rune `dev` rev `4b25a52be5f39de2926c7fb14d56c781a308efaa`（2026-12-10 最新） |
+| 框架 | Rune `dev` rev `82bf8554d3e0f76b8d518ab29421be7866ec6e43`（2026-12-10 最新） |
 | 组件 | `rune-kit`（`rune-kit-core` 全量组件 + `studio`） |
 | 工具链 | Rust `1.99.1`（Rune `rust-toolchain.toml`；本机已装） |
 | 窗口 | 1280×832 / min 900×600；`Titlebar::new(48)` 自绘标题栏；Windows `WindowBackdrop::Mica`（`ORBIT_OPAQUE_WINDOW=1` 可关） |
@@ -242,7 +242,7 @@ apps/desktop-rune/
 ## 5. 依赖源与弱网兜底
 
 1. 提交的 `Cargo.toml` 使用官方推荐写法：`rune`/`rune-kit` 与五个 patch 全部
-   `git = "https://github.com/anomalyco/rune", rev = "<4b25a52…>"`；
+   `git = "https://github.com/anomalyco/rune", rev = "<82bf855…>"`；
    `.cargo/config.toml` 设 `[net] git-fetch-with-cli = true`。
 2. 本机 GitHub 不稳定时，开发期可把同名 path 指向本地 checkout
    （`D:\DevTools\project\.refs\rune`）：`rune = { path = ".../crates/rune" }`，

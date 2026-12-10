@@ -1,0 +1,274 @@
+//! Orbit 主题：Argus 设计令牌的 Rune 移植。
+//!
+//! 口径与 `apps/desktop-gpui/src/theme.rs` 一致（视觉基线 = Argus `theme.json`）：
+//! - 颜色只从 [`Palette`] 取，页面不写裸 hex；
+//! - 选中底走 `accent_soft()`，半透明面叠在卡片上的不透明等效色走 `on_card()`；
+//! - 圆角只用 4/6/8/999（`ui::tokens`），控件高 24/28/30/32，行高 30/36。
+//!
+//! Rune 的 `Color` 是**线性 sRGB + 直通 alpha**，而 Argus 令牌是 sRGB 8-bit；
+//! [`rgb`]/[`rgba`] 在入口做一次 sRGB→linear 解码，动画/混合在 Rune 侧保持线性。
+
+#![allow(dead_code)] // 设计系统表面按页面接线逐项消费。
+
+use rune::{Color, TextStyle};
+
+/// sRGB 8-bit 通道 → 线性 sRGB（IEC 61966-2-1）。
+pub fn srgb_decode(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn channel(hex: u32, shift: u32) -> f32 {
+    ((hex >> shift) & 0xff) as f32 / 255.0
+}
+
+/// `0xRRGGBB` → 不透明线性色。
+pub fn rgb(hex: u32) -> Color {
+    Color {
+        r: srgb_decode(channel(hex, 16)),
+        g: srgb_decode(channel(hex, 8)),
+        b: srgb_decode(channel(hex, 0)),
+        a: 1.0,
+    }
+}
+
+/// `0xRRGGBB` + 直通 alpha（0..1）。
+pub fn rgba(hex: u32, a: f32) -> Color {
+    Color { a, ..rgb(hex) }
+}
+
+/// 两色按 `t` 在**线性**空间插值（`t = 0` 取 `a`，`t = 1` 取 `b`）。
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+/// 把半透明 `top` 叠到不透明 `base` 上，返回不透明等效色（与 CSS `over` 同义）。
+pub fn over(base: Color, top: Color) -> Color {
+    let a = top.a.clamp(0.0, 1.0);
+    Color {
+        r: base.r * (1.0 - a) + top.r * a,
+        g: base.g * (1.0 - a) + top.g * a,
+        b: base.b * (1.0 - a) + top.b * a,
+        a: 1.0,
+    }
+}
+
+// ── 字体 ─────────────────────────────────────────────────────────────────────
+
+/// Windows 正文字体族（含中文回退），与 GPUI 壳同口径。
+pub const FAMILY_UI: &str = "Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI";
+/// 等宽字体族（编号/时间/指标）。
+pub const FAMILY_MONO: &str = "Cascadia Mono, Consolas, Microsoft YaHei UI";
+
+// 字号档（与 ui/tokens 同值，独立成常量便于 TextStyle 组合）。
+pub const FONT_CAPTION: f32 = 10.0;
+pub const FONT_TINY: f32 = 11.0;
+pub const FONT_XS: f32 = 12.0;
+pub const FONT_SM: f32 = 13.0;
+pub const FONT_MD: f32 = 14.0;
+pub const FONT_LG: f32 = 15.0;
+pub const FONT_XL: f32 = 17.0;
+pub const FONT_XXL: f32 = 20.0;
+pub const FONT_TITLE: f32 = 26.0;
+pub const FONT_METRIC: f32 = 34.0;
+
+pub const WEIGHT_NORMAL: f32 = 400.0;
+pub const WEIGHT_MEDIUM: f32 = 500.0;
+pub const WEIGHT_SEMIBOLD: f32 = 600.0;
+pub const WEIGHT_BOLD: f32 = 700.0;
+
+/// 正文行高倍率（Argus 1.4）。
+pub const LINE_HEIGHT: f32 = 1.4;
+
+/// 常用文本样式（行高 = 字号 × 1.4，与 GPUI 根 `line_height(1.4)` 等价）。
+pub const TEXT_UI: TextStyle = TextStyle::new(FONT_SM, WEIGHT_NORMAL).lh(18.2);
+pub const TEXT_UI_MEDIUM: TextStyle = TextStyle::new(FONT_SM, WEIGHT_MEDIUM).lh(18.2);
+pub const TEXT_UI_SEMIBOLD: TextStyle = TextStyle::new(FONT_SM, WEIGHT_SEMIBOLD).lh(18.2);
+pub const TEXT_14_MEDIUM: TextStyle = TextStyle::new(FONT_MD, WEIGHT_MEDIUM).lh(19.6);
+pub const TEXT_14_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(19.6);
+pub const TEXT_SMALL: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(16.8);
+pub const TEXT_SMALL_MEDIUM: TextStyle = TextStyle::new(FONT_XS, WEIGHT_MEDIUM).lh(16.8);
+pub const TEXT_CAPTION: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(15.4);
+pub const TEXT_CAPTION_MEDIUM: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_MEDIUM).lh(15.4);
+pub const TEXT_MICRO: TextStyle = TextStyle::new(FONT_CAPTION, WEIGHT_NORMAL).lh(14.0);
+pub const TEXT_TITLE: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
+pub const TEXT_20_SEMIBOLD: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
+pub const TEXT_METRIC: TextStyle = TextStyle::new(FONT_METRIC, WEIGHT_SEMIBOLD).lh(38.0);
+pub const TEXT_MONO: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(16.8);
+
+// ── 调色板 ───────────────────────────────────────────────────────────────────
+
+/// 颜色令牌。亮/暗两套逐字取自 GPUI `theme.rs`（源 = Argus `theme.json`）。
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    pub ink: Color,
+    pub muted: Color,
+    pub faint: Color,
+    pub background: Color,
+    /// 卡片/表格/详情面板的半透明底（叠在 Mica 上）。
+    pub layer: Color,
+    pub layer_strong: Color,
+    /// 浮层面（菜单/对话框/命令面板），**不透明**。
+    pub flyout: Color,
+    pub stroke: Color,
+    pub stroke_strong: Color,
+    /// 控件底边：`stroke` 叠在 `stroke_strong` 上的不透明等效色。
+    pub control_edge: Color,
+    pub control: Color,
+    pub control_hover: Color,
+    pub control_checked: Color,
+    pub hover: Color,
+    pub hover_strong: Color,
+    pub press: Color,
+    pub accent: Color,
+    pub on_accent: Color,
+    pub selection: Color,
+    pub danger: Color,
+    pub on_danger: Color,
+    pub ok: Color,
+    pub warn: Color,
+    pub fav: Color,
+    pub scrim: Color,
+    pub scroll_thumb: Color,
+    pub scroll_thumb_hover: Color,
+    pub tip: Color,
+    pub dark: bool,
+}
+
+impl Palette {
+    pub fn of(dark: bool) -> Self {
+        if dark {
+            Self {
+                ink: rgb(0xf1f2f6),
+                muted: rgb(0xa9adbb),
+                faint: rgb(0x6f7384),
+                background: rgb(0x202020),
+                layer: rgba(0xffffff, 0.035),
+                layer_strong: rgba(0xffffff, 0.06),
+                flyout: over(rgb(0x202020), rgba(0x282930, 0.92)),
+                stroke: rgba(0xffffff, 0.07),
+                stroke_strong: rgba(0xffffff, 0.12),
+                control_edge: over(rgba(0xffffff, 0.12), rgba(0xffffff, 0.07)),
+                control: rgba(0xffffff, 0.06),
+                control_hover: rgba(0xffffff, 0.085),
+                control_checked: rgba(0xffffff, 0.12),
+                hover: rgba(0xffffff, 0.045),
+                hover_strong: rgba(0xffffff, 0.08),
+                press: rgba(0xffffff, 0.03),
+                accent: rgb(0x4cc2ff),
+                on_accent: rgb(0x00213b),
+                selection: rgb(0x55a0fc),
+                danger: rgb(0xff6a5c),
+                on_danger: rgb(0x2a0400),
+                ok: rgb(0x4fd18b),
+                warn: rgb(0xf4b446),
+                fav: rgb(0xf5b83d),
+                scrim: rgba(0x000000, 0.45),
+                scroll_thumb: rgba(0xffffff, 0.20),
+                scroll_thumb_hover: rgba(0xffffff, 0.34),
+                tip: rgba(0x2c2d34, 0.96),
+                dark,
+            }
+        } else {
+            Self {
+                ink: rgb(0x1b1c22),
+                muted: rgb(0x5b5f6d),
+                faint: rgb(0x8e92a0),
+                background: rgb(0xf3f3f3),
+                layer: rgba(0xffffff, 0.5),
+                layer_strong: rgba(0xffffff, 0.78),
+                flyout: over(rgb(0xf3f3f3), rgba(0xfafafc, 0.9)),
+                stroke: rgba(0x000000, 0.075),
+                stroke_strong: rgba(0x000000, 0.14),
+                control_edge: over(rgba(0x000000, 0.14), rgba(0x000000, 0.075)),
+                control: rgba(0xffffff, 0.72),
+                control_hover: rgba(0xfafafa, 0.55),
+                control_checked: rgb(0xffffff),
+                hover: rgba(0x000000, 0.04),
+                hover_strong: rgba(0x000000, 0.06),
+                press: rgba(0x000000, 0.07),
+                accent: rgb(0x0067c0),
+                on_accent: rgb(0xffffff),
+                selection: rgb(0x1d4ed8),
+                danger: rgb(0xc42b1c),
+                on_danger: rgb(0xffffff),
+                ok: rgb(0x1f9d55),
+                warn: rgb(0xc27a00),
+                fav: rgb(0xb07a2e),
+                scrim: rgba(0x000000, 0.28),
+                scroll_thumb: rgba(0x000000, 0.22),
+                scroll_thumb_hover: rgba(0x000000, 0.38),
+                tip: rgba(0xfcfcfd, 0.96),
+                dark,
+            }
+        }
+    }
+
+    /// 强调色底（Argus `table_active = primary.opacity(.15)`）。
+    pub fn accent_soft(&self) -> Color {
+        Color {
+            a: 0.15,
+            ..self.accent
+        }
+    }
+
+    /// 控件面上的强调选中底：`mix(control, accent, .15)`。
+    pub fn accent_on_control(&self) -> Color {
+        mix(self.control, self.accent, 0.15)
+    }
+
+    /// 搜索命中块：亮色更淡、暗色更亮。
+    pub fn highlight(&self) -> Color {
+        Color {
+            a: if self.dark { 0.40 } else { 77.0 / 255.0 },
+            ..self.accent
+        }
+    }
+
+    /// 卡片面（不透明等效色）：`background` 叠 `layer`。
+    pub fn card(&self) -> Color {
+        over(self.background, self.layer)
+    }
+
+    /// 半透明 token 叠在窗口底 + 卡片层上的不透明等效色。
+    pub fn on_card(&self, token: Color) -> Color {
+        over(self.card(), token)
+    }
+
+    /// 优先级六档（1 灰 / 2 蓝 / 3 橙 / 4 红 / 5 深红 / 0 无）。
+    pub fn priority(&self, level: i32) -> Color {
+        match level {
+            1 => rgb(0x6b7280),
+            2 => rgb(0x3b82f6),
+            3 => rgb(0xf59e0b),
+            4 => rgb(0xef4444),
+            5 => rgb(0xdc2626),
+            _ => {
+                if self.dark {
+                    rgb(0x4b5563)
+                } else {
+                    rgb(0xd1d5db)
+                }
+            }
+        }
+    }
+
+    /// 图表五色（暗/亮两套）。
+    pub fn chart(&self, i: usize) -> Color {
+        let hex = if self.dark {
+            [0x46cff4, 0x9b8cff, 0xf4b446, 0x4fd18b, 0xff7aa8][i % 5]
+        } else {
+            [0x0a8bbd, 0x6a52ec, 0xc27a00, 0x1f9d55, 0xd6336c][i % 5]
+        };
+        rgb(hex)
+    }
+}

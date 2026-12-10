@@ -1,0 +1,3 @@
+[net]
+# Rune 官方推荐：git 依赖走 git CLI，弱网下可复用系统代理与重试。
+git-fetch-with-cli = true

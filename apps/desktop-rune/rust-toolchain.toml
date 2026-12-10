@@ -1,0 +1,5 @@
+[toolchain]
+# Rune dev 锁定 1.99.1（与上游 rust-toolchain.toml 同档）；本目录独立于仓库根的 1.96。
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
