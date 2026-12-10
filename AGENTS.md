@@ -43,7 +43,7 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 | 状态(移动) | Riverpod；移动 UI 组件体系 = **flutter_miuix 1.3.0（精确锁版，HyperOS/OS4 玻璃，组件主体）** + shadcn_flutter 0.0.53（精确锁版，**仅 LucideIcons 图标字体源**）+ table_calendar，库内无等价物的组件自绘同风格并沉淀 `shared/widgets/shadcn/`（统计图表与热力图自绘，无 fl_chart 依赖） |
 | 核心 | Rust edition 工具链锁 `rust-toolchain.toml` 1.96，clippy + rustfmt |
 | 加密 | SQLCipher 本地库 + AES-256-GCM 云同步 E2E（PBKDF2 600k 单调不降级） |
-| 质量 | tsc / vitest 4 / Playwright 冒烟 / cargo test / flutter analyze+test；内存门禁（`perf-metrics/`）；CI 五 job（web/rust-core/desktop-shell 壳层编译/flutter-mobile 含 FRB codegen 一致性门禁/perf-gate） |
+| 质量 | tsc / vitest 4 / Playwright 冒烟 / cargo test / flutter analyze+test；内存门禁（`perf-metrics/`）；CI 六 job（web/rust-core/desktop-shell 壳层编译/gpui-shell 编译+纯逻辑/flutter-mobile 含 FRB codegen 一致性门禁/perf-gate） |
 
 ## 架构边界
 
@@ -137,7 +137,7 @@ pnpm bump 0.2.0           # 升版：写源 + 同步五处清单 + 两个 Cargo.
 pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 ```
 
-- CI（`.github/workflows/ci.yml`）五 job：web（typecheck+vitest+build+e2e）/ rust-core（`cargo check --workspace --all-targets` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace --tests`）/ desktop-shell（嵌套 workspace 的 `cargo check --all-targets`，不含 fmt/clippy）/ flutter-mobile（FRB codegen 一致性 + analyze + test）/ perf-gate（无界审计 + 内存增长曲线 + 桥接口整包审计 + 双端桥一致性 + 开源组件清单 + 有设备时的帧耗时）。提交前本地跑通同等检查：`pnpm lint:rust` 对齐 rust-core 口径（只含 clippy，**不含 fmt**），`pnpm lint:rust:all` 才是「两 workspace fmt+clippy」全量口径（桌面壳既有 rustfmt/clippy 漂移，见下）。
+- CI（`.github/workflows/ci.yml`）六 job：web（typecheck+vitest+build+e2e）/ rust-core（`cargo check --workspace --all-targets` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace --tests`）/ desktop-shell（嵌套 workspace 的 `cargo check --all-targets`，不含 fmt/clippy）/ gpui-shell（Windows：`cargo check --all-targets` + fmt + `clippy --lib -- -D warnings` + `test --test pure_logic`）/ flutter-mobile（FRB codegen 一致性 + analyze + test）/ perf-gate（无界审计 + 内存增长曲线 + 桥接口整包审计 + 双端桥一致性 + 开源组件清单 + 有设备时的帧耗时）。提交前本地跑通同等检查：`pnpm lint:rust` 对齐 rust-core 口径（只含 clippy，**不含 fmt**），`pnpm lint:rust:all` 才是「两 workspace fmt+clippy」全量口径（桌面壳既有 rustfmt/clippy 漂移，见下；GPUI 独立 workspace 走 `apps/desktop-gpui/build_gpui.bat`）。
 - rust-core 用 `--tests` 而非 `--lib` 的原因：`--lib` 口径下整份 `tests/` 都不执行，12 个集成测试文件（迁移链、备份流式、GC、取消、拼音索引台账守卫 `search_index_guard` 等）长期不在 CI，守卫翻红无人发现。`--tests` 同时覆盖库内单测与全部集成用例；`sync_fault_matrix` 自带零依赖假服务（`tests/common`，std `TcpListener` 内存假 WebDAV/S3），干净机器必全绿，是 F22 条件头上线、F23 分片协议的**唯一网络级证据**，已包含在该步骤内（含 9MiB 分片用例约 4.5 分钟），不再单独点名重复执行。「要真 WebDAV 的 m4_sync_e2e」带 `#[ignore]` 自动跳过，仍是本机口径的已知非回归失败；桌面壳（嵌套 workspace）不属根 workspace 且 clippy 有 21 处既有 `doc_lazy_continuation`，暂不入 CI。夹具的请求行解析必须容忍 origin-form 与 absolute-form 两种形态（本机常驻 `HTTP_PROXY` 时 reqwest 发后者）。
 - e2e/Playwright 专用端口 **5273**（非 vite 默认 5173，防撞其他项目 dev server）；strictPort 双保险。内存门禁端口 **5275**（`growth-curve` 自起 dist 静态服务）。
 
@@ -153,9 +153,9 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 
 用户说「改版本号 / 升版本 / bump 到 X.Y.Z / 发版」时，按下列顺序**完整执行**，不是只改数字。流程权威文档 `docs/08_发布与更新流程.md`（优化蓝本 = qraft 的发布流程），签名矩阵见 `docs/adr/0004-release-engineering.md`。
 
-- **版本单一来源**：只在 `apps/desktop/package.json#version` 维护真值，其余四处 + 两个 `Cargo.lock` 一律由 `scripts/bump-version.mjs` 写入，**不要手改**；前端版本靠 `vite.config.ts` 构建期注入的 `__APP_VERSION__`（关于页等不得硬编码版本号）。
+- **版本单一来源**：只在 `apps/desktop/package.json#version` 维护真值，其余五处 + 三个 `Cargo.lock` 一律由 `scripts/bump-version.mjs` 写入，**不要手改**；前端版本靠 `vite.config.ts` 构建期注入的 `__APP_VERSION__`（关于页等不得硬编码版本号）。
 - **发版六步**：
-  1. `pnpm bump X.Y.Z`（同步 `tauri.conf.json` / 桌面壳 `Cargo.toml [package]` / 根 `Cargo.toml [workspace.package]` / `pubspec.yaml`（`+build` 自增）/ 两个 lock），确认输出 `VERSION_SYNC_OK`；
+  1. `pnpm bump X.Y.Z`（同步 `tauri.conf.json` / 桌面壳 `Cargo.toml [package]` / GPUI 壳 `Cargo.toml [package]` / 根 `Cargo.toml [workspace.package]` / `pubspec.yaml`（`+build` 自增）/ 三个 lock），确认输出 `VERSION_SYNC_OK`；
   2. 提炼变更：`git log v<上一 tag>..HEAD --oneline`，按功能合并同类提交，忽略 docs/chore/style 噪声；
   3. **两份更新日志同一次提交写完**：`CHANGELOG.md`（`[Unreleased]` 段改为 `## [X.Y.Z] - YYYY-MM-DD`）+ `crates/orbit-core/src/models/changelog/data.rs`（`ALL_VERSIONS` 头部插入同版本条目，桌面/移动关于页自动同源；壳层不再维护日志常量）。只写一处 → 应用内关于页永久缺版本（qraft 0.2.7 的历史事故）；
   4. 本地跑通 CI 等价检查：`pnpm typecheck` / `pnpm test` / `pnpm e2e` / `pnpm lint:rust` / 内存门禁（`perf-metrics/audit-unbounded.mjs --gate` + `growth-curve.mjs --gate`）（`src/test/release-consistency.test.ts` 会把「版本与日志漂移」直接判红）；

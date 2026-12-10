@@ -78,7 +78,7 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      - name: 版本一致性（五处清单 + 两个 Cargo.lock）
+      - name: 版本一致性（六处清单 + 三个 Cargo.lock）
         run: node scripts/bump-version.mjs --check
 
       - name: tag 与版本号一致
@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --locked
-          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock; do
+          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock; do
             echo "--- audit ${lock} ---"
             cargo audit --file "$(pwd)/${lock}"
           done

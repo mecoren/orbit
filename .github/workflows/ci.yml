@@ -152,6 +152,39 @@ jobs:
       - name: 检查桌面壳
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
 
+  # GPUI 壳是独立 workspace（不进根 workspace）：单独编译/静态检查/纯逻辑测试。
+  # 几何与截图依赖 Windows 交互桌面与 release exe，留在本机验收脚本，不进 CI。
+  gpui-shell:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@v4
+
+      # 目录级 rust-toolchain.toml 锁 1.100；显式安装同一版本，避免 runner 先按
+      # 根 workspace 的 1.96 编译一遍再重装。
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+
+      - name: 编译检查（含 bin/example/test target）
+        run: cargo check --all-targets
+
+      - name: rustfmt
+        run: cargo fmt --check
+
+      - name: clippy（lib，-D warnings）
+        run: cargo clippy --lib -- -D warnings
+
+      - name: 纯逻辑测试
+        run: cargo test --test pure_logic
+
   flutter-mobile:
     runs-on: ubuntu-latest
     defaults:

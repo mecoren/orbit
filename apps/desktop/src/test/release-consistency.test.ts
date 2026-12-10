@@ -3,7 +3,7 @@
  *
  * 守四件事：
  * 1. 版本号清单必须全部等于唯一数据源 `apps/desktop/package.json#version`
- *    —— 含两个 Cargo.lock 的本地包版本行（漏改会让 `cargo --locked` 直接失败）；
+ *    —— 含三个 Cargo.lock 的本地包版本行（漏改会让 `cargo --locked` 直接失败）；
  * 2. 应用内更新日志头部条目 = 当前版本
  *    —— 数据源在 `crates/orbit-core/src/models/changelog/data.rs`（双端共用），
  *    只写 CHANGELOG.md 漏写它会让关于页永久缺失该版本（qraft 0.2.7 教训）；
@@ -65,6 +65,14 @@ describe("发版一致性", () => {
     expect(version).toBe(sourceVersion);
   });
 
+  it("GPUI 壳 Cargo.toml 与源一致（CARGO_PKG_VERSION → 更新检查基准）", () => {
+    const version = cargoSectionVersion(
+      read(path.join(ROOT, "apps/desktop-gpui/Cargo.toml")),
+      "[package]",
+    );
+    expect(version).toBe(sourceVersion);
+  });
+
   it("根 Cargo.toml workspace.package 与源一致（orbit-core / orbit-flutter）", () => {
     const version = cargoSectionVersion(read(path.join(ROOT, "Cargo.toml")), "[workspace.package]");
     expect(version).toBe(sourceVersion);
@@ -79,7 +87,7 @@ describe("发版一致性", () => {
     expect(Number(m?.[2])).toBeGreaterThan(0);
   });
 
-  it("两个 Cargo.lock 的本地包版本行与源一致", () => {
+  it("三个 Cargo.lock 的本地包版本行与源一致", () => {
     expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-core")).toBe(sourceVersion);
     expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-flutter")).toBe(sourceVersion);
     expect(lockVersion(read(path.join(DESKTOP, "src-tauri/Cargo.lock")), "orbit")).toBe(
@@ -87,6 +95,13 @@ describe("发版一致性", () => {
     );
     // 桌面壳 lock 还记录 path 依赖 orbit-core（0.1.3 曾漏同步，bump:check 已纳入）
     expect(lockVersion(read(path.join(DESKTOP, "src-tauri/Cargo.lock")), "orbit-core")).toBe(
+      sourceVersion,
+    );
+    // GPUI 独立 workspace：lock 同时记录 orbit-gpui 与 path 依赖 orbit-core
+    expect(lockVersion(read(path.join(ROOT, "apps/desktop-gpui/Cargo.lock")), "orbit-gpui")).toBe(
+      sourceVersion,
+    );
+    expect(lockVersion(read(path.join(ROOT, "apps/desktop-gpui/Cargo.lock")), "orbit-core")).toBe(
       sourceVersion,
     );
   });
