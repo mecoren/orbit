@@ -594,7 +594,7 @@ fn page_area(s: &State, p: &Palette, dark: bool) -> El {
             Page::Todo => todo_page(s, p, dark),
             Page::Stats => views::stats::render(s, p),
             Page::Trash => views::trash::render(s, p),
-            Page::Settings => views::settings::render(s, p),
+            Page::Settings => views::settings::render(s, p, dark),
             Page::About => about_page(p),
         })
 }

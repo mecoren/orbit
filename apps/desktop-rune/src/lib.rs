@@ -94,6 +94,36 @@ mod tests {
         assert_eq!(rt.state.quick, crate::state::QuickView::Week);
     }
 
+    /// 设置页 11 分区：每区都能渲染出各自的控件（不允许空壳）。
+    #[test]
+    fn settings_sections_render_real_controls() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Settings;
+        let expected: [(u8, &str); 11] = [
+            (0, "theme-segment"),
+            (1, "retention-segment"),
+            (2, "week-start-segment"),
+            (3, "digest-hour-segment"),
+            (4, "sync-proto-segment"),
+            (5, "backup-list"),
+            (6, "template-list"),
+            (7, "setting-命令面板"),
+            (8, "setting-数据库体积"),
+            (9, "setting-数据库加密"),
+            (10, "setting-版本"),
+        ];
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        for (section, key) in expected {
+            rt.update(|s, _| s.settings_section = section);
+            rt.frame(0.0);
+            assert!(rt.find("settings-page").is_some(), "section {section}");
+            assert!(rt.find(key).is_some(), "section {section}: {key}");
+        }
+    }
+
     /// 详情面板：真实库写入标签/子任务/评论/提醒后，六个分区全部渲染。
     #[test]
     fn detail_panel_renders_all_sections() {

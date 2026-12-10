@@ -111,7 +111,6 @@ pub struct DetailData {
     pub activity: Vec<orbit_core::api::activity_log_api::ActivityLogRow>,
 }
 
-#[derive(Clone)]
 pub enum Msg {
     UnlockRequired,
     Ready {
@@ -136,6 +135,19 @@ pub enum Msg {
     DetailAndSnapshot {
         data: Box<DetailData>,
         snapshot: Box<Snapshot>,
+    },
+    /// 设置页数据装载完成。
+    Settings(Box<SettingsData>),
+    /// 设置写路径：设置数据与首屏快照同时更新，附一行操作结果。
+    SettingsAndSnapshot {
+        data: Box<SettingsData>,
+        snapshot: Box<Snapshot>,
+        message: String,
+    },
+    /// 一次性操作结果（连接测试/同步/备份/维护）。
+    Operation {
+        ok: bool,
+        message: String,
     },
 }
 
@@ -453,7 +465,7 @@ pub async fn create_task_full(
     due: Option<i64>,
     priority: i32,
     project_id: Option<i64>,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     business_api::create_todo_task(
         pool,
         &TodoTaskCreateInput {
@@ -465,7 +477,7 @@ pub async fn create_task_full(
         },
     )
     .await
-    .map(|_| ())
+    .map(|task| task.id)
     .map_err(|e| e.to_string())
 }
 
@@ -1416,6 +1428,41 @@ pub async fn set_digest_prefs(
         .map_err(|error| error.to_string())
 }
 
+pub async fn set_holiday_auto(pool: &SqlitePool, enabled: bool) -> Result<(), String> {
+    orbit_core::api::holiday_api::set_holiday_auto_enabled(pool, enabled)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 手动刷新节假日（网络失败时核心返回错误，不阻断本地数据）。
+pub async fn update_holidays(pool: &SqlitePool) -> Result<String, String> {
+    let meta = orbit_core::api::holiday_api::update_holidays(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "节假日已更新：上次成功 {}，失败 {} 次",
+        logic_date(meta.last_update_ms),
+        meta.failure_count
+    ))
+}
+
+fn logic_date(ms: i64) -> String {
+    if ms <= 0 {
+        "从未".to_string()
+    } else {
+        chrono::Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "未知".to_string())
+    }
+}
+
+pub async fn delete_backup(path: &Path) -> Result<(), String> {
+    orbit_core::api::full_sync_backup_api::delete_backup(path)
+        .await
+        .map_err(|error| format!("[backup] 删除失败：{error}"))
+}
 pub async fn holiday_meta(
     pool: &SqlitePool,
 ) -> Result<orbit_core::api::holiday_api::HolidayMeta, String> {
@@ -1488,6 +1535,164 @@ pub fn change_master_password(
     let (new_meta, _) = change_master_auth_password(old_password, new_password, &meta)
         .map_err(|error| error.to_string())?;
     lifecycle::save_master_auth(dir, &new_meta).map_err(|error| error.to_string())
+}
+
+/// 设置页一次性装载的数据（只读聚合；失败项按默认值降级）。
+pub struct SettingsData {
+    pub trash_retention_days: i64,
+    pub digest_enabled: bool,
+    pub digest_hour: i64,
+    pub digest_minute: i64,
+    pub holiday_auto: bool,
+    pub holiday_last_update_ms: i64,
+    pub diagnostics: Option<orbit_core::api::diagnostics_api::DiagnosticsSnapshot>,
+    pub backups: Vec<orbit_core::full_sync_backup::backup_repository::BackupEntry>,
+    pub backup_prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
+    pub sync_config: Option<orbit_core::models::sync_config::SyncConfigRecord>,
+    pub sync_history: Vec<orbit_core::models::business::SyncHistory>,
+}
+
+impl Default for SettingsData {
+    fn default() -> Self {
+        Self {
+            trash_retention_days: 30,
+            digest_enabled: false,
+            digest_hour: 9,
+            digest_minute: 0,
+            holiday_auto: true,
+            holiday_last_update_ms: 0,
+            diagnostics: None,
+            backups: Vec::new(),
+            backup_prefs: Default::default(),
+            sync_config: None,
+            sync_history: Vec::new(),
+        }
+    }
+}
+
+pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<SettingsData, String> {
+    let (trash, digest, holiday, diagnostics, backups, backup_prefs, sync_config, history) = tokio::join!(
+        trash_retention_days(pool),
+        digest_prefs(pool),
+        holiday_meta(pool),
+        diagnostics(pool, data_dir),
+        backup_list(data_dir),
+        backup_prefs(data_dir),
+        sync_config_record(pool),
+        sync_history(pool, "all", 20),
+    );
+    let digest = digest.ok();
+    let holiday = holiday.ok();
+    let backup_prefs = backup_prefs.unwrap_or_default();
+    let mut data = SettingsData {
+        trash_retention_days: trash.unwrap_or(30),
+        digest_enabled: digest.as_ref().map(|d| d.enabled).unwrap_or(false),
+        digest_hour: digest.as_ref().map(|d| d.hour).unwrap_or(9),
+        digest_minute: digest.as_ref().map(|d| d.minute).unwrap_or(0),
+        holiday_auto: holiday.as_ref().map(|h| h.auto_enabled).unwrap_or(true),
+        holiday_last_update_ms: holiday.as_ref().map(|h| h.last_update_ms).unwrap_or(0),
+        diagnostics: diagnostics.ok(),
+        backups: backups.unwrap_or_default(),
+        backup_prefs,
+        sync_config: sync_config.ok().flatten(),
+        sync_history: history.unwrap_or_default(),
+    };
+    data.backups.truncate(50);
+    Ok(data)
+}
+
+/// 保存同步表单（协议/地址/凭据；空凭据沿用已存值）。
+#[allow(clippy::too_many_arguments)]
+pub async fn save_sync_form(
+    pool: &SqlitePool,
+    protocol: String,
+    endpoint: String,
+    bucket: String,
+    region: String,
+    path: String,
+    username: String,
+    password: String,
+    timeout_secs: i64,
+    skip_tls_verify: bool,
+    auto_sync: bool,
+) -> Result<(), String> {
+    let existing = sync_config_record(pool).await?;
+    let input = orbit_core::models::sync_config::SyncConfigSaveInput {
+        id: existing.as_ref().map(|record| record.id),
+        protocol,
+        endpoint,
+        bucket,
+        region,
+        path,
+        device_id: username,
+        credential: password,
+        encryption_key_id: existing
+            .as_ref()
+            .map(|record| record.encryption_key_id.clone())
+            .unwrap_or_default(),
+        merge_strategy: existing
+            .as_ref()
+            .map(|record| record.merge_strategy.clone())
+            .unwrap_or_else(|| "last_write_wins".to_string()),
+        sync_mode: existing
+            .as_ref()
+            .map(|record| record.sync_mode.clone())
+            .unwrap_or_else(|| "two_way".to_string()),
+        max_update_age_hours: existing
+            .as_ref()
+            .map(|record| record.max_update_age_hours)
+            .unwrap_or(0),
+        is_encrypted: 1,
+        is_active: 1,
+        is_auto_sync: i64::from(auto_sync),
+        sync_interval: existing
+            .as_ref()
+            .map(|record| record.sync_interval)
+            .unwrap_or(300),
+        sync_on_change: existing
+            .as_ref()
+            .map(|record| record.sync_on_change)
+            .unwrap_or(0),
+        concurrent_reqs: existing
+            .as_ref()
+            .map(|record| record.concurrent_reqs)
+            .unwrap_or(2),
+        timeout: timeout_secs.max(5),
+        skip_tls_verify: i64::from(skip_tls_verify),
+        session_token: String::new(),
+        targets: existing
+            .as_ref()
+            .map(|record| record.targets.clone())
+            .unwrap_or_default(),
+        local_path: existing
+            .as_ref()
+            .and_then(|record| record.local_path.clone()),
+        schedule_type: existing
+            .as_ref()
+            .map(|record| record.schedule_type.clone())
+            .unwrap_or_else(|| "manual".to_string()),
+        schedule_time: existing
+            .as_ref()
+            .and_then(|record| record.schedule_time.clone()),
+        schedule_weekday: existing.as_ref().and_then(|record| record.schedule_weekday),
+        sync_scope: existing
+            .as_ref()
+            .map(|record| record.sync_scope.clone())
+            .unwrap_or_default(),
+        full_sync_interval: existing
+            .as_ref()
+            .map(|record| record.full_sync_interval)
+            .unwrap_or(0),
+        history_keep_count: existing
+            .as_ref()
+            .map(|record| record.history_keep_count)
+            .unwrap_or(100),
+        notify_progress: existing
+            .as_ref()
+            .map(|record| record.notify_progress)
+            .unwrap_or(1),
+    };
+    save_sync_config(pool, input).await.map(|_| ())
 }
 
 /// 单例 runtime：UI 与后台任务共用（GPUI 同口径）。

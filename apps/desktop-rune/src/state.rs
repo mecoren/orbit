@@ -180,6 +180,30 @@ pub struct State {
     pub detail_loading: bool,
     pub detail_project_open: bool,
     pub detail_labels_open: bool,
+    /// 设置页数据与表单（同步/备份/安全/日历/通知）。
+    pub settings_data: Option<service::SettingsData>,
+    pub settings_loading: bool,
+    pub settings_message: Option<(bool, String)>,
+    pub sync_protocol: u8,
+    pub sync_endpoint: TextEdit,
+    pub sync_bucket: TextEdit,
+    pub sync_region: TextEdit,
+    pub sync_user: TextEdit,
+    pub sync_password: TextEdit,
+    pub sync_path: TextEdit,
+    pub sync_timeout: i64,
+    pub sync_skip_tls: bool,
+    pub sync_auto_sync: bool,
+    pub sync_upload_cloud: bool,
+    pub backup_path: TextEdit,
+    pub master_old: TextEdit,
+    pub master_new: TextEdit,
+    pub master_confirm: TextEdit,
+    pub template_name: TextEdit,
+    pub template_payload: TextEdit,
+    pub calendar_week_start: u8,
+    pub calendar_show_weeks: bool,
+    pub calendar_lunar: bool,
 
     pub project_filter: Option<Option<i64>>,
     pub hide_completed: bool,
@@ -236,6 +260,29 @@ impl Default for State {
             detail_loading: false,
             detail_project_open: false,
             detail_labels_open: false,
+            settings_data: None,
+            settings_loading: false,
+            settings_message: None,
+            sync_protocol: 0,
+            sync_endpoint: TextEdit::new(""),
+            sync_bucket: TextEdit::new(""),
+            sync_region: TextEdit::new(""),
+            sync_user: TextEdit::new(""),
+            sync_password: TextEdit::new(""),
+            sync_path: TextEdit::new(""),
+            sync_timeout: 30,
+            sync_skip_tls: false,
+            sync_auto_sync: false,
+            sync_upload_cloud: false,
+            backup_path: TextEdit::new(""),
+            master_old: TextEdit::new(""),
+            master_new: TextEdit::new(""),
+            master_confirm: TextEdit::new(""),
+            template_name: TextEdit::new(""),
+            template_payload: TextEdit::new(""),
+            calendar_week_start: 0,
+            calendar_show_weeks: false,
+            calendar_lunar: true,
             project_filter: None,
             hide_completed: false,
             calendar_month: 0,
@@ -559,7 +606,9 @@ impl State {
                     _ => None,
                 },
             };
-            service::create_task_full(&pool, title, parsed.due, parsed.priority, project_id).await
+            service::create_task_full(&pool, title, parsed.due, parsed.priority, project_id)
+                .await
+                .map(|_| ())
         });
     }
 
@@ -958,6 +1007,515 @@ impl State {
         });
     }
 
+    // ── 设置页数据动作 ──────────────────────────────────────────────────────
+
+    pub fn open_settings(&mut self, section: u8) {
+        self.page = Page::Settings;
+        self.settings_section = section.min(10);
+        self.settings_message = None;
+        self.load_settings();
+    }
+
+    pub fn load_settings(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.settings_loading = true;
+        self.spawn(async move {
+            match service::load_settings(&pool, &data_dir).await {
+                Ok(data) => Msg::Settings(Box::new(data)),
+                Err(e) => Msg::Operation {
+                    ok: false,
+                    message: e,
+                },
+            }
+        });
+    }
+
+    fn spawn_settings_write<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<String, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.busy = true;
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(message) => {
+                    let data = service::load_settings(&pool, &data_dir).await;
+                    let snapshot = service::load_snapshot(&pool).await;
+                    match (data, snapshot) {
+                        (Ok(data), Ok(snapshot)) => Msg::SettingsAndSnapshot {
+                            data: Box::new(data),
+                            snapshot: Box::new(snapshot),
+                            message,
+                        },
+                        (Err(e), _) | (_, Err(e)) => Msg::Operation {
+                            ok: false,
+                            message: e,
+                        },
+                    }
+                }
+                Err(e) => Msg::Operation {
+                    ok: false,
+                    message: e,
+                },
+            }
+        });
+    }
+
+    fn spawn_operation<F>(&mut self, fut: F)
+    where
+        F: std::future::Future<Output = Result<String, String>> + Send + 'static,
+    {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.busy = true;
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(message) => match service::load_settings(&pool, &data_dir).await {
+                    Ok(data) => Msg::SettingsAndSnapshot {
+                        data: Box::new(data),
+                        snapshot: Box::new(service::load_snapshot(&pool).await.unwrap_or_default()),
+                        message,
+                    },
+                    Err(e) => Msg::Operation {
+                        ok: false,
+                        message: e,
+                    },
+                },
+                Err(e) => Msg::Operation {
+                    ok: false,
+                    message: e,
+                },
+            }
+        });
+    }
+
+    pub fn save_sync_form(&mut self) {
+        let protocol = if self.sync_protocol == 0 {
+            "webdav".to_string()
+        } else {
+            "s3".to_string()
+        };
+        let endpoint = self.sync_endpoint.text.trim().to_string();
+        if endpoint.is_empty() {
+            self.settings_message = Some((false, "请填写服务器地址".to_string()));
+            return;
+        }
+        let bucket = self.sync_bucket.text.trim().to_string();
+        let region = self.sync_region.text.trim().to_string();
+        let path = self.sync_path.text.trim().to_string();
+        let username = self.sync_user.text.trim().to_string();
+        let password = self.sync_password.text.clone();
+        let timeout = self.sync_timeout;
+        let skip_tls = self.sync_skip_tls;
+        let auto = self.sync_auto_sync;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_settings_write(async move {
+            service::save_sync_form(
+                &pool, protocol, endpoint, bucket, region, path, username, password, timeout,
+                skip_tls, auto,
+            )
+            .await?;
+            Ok("同步配置已保存".to_string())
+        });
+    }
+
+    pub fn test_sync_connection(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let probe = service::ConnectionProbe {
+            engine: if self.sync_protocol == 0 {
+                "webdav"
+            } else {
+                "s3"
+            }
+            .to_string(),
+            endpoint: self.sync_endpoint.text.trim().to_string(),
+            bucket: self.sync_bucket.text.trim().to_string(),
+            region: self.sync_region.text.trim().to_string(),
+            username: self.sync_user.text.trim().to_string(),
+            password: self.sync_password.text.clone(),
+            timeout_secs: self.sync_timeout,
+            skip_tls_verify: self.sync_skip_tls,
+        };
+        self.spawn_operation(async move {
+            let count = service::sync_test_connection(&pool, probe).await?;
+            Ok(format!("连接成功：根目录 {count} 个文件"))
+        });
+    }
+
+    pub fn run_sync_now(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(record) = self
+            .settings_data
+            .as_ref()
+            .and_then(|d| d.sync_config.clone())
+        else {
+            self.settings_message = Some((false, "尚未配置云同步".to_string()));
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn_operation(async move {
+            let engine = service::sync_engine(&pool, &data_dir)?;
+            service::run_sync(&engine, &record, &data_dir).await
+        });
+    }
+
+    pub fn disconnect_sync(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn_settings_write(async move {
+            service::sync_disconnect(&pool, &data_dir).await?;
+            Ok("已断开云同步（云端数据保留）".to_string())
+        });
+    }
+
+    pub fn export_backup(&mut self, upload_cloud: bool) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn_settings_write(async move {
+            let (path, size) = service::backup_export(&pool, &data_dir, upload_cloud).await?;
+            Ok(format!("备份已导出：{path}（{}）", format_size(size)))
+        });
+    }
+
+    pub fn import_backup(&mut self) {
+        let path = self.backup_path.text.trim().to_string();
+        if path.is_empty() {
+            self.settings_message = Some((false, "请填写备份文件路径".to_string()));
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn_settings_write(async move {
+            let (ok, failed) =
+                service::backup_import(&pool, &data_dir, std::path::Path::new(&path), false)
+                    .await?;
+            Ok(format!("备份恢复完成：成功 {ok} 表 / 失败 {failed}"))
+        });
+    }
+
+    pub fn delete_backup(&mut self, path: String) {
+        self.spawn_operation(async move {
+            service::delete_backup(std::path::Path::new(&path)).await?;
+            Ok("备份已删除".to_string())
+        });
+    }
+
+    pub fn set_backup_auto(&mut self, enabled: bool) {
+        let data_dir = self.data_dir.clone();
+        let mut prefs = self
+            .settings_data
+            .as_ref()
+            .map(|d| d.backup_prefs.clone())
+            .unwrap_or_default();
+        prefs.local_backup_enabled = enabled;
+        self.spawn_operation(async move {
+            service::save_backup_prefs(&data_dir, &prefs)?;
+            Ok(if enabled {
+                "已开启同步前自动备份".to_string()
+            } else {
+                "已关闭同步前自动备份".to_string()
+            })
+        });
+    }
+
+    pub fn set_backup_keep_latest(&mut self, keep: bool) {
+        let data_dir = self.data_dir.clone();
+        let mut prefs = self
+            .settings_data
+            .as_ref()
+            .map(|d| d.backup_prefs.clone())
+            .unwrap_or_default();
+        prefs.keep_latest = keep;
+        self.spawn_operation(async move {
+            service::save_backup_prefs(&data_dir, &prefs)?;
+            Ok(if keep {
+                "已设为仅保留最新备份".to_string()
+            } else {
+                "已设为保留全部备份".to_string()
+            })
+        });
+    }
+
+    pub fn set_trash_retention(&mut self, days: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_settings_write(async move {
+            service::set_trash_retention_days(&pool, days).await?;
+            Ok(format!("回收站保留已设为 {days} 天"))
+        });
+    }
+
+    pub fn set_digest_prefs(&mut self, enabled: bool, hour: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let minute = self
+            .settings_data
+            .as_ref()
+            .map(|d| d.digest_minute)
+            .unwrap_or(0);
+        self.spawn_settings_write(async move {
+            service::set_digest_prefs(&pool, enabled, hour, minute).await?;
+            Ok("每日摘要设置已保存".to_string())
+        });
+    }
+
+    pub fn set_holiday_auto(&mut self, enabled: bool) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_settings_write(async move {
+            service::set_holiday_auto(&pool, enabled).await?;
+            Ok(if enabled {
+                "已开启节假日自动更新".to_string()
+            } else {
+                "已关闭节假日自动更新".to_string()
+            })
+        });
+    }
+
+    pub fn refresh_holidays(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_operation(async move { service::update_holidays(&pool).await });
+    }
+
+    pub fn run_maintenance(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn_operation(async move {
+            let result = service::db_maintenance(&pool, &data_dir).await?;
+            Ok(format!(
+                "维护完成：VACUUM 回收 {} 页，附件清理 {} 个，日志清理 {} 行",
+                result.pages_reclaimed, result.attachments_cleaned, result.log_rows_pruned
+            ))
+        });
+    }
+
+    pub fn create_template(&mut self) {
+        let name = self.template_name.text.trim().to_string();
+        if name.is_empty() {
+            self.settings_message = Some((false, "请填写模板名称".to_string()));
+            return;
+        }
+        let payload = self.template_payload.text.trim().to_string();
+        let payload = if payload.is_empty() {
+            format!("{{\"title\":\"{name}\"}}")
+        } else {
+            payload
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.template_name = TextEdit::new("");
+        self.template_payload = TextEdit::new("");
+        self.spawn_settings_write(async move {
+            service::create_template(&pool, name, payload).await?;
+            Ok("模板已创建".to_string())
+        });
+    }
+
+    pub fn delete_template(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_settings_write(async move {
+            service::delete_template(&pool, id).await?;
+            Ok("模板已删除".to_string())
+        });
+    }
+
+    pub fn set_master_password(&mut self) {
+        let password = self.master_new.text.clone();
+        let confirm = self.master_confirm.text.clone();
+        if password.len() < 8 {
+            self.settings_message = Some((false, "主密码至少 8 位".to_string()));
+            return;
+        }
+        if password != confirm {
+            self.settings_message = Some((false, "两次输入的主密码不一致".to_string()));
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let dir = self.data_dir.clone();
+        self.spawn_operation(async move {
+            service::setup_master_password(&pool, &dir, &password).await?;
+            Ok("主密码已设置，请重启应用后使用新密码解锁".to_string())
+        });
+    }
+
+    pub fn change_master_password(&mut self) {
+        let old = self.master_old.text.clone();
+        let new = self.master_new.text.clone();
+        let confirm = self.master_confirm.text.clone();
+        if new.len() < 8 || new != confirm {
+            self.settings_message = Some((false, "新密码至少 8 位且两次输入一致".to_string()));
+            return;
+        }
+        let dir = self.data_dir.clone();
+        self.spawn_settings_write(async move {
+            service::change_master_password(&dir, &old, &new)?;
+            Ok("主密码已修改".to_string())
+        });
+    }
+
+    pub fn clear_master_password(&mut self) {
+        let password = self.master_old.text.clone();
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let dir = self.data_dir.clone();
+        self.spawn_operation(async move {
+            service::clear_master_password(&pool, &dir, &password).await?;
+            Ok("主密码已清除，请重启应用（数据库将回到明文库）".to_string())
+        });
+    }
+
+    pub fn export_plaintext(&mut self, csv: bool) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let dir = self.data_dir.join("exports");
+        let _ = std::fs::create_dir_all(&dir);
+        self.spawn_operation(async move {
+            let result = service::export_plaintext(&pool, csv, true).await?;
+            let name = if csv {
+                format!("orbit-{}.csv", chrono::Local::now().format("%Y%m%d-%H%M%S"))
+            } else {
+                format!(
+                    "orbit-{}.json",
+                    chrono::Local::now().format("%Y%m%d-%H%M%S")
+                )
+            };
+            let path = dir.join(name);
+            std::fs::write(&path, result.content).map_err(|e| format!("写入导出文件失败：{e}"))?;
+            let rows: usize = result.table_counts.values().sum();
+            Ok(format!("明文导出完成：{} 行 → {}", rows, path.display()))
+        });
+    }
+
+    pub fn export_ics(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let dir = self.data_dir.join("exports");
+        let _ = std::fs::create_dir_all(&dir);
+        self.spawn_operation(async move {
+            let (content, filename, bytes) = service::export_ics(&pool).await?;
+            let path = dir.join(filename);
+            std::fs::write(&path, content).map_err(|e| format!("写入 ICS 失败：{e}"))?;
+            Ok(format!("ICS 导出完成：{bytes} 字节 → {}", path.display()))
+        });
+    }
+
+    /// 从模板新建任务（payload 的 title/notes/priority/due_offset_days/subtasks）。
+    pub fn apply_template(&mut self, template_id: i64) {
+        let Some(template) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.templates.iter().find(|t| t.id == template_id))
+            .cloned()
+        else {
+            return;
+        };
+        let payload: serde_json::Value =
+            serde_json::from_str(&template.payload).unwrap_or(serde_json::Value::Null);
+        let title = payload
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&template.name)
+            .to_string();
+        let notes = payload
+            .get("notes")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let priority = payload
+            .get("priority")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0) as i32;
+        let due_offset = payload.get("due_offset_days").and_then(|v| v.as_i64());
+        let subtasks: Vec<String> = payload
+            .get("subtasks")
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let due = due_offset.map(|days| {
+            logic::day_start(logic::local_today_zero()) + days * 86_400_000 + 18 * 3_600_000
+        });
+        let project = self.project_filter.flatten();
+        self.spawn_write(async move {
+            let task_id = service::create_task_full(&pool, title, due, priority, project).await?;
+            if let Some(notes) = notes {
+                service::update_task_text(&pool, task_id, String::new(), Some(notes))
+                    .await
+                    .ok();
+            }
+            for subtask in subtasks {
+                service::create_subtask(&pool, task_id, subtask).await?;
+            }
+            Ok(())
+        });
+        self.settings_message = Some((true, format!("已从模板「{}」新建任务", template.name)));
+    }
+
+    pub fn open_data_dir(&mut self) {
+        let _ = rune::open_path(&self.data_dir);
+    }
+
+    pub fn set_calendar_prefs(&mut self) {
+        crate::settings::save(
+            &self.data_dir,
+            &crate::settings::Prefs {
+                calendar_week_start: Some(self.calendar_week_start),
+                calendar_show_weeks: Some(self.calendar_show_weeks),
+                calendar_lunar: Some(self.calendar_lunar),
+                ..crate::settings::load(&self.data_dir)
+            },
+        );
+        self.settings_message = Some((true, "日历偏好已保存".to_string()));
+    }
+
     // ── 启动与消息 ──────────────────────────────────────────────────────────
 
     pub fn apply(&mut self, msg: Msg) {
@@ -1006,6 +1564,28 @@ impl State {
                 self.busy = false;
                 self.error = None;
                 self.rebuild_rows();
+            }
+            Msg::Settings(data) => {
+                self.settings_data = Some(*data);
+                self.settings_loading = false;
+                self.busy = false;
+            }
+            Msg::SettingsAndSnapshot {
+                data,
+                snapshot,
+                message,
+            } => {
+                self.settings_data = Some(*data);
+                self.snapshot = Some(*snapshot);
+                self.settings_loading = false;
+                self.settings_message = Some((true, message));
+                self.busy = false;
+                self.error = None;
+                self.rebuild_rows();
+            }
+            Msg::Operation { ok, message } => {
+                self.settings_message = Some((ok, message));
+                self.busy = false;
             }
         }
     }
@@ -1221,6 +1801,9 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
     s.hide_completed = prefs.hide_completed.unwrap_or(false);
     s.sidebar_collapsed = prefs.sidebar_collapsed.unwrap_or(false);
+    s.calendar_week_start = prefs.calendar_week_start.unwrap_or(0);
+    s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
+    s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
     s.encrypted = orbit_core::db::lifecycle::has_master_auth(&dir);
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1284,5 +1867,15 @@ pub fn sanitize_file_name(name: &str) -> String {
         "attachment".to_string()
     } else {
         out
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
