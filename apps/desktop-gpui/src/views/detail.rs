@@ -975,6 +975,17 @@ impl DetailDrawer {
         F: FnOnce(SqlitePool) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
+        self.spawn_write_then(cx, work, |_this, _cx| {});
+    }
+
+    /// 同 `spawn_write`，成功时走 `on_ok`；纯字段写用它做详情局部 patch，
+    /// 不再 `fetch_all` 重拉 6 类查询（P2）。
+    fn spawn_write_then<F, Fut, P>(&self, cx: &mut Context<Self>, work: F, on_ok: P)
+    where
+        F: FnOnce(SqlitePool) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
+        P: FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    {
         if self.loading {
             return;
         }
@@ -982,22 +993,24 @@ impl DetailDrawer {
             return;
         };
         let handle = self.handle.clone();
+        let mut on_ok = Some(on_ok);
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { work(pool).await })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
-            this.update(cx, |this, cx| {
-                if let Err(error) = result {
+            this.update(cx, |this, cx| match result {
+                Err(error) => {
                     this.error = Some(error);
-                } else {
-                    this.error = None;
+                    this.reload_detail(cx);
                 }
-                this.reload_detail(cx);
-                // 主壳不再同步全量 reload：db-change 事件泵会拉一次快照（250ms 合并），
-                // 避免「详情 N+1 拉取 + 50k 全量」双跑。
-                cx.notify();
+                Ok(()) => {
+                    this.error = None;
+                    if let Some(on_ok) = on_ok.take() {
+                        on_ok(this, cx);
+                    }
+                }
             })
             .ok();
         })
@@ -1006,12 +1019,93 @@ impl DetailDrawer {
 
     fn update_task(&mut self, input: TodoTaskUpdateInput, cx: &mut Context<Self>) {
         let task_id = self.task_id;
-        self.spawn_write(cx, move |pool| async move {
-            business_api::update_todo_task(&pool, task_id, &input)
-                .await
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        });
+        // 重复规则/位置变更会派生行或影响排序，必须整包重拉；其余字段走局部 patch。
+        let pure = input.repeat_after.is_none()
+            && input.repeat_mode.is_none()
+            && input.repeat_weekdays.is_none()
+            && input.repeat_end_type.is_none()
+            && input.repeat_end_param.is_none()
+            && input.repeat_from_done.is_none()
+            && input.repeat_month_mode.is_none()
+            && input.repeat_nth_week.is_none()
+            && input.position.is_none();
+        if !pure {
+            let patch = input.clone();
+            self.spawn_write(cx, move |pool| async move {
+                business_api::update_todo_task(&pool, task_id, &patch)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            });
+            return;
+        }
+        let patch = input.clone();
+        let app = self.app.clone();
+        self.spawn_write_then(
+            cx,
+            move |pool| async move {
+                business_api::update_todo_task(&pool, task_id, &input)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            },
+            move |this, cx| {
+                this.apply_detail_patch(&patch, cx);
+                // 主壳收敛：快照乐观 patch + 5s 自写抑制，事件泵不再拉 50k 快照。
+                let _ = app.update(cx, |app, cx| app.apply_detail_write(task_id, &patch, cx));
+            },
+        );
+    }
+
+    /// 详情局部 patch：只把本次写入的字段应用到已载详情，不重拉项目/标签/
+    /// 活动/关联/附件（它们不随字段写变化）。
+    fn apply_detail_patch(&mut self, input: &TodoTaskUpdateInput, cx: &mut Context<Self>) {
+        let Some(current) = &self.detail else {
+            return;
+        };
+        let mut detail = (**current).clone();
+        let task = &mut detail.task;
+        if let Some(title) = &input.title {
+            task.title = title.clone();
+        }
+        if let Some(description) = &input.description {
+            task.description = description.clone();
+        }
+        if let Some(project_id) = input.project_id {
+            task.project_id = project_id;
+        }
+        if let Some(priority) = input.priority {
+            task.priority = priority;
+        }
+        if let Some(status) = &input.status {
+            task.status = status.clone();
+        }
+        if let Some(done) = input.done {
+            task.done = done;
+        }
+        if let Some(done_at) = input.done_at {
+            task.done_at = done_at;
+        }
+        if let Some(due) = input.due_date {
+            task.due_date = due;
+        }
+        if let Some(start) = input.start_date {
+            task.start_date = start;
+        }
+        if let Some(minutes) = input.duration_minutes {
+            task.duration_minutes = minutes;
+        }
+        if let Some(percent) = input.percent_done {
+            task.percent_done = percent;
+        }
+        if let Some(favorite) = input.is_favorite {
+            task.is_favorite = favorite;
+        }
+        if let Some(my_day) = input.my_day_date {
+            task.my_day_date = my_day;
+        }
+        self.detail = Some(std::rc::Rc::new(detail));
+        cx.notify();
     }
 
     fn set_priority(&mut self, priority: i32, cx: &mut Context<Self>) {

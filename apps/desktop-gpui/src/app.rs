@@ -155,6 +155,24 @@ const FAVORITE_COLOR: u32 = 0xFACC15;
 const DONE_COLOR: u32 = 0x22C55E;
 const DAY_MS: i64 = 86_400_000;
 
+/// 快照装载覆盖的表（`service::load_snapshot` 的查询面）。
+///
+/// 事件泵只对这些表的变更做全量 reload；评论 `todo_comments`、活动日志
+/// `todo_activity_log`、同步元数据等不影响快照，写它们不刷新主壳。
+const SNAPSHOT_EVENT_TABLES: &[&str] = &[
+    "todo_tasks",
+    "todo_projects",
+    "todo_labels",
+    "todo_templates",
+    "todo_task_labels",
+    "todo_saved_filters",
+    "todo_reminders",
+    "todo_task_attachments",
+    "todo_subtasks",
+    "todo_task_relations",
+    "holidays",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Todo,
@@ -333,12 +351,11 @@ struct CalendarIndex {
     by_day: HashMap<String, Vec<usize>>,
 }
 
-/// 日历右栏派生缓存：键 = 任务 Rc（持有引用防地址复用）+ 档位 + 月份 + 选中日 + 口径 + 今天。
+/// 日历右栏派生缓存：键 = 任务 Rc（持有引用防地址复用）+ 档位 + 范围首日 + 口径 + 今天。
 struct CalendarPanelCache {
     tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     sub_mode: CalendarSubMode,
-    month: i64,
-    selected: i64,
+    range_start: i64,
     field: CalendarDateField,
     today: i64,
     rows: std::rc::Rc<Vec<CalendarPanelRow>>,
@@ -632,6 +649,8 @@ pub struct OrbitApp {
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
     /// 项目 id →（标题, 染色）快照映射（按 snapshot_rev 缓存；任务行不再逐行重建）。
     project_map_cache: ProjectMapCache,
+    /// 标签 id →（标题, 染色）快照映射（按 snapshot_rev 缓存；行内 O(1)）。
+    label_map_cache: LabelMapCache,
     /// 命令面板「最近任务」补全池：snapshot_rev → 按 updated_at 前 5（一次线性扫描）。
     recent_pool_cache: RecentPoolCache,
     /// 保存筛选器条件解析缓存（snapshot_rev 键；JSON 只解析一次）。
@@ -929,6 +948,9 @@ struct AgendaCache {
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
 type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
 
+/// 标签映射缓存：snapshot_rev + 共享映射（行内标签 O(1)，不再逐行线性扫标签表）。
+type LabelMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+
 /// 侧栏/快速添加/统计的派生缓存类型（键 + 共享只读数据）。
 type SavedFilterCache = std::cell::RefCell<
     Option<(
@@ -1180,6 +1202,7 @@ impl OrbitApp {
             last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
             project_map_cache: std::cell::RefCell::new(None),
+            label_map_cache: std::cell::RefCell::new(None),
             recent_pool_cache: std::cell::RefCell::new(None),
             saved_filter_cache: std::cell::RefCell::new(None),
             sidebar_tree_cache: std::cell::RefCell::new(None),
@@ -1762,6 +1785,13 @@ impl OrbitApp {
                             now.saturating_duration_since(*at) < std::time::Duration::from_secs(5)
                         });
                         for event in &events {
+                            // 只有快照装载覆盖的表才需要全量 reload（React
+                            // react-query 按表 key 定向失效同口径）；评论与活动
+                            // 日志只影响详情/历史区块，不参与快照，写它们不应
+                            // 触发 50k 快照重拉。
+                            if !SNAPSHOT_EVENT_TABLES.contains(&event.table.as_str()) {
+                                continue;
+                            }
                             if event.table == "todo_tasks"
                                 && event.op == orbit_core::eventbus::events::DbOp::Update
                                 && pending.remove(&event.record_id).is_some()
@@ -5640,6 +5670,38 @@ impl OrbitApp {
         map
     }
 
+    /// 标签 id →（标题, 染色）共享映射（snapshot_rev 键；行渲染 O(1)）。
+    fn label_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+        let cached = self
+            .label_map_cache
+            .borrow()
+            .as_ref()
+            .filter(|(rev, _)| *rev == self.snapshot_rev)
+            .map(|(_, map)| map.clone());
+        if let Some(map) = cached {
+            return map;
+        }
+        let map: std::rc::Rc<HashMap<i64, (String, Hsla)>> = std::rc::Rc::new(
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| {
+                    snapshot
+                        .labels
+                        .iter()
+                        .map(|label| {
+                            (
+                                label.id,
+                                (label.title.clone(), project_color(&label.hex_color)),
+                            )
+                        })
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default(),
+        );
+        *self.label_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
+        map
+    }
+
     fn selection_label(&self) -> String {
         if let Some((_, name, _)) = &self.active_filter {
             return name.clone();
@@ -6073,6 +6135,17 @@ impl OrbitApp {
         }
         self.sync_views(cx);
         cx.notify();
+    }
+
+    /// 详情字段写成功后的主壳收敛：乐观 patch 快照并登记自写事件，
+    /// 事件泵随即吞掉同批 `todo_tasks` Update，不再为一次字段写拉 50k 快照。
+    pub fn apply_detail_write(
+        &mut self,
+        id: i64,
+        input: &orbit_core::models::business::TodoTaskUpdateInput,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_task_update_optimistic(id, input, cx);
     }
 
     fn apply_task_update_optimistic(
@@ -8409,11 +8482,6 @@ impl OrbitApp {
     fn quick_add_tools(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let now = self.now_ms();
-        let projects = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.projects.clone())
-            .unwrap_or_default();
         let mut tools = div().flex().items_center().gap(px(2.));
         let entity = cx.entity().downgrade();
 
@@ -8607,39 +8675,8 @@ impl OrbitApp {
             ));
         }
 
-        // 项目
+        // 项目：菜单只在点击时构建（避免每帧 2P 个菜单项/闭包与项目表克隆）。
         {
-            let selected = self.qa_project;
-            let mut items = Vec::new();
-            {
-                let entity = entity.clone();
-                items.push(
-                    OrbitMenuItem::new("未分组")
-                        .checked(selected.is_none())
-                        .on_click(move |_window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.qa_project = None;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-            for project in projects.iter() {
-                let entity = entity.clone();
-                let id = project.id;
-                let color = theme::project_color(&project.hex_color);
-                items.push(
-                    OrbitMenuItem::new(project.title.clone())
-                        .icon(icons::FOLDER, color)
-                        .checked(selected == Some(id))
-                        .on_click(move |_window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.qa_project = Some(id);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
             let mut btn = Button::new("qa-project")
                 .ghost()
                 .compact()
@@ -8667,9 +8704,41 @@ impl OrbitApp {
                     move |bounds, _window, _cx| slot.set(Some(bounds))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let entity = cx.entity().downgrade();
+                    let selected = this.qa_project;
+                    let mut items = Vec::new();
+                    items.push({
+                        let entity = entity.clone();
+                        OrbitMenuItem::new("未分组")
+                            .checked(selected.is_none())
+                            .on_click(move |_window, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.qa_project = None;
+                                    cx.notify();
+                                });
+                            })
+                    });
+                    if let Some(snapshot) = &this.snapshot {
+                        for project in &snapshot.projects {
+                            let entity = entity.clone();
+                            let id = project.id;
+                            let color = theme::project_color(&project.hex_color);
+                            items.push(
+                                OrbitMenuItem::new(project.title.clone())
+                                    .icon(icons::FOLDER, color)
+                                    .checked(selected == Some(id))
+                                    .on_click(move |_window, cx| {
+                                        let _ = entity.update(cx, |this, cx| {
+                                            this.qa_project = Some(id);
+                                            cx.notify();
+                                        });
+                                    }),
+                            );
+                        }
+                    }
                     this.open_menu_at(
                         crate::ui::menu::trigger_anchor(&trigger_bounds, window),
-                        items.clone(),
+                        items,
                         window,
                         cx,
                     );
@@ -10383,6 +10452,7 @@ impl OrbitApp {
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
         // 行内标签 chips：全部标签（最多两枚再「+N」，与表格标签列同口径）。
+        let label_map = self.label_map_shared();
         let all_labels: Vec<(String, Hsla)> = self
             .snapshot
             .as_ref()
@@ -10390,10 +10460,7 @@ impl OrbitApp {
                 let ids = snapshot.task_label_index.get(&id)?;
                 Some(
                     ids.iter()
-                        .filter_map(|label_id| {
-                            snapshot.labels.iter().find(|label| label.id == *label_id)
-                        })
-                        .map(|label| (label.title.clone(), project_color(&label.hex_color)))
+                        .filter_map(|label_id| label_map.get(label_id).cloned())
                         .collect(),
                 )
             })
@@ -13530,11 +13597,10 @@ impl OrbitApp {
                 let snapshot = self.snapshot.as_ref();
                 let projects = self.project_map_shared();
                 let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
-                let label = snapshot.and_then(|snapshot| {
-                    let label_id = snapshot.task_primary_label.get(&id)?;
-                    let label = snapshot.labels.iter().find(|label| label.id == *label_id)?;
-                    Some((label.title.clone(), project_color(&label.hex_color)))
-                });
+                let label_map = self.label_map_shared();
+                let label = snapshot
+                    .and_then(|snapshot| snapshot.task_primary_label.get(&id))
+                    .and_then(|label_id| label_map.get(label_id).cloned());
                 let has_reminder =
                     snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
                 let has_description = task
@@ -13701,6 +13767,20 @@ impl OrbitApp {
             .map(|dt| dt.timestamp_millis())
             .unwrap_or(month_anchor);
 
+        // 范围键与选中日无关：点任一天只改高亮/定位，不应重建行模型；
+        // Week 用周首、Year 用年初、Month 用月首（P13）。
+        let (range_start, range_end, range_title) = match self.calendar_sub_mode {
+            CalendarSubMode::Week => {
+                let start = date_utils::start_of_week(selected);
+                (start, start + 7 * DAY_MS, "本周任务".to_string())
+            }
+            CalendarSubMode::Year => (year_start, next_year_start, format!("{year} 年的任务")),
+            _ => (
+                month_anchor,
+                shift_month(month_anchor, 1),
+                format!("{} 年 {} 月的任务", anchor_date.year(), anchor_date.month()),
+            ),
+        };
         let cached = self
             .calendar_panel_cache
             .borrow()
@@ -13708,8 +13788,7 @@ impl OrbitApp {
             .and_then(|cache| {
                 (std::rc::Rc::ptr_eq(&cache.tasks, &tasks)
                     && cache.sub_mode == self.calendar_sub_mode
-                    && cache.month == month_anchor
-                    && cache.selected == selected
+                    && cache.range_start == range_start
                     && cache.field == field
                     && cache.today == today)
                     .then(|| {
@@ -13724,18 +13803,7 @@ impl OrbitApp {
         let (rows, sizes, total, title) = if let Some(cached) = cached {
             cached
         } else {
-            let (range_start, range_end, title) = match self.calendar_sub_mode {
-                CalendarSubMode::Week => {
-                    let start = date_utils::start_of_week(selected);
-                    (start, start + 7 * DAY_MS, "本周任务".to_string())
-                }
-                CalendarSubMode::Year => (year_start, next_year_start, format!("{year} 年的任务")),
-                _ => (
-                    month_anchor,
-                    shift_month(month_anchor, 1),
-                    format!("{} 年 {} 月的任务", anchor_date.year(), anchor_date.month()),
-                ),
-            };
+            let title = range_title;
 
             // day start → 任务下标（BTreeMap 保证日序）。
             let mut groups: std::collections::BTreeMap<i64, Vec<usize>> =
@@ -13802,8 +13870,7 @@ impl OrbitApp {
             *self.calendar_panel_cache.borrow_mut() = Some(CalendarPanelCache {
                 tasks: tasks.clone(),
                 sub_mode: self.calendar_sub_mode,
-                month: month_anchor,
-                selected,
+                range_start,
                 field,
                 today,
                 rows: rows.clone(),
@@ -13997,11 +14064,10 @@ impl OrbitApp {
                 let snapshot = self.snapshot.as_ref();
                 let projects = self.project_map_shared();
                 let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
-                let label = snapshot.and_then(|snapshot| {
-                    let label_id = snapshot.task_primary_label.get(&id)?;
-                    let label = snapshot.labels.iter().find(|label| label.id == *label_id)?;
-                    Some((label.title.clone(), project_color(&label.hex_color)))
-                });
+                let label_map = self.label_map_shared();
+                let label = snapshot
+                    .and_then(|snapshot| snapshot.task_primary_label.get(&id))
+                    .and_then(|label_id| label_map.get(label_id).cloned());
                 let has_reminder =
                     snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
                 div()

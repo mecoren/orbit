@@ -192,6 +192,10 @@ pub struct TableView {
     rows: Rc<Vec<TableRow>>,
     /// 行尺寸与 rows 同生命周期：render 只 clone `Rc`，不在每帧重建 20k `Size`。
     sizes: Rc<Vec<Size<Pixels>>>,
+    /// 内容总高（set_data 一次算好；渲染帧不再 5 万次求和）。
+    content_height: f32,
+    /// id → 行索引（j/k 滚动定位 O(1)；随 set_data 重建）。
+    row_index: HashMap<i64, usize>,
     scroll: VirtualListScrollHandle,
     /// 当前排序（宿主偏好同步过来；表头点列切换）。
     sort_key: SortKey,
@@ -246,6 +250,8 @@ impl TableView {
             palette,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
+            content_height: 0.,
+            row_index: HashMap::new(),
             scroll: VirtualListScrollHandle::new(),
             sort_key: SortKey::Manual,
             sort_dir: SortDir::Asc,
@@ -337,8 +343,8 @@ impl TableView {
     /// 键盘光标滚进视野：表格虚拟列表按行索引（宿主 move_cursor 后调用）。
     /// 表格不接管键事件——宿主根键路由统一处理 ↑↓/Home/End，这里只做滚动定位。
     pub fn scroll_to_task(&self, id: i64) {
-        if let Some(index) = self.rows.iter().position(|row| row.id == id) {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        if let Some(index) = self.row_index.get(&id) {
+            self.scroll.scroll_to_item(*index, ScrollStrategy::Nearest);
         }
     }
 
@@ -374,6 +380,13 @@ impl TableView {
                 .map(|_| size(px(1280.), px(ROW_HEIGHT)))
                 .collect(),
         );
+        self.content_height = self.rows.len() as f32 * ROW_HEIGHT;
+        self.row_index = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id, index))
+            .collect();
         cx.notify();
     }
 
@@ -1187,7 +1200,7 @@ impl Render for TableView {
         let body: AnyElement = if self.rows.is_empty() {
             empty_state(&p)
         } else {
-            let content_height: f32 = self.sizes.iter().map(|size| f32::from(size.height)).sum();
+            let content_height = self.content_height;
             let list = v_virtual_list(
                 cx.entity(),
                 "table-rows",
