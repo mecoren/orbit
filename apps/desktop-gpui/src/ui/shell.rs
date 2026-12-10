@@ -134,6 +134,7 @@ pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
             icons::MINUS,
             false,
             WindowControlArea::Min,
+            "最小化",
             palette,
         ))
         .child(window_control(
@@ -145,6 +146,7 @@ pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
             },
             false,
             WindowControlArea::Max,
+            if maximized { "还原" } else { "最大化" },
             palette,
         ))
         .child(window_control(
@@ -152,6 +154,7 @@ pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
             icons::X,
             true,
             WindowControlArea::Close,
+            "关闭",
             palette,
         ))
 }
@@ -161,6 +164,7 @@ fn window_control(
     icon_path: &'static str,
     destructive: bool,
     area: WindowControlArea,
+    label: &'static str,
     palette: &Palette,
 ) -> AnyElement {
     // Argus 窗口三键的关闭档固定 Windows 红（theme.rs 库层 danger 覆盖），
@@ -186,6 +190,8 @@ fn window_control(
         .h(px(theme::CAPTION_BUTTON_HEIGHT))
         .cursor_pointer()
         .text_color(palette.muted)
+        .role(Role::Button)
+        .aria_label(label)
         .window_control_area(area)
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
         .child(widgets::glyph(icon_path, 16.))
