@@ -922,6 +922,18 @@ impl DetailDrawer {
 
     /// 关闭并释放本次任务的详情数据（宿主切页/切换任务时调用）。
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.close_inner(cx, true);
+    }
+
+    /// 宿主切页内部关闭：只清数据，不回调 `OrbitApp` 的选中态。
+    ///
+    /// 调用点在 `OrbitApp::update` 内部（切换页面），若再 `app.update` 会撞
+    /// 同一实体的双重借用；宿主那里已经同步清掉 selected_task/details_open。
+    pub fn close_silent(&mut self, cx: &mut Context<Self>) {
+        self.close_inner(cx, false);
+    }
+
+    fn close_inner(&mut self, cx: &mut Context<Self>, notify_app: bool) {
         self.open = false;
         self.pool = None;
         self.detail = None;
@@ -943,9 +955,11 @@ impl DetailDrawer {
         self.attachments.clear();
         self.attachment_thumbs.clear();
         // 内联面板关闭即清掉宿主选中态（否则 348 容器留着空白）。
-        let _ = self
-            .app
-            .update(cx, |app, cx| app.clear_detail_selection(cx));
+        if notify_app {
+            let _ = self
+                .app
+                .update(cx, |app, cx| app.clear_detail_selection(cx));
+        }
         cx.notify();
     }
 

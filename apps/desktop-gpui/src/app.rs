@@ -5414,7 +5414,7 @@ impl OrbitApp {
                 && self.details_open
                 && let Some(view) = self.detail_view.clone()
             {
-                view.update(cx, |view, cx| view.close(cx));
+                view.update(cx, |view, cx| view.close_silent(cx));
                 self.details_open = false;
             }
         }
