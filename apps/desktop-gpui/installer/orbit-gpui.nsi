@@ -53,11 +53,16 @@ ShowUninstDetails show
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+Var IsUpdate
+
 Function .onInit
   ; 与 Tauri NSIS 模板一致：更新时 /UPDATE 触发静默覆盖安装。
+  ; 只有 /UPDATE 才在装完后重新拉起应用；/S 静默安装（含 CI smoke）不启动。
+  StrCpy $IsUpdate "0"
   ${GetParameters} $R0
   ${GetOptions} $R0 "/UPDATE" $R1
   ${IfNot} ${Errors}
+    StrCpy $IsUpdate "1"
     SetSilent silent
   ${EndIf}
 FunctionEnd
@@ -79,8 +84,8 @@ Section "Install"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINST_KEY}" "NoRepair" 1
   WriteRegStr HKCU "Software\${UNINST_KEY}" "InstallDir" "$INSTDIR"
 
-  ; 静默更新后重新拉起应用；交互安装交给完成页的“运行”按钮。
-  ${If} ${Silent}
+  ; 仅 /UPDATE 更新后重新拉起应用；交互安装交给完成页的“运行”按钮。
+  ${If} $IsUpdate == "1"
     ExecShell "" "$INSTDIR\${APP_EXE}"
   ${EndIf}
 SectionEnd
