@@ -14,20 +14,18 @@
 
 #![allow(dead_code)]
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::ui::motion;
 use crate::ui::toggle::toggle as orbit_toggle;
 use crate::ui::toggle::toggle_with as orbit_toggle_with;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, EventEmitter, FontWeight, Hsla,
-    SharedString, Stateful, Subscription, Window, WindowAppearance, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, Entity, EventEmitter, FontWeight, Hsla, SharedString,
+    Stateful, Subscription, Window, WindowAppearance, div, px, rgb,
 };
 use orbit_core::full_sync_backup::backup_repository::BackupEntry;
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
@@ -4345,7 +4343,7 @@ impl SettingsPage {
     fn templates_card(
         &mut self,
         p: &Palette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut card = widgets::card(p).child(card_header(
@@ -4493,7 +4491,7 @@ impl SettingsPage {
     fn template_editor_card(
         &mut self,
         p: &Palette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let priority = match self.template_priority {
@@ -4541,13 +4539,15 @@ impl SettingsPage {
                 "template-priority",
                 &TEMPLATE_PRIORITIES,
                 priority,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.template_priority = value.parse().unwrap_or(0);
                         cx.notify();
                     }))
                 },
                 false,
+                window,
+                cx,
             ))
             .child(self.input_row(p, "截止偏移", &self.template_due_offset, false, window, cx))
             .child(
@@ -5304,7 +5304,7 @@ impl SettingsPage {
                     "theme-editor-mode",
                     &[("dark", "深色"), ("light", "浅色")],
                     mode,
-                    |value, _| {
+                    |value, _, cx| {
                         Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             if let Some(draft) = this.theme_editor.as_mut() {
                                 draft.mode = value.to_string();
@@ -5313,6 +5313,8 @@ impl SettingsPage {
                         }))
                     },
                     false,
+                    window,
+                    cx,
                 ))
                 .child(
                     row_frame(p, false).child(label_cell(p, "强调色")).child(
@@ -5609,12 +5611,14 @@ impl SettingsPage {
                 "settings-theme-mode",
                 &THEME_MODES,
                 mode,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.choose_theme_mode(value, window, cx)
                     }))
                 },
                 false,
+                window,
+                cx,
             ))
             .child(segmented_row(
                 p,
@@ -5622,12 +5626,14 @@ impl SettingsPage {
                 "settings-font-size",
                 &FONT_SIZES,
                 size,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.choose_font_size(value, cx)
                     }))
                 },
                 false,
+                window,
+                cx,
             ))
             .child(segmented_row_weighted(
                 p,
@@ -5636,12 +5642,14 @@ impl SettingsPage {
                 &FONT_WEIGHTS,
                 &FONT_WEIGHT_VALUES,
                 weight,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.choose_font_weight(value, cx)
                     }))
                 },
                 true,
+                window,
+                cx,
             ))
             .child(accent_row)
             .child(follow_row)
@@ -5674,7 +5682,7 @@ impl SettingsPage {
                     .px(px(SPACE_LG))
                     .py(px(6.))
                     .child(
-                        widgets::checkbox(p, all_selected, p.accent)
+                        widgets::checkbox_sized(p, all_selected, p.accent, 18.)
                             .id("settings-unused-check-all")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 let next = !this.unused_all_selected();
@@ -5705,7 +5713,7 @@ impl SettingsPage {
                     .px(px(SPACE_LG))
                     .py(px(6.))
                     .child(
-                        widgets::checkbox(p, selected, p.accent)
+                        widgets::checkbox_sized(p, selected, p.accent, 18.)
                             .id(format!("settings-unused-check-{}", row.hash))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.toggle_unused_selection(&hash_for_toggle, cx);
@@ -6325,52 +6333,52 @@ impl SettingsPage {
                 "settings-view-mode",
                 &VIEW_MODES,
                 view,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.choose_view_mode(value, cx)
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(segmented_row(
                 p,
                 "排序方式",
                 "settings-sort",
                 &SORT_KEYS,
                 sort,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.choose_sort_key(value, cx)
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(segmented_row(
                 p,
                 "已完成",
                 "settings-hide-done",
                 &HIDE_DONE_MODES,
                 hide,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_hide_done(value == "hide", cx)
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(segmented_row(
                 p,
                 "回收站保留",
                 "settings-trash-retention",
                 &TRASH_RETENTION_OPTIONS,
                 retention,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_trash_retention(value.parse().unwrap_or(30), cx)
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "描述预览")).child(
                     div()
@@ -6410,7 +6418,7 @@ impl SettingsPage {
                 "settings-desc-delay",
                 &DESC_PREVIEW_DELAYS,
                 preview_delay,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.settings.desc_preview_delay_ms = value.parse().unwrap_or(800);
                         this.persist(cx);
@@ -6418,14 +6426,14 @@ impl SettingsPage {
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(segmented_row(
                 p,
                 "持续提醒",
                 "settings-constant-interval",
                 &CONSTANT_INTERVALS,
                 constant_interval,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.settings.constant_interval_ms = value.parse().unwrap_or(300_000);
                         this.persist(cx);
@@ -6433,7 +6441,7 @@ impl SettingsPage {
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "每日摘要")).child(
                     div()
@@ -7003,14 +7011,14 @@ impl SettingsPage {
                 "settings-sync-engine",
                 &[("webdav", "WebDAV"), ("s3", "S3 / OSS")],
                 if current == "s3" { "s3" } else { "webdav" },
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.engine_choice = value.to_string();
                         cx.notify();
                     }))
                 },
                 false,
-            ))
+             window, cx))
             .child(
                 row_frame(p, false).child(label_cell(p, "密钥方案")).child(
                     div()
@@ -7439,12 +7447,14 @@ impl SettingsPage {
                 "sync-history-scope",
                 &SYNC_HISTORY_SCOPES,
                 self.sync_history_scope,
-                |value, _| {
+                |value, _, cx| {
                     Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_sync_history_scope(value, cx)
                     }))
                 },
                 false,
+                window,
+                cx,
             ));
             if self.sync_history.is_empty() {
                 card = card.child(
@@ -7545,7 +7555,7 @@ impl SettingsPage {
             "backup-schedule",
             &BACKUP_SCHEDULES,
             schedule,
-            |value, _| {
+            |value, _, cx| {
                 Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
                     if let Some(prefs) = &mut this.backup_prefs {
@@ -7562,6 +7572,8 @@ impl SettingsPage {
                 }))
             },
             false,
+            window,
+            cx,
         ));
         card = card.child(
             row_frame(p, false).child(label_cell(p, "备份时刻")).child(
@@ -8306,7 +8318,12 @@ impl SettingsPage {
     }
 
     /// CSV 导入预览浮层：预设切换 + 统计 + 前 10 行标题 + 确认/取消。
-    fn csv_import_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn csv_import_overlay(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (_name, _) = self.csv_import_file.as_ref()?;
         let preview = self.csv_import_preview.as_ref();
         let preset = match self.csv_import_preset.as_str() {
@@ -8349,12 +8366,10 @@ impl SettingsPage {
                     .child(SharedString::from(file_name)),
             )
             .when(self.csv_job.is_none(), |card| {
-                card.child(segmented(
-                    p,
-                    "csv-import-preset",
+                let (items, handlers) = segment_items(
                     &CSV_PRESETS,
                     preset,
-                    |value, _| {
+                    |value, _, cx| {
                         Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             if this.csv_import_preset != value {
                                 this.csv_import_preset = value.to_string();
@@ -8363,6 +8378,19 @@ impl SettingsPage {
                         }))
                     },
                     None,
+                    cx,
+                );
+                card.child(crate::ui::segmented::segments(
+                    p,
+                    "csv-import-preset",
+                    &items,
+                    move |index, event, window, cx| {
+                        if let Some(handler) = handlers.get(index) {
+                            handler(event, window, cx);
+                        }
+                    },
+                    window,
+                    cx,
                 ))
             });
         if let Some(job) = &self.csv_job {
@@ -8942,7 +8970,7 @@ impl Render for SettingsPage {
             );
 
         let recovery = self.recovery_overlay(&palette, cx);
-        let csv_import = self.csv_import_overlay(&palette, cx);
+        let csv_import = self.csv_import_overlay(&palette, window, cx);
         div()
             .relative()
             .flex()
@@ -9012,22 +9040,42 @@ fn nav_item(
 
 /// 分区卡标题块：18 semibold 标题 + 12 muted 描述。
 /// 分段选择行：左标题 + 右分段控件。
+///
+/// 分段本体的卡面/胶囊/动效归共享原语 `ui::segmented`（Argus `.segmented` 口径），
+/// 这里只做「选项值 ↔ 下标」的桥接；处理器在渲染期一次性生成后装箱，
+/// 点击时按下标取用（`segments` 的回调需 `'static`，不能捕获 `&mut cx`）。
 fn segmented_row<T: Copy + PartialEq + 'static>(
     p: &Palette,
     title: &'static str,
     group_id: &'static str,
     options: &[(T, &'static str)],
     current: T,
-    on_select: impl Fn(T, usize) -> ClickFn,
+    on_select: impl Fn(T, usize, &mut Context<SettingsPage>) -> ClickFn,
     last: bool,
+    window: &mut Window,
+    cx: &mut Context<SettingsPage>,
 ) -> Div {
-    row_frame(p, last).child(label_cell(p, title)).child(
-        div()
-            .flex_1()
-            .flex()
-            .justify_end()
-            .child(segmented(p, group_id, options, current, on_select, None)),
-    )
+    let (items, handlers) = segment_items(options, current, on_select, None, cx);
+    row_frame(p, last)
+        .child(label_cell(p, title))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .child(crate::ui::segmented::segments(
+                    p,
+                    group_id,
+                    &items,
+                    move |index, event, window, cx| {
+                        if let Some(handler) = handlers.get(index) {
+                            handler(event, window, cx);
+                        }
+                    },
+                    window,
+                    cx,
+                )),
+        )
 }
 
 /// 带绝对字重预览的分段行（字重档位：每个标签按自身字重显示）。
@@ -9039,164 +9087,66 @@ fn segmented_row_weighted<T: Copy + PartialEq + 'static>(
     options: &[(T, &'static str)],
     weights: &[f32],
     current: T,
-    on_select: impl Fn(T, usize) -> ClickFn,
+    on_select: impl Fn(T, usize, &mut Context<SettingsPage>) -> ClickFn,
     last: bool,
+    window: &mut Window,
+    cx: &mut Context<SettingsPage>,
 ) -> Div {
+    let (items, handlers) = segment_items(options, current, on_select, Some(weights), cx);
     row_frame(p, last)
         .child(label_cell(p, title))
-        .child(div().flex_1().flex().justify_end().child(segmented(
-            p,
-            group_id,
-            options,
-            current,
-            on_select,
-            Some(weights),
-        )))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .child(crate::ui::segmented::segments(
+                    p,
+                    group_id,
+                    &items,
+                    move |index, event, window, cx| {
+                        if let Some(handler) = handlers.get(index) {
+                            handler(event, window, cx);
+                        }
+                    },
+                    window,
+                    cx,
+                )),
+        )
 }
 
-/// 分段选择器（Argus `.segmented`）：layer 底 + 1px stroke 的轨道，
-/// 选中档是 `control_checked` 浮起胶囊（1px stroke + 亮色 0 1 2 阴影），
-/// 未选中档 hover 灰底并把文字转到 ink。
-///
-/// 不复用 accent 实底：Argus 的分段控件是 Fluent 的「浮起选中面」，
-/// 强调色实底属于主按钮语义，混用会让设置页出现两套主操作色。
-fn segmented<T: Copy + PartialEq + 'static>(
-    p: &Palette,
-    group_id: &'static str,
+/// 选项表 → 共享分段原语的 `SegmentItem` + 逐项点击处理器。
+fn segment_items<T: Copy + PartialEq + 'static>(
     options: &[(T, &'static str)],
     current: T,
-    on_select: impl Fn(T, usize) -> ClickFn,
+    on_select: impl Fn(T, usize, &mut Context<SettingsPage>) -> ClickFn,
     weights: Option<&[f32]>,
-) -> Div {
-    #[derive(Clone, Copy)]
-    struct Anim {
-        from: usize,
-        to: usize,
-        since: Instant,
-        seq: u64,
-    }
-    thread_local! {
-        static STATES: RefCell<HashMap<&'static str, Anim>> = RefCell::new(HashMap::new());
-    }
-
-    // 段宽按字数估算（CJK 全角在 12px 字阶下前进一步即 12px），免每帧
-    // 逐段跑 DirectWrite；间距 2、轨道内边距 2 与 Argus `.segmented` 同值。
-    let widths: Vec<f32> = options
+    cx: &mut Context<SettingsPage>,
+) -> (
+    Vec<crate::ui::segmented::SegmentItem>,
+    std::rc::Rc<Vec<ClickFn>>,
+) {
+    let items = options
         .iter()
-        .map(|(_, label)| label.chars().count() as f32 * FONT_XS + 2. * SPACE_LG)
+        .enumerate()
+        .map(|(index, (value, label))| {
+            let selected = *value == current;
+            match weights.and_then(|weights| weights.get(index).copied()) {
+                Some(weight) => {
+                    crate::ui::segmented::SegmentItem::weighted(*label, selected, weight)
+                }
+                None => crate::ui::segmented::SegmentItem::text(*label, selected),
+            }
+        })
         .collect();
-    let mut lefts = Vec::with_capacity(widths.len());
-    let mut x = SPACE_XXS;
-    for width in &widths {
-        lefts.push(x);
-        x += width + SPACE_XXS;
-    }
-    let current_index = options
-        .iter()
-        .position(|(value, _)| *value == current)
-        .unwrap_or(0);
-    let now = Instant::now();
-    let mut active_anim = None;
-    STATES.with(|states| {
-        let mut states = states.borrow_mut();
-        match states.get(group_id).copied() {
-            Some(state) if state.to != current_index => {
-                let next = Anim {
-                    from: state.to,
-                    to: current_index,
-                    since: now,
-                    seq: state.seq + 1,
-                };
-                states.insert(group_id, next);
-                active_anim = Some(next);
-            }
-            Some(state) if now.duration_since(state.since) < Duration::from_millis(250) => {
-                active_anim = Some(state);
-            }
-            _ => {}
-        }
-    });
-
-    let to_left = lefts[current_index];
-    let to_width = widths[current_index];
-    let mut pill = div()
-        .absolute()
-        .top(px(SPACE_XXS))
-        .left(px(to_left))
-        .w(px(to_width))
-        .h(px(SEGMENT_HEIGHT))
-        .rounded(px(RADIUS))
-        .border_1()
-        .border_color(p.stroke)
-        .bg(p.control_checked);
-    if p.control_checked.a >= 1. {
-        pill = pill.shadow(vec![BoxShadow {
-            color: Hsla {
-                a: 0.08,
-                ..Hsla::from(rgb(0x000000))
-            },
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(2.),
-            spread_radius: px(0.),
-            inset: false,
-        }]);
-    }
-    let pill: AnyElement = if let Some(anim) = active_anim
-        && anim.from < lefts.len()
-        && anim.to < lefts.len()
-    {
-        let from_left = lefts[anim.from];
-        let from_width = widths[anim.from];
-        pill.with_animation(
-            (group_id, anim.seq),
-            Animation::new(Duration::from_millis(250)).with_easing(motion::ease_move()),
-            move |pill, delta| {
-                pill.left(px(from_left + (to_left - from_left) * delta))
-                    .w(px(from_width + (to_width - from_width) * delta))
-            },
-        )
-        .into_any_element()
-    } else {
-        pill.into_any_element()
-    };
-
-    let mut group = div()
-        .relative()
-        .flex()
-        .items_center()
-        .gap(px(SPACE_XXS))
-        .p(px(SPACE_XXS))
-        .rounded(px(RADIUS_MENU))
-        .border_1()
-        .border_color(p.stroke)
-        .bg(p.layer)
-        .child(pill);
-    for (index, (value, label)) in options.iter().enumerate() {
-        let active = *value == current;
-        let segment = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(SEGMENT_HEIGHT))
-            .w(px(widths[index]))
-            .rounded(px(RADIUS))
-            .text_size(crate::theme::font(FONT_XS))
-            .text_color(if active { p.ink } else { p.muted })
-            .when_some(
-                weights.and_then(|weights| weights.get(index).copied()),
-                |segment, weight| segment.font_weight(FontWeight(weight)),
-            )
-            .when(weights.is_none() && active, |segment| {
-                segment.font_weight(FontWeight::MEDIUM)
-            })
-            .when(!active, |segment| {
-                segment.hover(|style| style.bg(p.hover).text_color(p.ink))
-            })
-            .child(*label);
-        let element_id = ElementId::Name(SharedString::from(format!("{group_id}-{index}")));
-        group = group.child(segment.id(element_id).on_click(on_select(*value, index)));
-    }
-    group
+    let handlers = std::rc::Rc::new(
+        options
+            .iter()
+            .enumerate()
+            .map(|(index, (value, _))| on_select(*value, index, cx))
+            .collect(),
+    );
+    (items, handlers)
 }
 
 /// 设置卡底部的操作结果/错误提示行。

@@ -72,7 +72,9 @@ pub const ICON_XL: f32 = 20.;
 pub const ICON_BRAND: f32 = 24.;
 
 // 圆角（与 theme::RADIUS_* 同值；页面优先用这些语义名）
+/// 控件圆角 4：Argus `.btn` / 输入框 / 菜单行 / 分段选项都显式取 4。
 pub const RADIUS: f32 = 4.;
+/// 浮层/轨道/基础主题默认 6（gpui-component `theme.radius` 默认值；Argus 未覆写）。
 pub const RADIUS_MENU: f32 = 6.;
 pub const RADIUS_CARD: f32 = 8.;
 pub const RADIUS_PILL: f32 = 999.;

@@ -72,8 +72,7 @@ pub fn select_button(
     options: Vec<SelectOption>,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let current: SharedString = current.into();
-    let accessible = current.clone();
+    let accessible: SharedString = current.into();
     let hover = p.control_hover;
     let press = p.control_checked;
     let on_pick: SelectPick = Rc::new(on_pick);
@@ -83,6 +82,9 @@ pub fn select_button(
         .unwrap_or(0);
     let trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let prepaint_bounds = trigger_bounds.clone();
+    // Argus `select_with`：所有选项文案同列排布，非当前项 `h_0 + invisible`——
+    // 触发钮宽度按最长选项固定，不随当前值变化而抖动。
+    let labels: Vec<SharedString> = options.iter().map(|option| option.label.clone()).collect();
 
     let button = div()
         .id(id)
@@ -104,7 +106,19 @@ pub fn select_button(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press).text_color(p.muted))
-        .child(current)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .children(labels.into_iter().enumerate().map(|(index, label)| {
+                    div()
+                        .whitespace_nowrap()
+                        .when(index != selected, |slot| {
+                            slot.h_0().overflow_hidden().invisible()
+                        })
+                        .child(label)
+                })),
+        )
         .child(
             // Argus：触发钮 chevron 取 muted（widgets.rs 1424）。
             widgets::glyph(widgets::icons::CHEVRON_DOWN, 12.).text_color(p.muted),

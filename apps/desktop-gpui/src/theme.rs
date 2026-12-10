@@ -613,6 +613,11 @@ pub fn brighter(color: Hsla) -> Hsla {
 pub fn text_width(text: &str, size: Pixels, window: &Window, _cx: &App) -> Pixels {
     let mut font = fonts::ui_font();
     font.weight = body_weight();
+    text_width_with(text, size, font, window)
+}
+
+/// 指定字体的文本行宽（提示浮层用独立字体族，测量必须与渲染同字体）。
+pub fn text_width_with(text: &str, size: Pixels, font: Font, window: &Window) -> Pixels {
     let run = TextRun {
         len: text.len(),
         font,
@@ -625,6 +630,12 @@ pub fn text_width(text: &str, size: Pixels, window: &Window, _cx: &App) -> Pixel
         .text_system()
         .layout_line(text, size, &[run], None)
         .width
+}
+
+/// 字号缩放带来的行高增量（Argus `theme::text_growth`）：固定行高加此值，
+/// 字体档位放大时容器随文字一起长高。
+pub fn text_growth(size: f32, line_height: f32) -> Pixels {
+    (font(size) - px(size)) * line_height
 }
 
 /// 不透明色 `base` 与 `over` 按 `t` 混合（用于 Mica 上的浮层等效色）。
@@ -834,7 +845,9 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     theme.font_size = px(FONT_BASE * font_scale());
     theme.mono_font_family = fonts::mono();
     theme.mono_font_size = px(12.);
-    theme.radius = px(RADIUS);
+    // 基础主题圆角取库默认 6（Argus 未覆写 `theme.radius`，仅把 radius_lg 提到 8）；
+    // 显式要 4 的控件（Argus `.btn`/输入框/菜单行）由调用点传 `RADIUS`。
+    theme.radius = px(RADIUS_MENU);
     theme.radius_lg = px(RADIUS_CARD);
     theme.motion.duration_fast = std::time::Duration::from_millis(MOTION_FAST);
     theme.motion.duration_normal = std::time::Duration::from_millis(MOTION_FAST);

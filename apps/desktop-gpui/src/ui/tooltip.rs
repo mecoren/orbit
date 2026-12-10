@@ -25,14 +25,16 @@ pub fn tooltip(palette: &Palette, text: impl Into<SharedString>) -> Tooltip {
         .font(theme::fonts::tooltip_font())
         .text_size(crate::theme::font(12.))
         .line_height(relative(4. / 3.))
-        .bg(palette.tip)
+        // Argus 组件默认 tooltip 取 popover 面（`theme.colors.popover = p.flyout`），
+        // 不是 `tip`；px8/py2、r6 同源。
+        .bg(palette.flyout)
         .border_color(palette.stroke)
-        .rounded(px(theme::RADIUS))
-        .py(px(4.))
-        .px(px(6.))
+        .rounded(px(theme::RADIUS_MENU))
+        .py(px(2.))
+        .px(px(8.))
 }
 
-/// 自定义提示宿主：Argus 规格（12px/4:3、tip 底、r6、无投影、500ms 延迟）。
+/// 自定义提示宿主：Argus 规格（12px/4:3、popover 底、r6、无投影、500ms 延迟）。
 pub struct TooltipHost {
     state: Option<TooltipState>,
     seq: u64,
@@ -103,6 +105,11 @@ impl TooltipHost {
         }
     }
 
+    /// 当前是否有提示在屏（宽限期内移入相邻目标应立即换文案，不重等 500ms）。
+    pub fn is_visible(&self) -> bool {
+        self.state.is_some()
+    }
+
     fn hide(&mut self, cx: &mut Context<Self>) {
         if self.state.take().is_some() {
             cx.notify();
@@ -117,19 +124,26 @@ impl Render for TooltipHost {
         };
         let p = Palette::current(cx);
         let viewport = window.viewport_size();
-        // 按字符估算宽度（CJK 12px/ASCII ~6.2px），避免首帧 DirectWrite；
-        // 单元格提示超宽按 max_width 换行（Argus tips.rs 420），其余单行自然宽。
-        let text_width: f32 = state
-            .text
-            .chars()
-            .map(|ch| if ch.is_ascii() { 6.2 } else { 12. })
-            .sum();
-        let content_width = (text_width + 16.).min(state.max_width.unwrap_or(f32::MAX));
+        // 与渲染同字体逐行实测（shape_line），不再按字符估算；
+        // 单元格提示超宽按 max_width 换行（Argus tips.rs 420），显式换行也计入行数。
+        let mut max_line = 0f32;
+        let mut wrapped_lines = 0f32;
+        for line in state.text.split('\n') {
+            let measured = f32::from(theme::text_width_with(
+                line,
+                crate::theme::font(12.),
+                theme::fonts::tooltip_font(),
+                window,
+            ));
+            max_line = max_line.max(measured);
+            wrapped_lines += 1.;
+        }
+        let content_width = (max_line + 16.).min(state.max_width.unwrap_or(f32::MAX));
         let width = content_width.clamp(24., f32::from(viewport.width) - 24.);
         let lines = if state.max_width.is_some() {
-            (text_width / (width - 16.).max(1.)).ceil().max(1.)
+            (max_line / (width - 16.).max(1.)).ceil().max(1.) * wrapped_lines
         } else {
-            1.
+            wrapped_lines
         };
         let height = lines * (4. / 3. * 12.) + 8.;
         let center = state.anchor.center().x;
@@ -158,7 +172,7 @@ impl Render for TooltipHost {
             .rounded(px(theme::RADIUS_MENU))
             .border_1()
             .border_color(p.stroke)
-            .bg(p.tip)
+            .bg(p.flyout)
             .font(theme::fonts::tooltip_font())
             .text_size(crate::theme::font(12.))
             .line_height(relative(4. / 3.))
@@ -345,6 +359,13 @@ fn trigger_with<T: 'static>(
             };
             let host = handle.0.clone();
             if *hovered {
+                // Argus dwell 口径：提示仍在屏（300ms 宽限内）时移到相邻目标立即换文案，
+                // 不重等 500ms；已收起才走完整延迟。
+                let wait = if host.read(cx).is_visible() {
+                    Duration::ZERO
+                } else {
+                    delay
+                };
                 let next = token_writer.get() + 1;
                 token_writer.set(next);
                 let text = text.clone();
@@ -352,7 +373,7 @@ fn trigger_with<T: 'static>(
                 let token = token.clone();
                 let shown = shown.clone();
                 cx.spawn(async move |_this, cx| {
-                    cx.background_executor().timer(delay).await;
+                    cx.background_executor().timer(wait).await;
                     if token.get() != next {
                         return;
                     }

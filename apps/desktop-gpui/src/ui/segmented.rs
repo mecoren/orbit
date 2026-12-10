@@ -36,6 +36,8 @@ pub struct SegmentItem {
     /// 选项文字（None = 纯图标）。
     pub text: Option<SharedString>,
     pub selected: bool,
+    /// 选项自身的字重（字重预览行；None = 继承控件默认）。
+    pub weight: Option<f32>,
 }
 
 impl SegmentItem {
@@ -46,6 +48,27 @@ impl SegmentItem {
             icon: Some(path),
             text: None,
             selected,
+            weight: None,
+        }
+    }
+
+    /// 文本选项（设置页档位行）。
+    pub fn text(text: impl Into<SharedString>, selected: bool) -> Self {
+        let text: SharedString = text.into();
+        Self {
+            label: text.clone(),
+            icon: None,
+            text: Some(text),
+            selected,
+            weight: None,
+        }
+    }
+
+    /// 指定字重的文本选项（字重预览）。
+    pub fn weighted(text: impl Into<SharedString>, selected: bool, weight: f32) -> Self {
+        Self {
+            weight: Some(weight),
+            ..Self::text(text, selected)
         }
     }
 
@@ -154,6 +177,9 @@ pub fn segments(
             .rounded(px(RADIUS))
             .text_size(crate::theme::font(FONT_SM))
             .text_color(color)
+            .when_some(item.weight, |option, weight| {
+                option.font_weight(FontWeight(weight))
+            })
             .role(Role::Tab)
             .aria_label(item.label.clone())
             .cursor_pointer()

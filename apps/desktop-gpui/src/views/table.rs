@@ -1032,7 +1032,7 @@ impl TableView {
             .gap(px(0.))
             .h(px(ROW_HEIGHT))
             .w_full()
-            .px(px(6.))
+            .px(px(4.))
             .cursor_pointer()
             .when(selected, move |style| style.bg(p.accent_soft()))
             // Argus：选中行 hover 保持选中底（不叠中性 hover，否则选中态被盖掉）。
@@ -1213,6 +1213,7 @@ impl Render for TableView {
 
         let wash = self.column_wash(&p);
         let strip = self.lifted_strip(&p);
+        let resize_line = self.resize_line(&p);
         let table_bounds = self.table_bounds.clone();
         let drag_view = cx.entity().downgrade();
         let drop_view = drag_view.clone();
@@ -1236,6 +1237,7 @@ impl Render for TableView {
             .child(body)
             .when_some(wash, |table, wash| table.child(wash))
             .when_some(strip, |table, strip| table.child(strip))
+            .when_some(resize_line, |table, line| table.child(line))
     }
 }
 
@@ -1321,6 +1323,31 @@ impl TableView {
         )
     }
 
+    /// B-P2-23：拖宽列时 2px 强调线从表头贯穿到表体底部（Argus `header.rs:210`：
+    /// `list.bottom() - band.top() - 8`）。
+    fn resize_line(&self, p: &Palette) -> Option<AnyElement> {
+        let (column, _, _) = self.resize?;
+        let bounds = self.header_bounds.borrow().get(&column).copied()?;
+        let table = self.table_bounds.get()?;
+        let left = f32::from(bounds.right()) - f32::from(table.left()) - 1.;
+        let top = f32::from(bounds.top()) - f32::from(table.top());
+        let height = f32::from(table.bottom()) - f32::from(bounds.top()) - 8.;
+        Some(
+            deferred(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(2.))
+                    .h(px(height.max(2.)))
+                    .rounded(px(1.))
+                    .bg(p.accent),
+            )
+            .with_priority(10)
+            .into_any_element(),
+        )
+    }
+
     /// 表头：可选列按宿主顺序渲染；开始/截止可点击排序；每列右缘 5px 可拖宽。
     fn table_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let sort_app = self.app.clone();
@@ -1332,9 +1359,12 @@ impl TableView {
             .flex()
             .items_center()
             .gap(px(0.))
-            .h(px(HEADER_HEIGHT))
+            // 表头高随字体档位增长（Argus `text_growth`）；默认档为 34。
+            .h(px(
+                HEADER_HEIGHT + f32::from(theme::text_growth(FONT_XS, 1.4))
+            ))
             .w_full()
-            .px(px(6.))
+            .px(px(4.))
             // Argus：表头底与行分隔线都取透明 token（table_head/table_row_border
             // = layer/stroke opacity 0），不另铺亮带与 1px 线。
             .text_size(crate::theme::font(FONT_XS))
@@ -1522,7 +1552,9 @@ impl TableView {
                         .w(px(2.))
                         .rounded(px(1.))
                         .bg(palette.accent)
-                        .when(dragging, |line| line.opacity(1.))
+                        // 拖动期间由表级贯通线（`resize_line`）从表头画到表体，
+                        // 本行内短线让位，避免表头段叠成双线。
+                        .when(dragging, |line| line.opacity(0.))
                         .when(!dragging, |line| {
                             line.opacity(0.)
                                 .group_hover(resize_group.clone(), |style| style.opacity(1.))
@@ -1616,7 +1648,8 @@ impl TableView {
             .items_center()
             .gap(px(SPACE_XS))
             .px(px(10.))
-            .pl(px(indent + 10.))
+            // 首列缩进只让位一次：行 px4 + 勾选框 20 + gap 8 = 表体标题左沿。
+            .pl(px(indent))
             .cursor_pointer()
             .rounded(px(4.))
             .when(active, |style| {

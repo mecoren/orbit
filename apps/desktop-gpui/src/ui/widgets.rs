@@ -111,19 +111,26 @@ pub fn button(
         div()
             .id(id)
             .flex()
+            .flex_shrink_0()
             .items_center()
             .justify_center()
             .gap(px(SPACE_SM))
             .h(px(CONTROL_HEIGHT))
             .px(px(SPACE_LG))
             .rounded(px(RADIUS))
-            .when(kind == ButtonKind::Secondary, |style| {
-                // Fluent `Tone::Plain`：控件面 + 1px 描边 + 底部强边；主/危险/幽灵档不描边。
-                style.relative().border_1().border_color(palette.stroke)
+            // Argus `button_face`：所有档位都画 1px 描边，非 Plain 档描边透明
+            // （保证宽度恒定、hover 不因描边出现而抖）。
+            .border_1()
+            .border_color(if kind == ButtonKind::Secondary {
+                // Fluent `Tone::Plain`：控件面 + 1px 描边 + 底部强边。
+                palette.stroke
+            } else {
+                palette.stroke.opacity(0.)
             })
             .bg(bg)
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
+            .whitespace_nowrap()
             .role(Role::Button)
             .aria_label(accessible_label)
             .cursor_pointer()
@@ -131,7 +138,7 @@ pub fn button(
             .active(move |style| style.bg(active).text_color(press_text))
             .child(label)
             .when(kind == ButtonKind::Secondary, |style| {
-                style.child(
+                style.relative().child(
                     div()
                         .absolute()
                         .left(px(3.))
@@ -158,7 +165,8 @@ pub fn button_with_icon(
 
 /// 小按钮（Argus `.btn.small`）：24 高、px8、12px、圆角 4。
 ///
-/// Toast 动作、撤销条等紧凑场景用；主档无描边，其余走控件面 + 1px stroke。
+/// Toast 动作、撤销条等紧凑场景用；与 `.btn` 同一 `button_face` 语义：
+/// Plain 档控件面 + 1px stroke，Accent/Danger 实心无描边，Ghost/DangerGhost 透明面。
 pub fn button_small(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -167,41 +175,74 @@ pub fn button_small(
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
     let accessible = label.clone();
-    let (bg, fg, hover) = match kind {
+    let (bg, fg, hover, active, press_text) = match kind {
         ButtonKind::Primary => (
             palette.accent,
             palette.on_accent,
             crate::theme::brighter(palette.accent),
+            palette.accent.opacity(0.9),
+            palette.on_accent,
         ),
-        ButtonKind::Danger => (palette.danger, palette.on_danger, palette.danger),
-        _ => (palette.control, palette.ink, palette.control_hover),
+        ButtonKind::Danger => (
+            palette.danger,
+            palette.on_danger,
+            crate::theme::brighter(palette.danger),
+            palette.danger.opacity(0.9),
+            palette.on_danger,
+        ),
+        ButtonKind::Secondary => (
+            palette.control,
+            palette.ink,
+            palette.control_hover,
+            palette.press,
+            palette.muted,
+        ),
+        ButtonKind::Ghost => (
+            palette.control.opacity(0.),
+            palette.ink,
+            palette.hover,
+            palette.press,
+            palette.muted,
+        ),
+        ButtonKind::DangerGhost => (
+            palette.control.opacity(0.),
+            palette.danger,
+            palette.danger.opacity(0.1),
+            palette.danger.opacity(0.16),
+            palette.danger,
+        ),
     };
+    let plain = kind == ButtonKind::Secondary;
     keyboard_focus(
         div()
             .id(id)
             .flex()
+            .flex_shrink_0()
             .items_center()
             .justify_center()
             .gap(px(SPACE_XS))
             .h(px(CONTROL_SMALL))
             .px(px(SPACE_MD))
             .rounded(px(RADIUS))
-            .when(
-                kind != ButtonKind::Primary && kind != ButtonKind::Danger,
-                |style| style.border_1().border_color(palette.stroke),
-            )
+            // 所有档位画 1px 描边，仅 Plain 档着色（宽度恒定）。
+            .border_1()
+            .border_color(if plain {
+                palette.stroke
+            } else {
+                palette.stroke.opacity(0.)
+            })
             .bg(bg)
             .text_color(fg)
             .text_size(crate::theme::font(FONT_SM))
+            .whitespace_nowrap()
             .role(Role::Button)
             .aria_label(accessible)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(palette.press))
-            .when(
-                kind != ButtonKind::Primary && kind != ButtonKind::Danger,
-                |style| style.child(super::field::control_edge(palette)),
-            )
+            .active(move |style| style.bg(active).text_color(press_text))
+            .when(plain, |style| {
+                style.child(super::field::control_edge(palette))
+            })
             .child(label),
         palette.accent,
     )
@@ -349,7 +390,11 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
 /// `OrbitCheckbox` 的完成态同语义，不保留待办蓝）。表格视图的复选框
 /// 必须与这里保持同一尺寸/圆角，否则两个视图切换时行首会跳一下。
 pub fn checkbox(palette: &Palette, done: bool, ring: Hsla) -> Div {
-    let size = 20.;
+    checkbox_sized(palette, done, ring, 20.)
+}
+
+/// 指定边长的勾选框（Argus 多选清单 18×18 档；勾 12px）。
+pub fn checkbox_sized(palette: &Palette, done: bool, ring: Hsla, size: f32) -> Div {
     let mut base = div()
         .flex()
         .items_center()
@@ -363,7 +408,10 @@ pub fn checkbox(palette: &Palette, done: bool, ring: Hsla) -> Div {
             .border_color(palette.muted)
             .bg(palette.muted)
             .text_color(palette.background)
-            .child(glyph("icons/check.svg", 13.));
+            .child(glyph(
+                "icons/check.svg",
+                if size >= 20. { 13. } else { 12. },
+            ));
     } else {
         base = base
             .border_color(ring)

@@ -550,14 +550,19 @@ impl MenuHost {
         let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
         let row_top = state.layout.tops.get(index).copied().unwrap_or(0.);
         let viewport = window.viewport_size();
-        let mut x = state.origin.x + state.size.width - px(1.);
+        // Argus `submenu_origin`：贴父卡内容右缘 −4（`right - 4`），翻到左侧时 +4；
+        // 纵向与所属行内容顶对齐并上提 5（`owner_top - 5`）。
+        let inset = px(1. + INSET);
+        let mut x = state.origin.x + state.size.width - inset - px(4.);
         if x + size.width > viewport.width - px(MARGIN) {
-            x = state.origin.x - size.width + px(1.);
+            x = state.origin.x + inset - size.width + px(4.);
         }
         // 主菜单滚动时行可能不在可视区：把子菜单落位钳在父卡范围内。
         let min_y = state.origin.y;
         let max_y = (state.origin.y + state.size.height - size.height).max(min_y);
-        let mut y = (state.origin.y + px(row_top)).min(max_y).max(min_y);
+        let mut y = (state.origin.y + px(row_top) - px(5.))
+            .min(max_y)
+            .max(min_y);
         if y + size.height > viewport.height - px(MARGIN) {
             y = (viewport.height - size.height - px(MARGIN)).max(px(MARGIN));
         }
@@ -587,9 +592,32 @@ impl MenuHost {
             .get(index)
             .is_some_and(|item| !item.children.is_empty());
         if !has_children {
-            state.sub = None;
-            state.sub_pending = None;
+            // Argus `submenu_later(None)`：离开子菜单所属行后 250ms 才收起，
+            // 期间移回或移到另一个带子菜单的行会取消（token 失效）。
+            let had_sub = state.sub.is_some();
             self.sub_token += 1;
+            let token = self.sub_token;
+            state.sub_pending = None;
+            if had_sub {
+                cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(SUBMENU_DELAY_MS))
+                        .await;
+                    this.update_in(cx, |this, _window, cx| {
+                        if let Some(state) = &mut this.state
+                            && state.sub_token == token
+                            && state.sub_pending.is_none()
+                        {
+                            state.sub = None;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            } else {
+                state.sub = None;
+            }
             cx.notify();
             return;
         }
@@ -835,6 +863,13 @@ impl MenuHost {
                 .rounded(px(theme::RADIUS))
                 .text_color(color)
                 .whitespace_nowrap()
+                // 无障碍：行是菜单项，选中/勾选态进 aria（Argus 行语义）。
+                .role(Role::MenuItem)
+                .aria_label(item.label.clone())
+                .when(!submenu && !item.children.is_empty(), |row| {
+                    row.aria_expanded(sub_owner == Some(index))
+                })
+                .when(item.checked, |row| row.aria_selected(true))
                 .when(lit, |row| row.bg(p.hover))
                 .when(!item.disabled, |row| row.cursor_pointer())
                 .child(
