@@ -64,6 +64,8 @@
   - 默认：产品名 `Orbit GPUI`，装到 `%LOCALAPPDATA%\Orbit GPUI`，保留 Tauri 并存；
   - `-Replace`：产品名 `Orbit`，装到 `%LOCALAPPDATA%\Orbit`，二进制命名 `orbit.exe`，覆盖 Tauri；
   - `/UPDATE`：静默覆盖安装，完成后重新拉起应用；不触碰用户数据目录。
+  - 侧装包与 Tauri 共用同一用户数据目录；A/B 验收时不要同时运行两个壳（托盘/通知/写路径会重复），
+    正式替换用 `-Replace`。
 - `apps/desktop-gpui/scripts/build-installer.ps1`
   - 版本取 `apps/desktop/package.json`；自动查找 `makensis`（Tauri 工具链或 Program Files）；
   - 产出 `Orbit-GPUI_<ver>_x64-setup.exe` / `Orbit_<ver>_x64-setup.exe`。
