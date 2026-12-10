@@ -9504,47 +9504,16 @@ fn template_summary(payload: &str) -> String {
 }
 
 /// 分区内的小标题（表格/列表前的分组说明）。
-/// 快捷键分区：与 React 版同一张只读清单（全局 / 任务列表 / 任务详情三组）。
+/// 快捷键分区：与 `?` 帮助面板共用 `logic::SHORTCUT_GROUPS`（Tauri 同一张表）。
 fn shortcuts_card(p: &Palette) -> AnyElement {
-    const GLOBAL: [(&str, &str); 9] = [
-        ("Ctrl+P", "命令面板（搜索或跳转）"),
-        ("Ctrl+K", "全局搜索"),
-        ("Ctrl+Z", "撤销最近的删除"),
-        ("Ctrl+F", "聚焦搜索框"),
-        ("Ctrl+N", "新建任务"),
-        ("Ctrl+R", "重新载入数据"),
-        ("Ctrl+,", "打开设置"),
-        ("?", "打开快捷键帮助"),
-        ("Esc", "关闭浮层 / 清空搜索"),
-    ];
-    const LIST: [(&str, &str); 7] = [
-        ("J / ↓", "下一行"),
-        ("K / ↑", "上一行"),
-        ("Enter", "打开详情"),
-        ("Space", "勾选完成"),
-        ("X", "切换勾选"),
-        ("Delete", "删除任务"),
-        ("Shift+Click", "区间多选"),
-    ];
-    const DETAIL: [(&str, &str); 3] = [
-        ("Ctrl+Enter", "保存描述"),
-        ("Esc", "关闭详情面板"),
-        ("Tab", "在字段间移动"),
-    ];
-
     let mut card = widgets::card(p).child(card_header(
         p,
         "快捷键",
         "全局命令与列表导航键位一览；任意页面按 ? 可随时呼出速查面板。",
     ));
-    let groups: [(&str, &[(&str, &str)]); 3] = [
-        ("全局", &GLOBAL),
-        ("任务列表", &LIST),
-        ("任务详情", &DETAIL),
-    ];
-    for (title, items) in groups {
+    for (title, items) in crate::logic::SHORTCUT_GROUPS {
         card = card.child(section_subtitle(p, title));
-        for (key, action) in items {
+        for (key, action) in *items {
             card = card.child(
                 row_frame(p, false)
                     .child(div().w(px(128.)).flex().child(widgets::kbd(p, *key)))
@@ -9560,7 +9529,7 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
     }
     card.child(card_footer(
         p,
-        "键位来源与 18 计划 M7 的快捷键全集一致；改键需先抽成可配置表。",
+        "键位来源与 ? 帮助面板同一张表；改键需先改 logic::SHORTCUT_GROUPS。",
     ))
     .into_any_element()
 }

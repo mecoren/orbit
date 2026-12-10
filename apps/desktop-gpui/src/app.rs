@@ -15829,33 +15829,6 @@ impl OrbitApp {
             return div().into_any_element();
         }
         let p = *p;
-        const GROUPS: &[(&str, &[(&str, &str)])] = &[
-            (
-                "全局",
-                &[
-                    ("Ctrl+P", "命令面板（搜索或跳转）"),
-                    ("Ctrl+K", "全局搜索（任务 / 项目 / 标签）"),
-                    ("Ctrl+Z", "撤销最近的删除"),
-                    ("Ctrl+N", "新建任务"),
-                    ("?", "打开本帮助面板"),
-                ],
-            ),
-            (
-                "任务列表",
-                &[
-                    ("j / ↓", "下移焦点"),
-                    ("k / ↑", "上移焦点"),
-                    ("Enter / Space", "打开焦点任务详情"),
-                    ("x", "完成 / 取消完成焦点任务"),
-                    ("Delete", "删除焦点任务（可撤销）"),
-                    ("Esc", "清空搜索关键词"),
-                ],
-            ),
-            (
-                "任务详情",
-                &[("Enter", "子任务 / 评论输入框内提交"), ("Esc", "关闭弹层")],
-            ),
-        ];
 
         let mut card = div()
             .relative()
@@ -15890,7 +15863,7 @@ impl OrbitApp {
                     ),
                 ),
         );
-        for (title, entries) in GROUPS {
+        for (title, entries) in logic::SHORTCUT_GROUPS {
             let mut group = div().flex().flex_col().gap(px(2.)).child(
                 div()
                     .text_size(crate::theme::font(FONT_TINY))

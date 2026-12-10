@@ -1683,3 +1683,22 @@ fn matrix_quadrant_skips_done_and_maps_priority_due() {
     // 截止恰在今日结束（>= end）不算紧急。
     assert_eq!(logic::matrix_quadrant(&task(0, 5, Some(end)), end), Some(1));
 }
+
+/// 快捷键帮助唯一口径（`?` 面板与设置卡共用；Tauri shortcut-help.ts 同表）。
+#[test]
+fn shortcut_groups_match_tauri_table() {
+    let groups = logic::SHORTCUT_GROUPS;
+    assert_eq!(groups.len(), 3, "全局/任务列表/任务详情三组");
+    assert_eq!(groups[0].0, "全局");
+    assert_eq!(groups[0].1.len(), 4);
+    let list = groups[1].1;
+    assert!(
+        list.iter()
+            .any(|(keys, action)| *keys == "x" && action.contains("选中"))
+    );
+    assert!(list.iter().any(|(keys, _)| *keys == "Esc（多选中）"));
+    assert!(list.iter().any(|(keys, _)| *keys == "Shift+点击勾选框"));
+    let detail = groups[2].1;
+    assert!(detail.iter().any(|(keys, _)| *keys == "Ctrl+Enter"));
+    assert!(!detail.iter().any(|(keys, _)| *keys == "Enter"));
+}
