@@ -357,3 +357,28 @@ Tooltip 已通过 `cx.help_look` 统一为主题色底白字（AGENTS 口径）�
   `target/debug/build/openssl-sys-*/out/openssl-build/install`（`OPENSSL_NO_VENDOR=1`）。
 - Rune 的 ICU 中文分词模型未内置时打印 `ICU4X data error: No segmentation model…`
   警告，布局/渲染不受影响（上游行为）。
+
+### 9.6 性能与构建实测（本机，2026-12-11）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo build --release`（无 tooling） | 成功，7m03s，`orbit-rune.exe` 47 MB |
+| 20k 任务首帧（debug，`--snap --settle`） | 806 ms；**877 instances / 1040 layout nodes** → 虚拟行只挂可见行 |
+| 40 任务首帧（debug） | 290 ms；508 instances / 392 nodes |
+| 20k 数据装载正确性 | 侧栏 20000 / 未完成 17777 / 已完成 2223 / 今日 5555；项目计数 4444/6667/6666 |
+| release `--snap` | 需要 `--features tooling`（Rune release 默认不解析 `--snap`）；见 §9.7 |
+
+> debug 数字含未优化布局与 SQLx 装载，不代表生产帧耗时；release 门禁以
+> §9.7 的 tooling 版本复测为准。20k 下的实例数证明列表/看板/表格没有整树渲染。
+
+### 9.7 release tooling 复测（`--features tooling`）
+
+| 场景 | 结果 |
+| --- | --- |
+| 20k 首帧（两次） | **50.91 ms / 110.54 ms**；877 instances / 1040 layout nodes |
+| 40 任务首帧（暖机两次） | **53.20 ms / 127.43 ms**；247 instances / 169 nodes（冷启动含 GPU pipeline 编译可到 685 ms） |
+| 20k 滚动脚本 150 帧 | p50 **0.533 ms**、p95 **1.167 ms**、p99 8.84 ms，**0/149 帧超 16.67 ms** |
+| release 产物 | 无 tooling 47 MB（7m03s）；含 tooling 52 MB（6m08s） |
+
+结论：20k 首帧远低于 R-O7 的 400 ms；滚动 p95 ≤2 ms；实例数固定 877 证明
+`virtual_rows` 只挂可见行，没有整树渲染。

@@ -16,11 +16,15 @@ cargo --config .cargo/local.toml run  # 离线：把 Rune 补丁到本机 checko
 ORBIT_OPAQUE_WINDOW=1 cargo run   # 不透明窗（截图/自动化）
 cargo test                # 无头 Runtime 用例
 cargo clippy --all-targets -- -D warnings
+cargo build --release --features tooling  # release 含 --snap/--tree/--script 无头工具
 ```
 
 Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.99.1（本目录
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
+
+> 仓库里的 `Cargo.lock` 由本地 path patch 验证生成；带 git 依赖的首次
+> `cargo build` 会按 `Cargo.toml` 的 rev 自动重写 lock（不要用 `--locked`）。
 
 本地离线开发：复制下面的补丁配置到 `.cargo/local.toml`（已 gitignore），
 把 git 依赖指到本机 Rune checkout，然后所有 cargo 命令加
