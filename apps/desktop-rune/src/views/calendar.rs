@@ -593,6 +593,13 @@ fn day_cell(
                                     p.faint
                                 }),
                         )
+                        .child(if s.calendar_lunar {
+                            text(crate::lunar::day_sub_label(date).unwrap_or_default())
+                                .font(theme::TEXT_MICRO)
+                                .color(if is_today { p.accent } else { p.faint })
+                        } else {
+                            el()
+                        })
                         .child(if holiday_name.is_empty() {
                             el()
                         } else {

@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod logic;
+pub mod lunar;
 pub mod service;
 pub mod settings;
 pub mod state;
