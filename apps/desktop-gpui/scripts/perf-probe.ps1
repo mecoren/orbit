@@ -70,7 +70,7 @@ function Clear-OrbitEnv {
     Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE,
         Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION,
         Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB,
-        Env:\ORBIT_START_MENU, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
+        Env:\ORBIT_START_MENU, Env:\ORBIT_START_PALETTE, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
 }
 
 function Wait-Window([System.Diagnostics.Process]$process, [int]$timeoutMs = 15000) {
