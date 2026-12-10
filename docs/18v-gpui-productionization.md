@@ -88,11 +88,15 @@
 | `37672e7` | 安装器仅 `/UPDATE` 时自动重启（`/S` smoke 不启动应用） |
 | `fe4c775` | 开源组件清单纳入 GPUI 直接依赖 + `oss-parity` 覆盖 GPUI Cargo.toml |
 | `ca7a29d` | 18v 计划/边界/证据文档与 README/CHANGELOG 索引 |
+| `28a6d0c` / `4a49c3f` / `8a4593d` | 并行 18u 功能批：拼音序、表格导航、空态、日历快加、退出排程；详情删除/清日期/关联；备份时停/冲突徽标/筛选器删除 |
 
 ## 5. 验收证据
 
 | 检查 | 结果 |
 | --- | --- |
+| `build_gpui.bat check`（HEAD `70cb288`，含 18u 功能三批） | **0**，11.85s |
+| `clippy --lib -- -D warnings`（同上） | **0**，21.89s |
+| `pure_logic`（同上） | **82 passed / 0 failed**（1.65s） |
 | `node scripts/bump-version.mjs --check` | **VERSION_SYNC_OK: 0.1.4**（六处 + 三个 lock 全 ok） |
 | `pnpm vitest run src/test/release-consistency.test.ts` | **9 passed** |
 | YAML 解析 | `ci.yml` / `release.yml` `YAML_OK` |
@@ -108,5 +112,7 @@
 - **安装器实跑**：需在普通桌面会话/CI runner 复验；本机被宿主拦截，不能据此判脚本失败。
 - **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议
   `workflow_dispatch dry_run` 只构建不发布。
-- **P6 可访问性**：等 18u 原语批次提交后做，避免与并行会话改同一批文件。
-- **P7 终验**：等 18u 收口后统一 release/截图/性能/安装包验证。
+- **P6 可访问性**：菜单项（18u U1）与窗口三键（`96f2375`）已补；列表/复选/图标钮/设置行
+  仍待补，等 18u 剩余批次落定后统一收口，避免与其改同一批文件。
+- **P7 终验**：18u 功能三批已并入并通过 check/clippy/pure_logic；性能 P2 批次尚未收口，
+  release/截图/20k·50k/安装包实跑等 18u 终验后统一做。
