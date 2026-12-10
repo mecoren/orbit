@@ -40,6 +40,7 @@
 | C5 | 核心控件 Role/aria 覆盖薄 | 菜单项已由 18u 接入；列表/复选/图标钮/设置行待补 | ⬜ P6 |
 | C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 本轮明确边界：Windows 全量；Tauri 继续承担三平台 | ⛔ 不做（另立 18w） |
 | C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 先非阻断留证 | 🟡 待 CI/真机复验 |
+| C8 | 开源组件清单未覆盖 GPUI 依赖，关于页会静默缺项 | `oss-parity` 增加 GPUI Cargo.toml；补 9 个直接依赖条目 | ✅ `fe4c775` |
 
 ## 3. 关键实现
 
@@ -84,6 +85,9 @@
 | --- | --- |
 | `0a7760d` | CI `gpui-shell`、六处清单/三个 lock、release audit 与 release-consistency 护栏 |
 | `5bcd402` | NSIS 安装包、构建脚本、独立 `latest-gpui.json`、updater 通道切换 |
+| `37672e7` | 安装器仅 `/UPDATE` 时自动重启（`/S` smoke 不启动应用） |
+| `fe4c775` | 开源组件清单纳入 GPUI 直接依赖 + `oss-parity` 覆盖 GPUI Cargo.toml |
+| `ca7a29d` | 18v 计划/边界/证据文档与 README/CHANGELOG 索引 |
 
 ## 5. 验收证据
 
@@ -93,7 +97,8 @@
 | `pnpm vitest run src/test/release-consistency.test.ts` | **9 passed** |
 | YAML 解析 | `ci.yml` / `release.yml` `YAML_OK` |
 | `rustfmt --check apps/desktop-gpui/src/updater.rs` | `RUSTFMT_OK` |
-| NSIS 构建 | `INSTALLER_OK`，14,038,666 B（59MB exe 压缩到 23.6%） |
+| NSIS 构建 | `INSTALLER_OK`，14,035,004 B（59MB exe 压缩到 23.6%） |
+| `node perf-metrics/oss-parity.mjs --gate` | **通过**：128 条清单 / 129 条直接依赖（GPUI 9 个新增已登记） |
 | 安装器运行 smoke | 本机宿主 exit 2；最小 NSIS 安装器同样 exit 2，判定宿主限制；CI step 先 `continue-on-error` |
 
 ## 6. 边界与待办
