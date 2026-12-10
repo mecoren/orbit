@@ -16,11 +16,11 @@
 | --- | --- | --- | --- |
 | P1 | GPUI 进 CI | `ci.yml` 的 `gpui-shell` job：check/fmt/clippy/pure_logic | ✅ `0a7760d`（YAML 校验通过，待首次 runner 验证） |
 | P2 | 版本同步含 GPUI | `pnpm bump:check` 六处清单 + 三个 lock 全等；release audit 覆盖 GPUI lock | ✅ `0a7760d`（`VERSION_SYNC_OK: 0.1.4`） |
-| P3 | Windows 安装包 | `scripts/build-installer.ps1` + `installer/orbit-gpui.nsi`；默认侧装 / `-Replace` 替换 | ✅ `5bcd402`（makensis 构建通过，14,038,666 B） |
+| P3 | Windows 安装包 | `scripts/build-installer.ps1` + `installer/orbit-gpui.nsi`；默认侧装 / `-Replace` 替换 | ✅ `5bcd402` + `6b65918`（终版 14,079,569 B） |
 | P4 | 独立更新清单 | `latest-gpui.json` 由 `publish-gpui-manifest` 合成；Tauri `latest.json` 不动 | ✅ 代码 `5bcd402`；待 tag/secret 实跑 |
 | P5 | GPUI 更新入口 | `updater.rs` 默认 `latest-gpui.json`，构建期 `ORBIT_GPUI_UPDATE_MANIFEST` 可回退 | ✅ `5bcd402`（纯逻辑测试 + rustfmt 通过） |
-| P6 | 核心控件可访问性 | 菜单/列表/复选/图标钮补 Role/aria | ⬜ 待 18u 原语批次落定后做，避免与并行会话改同一批文件 |
-| P7 | 终验 | release / 62+ 截图 / geometry / 20k·50k / 安装包 smoke | ⬜ 待 18u 收口 |
+| P6 | 核心控件可访问性 | 菜单/窗口三键已补；列表/复选/图标钮/设置行待补 | 🟡 部分（无 `aria_checked` API，复选框勾选态为上游边界） |
+| P7 | 终验 | release / 62+ 截图 / geometry / 20k·50k / 安装包 smoke | ✅ 代码与构建全过；安装器运行时 smoke 与 CI runner 待外部环境 |
 
 ## 1. 基线（2026-12-10，HEAD `41e00e8`）
 
@@ -93,21 +93,30 @@
 | `2817c91` | 保留 GPUI `.sig`，避免 Tauri 清单收尾清理与 `latest-gpui.json` 竞态 |
 | `ca7a29d` | 18v 计划/边界/证据文档与 README/CHANGELOG 索引 |
 | `28a6d0c` / `4a49c3f` / `8a4593d` | 并行 18u 功能批：拼音序、表格导航、空态、日历快加、退出排程；详情删除/清日期/关联；备份时停/冲突徽标/筛选器删除 |
+| `dadc6a1` | 并行 18u 性能批：单遍过滤、后台索引、派生缓存、切页释放 |
+| `6b65918` | 安装包构建脚本支持 `-Exe` 绝对路径（跨 worktree/CI） |
 
 ## 5. 验收证据
 
 | 检查 | 结果 |
 | --- | --- |
-| `build_gpui.bat check`（HEAD `70cb288`，含 18u 功能三批） | **0**，11.85s |
-| `clippy --lib -- -D warnings`（同上） | **0**，21.89s |
-| `pure_logic`（同上） | **82 passed / 0 failed**（1.65s） |
+| `build_gpui.bat check`（HEAD `dadc6a1`，含 18u 功能+性能批） | **0**，17.21s |
+| `fmt --check` / `clippy --lib -- -D warnings`（同上） | **0** / **0**，19.94s |
+| `pure_logic`（同上） | **82 passed / 0 failed**（1.94s） |
+| `build --release`（clean worktree，含 18u 两批） | **0**，增量 7m42s（首次全量 32m11s）；exe 59,636,224 B |
 | `node scripts/bump-version.mjs --check` | **VERSION_SYNC_OK: 0.1.4**（六处 + 三个 lock 全 ok） |
 | `pnpm vitest run src/test/release-consistency.test.ts` | **9 passed** |
 | `pnpm typecheck` | 通过 |
 | `pnpm test`（桌面全量） | **77 files / 834 tests passed**（9.41s） |
 | YAML 解析 | `ci.yml` / `release.yml` `YAML_OK` |
 | `rustfmt --check apps/desktop-gpui/src/updater.rs` | `RUSTFMT_OK` |
-| NSIS 构建 | `INSTALLER_OK`，14,035,004 B（59MB exe 压缩到 23.6%）；`7z l` 确认 NSIS-3 Unicode 载荷含 `orbit-gpui.exe` + `uninstall.exe` |
+| 几何基线 ×2 | `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
+| 截图全集 | **62 / 62 全过**（`docs/screenshots/gpui/2026-12-10-18v-final-perf/`，本机 gitignore；1942×1259） |
+| 20k 性能（3 样本） | 首帧 **268/241/247（中位 247ms）**、WS **100.7–101.1MB**、p95 **1.68–1.91ms**、空闲 0–0.047s |
+| 50k 性能（3 样本） | 首帧 **258/252/246（中位 252ms）**、WS **124.8–127.0MB**、p95 **0.72–0.97ms**、空闲 0–0.016s |
+| 同环境 A/B（20k，18t exe vs 当前） | 18t：首帧中位 424ms / WS 94.5MB / p95 1.59–1.80；当前：247ms / 100.8MB / 1.68–1.91。功能批的 +19MB 回归已被性能批压回 +6MB |
+| 同环境 A/B（50k） | 18t：443ms / 125.5MB / 0.75–1.47；当前：252ms / 127.0MB / 0.72–0.97。WS 与 18t 同档（超 120 阈值 7MB） |
+| NSIS 构建 | `INSTALLER_OK`，**14,079,569 B**（59,636,224 B exe，23.5%）；`7z l` 确认 NSIS-3 Unicode 载荷含 `orbit-gpui.exe` + `uninstall.exe` |
 | `node perf-metrics/oss-parity.mjs --gate` | **通过**：128 条清单 / 129 条直接依赖（GPUI 9 个新增已登记） |
 | `node perf-metrics/audit-unbounded.mjs --gate` | **0 处 / 0 组**（无未登记的无界累加容器） |
 | CI 等价检查（本地） | `cargo check --all-targets` / `fmt --check` / `clippy --lib -D warnings` / `test --test pure_logic` 全 0；GitHub `gpui-shell` job 待首次 runner 验证 |
@@ -121,6 +130,9 @@
 - **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议
   `workflow_dispatch dry_run` 只构建不发布。
 - **P6 可访问性**：菜单项（18u U1）与窗口三键（`96f2375`）已补；列表/复选/图标钮/设置行
-  仍待补，等 18u 剩余批次落定后统一收口，避免与其改同一批文件。
-- **P7 终验**：18u 功能三批已并入并通过 check/clippy/pure_logic；性能 P2 批次尚未收口，
-  release/截图/20k·50k/安装包实跑等 18u 终验后统一做。
+  仍待补。GPUI 当前只暴露 `role/aria_label/aria_selected/aria_expanded/aria_disabled`，
+  没有 `aria_checked`，复选框勾选态无法完整进 AccessKit——登记为上游 API 边界。
+- **P7 终验**：18u 功能三批 + 性能批（`dadc6a1`）已并入；check/fmt/clippy/pure_logic、
+  release、几何 ×2、62/62 截图、20k·50k 各 3 样本、安装包构建均已通过。剩余：安装器运行时
+  smoke 受宿主限制、GitHub `gpui-shell` 首次 runner 验证、50k WS 127MB（与 18t 同档，
+  超 120 阈值 7MB）。
