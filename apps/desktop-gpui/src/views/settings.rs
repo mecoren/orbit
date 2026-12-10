@@ -3874,7 +3874,8 @@ impl SettingsPage {
                     }),
             );
         } else {
-            for conflict in self.conflicts.clone().into_iter().filter(|conflict| {
+            // P-P2-22：行数据按引用遍历，渲染帧不再克隆整张冲突表。
+            for conflict in self.conflicts.iter().filter(|conflict| {
                 !self.conflicts_pending_only || conflict.resolution == "unresolved"
             }) {
                 let id = conflict.id;
@@ -3886,6 +3887,12 @@ impl SettingsPage {
                 };
                 let table = conflict_table_label(&conflict.table_name);
                 let mut row = div()
+                    .id(("conflict-row", id as usize))
+                    .role(Role::ListItem)
+                    .aria_label(SharedString::from(format!(
+                        "{table} · {} · {resolution}",
+                        conflict.record_title
+                    )))
                     .flex()
                     .items_center()
                     .gap(px(SPACE_MD))
@@ -4421,12 +4428,18 @@ impl SettingsPage {
                 },
             ));
         } else {
-            for template in self.templates.clone() {
+            for template in &self.templates {
                 let subtitle = template_summary(&template.payload);
                 let id = template.id;
                 let confirming = self.confirm_delete_template == Some(id);
                 card = card.child(
                     row_frame(p, true)
+                        .id(("template-row", id as usize))
+                        .role(Role::ListItem)
+                        .aria_label(SharedString::from(format!(
+                            "{} · {subtitle}",
+                            template.name
+                        )))
                         .child(
                             div()
                                 .flex_1()
@@ -4439,7 +4452,7 @@ impl SettingsPage {
                                         .truncate()
                                         .text_size(crate::theme::font(FONT_SM))
                                         .text_color(p.ink)
-                                        .child(SharedString::from(template.name)),
+                                        .child(SharedString::from(template.name.clone())),
                                 )
                                 .child(
                                     div()
@@ -4677,9 +4690,16 @@ impl SettingsPage {
                 SharedString::from(format!("最近 {} 条", self.notifications.len())),
                 false,
             ));
-            for row in self.notifications.clone() {
+            for (index, row) in self.notifications.iter().enumerate() {
                 card = card.child(
                     row_frame(p, true)
+                        .id(("notification-row", index))
+                        .role(Role::ListItem)
+                        .aria_label(SharedString::from(format!(
+                            "{} · {}",
+                            notification_kind_label(&row.kind),
+                            row.task_title
+                        )))
                         .child(
                             div()
                                 .w(px(76.))
@@ -4694,7 +4714,7 @@ impl SettingsPage {
                                 .truncate()
                                 .text_size(crate::theme::font(FONT_SM))
                                 .text_color(p.ink)
-                                .child(SharedString::from(row.task_title)),
+                                .child(SharedString::from(row.task_title.clone())),
                         )
                         .child(
                             div()
@@ -7812,7 +7832,7 @@ impl SettingsPage {
             );
         } else {
             let count = self.backups.len();
-            for (index, entry) in self.backups.clone().into_iter().enumerate() {
+            for (index, entry) in self.backups.iter().enumerate() {
                 let last = index + 1 == count;
                 let size = format_bytes(entry.file_size as i64);
                 let modified = chrono::DateTime::from_timestamp(entry.modified_at, 0)
@@ -7825,6 +7845,9 @@ impl SettingsPage {
                 let path = entry.file_path.clone();
                 card = card.child(
                     row_frame(p, last)
+                        .id(("backup-row", index))
+                        .role(Role::ListItem)
+                        .aria_label(SharedString::from(entry.filename.clone()))
                         .child(
                             div()
                                 .w(px(LABEL_WIDTH))
@@ -7868,7 +7891,7 @@ impl SettingsPage {
                 );
             } else {
                 let count = self.cloud_backups.len();
-                for (index, entry) in self.cloud_backups.clone().into_iter().enumerate() {
+                for (index, entry) in self.cloud_backups.iter().enumerate() {
                     let last = index + 1 == count;
                     let size = format_bytes(entry.size_bytes as i64);
                     let modified = chrono::DateTime::from_timestamp(entry.modified_at, 0)
@@ -7882,6 +7905,9 @@ impl SettingsPage {
                     let name = entry.name.clone();
                     card = card.child(
                         row_frame(p, last)
+                            .id(("cloud-backup-row", index))
+                            .role(Role::ListItem)
+                            .aria_label(SharedString::from(name.clone()))
                             .child(
                                 div()
                                     .w(px(LABEL_WIDTH))
