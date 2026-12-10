@@ -363,12 +363,13 @@ impl Prefs {
     }
 
     /// 持久化：只改偏好字段，保留外观字段。
+    ///
+    /// 走统一防抖写盘（250ms 合并；退出时 `flush_pending` 兜底），
+    /// 拖拽列宽/切换视图这类高频动作不再每步同步序列化 + rename。
     pub fn save(&self) {
         let mut settings = crate::settings::load();
         self.write_to(&mut settings);
-        if let Err(err) = crate::settings::save(&settings) {
-            log::warn!("保存待办偏好失败：{err}");
-        }
+        crate::settings::save_debounced(&settings);
     }
 
     pub fn effective_sort_dir(&self) -> SortDir {

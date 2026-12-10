@@ -155,6 +155,10 @@ pub struct Snapshot {
     /// 未分组（project_id 为空）的未完成计数。
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
+    /// 任务 id → 快照下标（后台装载时建好，UI 线程不再扫 50k）。
+    pub task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
+    /// 下一条未完成任务的截止时刻（逾期强制重算边界，后台一并算出）。
+    pub next_overdue_ms: Option<i64>,
     /// 任务数超过 50000 装载上限（列表/统计只覆盖前 50000 条，UI 出提示条）。
     pub tasks_truncated: bool,
     /// 任务 id → 主标签 id（多标签取最小 id，与 React `kanban-group.ts`
@@ -382,54 +386,54 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     }
     let all = undone + done;
 
-    let projects = business_api::list_todo_projects(
-        pool,
-        &ListFilter {
-            page: 1,
-            page_size: 500,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // 已归档项目：失败不阻断首屏（侧栏少一个折叠区，不影响主数据）。
-    let archived_projects = business_api::list_archived_todo_projects(pool)
-        .await
-        .unwrap_or_default();
-
-    let labels = business_api::list_todo_labels(
-        pool,
-        &ListFilter {
-            page: 1,
-            page_size: 500,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // 模板快照：失败不阻断首屏（只影响「从模板新建」入口）。
-    let templates = orbit_core::api::template_api::list_templates(pool)
-        .await
-        .unwrap_or_default();
-
-    // 节假日快照：失败不阻断首屏（日历只是少一层徽标，不影响任务数据）。
-    let holidays = orbit_core::api::holiday_api::list_holidays(pool)
-        .await
+    // P28：辅助查询互不依赖，合并为一轮并发（sqlite 池多连接），
+    // 不再串行 11 次往返。
+    let list_filter = ListFilter {
+        page: 1,
+        page_size: 500,
+        ..Default::default()
+    };
+    let (
+        projects,
+        archived_projects,
+        labels,
+        templates,
+        holidays,
+        label_groups,
+        saved_filters,
+        reminder_rows,
+        attachment_rows,
+        open_subtask_rows,
+        relation_rows,
+    ) = tokio::join!(
+        business_api::list_todo_projects(pool, &list_filter),
+        business_api::list_archived_todo_projects(pool),
+        business_api::list_todo_labels(pool, &list_filter),
+        orbit_core::api::template_api::list_templates(pool),
+        orbit_core::api::holiday_api::list_holidays(pool),
+        orbit_core::api::todo_api::task_labels_projection(pool),
+        orbit_core::api::saved_filter_api::list_saved_filters(pool),
+        orbit_core::api::todo_api::task_reminders_projection(pool),
+        orbit_core::api::todo_api::task_attachment_flags(pool),
+        orbit_core::api::todo_api::task_open_subtask_flags(pool),
+        orbit_core::api::todo_api::task_dependency_flags(pool),
+    );
+    let projects = projects.map_err(|e| e.to_string())?;
+    let labels = labels.map_err(|e| e.to_string())?;
+    let archived_projects = archived_projects.unwrap_or_default();
+    let templates = templates.unwrap_or_default();
+    let holidays = holidays
         .map(|rows| {
             rows.into_iter()
                 .map(|row| (row.date, (row.is_holiday, row.name)))
                 .collect()
         })
         .unwrap_or_default();
-
     // 标签归属投影：看板「按标签」分列要每个任务的主标签；core 已按
     // 最小 label id 升序输出分组，这里只取每组第一条（= 最小 id）。
     let mut task_label_index: std::collections::HashMap<i64, Vec<i64>> =
         std::collections::HashMap::new();
-    let task_primary_label = orbit_core::api::todo_api::task_labels_projection(pool)
-        .await
+    let task_primary_label = label_groups
         .map(|groups| {
             groups
                 .into_iter()
@@ -443,25 +447,17 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
                 .collect()
         })
         .unwrap_or_default();
-
-    // 保存筛选器与存在性投影：失败不阻断首屏。
-    let saved_filters = orbit_core::api::saved_filter_api::list_saved_filters(pool)
-        .await
-        .unwrap_or_default();
-    let reminder_task_ids = orbit_core::api::todo_api::task_reminders_projection(pool)
-        .await
+    let saved_filters = saved_filters.unwrap_or_default();
+    let reminder_task_ids = reminder_rows
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
-    let attachment_task_ids = orbit_core::api::todo_api::task_attachment_flags(pool)
-        .await
+    let attachment_task_ids = attachment_rows
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
-    let open_subtask_task_ids = orbit_core::api::todo_api::task_open_subtask_flags(pool)
-        .await
+    let open_subtask_task_ids = open_subtask_rows
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
-    let relation_task_ids = orbit_core::api::todo_api::task_dependency_flags(pool)
-        .await
+    let relation_task_ids = relation_rows
         .map(|rows| {
             rows.into_iter()
                 .filter(|row| row.relation_count > 0)
@@ -470,6 +466,15 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         })
         .unwrap_or_default();
 
+    let task_by_id = std::sync::Arc::new(
+        tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| (task.id, index))
+            .collect::<std::collections::HashMap<_, _>>(),
+    );
+    let next_overdue_ms =
+        crate::logic::next_overdue_boundary(&tasks, chrono::Local::now().timestamp_millis());
     Ok(Snapshot {
         // 「全部任务」= 未完成 + 已完成。只算未完成会让完成率算出
         // 118%（done/undone），状态栏「X 个任务」也等于未完成数。
@@ -485,6 +490,8 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         project_undone,
         ungrouped_undone,
         tasks,
+        task_by_id,
+        next_overdue_ms,
         tasks_truncated,
         task_primary_label,
         holidays,

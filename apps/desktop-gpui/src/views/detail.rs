@@ -920,7 +920,8 @@ impl DetailDrawer {
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    /// 关闭并释放本次任务的详情数据（宿主切页/切换任务时调用）。
+    pub fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.pool = None;
         self.detail = None;
@@ -974,7 +975,8 @@ impl DetailDrawer {
                     this.error = None;
                 }
                 this.reload_detail(cx);
-                this.reload_app(cx);
+                // 主壳不再同步全量 reload：db-change 事件泵会拉一次快照（250ms 合并），
+                // 避免「详情 N+1 拉取 + 50k 全量」双跑。
                 cx.notify();
             })
             .ok();

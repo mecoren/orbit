@@ -761,6 +761,34 @@ impl SettingsPage {
     }
 
     /// 宿主在启动成功后注入连接池与同步单例。
+    /// 宿主数据换代后失效懒加载：下次进入分区重拉（展示当前数据直到切换）。
+    pub fn invalidate(&mut self) {
+        self.templates_loaded = false;
+        self.holiday_loaded = false;
+        self.notifications_loaded = false;
+        self.backups_loaded = false;
+        self.cloud_backups_loaded = false;
+        self.conflicts_loaded = false;
+        self.todo_prefs_loaded = false;
+        self.sync_ledger_loaded = false;
+        self.diagnostics_loaded = false;
+    }
+
+    /// 离开设置页时释放大列表（模板/备份/冲突/通知/日志/节假日），
+    /// 懒加载标志一并失效，下次进入对应分区自动重拉。
+    pub fn release_lists(&mut self) {
+        self.invalidate();
+        self.templates.clear();
+        self.backups.clear();
+        self.cloud_backups.clear();
+        self.conflicts.clear();
+        self.notifications.clear();
+        self.log_files.clear();
+        self.holiday = None;
+        self.holiday_years.clear();
+        self.unused_attachments = None;
+    }
+
     pub fn set_pool(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         self.pool = Some(pool);
         self.refresh_sync(cx);

@@ -612,7 +612,8 @@ pub struct OrbitApp {
     /// 快照代次：reload 换入新快照时自增，列表派生缓存据此失效。
     snapshot_rev: u64,
     /// 快照任务 id → 下标（批量撤销/全选判定 O(1) 查表，P1）。
-    task_by_id: std::collections::HashMap<i64, usize>,
+    /// 任务 id → 快照下标（随快照在后台构建，`Arc` 克隆零拷贝）。
+    task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
     /// 下一条未完成任务的截止时间（逾期强制重算边界，P15）。
     next_overdue_ms: std::cell::Cell<Option<i64>>,
     /// 逾期代次计数（跨过截止时 +1，作为行缓存键）。
@@ -633,6 +634,18 @@ pub struct OrbitApp {
     project_map_cache: ProjectMapCache,
     /// 命令面板「最近任务」补全池：snapshot_rev → 按 updated_at 前 5（一次线性扫描）。
     recent_pool_cache: RecentPoolCache,
+    /// 保存筛选器条件解析缓存（snapshot_rev 键；JSON 只解析一次）。
+    saved_filter_cache: SavedFilterCache,
+    /// 侧栏项目树展平缓存（快照/折叠变化才重建）。
+    sidebar_tree_cache: SidebarTreeCache,
+    /// 项目根 → 自身+全部后代 id（snapshot_rev 键；侧栏每行查 O(1)）。
+    project_scope_cache: ProjectScopeCache,
+    /// 到期回顾项目 id 集：键 = (snapshot_rev, 今天 day index)。
+    review_due_cache: ReviewDueCache,
+    /// 快速添加解析用的项目/标签引用（snapshot_rev 键，一次构建）。
+    quick_refs_cache: QuickRefsCache,
+    /// 快速添加 NLP 解析缓存：键 = (输入, snapshot_rev, 选中态, 分钟桶)。
+    quick_parse_cache: QuickParseCache,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
     stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
     /// 统计逾期计数的下一条截止时刻（P13：只在此刻失效，不再按分钟桶重算）。
@@ -799,6 +812,12 @@ pub struct OrbitApp {
     matrix_cache: std::cell::RefCell<Option<MatrixCache>>,
     /// 日历按日索引缓存（P2：月/周/年/议程共用，按 Rc + 日期口径失效）。
     calendar_index: std::cell::RefCell<Option<CalendarIndex>>,
+    /// 年视图农历初一标记缓存（366 次农历换算只在年份变化时跑一次）。
+    year_lunar_cache: YearLunarCache,
+    /// 回收站渲染缓存代次（refresh/彻底删除后自增）。
+    trash_gen: u64,
+    /// 回收站行模型 + 行高（按代次缓存，渲染不再每帧克隆整表/建 sizes）。
+    trash_cache: TrashCache,
     /// 待提交的项目删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
     pending_project_delete: Option<(TodoProject, usize, u64)>,
     /// 待提交的标签删除（原记录、原索引、撤销序号；5 秒窗口，A9）。
@@ -904,10 +923,53 @@ struct AgendaCache {
     rows: std::rc::Rc<Vec<AgendaRow>>,
     sizes: std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>,
     total: usize,
+    /// 列表内容总高（滚动条 content；构建时一次算好）。
+    content_height: f32,
 }
 
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
 type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+
+/// 侧栏/快速添加/统计的派生缓存类型（键 + 共享只读数据）。
+type SavedFilterCache = std::cell::RefCell<
+    Option<(
+        u64,
+        std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>>,
+    )>,
+>;
+type ProjectScopeCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, HashSet<i64>>>)>>;
+type ReviewDueCache = std::cell::RefCell<Option<(u64, i64, std::rc::Rc<HashSet<i64>>)>>;
+type QuickRefsCache = std::cell::RefCell<
+    Option<(
+        u64,
+        std::rc::Rc<(Vec<quick_add::ProjectRef>, Vec<quick_add::LabelRef>)>,
+    )>,
+>;
+type QuickParseCache = std::cell::RefCell<
+    Option<(
+        String,
+        u64,
+        Selection,
+        i64,
+        std::rc::Rc<quick_add::ParsedQuickInput>,
+    )>,
+>;
+type YearLunarCache = std::cell::RefCell<Option<(i32, std::rc::Rc<HashMap<String, bool>>)>>;
+/// 侧栏项目树展平行：(project, depth, has_children, expanded)；键 = 快照 + 折叠集。
+type SidebarTreeCache = std::cell::RefCell<
+    Option<(
+        u64,
+        HashSet<i64>,
+        std::rc::Rc<Vec<(TodoProject, usize, bool, bool)>>,
+    )>,
+>;
+type TrashCache = std::cell::RefCell<
+    Option<(
+        u64,
+        std::rc::Rc<Vec<orbit_core::models::business::TodoTask>>,
+        std::rc::Rc<Vec<gpui_kit::Size<gpui_kit::Pixels>>>,
+    )>,
+>;
 
 /// 命令面板最近任务补全池：snapshot_rev +（id, 标题）前 5。
 type RecentPoolCache = std::cell::RefCell<Option<(u64, Vec<(i64, String)>)>>;
@@ -926,7 +988,9 @@ struct NavIndex {
 struct RowsCache {
     snapshot_rev: u64,
     selection: Selection,
-    prefs: Prefs,
+    /// 只影响行构建的偏好子集（hide_done / sort_key / 方向）：侧栏宽、
+    /// 表格列宽、看板分组等变化不再连带重跑 50k 过滤+排序。
+    rows_key: (bool, SortKey, SortDir),
     keyword: String,
     collapsed: HashSet<String>,
     today_zero: i64,
@@ -1109,7 +1173,7 @@ impl OrbitApp {
             db: None,
             snapshot: None,
             snapshot_rev: 0,
-            task_by_id: std::collections::HashMap::new(),
+            task_by_id: std::sync::Arc::new(std::collections::HashMap::new()),
             next_overdue_ms: std::cell::Cell::new(None),
             overdue_gen: std::cell::Cell::new(0),
             reload_inflight: false,
@@ -1119,6 +1183,12 @@ impl OrbitApp {
             rows_cache: std::cell::RefCell::new(None),
             project_map_cache: std::cell::RefCell::new(None),
             recent_pool_cache: std::cell::RefCell::new(None),
+            saved_filter_cache: std::cell::RefCell::new(None),
+            sidebar_tree_cache: std::cell::RefCell::new(None),
+            project_scope_cache: std::cell::RefCell::new(None),
+            review_due_cache: std::cell::RefCell::new(None),
+            quick_refs_cache: std::cell::RefCell::new(None),
+            quick_parse_cache: std::cell::RefCell::new(None),
             stats_cache: std::cell::RefCell::new(None),
             stats_until: std::cell::Cell::new(None),
             quick_counts_cache: std::cell::RefCell::new(None),
@@ -1217,6 +1287,9 @@ impl OrbitApp {
             kanban_cache: std::cell::RefCell::new(None),
             matrix_cache: std::cell::RefCell::new(None),
             calendar_index: std::cell::RefCell::new(None),
+            year_lunar_cache: std::cell::RefCell::new(None),
+            trash_gen: 0,
+            trash_cache: std::cell::RefCell::new(None),
             pending_project_delete: None,
             pending_label_delete: None,
             delete_entity_seq: 0,
@@ -2199,8 +2272,7 @@ impl OrbitApp {
         if let Some(pool) = self.db.clone() {
             view.update(cx, |dialog, _cx| dialog.set_pool(pool));
         }
-        let scope: std::collections::HashSet<i64> =
-            self.project_scope_ids(project_id).into_iter().collect();
+        let scope: std::collections::HashSet<i64> = (*self.project_scope_ids(project_id)).clone();
         let tasks: Vec<orbit_core::models::business::TodoTaskListItem> = self
             .snapshot
             .as_ref()
@@ -2574,16 +2646,9 @@ impl OrbitApp {
                     this.reload_error = Some(format!("刷新失败：{error}").into());
                 } else if let Ok(Ok(snapshot)) = result {
                     this.reload_error = None;
-                    this.task_by_id = snapshot
-                        .tasks
-                        .iter()
-                        .enumerate()
-                        .map(|(index, task)| (task.id, index))
-                        .collect();
-                    // P15：下一条截止作为逾期强制重算边界。
-                    let now = chrono::Local::now().timestamp_millis();
-                    this.next_overdue_ms
-                        .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+                    // 索引与逾期边界已随后台装载建好（UI 线程零扫描）。
+                    this.task_by_id = snapshot.task_by_id.clone();
+                    this.next_overdue_ms.set(snapshot.next_overdue_ms);
                     this.snapshot = Some(snapshot);
                     // A9：待删项目在撤销窗内不被 reload 拉回。
                     if let Some((pending, _, _)) = &this.pending_project_delete
@@ -2609,6 +2674,13 @@ impl OrbitApp {
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
                     this.stats_loaded = false;
                     this.settings_loaded = false;
+                    {
+                        let view = this.settings_view.clone();
+                        view.update(cx, |view, cx| {
+                            view.invalidate();
+                            cx.notify();
+                        });
+                    }
                     // R4 FLIP：拖拽落位后的新排序已落地，按新旧 Y 差启动归位动画。
                     this.prepare_flip();
                     this.prepare_project_flip();
@@ -2646,6 +2718,8 @@ impl OrbitApp {
                     this.trash = tasks;
                     this.trash_retention = days;
                     this.trash_loaded = true;
+                    this.trash_gen = this.trash_gen.wrapping_add(1);
+                    *this.trash_cache.borrow_mut() = None;
                     cx.notify();
                 })
                 .ok();
@@ -3281,6 +3355,8 @@ impl OrbitApp {
             return;
         }
         self.trash.retain(|task| !ids.contains(&task.id));
+        self.trash_gen = self.trash_gen.wrapping_add(1);
+        *self.trash_cache.borrow_mut() = None;
         self.trash_selected.clear();
         self.undo_seq += 1;
         let token = self.undo_seq;
@@ -3980,30 +4056,66 @@ impl OrbitApp {
             return None;
         }
         let snapshot = self.snapshot.as_ref()?;
-        let projects: Vec<quick_add::ProjectRef> = snapshot
-            .projects
-            .iter()
-            .map(|project| quick_add::ProjectRef {
-                id: project.id,
-                title: project.title.clone(),
-            })
-            .collect();
-        let labels: Vec<quick_add::LabelRef> = snapshot
-            .labels
-            .iter()
-            .map(|label| quick_add::LabelRef {
-                id: label.id,
-                title: label.title.clone(),
-            })
-            .collect();
-        let parsed = quick_add::parse_quick_input(
-            &raw,
-            &QuickInputContext {
-                projects: &projects,
-                labels: &labels,
-                now_ms: self.now_ms(),
-            },
-        );
+        // 项目/标签引用按快照代次缓存；解析结果按 (文本, 快照, 选中态, 分钟桶) 缓存。
+        // 提交路径仍会重新解析（这里的缓存只服务 chips 预览）。
+        let refs = {
+            let cached = self.quick_refs_cache.borrow().clone();
+            match cached {
+                Some((rev, refs)) if rev == self.snapshot_rev => refs,
+                _ => {
+                    let projects = snapshot
+                        .projects
+                        .iter()
+                        .map(|project| quick_add::ProjectRef {
+                            id: project.id,
+                            title: project.title.clone(),
+                        })
+                        .collect();
+                    let labels = snapshot
+                        .labels
+                        .iter()
+                        .map(|label| quick_add::LabelRef {
+                            id: label.id,
+                            title: label.title.clone(),
+                        })
+                        .collect();
+                    let refs = std::rc::Rc::new((projects, labels));
+                    *self.quick_refs_cache.borrow_mut() = Some((self.snapshot_rev, refs.clone()));
+                    refs
+                }
+            }
+        };
+        let now_ms = self.now_ms();
+        let minute_bucket = now_ms / 60_000;
+        let cached = self.quick_parse_cache.borrow().clone();
+        let parsed = match cached {
+            Some((cached_raw, rev, selection, bucket, parsed))
+                if cached_raw == raw
+                    && rev == self.snapshot_rev
+                    && selection == self.selection
+                    && bucket == minute_bucket =>
+            {
+                parsed
+            }
+            _ => {
+                let parsed = std::rc::Rc::new(quick_add::parse_quick_input(
+                    &raw,
+                    &QuickInputContext {
+                        projects: &refs.0,
+                        labels: &refs.1,
+                        now_ms,
+                    },
+                ));
+                *self.quick_parse_cache.borrow_mut() = Some((
+                    raw.clone(),
+                    self.snapshot_rev,
+                    self.selection,
+                    minute_bucket,
+                    parsed.clone(),
+                ));
+                parsed
+            }
+        };
         let (view_due, _, _) = self.view_create_defaults();
         // A22：chip 的取消键带解析值（改词后自动重新出现，不再按字段永久隐藏）。
         let mut chips: Vec<(String, String)> = Vec::new();
@@ -5290,12 +5402,31 @@ impl OrbitApp {
             .unwrap_or(0) as f32;
         self.page_dir = if new >= old { 1. } else { -1. };
         self.page_seq += 1;
+        let previous = self.page;
         self.page = page;
         if page == Page::Trash && !self.trash_loaded {
             self.refresh_trash(cx);
         }
         if page != Page::Todo {
             self.selected_task = None;
+            // 离开待办页：关闭详情并释放附件缩略图/输入态（返回时按需重开）。
+            if previous == Page::Todo
+                && self.details_open
+                && let Some(view) = self.detail_view.clone()
+            {
+                view.update(cx, |view, cx| view.close(cx));
+                self.details_open = false;
+            }
+        }
+        // 离开统计/设置页：释放聚合与长列表（进入时懒加载重拉）。
+        if previous == Page::Stats && page != Page::Stats {
+            self.stats_loaded = false;
+            let view = self.stats_view.clone();
+            view.update(cx, |view, cx| view.clear(cx));
+        }
+        if previous == Page::Settings && page != Page::Settings {
+            let view = self.settings_view.clone();
+            view.update(cx, |view, _cx| view.release_lists());
         }
         cx.notify();
     }
@@ -5507,35 +5638,60 @@ impl OrbitApp {
     }
 
     /// 项目视图作用域：自身 + 全部后代项目 id（Tauri `projectIdsWithDescendants`）。
-    fn project_scope_ids(&self, root: i64) -> HashSet<i64> {
-        let mut ids: HashSet<i64> = HashSet::from([root]);
+    fn project_scope_ids(&self, root: i64) -> std::rc::Rc<HashSet<i64>> {
+        if let Some((rev, map)) = self.project_scope_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && let Some(scope) = map.get(&root)
+        {
+            return std::rc::Rc::new(scope.clone());
+        }
+        // 全量作用域一次建好（snapshot_rev 键）：children 邻接表 + 每个根一次 DFS，
+        // 取代旧实现「每行各建一次 uuid 映射 + 迭代闭包」的 O(P²)。
         let Some(snapshot) = &self.snapshot else {
-            return ids;
+            return std::rc::Rc::new(HashSet::from([root]));
         };
-        let id_by_uuid: std::collections::HashMap<&str, i64> = snapshot
+        let uuid_by_id: HashMap<&str, i64> = snapshot
             .projects
             .iter()
             .map(|project| (project.uuid.as_str(), project.id))
             .collect();
-        loop {
-            let before = ids.len();
-            for project in &snapshot.projects {
-                let Some(parent) =
-                    crate::project_tree::normalize_parent_uuid(project.parent_uuid.as_deref())
-                else {
-                    continue;
-                };
-                if let Some(parent_id) = id_by_uuid.get(parent.as_str())
-                    && ids.contains(parent_id)
-                {
-                    ids.insert(project.id);
-                }
-            }
-            if ids.len() == before {
-                break;
+        let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
+        for project in &snapshot.projects {
+            if let Some(parent) =
+                crate::project_tree::normalize_parent_uuid(project.parent_uuid.as_deref())
+                && let Some(parent_id) = uuid_by_id.get(parent.as_str())
+            {
+                children.entry(*parent_id).or_default().push(project.id);
             }
         }
-        ids
+        let mut map: HashMap<i64, HashSet<i64>> = HashMap::with_capacity(snapshot.projects.len());
+        for project in &snapshot.projects {
+            let mut ids: HashSet<i64> = HashSet::new();
+            let mut stack = vec![project.id];
+            while let Some(id) = stack.pop() {
+                if !ids.insert(id) {
+                    continue;
+                }
+                if let Some(next) = children.get(&id) {
+                    stack.extend(next.iter().copied());
+                }
+            }
+            map.insert(project.id, ids);
+        }
+        let map = std::rc::Rc::new(map);
+        *self.project_scope_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
+        map.get(&root)
+            .map(|scope| std::rc::Rc::new(scope.clone()))
+            .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
+    }
+
+    /// 行缓存相关偏好子集（见 [`RowsCache::rows_key`]）。
+    fn rows_cache_key(&self) -> (bool, SortKey, SortDir) {
+        (
+            self.prefs.hide_done,
+            self.prefs.sort_key,
+            self.prefs.effective_sort_dir(),
+        )
     }
 
     fn visible_rows(&self) -> std::rc::Rc<Vec<ListRow>> {
@@ -5561,7 +5717,7 @@ impl OrbitApp {
         if let Some(cached) = cache.as_ref()
             && cached.snapshot_rev == self.snapshot_rev
             && cached.selection == self.selection
-            && cached.prefs == self.prefs
+            && cached.rows_key == self.rows_cache_key()
             && cached.keyword == self.keyword
             && cached.collapsed == self.collapsed
             && cached.today_zero == today_zero
@@ -5573,79 +5729,75 @@ impl OrbitApp {
         {
             return cached.rows.clone();
         }
-        // 保存筛选器命中集：只在生效时克隆命中行（未生效走零拷贝借用路径）。
-        let filtered_tasks: Vec<TodoTaskListItem>;
-        let tasks: &[TodoTaskListItem] = if let Some((_, _, conditions)) = &self.active_filter {
-            let empty_labels: Vec<i64> = Vec::new();
-            filtered_tasks = snapshot
-                .tasks
-                .iter()
-                .filter(|task| {
-                    logic::matches_saved_filter(
-                        task,
-                        conditions,
-                        today_zero,
-                        snapshot
-                            .task_label_index
-                            .get(&task.id)
-                            .map(Vec::as_slice)
-                            .unwrap_or(empty_labels.as_slice()),
-                        snapshot.reminder_task_ids.contains(&task.id),
-                        snapshot.attachment_task_ids.contains(&task.id),
-                        snapshot.open_subtask_task_ids.contains(&task.id),
-                    )
-                })
-                .cloned()
-                .collect();
-            &filtered_tasks
-        } else {
-            &snapshot.tasks
-        };
-        // 工具栏筛选：状态/优先级/标签与保存筛选器叠加（先两者过滤再分组）。
-        let quick_filtered: Vec<TodoTaskListItem>;
-        let tasks = if self.status_filter != 0
+        // P13：保存筛选器 → 工具栏筛选 → 项目作用域合成单次过滤，
+        // 最坏情况只克隆一份任务表（旧实现每级各克隆一次，50k 下 4 份）。
+        let has_toolbar_filters = self.status_filter != 0
             || self.priority_filter.is_some()
-            || self.label_filter.is_some()
-        {
-            quick_filtered = tasks
-                .iter()
-                .filter(|task| {
-                    let status_ok = self.status_filter == 0
-                        || self.status_filter & status_of(&task.status) != 0;
-                    let priority_ok = self
-                        .priority_filter
-                        .is_none_or(|priority| task.priority == priority);
-                    let label_ok = self.label_filter.is_none_or(|label_id| {
-                        snapshot
-                            .task_label_index
-                            .get(&task.id)
-                            .is_some_and(|ids| ids.contains(&label_id))
-                    });
-                    status_ok && priority_ok && label_ok
-                })
-                .cloned()
-                .collect();
-            quick_filtered.as_slice()
-        } else {
-            tasks
+            || self.label_filter.is_some();
+        let project_scope = match self.selection {
+            Selection::Project(root) => Some(self.project_scope_ids(root)),
+            _ => None,
         };
-        // 项目视图聚合子项目任务（Tauri `projectIdsWithDescendants`）：
-        // 先按自身+后代 id 收窄，再让分组按「全量视图」放行（否则根项目条件会滤掉子项）。
-        let scoped_tasks: Vec<TodoTaskListItem>;
-        let tasks = if let Selection::Project(root) = self.selection {
-            let scope = self.project_scope_ids(root);
-            scoped_tasks = tasks
-                .iter()
-                .filter(|task| {
-                    task.project_id
-                        .is_some_and(|project_id| scope.contains(&project_id))
-                })
-                .cloned()
-                .collect();
-            scoped_tasks.as_slice()
-        } else {
-            tasks
-        };
+        let empty_labels: Vec<i64> = Vec::new();
+        let filtered_tasks: Vec<TodoTaskListItem>;
+        let tasks: &[TodoTaskListItem] =
+            if self.active_filter.is_none() && !has_toolbar_filters && project_scope.is_none() {
+                &snapshot.tasks
+            } else {
+                let conditions = self
+                    .active_filter
+                    .as_ref()
+                    .map(|(_, _, conditions)| conditions);
+                filtered_tasks = snapshot
+                    .tasks
+                    .iter()
+                    .filter(|task| {
+                        if let Some(conditions) = conditions
+                            && !logic::matches_saved_filter(
+                                task,
+                                conditions,
+                                today_zero,
+                                snapshot
+                                    .task_label_index
+                                    .get(&task.id)
+                                    .map(Vec::as_slice)
+                                    .unwrap_or(empty_labels.as_slice()),
+                                snapshot.reminder_task_ids.contains(&task.id),
+                                snapshot.attachment_task_ids.contains(&task.id),
+                                snapshot.open_subtask_task_ids.contains(&task.id),
+                            )
+                        {
+                            return false;
+                        }
+                        if has_toolbar_filters {
+                            let status_ok = self.status_filter == 0
+                                || self.status_filter & status_of(&task.status) != 0;
+                            let priority_ok = self
+                                .priority_filter
+                                .is_none_or(|priority| task.priority == priority);
+                            let label_ok = self.label_filter.is_none_or(|label_id| {
+                                snapshot
+                                    .task_label_index
+                                    .get(&task.id)
+                                    .is_some_and(|ids| ids.contains(&label_id))
+                            });
+                            if !(status_ok && priority_ok && label_ok) {
+                                return false;
+                            }
+                        }
+                        if let Some(scope) = &project_scope
+                            && !task
+                                .project_id
+                                .is_some_and(|project_id| scope.contains(&project_id))
+                        {
+                            return false;
+                        }
+                        true
+                    })
+                    .cloned()
+                    .collect();
+                filtered_tasks.as_slice()
+            };
         let rows_selection = match self.selection {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
             selection => selection,
@@ -5687,7 +5839,7 @@ impl OrbitApp {
         *cache = Some(RowsCache {
             snapshot_rev: self.snapshot_rev,
             selection: self.selection,
-            prefs: self.prefs.clone(),
+            rows_key: self.rows_cache_key(),
             keyword: self.keyword.clone(),
             collapsed: self.collapsed.clone(),
             today_zero,
@@ -6660,23 +6812,7 @@ impl OrbitApp {
         );
 
         // 保存筛选器：条件损坏的条目保留可见（不能静默消失），点击给出提示。
-        let saved_filters: Vec<(i64, String, Option<logic::SavedFilterConditions>)> = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                snapshot
-                    .saved_filters
-                    .iter()
-                    .map(|filter| {
-                        (
-                            filter.id,
-                            filter.name.clone(),
-                            logic::parse_saved_filter_conditions(&filter.conditions),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let saved_filters = self.parsed_saved_filters();
         if !saved_filters.is_empty() {
             let mut filter_header = shell::nav_section(&p, "筛选器");
             filter_header = filter_header.child(
@@ -6687,7 +6823,7 @@ impl OrbitApp {
                 ),
             );
             children.push(filter_header.into_any_element());
-            for (id, name, conditions) in saved_filters {
+            for (id, name, conditions) in saved_filters.iter().cloned() {
                 // F18：侧栏行内删除确认（不跳外部弹窗）。
                 if self.filter_delete_confirm == Some(id) {
                     let confirm_id = id;
@@ -6808,35 +6944,13 @@ impl OrbitApp {
         );
         children.push(project_header.into_any_element());
 
-        let projects: Vec<TodoProject> = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.projects.clone())
-            .unwrap_or_default();
         // 项目树：parent_uuid 嵌套（防环/孤儿回落由 project_tree 纯函数兜底），
-        // 折叠集合按项目本地 id 存，展平后按深度缩进渲染。
-        let tree = crate::project_tree::build_project_tree(&projects);
-        let collapsed_uuids: HashSet<&str> = projects
-            .iter()
-            .filter(|project| self.collapsed_projects.contains(&project.id))
-            .map(|project| project.uuid.as_str())
-            .collect();
-        let flat = crate::project_tree::flatten_project_tree(&tree, &|uuid| {
-            collapsed_uuids.contains(uuid)
-        });
-        for node in flat {
-            let expanded = !collapsed_uuids.contains(node.uuid());
-            if self.selection == Selection::Project(node.project.id) {
-                active_nav = Some(format!("project-{}", node.project.id));
+        // 折叠集合按项目本地 id 存；展平结果按 (快照, 折叠集) 缓存。
+        for (project, depth, has_children, expanded) in self.sidebar_project_rows().iter() {
+            if self.selection == Selection::Project(project.id) {
+                active_nav = Some(format!("project-{}", project.id));
             }
-            children.push(self.project_tree_row(
-                &p,
-                &node.project,
-                node.depth,
-                node.has_children(),
-                expanded,
-                cx,
-            ));
+            children.push(self.project_tree_row(&p, project, *depth, *has_children, *expanded, cx));
         }
 
         if self.show_new_project {
@@ -7099,17 +7213,8 @@ impl OrbitApp {
                     .sum::<i64>()
             })
             .unwrap_or(0);
-        // 待回顾角标（与 core `review_due_day_index` 同口径；暂缓只往后推）。
-        let today_index = Local
-            .timestamp_millis_opt(self.now_ms())
-            .single()
-            .unwrap_or_else(Local::now)
-            .date_naive()
-            .num_days_from_ce() as i64
-            - 719_163;
-        let review_due =
-            orbit_core::api::project_review_api::review_due_day_index(project, today_index)
-                .is_some_and(|due| due <= today_index);
+        // 待回顾角标：到期集合按 (snapshot_rev, 今天) 缓存，行内 O(1) 查。
+        let review_due = self.review_due_projects().contains(&id);
         let fg = if selected { p.ink } else { p.muted };
 
         let mut row = div()
@@ -7520,10 +7625,7 @@ impl OrbitApp {
                     ))
                     .into_any_element(),
             );
-            for filter in &snapshot.saved_filters {
-                let id = filter.id;
-                let name = filter.name.clone();
-                let conditions = logic::parse_saved_filter_conditions(&filter.conditions);
+            for (id, name, conditions) in self.parsed_saved_filters().iter().cloned() {
                 let active = self
                     .active_filter
                     .as_ref()
@@ -7976,7 +8078,7 @@ impl OrbitApp {
             self.capacity_minutes = parsed;
             let mut settings = settings::load();
             settings.capacity_minutes = parsed;
-            let _ = settings::save(&settings);
+            settings::save_debounced(&settings);
         }
         cx.notify();
     }
@@ -9477,8 +9579,39 @@ impl OrbitApp {
         }
     }
 
-    /// 待回顾项目数（周期开启且到期；暂缓只推迟到期判定）。
-    fn review_due_count(&self) -> i64 {
+    /// 保存筛选器条件（snapshot_rev 键一次解析；侧栏与 rail 共用）。
+    fn parsed_saved_filters(
+        &self,
+    ) -> std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>> {
+        if let Some((rev, list)) = self.saved_filter_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+        {
+            return list.clone();
+        }
+        let list: Vec<(i64, String, Option<logic::SavedFilterConditions>)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .saved_filters
+                    .iter()
+                    .map(|filter| {
+                        (
+                            filter.id,
+                            filter.name.clone(),
+                            logic::parse_saved_filter_conditions(&filter.conditions),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let list = std::rc::Rc::new(list);
+        *self.saved_filter_cache.borrow_mut() = Some((self.snapshot_rev, list.clone()));
+        list
+    }
+
+    /// 到期回顾项目 id 集（快照/日界变化才重算；侧栏行与角标共用）。
+    fn review_due_projects(&self) -> std::rc::Rc<HashSet<i64>> {
         let today_index = Local
             .timestamp_millis_opt(self.now_ms())
             .single()
@@ -9486,7 +9619,14 @@ impl OrbitApp {
             .date_naive()
             .num_days_from_ce() as i64
             - 719_163;
-        self.snapshot
+        if let Some((rev, day, due)) = self.review_due_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *day == today_index
+        {
+            return due.clone();
+        }
+        let due: HashSet<i64> = self
+            .snapshot
             .as_ref()
             .map(|snapshot| {
                 snapshot
@@ -9500,29 +9640,65 @@ impl OrbitApp {
                         )
                         .is_some_and(|due| due <= today_index)
                     })
-                    .count() as i64
+                    .map(|project| project.id)
+                    .collect()
             })
-            .unwrap_or(0)
+            .unwrap_or_default();
+        let due = std::rc::Rc::new(due);
+        *self.review_due_cache.borrow_mut() = Some((self.snapshot_rev, today_index, due.clone()));
+        due
     }
 
-    /// 侧栏当前项目行的 Y（每行 30，按项目树展平顺序）。
-    fn project_row_positions(&self) -> HashMap<i64, f32> {
+    /// 待回顾项目数（周期开启且到期；暂缓只推迟到期判定）。
+    fn review_due_count(&self) -> i64 {
+        self.review_due_projects().len() as i64
+    }
+
+    /// 侧栏项目树展平行（快照/折叠变化才重建；树构建 O(P) 不再逐帧）。
+    fn sidebar_project_rows(&self) -> std::rc::Rc<Vec<(TodoProject, usize, bool, bool)>> {
+        if let Some((rev, collapsed, rows)) = self.sidebar_tree_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *collapsed == self.collapsed_projects
+        {
+            return rows.clone();
+        }
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return HashMap::new();
+            return std::rc::Rc::new(Vec::new());
         };
         let tree = crate::project_tree::build_project_tree(&snapshot.projects);
-        let collapsed_uuids: HashSet<&str> = snapshot
+        let collapsed: HashSet<&str> = snapshot
             .projects
             .iter()
             .filter(|project| self.collapsed_projects.contains(&project.id))
             .map(|project| project.uuid.as_str())
             .collect();
-        let flat = crate::project_tree::flatten_project_tree(&tree, &|uuid| {
-            collapsed_uuids.contains(uuid)
-        });
-        flat.iter()
+        let rows: Vec<(TodoProject, usize, bool, bool)> =
+            crate::project_tree::flatten_project_tree(&tree, &|uuid| collapsed.contains(uuid))
+                .iter()
+                .map(|node| {
+                    (
+                        node.project.clone(),
+                        node.depth,
+                        node.has_children(),
+                        !collapsed.contains(node.uuid()),
+                    )
+                })
+                .collect();
+        let rows = std::rc::Rc::new(rows);
+        *self.sidebar_tree_cache.borrow_mut() = Some((
+            self.snapshot_rev,
+            self.collapsed_projects.clone(),
+            rows.clone(),
+        ));
+        rows
+    }
+
+    /// 侧栏当前项目行的 Y（每行 30，按项目树展平顺序）。
+    fn project_row_positions(&self) -> HashMap<i64, f32> {
+        self.sidebar_project_rows()
+            .iter()
             .enumerate()
-            .map(|(index, node)| (node.project.id, index as f32 * 30.))
+            .map(|(index, (project, ..))| (project.id, index as f32 * 30.))
             .collect()
     }
 
@@ -11459,7 +11635,7 @@ impl OrbitApp {
         self.calendar_date_field = field;
         let mut settings = settings::load();
         settings.calendar_date_field = field.key().to_string();
-        let _ = settings::save(&settings);
+        settings::save_debounced(&settings);
         cx.notify();
     }
 
@@ -12767,29 +12943,41 @@ impl OrbitApp {
             .map(|(key, items)| (key.as_str(), items.len()))
             .collect();
         let year_count: usize = by_day.values().sum();
-        // A15：春节（农历正月初一）红杠 / 初一蓝杠（全年预计算一次）。
-        let mut lunar_marks: HashMap<String, bool> = HashMap::new();
-        for index in 0..366 {
-            let day = month_start(
-                Local
-                    .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
-                    .single()
-                    .map(|dt| dt.timestamp_millis())
-                    .unwrap_or(self.calendar_month),
-            ) + index * DAY_MS;
-            let Some(dt) = Local.timestamp_millis_opt(day).single() else {
-                continue;
-            };
-            if dt.date_naive().year() != year {
-                break;
+        // A15：春节（农历正月初一）红杠 / 初一蓝杠。366 次农历换算按年缓存，
+        // 跨年/首次进入才重算（旧实现每帧跑满 366 次）。
+        let lunar_marks = {
+            let cached = self.year_lunar_cache.borrow().clone();
+            match cached {
+                Some((cached_year, marks)) if cached_year == year => marks,
+                _ => {
+                    let mut marks: HashMap<String, bool> = HashMap::new();
+                    for index in 0..366 {
+                        let day = month_start(
+                            Local
+                                .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
+                                .single()
+                                .map(|dt| dt.timestamp_millis())
+                                .unwrap_or(self.calendar_month),
+                        ) + index * DAY_MS;
+                        let Some(dt) = Local.timestamp_millis_opt(day).single() else {
+                            continue;
+                        };
+                        if dt.date_naive().year() != year {
+                            break;
+                        }
+                        if let Some(lunar) = crate::lunar::solar_to_lunar(dt.date_naive())
+                            && lunar.day == 1
+                            && !lunar.is_leap_month
+                        {
+                            marks.insert(date_utils::day_key(day), lunar.month == 1);
+                        }
+                    }
+                    let marks = std::rc::Rc::new(marks);
+                    *self.year_lunar_cache.borrow_mut() = Some((year, marks.clone()));
+                    marks
+                }
             }
-            if let Some(lunar) = crate::lunar::solar_to_lunar(dt.date_naive())
-                && lunar.day == 1
-                && !lunar.is_leap_month
-            {
-                lunar_marks.insert(date_utils::day_key(day), lunar.month == 1);
-            }
-        }
+        };
         let header = self.calendar_nav_header(
             &p,
             format!("{year} 年 · {}", crate::lunar::lunar_year_label(year)),
@@ -13067,12 +13255,14 @@ impl OrbitApp {
                     })
                     .collect::<Vec<_>>(),
             );
+            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
             *self.agenda_cache.borrow_mut() = Some(AgendaCache {
                 tasks: tasks.clone(),
                 month,
                 field,
                 rows,
                 sizes,
+                content_height,
                 total,
             });
         }
@@ -13113,7 +13303,7 @@ impl OrbitApp {
         } else {
             let rows_for_render = agenda_cache.rows.clone();
             let sizes = agenda_cache.sizes.clone();
-            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
+            let content_height = agenda_cache.content_height;
             let list = v_virtual_list(
                 cx.entity(),
                 "calendar-agenda-rows",
@@ -14000,9 +14190,7 @@ impl OrbitApp {
     fn persist_details_width(&self) {
         let mut settings = settings::load();
         settings.details_width = self.details_width;
-        if let Err(error) = settings::save(&settings) {
-            log::warn!("保存详情面板宽度失败：{error}");
-        }
+        settings::save_debounced(&settings);
     }
 
     // ───────────────────────────── 渲染：统计 ─────────────────────────────
@@ -14177,14 +14365,26 @@ impl OrbitApp {
             )
             .into_any_element()
         } else {
-            let tasks = std::rc::Rc::new(self.trash.clone());
-            let sizes = std::rc::Rc::new(
-                (0..tasks.len())
-                    .map(|_| size(px(1280.), px(44.)))
-                    .collect::<Vec<_>>(),
-            );
+            let (tasks, sizes) = {
+                if let Some((cached_gen, tasks, sizes)) = self.trash_cache.borrow().as_ref()
+                    && *cached_gen == self.trash_gen
+                {
+                    (tasks.clone(), sizes.clone())
+                } else {
+                    let tasks = std::rc::Rc::new(self.trash.clone());
+                    let sizes = std::rc::Rc::new(
+                        (0..tasks.len())
+                            .map(|_| size(px(1280.), px(44.)))
+                            .collect::<Vec<_>>(),
+                    );
+                    *self.trash_cache.borrow_mut() =
+                        Some((self.trash_gen, tasks.clone(), sizes.clone()));
+                    (tasks, sizes)
+                }
+            };
             let tasks_for_render = tasks.clone();
-            let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
+            // 行高固定 44：总高按行数直接算，不再遍历 sizes。
+            let content_height = tasks.len() as f32 * 44.;
             let list = v_virtual_list(
                 cx.entity(),
                 "trash-rows",
@@ -14435,7 +14635,8 @@ impl OrbitApp {
 
     /// 关于 → 应用信息：品牌块 + 信息行 + 产品能力。
     fn about_info(&self, p: &Palette) -> AnyElement {
-        let encrypted = service::master_auth_has(&self.service.data_dir);
+        // 用已在内存的加密状态，避免每帧对主密码文件做一次磁盘 stat。
+        let encrypted = self.encrypted;
         let rows = [
             ("应用名称", "循迹（Orbit）".to_string()),
             ("版本号", format!("v{VERSION}")),
@@ -14577,14 +14778,17 @@ impl OrbitApp {
 
     /// 关于 → 更新日志：core `models::changelog` 全量（与桌面/移动同源）。
     fn about_changelog(p: &Palette) -> AnyElement {
-        let versions = orbit_core::models::changelog::all();
+        // core 的版本表是编译期常量：进程内缓存一份，滚动时不再逐帧深拷贝。
+        static VERSIONS: std::sync::OnceLock<Vec<orbit_core::models::changelog::ChangelogVersion>> =
+            std::sync::OnceLock::new();
+        let versions = VERSIONS.get_or_init(orbit_core::models::changelog::all);
         let mut list = div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .w_full()
             .max_w(px(760.));
-        for version in versions {
+        for version in versions.iter() {
             let mut card = widgets::card(p)
                 .w_full()
                 .p(px(16.))
@@ -14618,7 +14822,7 @@ impl OrbitApp {
                         .child(version.summary.clone()),
                 );
             }
-            for change in version.changes {
+            for change in &version.changes {
                 let (label, color) = match change.category {
                     orbit_core::models::changelog::ChangelogCategory::Feature => ("新增", p.accent),
                     orbit_core::models::changelog::ChangelogCategory::Fix => ("修复", p.danger),
@@ -14637,7 +14841,7 @@ impl OrbitApp {
                                 .flex_1()
                                 .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.ink)
-                                .child(change.description),
+                                .child(change.description.clone()),
                         ),
                 );
             }

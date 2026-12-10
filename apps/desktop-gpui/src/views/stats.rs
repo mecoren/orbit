@@ -80,6 +80,10 @@ pub struct StatsPage {
     pool: Option<SqlitePool>,
     /// 热力图铺格缓存（P13：data 换代/切年后重算，不再每帧重建 HashMap）。
     heatmap_layout: std::cell::RefCell<Option<HeatmapLayout>>,
+    /// 年概览缓存（365 天计数 + 12 个月峰值；data 换代才重算）。
+    year_counts: std::cell::RefCell<Option<std::rc::Rc<YearCounts>>>,
+    /// 聚合请求代次：旧响应（切年/重试/刷新交叉）不得覆盖新数据。
+    fetch_seq: u64,
 }
 
 impl StatsPage {
@@ -95,6 +99,21 @@ impl StatsPage {
             year: None,
             pool: None,
             heatmap_layout: std::cell::RefCell::new(None),
+            year_counts: std::cell::RefCell::new(None),
+            fetch_seq: 0,
+        }
+    }
+
+    /// 离开统计页时释放聚合结果（下次进入由宿主 `ensure_stats` 重拉）。
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.data.is_some() || self.summary.is_some() {
+            self.data = None;
+            self.summary = None;
+            self.error = None;
+            self.loading = false;
+            *self.heatmap_layout.borrow_mut() = None;
+            *self.year_counts.borrow_mut() = None;
+            cx.notify();
         }
     }
 
@@ -134,6 +153,8 @@ impl StatsPage {
     /// 实际发起异步聚合：`cx.spawn` 回 UI 线程，SQL 走 core runtime。
     fn fetch(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         let year = self.year;
+        self.fetch_seq = self.fetch_seq.wrapping_add(1);
+        let seq = self.fetch_seq;
         self.loading = true;
         self.error = None;
         let handle = self.handle.clone();
@@ -144,8 +165,8 @@ impl StatsPage {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
             this.update(cx, move |this, cx| {
-                // 用户已切到别的年份时丢弃过期响应，避免旧数据覆盖新选择。
-                if this.year != year {
+                // 代次 + 年份双守卫：旧响应不得覆盖新数据，也不得提前清 loading。
+                if this.fetch_seq != seq || this.year != year {
                     return;
                 }
                 this.loading = false;
@@ -154,6 +175,7 @@ impl StatsPage {
                         this.data = Some(data);
                         this.error = None;
                         *this.heatmap_layout.borrow_mut() = None;
+                        *this.year_counts.borrow_mut() = None;
                     }
                     Err(error) => this.error = Some(SharedString::from(error)),
                 }
@@ -163,6 +185,16 @@ impl StatsPage {
         })
         .detach();
         cx.notify();
+    }
+
+    /// 年概览缓存：按 data 换代构建一次（日计数数组 + 月峰值），渲染只读。
+    fn year_counts(&self, data: &StatsAggregate) -> std::rc::Rc<YearCounts> {
+        if let Some(counts) = self.year_counts.borrow().as_ref() {
+            return counts.clone();
+        }
+        let counts = std::rc::Rc::new(YearCounts::build(data));
+        *self.year_counts.borrow_mut() = Some(counts.clone());
+        counts
     }
 
     /// 当前热力图年份：优先用户选择，其次本次聚合回显年份，最后系统当前年。
@@ -391,7 +423,7 @@ impl Render for StatsPage {
                         None => metric_cards(&p, &data.overview, &data.streak),
                     })
                     .child(self.heatmap_card(&p, data, cx))
-                    .child(year_overview_card(&p, data))
+                    .child(year_overview_card(&p, &self.year_counts(data)))
                     .child(projects_card(&p, data))
                     .child(priority_card(&p, data))
                     .child(weekday_card(&p, data))
@@ -1376,16 +1408,48 @@ const YEAR_GAP: f32 = 1.5;
 ///
 /// 数据完全来自 `heatmap.cells`（按年逐日计数），不额外查库；每格按当月
 /// 最大完成数归一成 4 档色阶（与主热力图同一套 `heat_level` 口径）。
-fn year_overview_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
-    let mut counts: HashMap<String, i64> = HashMap::with_capacity(data.heatmap.cells.len());
-    for cell in &data.heatmap.cells {
-        counts.insert(cell.date.clone(), cell.count);
+/// 年概览缓存：按 ordinal0 索引的日完成数 + 12 个月峰值。
+struct YearCounts {
+    year: i64,
+    days: Vec<i64>,
+    month_max: [i64; 12],
+}
+
+impl YearCounts {
+    fn build(data: &StatsAggregate) -> Self {
+        let year = data.heatmap.year;
+        let mut days = vec![0i64; 366];
+        for cell in &data.heatmap.cells {
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(&cell.date, "%Y-%m-%d") {
+                let index = date.ordinal0() as usize;
+                if let Some(slot) = days.get_mut(index) {
+                    *slot = cell.count;
+                }
+            }
+        }
+        let mut month_max = [0i64; 12];
+        for month in 1..=12u32 {
+            let Some(first) = chrono::NaiveDate::from_ymd_opt(year as i32, month, 1) else {
+                continue;
+            };
+            let start = first.ordinal0() as usize;
+            let end = (start + days_in_month_util(year, month) as usize).min(days.len());
+            month_max[month as usize - 1] = days[start..end].iter().copied().max().unwrap_or(0);
+        }
+        Self {
+            year,
+            days,
+            month_max,
+        }
     }
-    let year = data.heatmap.year;
+}
+
+fn year_overview_card(p: &Palette, counts: &YearCounts) -> AnyElement {
+    let year = counts.year;
 
     let mut grid = div().flex().flex_wrap().gap(px(SPACE_XL));
     for month in 1..=12u32 {
-        grid = grid.child(mini_month(p, year, month, &counts));
+        grid = grid.child(mini_month(p, year, month, counts));
     }
 
     widgets::card(p)
@@ -1418,19 +1482,17 @@ fn year_overview_card(p: &Palette, data: &StatsAggregate) -> AnyElement {
 }
 
 /// 单个月份的迷你月历：月标题 + 7 列 × 最多 6 行。
-fn mini_month(p: &Palette, year: i64, month: u32, counts: &HashMap<String, i64>) -> AnyElement {
+fn mini_month(p: &Palette, year: i64, month: u32, counts: &YearCounts) -> AnyElement {
     let today = chrono::Local::now().date_naive();
     let first = match chrono::NaiveDate::from_ymd_opt(year as i32, month, 1) {
         Some(date) => date,
         None => return div().into_any_element(),
     };
-    // 当月最大完成数，用于归一色阶。
-    let month_max = (1..=days_in_month_util(year, month))
-        .filter_map(|day| {
-            let date = chrono::NaiveDate::from_ymd_opt(year as i32, month, day)?;
-            counts.get(&date.format("%Y-%m-%d").to_string()).copied()
-        })
-        .max()
+    // 当月最大完成数（年概览缓存里已按月算好，不再逐日格式化查表）。
+    let month_max = counts
+        .month_max
+        .get(month as usize - 1)
+        .copied()
         .unwrap_or(0);
 
     let offset = first.format("%u").to_string().parse::<u32>().unwrap_or(1) - 1;
@@ -1440,10 +1502,8 @@ fn mini_month(p: &Palette, year: i64, month: u32, counts: &HashMap<String, i64>)
     }
     for day in 1..=days_in_month_util(year, month) {
         let date = chrono::NaiveDate::from_ymd_opt(year as i32, month, day);
-        let key = date.map(|date| date.format("%Y-%m-%d").to_string());
-        let count = key
-            .as_ref()
-            .and_then(|key| counts.get(key).copied())
+        let count = date
+            .and_then(|date| counts.days.get(date.ordinal0() as usize).copied())
             .unwrap_or(0);
         let level = crate::stats_data::heat_level(count, month_max.max(1));
         let is_today = date == Some(today);
