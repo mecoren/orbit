@@ -404,6 +404,15 @@ struct DetailBundle {
     attachment_thumbs: std::collections::HashMap<String, Arc<gpui_kit::RenderImage>>,
 }
 
+/// 关联类型中文标签（与 Tauri 任务详情 RELATION_TYPE 同表）。
+fn relation_type_label(kind: &str) -> &'static str {
+    match kind {
+        "blocks" => "阻塞",
+        "blocked_by" => "被阻塞",
+        _ => "关联",
+    }
+}
+
 async fn fetch_all(
     pool: SqlitePool,
     task_id: i64,
@@ -477,6 +486,22 @@ async fn fetch_all(
 }
 
 /// 右侧任务详情抽屉。
+/// 详情内联二次确认的删除目标（子任务/评论/关联各一条路径）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DetailDeleteKind {
+    SubTask(i64),
+    Comment(i64),
+    Relation(i64),
+}
+
+impl DetailDeleteKind {
+    fn id(self) -> i64 {
+        match self {
+            Self::SubTask(id) | Self::Comment(id) | Self::Relation(id) => id,
+        }
+    }
+}
+
 pub struct DetailDrawer {
     handle: tokio::runtime::Handle,
     app: gpui::WeakEntity<crate::app::OrbitApp>,
@@ -519,6 +544,10 @@ pub struct DetailDrawer {
     reminder_interval_min: i64,
     /// 待删除提醒的行内二次确认（None = 无）。
     reminder_confirm: Option<i64>,
+    /// 子任务/评论/关联删除的行内二次确认（None = 无）。
+    delete_confirm: Option<DetailDeleteKind>,
+    /// 清日期（Some(true)=截止 / Some(false)=开始）的行内二次确认。
+    clear_date_confirm: Option<bool>,
     /// 评论多行输入（Tauri 评论支持换行；Ctrl+Enter 或按钮提交）。
     comment_input: Entity<TextareaState>,
     /// 单任务活动流（默认最近 30 条；「显示更多」扩到 core 上限 100）。
@@ -610,6 +639,8 @@ impl DetailDrawer {
             reminder_constant: false,
             reminder_interval_min: 5,
             reminder_confirm: None,
+            delete_confirm: None,
+            clear_date_confirm: None,
             comment_input,
             activity: Vec::new(),
             activity_limit: 30,
@@ -744,6 +775,7 @@ impl DetailDrawer {
         self.desc_sub = None;
         self.reminder_edit = None;
         self.reminder_confirm = None;
+        self.clear_date_confirm = None;
         self.reminder_constant = false;
         self.reminder_interval_min = 5;
         self.repeat_open = false;
@@ -875,6 +907,8 @@ impl DetailDrawer {
             return;
         } else if self.preview_image.is_some() {
             self.preview_image = None;
+        } else if self.delete_confirm.is_some() {
+            self.delete_confirm = None;
         } else if self.attachment_confirm.is_some() {
             self.attachment_confirm = None;
         } else if self.show_delete_confirm {
@@ -1327,6 +1361,52 @@ impl DetailDrawer {
     }
 
     /// 删除子任务（软删；子任务树由 core 一并处理）。
+    /// 删除动作：未确认时画删除图标，确认态换成「取消 / 删除」行内控件。
+    fn delete_action(
+        &self,
+        p: &Palette,
+        kind: DetailDeleteKind,
+        prefix: &'static str,
+        icon: &'static str,
+        delete: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *p;
+        let id = kind.id();
+        if self.delete_confirm == Some(kind) {
+            let cancel: SharedString = format!("{prefix}-del-cancel-{id}").into();
+            let confirm: SharedString = format!("{prefix}-del-ok-{id}").into();
+            let cancel_click = cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.delete_confirm = None;
+                cx.notify();
+            });
+            let confirm_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.delete_confirm = None;
+                delete(this, cx);
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .child(
+                    widgets::button_small(&p, cancel, "取消", widgets::ButtonKind::Ghost)
+                        .on_click(cancel_click),
+                )
+                .child(
+                    widgets::button_small(&p, confirm, "删除", widgets::ButtonKind::Danger)
+                        .on_click(confirm_click),
+                )
+                .into_any_element()
+        } else {
+            widgets::icon_button(&p, (prefix, id as usize), icon, 20., false)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.delete_confirm = Some(kind);
+                    cx.notify();
+                }))
+                .into_any_element()
+        }
+    }
+
     fn delete_subtask(&mut self, subtask_id: i64, cx: &mut Context<Self>) {
         self.spawn_write(cx, move |pool| async move {
             business_api::delete_todo_subtask(&pool, subtask_id)
@@ -2428,6 +2508,49 @@ impl DetailDrawer {
             .into_any_element()
     }
 
+    /// 清日期的行内二次确认（危险动作只换这一行控件，不弹外部小窗）。
+    fn clear_date_confirm_row(
+        p: &Palette,
+        prefix: &'static str,
+        due: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *p;
+        let cancel: SharedString = format!("{prefix}-clear-cancel").into();
+        let confirm: SharedString = format!("{prefix}-clear-ok").into();
+        let cancel_click = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.clear_date_confirm = None;
+            cx.notify();
+        });
+        let confirm_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            this.clear_date_confirm = None;
+            if due {
+                this.set_due_date(None, cx);
+            } else {
+                this.set_start_date(None, cx);
+            }
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .child(
+                div()
+                    .text_size(crate::theme::font(11.))
+                    .text_color(p.muted)
+                    .child("确认清除？"),
+            )
+            .child(
+                widgets::button_small(&p, cancel, "取消", widgets::ButtonKind::Ghost)
+                    .on_click(cancel_click),
+            )
+            .child(
+                widgets::button_small(&p, confirm, "清除", widgets::ButtonKind::Danger)
+                    .on_click(confirm_click),
+            )
+            .into_any_element()
+    }
+
     fn info_cell(
         p: &Palette,
         icon: &'static str,
@@ -2881,69 +3004,93 @@ impl DetailDrawer {
         );
 
         let due = task.due_date;
+        let due_control = Self::value_button(
+            p,
+            "detail-due",
+            "icons/calendar.svg",
+            p.muted,
+            due.map(format_short)
+                .unwrap_or_else(|| "未设置".to_string()),
+            if due.is_some() { p.ink } else { p.muted },
+            move |entity, mut menu| {
+                for (label, value) in quick_dates() {
+                    let entity = entity.clone();
+                    menu = menu.item(OrbitMenuItem::new(label).checked(due == value).on_click(
+                        move |_window, cx| {
+                            entity.update(cx, |this, cx| {
+                                // 清空不可撤销地丢日期：行内二次确认后再写。
+                                if value.is_none() {
+                                    this.clear_date_confirm = Some(true);
+                                    cx.notify();
+                                } else {
+                                    this.set_due_date(value, cx);
+                                }
+                            });
+                        },
+                    ));
+                }
+                let entity = entity.clone();
+                menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+                    entity.update(cx, |this, cx| this.open_date_picker(true, cx));
+                }));
+                menu
+            },
+            cx,
+        );
         let due_cell = Self::info_cell(
             p,
             "icons/calendar.svg",
             "截止",
-            Self::value_button(
-                p,
-                "detail-due",
-                "icons/calendar.svg",
-                p.muted,
-                due.map(format_short)
-                    .unwrap_or_else(|| "未设置".to_string()),
-                if due.is_some() { p.ink } else { p.muted },
-                move |entity, mut menu| {
-                    for (label, value) in quick_dates() {
-                        let entity = entity.clone();
-                        menu = menu.item(OrbitMenuItem::new(label).checked(due == value).on_click(
-                            move |_window, cx| {
-                                entity.update(cx, |this, cx| this.set_due_date(value, cx));
-                            },
-                        ));
-                    }
-                    let entity = entity.clone();
-                    menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
-                        entity.update(cx, |this, cx| this.open_date_picker(true, cx));
-                    }));
-                    menu
-                },
-                cx,
-            ),
+            if self.clear_date_confirm == Some(true) {
+                Self::clear_date_confirm_row(p, "due", true, cx)
+            } else {
+                due_control
+            },
         );
 
         let start = task.start_date;
+        let start_control = Self::value_button(
+            p,
+            "detail-start",
+            "icons/clock.svg",
+            p.muted,
+            start
+                .map(format_short)
+                .unwrap_or_else(|| "未设置".to_string()),
+            if start.is_some() { p.ink } else { p.muted },
+            move |entity, mut menu| {
+                for (label, value) in quick_dates() {
+                    let entity = entity.clone();
+                    menu = menu.item(OrbitMenuItem::new(label).checked(start == value).on_click(
+                        move |_window, cx| {
+                            entity.update(cx, |this, cx| {
+                                if value.is_none() {
+                                    this.clear_date_confirm = Some(false);
+                                    cx.notify();
+                                } else {
+                                    this.set_start_date(value, cx);
+                                }
+                            });
+                        },
+                    ));
+                }
+                let entity = entity.clone();
+                menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
+                    entity.update(cx, |this, cx| this.open_date_picker(false, cx));
+                }));
+                menu
+            },
+            cx,
+        );
         let start_cell = Self::info_cell(
             p,
             "icons/clock.svg",
             "开始",
-            Self::value_button(
-                p,
-                "detail-start",
-                "icons/clock.svg",
-                p.muted,
-                start
-                    .map(format_short)
-                    .unwrap_or_else(|| "未设置".to_string()),
-                if start.is_some() { p.ink } else { p.muted },
-                move |entity, mut menu| {
-                    for (label, value) in quick_dates() {
-                        let entity = entity.clone();
-                        menu =
-                            menu.item(OrbitMenuItem::new(label).checked(start == value).on_click(
-                                move |_window, cx| {
-                                    entity.update(cx, |this, cx| this.set_start_date(value, cx));
-                                },
-                            ));
-                    }
-                    let entity = entity.clone();
-                    menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
-                        entity.update(cx, |this, cx| this.open_date_picker(false, cx));
-                    }));
-                    menu
-                },
-                cx,
-            ),
+            if self.clear_date_confirm == Some(false) {
+                Self::clear_date_confirm_row(p, "start", false, cx)
+            } else {
+                start_control
+            },
         );
 
         let duration = task.duration_minutes;
@@ -3293,20 +3440,14 @@ impl DetailDrawer {
                             },
                         )),
                     )
-                    .child(
-                        widgets::icon_button(
-                            p,
-                            ("sub-delete", subtask_id as usize),
-                            widgets::icons::TRASH,
-                            20.,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| {
-                                this.delete_subtask(subtask_id, cx)
-                            },
-                        )),
-                    ),
+                    .child(self.delete_action(
+                        p,
+                        DetailDeleteKind::SubTask(subtask_id),
+                        "sub-delete",
+                        widgets::icons::TRASH,
+                        move |this, cx| this.delete_subtask(subtask_id, cx),
+                        cx,
+                    )),
             );
         }
         section = section.child(list);
@@ -3886,6 +4027,8 @@ impl DetailDrawer {
         }
         for relation in &detail.relations {
             let id = relation.id;
+            let other_id = relation.other_task_id;
+            let type_label = relation_type_label(&relation.relation_type);
             let title = self
                 .relation_titles
                 .iter()
@@ -3901,23 +4044,35 @@ impl DetailDrawer {
                     .child(widgets::icon("icons/link.svg", 12., p.muted))
                     .child(
                         div()
-                            .flex_1()
-                            .text_size(crate::theme::font(12.))
-                            .text_color(p.ink)
-                            .child(title),
+                            .text_size(crate::theme::font(11.))
+                            .text_color(p.muted)
+                            .child(type_label),
                     )
                     .child(
-                        widgets::icon_button(
-                            p,
-                            ("del-relation", id as usize),
-                            widgets::icons::X,
-                            20.,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| this.delete_relation(id, cx),
-                        )),
-                    ),
+                        div()
+                            .id(("relation-open", id as usize))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .text_size(crate::theme::font(12.))
+                            .text_color(p.ink)
+                            .hover(move |style| style.text_color(p.accent))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                let _ = this
+                                    .app
+                                    .update(cx, |app, cx| app.reveal_task(other_id, window, cx));
+                            }))
+                            .child(title),
+                    )
+                    .child(self.delete_action(
+                        p,
+                        DetailDeleteKind::Relation(id),
+                        "del-relation",
+                        widgets::icons::X,
+                        move |this, cx| this.delete_relation(id, cx),
+                        cx,
+                    )),
             );
         }
 
@@ -3957,18 +4112,14 @@ impl DetailDrawer {
                                     .child(relative_time(comment.created_at)),
                             ),
                     )
-                    .child(
-                        widgets::icon_button(
-                            p,
-                            ("del-comment", id as usize),
-                            widgets::icons::X,
-                            20.,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| this.delete_comment(id, cx),
-                        )),
-                    ),
+                    .child(self.delete_action(
+                        p,
+                        DetailDeleteKind::Comment(id),
+                        "del-comment",
+                        widgets::icons::X,
+                        move |this, cx| this.delete_comment(id, cx),
+                        cx,
+                    )),
             );
         }
         comments = comments.child(
