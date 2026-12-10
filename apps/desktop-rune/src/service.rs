@@ -149,6 +149,11 @@ pub enum Msg {
         ok: bool,
         message: String,
     },
+    /// 全局搜索结果（带查询代次，丢弃过期响应）。
+    Search {
+        generation: u64,
+        result: Box<orbit_core::api::business_api::GlobalSearchResult>,
+    },
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -564,6 +569,16 @@ pub async fn set_due(pool: &SqlitePool, id: i64, due: Option<i64>) -> Result<(),
 }
 
 /// 重复规则预设写入（无/每天/每周/工作日/每月/每年）。
+/// 全局搜索（任务 / 项目 / 评论；FTS + 拼音兜底由 core 负责）。
+pub async fn search_all(
+    pool: &SqlitePool,
+    keyword: &str,
+    limit: i32,
+) -> Result<orbit_core::api::business_api::GlobalSearchResult, String> {
+    business_api::search_all(pool, keyword, limit)
+        .await
+        .map_err(|e| e.to_string())
+}
 pub async fn set_repeat(
     pool: &SqlitePool,
     id: i64,

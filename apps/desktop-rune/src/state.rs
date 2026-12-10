@@ -166,6 +166,10 @@ pub struct State {
 
     /// 标题栏全局搜索 / 卡头快速添加 / 解锁密码 / 详情标题与描述。
     pub search: TextEdit,
+    pub search_open: bool,
+    pub search_results: Option<orbit_core::api::business_api::GlobalSearchResult>,
+    pub search_selected: usize,
+    pub search_generation: u64,
     pub quick_add: TextEdit,
     pub password: TextEdit,
     pub detail_title: TextEdit,
@@ -247,6 +251,10 @@ impl Default for State {
             sidebar_collapsed: false,
             encrypted: false,
             search: TextEdit::new(""),
+            search_open: false,
+            search_results: None,
+            search_selected: 0,
+            search_generation: 0,
             quick_add: TextEdit::new(""),
             password: TextEdit::new(""),
             detail_title: TextEdit::new(""),
@@ -1009,6 +1017,92 @@ impl State {
 
     // ── 设置页数据动作 ──────────────────────────────────────────────────────
 
+    // ── 全局搜索 ────────────────────────────────────────────────────────────
+
+    /// 标题栏搜索变化：非空则打开结果面板并发起一次后台搜索。
+    pub fn update_search(&mut self) {
+        let keyword = self.search.text.trim().to_string();
+        if keyword.is_empty() {
+            self.close_search();
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.search_generation = self.search_generation.wrapping_add(1);
+        let generation = self.search_generation;
+        self.search_open = true;
+        self.search_selected = 0;
+        self.spawn(async move {
+            match service::search_all(&pool, &keyword, 20).await {
+                Ok(result) => Msg::Search {
+                    generation,
+                    result: Box::new(result),
+                },
+                Err(_) => Msg::Search {
+                    generation,
+                    result: Box::default(),
+                },
+            }
+        });
+    }
+
+    pub fn search_hits(&self) -> Vec<SearchHit> {
+        let Some(result) = &self.search_results else {
+            return Vec::new();
+        };
+        let mut hits = Vec::new();
+        for task in &result.tasks {
+            hits.push(SearchHit::Task(task.id));
+        }
+        for project in &result.projects {
+            hits.push(SearchHit::Project(project.id));
+        }
+        for comment in &result.comments {
+            hits.push(SearchHit::Comment(comment.task_id));
+        }
+        hits
+    }
+
+    pub fn close_search(&mut self) {
+        self.search_open = false;
+        self.search_results = None;
+        self.search_selected = 0;
+    }
+
+    pub fn move_search(&mut self, delta: i32) {
+        let len = self.search_hits().len();
+        if len == 0 {
+            return;
+        }
+        self.search_selected =
+            (self.search_selected as i32 + delta).rem_euclid(len as i32) as usize;
+    }
+
+    pub fn activate_search(&mut self) {
+        let hits = self.search_hits();
+        let Some(hit) = hits
+            .get(self.search_selected.min(hits.len().saturating_sub(1)))
+            .cloned()
+        else {
+            return;
+        };
+        match hit {
+            SearchHit::Task(id) | SearchHit::Comment(id) => {
+                self.page = Page::Todo;
+                self.quick = QuickView::All;
+                self.project_filter = None;
+                self.rebuild_rows();
+                self.open_detail(id);
+                self.close_search();
+            }
+            SearchHit::Project(id) => {
+                self.set_project(Some(id));
+                self.close_search();
+            }
+        }
+    }
+
     pub fn open_settings(&mut self, section: u8) {
         self.page = Page::Settings;
         self.settings_section = section.min(10);
@@ -1587,6 +1681,12 @@ impl State {
                 self.settings_message = Some((ok, message));
                 self.busy = false;
             }
+            Msg::Search { generation, result } => {
+                if generation == self.search_generation {
+                    self.search_results = Some(*result);
+                    self.search_selected = 0;
+                }
+            }
         }
     }
 
@@ -1630,7 +1730,7 @@ impl State {
 }
 
 /// 命令面板条目（标签, 快捷键提示）。
-pub const COMMANDS: [(&str, &str); 14] = [
+pub const COMMANDS: [(&str, &str); 21] = [
     ("新建任务", "Ctrl+N"),
     ("我的一天", "Ctrl+1"),
     ("全部任务", "Ctrl+2"),
@@ -1645,6 +1745,13 @@ pub const COMMANDS: [(&str, &str); 14] = [
     ("设置", ""),
     ("关于", ""),
     ("切换主题", ""),
+    ("切换到看板", ""),
+    ("切换到日历", ""),
+    ("切换到表格", ""),
+    ("切换到四象限", ""),
+    ("打开同步设置", ""),
+    ("打开备份设置", ""),
+    ("导出本地备份", ""),
 ];
 
 impl State {
@@ -1707,6 +1814,25 @@ impl State {
                 self.theme_mode = self.theme_mode.cycle();
                 save_prefs(self);
             }
+            14 => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Board;
+            }
+            15 => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Calendar;
+            }
+            16 => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Table;
+            }
+            17 => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Matrix;
+            }
+            18 => self.open_settings(4),
+            19 => self.open_settings(5),
+            20 => self.export_backup(false),
             _ => {}
         }
         self.palette_open = false;
@@ -1752,6 +1878,27 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             }
             Key::Down => {
                 s.move_palette(1);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if s.search_open {
+        match ev.key {
+            Key::Escape => {
+                s.close_search();
+                return true;
+            }
+            Key::Enter => {
+                s.activate_search();
+                return true;
+            }
+            Key::Up => {
+                s.move_search(-1);
+                return true;
+            }
+            Key::Down => {
+                s.move_search(1);
                 return true;
             }
             _ => {}
@@ -1878,4 +2025,12 @@ fn format_size(bytes: u64) -> String {
     } else {
         format!("{bytes} B")
     }
+}
+
+/// 全局搜索命中（评论归并到所属任务）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchHit {
+    Task(i64),
+    Project(i64),
+    Comment(i64),
 }

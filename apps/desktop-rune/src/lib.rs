@@ -94,6 +94,23 @@ mod tests {
         assert_eq!(rt.state.quick, crate::state::QuickView::Week);
     }
 
+    /// 全局搜索面板：查询有结果时渲染分组卡；命令面板动作集扩容。
+    #[test]
+    fn global_search_panel_renders_and_commands_expand() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.search = rune::TextEdit::new("周报");
+        state.search_open = true;
+        state.search_results = Some(Default::default());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-card").is_some(), "search card");
+        assert!(rt.find("search-scrim").is_some(), "scrim");
+        assert_eq!(crate::state::COMMANDS.len(), 21);
+        assert!(rt.state.palette_rows().len() <= 21);
+    }
+
     /// 设置页 11 分区：每区都能渲染出各自的控件（不允许空壳）。
     #[test]
     fn settings_sections_render_real_controls() {
