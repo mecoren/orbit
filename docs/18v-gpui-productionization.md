@@ -101,6 +101,8 @@
 | `pure_logic`（同上） | **82 passed / 0 failed**（1.65s） |
 | `node scripts/bump-version.mjs --check` | **VERSION_SYNC_OK: 0.1.4**（六处 + 三个 lock 全 ok） |
 | `pnpm vitest run src/test/release-consistency.test.ts` | **9 passed** |
+| `pnpm typecheck` | 通过 |
+| `pnpm test`（桌面全量） | **77 files / 834 tests passed**（9.41s） |
 | YAML 解析 | `ci.yml` / `release.yml` `YAML_OK` |
 | `rustfmt --check apps/desktop-gpui/src/updater.rs` | `RUSTFMT_OK` |
 | NSIS 构建 | `INSTALLER_OK`，14,035,004 B（59MB exe 压缩到 23.6%） |
