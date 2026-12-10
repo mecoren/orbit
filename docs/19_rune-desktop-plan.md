@@ -340,7 +340,7 @@ Tooltip 已通过 `cx.help_look` 统一为主题色底白字（AGENTS 口径）�
 | --- | --- | --- |
 | 云同步/备份设置 UI | ✅ | `views/settings.rs` 同步/备份分区；配置保存/连接测试/手动同步/断开、备份导出/列表/删除/按路径恢复、明文 JSON/CSV、ICS |
 | 标签/子任务/评论/附件/提醒 CRUD | ✅ | `views/detail.rs` 六个分区；附件支持文件选择与拖入，提醒轮询入口 `service::poll_notifications` |
-| 日历周/议程/年档 | ✅ | `views/calendar.rs` 四档；周起始/周数/节假日显示接 `rune_settings.json` 与 core `holidays` |
+| 日历周/议程/年档 | ✅ | `views/calendar.rs` 四档；周起始/周数/农历/节气/节假日显示接 `rune_settings.json`、`lunar.rs` 与 core `holidays` |
 | 看板分组维度（标签/优先级/截止/状态） | ✅ | `views/board.rs` 五维循环（页头「分组」按钮） |
 | 表格排序/列宽拖拽 | ✅ | `views/table.rs` 表头点击排序 + 列分隔线拖拽（48–280 夹取） |
 | 设置分区完整度 | ✅ | 11 分区：外观/待办/日历/通知/同步/备份/模板/快捷键/诊断/安全/关于 |
@@ -444,14 +444,14 @@ Rune 原生系统能力（tray/single_instance/file_dialog/popup_menu/login_item
 | R2-4 搜索 | `e8868ada` | 全局搜索分组面板 + 21 条命令动作 |
 | R2-5 视图 | `425f411d` | 看板五维分组、表格排序/列宽拖拽、日历四档、统计热力图 |
 | R2-6 交互 | `5aba4ecb` | 右键原生菜单、多选批量、列表拖拽、提醒轮询、托盘/单实例/文件对话框 |
-| R2-7 收口 | 本提交 | 同步密钥表单、搜索层级/详情标题/周视图修正、docs/README/CHANGELOG、终验数据 |
+| R2-7 收口 | 本提交 + `fix(rune)` | 同步密钥表单、搜索层级/详情标题/周视图修正、农历/节气底座、docs/README/CHANGELOG、终验数据 |
 
 ### 11.2 终验证据（两遍）
 
 | 检查 | 结果 |
 | --- | --- |
 | `cargo check --all-targets` | 0（R2-6 后） |
-| `cargo test` | **20 passed / 0 failed** ×2（第二遍 0.88s） |
+| `cargo test` | **26 passed / 0 failed** ×2（含日期/农历/视图/详情/设置/服务层） |
 | `cargo clippy --all-targets -- -D warnings` | 0 |
 | `cargo fmt --check` | 0 |
 | `cargo build --release --features tooling` | 0；`orbit-rune.exe` ≈64.5 MB |
@@ -467,7 +467,7 @@ Rune 原生系统能力（tray/single_instance/file_dialog/popup_menu/login_item
 | 自动更新签名链 | 仍由 Tauri 壳承担（D2）；Rune 壳只保留版本展示。 |
 | 云备份列表 / 冲突表 / 自动备份调度 | core 能力在；设置页当前接本地备份与手动导出/恢复、同步历史，云端列表与冲突 UI 留后续批。 |
 | 标签管理页 / 保存筛选器编辑页 / 模板高级编辑器 | 详情可建标签、设置可建/删/套用模板；独立管理页与筛选器条件编辑器未做。 |
-| 日历农历/节气 | 节假日名称/休班徽标已接 core `holidays`；农历与节气表未移植（GPUI `lunar.rs` 体积大，需单独立项）。 |
+| 农历/节气 | ✅ 已移植 `lunar.rs` + `lunar_terms.rs`（与 GPUI 同源），日历格显示公历节日/农历节日/节气/农历日。 |
 | 看板跨列拖拽、表格列显隐 | 列表拖拽排序、看板五维分组已接；跨列拖拽改属性与列显隐开关留后续。 |
 
 **结论**：R2-O 的 1–5 条成立（编译/测试/可启动/截图/性能），第 4 条按 §9.4 与本节 11.3
