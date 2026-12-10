@@ -24,11 +24,13 @@ if (-not $Version) {
     $Pkg = Get-Content (Join-Path $Root "../../apps/desktop/package.json") -Raw | ConvertFrom-Json
     $Version = $Pkg.version
 }
-if (-not (Test-Path (Join-Path $Root $Exe))) {
-    throw "缺少 GPUI release 产物：$Exe（先跑 build_gpui.bat build --release）"
+# -Exe 支持相对 apps/desktop-gpui 的路径或绝对路径（CI/跨 worktree 验收用）。
+$ExeFull = if ([System.IO.Path]::IsPathRooted($Exe)) { $Exe } else { Join-Path $Root $Exe }
+if (-not (Test-Path $ExeFull)) {
+    throw "缺少 GPUI release 产物：$ExeFull（先跑 build_gpui.bat build --release）"
 }
 
-$ExePath = (Resolve-Path (Join-Path $Root $Exe)).Path
+$ExePath = (Resolve-Path $ExeFull).Path
 $OutDirPath = Join-Path $Root $OutDir
 New-Item -ItemType Directory -Force -Path $OutDirPath | Out-Null
 $OutName = if ($Replace) {
