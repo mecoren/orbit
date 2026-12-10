@@ -390,7 +390,7 @@ Tooltip 已通过 `cx.help_look` 统一为主题色底白字（AGENTS 口径）�
 | 50k 首帧 | **330.16 ms**（1 帧）；884 instances；进程 wall 780 ms（含 GPU init 259 ms） |
 | 50k 装载正确性 | 状态栏 任务 **50000** / 未完成 48673 / 已完成 1327 / 今日 15214 |
 | 20k 滚动脚本 151 帧 | p95 **0.296 ms**、at-rest p95 **0.262 ms**；仅注入首帧 468 ms（脚本一次性 16000px swipe），其余 150 帧 0 超预算 |
-| release 产物 | `orbit-rune.exe` **64,528,896 B**（含 `native-file-dialog` 与 tooling） |
+| release 产物 | `orbit-rune.exe` **64,541,696 B**（含 `native-file-dialog` 与 tooling） |
 | 说明 | 50k 库由 20k 夹具逐行复制到 50000 行（唯一 uuid），只为验证虚拟窗与首帧，不参与发布 |
 
 结论：20k 首帧远低于 R-O7 的 400 ms；滚动 p95 ≤2 ms；实例数固定 877 证明
