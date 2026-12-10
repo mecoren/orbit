@@ -8,9 +8,9 @@
  *
  * 判定口径：
  * - Frontend = `apps/desktop/package.json` 的 runtime dependencies；
- * - Rust     = 根 workspace / orbit-core / orbit-flutter / desktop 壳 四个 Cargo.toml
- *              的 [dependencies] / [build-dependencies] / [workspace.dependencies]
- *              （不含 dev-dependencies；内部 crate 不进清单）；
+ * - Rust     = 根 workspace / orbit-core / orbit-flutter / desktop 壳 / GPUI 壳
+ *              五个 Cargo.toml 的 [dependencies] / [build-dependencies] /
+ *              [workspace.dependencies]（不含 dev-dependencies；内部 crate 不进清单）；
  * - Flutter  = `apps/mobile/pubspec.yaml` 的 dependencies（本地 path 包 rust_lib_orbit 除外）。
  *
  * 用法：`node perf-metrics/oss-parity.mjs` 打印差异；`--gate` 有缺项即 exit 1。
@@ -78,6 +78,7 @@ for (const rel of [
   "crates/orbit-core/Cargo.toml",
   "crates/orbit-flutter/Cargo.toml",
   "apps/desktop/src-tauri/Cargo.toml",
+  "apps/desktop-gpui/Cargo.toml",
 ]) {
   for (const name of rustDeps(rel)) if (!INTERNAL.has(name)) expected.add(`Rust:${name}`);
 }
