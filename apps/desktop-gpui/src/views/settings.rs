@@ -9044,6 +9044,9 @@ fn nav_item(
 /// 分段本体的卡面/胶囊/动效归共享原语 `ui::segmented`（Argus `.segmented` 口径），
 /// 这里只做「选项值 ↔ 下标」的桥接；处理器在渲染期一次性生成后装箱，
 /// 点击时按下标取用（`segments` 的回调需 `'static`，不能捕获 `&mut cx`）。
+// 行内桥接参数天然多（标题/分组/选项/当前值/回调/尾行/窗口/上下文），
+// 与 `oss_components::c` 同处理；拆 struct 只会让调用点更啰嗦。
+#[allow(clippy::too_many_arguments)]
 fn segmented_row<T: Copy + PartialEq + 'static>(
     p: &Palette,
     title: &'static str,
