@@ -47,8 +47,9 @@
   造成同一实体双重借用 panic；启动清理计划通知按标记懒初始化 WinRT，无提醒用户不再为
   系统通知库付常驻内存（50k WS 因此回落）。
 
-验证：check/clippy/fmt 0；pure_logic 82 ×2；geometry ×2；release 重建；62/62 截图；
-20k/50k 性能见 18u §6。设置页段落级虚拟化与弹层懒创建登记为独立批次。
+验证：check/clippy/fmt 0；pure_logic 82 ×2；geometry ×2；release 59,639,296 B；
+62/62 截图；20k 264ms/93.4MB、50k 263ms/119.6MB（首帧/WS/p95 均达标）。
+设置页段落级虚拟化与弹层懒创建登记为独立批次。
 
 ### 新增：GPUI 18v 生产化——CI、Windows 安装包与独立更新链（2026-12-10）
 
