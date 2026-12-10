@@ -7,19 +7,21 @@
 //! - debug 构建使用 `cn.wait.orbit.dev`，release 使用 `cn.wait.orbit`；
 //! - 支持默认目录下的 `data_dir_override.json` 覆盖。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, OnceLock};
 
 use chrono::{Local, TimeZone};
 use orbit_core::api::business_api;
-use orbit_core::api::todo_api::{ProjectedTaskLabel, TaskLabelsProjection};
+use orbit_core::api::todo_api::ProjectedTaskLabel;
 use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
 use orbit_core::db::lifecycle;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
+use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
-    ListFilter, TodoLabel, TodoProject, TodoTaskCreateInput, TodoTaskListItem, TodoTaskUpdateInput,
+    ListFilter, TodoLabel, TodoProject, TodoSavedFilter, TodoTaskCreateInput, TodoTaskListItem,
+    TodoTaskUpdateInput, TodoTemplate,
 };
 use sqlx::SqlitePool;
 use tokio::runtime::Runtime;
@@ -30,7 +32,7 @@ pub const APP_IDENTIFIER: &str = "cn.wait.orbit";
 pub const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
 pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
 
-/// 首屏快照：侧栏角标 + 全部任务（与 GPUI `Snapshot` 删减版）。
+/// 首屏快照：侧栏角标 + 全部任务 + 详情/看板/日历所需的只读投影。
 #[derive(Default, Clone)]
 pub struct Snapshot {
     pub all: i64,
@@ -40,12 +42,73 @@ pub struct Snapshot {
     pub week: i64,
     pub favorite: i64,
     pub projects: Vec<TodoProject>,
+    pub archived_projects: Vec<TodoProject>,
     pub labels: Vec<TodoLabel>,
+    pub templates: Vec<TodoTemplate>,
+    pub saved_filters: Vec<TodoSavedFilter>,
+    pub holidays: HashMap<String, (bool, String)>,
     pub project_undone: HashMap<i64, i64>,
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
+    pub task_by_id: HashMap<i64, usize>,
     pub task_labels: HashMap<i64, Vec<ProjectedTaskLabel>>,
+    pub task_label_index: HashMap<i64, Vec<i64>>,
+    pub task_primary_label: HashMap<i64, i64>,
+    pub reminder_task_ids: HashSet<i64>,
+    pub attachment_task_ids: HashSet<i64>,
+    pub open_subtask_task_ids: HashSet<i64>,
+    pub relation_task_ids: HashSet<i64>,
     pub tasks_truncated: bool,
+}
+
+impl Snapshot {
+    /// 写路径乐观 patch 后重算侧栏/摘要计数（与 [`load_snapshot`] 同口径）。
+    pub fn recompute_counts(&mut self) {
+        let today_zero = local_today_zero();
+        let today_end = today_zero + 86_400_000;
+        let week_end = today_end + 6 * 86_400_000;
+        let (mut undone, mut done, mut today, mut week, mut favorite) =
+            (0i64, 0i64, 0i64, 0i64, 0i64);
+        let mut project_undone = HashMap::new();
+        let mut ungrouped_undone = 0i64;
+        for task in &self.tasks {
+            if task.done != 0 {
+                done += 1;
+                continue;
+            }
+            undone += 1;
+            if task.due_date.is_some_and(|due| due < today_end) {
+                today += 1;
+            }
+            if task.due_date.is_some_and(|due| due < week_end) {
+                week += 1;
+            }
+            if task.is_favorite != 0 {
+                favorite += 1;
+            }
+            match task.project_id {
+                Some(id) => *project_undone.entry(id).or_insert(0i64) += 1,
+                None => ungrouped_undone += 1,
+            }
+        }
+        self.all = undone + done;
+        self.undone = undone;
+        self.done = done;
+        self.today = today;
+        self.week = week;
+        self.favorite = favorite;
+        self.project_undone = project_undone;
+        self.ungrouped_undone = ungrouped_undone;
+    }
+}
+
+/// 详情面板按需装载的关联数据（打开任务时一次取齐）。
+#[derive(Default, Clone)]
+pub struct DetailData {
+    pub task_id: i64,
+    pub detail: Option<orbit_core::api::todo_api::TodoTaskDetail>,
+    pub attachments: Vec<orbit_core::api::asset_api::TaskAttachmentView>,
+    pub activity: Vec<orbit_core::api::activity_log_api::ActivityLogRow>,
 }
 
 #[derive(Clone)]
@@ -216,19 +279,82 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         page_size: 500,
         ..Default::default()
     };
-    let (projects, labels, label_groups) = tokio::join!(
+    let (
+        projects,
+        archived_projects,
+        labels,
+        templates,
+        holidays,
+        label_groups,
+        saved_filters,
+        reminder_rows,
+        attachment_rows,
+        open_subtask_rows,
+        relation_rows,
+    ) = tokio::join!(
         business_api::list_todo_projects(pool, &list_filter),
+        business_api::list_archived_todo_projects(pool),
         business_api::list_todo_labels(pool, &list_filter),
+        orbit_core::api::template_api::list_templates(pool),
+        orbit_core::api::holiday_api::list_holidays(pool),
         orbit_core::api::todo_api::task_labels_projection(pool),
+        orbit_core::api::saved_filter_api::list_saved_filters(pool),
+        orbit_core::api::todo_api::task_reminders_projection(pool),
+        orbit_core::api::todo_api::task_attachment_flags(pool),
+        orbit_core::api::todo_api::task_open_subtask_flags(pool),
+        orbit_core::api::todo_api::task_dependency_flags(pool),
     );
     let projects = projects.map_err(|e| e.to_string())?;
     let labels = labels.map_err(|e| e.to_string())?;
+    let archived_projects = archived_projects.unwrap_or_default();
+    let templates = templates.unwrap_or_default();
+    let holidays = holidays
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| (row.date, (row.is_holiday, row.name)))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut task_labels: HashMap<i64, Vec<ProjectedTaskLabel>> = HashMap::new();
-    if let Ok(groups) = label_groups {
-        for TaskLabelsProjection { task_id, labels } in groups {
-            task_labels.insert(task_id, labels);
-        }
-    }
+    let mut task_label_index: HashMap<i64, Vec<i64>> = HashMap::new();
+    let task_primary_label = label_groups
+        .map(|groups| {
+            groups
+                .into_iter()
+                .filter_map(|group| {
+                    task_labels.insert(group.task_id, group.labels.clone());
+                    task_label_index.insert(
+                        group.task_id,
+                        group.labels.iter().map(|chip| chip.id).collect(),
+                    );
+                    group.labels.first().map(|chip| (group.task_id, chip.id))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let saved_filters = saved_filters.unwrap_or_default();
+    let reminder_task_ids = reminder_rows
+        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .unwrap_or_default();
+    let attachment_task_ids = attachment_rows
+        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .unwrap_or_default();
+    let open_subtask_task_ids = open_subtask_rows
+        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+        .unwrap_or_default();
+    let relation_task_ids = relation_rows
+        .map(|rows| {
+            rows.into_iter()
+                .filter(|row| row.relation_count > 0)
+                .map(|row| row.task_id)
+                .collect()
+        })
+        .unwrap_or_default();
+    let task_by_id = tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| (task.id, index))
+        .collect();
 
     Ok(Snapshot {
         all: undone + done,
@@ -238,11 +364,22 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         week,
         favorite,
         projects,
+        archived_projects,
         labels,
+        templates,
+        saved_filters,
+        holidays,
         project_undone,
         ungrouped_undone,
         tasks,
+        task_by_id,
         task_labels,
+        task_label_index,
+        task_primary_label,
+        reminder_task_ids,
+        attachment_task_ids,
+        open_subtask_task_ids,
+        relation_task_ids,
         tasks_truncated,
     })
 }
@@ -425,6 +562,362 @@ pub async fn set_project(
     .map_err(|e| e.to_string())
 }
 
+// ── 详情关联数据（标签 / 子任务 / 评论 / 提醒 / 附件） ──────────────────────
+
+/// 打开任务详情时一次取齐关联数据（详情 / 附件 / 活动流）。
+pub async fn load_detail(pool: &SqlitePool, task_id: i64) -> Result<DetailData, String> {
+    let (detail, attachments, activity) = tokio::join!(
+        orbit_core::api::todo_api::get_todo_task_detail(pool, task_id),
+        orbit_core::api::asset_api::get_task_attachments(pool, task_id),
+        orbit_core::api::activity_log_api::list_task_activity(pool, task_id, Some(30)),
+    );
+    Ok(DetailData {
+        task_id,
+        detail: Some(detail.map_err(|e| e.to_string())?),
+        attachments: attachments.map_err(|e| e.to_string())?,
+        activity: activity.unwrap_or_default(),
+    })
+}
+
+pub async fn create_subtask(pool: &SqlitePool, task_id: i64, title: String) -> Result<(), String> {
+    business_api::create_todo_subtask(
+        pool,
+        &orbit_core::models::business::TodoSubtaskCreateInput {
+            task_id,
+            title,
+            position: None,
+            parent_uuid: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn toggle_subtask(pool: &SqlitePool, id: i64, done: bool) -> Result<(), String> {
+    business_api::update_todo_subtask(
+        pool,
+        id,
+        &orbit_core::models::business::TodoSubtaskUpdateInput {
+            title: None,
+            done: Some(if done { 1 } else { 0 }),
+            done_at: Some(if done {
+                Some(Local::now().timestamp_millis())
+            } else {
+                None
+            }),
+            position: None,
+            parent_uuid: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_subtask(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_subtask(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn create_comment(
+    pool: &SqlitePool,
+    task_id: i64,
+    content: String,
+) -> Result<(), String> {
+    business_api::create_todo_comment(
+        pool,
+        &orbit_core::models::business::TodoCommentCreateInput { task_id, content },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_comment(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_comment(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn create_reminder(
+    pool: &SqlitePool,
+    task_id: i64,
+    remind_at: i64,
+) -> Result<(), String> {
+    business_api::create_todo_reminder(
+        pool,
+        &orbit_core::models::business::TodoReminderCreateInput {
+            task_id,
+            remind_at,
+            is_constant: 0,
+            constant_interval_ms: 300_000,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_reminder(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_reminder(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn create_label(
+    pool: &SqlitePool,
+    title: String,
+    hex_color: Option<String>,
+) -> Result<i64, String> {
+    business_api::create_todo_label(
+        pool,
+        &orbit_core::models::business::TodoLabelCreateInput { title, hex_color },
+    )
+    .await
+    .map(|label| label.id)
+    .map_err(|e| e.to_string())
+}
+
+pub async fn update_label(
+    pool: &SqlitePool,
+    id: i64,
+    title: String,
+    hex_color: Option<String>,
+) -> Result<(), String> {
+    business_api::update_todo_label(
+        pool,
+        id,
+        &orbit_core::models::business::TodoLabelUpdateInput {
+            title: Some(title),
+            hex_color,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_label(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_label(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 标签挂卸：`linked` 为当前是否已挂——已挂软删关联，否则新建。
+pub async fn toggle_task_label(
+    pool: &SqlitePool,
+    task_id: i64,
+    label_id: i64,
+    linked: bool,
+) -> Result<(), String> {
+    if !linked {
+        return business_api::create_todo_task_label(
+            pool,
+            &orbit_core::models::business::TodoTaskLabelCreateInput { task_id, label_id },
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    }
+    let Some(row) = business_api::find_todo_task_label(pool, task_id, label_id)
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(());
+    };
+    business_api::delete_todo_task_label(pool, row.id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 复制任务（字段与子任务由 core 克隆，完成态重置）。
+pub async fn duplicate_task(pool: &SqlitePool, id: i64) -> Result<i64, String> {
+    orbit_core::api::todo_api::duplicate_todo_task(pool, id)
+        .await
+        .map(|task| task.id)
+        .map_err(|e| e.to_string())
+}
+
+// ── 项目 / 标签 / 模板 / 筛选器管理 ─────────────────────────────────────────
+
+/// 项目改名 / 改色 / 归档（未传字段不动）。
+pub async fn update_project(
+    pool: &SqlitePool,
+    id: i64,
+    title: Option<String>,
+    hex_color: Option<String>,
+    is_archived: Option<i32>,
+) -> Result<(), String> {
+    business_api::update_todo_project(
+        pool,
+        id,
+        &orbit_core::models::business::TodoProjectUpdateInput {
+            title,
+            description: None,
+            hex_color,
+            sort_order: None,
+            is_archived,
+            parent_uuid: None,
+            review_interval_days: None,
+            review_last_at: None,
+            review_snooze_until: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_project(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::delete_todo_project(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn project_undone_count(pool: &SqlitePool, id: i64) -> Result<i64, String> {
+    business_api::todo_task_overview(
+        pool,
+        &ListFilter {
+            project_ids: Some(vec![id]),
+            done: Some(false),
+            page: 1,
+            page_size: 1,
+            ..Default::default()
+        },
+    )
+    .await
+    .map(|overview| overview.total)
+    .map_err(|e| e.to_string())
+}
+
+pub async fn create_template(
+    pool: &SqlitePool,
+    name: String,
+    payload: String,
+) -> Result<TodoTemplate, String> {
+    orbit_core::api::template_api::create_template(
+        pool,
+        &orbit_core::models::business::TodoTemplateCreateInput {
+            name,
+            payload,
+            sort_order: None,
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub async fn update_template(
+    pool: &SqlitePool,
+    id: i64,
+    name: String,
+    payload: String,
+) -> Result<TodoTemplate, String> {
+    orbit_core::api::template_api::update_template(
+        pool,
+        id,
+        &orbit_core::models::business::TodoTemplateUpdateInput {
+            name: Some(name),
+            payload: Some(payload),
+            sort_order: None,
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_template(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::template_api::delete_template(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn create_saved_filter(
+    pool: &SqlitePool,
+    name: String,
+    conditions: String,
+) -> Result<(), String> {
+    orbit_core::api::saved_filter_api::create_saved_filter(
+        pool,
+        &orbit_core::models::business::TodoSavedFilterCreateInput {
+            name,
+            conditions,
+            sort_order: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_saved_filter(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::saved_filter_api::delete_saved_filter(pool, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ── 附件（内容寻址；二进制只经 core 落盘） ──────────────────────────────────
+
+pub async fn add_attachment_from_path(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    task_id: i64,
+    file_name: String,
+    source_path: PathBuf,
+) -> Result<(), String> {
+    let dir = data_dir.join("attachments").to_string_lossy().into_owned();
+    let mime = mime_for_name(&file_name);
+    orbit_core::api::asset_api::add_task_attachment_from_path(
+        pool,
+        &dir,
+        task_id,
+        &file_name,
+        mime,
+        &source_path,
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn remove_attachment(pool: &SqlitePool, link_id: i64) -> Result<(), String> {
+    orbit_core::api::asset_api::remove_task_attachment(pool, link_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn export_attachment(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    hash: &str,
+    target: &Path,
+) -> Result<(), String> {
+    let dir = data_dir.join("attachments").to_string_lossy().into_owned();
+    orbit_core::api::asset_api::export_task_attachment(pool, &dir, hash, target)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn mime_for_name(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else if lower.ends_with(".md") || lower.ends_with(".txt") {
+        "text/plain"
+    } else {
+        "application/octet-stream"
+    }
+}
+
 pub async fn update_title(pool: &SqlitePool, id: i64, title: String) -> Result<(), String> {
     business_api::update_todo_task(
         pool,
@@ -495,6 +988,478 @@ pub async fn purge_all(pool: &SqlitePool) -> Result<u64, String> {
         .map_err(|e| e.to_string())
 }
 
+// ═════════════════════ 同步 / 备份 / 安全 / 诊断（设置页数据面） ═════════════════════
+
+static SYNC_CRYPTO: OnceLock<orbit_core::sync_crypto::SyncCryptoService> = OnceLock::new();
+static SYNC_ENGINE: OnceLock<orbit_core::cloud_sync::engine::SyncEngine> = OnceLock::new();
+
+/// 进程内同步加密服务单例（Data Key 内存态必须跨命令存活）。
+pub fn sync_crypto(data_dir: &Path) -> orbit_core::sync_crypto::SyncCryptoService {
+    SYNC_CRYPTO
+        .get_or_init(|| orbit_core::sync_crypto::SyncCryptoService::new(data_dir))
+        .clone()
+}
+
+/// 进程内同步引擎单例（互斥锁/取消令牌/状态缓存跨调用持久）。
+pub fn sync_engine(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::cloud_sync::engine::SyncEngine, String> {
+    if let Some(engine) = SYNC_ENGINE.get() {
+        return Ok(engine.clone());
+    }
+    let engine = orbit_core::api::cloud_sync_api::create_engine_noop(
+        pool.clone(),
+        sync_crypto(data_dir),
+        data_dir,
+    );
+    Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
+}
+
+pub async fn sync_config_record(
+    pool: &SqlitePool,
+) -> Result<Option<orbit_core::models::sync_config::SyncConfigRecord>, String> {
+    SyncConfigRepo::new(pool.clone())
+        .get_active_config()
+        .await
+        .map_err(|error| format!("[database] 读取同步配置失败：{error}"))
+}
+
+pub async fn save_sync_config(
+    pool: &SqlitePool,
+    mut input: orbit_core::models::sync_config::SyncConfigSaveInput,
+) -> Result<orbit_core::models::sync_config::SyncConfigRecord, String> {
+    let existing = sync_config_record(pool).await?;
+    if input.id.is_none() {
+        input.id = existing.as_ref().map(|record| record.id);
+    }
+    if input.credential.is_empty() {
+        input.credential = existing
+            .as_ref()
+            .map(|record| record.credential.clone())
+            .unwrap_or_default();
+    }
+    if input.session_token.is_empty() {
+        input.session_token = existing
+            .as_ref()
+            .map(|record| record.session_token.clone())
+            .unwrap_or_default();
+    }
+    SyncConfigRepo::new(pool.clone())
+        .save_config(&input)
+        .await
+        .map_err(|error| format!("[database] 保存同步配置失败：{error}"))
+}
+
+/// 测试连接（不落盘）：validate → 建适配器 → list 探测。
+pub struct ConnectionProbe {
+    pub engine: String,
+    pub endpoint: String,
+    pub bucket: String,
+    pub region: String,
+    pub username: String,
+    pub password: String,
+    pub timeout_secs: i64,
+    pub skip_tls_verify: bool,
+}
+
+pub async fn sync_test_connection(
+    pool: &SqlitePool,
+    probe: ConnectionProbe,
+) -> Result<u32, String> {
+    let engine = probe.engine.to_lowercase();
+    if engine != "webdav" && engine != "s3" {
+        return Err("[config] 不支持的引擎类型，仅支持 webdav/s3".to_string());
+    }
+    let mut username = probe.username.trim().to_string();
+    let mut password = probe.password.trim().to_string();
+    if (username.is_empty() || password.is_empty())
+        && let Some(saved) = sync_config_record(pool).await?
+        && saved.protocol.eq_ignore_ascii_case(&engine)
+    {
+        if username.is_empty() {
+            username = saved.device_id.clone();
+        }
+        if password.is_empty() {
+            password = saved.credential.clone();
+        }
+    }
+    if username.is_empty() || password.is_empty() {
+        return Err("[config] 请填写用户名与密码".to_string());
+    }
+    let config = orbit_core::sync::engine::SyncConfig {
+        adapter_type: engine,
+        endpoint: probe.endpoint.trim().to_string(),
+        bucket: probe.bucket.trim().to_string(),
+        region: probe.region.trim().to_string(),
+        access_key: username,
+        secret_key: password,
+        base_path: String::new(),
+        device_id: "test-device".to_string(),
+        device_name: "test".to_string(),
+        timeout_secs: probe.timeout_secs.max(0) as u64,
+        skip_tls_verify: probe.skip_tls_verify,
+        session_token: String::new(),
+    };
+    orbit_core::sync::engine::validate_config(&config)
+        .map_err(|error| format!("[config] {error}"))?;
+    let adapter = orbit_core::sync::engine::create_adapter(&config)
+        .map_err(|error| format!("[network] {error}"))?;
+    let files = adapter
+        .list_all_files("")
+        .await
+        .map_err(|error| format!("[network] 连接失败: {error}"))?;
+    Ok(files.len() as u32)
+}
+
+/// 断开云同步：软删激活配置 + 清空本地同步账本；保留云端数据与 crypto meta。
+pub async fn sync_disconnect(pool: &SqlitePool, data_dir: &Path) -> Result<(), String> {
+    let repo = SyncConfigRepo::new(pool.clone());
+    if let Some(record) = repo
+        .get_active_config()
+        .await
+        .map_err(|error| format!("[database] 读取配置失败：{error}"))?
+    {
+        repo.soft_delete_config(record.id)
+            .await
+            .map_err(|error| format!("[database] 断开失败：{error}"))?;
+    }
+    orbit_core::cloud_sync::state::SyncStateStore::new(data_dir)
+        .clear()
+        .map_err(|error| format!("[other] 清空同步状态失败：{error}"))?;
+    Ok(())
+}
+
+/// 立即执行一次完整同步；返回可读摘要。
+pub async fn run_sync(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &orbit_core::models::sync_config::SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+    else {
+        return Err("[config] 当前配置不支持云同步（local 引擎）".to_string());
+    };
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::sync_now(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    if result.skipped {
+        return Ok("已有同步在进行，已跳过".to_string());
+    }
+    Ok(format!(
+        "同步完成：推送 {} 个模块 / 拉取 {} 个，附件 +{} / -{}，冲突 {}，耗时 {}ms",
+        result.pushed_modules,
+        result.pulled_modules,
+        result.uploaded_attachments,
+        result.downloaded_attachments,
+        result.conflicts,
+        result.duration_ms
+    ))
+}
+
+pub async fn sync_history(
+    pool: &SqlitePool,
+    scope: &str,
+    limit: i64,
+) -> Result<Vec<orbit_core::models::business::SyncHistory>, String> {
+    orbit_core::api::cloud_sync_api::incremental_history(pool, scope, limit)
+        .await
+        .map_err(|error| format!("[sync] 读取同步历史失败：{error}"))
+}
+
+/// 导出全量备份到本地 `backups/`（可选上传云端副本）；返回 (路径, 字节数)。
+pub async fn backup_export(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    upload_cloud: bool,
+) -> Result<(String, u64), String> {
+    use orbit_core::api::full_sync_backup_api::{self, BackupOrigin};
+    let svc = sync_crypto(data_dir);
+    let cloud_config = if upload_cloud {
+        Some(
+            full_sync_backup_api::get_active_cloud_config_from_db(pool)
+                .await
+                .map_err(|error| format!("[backup] {error}"))?
+                .ok_or_else(|| "[config] 尚未配置云同步，无法上传云端副本".to_string())?,
+        )
+    } else {
+        None
+    };
+    let result = full_sync_backup_api::export_full_sync_backup(
+        pool,
+        data_dir,
+        &svc,
+        BackupOrigin::Manual,
+        cloud_config,
+        upload_cloud,
+    )
+    .await
+    .map_err(|error| format!("[backup] 导出失败：{error}"))?;
+    let path = result
+        .local_path
+        .clone()
+        .unwrap_or(result.file_path.clone());
+    Ok((path, result.file_size))
+}
+
+/// 本地备份列表（最新在前；最多 50 条）。
+pub async fn backup_list(
+    data_dir: &Path,
+) -> Result<Vec<orbit_core::full_sync_backup::backup_repository::BackupEntry>, String> {
+    let mut entries = orbit_core::api::full_sync_backup_api::list_backups(data_dir)
+        .await
+        .map_err(|error| format!("[backup] 列出备份失败：{error}"))?;
+    entries.truncate(50);
+    Ok(entries)
+}
+
+pub async fn backup_prefs(
+    data_dir: &Path,
+) -> Result<orbit_core::full_sync_backup::backup_prefs::BackupPrefs, String> {
+    orbit_core::api::full_sync_backup_api::get_backup_prefs(data_dir)
+        .await
+        .map_err(|error| format!("[backup] 读取备份偏好失败：{error}"))
+}
+
+pub fn save_backup_prefs(
+    data_dir: &Path,
+    prefs: &orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
+) -> Result<(), String> {
+    orbit_core::full_sync_backup::save_prefs(data_dir, prefs)
+        .map_err(|error| format!("[backup] 保存备份偏好失败：{error}"))
+}
+
+/// 从 `.orfullsync` 文件全量恢复；返回 (成功表数, 失败数)。
+pub async fn backup_import(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    path: &Path,
+    ignore_schema_mismatch: bool,
+) -> Result<(i64, i64), String> {
+    let svc = sync_crypto(data_dir);
+    let bytes = std::fs::read(path).map_err(|error| format!("[backup] 读取文件失败：{error}"))?;
+    let result = orbit_core::api::full_sync_backup_api::import_full_sync_backup(
+        pool,
+        &svc,
+        &bytes,
+        ignore_schema_mismatch,
+    )
+    .await
+    .map_err(|error| format!("[backup] 导入失败：{error}"))?;
+    Ok((result.success_count, result.error_count))
+}
+
+pub async fn backup_peek_local(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    path: &Path,
+) -> Result<orbit_core::api::full_sync_backup_api::BackupPreview, String> {
+    let svc = sync_crypto(data_dir);
+    orbit_core::api::full_sync_backup_api::peek_backup_preview_from_path(pool, &svc, path)
+        .await
+        .map_err(|error| format!("[backup] 预览失败：{error}"))
+}
+
+/// 明文导出（JSON / CSV）；`exclude_deleted=false` 时包含墓碑行。
+pub async fn export_plaintext(
+    pool: &SqlitePool,
+    csv: bool,
+    exclude_deleted: bool,
+) -> Result<orbit_core::api::plaintext_export_api::PlaintextExportResult, String> {
+    let result = if csv {
+        orbit_core::api::plaintext_export_api::export_plaintext_csv(pool, exclude_deleted).await
+    } else {
+        orbit_core::api::plaintext_export_api::export_plaintext_json(pool, exclude_deleted).await
+    };
+    result.map_err(|error| format!("[export] 明文导出失败：{error}"))
+}
+
+/// 导出 ICS（RFC 5545 VTODO）：返回 (内容, 建议文件名, 字节数)。
+pub async fn export_ics(pool: &SqlitePool) -> Result<(String, String, usize), String> {
+    let result = orbit_core::api::ics_export_api::export_ics(pool)
+        .await
+        .map_err(|error| format!("[export] ICS 导出失败：{error}"))?;
+    let len = result.content.len();
+    Ok((result.content, result.suggested_filename, len))
+}
+
+pub async fn preview_csv_import(
+    content: &str,
+    preset: &str,
+) -> Result<orbit_core::api::csv_import_api::CsvImportPreview, String> {
+    if preset == "ics" {
+        use orbit_core::api::csv_import_api::{CsvImportPreview, CsvImportStats};
+        let mut stats = CsvImportStats::default();
+        let mapped = orbit_core::api::ics_import_api::map_ics_rows(content)
+            .map_err(|error| format!("[import] ICS 解析失败：{error}"))?;
+        let mut rows = Vec::new();
+        for row in mapped {
+            if row.skip_reason.is_some() {
+                stats.skipped += 1;
+            } else {
+                stats.success += 1;
+            }
+            if rows.len() < 50 {
+                rows.push(row);
+            }
+        }
+        return Ok(CsvImportPreview {
+            preset: "ics".to_string(),
+            rows,
+            stats,
+        });
+    }
+    orbit_core::api::csv_import_api::preview_csv_import(content, preset, 50)
+        .await
+        .map_err(|error| format!("[import] CSV 解析失败：{error}"))
+}
+
+pub async fn execute_csv_import(
+    pool: &SqlitePool,
+    content: &str,
+    preset: &str,
+) -> Result<orbit_core::api::csv_import_api::CsvImportStats, String> {
+    orbit_core::api::csv_import_api::execute_csv_import(pool, content, preset)
+        .await
+        .map_err(|error| format!("[import] CSV 导入失败：{error}"))
+}
+
+pub async fn diagnostics(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::api::diagnostics_api::DiagnosticsSnapshot, String> {
+    let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
+    orbit_core::api::diagnostics_api::diagnostics_snapshot(pool, &attachments)
+        .await
+        .map_err(|error| format!("[diagnostics] {error}"))
+}
+
+pub async fn db_maintenance(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::api::db_maintenance_api::DbMaintenanceResult, String> {
+    let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
+    orbit_core::api::db_maintenance_api::db_maintenance(pool, &attachments)
+        .await
+        .map_err(|error| format!("[maintenance] {error}"))
+}
+
+pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {
+    orbit_core::api::trash_api::get_trash_retention_days(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn set_trash_retention_days(pool: &SqlitePool, days: i64) -> Result<(), String> {
+    orbit_core::api::trash_api::set_trash_retention_days(pool, days)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn digest_prefs(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::digest_api::DigestPrefs, String> {
+    orbit_core::api::digest_api::digest_prefs(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn set_digest_prefs(
+    pool: &SqlitePool,
+    enabled: bool,
+    hour: i64,
+    minute: i64,
+) -> Result<(), String> {
+    orbit_core::api::digest_api::set_digest_prefs(pool, enabled, hour, minute)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn holiday_meta(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::holiday_api::HolidayMeta, String> {
+    orbit_core::api::holiday_api::holiday_meta(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 首次设置主密码（迁移为 SQLCipher 后连接池关闭，调用方须提示重启）。
+pub async fn setup_master_password(
+    pool: &SqlitePool,
+    dir: &Path,
+    password: &str,
+) -> Result<(), String> {
+    use orbit_core::crypto::master_auth::{db_key_to_hex, init_master_auth};
+    use orbit_core::db::{lifecycle, migrate};
+    if lifecycle::has_master_auth(dir) {
+        return Err("已设置主密码，请使用「修改主密码」".to_string());
+    }
+    if password.len() < 8 {
+        return Err("主密码至少 8 位".to_string());
+    }
+    let (meta, db_key) = init_master_auth(password).map_err(|error| error.to_string())?;
+    let db_path = lifecycle::db_path(dir);
+    migrate::migrate_to_encrypted(pool, &db_path, &db_key_to_hex(&db_key))
+        .await
+        .map_err(|error| format!("数据库加密迁移失败：{error}"))?;
+    pool.close().await;
+    migrate::finalize_encrypted_migration(&db_path)
+        .map_err(|error| format!("加密库文件替换失败：{error}"))?;
+    lifecycle::save_master_auth(dir, &meta).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// 清除主密码（迁移为明文后连接池关闭，调用方须提示重启）。
+pub async fn clear_master_password(
+    pool: &SqlitePool,
+    dir: &Path,
+    password: &str,
+) -> Result<(), String> {
+    use orbit_core::crypto::master_auth::verify_master_auth;
+    use orbit_core::db::{lifecycle, migrate};
+    let meta = lifecycle::load_master_auth(dir)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "未设置主密码".to_string())?;
+    if !verify_master_auth(password, &meta) {
+        return Err("[password] 主密码错误".to_string());
+    }
+    let db_path = lifecycle::db_path(dir);
+    migrate::migrate_to_plaintext(pool, &db_path)
+        .await
+        .map_err(|error| format!("数据库解密迁移失败：{error}"))?;
+    pool.close().await;
+    migrate::finalize_migration(&db_path)
+        .map_err(|error| format!("明文库文件替换失败：{error}"))?;
+    lifecycle::clear_master_auth(dir).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// 修改主密码（DB Key 不变，仅重新包装）。
+pub fn change_master_password(
+    dir: &Path,
+    old_password: &str,
+    new_password: &str,
+) -> Result<(), String> {
+    use orbit_core::crypto::master_auth::change_master_auth_password;
+    let meta = lifecycle::load_master_auth(dir)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "未设置主密码".to_string())?;
+    let (new_meta, _) = change_master_auth_password(old_password, new_password, &meta)
+        .map_err(|error| error.to_string())?;
+    lifecycle::save_master_auth(dir, &new_meta).map_err(|error| error.to_string())
+}
+
 /// 单例 runtime：UI 与后台任务共用（GPUI 同口径）。
 pub fn new_runtime() -> Arc<Runtime> {
     Arc::new(
@@ -540,4 +1505,82 @@ pub fn attachments_dir(data_dir: &Path) -> PathBuf {
 pub fn visible_task_count(rx: &Receiver<Msg>) -> usize {
     let _ = rx;
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbit_core::api::business_api;
+    use orbit_core::models::business::TodoTaskCreateInput;
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("orbit-rune-svc-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp data dir");
+        dir
+    }
+
+    fn runtime() -> Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    }
+
+    #[test]
+    fn plaintext_boot_loads_snapshot_and_aux_projections() {
+        let dir = unique_dir("plain");
+        let rt = runtime();
+        let db = lifecycle::db_path(&dir);
+        let pool = rt
+            .block_on(init_pool_unencrypted(&db))
+            .expect("init plaintext pool");
+        let task = rt
+            .block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: "R2 测试任务".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("seed task");
+        let label = rt
+            .block_on(create_label(
+                &pool,
+                "工作".to_string(),
+                Some("#3b82f6".into()),
+            ))
+            .expect("label");
+        rt.block_on(toggle_task_label(&pool, task.id, label, false))
+            .expect("attach label");
+        rt.block_on(create_subtask(&pool, task.id, "子任务一".to_string()))
+            .expect("subtask");
+        rt.block_on(create_comment(&pool, task.id, "评论一".to_string()))
+            .expect("comment");
+        rt.block_on(create_reminder(
+            &pool,
+            task.id,
+            local_today_zero() + 3_600_000,
+        ))
+        .expect("reminder");
+
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        assert_eq!(snapshot.all, 1);
+        assert_eq!(snapshot.labels.len(), 1);
+        assert!(snapshot.task_label_index.contains_key(&task.id));
+        assert!(snapshot.reminder_task_ids.contains(&task.id));
+        assert!(snapshot.open_subtask_task_ids.contains(&task.id));
+        assert_eq!(snapshot.task_by_id.get(&task.id), Some(&0));
+
+        let detail = rt.block_on(load_detail(&pool, task.id)).expect("detail");
+        let detail = detail.detail.expect("task detail");
+        assert_eq!(detail.subtasks.len(), 1);
+        assert_eq!(detail.comments.len(), 1);
+        assert_eq!(detail.reminders.len(), 1);
+        assert_eq!(detail.labels.len(), 1);
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
