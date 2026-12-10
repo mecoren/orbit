@@ -7239,10 +7239,10 @@ impl OrbitApp {
 
         // 已归档项目（Tauri `project-sidebar.tsx` 同款）：仅非空时渲染；
         // 默认收起，展开后行可选中读任务，行尾/右键可恢复。
-        let archived: Vec<TodoProject> = self
+        let archived: &[TodoProject] = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.archived_projects.clone())
+            .map(|snapshot| snapshot.archived_projects.as_slice())
             .unwrap_or_default();
         if !archived.is_empty() {
             let open = self.archived_open;
@@ -7286,7 +7286,7 @@ impl OrbitApp {
                     .into_any_element(),
             );
             if open {
-                for project in &archived {
+                for project in archived {
                     children.push(self.archived_project_row(&p, project, cx));
                 }
             }
