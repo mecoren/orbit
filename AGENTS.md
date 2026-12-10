@@ -143,10 +143,10 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 
 ## GPUI 桌面壳（apps/desktop-gpui）
 
-- **独立 Cargo workspace**（包名 `orbit-gpui`，不进根 workspace/CI）：gpui-kit `=0.12.0` + vendor `gpui-pre 0.3.15`（Argus 同版补丁集）+ 目录级 Rust 1.100。
-- 构建/验收：`cd apps/desktop-gpui` 后 `build_gpui.bat check|build|build --release|test --test pure_logic`；截图 `scripts/capture-screens.ps1`、几何 `node scripts/check-geometry.mjs`、性能 `scripts/perf-probe.ps1`。
+- **独立 Cargo workspace**（包名 `orbit-gpui`，不进根 workspace；CI 走独立 `gpui-shell` job）：gpui-kit `=0.12.0` + vendor `gpui-pre 0.3.15`（Argus 同版补丁集）+ 目录级 Rust 1.100。
+- 构建/验收：`cd apps/desktop-gpui` 后 `build_gpui.bat check|build|build --release|test --test pure_logic`；截图 `scripts/capture-screens.ps1`、几何 `node scripts/check-geometry.mjs`、性能 `scripts/perf-probe.ps1`；安装包 `powershell -File scripts/build-installer.ps1`（`-Replace` 为覆盖 Tauri 主程序模式）。
 - **口径**：信息架构与功能面取 Tauri 桌面版；共享组件几何/材质/动效/性能架构取本地 Argus 源码；壳层冲突项按 `docs/18o` §2.3 裁决。
-- 当前状态源与剩余边界：`docs/18r-gpui-final-gaps.md`；历史批次见 `docs/18`–`18q`。
+- 当前状态源：`docs/18u-gpui-p2-zero.md`（P2 长尾）与 `docs/18v-gpui-productionization.md`（CI/安装包/独立更新链）；历史批次见 `docs/18`–`18t`。
 - 改 UI 后必须跑 check/clippy/fmt + `pure_logic` + geometry；视觉变更用截图脚本留证，不手改单张基线图。
 
 ## 版本发布与更新流程（改版本号时自动执行）
