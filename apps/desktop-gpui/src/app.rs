@@ -6093,6 +6093,13 @@ impl OrbitApp {
             return;
         }
         let now = self.now_ms();
+        // P7：只有改变聚合口径的字段才重算计数/逾期边界；标题、描述、优先级、
+        // 状态、位置等纯字段写在 50k 库上不再各自触发两趟全表扫描。
+        let counts_dirty = input.done.is_some()
+            || input.due_date.is_some()
+            || input.project_id.is_some()
+            || input.is_favorite.is_some();
+        let boundary_dirty = input.done.is_some() || input.due_date.is_some();
         {
             let Some(snapshot) = self.snapshot.as_mut() else {
                 return;
@@ -6156,9 +6163,13 @@ impl OrbitApp {
             if !changed {
                 return;
             }
-            snapshot.recompute_counts();
-            self.next_overdue_ms
-                .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+            if counts_dirty {
+                snapshot.recompute_counts();
+            }
+            if boundary_dirty {
+                self.next_overdue_ms
+                    .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+            }
         }
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
         {
