@@ -1633,3 +1633,18 @@ fn scheduled_toast_datetime_and_xml() {
     assert!(xml.contains("买 &lt;牛奶&gt;"));
     assert!(xml.contains("scenario=\"reminder\""));
 }
+
+/// 时分输入（Tauri `TimeHMSelect` 同口径）：清洗/钳制/补零。
+#[test]
+fn time_unit_parse_and_format() {
+    assert_eq!(logic::sanitize_time_digits("1a2b3"), "12");
+    assert_eq!(logic::sanitize_time_digits(" 07 "), "07");
+    assert_eq!(logic::sanitize_time_digits(""), "");
+    assert_eq!(logic::parse_time_unit("", 23, 18), 18);
+    assert_eq!(logic::parse_time_unit("9", 23, 0), 9);
+    assert_eq!(logic::parse_time_unit("99", 23, 0), 23);
+    assert_eq!(logic::parse_time_unit("60", 59, 0), 59);
+    assert_eq!(logic::parse_time_unit("abc", 23, 5), 5);
+    assert_eq!(logic::format_time_unit(7), "07");
+    assert_eq!(logic::format_time_unit(23), "23");
+}

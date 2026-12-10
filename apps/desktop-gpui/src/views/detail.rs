@@ -407,8 +407,13 @@ struct DetailBundle {
 /// 关联类型中文标签（与 Tauri 任务详情 RELATION_TYPE 同表）。
 fn relation_type_label(kind: &str) -> &'static str {
     match kind {
+        "subtask" => "子任务",
         "blocks" => "阻塞",
         "blocked_by" => "被阻塞",
+        "duplicates" => "重复于",
+        "duplicated_by" => "重复项",
+        // `related` 是 2026-10 前移动端旧写入值的兼容别名（Tauri 同表）。
+        "relates_to" | "related" => "关联",
         _ => "关联",
     }
 }

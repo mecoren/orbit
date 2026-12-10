@@ -469,6 +469,8 @@ pub struct SettingsPage {
     interval_input: Entity<InputState>,
     /// 同步密码 / 主密码输入。
     sync_password: Entity<InputState>,
+    /// 首次设置同步密码的二次确认（Tauri `sync-section.tsx` 同口径）。
+    sync_confirm_password: Entity<InputState>,
     old_password: Entity<InputState>,
     new_password: Entity<InputState>,
     confirm_password: Entity<InputState>,
@@ -545,7 +547,12 @@ impl SettingsPage {
         });
         let sync_password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("同步密码")
+                .placeholder("同步密码（至少 6 位）")
+                .masked(true)
+        });
+        let sync_confirm_password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("再次输入同步密码")
                 .masked(true)
         });
         let sync_old_password = cx.new(|cx| {
@@ -555,7 +562,7 @@ impl SettingsPage {
         });
         let sync_new_password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("新同步密码")
+                .placeholder("新同步密码（至少 6 位）")
                 .masked(true)
         });
         let old_password = cx.new(|cx| {
@@ -565,7 +572,7 @@ impl SettingsPage {
         });
         let new_password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("新主密码（至少 8 位）")
+                .placeholder("新主密码（至少 4 位）")
                 .masked(true)
         });
         let section_search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置…"));
@@ -668,6 +675,7 @@ impl SettingsPage {
             sync_on_change: false,
             skip_tls_verify: false,
             sync_password,
+            sync_confirm_password,
             old_password,
             new_password,
             confirm_password,
@@ -2297,6 +2305,21 @@ impl SettingsPage {
             return;
         }
         let has_password = crypto.has_sync_password();
+        // Tauri `sync-section.tsx` 同口径：首次设置要求 ≥6 位且两次输入一致；
+        // 已设置后的解锁只校验非空（旧密码可能更短，不能拦门）。
+        if !has_password {
+            if password.chars().count() < 6 {
+                self.sync_message = Some("同步密码至少 6 位".into());
+                cx.notify();
+                return;
+            }
+            let confirm = self.sync_confirm_password.read(cx).value().to_string();
+            if confirm != password {
+                self.sync_message = Some("两次输入的同步密码不一致".into());
+                cx.notify();
+                return;
+            }
+        }
         let engine = self.engine.clone();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -2373,6 +2396,12 @@ impl SettingsPage {
         let new_password = self.sync_new_password.read(cx).value().to_string();
         if old_password.is_empty() || new_password.is_empty() {
             self.sync_message = Some("请填写当前与新同步密码".into());
+            cx.notify();
+            return;
+        }
+        // Tauri `sync-section.tsx:512`：新同步密码至少 6 位（按钮同口径禁用）。
+        if new_password.chars().count() < 6 {
+            self.sync_message = Some("新同步密码至少 6 位".into());
             cx.notify();
             return;
         }
@@ -3183,8 +3212,8 @@ impl SettingsPage {
         let old = self.old_password.read(cx).value().to_string();
         let new = self.new_password.read(cx).value().to_string();
         let confirm = self.confirm_password.read(cx).value().to_string();
-        if new.len() < 8 {
-            self.sync_message = Some("新密码至少 8 位".into());
+        if new.len() < 4 {
+            self.sync_message = Some("新密码至少 4 位".into());
             cx.notify();
             return;
         }
@@ -3220,8 +3249,8 @@ impl SettingsPage {
         };
         let password = self.new_password.read(cx).value().to_string();
         let confirm = self.confirm_password.read(cx).value().to_string();
-        if password.len() < 8 {
-            self.sync_message = Some("主密码至少 8 位".into());
+        if password.len() < 4 {
+            self.sync_message = Some("主密码至少 4 位".into());
             cx.notify();
             return;
         }
@@ -7002,6 +7031,17 @@ impl SettingsPage {
                         }),
                 ),
             )
+            // 首次设置需要二次确认（Tauri 设置同步密码同口径）；解锁路径不显示。
+            .when(!has_password, |card| {
+                card.child(self.input_row(
+                    p,
+                    "确认密码",
+                    &self.sync_confirm_password,
+                    false,
+                    window,
+                    cx,
+                ))
+            })
             .child(
                 row_frame(p, false).child(label_cell(p, "修改同步密码")).child(
                     div()

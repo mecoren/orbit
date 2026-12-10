@@ -1687,3 +1687,27 @@ pub fn text_likely_truncated(text: &str, width: f32, font_size: f32) -> bool {
         .sum();
     estimate > (width - 8.).max(1.)
 }
+
+/// 时分输入清洗：只留数字，最多两位（Tauri `sanitizeTimeDigits` 同口径）。
+pub fn sanitize_time_digits(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| ch.is_ascii_digit())
+        .take(2)
+        .collect()
+}
+
+/// 时分输入提交：空草稿回退 `fallback`；否则钳制到 `[0, max]`。
+///
+/// 与 Tauri `clampTimeUnit` 同口径：非数字串按空草稿处理，越界值钳到端点。
+pub fn parse_time_unit(raw: &str, max: u32, fallback: u32) -> u32 {
+    let digits = sanitize_time_digits(raw);
+    if digits.is_empty() {
+        return fallback.min(max);
+    }
+    digits.parse::<u32>().unwrap_or(0).min(max)
+}
+
+/// 时分展示：两位补零。
+pub fn format_time_unit(value: u32) -> String {
+    format!("{value:02}")
+}
