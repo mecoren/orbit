@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### 新增：Rune 桌面壳立项（apps/desktop-rune，2026-12-10）
+
+计划与基线：[`docs/19_rune-desktop-plan.md`](docs/19_rune-desktop-plan.md)。用
+Rune + Rune Kit（`dev` rev `4b25a52`，2026-12-10 最新）在独立 workspace 复刻桌面端：
+完成判据 R-O1–R-O8、架构决策 R1–R11、P0–P8 阶段计划；信息架构/功能面取 Tauri 版，
+组件几何/材质/动效/性能架构以 GPUI 壳（Argus 基线）为 1:1 参照；数据直连
+`orbit-core`，与双壳共用同一库与备份/同步目录。P1 起按阶段提交。
+
 ### 新增：GPUI 18w 残余清零——弹层懒创建/设置数据行/可访问性（2026-12-10）
 
 计划与逐项证据：[`docs/18w-gpui-residual-close.md`](docs/18w-gpui-residual-close.md)。

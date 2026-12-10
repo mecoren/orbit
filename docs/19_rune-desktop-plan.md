@@ -1,0 +1,295 @@
+# 19 Rune 桌面壳全量复刻计划（apps/desktop-rune）
+
+> 状态：**进行中**（2026-12-10 立项，T0 = 2026-12-10 22:30）。
+> 目标一句话：在 `apps/desktop-rune/` 用 **Rune + Rune Kit**（2026-12-10 `dev` 最新技术，
+> rev `4b25a52`）复刻 Orbit 桌面端。信息架构与功能面以本仓 **Tauri 桌面版**为准，
+> 共享组件几何/材质/动效/交互语义/性能架构以 **GPUI 壳**（`apps/desktop-gpui`，其视觉
+> 基线为本地 `D:\DevTools\project\Argus`）为 1:1 基准；最终产出可直接启动、可日常使用
+> 的 `orbit-rune.exe`。
+>
+> 本文件 = 总计划、完成判据与逐阶段状态的唯一真相源。配套台账：
+> - [`18a-1`](18a-1-ui-parity-inventory-shell.md) 壳层/浮层/系统集成全量清单
+> - [`18a-2`](18a-2-ui-parity-inventory-content.md) 内容页全量清单
+> - [`18a-3`](18a-3-ui-parity-inventory-settings.md) 设置/关于/同步/解锁页全量清单
+> - [`18c-backend-service-map.md`](18c-backend-service-map.md) Tauri 命令 → 服务层映射
+> - [`18-gpui-full-plan.md`](18-gpui-full-plan.md) GPUI 复刻的架构决策（A1–A13 本计划沿用）
+
+---
+
+## 0. 完成判据（Oracle，逐条举证）
+
+| # | 判据 | 验证方式 |
+| --- | --- | --- |
+| R-O1 | 编译与静态检查全绿 | `cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 退出码 0 |
+| R-O2 | 单元/无头测试全绿且只增不减 | `cargo test` ≥ 本计划登记数；`rune::Runtime` 无头用例覆盖壳层与首屏 |
+| R-O3 | 可直接启动 | `cargo build` 产出 `orbit-rune.exe`；`--snap`/`--tree` 能出帧；真实窗口能打开并渲染首屏 |
+| R-O4 | 视觉 1:1 | 1280×832、亮/暗主题：标题栏 48、动作行 32（上/下各 6）、侧栏 184/48、状态栏 31、卡片圆角 8、行高 30、字号 13、色值取 `Palette` 全集；关键几何有 headless 断言，截图与 GPUI 版并排目检 |
+| R-O5 | 功能面可用 | 侧栏 8 快捷视图 + 项目树 + 筛选器 + 回顾 + 回收站/统计/设置；列表/表格/看板/日历/矩阵；新建/快速添加/详情编辑/勾选完成/收藏/我的一天/删除撤销；搜索与命令面板；设置页核心分区 |
+| R-O6 | 数据单一真源 | 直连 `crates/orbit-core`，与 Tauri/GPUI 壳共用同一 SQLCipher 数据库、同一 `master_auth.json`、同一备份/同步目录；交错启动不丢数据 |
+| R-O7 | 性能达标 | 20k 任务首帧 ≤ 400ms、滚动 p95 ≤ 2ms；50k 任务可开（虚拟窗），内存与 GPUI 同量级；数据由 `perf-metrics` 同口径数据集复算 |
+| R-O8 | 工程收口 | 每阶段独立 commit 进 `main`；`CHANGELOG`/文档同步；`git status --short` 干净（并发会话 WIP 除外） |
+
+**诚实边界**：Rune 为 pre-release，个别系统集成（托盘/全局热键/通知/单实例/自动更新）
+按阶段 P7 评估；Rune 原生提供者（`rune::tray`、`rune::shortcuts`、`rune::notify`）能覆盖
+多少即接多少，不足部分在 §6 差异登记，不以「自造业务层」绕过 core 边界。
+
+---
+
+## 1. 技术基线与关键决策
+
+### 1.1 基线
+
+| 维度 | 取值 |
+| --- | --- |
+| 框架 | Rune `dev` rev `4b25a52be5f39de2926c7fb14d56c781a308efaa`（2026-12-10 最新） |
+| 组件 | `rune-kit`（`rune-kit-core` 全量组件 + `studio`） |
+| 工具链 | Rust `1.99.1`（Rune `rust-toolchain.toml`；本机已装） |
+| 窗口 | 1280×832 / min 900×600；`Titlebar::new(48)` 自绘标题栏；Windows `WindowBackdrop::Mica`（`ORBIT_OPAQUE_WINDOW=1` 可关） |
+| 数据 | `orbit-core` path 依赖；SQLCipher `orbit.db`；数据目录 `cn.wait.orbit`（debug `cn.wait.orbit.dev`，`ORBIT_DATA_DIR` 可覆盖） |
+| 异步 | 进程内单例 tokio runtime（multi-thread，与 GPUI `service.rs` 同口径）；结果 `AppHandle::update` 回 UI；禁止 UI 线程 `block_on` |
+| 主题 | `Palette` 逐字移植 `apps/desktop-gpui/src/theme.rs`（值来自 Argus `theme.json`）；`Kit::neutral(dark)` + 语义 token 覆写 |
+
+### 1.2 架构决策
+
+| # | 决策 | 理由 |
+| --- | --- | --- |
+| R1 | `apps/desktop-rune/` 为**独立 Cargo workspace**（包名 `orbit-rune`），不进根 workspace | Rune 依赖图（wgpu/parley/winit fork）与根 CI 解耦；与 `desktop-gpui` 同构 |
+| R2 | 依赖仅 `rune` + `rune-kit`；**不直接依赖** `rune-core`/`rune-kit-core`/`gpui` | Rune 的 `rune` crate 重导出底层，单一入口避免版本分叉 |
+| R3 | Rune 与 patch 全部 pin 同一 git rev（`winit`/`sctk-adwaita`/`parley_engine`/`wgpu-hal`/`naga`） | Rune 官方要求；`Cargo.lock` 固定 |
+| R4 | 直连 `orbit-core`，**不提供 Tauri command 兼容层**；服务层逐函数调 core | 业务下沉 core 是仓库铁律 |
+| R5 | 壳层几何逐项照 `apps/desktop-gpui`：标题栏 48、动作行 32（上下 6）、侧栏 184（rail 48）、状态栏 31、卡片 8、行高 30 | 视觉基线 = Argus；Rune 只是渲染器 |
+| R6 | 设计令牌/原语层 `src/ui/`；页面只依赖原语 + rune-kit | 避免散落魔法值，便于按台账统一改视觉 |
+| R7 | 状态与数据分离：`src/state.rs` 管 UI 状态，`src/service.rs` 管 DB/同步/备份 | 业务规则不进 UI，可无头测试 |
+| R8 | 列表一律走 `El::virtual_rows`（含分组头拍平的扁平行表）；`rune::memo`/`Selector` 缓存派生数据 | 50k 行不整树渲染；与 Argus 虚拟化口径一致 |
+| R9 | 动效只用 Rune 解析弹簧（`Spring`）与既有 `motion` token；时长映射 167/250ms，减少动效跟随系统 | Rune 的弹簧不会「重跑 view」，性能路径正确 |
+| R10 | 截图/基线输出 `docs/screenshots/rune/`（gitignore），不入库 | 遵循仓库「测试截图不入库」口径 |
+| R11 | 开发期依赖源可用本地 Rune checkout 走 path 镜像；**提交的清单**用 git rev | 本机 GitHub 网络不稳时的可复现兜底，见 §5 |
+
+### 1.3 目标模块结构
+
+```text
+apps/desktop-rune/
+  Cargo.toml                 # [workspace] + rune/rune-kit git rev + orbit-core path + [patch.crates-io]
+  .cargo/config.toml         # git-fetch-with-cli（Rune 官方推荐，弱网可重试）
+  rune.toml                  # rune dev 热补丁路径（view/shell 模块）
+  src/main.rs                # App::new(AppSpec).titlebar(48).window_backdrop(Mica).run()
+  src/lib.rs                 # 模块导出 + 无头测试装配
+  src/app.rs                 # 根视图：启动门控 + 壳布局 + 页面路由 + 全局浮层
+  src/theme.rs               # Palette（亮/暗）、字体、派生色、优先级色
+  src/ui/
+    mod.rs / tokens.rs       # 几何/字号/圆角/间距常量（照 GPUI ui/tokens.rs）
+    icons.rs                 # lucide 图标常量（SVG path，Rune Icon）
+    widgets.rs               # icon_button / nav_row / checkbox / pill / kbd / card / ...
+    shell.rs                 # 标题栏、状态栏、侧栏行、动作行
+  src/state.rs               # UI 状态 + 视图模式 + 筛选/排序/选择
+  src/service.rs             # tokio runtime、数据目录、池、解锁、首屏快照、CRUD
+  src/views/
+    list.rs / table.rs / kanban.rs / calendar.rs / matrix.rs
+    detail.rs / create.rs / search.rs / command.rs / settings.rs / stats.rs / trash.rs
+  tests/pure_logic.rs        # 纯函数（排序/分桶/日期/筛选/快速添加解析）
+  tests/shell_geometry.rs    # Runtime 无头壳层几何
+```
+
+---
+
+## 2. 阶段计划（T0 = 2026-12-10 22:30）
+
+| 阶段 | 时间窗 | 交付物 | 验证 | 提交 |
+| --- | --- | --- | --- | --- |
+| P0 计划与基线 | T0–T0+0.5h | 本文件；docs 索引/CHANGELOG 登记；依赖源侦察结论 | 文档齐；`git status` 核对 | `docs(rune): 19 Rune 桌面壳计划与基线` |
+| P1 骨架与构建 | T0+0.5h–T0+2.5h | workspace/依赖 pin；主窗口 1280×832 + Mica + 48 标题栏带；`theme.rs` 全量 Palette；最小首屏 | `cargo check` 0；窗口能开；`--snap` 出帧 | `feat(rune): 桌面壳骨架与设计令牌` |
+| P2 原语层 | T0+2.5h–T0+4.5h | tokens/icons/widgets/shell 原语（按钮/图标钮/勾选/胶囊/键帽/卡片/状态栏） | `cargo test` 无头几何；clippy/fmt 0 | `feat(rune): 原语层与图标集` |
+| P3 壳层装配 | T0+4.5h–T0+6.5h | 标题栏（品牌/搜索/动作/窗控）＋侧栏（视图/筛选器/项目/底部）＋动作行＋状态栏＋页面路由 | 1280×832 下 48/32/184/31/709 几何断言；截图并排 | `feat(rune): 壳层布局与导航` |
+| P4 数据服务层 | T0+6.5h–T0+9h | 数据目录/解锁/池/首屏快照/保持会话；CRUD（勾选/完成/新建/收藏/我的一天/删除/恢复）；db-change 订阅 | 接真实库启动；勾选后重启仍在；双壳交错启动 | `feat(rune): orbit-core 服务层与首屏快照` |
+| P5 列表主视图 | T0+9h–T0+12h | 列表/表格切换、分组头、虚拟滚动、行内动作、快速添加、详情面板（标题/描述/日期/优先级/项目/标签/子任务/评论） | 20k 任务滚动 p95 ≤2ms；勾选/编辑/删除走通；几何对齐 | `feat(rune): 任务列表与详情面板` |
+| P6 其余视图 | T0+12h–T0+16h | 看板/日历（月/周/年）/矩阵/统计/回收站/搜索/命令面板/设置页核心分区/关于 | 各页可开、无空壳；日历今天/选中态；统计聚合真实数据 | `feat(rune): 看板日历统计与设置` |
+| P7 交互与系统集成 | T0+16h–T0+19h | 快捷键（Ctrl+N/F/K/Z/1-8）、右键菜单、提示、Toast/撤销、托盘/热键/通知（Rune 原生照接） | 快捷键手册全过；删除可撤销；托盘退出/唤起 | `feat(rune): 快捷键与系统集成` |
+| P8 性能与终验 | T0+19h–T0+22h | 20k/50k 性能数据、全部测试、截图、release、文档收口 | R-O1–R-O8 全绿；两遍复跑 | `docs(rune): 19 终验证据与收口` |
+
+> 时间窗是执行顺序与预算，不是对用户的交付承诺；每阶段结束以「验证通过 + commit」
+> 为推进条件，未通过不进入下一阶段（goal-loop 红线）。
+
+---
+
+## 3. 功能面对照（最小完整集）
+
+> 逐项状态在 P5/P6 完成后回填本表，`✅` 必须能指到代码符号；不允许「占位页」。
+
+### 3.1 壳层
+
+| 项 | 落点 | 状态 |
+| --- | --- | --- |
+| 48 标题栏：品牌 184 / 居中搜索 / 同步/刷新/主题/侧栏 / 窗控 | `ui/shell.rs::titlebar` | ⬜ |
+| 32 动作行：新建 / 模板 / 视图分段 5 档 / 详情开关 / 更多 | `app.rs::page_bar` | ⬜ |
+| 184 侧栏：8 快捷视图 / 回顾 / 筛选器 / 项目树 / 未分组 / 已归档 / footer 4 行 | `ui/shell.rs::sidebar` | ⬜ |
+| 48 rail：图标列 + 展开钮 | `ui/shell.rs::sidebar_rail` | ⬜ |
+| 31 状态栏：版本/任务/未完成/已完成/今日/回收站 + 本地优先/主题/加密徽标 | `ui/shell.rs::status_bar` | ⬜ |
+| 页面过渡 24px 上滑 / 167ms | `app.rs::page_enter` | ⬜ |
+
+### 3.2 内容页
+
+| 项 | 落点 | 状态 |
+| --- | --- | --- |
+| 列表：分组头（逾期/今天/明天/本周/以后/无日期/已完成）、完成日头、行内元信息 | `views/list.rs` | ⬜ |
+| 表格：6 列 + 列宽拖拽 + 行尾动作 | `views/table.rs` | ⬜ |
+| 看板：按项目/标签/优先级分组、列宽 280、卡片 | `views/kanban.rs` | ⬜ |
+| 日历：月/周/时间轴/年/议程 五档 | `views/calendar.rs` | ⬜ |
+| 矩阵：四象限 | `views/matrix.rs` | ⬜ |
+| 详情抽屉：348 宽、标题/描述/属性/子任务/评论/附件入口 | `views/detail.rs` | ⬜ |
+| 新建抽屉：模板/项目/日期/优先级/标签 | `views/create.rs` | ⬜ |
+| 统计：指标卡/完成趋势/热力图/项目分布 | `views/stats.rs` | ⬜ |
+| 回收站：行 30、恢复/彻底删除/清空 | `views/trash.rs` | ⬜ |
+| 搜索：全局搜索面板；命令面板 Ctrl+K | `views/search.rs` / `views/command.rs` | ⬜ |
+| 设置：通用/外观/待办/日历/同步/备份/通知/快捷键/模板/诊断/关于 | `views/settings.rs` | ⬜ |
+| 解锁页：主密码输入 + 初始化 | `app.rs::unlock` | ⬜ |
+
+### 3.3 数据与交互
+
+| 项 | 落点 | 状态 |
+| --- | --- | --- |
+| 首屏快照与 7 路计数（全部/未完成/已完成/今天/近7天/收藏/项目未完成） | `service.rs::load_snapshot` | ⬜ |
+| 勾选/取消完成（重复任务派生新行由 core 生成） | `service.rs::complete_task` | ⬜ |
+| 新建/编辑/删除/恢复/彻底删除/清空 | `service.rs` | ⬜ |
+| 我的一天 / 收藏 / 优先级 / 截止日期 | `service.rs` | ⬜ |
+| 快速添加自然语言（今天/明天/周X/优先级/项目/标签） | `views/list.rs::quick_add_parse` | ⬜ |
+| db-change → 缓存失效（事件总线订阅） | `service.rs::subscribe_events` | ⬜ |
+| Undo 栈（完成/删除/移动，Toast 5s） | `state.rs::undo` | ⬜ |
+| 快捷键：Ctrl+N/F/K/Z、1-8 视图、Esc 关浮层、Delete | `app.rs::on_key` | ⬜ |
+
+---
+
+## 4. 视觉与几何基线（取自 GPUI/Argus）
+
+### 4.1 窗口与壳
+
+| 项 | 值 |
+| --- | --- |
+| 窗口 | 1280×832；min 900×600；Mica；启动居中 |
+| 标题栏 | 高 48；品牌区宽 184（图标 24 + 14px SEMIBOLD「循迹」+ gap 10 + pl 12） |
+| 标题栏搜索 | 宽 30% 视口（夹 280–480）、高 32、圆角 4、边框 `stroke`、聚焦强调 2px 底线 |
+| 标题栏右侧 | 4×32 图标钮（同步/刷新/主题/侧栏）+ 1×20 分隔线（mx 6）+ 3×窗控（46×32） |
+| 动作行 | 高 32；上/下各 6；右侧顺序：新建(primary) / 模板 / 分段 5 档 / 详情 / 分隔线 / 更多 |
+| 侧栏 | 宽 184（min 150/max 320，rail 48）；右边 1px `stroke`；容器 `background` |
+| 侧栏滚动 | `grow(1) min_h(0)`；gap 2；pt/pb 8 |
+| 分组头 | 28 高、px 12、11px SEMIBOLD、`faint` |
+| 导航行 | 36 高、mx 4、px 8、gap 8、圆角 4、13px MEDIUM；选中 `hover_strong` + ink；计数 11px |
+| 项目行 | 30 高、mx 4、pl 6+depth×16、pr 8、gap 6、圆角 6；选中 `accent_soft`；计数 11px |
+| footer | 4×36 行 + 1px 上边线；p 6 |
+| 状态栏 | 31 高、px 16、pt 6/pb 8；12px；左组 gap 20；版本胶囊 20 高 |
+| 内容区 | 页面 px 12/pt 12/pb 12、gap 10；卡片圆角 8、1px stroke、`card()` 底 |
+| 详情面板 | 348 宽（300–560，≤45% 视口）；左边 1px stroke；滑入 24 |
+
+### 4.2 列表与表格
+
+| 项 | 值 |
+| --- | --- |
+| 列表行高 | 30；表头 34；分组头 30；完成日头 34 |
+| 列表列 | 勾选 26 / 标题 flex / 截止 120 / 优先级 92 / 项目 118 / 行尾 48 |
+| 表格列默认 | 项目 96 / 标签 104 / 开始 78 / 截止 78 / 时长 58；行尾 160 |
+| 勾选框 | 20×20、圆角 4、2px 描边（完成 `accent` 底 + 白勾；弱化） |
+| 标签胶囊 | 高 18、px 6、圆角 999、11px、`hover` 底；最多 2 + “+N” |
+| 优先级 | 6px 圆点 + 12px 文本；六档色见 §4.3 |
+| 完成态 | 标题删除线 + `faint`；行不隐藏（除非「隐藏已完成」） |
+
+### 4.3 Palette（逐字移植 GPUI `theme.rs`）
+
+| 字段 | 亮 | 暗 |
+| --- | --- | --- |
+| ink | `#1b1c22` | `#f1f2f6` |
+| muted | `#5b5f6d` | `#a9adbb` |
+| faint | `#8e92a0` | `#6f7384` |
+| background | `#f3f3f3` | `#202020` |
+| layer | `rgba(255,255,255,.50)` | `rgba(255,255,255,.035)` |
+| layer_strong | `rgba(255,255,255,.78)` | `rgba(255,255,255,.06)` |
+| flyout | `#f9f9fb` | `#27282f` |
+| stroke | `rgba(0,0,0,.075)` | `rgba(255,255,255,.07)` |
+| stroke_strong | `rgba(0,0,0,.14)` | `rgba(255,255,255,.12)` |
+| control | `rgba(255,255,255,.72)` | `rgba(255,255,255,.06)` |
+| control_hover | `rgba(250,250,250,.55)` | `rgba(255,255,255,.085)` |
+| control_checked | `#ffffff` | `rgba(255,255,255,.12)` |
+| hover | `rgba(0,0,0,.04)` | `rgba(255,255,255,.045)` |
+| hover_strong | `rgba(0,0,0,.06)` | `rgba(255,255,255,.08)` |
+| press | `rgba(0,0,0,.07)` | `rgba(255,255,255,.03)` |
+| accent | `#0067c0` | `#4cc2ff` |
+| on_accent | `#ffffff` | `#00213b` |
+| selection | `#1d4ed8` | `#55a0fc` |
+| danger | `#c42b1c` | `#ff6a5c` |
+| ok | `#1f9d55` | `#4fd18b` |
+| warn | `#c27a00` | `#f4b446` |
+| fav | `#b07a2e` | `#f5b83d` |
+| scrim | `rgba(0,0,0,.28)` | `rgba(0,0,0,.45)` |
+| scroll_thumb | `rgba(0,0,0,.22)` | `rgba(255,255,255,.20)` |
+
+- 派生：`accent_soft = accent@.15`、`highlight = accent@.40 暗/.302 亮`、`card = background
+  blend layer（a=1）`、`control_edge = stroke→stroke_strong remainder`。
+- 优先级六档：`1 #6b7280 / 2 #3b82f6 / 3 #f59e0b / 4 #ef4444 / 5 #dc2626 / 0 亮 #d1d5db 暗 #4b5563`。
+- 图表五色（暗）：`#46cff4 #9b8cff #f4b446 #4fd18b #ff7aa8`。
+
+### 4.4 字体与动效
+
+| 项 | 值 |
+| --- | --- |
+| 正文 | `Segoe UI Variable Text`（回退 Microsoft YaHei UI / Yu Gothic UI） |
+| 显示/指标 | `Segoe UI Variable Display` |
+| 等宽 | `Cascadia Mono` |
+| 根字号 | 13px；行高 1.4；字阶 10/11/12/13/14/15/17/20/26/34 |
+| 窗口动效 | 页面入场 24px 上滑、167ms；浮层 250ms；导航指示条 250ms 滑移 |
+| 滚动条 | 槽 10 透明；拇指 4（hover 6）、圆角 2/3、`scroll_thumb` 色 |
+| Tooltip | 主题色底白字（桌面口径 `bg-primary text-primary-foreground`） |
+
+---
+
+## 5. 依赖源与弱网兜底
+
+1. 提交的 `Cargo.toml` 使用官方推荐写法：`rune`/`rune-kit` 与五个 patch 全部
+   `git = "https://github.com/anomalyco/rune", rev = "<4b25a52…>"`；
+   `.cargo/config.toml` 设 `[net] git-fetch-with-cli = true`。
+2. 本机 GitHub 不稳定时，开发期可把同名 path 指向本地 checkout
+   （`D:\DevTools\project\.refs\rune`）：`rune = { path = ".../crates/rune" }`，
+   patch 用 `path = ".../vendor/<crate>"`；**只用于本地验证，提交前切回 git rev**。
+3. CI/干净机器重建：`cargo fetch` 一次预热 + `--offline` 兜底；若远端 tag 不可达，
+   按 Rune README 的 mirror/vendor 三法处理。
+4. 任何 `Patch ... was not used` 警告都视为依赖分叉，必须修到零。
+
+---
+
+## 6. 差异登记（先登记，后收口）
+
+| # | 项 | 现状/决策 |
+| --- | --- | --- |
+| D1 | 托盘/全局热键/系统通知/单实例 | Rune 原生有 `tray`/`shortcuts`/`notify`/`single_instance`；P7 按可用性接，缺失项登记 |
+| D2 | 自动更新链 | Tauri 的 GitHub `latest.json` 更新器在 Rune 壳不复刻签名链，仅保留「检查版本」入口；发版由 GPUI/Tauri 承担 |
+| D3 | 数据库加密 | 与 core 完全同源；解锁页/主密码初始化按 core 语义实现，不另写加密 |
+| D4 | 移动端专属能力 | 不涉及；本壳只做桌面 |
+| D5 | WebView 专有行为 | 不适用（无 WebView） |
+| D6 | 字体渲染差异 | Rune Parley/DirectWrite 与 GPUI 的 DirectWrite 路径同为系统字形；允许亚像素/字距差异，几何不变 |
+
+---
+
+## 7. 风险与缓解
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| Rune 为 pre-release，API 可能漂移 | 编译失败 | 固定 rev；升级单独批次；以 `cargo check` 小步推进 |
+| 首次构建 wgpu/parley 依赖图耗时长 | 阻塞验证 | P1 即启动后台 `cargo build`；后续增量 |
+| GitHub 弱网 | 依赖拉不下来 | §5 本地 path 兜底 + 重试；提交仍用 git rev |
+| 50k 行渲染 | 卡顿 | 扁平行表 + `virtual_rows` + `memo`；P8 实测 |
+| 输入法/中文 | 无法输入 | Rune 原生 IME 桥；P5 实机验证中文输入、长按删除 |
+| 业务面过大 | 交付延期 | 按 §3 最小完整集推进；每页「可操作」优先于「全字段」；差异登记不静默 |
+| 双壳并发写库 | 数据竞争 | core 的 sqlite 池 + 软删/版本语义；P4 交错启动验证 |
+
+---
+
+## 8. 交付与验收记录
+
+| 阶段 | commit | 验证证据 | 状态 |
+| --- | --- | --- | --- |
+| P0 | （本文件） | docs 索引/CHANGELOG | 进行中 |
+| P1 | — | — | ⬜ |
+| P2 | — | — | ⬜ |
+| P3 | — | — | ⬜ |
+| P4 | — | — | ⬜ |
+| P5 | — | — | ⬜ |
+| P6 | — | — | ⬜ |
+| P7 | — | — | ⬜ |
+| P8 | — | — | ⬜ |
