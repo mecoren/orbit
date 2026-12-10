@@ -94,6 +94,46 @@ mod tests {
         assert_eq!(rt.state.quick, crate::state::QuickView::Week);
     }
 
+    /// 视图增强：看板分组循环、表格排序、日历四档、统计热力图。
+    #[test]
+    fn view_enhancements_are_interactive() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.view_mode = crate::state::ViewMode::Board;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find("board-group").expect("board group");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.board_group, crate::state::BoardGroup::Label);
+
+        rt.update(|s, _| s.view_mode = crate::state::ViewMode::Table);
+        rt.frame(0.0);
+        let (x, y) = rt.find("table-sort-due").expect("due sort");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.table_sort, crate::state::TableSort::Due);
+
+        rt.update(|s, _| {
+            s.view_mode = crate::state::ViewMode::Calendar;
+            s.calendar_mode = crate::state::CalendarMode::Month;
+        });
+        rt.frame(0.0);
+        let (x, y) = rt.find("cal-mode-周").expect("week mode");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.calendar_mode, crate::state::CalendarMode::Week);
+
+        rt.update(|s, _| s.page = crate::state::Page::Stats);
+        rt.frame(0.0);
+        assert!(rt.find("stats-heatmap").is_some());
+        assert!(rt.find("stats-priority").is_some());
+    }
+
     /// 全局搜索面板：查询有结果时渲染分组卡；命令面板动作集扩容。
     #[test]
     fn global_search_panel_renders_and_commands_expand() {

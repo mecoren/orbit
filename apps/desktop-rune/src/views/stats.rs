@@ -200,6 +200,100 @@ pub fn render(s: &State, p: &Palette) -> El {
         );
     }
 
+    // 优先级分布：未完成任务的六档计数。
+    let mut priority_rows = col().key("stats-priority").w_full().gap(SPACE_SM);
+    let priority_max = (1..=5)
+        .map(|prio| {
+            snapshot
+                .tasks
+                .iter()
+                .filter(|t| t.done == 0 && t.priority == prio)
+                .count()
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    for prio in 1..=5i32 {
+        let count = snapshot
+            .tasks
+            .iter()
+            .filter(|t| t.done == 0 && t.priority == prio)
+            .count();
+        let ratio = count as f32 / priority_max as f32;
+        let color = p.priority(prio);
+        priority_rows = priority_rows.child(
+            row()
+                .key(format!("stats-priority-{prio}"))
+                .w_full()
+                .h(22.0)
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    row()
+                        .gap(SPACE_SM)
+                        .center_y()
+                        .w(90.0)
+                        .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+                        .child(
+                            text(logic::PRIORITY_LABELS[prio as usize])
+                                .font(theme::TEXT_XS)
+                                .color(p.muted),
+                        ),
+                )
+                .child(
+                    row()
+                        .grow(1.0)
+                        .h(6.0)
+                        .radius(3.0)
+                        .clip_rounded(3.0)
+                        .child(el().grow(ratio.max(0.002)).h_full().fill(color))
+                        .child(el().grow(1.0 - ratio).h_full().fill(NONE)),
+                )
+                .child(
+                    text(count.to_string())
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .w(34.0),
+                ),
+        );
+    }
+
+    // 完成热力图：最近 12 周（84 天），列 = 周、行 = 周一..周日。
+    let today_day = logic::day_start(today);
+    let end = today_day + 86_400_000;
+    let start = today_day - 83 * 86_400_000;
+    let mut counts: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    for task in &snapshot.tasks {
+        if let Some(at) = task.done_at.filter(|at| *at >= start && *at < end) {
+            *counts.entry(logic::day_start(at)).or_insert(0) += 1;
+        }
+    }
+    let max_count = counts.values().copied().max().unwrap_or(1).max(1);
+    let mut heat = row().key("stats-heatmap").gap(3.0);
+    for week in 0..12 {
+        let mut col_ = col().key(format!("heat-week-{week}")).gap(3.0);
+        for weekday in 0..7 {
+            let day = start + (week * 7 + weekday) as i64 * 86_400_000;
+            let count = counts.get(&day).copied().unwrap_or(0);
+            let level = count as f32 / max_count as f32;
+            let fill = if count == 0 {
+                p.stroke
+            } else {
+                rune::Color {
+                    a: 0.25 + 0.75 * level,
+                    ..p.accent
+                }
+            };
+            col_ = col_.child(
+                el().key(format!("heat-{week}-{weekday}"))
+                    .size(14.0, 14.0)
+                    .radius(3.0)
+                    .fill(fill),
+            );
+        }
+        heat = heat.child(col_);
+    }
+
     page(
         p,
         col()
@@ -208,6 +302,8 @@ pub fn render(s: &State, p: &Palette) -> El {
             .gap(SPACE_XXXL)
             .child(cards)
             .child(section_card(p, "近 7 天完成", bars))
+            .child(section_card(p, "完成热力图 · 最近 12 周", heat))
+            .child(section_card(p, "优先级分布", priority_rows))
             .child(section_card(p, "项目分布", project_rows)),
     )
 }

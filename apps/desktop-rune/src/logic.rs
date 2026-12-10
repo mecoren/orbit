@@ -29,6 +29,7 @@ pub struct TaskRef {
     pub favorite: bool,
     pub position: f64,
     pub duration_minutes: Option<i64>,
+    pub status: String,
 }
 
 impl TaskRef {
@@ -46,6 +47,7 @@ impl TaskRef {
             favorite: task.is_favorite != 0,
             position: task.position,
             duration_minutes: task.duration_minutes,
+            status: task.status.clone(),
         }
     }
 }
@@ -347,6 +349,7 @@ mod tests {
             favorite: false,
             position,
             duration_minutes: None,
+            status: "pending".to_string(),
         }
     }
 

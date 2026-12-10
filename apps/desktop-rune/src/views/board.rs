@@ -1,11 +1,12 @@
-//! 看板视图：按项目分列（列宽 248、列距 10、板内边距 12、卡距 8）。
+//! 看板视图：按项目/标签/优先级/截止/状态分组（列宽 248、列距 10、卡距 8）。
 //!
 //! 每列最多 60 张卡（与 GPUI 窗口化口径一致）；卡片点击打开右侧详情。
+//! 分组维度由页头按钮循环切换（Project → Label → Priority → Due → Status）。
 
 use rune::{Color, El, col, el, row, text};
 
 use crate::logic;
-use crate::state::State;
+use crate::state::{BoardGroup, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
@@ -14,12 +15,20 @@ use crate::ui::widgets::{self, NONE};
 const COLUMN_WIDTH: f32 = 248.0;
 const MAX_CARDS: usize = 60;
 
+struct Column {
+    key: String,
+    title: String,
+    color: Color,
+    items: Vec<usize>,
+}
+
 pub fn render(s: &State, p: &Palette) -> El {
     let Some(snap) = &s.snapshot else {
         return empty(p);
     };
     let today = logic::local_today_zero();
     let today_end = logic::day_start(today) + 86_400_000;
+    let groups = build_groups(s, snap, p);
 
     let mut columns = row()
         .key("board-columns")
@@ -27,61 +36,28 @@ pub fn render(s: &State, p: &Palette) -> El {
         .gap(SPACE_TEN)
         .padding(SPACE_LG);
 
-    type BoardColumn = (i64, Option<i64>, String, Color, Vec<usize>);
-    let mut groups: Vec<BoardColumn> = Vec::new();
-    for (i, proj) in snap.projects.iter().enumerate() {
-        groups.push((
-            i as i64,
-            Some(proj.id),
-            proj.title.clone(),
-            parse_hex(&proj.hex_color, p.accent),
-            Vec::new(),
-        ));
-    }
-    let ungrouped_idx = groups.len();
-    groups.push((
-        ungrouped_idx as i64,
-        None,
-        "未分组".to_string(),
-        p.faint,
-        Vec::new(),
-    ));
-
-    for (idx, task) in s.task_refs.iter().enumerate() {
-        if task.done {
-            continue;
-        }
-        let slot = task
-            .project
-            .and_then(|pid| groups.iter().position(|g| g.1 == Some(pid)))
-            .unwrap_or(ungrouped_idx);
-        if groups.get(slot).is_some() {
-            groups[slot].4.push(idx);
-        }
-    }
-
-    for (key, _, title, color, items) in groups {
-        if items.is_empty() && key as usize != ungrouped_idx {
-            continue;
-        }
+    for group in groups {
         let mut cards = col()
-            .key(format!("board-col-body-{key}"))
+            .key(format!("board-col-body-{}", group.key))
             .w_full()
             .gap(SPACE_MD);
-        for idx in items.iter().take(MAX_CARDS) {
+        for idx in group.items.iter().take(MAX_CARDS) {
             let task = &s.task_refs[*idx];
             cards = cards.child(board_card(s, p, task, today_end));
         }
-        if items.len() > MAX_CARDS {
+        if group.items.len() > MAX_CARDS {
             cards = cards.child(
-                text(format!("还有 {} 条 · 在列表查看", items.len() - MAX_CARDS))
-                    .font(theme::TEXT_MICRO)
-                    .color(p.accent),
+                text(format!(
+                    "还有 {} 条 · 在列表查看",
+                    group.items.len() - MAX_CARDS
+                ))
+                .font(theme::TEXT_MICRO)
+                .color(p.accent),
             );
         }
         columns = columns.child(
             col()
-                .key(format!("board-col-{key}"))
+                .key(format!("board-col-{}", group.key))
                 .w(COLUMN_WIDTH)
                 .h_full()
                 .gap(SPACE_MD)
@@ -89,16 +65,16 @@ pub fn render(s: &State, p: &Palette) -> El {
                     row()
                         .gap(SPACE_SM)
                         .center_y()
-                        .child(el().size(7.0, 7.0).radius(3.5).fill(color))
+                        .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
                         .child(
-                            text(title)
+                            text(group.title)
                                 .font(theme::TEXT_SMALL_MEDIUM)
                                 .color(p.ink)
                                 .grow(1.0)
                                 .truncate(),
                         )
                         .child(
-                            text(items.len().to_string())
+                            text(group.items.len().to_string())
                                 .font(theme::TEXT_CAPTION)
                                 .color(p.faint),
                         ),
@@ -130,7 +106,25 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
                 .child(text("看板").font(theme::TEXT_UI_SEMIBOLD).color(p.ink))
-                .child(text("按项目").font(theme::TEXT_CAPTION).color(p.faint))
+                .child(
+                    el().key("board-group")
+                        .role("button")
+                        .label(format!("分组：{}", s.board_group.label()))
+                        .help("切换看板分组维度")
+                        .focusable(true)
+                        .h(24.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.board_group = s.board_group.next())
+                        .child(
+                            text(s.board_group.label())
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.muted),
+                        ),
+                )
                 .child(el().grow(1.0)),
         )
         .child(
@@ -141,6 +135,171 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .scroll_x()
                 .child(columns),
         )
+}
+
+fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<Column> {
+    match s.board_group {
+        BoardGroup::Project => {
+            let mut groups: Vec<Column> = snap
+                .projects
+                .iter()
+                .map(|proj| Column {
+                    key: format!("project-{}", proj.id),
+                    title: proj.title.clone(),
+                    color: parse_hex(&proj.hex_color, p.accent),
+                    items: Vec::new(),
+                })
+                .collect();
+            let ungrouped = groups.len();
+            groups.push(Column {
+                key: "ungrouped".to_string(),
+                title: "未分组".to_string(),
+                color: p.faint,
+                items: Vec::new(),
+            });
+            for (idx, task) in s.task_refs.iter().enumerate() {
+                if task.done {
+                    continue;
+                }
+                let slot = task
+                    .project
+                    .and_then(|pid| snap.projects.iter().position(|proj| proj.id == pid))
+                    .unwrap_or(ungrouped);
+                if let Some(group) = groups.get_mut(slot) {
+                    group.items.push(idx);
+                }
+            }
+            groups
+                .into_iter()
+                .filter(|group| !group.items.is_empty() || group.key == "ungrouped")
+                .collect()
+        }
+        BoardGroup::Label => {
+            let mut groups: Vec<Column> = snap
+                .labels
+                .iter()
+                .map(|label| Column {
+                    key: format!("label-{}", label.id),
+                    title: label.title.clone(),
+                    color: parse_hex(&label.hex_color, p.accent),
+                    items: Vec::new(),
+                })
+                .collect();
+            let none = groups.len();
+            groups.push(Column {
+                key: "no-label".to_string(),
+                title: "无标签".to_string(),
+                color: p.faint,
+                items: Vec::new(),
+            });
+            for (idx, task) in s.task_refs.iter().enumerate() {
+                if task.done {
+                    continue;
+                }
+                let labels = snap.task_label_index.get(&task.id);
+                let slot = labels
+                    .and_then(|ids| {
+                        ids.iter()
+                            .find_map(|id| snap.labels.iter().position(|label| label.id == *id))
+                    })
+                    .unwrap_or(none);
+                if let Some(group) = groups.get_mut(slot) {
+                    group.items.push(idx);
+                }
+            }
+            groups.retain(|group| !group.items.is_empty());
+            groups
+        }
+        BoardGroup::Priority => {
+            let mut groups: Vec<Column> = logic::PRIORITY_LABELS
+                .iter()
+                .enumerate()
+                .map(|(priority, _)| Column {
+                    key: format!("priority-{priority}"),
+                    title: if priority == 0 {
+                        "无优先级".to_string()
+                    } else {
+                        logic::PRIORITY_LABELS[priority].to_string()
+                    },
+                    color: p.priority(priority as i32),
+                    items: Vec::new(),
+                })
+                .collect();
+            for (idx, task) in s.task_refs.iter().enumerate() {
+                if task.done {
+                    continue;
+                }
+                let slot = task.priority.clamp(0, 5) as usize;
+                groups[slot].items.push(idx);
+            }
+            groups.retain(|group| !group.items.is_empty());
+            groups
+        }
+        BoardGroup::Due => {
+            let today = logic::local_today_zero();
+            let today_start = logic::day_start(today);
+            let week_end = today_start + 7 * 86_400_000;
+            let mut groups: Vec<Column> = [
+                ("overdue", "已逾期"),
+                ("today", "今天"),
+                ("week", "本周"),
+                ("later", "以后"),
+                ("none", "无日期"),
+            ]
+            .iter()
+            .map(|(key, title)| Column {
+                key: (*key).to_string(),
+                title: (*title).to_string(),
+                color: match *key {
+                    "overdue" => p.danger,
+                    "today" => p.accent,
+                    _ => p.faint,
+                },
+                items: Vec::new(),
+            })
+            .collect();
+            for (idx, task) in s.task_refs.iter().enumerate() {
+                if task.done {
+                    continue;
+                }
+                let slot = match task.due {
+                    Some(due) if due < today_start => 0,
+                    Some(due) if due < today_start + 86_400_000 => 1,
+                    Some(due) if due < week_end => 2,
+                    Some(_) => 3,
+                    None => 4,
+                };
+                groups[slot].items.push(idx);
+            }
+            groups.retain(|group| !group.items.is_empty());
+            groups
+        }
+        BoardGroup::Status => {
+            let mut groups = vec![
+                Column {
+                    key: "pending".to_string(),
+                    title: "未开始".to_string(),
+                    color: p.muted,
+                    items: Vec::new(),
+                },
+                Column {
+                    key: "doing".to_string(),
+                    title: "进行中".to_string(),
+                    color: p.accent,
+                    items: Vec::new(),
+                },
+            ];
+            for (idx, task) in s.task_refs.iter().enumerate() {
+                if task.done {
+                    continue;
+                }
+                let slot = if task.status == "doing" { 1 } else { 0 };
+                groups[slot].items.push(idx);
+            }
+            groups.retain(|group| !group.items.is_empty());
+            groups
+        }
+    }
 }
 
 fn board_card(s: &State, p: &Palette, task: &logic::TaskRef, today_end: i64) -> El {
@@ -235,7 +394,7 @@ fn empty(p: &Palette) -> El {
                     p,
                     &icons::COLUMNS_3,
                     "还没有任务",
-                    "创建任务并设置项目后，看板会按项目分列。",
+                    "创建任务后，看板会按所选维度分列。",
                 )),
         )
 }

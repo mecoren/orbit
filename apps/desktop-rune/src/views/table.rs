@@ -13,7 +13,7 @@ use crate::ui::widgets::{self, NONE};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
-    let indices: Vec<usize> = s
+    let mut indices: Vec<usize> = s
         .rows
         .iter()
         .filter_map(|r| match r {
@@ -21,6 +21,7 @@ pub fn render(s: &State, p: &Palette) -> El {
             _ => None,
         })
         .collect();
+    sort_indices(s, &mut indices);
     let count = indices.len();
     let rows = col()
         .key("table-rows")
@@ -57,11 +58,44 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .color(p.ink)
                         .w(320.0),
                 )
-                .child(head_cell(p, "截止", 78.0))
-                .child(head_cell(p, "优先级", 92.0))
-                .child(head_cell(p, "项目", 96.0))
-                .child(head_cell(p, "时长", 58.0))
-                .child(el().grow(1.0)),
+                .child(head_button(
+                    p,
+                    "due",
+                    "截止",
+                    s.table_widths[0],
+                    crate::state::TableSort::Due,
+                    s,
+                ))
+                .child(col_divider(p, 0))
+                .child(head_button(
+                    p,
+                    "priority",
+                    "优先级",
+                    s.table_widths[1],
+                    crate::state::TableSort::Priority,
+                    s,
+                ))
+                .child(col_divider(p, 1))
+                .child(head_cell(p, "项目", s.table_widths[2]))
+                .child(col_divider(p, 2))
+                .child(head_cell(p, "时长", s.table_widths[3]))
+                .child(col_divider(p, 3))
+                .child(el().grow(1.0))
+                .child(
+                    text(format!(
+                        "排序：{}{}",
+                        s.table_sort.label(),
+                        if s.table_sort == crate::state::TableSort::Manual {
+                            ""
+                        } else if s.table_sort_desc {
+                            " ↓"
+                        } else {
+                            " ↑"
+                        }
+                    ))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.faint),
+                ),
         )
         .child(
             col()
@@ -71,6 +105,63 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .scroll(ScrollSpec::default())
                 .child(rows),
         )
+}
+
+fn head_button(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    width: f32,
+    target: crate::state::TableSort,
+    s: &State,
+) -> El {
+    let active = s.table_sort == target;
+    let suffix = if active {
+        if s.table_sort_desc { " ↓" } else { " ↑" }
+    } else {
+        ""
+    };
+    el().key(format!("table-sort-{key}"))
+        .role("button")
+        .label(label)
+        .help("按此列排序")
+        .focusable(true)
+        .w(width)
+        .h_full()
+        .px(SPACE_TEN)
+        .center_y()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .on_press(move |s: &mut State| {
+            if s.table_sort == target {
+                s.table_sort_desc = !s.table_sort_desc;
+            } else {
+                s.table_sort = target;
+                s.table_sort_desc = target == crate::state::TableSort::Priority;
+            }
+        })
+        .child(
+            text(format!("{label}{suffix}"))
+                .font(theme::TEXT_XS)
+                .color(if active { p.accent } else { p.muted }),
+        )
+}
+
+fn col_divider(p: &Palette, column: u8) -> El {
+    el().key(format!("table-col-divider-{column}"))
+        .role("separator")
+        .label("调整列宽")
+        .w(5.0)
+        .h_full()
+        .cursor(rune::Cursor::ResizeColumn)
+        .hover(p.hover)
+        .on_drag_start(move |s: &mut State, _: &mut rune::Tx| s.begin_table_resize(column))
+        .on_drag(
+            move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                s.apply_table_resize(column, drag.dx);
+            },
+        )
+        .child(el().w(1.0).h_full().fill(p.stroke))
 }
 
 fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
@@ -130,7 +221,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                 ),
         )
         .child(
-            el().w(78.0).px(SPACE_TEN).child(
+            el().w(s.table_widths[0]).px(SPACE_TEN).child(
                 text(due_text)
                     .font(theme::TEXT_XS)
                     .color(if overdue { p.danger } else { p.muted }),
@@ -138,7 +229,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         )
         .child(
             row()
-                .w(92.0)
+                .w(s.table_widths[1])
                 .px(SPACE_TEN)
                 .gap(SPACE_SM)
                 .center_y()
@@ -154,7 +245,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                 ),
         )
         .child(
-            el().w(96.0).px(SPACE_TEN).child(
+            el().w(s.table_widths[2]).px(SPACE_TEN).child(
                 text(
                     project
                         .map(|p| p.title.clone())
@@ -166,7 +257,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
             ),
         )
         .child(
-            el().w(58.0).px(SPACE_TEN).child(
+            el().w(s.table_widths[3]).px(SPACE_TEN).child(
                 text(logic::duration_label(task.duration_minutes))
                     .font(theme::TEXT_XS)
                     .color(p.faint),
@@ -181,4 +272,46 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
             task.favorite,
             move |s: &mut State| s.toggle_favorite(id),
         ))
+}
+
+fn sort_indices(s: &State, indices: &mut [usize]) {
+    use crate::state::TableSort;
+    match s.table_sort {
+        TableSort::Manual => indices.sort_by(|a, b| {
+            s.task_refs[*a]
+                .position
+                .partial_cmp(&s.task_refs[*b].position)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(s.task_refs[*a].id.cmp(&s.task_refs[*b].id))
+        }),
+        TableSort::Due => indices.sort_by(|a, b| {
+            let da = s.task_refs[*a].due;
+            let db = s.task_refs[*b].due;
+            let ord = match (da, db) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            };
+            apply_dir(ord, s.table_sort_desc)
+        }),
+        TableSort::Priority => indices.sort_by(|a, b| {
+            let ord = s.task_refs[*a]
+                .priority
+                .cmp(&s.task_refs[*b].priority)
+                .then(s.task_refs[*a].id.cmp(&s.task_refs[*b].id));
+            apply_dir(ord, s.table_sort_desc)
+        }),
+        TableSort::Title => indices.sort_by(|a, b| {
+            let ord = s.task_refs[*a]
+                .title
+                .to_lowercase()
+                .cmp(&s.task_refs[*b].title.to_lowercase());
+            apply_dir(ord, s.table_sort_desc)
+        }),
+    }
+}
+
+fn apply_dir(ord: std::cmp::Ordering, desc: bool) -> std::cmp::Ordering {
+    if desc { ord.reverse() } else { ord }
 }

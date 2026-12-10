@@ -87,6 +87,94 @@ impl ViewMode {
     }
 }
 
+/// 看板分组维度。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardGroup {
+    Project,
+    Label,
+    Priority,
+    Due,
+    Status,
+}
+
+impl BoardGroup {
+    pub fn label(self) -> &'static str {
+        match self {
+            BoardGroup::Project => "按项目",
+            BoardGroup::Label => "按标签",
+            BoardGroup::Priority => "按优先级",
+            BoardGroup::Due => "按截止",
+            BoardGroup::Status => "按状态",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            BoardGroup::Project => BoardGroup::Label,
+            BoardGroup::Label => BoardGroup::Priority,
+            BoardGroup::Priority => BoardGroup::Due,
+            BoardGroup::Due => BoardGroup::Status,
+            BoardGroup::Status => BoardGroup::Project,
+        }
+    }
+}
+
+/// 表格排序档。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableSort {
+    Manual,
+    Due,
+    Priority,
+    Title,
+}
+
+impl TableSort {
+    pub fn next(self) -> Self {
+        match self {
+            TableSort::Manual => TableSort::Due,
+            TableSort::Due => TableSort::Priority,
+            TableSort::Priority => TableSort::Title,
+            TableSort::Title => TableSort::Manual,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TableSort::Manual => "手动",
+            TableSort::Due => "截止",
+            TableSort::Priority => "优先级",
+            TableSort::Title => "标题",
+        }
+    }
+}
+
+/// 日历视图档。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarMode {
+    Month,
+    Week,
+    Agenda,
+    Year,
+}
+
+impl CalendarMode {
+    pub const ALL: [CalendarMode; 4] = [
+        CalendarMode::Month,
+        CalendarMode::Week,
+        CalendarMode::Agenda,
+        CalendarMode::Year,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CalendarMode::Month => "月",
+            CalendarMode::Week => "周",
+            CalendarMode::Agenda => "议程",
+            CalendarMode::Year => "年",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Todo,
@@ -212,6 +300,15 @@ pub struct State {
     pub project_filter: Option<Option<i64>>,
     pub hide_completed: bool,
     pub calendar_month: i32,
+    pub calendar_mode: CalendarMode,
+    pub calendar_week_offset: i32,
+    pub calendar_year: i32,
+    pub board_group: BoardGroup,
+    pub table_sort: TableSort,
+    pub table_sort_desc: bool,
+    /// 表格列宽：截止 / 优先级 / 项目 / 时长。
+    pub table_widths: [f32; 4],
+    pub table_resizing: Option<(u8, f32)>,
     pub settings_section: u8,
     pub palette_open: bool,
     pub palette_query: TextEdit,
@@ -294,6 +391,14 @@ impl Default for State {
             project_filter: None,
             hide_completed: false,
             calendar_month: 0,
+            calendar_mode: CalendarMode::Month,
+            calendar_week_offset: 0,
+            calendar_year: 0,
+            board_group: BoardGroup::Project,
+            table_sort: TableSort::Manual,
+            table_sort_desc: false,
+            table_widths: [78.0, 92.0, 96.0, 58.0],
+            table_resizing: None,
             settings_section: 0,
             palette_open: false,
             palette_query: TextEdit::new(""),
@@ -1595,6 +1700,24 @@ impl State {
 
     pub fn open_data_dir(&mut self) {
         let _ = rune::open_path(&self.data_dir);
+    }
+
+    pub fn begin_table_resize(&mut self, column: u8) {
+        let width = self
+            .table_widths
+            .get(column as usize)
+            .copied()
+            .unwrap_or(80.0);
+        self.table_resizing = Some((column, width));
+    }
+
+    pub fn apply_table_resize(&mut self, column: u8, dx: f32) {
+        if let Some((active, origin)) = self.table_resizing
+            && active == column
+            && let Some(width) = self.table_widths.get_mut(column as usize)
+        {
+            *width = (origin + dx).clamp(48.0, 280.0);
+        }
     }
 
     pub fn set_calendar_prefs(&mut self) {
