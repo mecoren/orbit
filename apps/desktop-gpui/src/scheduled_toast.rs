@@ -76,10 +76,22 @@ pub fn schedule_all_on_quit(handle: &tokio::runtime::Handle, pool: &sqlx::Sqlite
     let Ok(rows) = rows else {
         return;
     };
+    let mut scheduled = 0usize;
     for (title, remind_at) in rows {
-        if let Err(error) = add_to_schedule(&title, remind_at) {
-            log::warn!("scheduled toast: 注册失败（{}）：{error}", remind_at);
+        if add_to_schedule(&title, remind_at).is_ok() {
+            scheduled += 1;
+        } else {
+            log::warn!("scheduled toast: 注册失败（{remind_at}）");
         }
+    }
+    // 只有真的排进系统才留标记：启动时见标记才初始化 WinRT 清理
+    // （无提醒用户不为系统通知库付常驻内存）。
+    if scheduled > 0 {
+        let path = marker_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, scheduled.to_string());
     }
 }
 
@@ -87,12 +99,28 @@ pub fn schedule_all_on_quit(handle: &tokio::runtime::Handle, pool: &sqlx::Sqlite
 #[cfg(not(target_os = "windows"))]
 pub fn schedule_all_on_quit(_handle: &tokio::runtime::Handle, _pool: &sqlx::SqlitePool) {}
 
+/// 上次退出排程标记文件：存在才说明系统调度器里可能有本应用的旧计划。
+fn marker_path() -> std::path::PathBuf {
+    crate::service::resolve_data_dir()
+        .join("cache")
+        .join("scheduled-toasts.marker")
+}
+
 /// 启动时：清除本应用名下全部计划通知（运行中由轮询通道接管，防双弹）。
-/// 失败静默——无计划时返回空集合。
+///
+/// 只有上次退出确实排过程（标记文件存在）才初始化 WinRT：ToastNotificationManager
+/// 会常驻加载系统通知库，无提醒用户不应为此付内存代价。失败静默。
 pub fn clear_schedule_on_startup() {
     #[cfg(target_os = "windows")]
-    if let Err(error) = clear_scheduled_toasts() {
-        log::warn!("scheduled toast: 清理旧计划失败：{error}");
+    {
+        let path = marker_path();
+        if !path.exists() {
+            return;
+        }
+        if let Err(error) = clear_scheduled_toasts() {
+            log::warn!("scheduled toast: 清理旧计划失败：{error}");
+        }
+        let _ = std::fs::remove_file(path);
     }
 }
 
