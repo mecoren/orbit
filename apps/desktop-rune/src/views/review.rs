@@ -1,0 +1,578 @@
+//! 周回顾 / 规划今天 / 分诊三个流程弹层。
+//!
+//! 口径与 GPUI 同源（Argus 基线）：
+//! - 周回顾三步（逾期 → 无日期 → 停滞），逐条或整批顺延，停滞任务「动一动」；
+//! - 规划今天用 core `day_planner_api` 的只读预览，勾选后单事务写入
+//!   `my_day_date` + `start_date`；
+//! - 分诊一次只展示一条未分组任务：指派项目 / 今天到期 / 跳过 / 删除。
+
+use rune::{El, col, el, icon, row, text};
+
+use crate::logic;
+use crate::state::State;
+use crate::theme::{self, Palette};
+use crate::ui::icons;
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
+
+use super::dialogs::modal_root;
+
+fn card_shell(width: f32) -> El {
+    col().w(width).max_h(640.0).padding(SPACE_XXL).gap(SPACE_MD)
+}
+
+fn title(p: &Palette, label: impl Into<String>) -> El {
+    text(label.into())
+        .font(theme::TEXT_20_SEMIBOLD)
+        .color(p.ink)
+}
+
+fn hint(p: &Palette, label: impl Into<String>) -> El {
+    text(label.into())
+        .font(theme::TEXT_SMALL)
+        .color(p.muted)
+        .wrap()
+}
+
+fn action(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    label: &'static str,
+    primary: bool,
+    f: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .h(28.0)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(if primary { p.accent } else { p.control })
+        .border(if primary { 0.0 } else { 1.0 }, p.stroke)
+        .hover(if primary {
+            rune::Color {
+                a: 0.88,
+                ..p.accent
+            }
+        } else {
+            p.control_hover
+        })
+        .press(p.press)
+        .on_press(f)
+        .child(
+            text(label)
+                .font(theme::TEXT_SMALL_MEDIUM)
+                .color(if primary { p.on_accent } else { p.muted }),
+        )
+}
+
+// ── 周回顾 ─────────────────────────────────────────────────────────────────
+
+pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
+    let review = &s.weekly_review;
+    let step = review.step;
+    let (step_title, step_hint) = match step {
+        0 => (
+            "逾期任务",
+            "这些任务已过截止还没完成——顺延到今天/明天，或整批一起处理",
+        ),
+        1 => (
+            "无日期任务",
+            "没有截止日的任务容易被遗忘——给它们排个日期，或先留着",
+        ),
+        _ => (
+            "停滞任务",
+            "超过 7 天没动过的任务——碰一下表示「还在关注」，或跳过",
+        ),
+    };
+    let mut steps = row().gap(SPACE_XS);
+    for index in 0..3u8 {
+        let active = index == step;
+        steps = steps.child(el().h(4.0).grow(1.0).radius(2.0).fill(if active {
+            p.accent
+        } else {
+            p.control
+        }));
+    }
+    let current = s.weekly_review_current();
+    let mut list = col().key("weekly-list").w_full().gap(0.0);
+    if current.is_empty() {
+        list = list.child(
+            text(if step < 2 {
+                "这一组已经处理完了，进入下一步。"
+            } else {
+                "这一组已经处理完了。"
+            })
+            .font(theme::TEXT_SMALL)
+            .color(p.faint)
+            .py(SPACE_LG),
+        );
+    }
+    for (id, title_text) in current.iter().take(80) {
+        let task_id = *id;
+        let mut line = row()
+            .key(format!("weekly-row-{task_id}"))
+            .w_full()
+            .min_h(40.0)
+            .gap(SPACE_MD)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(
+                text(title_text.clone())
+                    .font(theme::TEXT_SMALL)
+                    .color(p.ink)
+                    .grow(1.0)
+                    .truncate(),
+            );
+        match step {
+            0 | 1 => {
+                line = line
+                    .child(action(
+                        p,
+                        format!("weekly-today-{task_id}"),
+                        "今天",
+                        false,
+                        move |s| s.weekly_review_set_due(task_id, 0),
+                    ))
+                    .child(action(
+                        p,
+                        format!("weekly-tomorrow-{task_id}"),
+                        "明天",
+                        false,
+                        move |s| s.weekly_review_set_due(task_id, 1),
+                    ));
+                if step == 1 {
+                    line = line.child(action(
+                        p,
+                        format!("weekly-monday-{task_id}"),
+                        "下周一",
+                        false,
+                        move |s| s.weekly_review_set_due(task_id, 2),
+                    ));
+                }
+            }
+            _ => {
+                line = line.child(action(
+                    p,
+                    format!("weekly-wake-{task_id}"),
+                    "动一动",
+                    false,
+                    move |s| s.weekly_review_wake(task_id),
+                ));
+            }
+        }
+        list = list.child(line);
+    }
+    let remaining = current.len();
+    let mut footer = row().w_full().gap(SPACE_MD).center_y();
+    if step < 2 && remaining > 0 {
+        footer = footer.child(action(
+            p,
+            "weekly-bulk-today",
+            "全部顺延今天",
+            false,
+            |s| s.weekly_review_bulk(0),
+        ));
+    }
+    footer = footer
+        .child(el().grow(1.0))
+        .child(if step > 0 {
+            action(p, "weekly-prev", "上一步", false, |s| {
+                s.weekly_review_step(-1)
+            })
+        } else {
+            el()
+        })
+        .child(if step < 2 {
+            action(p, "weekly-next", "下一步", true, |s| {
+                s.weekly_review_step(1)
+            })
+        } else {
+            action(p, "weekly-finish", "完成", true, |s| {
+                s.push_toast(
+                    "周回顾完成：清单已收拢",
+                    None,
+                    crate::state::ToastKind::Success,
+                    4.0,
+                );
+                s.close_weekly_review()
+            })
+        });
+
+    let card = card_shell(580.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(title(p, format!("周回顾 · {step_title}")))
+                .child(el().grow(1.0))
+                .child(
+                    text(format!("{} / 3", step + 1))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                ),
+        )
+        .child(steps)
+        .child(hint(p, step_hint))
+        .child(
+            col()
+                .key("weekly-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .max_h(360.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .child(list),
+        );
+    let card = if let Some(message) = &review.message {
+        card.child(
+            text(message.clone())
+                .font(theme::TEXT_CAPTION)
+                .color(p.muted),
+        )
+    } else {
+        card
+    };
+    modal_root(
+        p,
+        "weekly-review",
+        State::close_weekly_review,
+        card.child(footer),
+    )
+}
+
+// ── 规划今天 ───────────────────────────────────────────────────────────────
+
+fn clock_label(ms: i64) -> String {
+    chrono::DateTime::<chrono::Local>::from(
+        std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms.max(0) as u64),
+    )
+    .format("%H:%M")
+    .to_string()
+}
+
+pub fn plan_day_modal(s: &State, p: &Palette) -> El {
+    let state = &s.plan_day;
+    let mut body = col().key("plan-day-body").w_full().gap(SPACE_MD);
+    if state.loading {
+        body = body.child(
+            text("正在生成今日排程…")
+                .font(theme::TEXT_SMALL)
+                .color(p.faint)
+                .py(SPACE_LG),
+        );
+    }
+    if let Some(message) = &state.message {
+        body = body.child(
+            text(message.clone())
+                .font(theme::TEXT_SMALL)
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+    if let Some(plan) = &state.plan {
+        body = body.child(
+            row()
+                .w_full()
+                .gap(SPACE_LG)
+                .center_y()
+                .child(
+                    text(format!(
+                        "可排 {} 分钟 · 候选 {} 分钟",
+                        plan.capacity_minutes, plan.load_minutes
+                    ))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted),
+                )
+                .child(if plan.overloaded {
+                    text("候选超出剩余容量")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.warn)
+                } else {
+                    el()
+                }),
+        );
+        let mut slots = col().key("plan-slots").w_full();
+        for slot in &plan.slots {
+            let task_id = slot.task_id;
+            let checked = state.selected.contains(&task_id);
+            slots = slots.child(
+                row()
+                    .key(format!("plan-slot-{task_id}"))
+                    .w_full()
+                    .min_h(38.0)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                    .child(
+                        el().key(format!("plan-check-{task_id}"))
+                            .role("checkbox")
+                            .label(slot.title.clone())
+                            .checked(checked)
+                            .size(18.0, 18.0)
+                            .radius(RADIUS)
+                            .center()
+                            .border(2.0, if checked { p.accent } else { p.stroke_strong })
+                            .fill(if checked { p.accent } else { NONE })
+                            .on_press(move |s: &mut State| s.toggle_plan_slot(task_id))
+                            .child(if checked {
+                                icon(&icons::CHECK, 11.0).color(p.on_accent)
+                            } else {
+                                el()
+                            }),
+                    )
+                    .child(
+                        text(format!(
+                            "{}–{}",
+                            clock_label(slot.start_ms),
+                            clock_label(slot.end_ms)
+                        ))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .w(90.0),
+                    )
+                    .child(
+                        text(slot.title.clone())
+                            .font(theme::TEXT_SMALL)
+                            .color(p.ink)
+                            .grow(1.0)
+                            .truncate(),
+                    )
+                    .child(
+                        text(slot.reason.clone())
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.muted)
+                            .max_w(150.0)
+                            .truncate(),
+                    ),
+            );
+        }
+        if plan.slots.is_empty() {
+            slots = slots.child(
+                text("今天没有可排程的任务：先给任务加时长或截止日期。")
+                    .font(theme::TEXT_SMALL)
+                    .color(p.faint)
+                    .py(SPACE_MD),
+            );
+        }
+        body = body.child(
+            col()
+                .key("plan-slots-scroll")
+                .w_full()
+                .max_h(300.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .child(slots),
+        );
+        if !plan.unscheduled.is_empty() {
+            let mut unscheduled = col().key("plan-unscheduled").w_full();
+            for row_data in plan.unscheduled.iter().take(20) {
+                unscheduled = unscheduled.child(
+                    row()
+                        .w_full()
+                        .min_h(28.0)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .child(
+                            text(row_data.title.clone())
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.muted)
+                                .grow(1.0)
+                                .truncate(),
+                        )
+                        .child(
+                            text(row_data.reason.clone())
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.faint),
+                        ),
+                );
+            }
+            body = body.child(
+                col()
+                    .key("plan-unscheduled-card")
+                    .w_full()
+                    .gap(SPACE_XS)
+                    .child(text("未排入").font(theme::TEXT_CAPTION).color(p.faint))
+                    .child(unscheduled),
+            );
+        }
+    }
+    let card = card_shell(620.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(title(p, "规划今天"))
+                .child(el().grow(1.0))
+                .child(
+                    text("应用会写入「我的一天」与开始时间")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                ),
+        )
+        .child(hint(
+            p,
+            "按优先级、截止与时长生成时段；勾选要应用的条目，可先预览再决定。",
+        ))
+        .child(body)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(action(p, "plan-cancel", "取消", false, |s| {
+                    s.close_plan_day()
+                }))
+                .child(action(p, "plan-apply", "应用排程", true, |s| {
+                    s.apply_plan_day()
+                })),
+        );
+    modal_root(p, "plan-day", State::close_plan_day, card)
+}
+
+// ── 分诊 ───────────────────────────────────────────────────────────────────
+
+pub fn triage_modal(s: &State, p: &Palette) -> El {
+    let state = &s.triage;
+    let current = state.queue.first().and_then(|id| {
+        s.snapshot
+            .as_ref()?
+            .tasks
+            .iter()
+            .find(|task| task.id == *id)
+    });
+    let mut body = col().key("triage-body").w_full().gap(SPACE_MD);
+    body = body.child(
+        text(format!(
+            "剩余 {} 条 · 已处理 {} · 跳过 {}",
+            state.queue.len(),
+            state.handled,
+            state.skipped
+        ))
+        .font(theme::TEXT_CAPTION)
+        .color(p.faint),
+    );
+    match current {
+        Some(task) => {
+            body = body
+                .child(
+                    text(task.title.clone())
+                        .font(theme::TEXT_DETAIL_TITLE)
+                        .color(p.ink)
+                        .wrap(),
+                )
+                .child(
+                    text(match task.due_date {
+                        Some(due) => format!("截止 {}", logic::format_local_datetime(due)),
+                        None => "未设置截止日期".to_string(),
+                    })
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted),
+                );
+            if state.picking_project {
+                let mut projects = col().key("triage-projects").w_full();
+                if let Some(snapshot) = &s.snapshot {
+                    for project in snapshot
+                        .projects
+                        .iter()
+                        .filter(|project| project.is_archived == 0)
+                    {
+                        let id = project.id;
+                        projects = projects.child(
+                            row()
+                                .key(format!("triage-project-{id}"))
+                                .w_full()
+                                .min_h(34.0)
+                                .px(SPACE_MD)
+                                .gap(SPACE_MD)
+                                .center_y()
+                                .radius(RADIUS)
+                                .hover(p.hover)
+                                .on_press(move |s: &mut State| s.triage_assign_project(Some(id)))
+                                .child(
+                                    el().size(8.0, 8.0).radius(4.0).fill(
+                                        super::dialogs::parse_hex(&project.hex_color, p.accent),
+                                    ),
+                                )
+                                .child(
+                                    text(project.title.clone())
+                                        .font(theme::TEXT_SMALL)
+                                        .color(p.ink)
+                                        .grow(1.0)
+                                        .truncate(),
+                                ),
+                        );
+                    }
+                }
+                body = body.child(
+                    col()
+                        .key("triage-projects-scroll")
+                        .w_full()
+                        .max_h(260.0)
+                        .scroll(rune::ScrollSpec::default())
+                        .scroll_bar_styled(widgets::scroll_style(p))
+                        .child(projects),
+                );
+                body = body.child(row().gap(SPACE_MD).child(action(
+                    p,
+                    "triage-project-back",
+                    "返回",
+                    false,
+                    |s| s.triage.picking_project = false,
+                )));
+            } else {
+                body = body.child(
+                    row()
+                        .gap(SPACE_MD)
+                        .child(action(p, "triage-project", "指派项目…", false, |s| {
+                            s.triage.picking_project = true
+                        }))
+                        .child(action(p, "triage-today", "今天到期", true, |s| {
+                            s.triage_due_today()
+                        }))
+                        .child(action(p, "triage-skip", "跳过", false, |s| {
+                            s.triage_skip()
+                        }))
+                        .child(action(p, "triage-delete", "删除", false, |s| {
+                            s.triage_delete()
+                        })),
+                );
+            }
+        }
+        None => {
+            body = body.child(
+                text("收件箱已清空：没有未分组的未完成任务。")
+                    .font(theme::TEXT_SMALL)
+                    .color(p.faint)
+                    .py(SPACE_LG),
+            );
+        }
+    }
+    if let Some(message) = &state.message {
+        body = body.child(
+            text(message.clone())
+                .font(theme::TEXT_CAPTION)
+                .color(p.danger),
+        );
+    }
+    let card = card_shell(520.0)
+        .child(title(p, "分诊 · 未分组任务"))
+        .child(hint(
+            p,
+            "一次只看一条：指派到项目、定为今天到期，或先跳过。",
+        ))
+        .child(body)
+        .child(row().w_full().justify_end().child(action(
+            p,
+            "triage-close",
+            "关闭",
+            false,
+            |s| s.close_triage(),
+        )));
+    modal_root(p, "triage", State::close_triage, card)
+}

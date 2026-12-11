@@ -34,7 +34,7 @@ pub const SWATCHES: [(&str, &str); 12] = [
 const LABEL_SHEET_WIDTH: f32 = 480.0;
 const FILTER_SHEET_WIDTH: f32 = 520.0;
 
-fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
+pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
         .role("dialog")
         .modal_trap()
@@ -1363,7 +1363,7 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
     modal_root(p, "csv-import-modal", State::close_csv_import, card)
 }
 
-fn parse_hex(hex: &str, fallback: Color) -> Color {
+pub(crate) fn parse_hex(hex: &str, fallback: Color) -> Color {
     let hex = hex.trim_start_matches('#');
     if hex.len() < 6 {
         return fallback;

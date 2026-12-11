@@ -383,6 +383,40 @@ impl Default for CsvImportState {
     }
 }
 
+/// 周回顾向导（逾期 → 无日期 → 停滞三步）。
+#[derive(Default)]
+pub struct WeeklyReviewState {
+    pub open: bool,
+    /// 0 逾期 / 1 无日期 / 2 停滞。
+    pub step: u8,
+    pub buckets: logic::WeeklyReviewBuckets,
+    pub handled: HashSet<i64>,
+    pub message: Option<String>,
+}
+
+/// 「规划今天」预览：core 排程结果 + 勾选应用。
+#[derive(Default)]
+pub struct PlanDayState {
+    pub open: bool,
+    pub loading: bool,
+    pub plan: Option<orbit_core::api::day_planner_api::DayPlan>,
+    /// 勾选要应用的槽位（task_id）。
+    pub selected: HashSet<i64>,
+    pub message: Option<String>,
+}
+
+/// 分诊：未分组任务逐条处置（指派项目 / 今天到期 / 跳过 / 删除）。
+#[derive(Default)]
+pub struct TriageState {
+    pub open: bool,
+    /// 待处置任务 id（队首为当前展示项）。
+    pub queue: Vec<i64>,
+    pub handled: usize,
+    pub skipped: usize,
+    pub picking_project: bool,
+    pub message: Option<String>,
+}
+
 /// 模板结构化编辑器（设置「模板」分区内联展开）。
 pub struct TemplateEditor {
     pub open: bool,
@@ -535,6 +569,10 @@ pub struct State {
     pub cloud_backups_loading: bool,
     /// CSV / ICS 导入弹层（文件内容、预设、预览与忙碌态）。
     pub csv_import: CsvImportState,
+    /// 周回顾 / 规划今天 / 分诊弹层。
+    pub weekly_review: WeeklyReviewState,
+    pub plan_day: PlanDayState,
+    pub triage: TriageState,
     /// 设置「通知」分区：最近 50 条通知历史与清空确认。
     pub notifications: Vec<orbit_core::api::notification_log_api::NotificationLogRow>,
     pub notification_clear_confirm: bool,
@@ -706,6 +744,9 @@ impl Default for State {
             active_filter: None,
             cloud_backups_loading: false,
             csv_import: CsvImportState::default(),
+            weekly_review: WeeklyReviewState::default(),
+            plan_day: PlanDayState::default(),
+            triage: TriageState::default(),
             notifications: Vec::new(),
             notification_clear_confirm: false,
             backup_time_input: TextEdit::new(""),
@@ -1595,6 +1636,237 @@ impl State {
         self.spawn_write(
             async move { service::set_project_review_interval(&pool, id, next).await },
         );
+    }
+
+    // ── 周回顾 / 规划今天 / 分诊 ────────────────────────────────────────────
+
+    /// 打开周回顾向导：按当前快照归集逾期 / 无日期 / 停滞三组。
+    pub fn open_weekly_review(&mut self) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let buckets = logic::collect_weekly_review(&snapshot.tasks, logic::now_ms());
+        self.weekly_review = WeeklyReviewState {
+            open: true,
+            step: 0,
+            buckets,
+            handled: HashSet::new(),
+            message: None,
+        };
+    }
+
+    pub fn close_weekly_review(&mut self) {
+        self.weekly_review = WeeklyReviewState::default();
+    }
+
+    pub fn weekly_review_step(&mut self, delta: i32) {
+        self.weekly_review.step = (self.weekly_review.step as i32 + delta).clamp(0, 2) as u8;
+        self.weekly_review.message = None;
+    }
+
+    /// 当前步骤下未处置的行（向导一次只处理未处置项）。
+    pub fn weekly_review_current(&self) -> Vec<(i64, String)> {
+        let buckets = &self.weekly_review.buckets;
+        let list = match self.weekly_review.step {
+            0 => &buckets.overdue,
+            1 => &buckets.undated,
+            _ => &buckets.stalled,
+        };
+        list.iter()
+            .filter(|(id, _)| !self.weekly_review.handled.contains(id))
+            .cloned()
+            .collect()
+    }
+
+    fn weekly_review_preset_due(preset: u8) -> i64 {
+        match preset {
+            0 => logic::due_at_local(0, 18),
+            1 => logic::due_at_local(1, 18),
+            _ => logic::next_monday_due(),
+        }
+    }
+
+    pub fn weekly_review_set_due(&mut self, id: i64, preset: u8) {
+        let due = Self::weekly_review_preset_due(preset);
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.weekly_review.handled.insert(id);
+        self.spawn_write(async move { service::set_due(&pool, id, Some(due)).await });
+    }
+
+    pub fn weekly_review_bulk(&mut self, preset: u8) {
+        let ids: Vec<i64> = self
+            .weekly_review_current()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let due = Self::weekly_review_preset_due(preset);
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        for id in &ids {
+            self.weekly_review.handled.insert(*id);
+        }
+        let label = if preset == 2 {
+            "下周一"
+        } else if preset == 1 {
+            "明天"
+        } else {
+            "今天"
+        };
+        self.weekly_review.message = Some(format!("已把 {} 条顺延到{label}", ids.len()));
+        self.spawn_write(async move {
+            for id in ids {
+                service::set_due(&pool, id, Some(due)).await?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn weekly_review_wake(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.weekly_review.handled.insert(id);
+        self.spawn_write(async move { service::touch_task(&pool, id).await });
+    }
+
+    pub fn open_plan_day(&mut self) {
+        self.plan_day = PlanDayState {
+            open: true,
+            loading: true,
+            ..PlanDayState::default()
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let now = logic::now_ms();
+        self.spawn(async move {
+            let result = async {
+                let prefs = service::day_plan_prefs(&pool).await?;
+                service::plan_day(&pool, &prefs, now).await
+            }
+            .await;
+            Msg::PlanDay(Box::new(result))
+        });
+    }
+
+    pub fn close_plan_day(&mut self) {
+        self.plan_day = PlanDayState::default();
+    }
+
+    pub fn toggle_plan_slot(&mut self, task_id: i64) {
+        if !self.plan_day.selected.remove(&task_id) {
+            self.plan_day.selected.insert(task_id);
+        }
+    }
+
+    /// 应用勾选的槽位：写 `my_day_date` + `start_date`（core 单事务）。
+    pub fn apply_plan_day(&mut self) {
+        let Some(plan) = self.plan_day.plan.clone() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let slots: Vec<orbit_core::api::day_planner_api::ApplySlotInput> = plan
+            .slots
+            .iter()
+            .filter(|slot| self.plan_day.selected.contains(&slot.task_id))
+            .map(|slot| orbit_core::api::day_planner_api::ApplySlotInput {
+                task_id: slot.task_id,
+                start_ms: slot.start_ms,
+            })
+            .collect();
+        if slots.is_empty() {
+            self.plan_day.message = Some("请至少勾选一个时段".to_string());
+            return;
+        }
+        let count = slots.len();
+        let day_start = plan.day_start_ms;
+        self.plan_day = PlanDayState::default();
+        self.spawn_write(async move {
+            service::apply_day_plan(&pool, day_start, &slots).await?;
+            Ok(())
+        });
+        self.push_toast(
+            format!("已应用 {count} 个排程到「我的一天」"),
+            None,
+            ToastKind::Success,
+            4.0,
+        );
+    }
+
+    /// 打开分诊：候选 = 未分组、未完成、未删除的任务（快照顺序）。
+    pub fn open_triage(&mut self) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let queue: Vec<i64> = snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.project_id.is_none() && task.done == 0 && task.is_deleted == 0)
+            .map(|task| task.id)
+            .collect();
+        self.triage = TriageState {
+            open: true,
+            queue,
+            ..TriageState::default()
+        };
+    }
+
+    pub fn close_triage(&mut self) {
+        self.triage = TriageState::default();
+    }
+
+    pub fn triage_assign_project(&mut self, project_id: Option<i64>) {
+        let Some(&id) = self.triage.queue.first() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.triage.queue.remove(0);
+        self.triage.handled += 1;
+        self.triage.picking_project = false;
+        self.spawn_write(async move { service::set_project(&pool, id, project_id).await });
+    }
+
+    pub fn triage_due_today(&mut self) {
+        let Some(&id) = self.triage.queue.first() else {
+            return;
+        };
+        let due = logic::due_at_local(0, 18);
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.triage.queue.remove(0);
+        self.triage.handled += 1;
+        self.spawn_write(async move { service::set_due(&pool, id, Some(due)).await });
+    }
+
+    pub fn triage_skip(&mut self) {
+        if self.triage.queue.is_empty() {
+            return;
+        }
+        self.triage.queue.remove(0);
+        self.triage.skipped += 1;
+    }
+
+    pub fn triage_delete(&mut self) {
+        let Some(&id) = self.triage.queue.first() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.triage.queue.remove(0);
+        self.triage.handled += 1;
+        self.spawn_write(async move { service::delete_task(&pool, id).await });
     }
 
     /// 快速添加：解析日期/优先级/项目，回车创建。
@@ -3798,6 +4070,9 @@ impl State {
             )
             .item(rune::PopupItem::new("new-project", "新建项目…"))
             .item(rune::PopupItem::new("review", "项目回顾…"))
+            .item(rune::PopupItem::new("weekly", "周回顾…"))
+            .item(rune::PopupItem::new("plan-day", "规划今天…"))
+            .item(rune::PopupItem::new("triage", "分诊未分组任务…"))
             .item(
                 rune::PopupItem::new("multi", "多选模式")
                     .checked(self.multi_mode)
@@ -3828,6 +4103,9 @@ impl State {
                 }
                 Some("new-project") => s.open_project_editor(None, tx),
                 Some("review") => s.open_review(tx),
+                Some("weekly") => s.open_weekly_review(),
+                Some("plan-day") => s.open_plan_day(),
+                Some("triage") => s.open_triage(),
                 Some("multi") => {
                     s.multi_mode = !s.multi_mode;
                     s.multi.clear();
@@ -4628,6 +4906,18 @@ impl State {
                 self.settings_message = Some((true, message));
                 self.busy = false;
             }
+            Msg::PlanDay(result) => {
+                self.plan_day.loading = false;
+                match *result {
+                    Ok(plan) => {
+                        self.plan_day.selected =
+                            plan.slots.iter().map(|slot| slot.task_id).collect();
+                        self.plan_day.plan = Some(plan);
+                    }
+                    Err(error) => self.plan_day.message = Some(error),
+                }
+                self.busy = false;
+            }
             Msg::Reboot(outcome) => {
                 // 主密码启用/清除会迁移库并关闭旧池：整进程内重新走 boot_dir。
                 self.pool = None;
@@ -4719,7 +5009,7 @@ impl State {
 }
 
 /// 命令面板条目（标签, 快捷键提示）。
-pub const COMMANDS: [(&str, &str); 25] = [
+pub const COMMANDS: [(&str, &str); 28] = [
     ("新建任务", "Ctrl+N"),
     ("我的一天", "Ctrl+1"),
     ("全部任务", "Ctrl+2"),
@@ -4745,6 +5035,9 @@ pub const COMMANDS: [(&str, &str); 25] = [
     ("保存当前筛选器", ""),
     ("管理筛选器", ""),
     ("新建模板", ""),
+    ("周回顾", ""),
+    ("规划今天", ""),
+    ("分诊", ""),
 ];
 
 impl State {
@@ -4837,6 +5130,9 @@ impl State {
                 self.open_settings(8);
                 self.open_template_editor(None);
             }
+            25 => self.open_weekly_review(),
+            26 => self.open_plan_day(),
+            27 => self.open_triage(),
             _ => {}
         }
         self.palette_open = false;

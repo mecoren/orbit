@@ -201,6 +201,8 @@ pub enum Msg {
     Reboot(Box<BootOutcome>),
     /// 密钥包导入成功（关闭恢复面板并提示）。
     SyncRecovered(String),
+    /// 「规划今天」排程预览装载完成。
+    PlanDay(Box<Result<orbit_core::api::day_planner_api::DayPlan, String>>),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -661,6 +663,45 @@ pub async fn set_due(pool: &SqlitePool, id: i64, due: Option<i64>) -> Result<(),
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+/// 唤醒停滞任务：空 patch 仍会刷新 `updated_at`（周回顾「动一动」）。
+pub async fn touch_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    business_api::update_todo_task(pool, id, &empty_task_update())
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 日排程预览（core `plan_day`；只读，不写库）。
+pub async fn plan_day(
+    pool: &SqlitePool,
+    prefs: &orbit_core::api::day_planner_api::DayPlanPrefs,
+    now_ms: i64,
+) -> Result<orbit_core::api::day_planner_api::DayPlan, String> {
+    orbit_core::api::day_planner_api::plan_day(pool, prefs, now_ms)
+        .await
+        .map_err(|e| format!("[plan] 排程预览失败：{e}"))
+}
+
+/// 应用排程（写 my_day_date + start_date；单事务）。
+pub async fn apply_day_plan(
+    pool: &SqlitePool,
+    day_start_ms: i64,
+    slots: &[orbit_core::api::day_planner_api::ApplySlotInput],
+) -> Result<orbit_core::api::day_planner_api::ApplyResult, String> {
+    orbit_core::api::day_planner_api::apply_day_plan(pool, day_start_ms, slots)
+        .await
+        .map_err(|e| format!("[plan] 应用排程失败：{e}"))
+}
+
+/// 排程偏好（工作时段/午休/粒度/默认时长/是否含逾期）。
+pub async fn day_plan_prefs(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::day_planner_api::DayPlanPrefs, String> {
+    orbit_core::api::day_planner_api::get_day_plan_prefs(pool)
+        .await
+        .map_err(|e| format!("[plan] 读取排程偏好失败：{e}"))
 }
 
 /// 重复规则预设写入（无/每天/每周/工作日/每月/每年）。

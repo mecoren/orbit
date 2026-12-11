@@ -72,6 +72,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.review_open {
         root = root.child(views::dialogs::review_center(s, &p));
     }
+    if s.weekly_review.open {
+        root = root.child(views::review::weekly_review_modal(s, &p));
+    }
+    if s.plan_day.open {
+        root = root.child(views::review::plan_day_modal(s, &p));
+    }
+    if s.triage.open {
+        root = root.child(views::review::triage_modal(s, &p));
+    }
     if s.csv_import.open {
         root = root.child(views::dialogs::csv_import_modal(s, &p));
     }

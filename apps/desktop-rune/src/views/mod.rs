@@ -6,6 +6,7 @@ pub mod detail;
 pub mod dialogs;
 pub mod list;
 pub mod matrix;
+pub mod review;
 pub mod settings;
 pub mod stats;
 pub mod table;

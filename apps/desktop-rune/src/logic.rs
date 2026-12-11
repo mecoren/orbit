@@ -300,6 +300,57 @@ pub fn local_today_zero() -> i64 {
 }
 
 /// 当前本地时间毫秒戳（与前端 `Date.now()` 同口径）。
+/// 任务级周回顾三步桶（与 GPUI `collect_weekly_review` 同口径）：
+/// - 逾期：未完成且截止早于今天零点；
+/// - 无日期：未完成且没有截止日；
+/// - 停滞：未完成且超过 7 天没有更新。
+#[derive(Clone, Default)]
+pub struct WeeklyReviewBuckets {
+    pub overdue: Vec<(i64, String)>,
+    pub undated: Vec<(i64, String)>,
+    pub stalled: Vec<(i64, String)>,
+}
+
+const REVIEW_STALL_DAYS: i64 = 7;
+
+pub fn collect_weekly_review(tasks: &[TodoTaskListItem], now_ms: i64) -> WeeklyReviewBuckets {
+    let today = day_start(now_ms);
+    let stall_cutoff = now_ms - REVIEW_STALL_DAYS * 86_400_000;
+    let mut buckets = WeeklyReviewBuckets::default();
+    for task in tasks {
+        if task.done != 0 || task.is_deleted != 0 {
+            continue;
+        }
+        if task.due_date.is_some_and(|due| due < today) {
+            buckets.overdue.push((task.id, task.title.clone()));
+        }
+        if task.due_date.is_none() {
+            buckets.undated.push((task.id, task.title.clone()));
+        }
+        if task.updated_at < stall_cutoff {
+            buckets.stalled.push((task.id, task.title.clone()));
+        }
+    }
+    buckets
+}
+
+/// 本地 `day_offset` 天后 `hour:00` 的毫秒时间戳（周回顾顺延/排期用）。
+pub fn due_at_local(day_offset: i64, hour: u32) -> i64 {
+    let local = Local::now();
+    let day = local.date_naive() + chrono::Duration::days(day_offset);
+    day.and_hms_opt(hour, 0, 0)
+        .and_then(|naive| naive.and_local_timezone(Local).single())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| local_today_zero() + day_offset * 86_400_000)
+}
+
+/// 下一个周一 18:00（周回顾「下周一」档）。
+pub fn next_monday_due() -> i64 {
+    let weekday = Local::now().date_naive().weekday().num_days_from_monday() as i64;
+    let offset = 7 - weekday;
+    due_at_local(offset, 18)
+}
+
 pub fn now_ms() -> i64 {
     Local::now().timestamp_millis()
 }

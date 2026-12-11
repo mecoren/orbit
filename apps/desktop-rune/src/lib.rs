@@ -297,8 +297,8 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("search-card").is_some(), "search card");
         assert!(rt.find("search-scrim").is_some(), "scrim");
-        assert_eq!(crate::state::COMMANDS.len(), 25);
-        assert!(rt.state.palette_rows().len() <= 25);
+        assert_eq!(crate::state::COMMANDS.len(), 28);
+        assert!(rt.state.palette_rows().len() <= 28);
     }
 
     /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
@@ -737,5 +737,110 @@ mod tests {
         assert!(rt.state.snapshot.is_none());
         assert!(!rt.state.event_pump_started);
         assert!(rt.find("unlock-page").is_some());
+    }
+
+    /// 周回顾：三步向导逐条顺延/整批顺延与完成入口。
+    #[test]
+    fn weekly_review_modal_renders_steps_and_rows() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.weekly_review = crate::state::WeeklyReviewState {
+            open: true,
+            step: 0,
+            buckets: crate::logic::WeeklyReviewBuckets {
+                overdue: vec![(1, "逾期任务".to_string())],
+                undated: vec![(2, "无日期任务".to_string())],
+                stalled: vec![(3, "停滞任务".to_string())],
+            },
+            ..crate::state::WeeklyReviewState::default()
+        };
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "weekly-review",
+            "weekly-row-1",
+            "weekly-today-1",
+            "weekly-tomorrow-1",
+            "weekly-bulk-today",
+            "weekly-next",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        rt.update(|s, _| s.weekly_review_step(2));
+        rt.frame(0.0);
+        assert!(rt.find("weekly-wake-3").is_some(), "停滞步出动一动");
+        assert!(rt.find("weekly-finish").is_some(), "末步为完成");
+    }
+
+    /// 规划今天：预览槽位勾选 + 应用/取消。
+    #[test]
+    fn plan_day_modal_renders_slots_and_apply() {
+        use orbit_core::api::day_planner_api::{DayPlan, PlanSlot};
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.plan_day = crate::state::PlanDayState {
+            open: true,
+            plan: Some(DayPlan {
+                slots: vec![PlanSlot {
+                    task_id: 1,
+                    title: "写周报".to_string(),
+                    start_ms: 0,
+                    end_ms: 1_800_000,
+                    duration_minutes: 30,
+                    reason: "高优先级".to_string(),
+                }],
+                unscheduled: Vec::new(),
+                capacity_minutes: 480,
+                load_minutes: 30,
+                overloaded: false,
+                day_start_ms: 0,
+            }),
+            selected: [1].into_iter().collect(),
+            ..crate::state::PlanDayState::default()
+        };
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "plan-day",
+            "plan-slot-1",
+            "plan-check-1",
+            "plan-apply",
+            "plan-cancel",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
+    /// 分诊：未分组任务逐条处置的四动作齐备。
+    #[test]
+    fn triage_modal_renders_actions() {
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "收件箱任务", 0)],
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        state.triage = crate::state::TriageState {
+            open: true,
+            queue: vec![1],
+            ..crate::state::TriageState::default()
+        };
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "triage",
+            "triage-project",
+            "triage-today",
+            "triage-skip",
+            "triage-delete",
+            "triage-close",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
     }
 }
