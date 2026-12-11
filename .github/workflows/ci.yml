@@ -100,6 +100,12 @@ jobs:
       - name: 双端桥一致性审计
         run: node perf-metrics/bridge-parity.mjs
 
+      # 跨壳能力一致性：Tauri 桌面壳 vs GPUI 桌面壳（core API 差集）。
+      # 某个能力只接一个壳不会让测试变红（GPUI 按钮静默缺失），只能静态拦停；
+      # 白名单每条写明另一侧由什么覆盖。见 docs/18y §7 R5。
+      - name: 跨壳能力一致性审计（Tauri ↔ GPUI）
+        run: node perf-metrics/gpui-parity.mjs
+
       # 开源组件归属：core 的 data.rs 是桌面/移动「关于 → 开源组件」页的唯一数据源。
       # 新增依赖忘登记不会让任何测试变红，只会让许可证归属静默缺项（2026-11-25 盘查：
       # 清单漏了 npm 18 条、Rust 31 条）。这里按四个 Cargo.toml + package.json +
