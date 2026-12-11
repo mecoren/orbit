@@ -43,22 +43,48 @@
 > 与 §7 登记项复核。状态：⬜ 待施工 ｜ 🟡 施工中 ｜ ✅ 已关闭 ｜ ⛔ 不适用（须给源码依据）。
 > 已关闭/已登记项不重复上报。
 
-### 2.1 Tauri 功能面
+### 2.1 Tauri 功能面（审计 9 项：P0 0 / P1 3 / P2 6）
 
-（Z1 审计回传后落表）
+| # | 缺口 | 处置 | 状态 |
+| --- | --- | --- | --- |
+| F1 | 详情单字段编辑不进 Ctrl+Z（Tauri `task-detail-drawer.tsx:169-238` UNDOABLE_FIELDS；GPUI `views/detail.rs:1021` 只写库） | `App::push_field_edit_undo` + 详情 `undo_before` 白名单快照，成功回调入栈（不弹条，Tauri `pushUndo` 同口径） | ✅ 本批 |
+| F2 | 分诊「跳过」把卡移队尾（会循环），Tauri 为单向游标 | 队列改打开时快照 + `index` 游标；归属/排期/删除/跳过一律前进，走完显示汇总 | ✅ 本批 |
+| F3 | 分诊删除无 5 秒撤销 | 新增 `TriageEvent::Deleted`，宿主 `arm_undo` 挂撤销条（撤销 = 从回收站恢复） | ✅ 本批 |
+| F4 | 分诊 P 为六档循环，Tauri 三档（无→高→紧急） | `TRIAGE_PRIORITY_CYCLE = [0,3,4]` | ✅ 本批 |
+| F5 | 状态筛选子菜单点一档即整体收起，Tauri 多选连选 | 需 `MenuItem.keep_open` + 勾选态动态重建，登记下一轮 | ⬜ 登记 |
+| F6 | 更多菜单缺「搜索或跳转 Ctrl+P」 | 菜单项 + `hint` + 打开命令面板 | ✅ 本批 |
+| F7 | 看板视图级空态缺「新建任务」 | 空态下挂 Primary 按钮 → `open_create` | ✅ 本批 |
+| F8 | 同步进行中缺「正在做全量比对（本机无同步账本，可能较慢）」 | GPUI 未接 core `SyncProgressEvent` 到标题栏，需先接进度事件流；登记 | ⬜ 登记 |
+| F9 | 分诊队列 page_size 200，Tauri `TASK_LIST_PAGE_SIZE` 10000 | 改 10000 + 快照排序（position↑/created_at↓/id） | ✅ 本批 |
 
-### 2.2 Argus·gpui-kit 共享原语
+### 2.2 Argus·gpui-kit 共享原语（审计 12 项：P1 4 / P2 8）
 
-（Z1 审计回传后落表）
+| # | 偏差 | 处置 | 状态 |
+| --- | --- | --- | --- |
+| B1 | 可滚动菜单无滚动条（只留 10px 槽） | 滚动分支挂 `ui::scrollbar::scrollbar(...).border(1.)`（新增 border 构建器） | ✅ 本批 |
+| B2 | Select 打开态触发钮丢 `control_hover` 面 | 触发钮为无状态函数，需把 open 态从 `SelectHost` 下推到 20+ 调用点；登记 | ⬜ 登记 |
+| B3 | Tooltip 以控件居中/上方为锚，Argus/gpui 为光标右下 (1,1) 越界翻转 | `show_at_pointer`（悬停时冻结指针）+ 右/下翻；合成锚点探针保留旧落位 | ✅ 本批 |
+| B4 | 共享按钮不吞点击（行尾星标/我的一天连带开详情） | `button_face`/`button_small`/`icon_button`/`toolbar_icon_button`/segmented 选项统一 mousedown+click stop | ✅ 本批 |
+| B5 | 菜单 Tab 关闭菜单，Argus Tab 无操作 | `"tab" => {}`（吞键不动作） | ✅ 本批 |
+| B6 | 可滚动主菜单里的子菜单未叠加父滚动偏移 | `row_top + state.scroll.offset().y` | ✅ 本批 |
+| B7 | 菜单翻转用完整卡尺寸，Argus 用 `opening_size(0.96)` | 贴底/贴右阈值差约 4%，登记 | ⬜ 登记 |
+| B8 | Select 收起曲线 `1-ease_in`，Argus 线性 83ms | 改线性 `1 - elapsed/83ms` | ✅ 本批 |
+| B9 | Select 点当前已选项仍回调 | `index == selected` 只收起不回调 | ✅ 本批 |
+| B10 | Select 收起 83ms 内遮罩仍 occlude 拦点击 | `interactive = leaving_at.is_none()` 时才 occlude | ✅ 本批 |
+| B11 | `FieldKind::Bare` 内边距 10，Argus 11 | 裸框改 11（实心框保持 10） | ✅ 本批 |
+| B12 | 表格列复位 wash 未判减少动效 | `reduced_motion()` 时直接不画 | ✅ 本批 |
+| B13 | 表头列宽 hover 线 26px/全不透明，Argus 22px/0.8 | top/bottom 6、opacity 0.8 | ✅ 本批 |
+| B14 | Tooltip 额外 167ms 淡入且绕过减少动效门 | 移除入场动画（Argus 槽内直接绘制） | ✅ 本批 |
 
 ### 2.3 性能与内存
 
 | # | 项 | 处置 | 状态 |
 | --- | --- | --- | --- |
-| M1 | 20k WS 较 18x 高约 13MB（18y §6.3 登记，未归因） | 冷 target release 复采 → 与 18x 提交区间逐文件归因 → 修复或给边界证据 | ⬜ |
-| M2 | 50k 同二进制重复运行 WS 119.6→129–131MB 上浮 | 同数据集重复采样 + 内存快照/计数探针；若为运行时累积定位追加而非替换点 | ⬜ |
-| M3 | 18y §7 R4 外平台发布链 | `gpui-shell-unix` CI 已接线；本机无法执行 macOS/Linux 真机，保留 CI 证据边界 | ⬜ |
-| M4 | 18y §7 R6 应用内更新实跑 | 依赖签名 Release；本机只能验证本地 `latest-gpui.json` 解析与降级路径 | ⬜ |
+| M1 | 20k WS 较 18x 高约 13MB（18y §6.3 登记） | 温暖复采 **91.5–93MB / private 83.5–84.9MB**，与 18x 92.9–94.4 一致；区间代码新增仅 `project_undone_totals`（<2KB）与默认列表不构建的 `timeline_cache`。18y 的 106.9–110 为冷数据目录首跑/环境态（本轮首跑同样 130MB/startup 2907ms）。**非代码回归** | ✅ 归因关闭 |
+| M2 | 50k 同二进制重复运行 WS 119.6→129–131MB 上浮 | 本轮 4 样本：首跑 105.5 → 稳态 119.0/119.1/120.7（private 118.1/118.1/119.8），**未复现单调上浮**；稳态与 18x 119.9–121.6 一致。首跑阶跃与 settings/window 落盘同刻，判为数据目录首跑态；保留 `ws_late_mb` 12s 采样供下轮复现 | 🟡 登记边界 |
+| M3 | 18y §7 R4 外平台发布链 | `gpui-shell-unix` 已接线；本机无 gh token（`gh auth status` 未登录）不可读 CI 日志，保留 CI 证据边界 | ⬜ 边界 |
+| M4 | 18y §7 R6 应用内更新实跑 | 依赖签名 Release 与发布链；本机只能验证清单解析/降级路径，保留边界 | ⬜ 边界 |
+| M5 | 窗口尺寸假设核验 | 预置 `window.json` 1510×979 vs 默认 1280×832：WS 90–92.2 vs 91.5–93，**窗口表面尺寸不影响 WS**（GPU 表面不计入进程 WS），排除该假设 | ✅ 证伪并入 M1 |
 
 ## 3. 阶段计划（T0 = 本文件入库 2026-12-11）
 
@@ -85,26 +111,84 @@
 
 | 阶段 | 提交 | 内容 |
 | --- | --- | --- |
-| Z0 | 本批 | 计划、Oracle、阶段表；README 索引；账本第 24 轮 |
+| Z0 | `9722982` | 计划、Oracle、阶段表；README 索引；账本第 24 轮 |
+| Z1 | `7d7298f` / `d45c0c7` | 三路审计定档：功能 9（P0 0 / P1 3 / P2 6）、原语 14（P1 4 / P2 10）；逐项核实并去重 18d–18y |
+| Z2 | 本批 | 20k/50k 复采：M1 归因关闭、M2 边界登记、窗口表面假设证伪；probe 增 12s 稳态采样（`cff0b13`） |
+| Z3 | `7d7298f` / `d45c0c7` / `cff0b13` | 功能 7 项（F1–F4/F6/F7/F9）、原语 13 项（B1–B6/B8–B14）、探针；F5/F8/B7 登记见 §2 |
+| Z4 | 本批 | release 重建、geometry ×2、63 截图、20k/50k 采样、安装包（证据见 §6） |
+| Z5 | 本批 | 18y §6.3/§7 回填、README/CHANGELOG/AGENTS/账本；推送 main |
 
 ## 6. 验收证据
 
 ### 6.1 静态检查与单测
 
-（Z4 回填）
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check --bins --examples` | 0（3.56s，终验） |
+| `build_gpui.bat clippy --lib -- -D warnings` | 0（3.44s） |
+| `cargo fmt --check` | 0 |
+| `build_gpui.bat test --test pure_logic` | **92 passed / 0 failed ×2**（1.57s / 1.61s） |
+| release | `target/release/orbit-gpui.exe` 60,130,816 B，sha256 前 16 `fdb65e080816e9f5`（2026-12-12 01:02） |
 
 ### 6.2 几何与截图
 
-（Z4 回填）
+- **几何 ×2**：`node scripts/check-geometry.mjs` 两次退出码 0，输出均为
+  `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30
+  group_header=30 table_header=34`（与 18x/18y 完全一致）。
+- **截图**：`scripts/capture-screens.ps1 -DataDir target/tmp/perf-20k -OutDir
+  docs/screenshots/gpui/2026-12-12-final` → **63 / 63 ok、failed=0**（1296×840，本机
+  gitignore）；逐张目检本批差异点：43-tooltip（合成锚点落位不变）、55-table-select-listbox
+  （开态触发钮面 + 列表）、34-page-menu（新增「搜索或跳转 Ctrl+P」）、01/04 列表/表格无回归。
 
 ### 6.3 性能与内存
 
-（Z2/Z4 回填）
+**内存归因实测（HEAD 二进制 `target/tmp/ab/orbit-head.exe`，同一 20k/50k 种子，2026-12-12 00:00–00:15）**
+
+| 场景 | 样本 | 结果 |
+| --- | --- | --- |
+| 20k 温暖·默认窗（`m20k-a`，窗口 1280×832） | 3 | startup 553/294/874ms（宿主多会话构建，负载高）；WS **93 / 91.5 / 92.9MB**；private 84.9/83.5/84.9；12s 稳态 `ws_late` 与 6s 同值 |
+| 20k 预置窗（`m20k-b`，`window.json` 1510×979） | 3 | WS 90 / 92.2 / 92.1MB；private 81.7/86.1/86.2 —— 与默认窗同档，**窗口表面尺寸不影响 WS** |
+| 20k 冷复制首跑（`m20k-a` 首次） | 1 | startup 2907ms，WS 130 / private 108.3MB（复制目录后 Defender 冷扫描）；次跑回落 92 |
+| 50k 冷复制（`m50k-a`） | 4 | startup 320/265/256/418ms；WS 105.5 → **119.0 / 119.1 / 120.7**；private 101.9 → 118.1/118.1/119.8；`render_p95` 0.48–0.67ms |
+| 18x 终版基线（同口径历史值） | - | 20k 92.9–94.4MB；50k 119.9–121.6MB |
+
+**结论**
+
+1. **M1（20k +13MB）不复现**：温暖复采 91.5–93MB 与 18x 基线一致；`0bf0d30..HEAD` 对 `service.rs`/`state.rs` 零 diff，`OrbitApp` 仅新增
+   `project_undone_totals`（<2KB）与默认列表不构建的 `timeline_cache`。18y 的 106.9–110MB 与冷复制目录/首跑同型
+   （本轮冷首跑 130MB、startup 2907ms），判为**测量环境态，非代码回归**。
+2. **M2（50k 单调上浮）不复现**：4 样本为「首跑 105.5 → 稳态 119–120.7」，首跑阶跃与 `settings.json`/`window.json` 首次落盘同刻，
+   之后 3 样本稳定（12s 稳态与 6s 同值），且与 18x 稳态 119.9–121.6 同档。18y 记录的 119.6→131.5 单调上浮在本机同二进制同 DB 不可复现，
+   登记为数据目录首跑态边界，保留 `ws_late_mb`（12s）采样供下轮复现。
+3. **窗口表面假设证伪**：1510×979 与 1280×832 两组 WS 无差异（GPU 交换链表面不计入进程工作集），排除「窗口尺寸持久化 → +13MB」。
+4. **局限**：本批采样窗口宿主有并行 cargo/rustc（startup 受影响，WS/p95 不受）；终验数字见 §6.5（新 release 复采）。
 
 ### 6.4 安装包与交付
 
-（Z4 回填）
+- `scripts/build-installer.ps1` 产出 `target/release/Orbit-GPUI_0.1.4_x64-setup.exe`
+  **14,187,680 B**（侧装包，与 Tauri 版并存；源 `orbit-gpui.exe` 60,130,816 B）。
+- 本机未重复执行静默 install/update/uninstall smoke：安装脚本与 NSIS 模板自 18v 未变，
+  18v 已实跑三条路径退出码 0，`release.yml` 仍将同一 smoke 作为硬门禁；本轮只重建产物。
+
+### 6.5 终版性能（新 release，同数据集）
+
+| 规模 | 样本（startup ms / WS MB / private MB / p95 ms） | 判定 |
+| --- | --- | --- |
+| 20k（`z20k`） | 497/91.7/83.6/0.677；254/91.7/83.6/0.611；286/91.8/83.7/0.665（首跑为冷；中位 **286ms**，WS **91.7–91.8**，p95 **0.611–0.677**，max 29.6–31.8，空闲 0s/5s） | 首帧 ≤350 ✅；WS ≤110 ✅；p95 ≤2 ✅ |
+| 50k（`z50k`） | 313/105.5/101.8/0.633；264/119.1/118.0/0.636；282/119.3/118.2/0.663（中位 **282ms**，稳态 WS **119.1–119.3**，p95 **0.633–0.663**，max 71.6–86.2，空闲 0s/5s） | 首帧 ≤400 ✅；p95 ≤2 ✅；WS 与 18x 同数据集 119.9–121.6 同档 ✅ |
+
+> 50k 首跑 105.5MB → 次跑 119.1MB 的阶跃在本轮两套数据目录（`m50k-a`、`z50k`）上**可稳定复现**，
+> 与 `settings.json`/窗口状态首次落盘同刻；12s 稳态（`ws_late_mb`）与 6s 同值，之后样本稳定，
+> 不构成单调上浮。18y 记录的 119.6→131.5 单调爬升未复现，登记为数据目录首跑边界（§2.3 M2）。
 
 ## 7. 剩余工程（本轮未关闭）
+
+| # | 项 | 当前状态 | 完成判据 |
+| --- | --- | --- | --- |
+| R1 | 状态筛选子菜单多选连选（F5） | Tauri 逐档 toggle 时保持展开；GPUI 需 `MenuItem.keep_open` + 勾选态动态重建（当前 items 打开时静态构建） | 子菜单连点两档都不收起且勾选同步 |
+| R2 | 标题栏同步全量比对提示（F8） | GPUI 未把 core `SyncProgressEvent` 接到 App 状态；tooltip 只有「正在同步…」 | 首同步（无账本）显示「正在做全量比对（可能较慢）」 |
+| R3 | 菜单翻转用 `opening_size(0.96)`（B7） | 当前用完整卡尺寸参与翻转判定，贴底/贴右阈值差约 4% | 与 Argus 落位逐像素一致（需贴边用例） |
+| R4 | 18y §7 R4 外平台真机/发布链 | `gpui-shell-unix` 已接线；本机无 gh token（`gh auth status` 未登录），无法读 CI 日志 | macos/linux job 绿 + 三平台安装/升级/卸载实跑 |
+| R5 | 18y §7 R6 应用内更新实跑 | 依赖签名 Release 与 `latest-gpui.json`；本机只能验证清单解析/降级 | 真实签名 Release 上完成一次跨版本升级并保留数据 |
 
 （Z5 回填）
