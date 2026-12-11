@@ -3,8 +3,12 @@
 > 触发：2026-12-10 用户要求「全面优化 GPUI 至可完全替代 Tauri 的状态」。
 >
 > 范围裁决（用户未指定平台档位时按推荐档执行）：**Windows x64 全量替代**；Tauri 保留为
-> macOS/Linux 与回退壳，不删除、不改 18o §2.3 的 Argus 壳布局裁决。macOS/Linux 运行时、
-> 打包与自启/更新不在本轮验收内，只保留 `cfg` 编译兼容。
+> 回退壳，不删除、不改 18o §2.3 的 Argus 壳布局裁决。
+>
+> **2026-12-11 续批**：macOS/Linux 运行时已从 stub 推进到代码接入——自启
+> （LaunchAgent/XDG）、钥匙串（Keychain/Secret Service）、全局热键（global-hotkey，
+> Linux X11）、托盘显示、AppImage/.app.tar.gz 更新安装，以及三平台构建/发布 job
+> 与 `latest-gpui.json` 的 darwin/linux 键。仍以 CI（`gpui-shell-unix`）与真机复验为准。
 >
 > 并行会话正在跑 `docs/18u-gpui-p2-zero.md`（18t §2.2 的 P2 长尾）。本文件只做**不与 18u
 > 重叠的生产化工作**：CI、版本同步、Windows 安装包、独立更新清单、可访问性与终验。
@@ -38,7 +42,7 @@
 | C3 | 没有 GPUI 安装包，无法交付/升级 | NSIS 脚本 + PowerShell 构建器；默认侧装、`-Replace` 覆盖 Tauri 主程序；`/UPDATE` 静默升级 | ✅ `5bcd402` |
 | C4 | GPUI 更新器读 Tauri 的 `latest.json`，会装回 Tauri 包 | 独立 `latest-gpui.json` + `publish-gpui-manifest`；updater 默认 GPUI 通道 | ✅ `5bcd402`（待实跑） |
 | C5 | 核心控件 Role/aria 覆盖薄 | 菜单项由 18u 接入；窗口三键已补 Role/aria；列表/复选/图标钮/设置行待补 | 🟡 部分（`96f2375`） |
-| C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 本轮明确边界：Windows 全量；Tauri 继续承担三平台 | ⛔ 不做（另立 18w） |
+| C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 2026-12-11 续批接入：LaunchAgent/XDG、apple-native/secret-service、global-hotkey、AppImage/.app 更新；三平台 CI 与发布 job 已接线 | 🟡 代码完成，待 CI/真机验证 |
 | C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 先非阻断留证 | 🟡 待 CI/真机复验 |
 | C8 | 开源组件清单未覆盖 GPUI 依赖，关于页会静默缺项 | `oss-parity` 增加 GPUI Cargo.toml；补 9 个直接依赖条目 | ✅ `fe4c775` |
 | C9 | Tauri 清单收尾会删全部 `*.sig`，与 GPUI 清单 job 竞态 | 清理循环显式保留 `Orbit-GPUI_*.sig` | ✅ `2817c91` |
@@ -123,9 +127,11 @@
 
 ## 6. 边界与待办
 
-- **Windows only**：macOS/Linux 的 autostart/hotkey/single-instance/keystore/tray/updater 仍是 stub，
-  本轮不承诺；Tauri 继续作为三平台壳。
-- **安装器实跑**：需在普通桌面会话/CI runner 复验；本机被宿主拦截，不能据此判脚本失败。
+- **跨平台状态（2026-12-11 续批）**：macOS/Linux 的 autostart/keychain/hotkey/tray/updater
+  已接真实后端，`gpui-shell-unix`（ubuntu-22.04 + macos-latest）跑 `--all-targets` 与
+  纯逻辑/无头测试；release 增 `gpui-macos`/`gpui-linux` 打包 job。**仍需真机/CI 结果确认**。
+- **安装器实跑**：Windows install → `/UPDATE` → uninstall 已在 0.1.4 包上本机实跑通过；
+  其余平台等 `gpui-macos`/`gpui-linux` 的首次 tag 构建。
 - **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议
   `workflow_dispatch dry_run` 只构建不发布。
 - **P6 可访问性**：菜单项（18u U1）与窗口三键（`96f2375`）已补；18w 补命令面板结果行
