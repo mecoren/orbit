@@ -115,8 +115,8 @@ const TAURI_ONLY = new Map([
   ["holiday_api::subscribe_holiday_progress", "Tauri 事件流专用；GPUI 取数在 service 内 await"],
   ["csv_import_api::import_limits", "GPUI 预览固定 50 行，硬上限由 core execute 校验"],
   ["asset_api::gc_local_attachments", "GPUI 走 db_maintenance（内联附件 GC）+ 云端未使用附件扫描"],
-  ["dev_seed_api::seed_demo_data", "GPUI examples/seed.rs 使用（已计入 GPUI 侧）"],
-  ["dev_seed_api::clear_demo_data", "开发辅助命令；GPUI examples/seed 只负责播种"],
+  ["dev_seed_api::seed_demo_data", "开发辅助命令；GPUI examples/seed.rs 以裸导入调用（非 api::fn 形态）"],
+  ["dev_seed_api::clear_demo_data", "开发辅助命令；GPUI examples/seed 只负责播种，无清理入口"],
 ]);
 
 /**
