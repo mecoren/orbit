@@ -1177,6 +1177,192 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
     modal_root(p, "create-drawer", State::close_create, card)
 }
 
+// ── CSV / ICS 导入 ─────────────────────────────────────────────────────────
+
+/// 导入预览弹层：预设四档（循迹 / Todoist / 滴答 / ICS）、前 50 行与统计；
+/// 切换预设即按当前文件内容重解析（不写库），确认后才执行导入。
+pub fn csv_import_modal(s: &State, p: &Palette) -> El {
+    let state = &s.csv_import;
+    let mut segment = row()
+        .key("csv-preset")
+        .h(CONTROL_MEDIUM + 4.0)
+        .padding(2.0)
+        .gap(2.0)
+        .radius(RADIUS_MENU)
+        .border(1.0, p.stroke)
+        .fill(p.layer);
+    for (key, label) in [
+        ("orbit", "循迹 CSV"),
+        ("todoist", "Todoist"),
+        ("ticktick", "滴答清单"),
+        ("ics", "ICS 日历"),
+    ] {
+        let active = state.preset == key;
+        segment = segment.child(
+            el().key(format!("csv-preset-{key}"))
+                .role("button")
+                .label(label)
+                .checked(active)
+                .h(CONTROL_MEDIUM)
+                .px(SPACE_MD)
+                .center()
+                .radius(RADIUS)
+                .fill(if active { p.control_checked } else { NONE })
+                .border(
+                    if active { 1.0 } else { 0.0 },
+                    if active { p.stroke } else { NONE },
+                )
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.set_csv_preset(key))
+                .child(text(label).font(theme::TEXT_SMALL).color(if active {
+                    p.ink
+                } else {
+                    p.muted
+                })),
+        );
+    }
+
+    let mut body = col().key("csv-preview").w_full().gap(0.0);
+    if state.busy && state.preview.is_none() {
+        body = body.child(
+            text("正在解析预览…")
+                .font(theme::TEXT_SMALL)
+                .color(p.faint)
+                .py(SPACE_LG),
+        );
+    }
+    if let Some(error) = &state.error {
+        body = body.child(
+            text(error.clone())
+                .font(theme::TEXT_SMALL)
+                .color(p.danger)
+                .py(SPACE_MD)
+                .wrap(),
+        );
+    }
+    if let Some(preview) = &state.preview {
+        body = body.child(
+            row()
+                .key("csv-preview-stats")
+                .w_full()
+                .gap(SPACE_LG)
+                .py(SPACE_MD)
+                .child(
+                    text(format!(
+                        "可导入 {} · 跳过 {} · 失败 {}",
+                        preview.stats.success, preview.stats.skipped, preview.stats.failed
+                    ))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted),
+                )
+                .child(
+                    text(format!("预览前 {} 行", preview.rows.len()))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                ),
+        );
+        let mut rows = col().key("csv-preview-list").w_full();
+        for entry in preview.rows.iter().take(50) {
+            let title = if entry.input.title.is_empty() {
+                "（无标题）".to_string()
+            } else {
+                entry.input.title.clone()
+            };
+            let mut line = row()
+                .key(format!("csv-row-{}", entry.source_line))
+                .w_full()
+                .min_h(28.0)
+                .px(SPACE_SM)
+                .gap(SPACE_MD)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(
+                    text(format!("{}", entry.source_line))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .w(36.0),
+                )
+                .child(
+                    text(title)
+                        .font(theme::TEXT_SMALL)
+                        .color(if entry.skip_reason.is_some() {
+                            p.faint
+                        } else {
+                            p.ink
+                        })
+                        .grow(1.0)
+                        .truncate(),
+                );
+            if let Some(reason) = &entry.skip_reason {
+                line = line.child(
+                    text(reason.clone())
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .max_w(220.0)
+                        .truncate(),
+                );
+            } else if let Some(project) = &entry.project_title {
+                line = line.child(
+                    text(project.clone())
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.muted)
+                        .max_w(140.0)
+                        .truncate(),
+                );
+            }
+            rows = rows.child(line);
+        }
+        body = body.child(rows);
+    }
+
+    let card = col()
+        .key("csv-import-card")
+        .w(620.0)
+        .max_h(620.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_MD)
+        .child(text("导入预览").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+        .child(
+            text(state.file_name.clone())
+                .font(theme::TEXT_XS)
+                .color(p.muted),
+        )
+        .child(segment)
+        .child(
+            col()
+                .key("csv-preview-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .max_h(320.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .child(body),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(action_button(p, "csv-cancel", "取消", false, |s| {
+                    s.close_csv_import()
+                }))
+                .child(action_button(
+                    p,
+                    "csv-confirm",
+                    if state.busy {
+                        "导入中…"
+                    } else {
+                        "确认导入"
+                    },
+                    true,
+                    |s| s.execute_csv_import(),
+                )),
+        );
+    modal_root(p, "csv-import-modal", State::close_csv_import, card)
+}
+
 fn parse_hex(hex: &str, fallback: Color) -> Color {
     let hex = hex.trim_start_matches('#');
     if hex.len() < 6 {

@@ -72,6 +72,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.review_open {
         root = root.child(views::dialogs::review_center(s, &p));
     }
+    if s.csv_import.open {
+        root = root.child(views::dialogs::csv_import_modal(s, &p));
+    }
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }

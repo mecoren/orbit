@@ -186,6 +186,12 @@ pub enum Msg {
     CloudBackups(Vec<CloudBackupEntry>),
     /// 恢复预览完成（确认前不写库）。
     RestorePreview(Box<crate::state::PendingRestore>),
+    /// 通知历史装载完成（设置「通知」分区）。
+    NotificationLog(Vec<orbit_core::api::notification_log_api::NotificationLogRow>),
+    /// CSV/ICS 导入预览完成（错误在 UI 横幅提示）。
+    CsvPreview(Box<Result<orbit_core::api::csv_import_api::CsvImportPreview, String>>),
+    /// CSV/ICS 导入执行完成（成功后由事件泵重拉快照）。
+    CsvImported(Box<Result<orbit_core::api::csv_import_api::CsvImportStats, String>>),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -671,6 +677,22 @@ pub async fn poll_notifications(pool: &SqlitePool) -> Result<NotificationPoll, S
     }
     let digest = orbit_core::api::digest_api::digest_prefs(pool).await.ok();
     Ok(NotificationPoll { reminders, digest })
+}
+
+/// 通知历史（最近 50 条；设置「通知」分区与 GPUI 同口径）。
+pub async fn notification_list(
+    pool: &SqlitePool,
+) -> Result<Vec<orbit_core::api::notification_log_api::NotificationLogRow>, String> {
+    orbit_core::api::notification_log_api::list_notification_log(pool, None, Some(50))
+        .await
+        .map_err(|e| format!("[notification] 读取通知历史失败：{e}"))
+}
+
+/// 清空通知历史（用户主动操作；core 侧物理 DELETE）。
+pub async fn notification_clear(pool: &SqlitePool) -> Result<u64, String> {
+    orbit_core::api::notification_log_api::clear_notification_log(pool)
+        .await
+        .map_err(|e| format!("[notification] 清空通知历史失败：{e}"))
 }
 
 /// 全局搜索（任务 / 项目 / 评论；FTS + 拼音兜底由 core 负责）。

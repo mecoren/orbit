@@ -608,4 +608,87 @@ mod tests {
         assert_eq!(rt.state.cursor, Some(2));
         assert_eq!(rt.state.selected, Some(2));
     }
+
+    /// 设置「通知」分区：最近通知历史逐行 + 清空入口。
+    #[test]
+    fn notification_history_section_renders_rows() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 10;
+        state.notifications = vec![orbit_core::api::notification_log_api::NotificationLogRow {
+            id: 1,
+            kind: "reminder_due".to_string(),
+            task_id: Some(7),
+            task_title: "提交周报".to_string(),
+            reminder_id: None,
+            payload: "{}".to_string(),
+            created_at: 1_700_000_000_000,
+        }];
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "notification-section",
+            "notification-history",
+            "notification-1",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        assert!(rt.find("notif-clear").is_some(), "清空入口");
+    }
+
+    /// CSV 导入弹层：四档预设 + 预览行 + 统计 + 确认/取消。
+    #[test]
+    fn csv_import_modal_renders_preview() {
+        use orbit_core::api::csv_import_api::{CsvImportPreview, CsvImportRow, CsvImportStats};
+        use orbit_core::models::business::TodoTaskCreateInput;
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 1;
+        state.csv_import = crate::state::CsvImportState {
+            open: true,
+            file_name: "demo.csv".to_string(),
+            content: "title\n示例任务".to_string(),
+            preset: "orbit".to_string(),
+            preview: Some(CsvImportPreview {
+                preset: "orbit".to_string(),
+                rows: vec![CsvImportRow {
+                    source_line: 2,
+                    project_title: None,
+                    input: TodoTaskCreateInput {
+                        title: "示例任务".to_string(),
+                        ..Default::default()
+                    },
+                    skip_reason: None,
+                }],
+                stats: CsvImportStats {
+                    success: 1,
+                    ..Default::default()
+                },
+            }),
+            busy: false,
+            error: None,
+        };
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "csv-import-modal",
+            "csv-preset-orbit",
+            "csv-preset-todoist",
+            "csv-preset-ticktick",
+            "csv-preset-ics",
+            "csv-preview-stats",
+            "csv-confirm",
+            "csv-cancel",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        rt.update(|s, _| s.close_csv_import());
+        rt.frame(0.0);
+        assert!(rt.find("csv-import-modal").is_none(), "关闭后弹层移除");
+    }
 }

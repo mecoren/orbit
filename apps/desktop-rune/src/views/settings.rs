@@ -431,6 +431,17 @@ fn calendar_card(s: &State, p: &Palette) -> El {
 
 // ── 通知 ────────────────────────────────────────────────────────────────────
 
+/// 通知类型 → 中文标签（core `kind` 取值见 notification_log_api 行注释）。
+fn notification_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "reminder_due" => "到期提醒",
+        "snooze" => "贪睡",
+        "complete" => "完成",
+        "boot_skip" => "启动跳过",
+        _ => "其他",
+    }
+}
+
 fn notification_card(s: &State, p: &Palette) -> El {
     let data = s.settings_data.as_ref();
     let enabled = data.map(|d| d.digest_enabled).unwrap_or(false);
@@ -468,36 +479,153 @@ fn notification_card(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    settings_card(
-        p,
-        "通知",
-        "每日摘要与提醒",
-        vec![
-            setting_row(
-                p,
-                "每日摘要",
-                Some(toggle(
-                    p,
-                    "digest-enabled",
-                    enabled,
-                    "每日摘要",
-                    move |s| {
-                        s.set_digest_prefs(!enabled, hour);
-                    },
-                )),
-            ),
-            setting_row(p, "摘要时间", Some(hours)),
-            setting_row(
-                p,
-                "提醒",
-                Some(
-                    text("提醒时间由任务详情维护；到期项在应用内提示")
-                        .font(theme::TEXT_SMALL)
+    let mut history = col().key("notification-history").w_full();
+    if s.notifications.is_empty() {
+        history = history.child(
+            text("还没有通知记录。提醒到期后会在此留下一条。")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .px(SPACE_XL)
+                .py(SPACE_MD),
+        );
+    } else {
+        history = history.child(
+            row()
+                .key("notification-count")
+                .w_full()
+                .h(36.0)
+                .px(SPACE_XL)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(
+                    text(format!("最近 {} 条", s.notifications.len()))
+                        .font(theme::TEXT_CAPTION)
                         .color(p.faint),
                 ),
-            ),
-        ],
-    )
+        );
+        for row_data in s.notifications.iter().take(50) {
+            history = history.child(
+                row()
+                    .key(format!("notification-{}", row_data.id))
+                    .w_full()
+                    .min_h(32.0)
+                    .px(SPACE_XL)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                    .child(
+                        text(notification_kind_label(&row_data.kind))
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint)
+                            .w(76.0),
+                    )
+                    .child(
+                        text(row_data.task_title.clone())
+                            .font(theme::TEXT_SMALL)
+                            .color(p.ink)
+                            .grow(1.0)
+                            .truncate(),
+                    )
+                    .child(
+                        text(logic::format_local_datetime(row_data.created_at))
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint),
+                    ),
+            );
+        }
+    }
+    history = history.child(
+        row()
+            .key("notification-clear")
+            .w_full()
+            .min_h(44.0)
+            .px(SPACE_XL)
+            .gap(SPACE_MD)
+            .center_y()
+            .child(
+                text(if s.notification_clear_confirm {
+                    "将删除全部本地通知记录，此操作不可撤销（不影响任务数据与云同步）。"
+                } else {
+                    "通知轨迹只留在本机，不上报。"
+                })
+                .font(theme::TEXT_CAPTION)
+                .color(if s.notification_clear_confirm {
+                    p.danger
+                } else {
+                    p.faint
+                })
+                .grow(1.0)
+                .truncate(),
+            )
+            .child(if s.notification_clear_confirm {
+                action_button(p, "notif-clear-cancel", "取消", false, |s| {
+                    s.notification_clear_confirm = false
+                })
+            } else {
+                el()
+            })
+            .child(action_button(
+                p,
+                "notif-clear",
+                if s.notification_clear_confirm {
+                    "确认清空"
+                } else {
+                    "清空历史"
+                },
+                false,
+                |s| {
+                    if s.notification_clear_confirm {
+                        s.clear_notifications();
+                    } else {
+                        s.notification_clear_confirm = true;
+                    }
+                },
+            )),
+    );
+
+    col()
+        .key("notification-section")
+        .w_full()
+        .gap(SPACE_XL)
+        .child(settings_card(
+            p,
+            "通知",
+            "每日摘要与提醒",
+            vec![
+                setting_row(
+                    p,
+                    "每日摘要",
+                    Some(toggle(
+                        p,
+                        "digest-enabled",
+                        enabled,
+                        "每日摘要",
+                        move |s| {
+                            s.set_digest_prefs(!enabled, hour);
+                        },
+                    )),
+                ),
+                setting_row(p, "摘要时间", Some(hours)),
+                setting_row(
+                    p,
+                    "提醒",
+                    Some(
+                        text("提醒时间由任务详情维护；到期项在应用内提示")
+                            .font(theme::TEXT_SMALL)
+                            .color(p.faint),
+                    ),
+                ),
+            ],
+        ))
+        .child(
+            settings_card(
+                p,
+                "通知历史",
+                "提醒到期 / 贪睡 / 完成与启动跳过的轨迹",
+                vec![],
+            )
+            .child(history),
+        )
 }
 
 // ── 同步 ────────────────────────────────────────────────────────────────────
@@ -894,26 +1022,33 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 "立即导出",
                 |s: &mut State| s.export_backup(false),
             ),
-            action_row(
+            action_row_tx(
                 p,
                 "明文导出 JSON",
-                "导出全部可同步表（不含墓碑）",
+                "原生保存对话框；全部可同步表（不含墓碑）",
                 "导出",
-                |s: &mut State| s.export_plaintext(false),
+                |s: &mut State, tx| s.export_plaintext(tx, false),
             ),
-            action_row(
+            action_row_tx(
                 p,
                 "明文导出 CSV",
-                "导出任务表 CSV",
+                "原生保存对话框；导出任务表 CSV",
                 "导出",
-                |s: &mut State| s.export_plaintext(true),
+                |s: &mut State, tx| s.export_plaintext(tx, true),
             ),
-            action_row(
+            action_row_tx(
                 p,
                 "导出 ICS",
-                "RFC 5545 VTODO",
+                "RFC 5545 VTODO，可导入系统日历",
                 "导出",
-                |s: &mut State| s.export_ics(),
+                |s: &mut State, tx| s.export_ics(tx),
+            ),
+            action_row_tx(
+                p,
+                "导入 CSV / ICS",
+                "预览前 50 行，确认后写入本机库",
+                "选择文件",
+                |s: &mut State, tx| s.pick_csv_file(tx),
             ),
             text_field_row(
                 p,
@@ -2261,6 +2396,71 @@ fn action_button(
     label: &'static str,
     primary: bool,
     on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .h(28.0)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(if primary { p.accent } else { p.control })
+        .border(if primary { 0.0 } else { 1.0 }, p.stroke)
+        .hover(if primary {
+            Color {
+                a: 0.88,
+                ..p.accent
+            }
+        } else {
+            p.control_hover
+        })
+        .press(p.press)
+        .on_press(on_press)
+        .child(
+            text(label)
+                .font(theme::TEXT_SMALL_MEDIUM)
+                .color(if primary { p.on_accent } else { p.muted }),
+        )
+}
+
+fn action_row_tx(
+    p: &Palette,
+    label: &str,
+    desc: impl Into<String>,
+    action: &'static str,
+    on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
+) -> El {
+    row()
+        .key(format!("action-{label}"))
+        .w_full()
+        .min_h(44.0)
+        .px(SPACE_XL)
+        .gap(SPACE_LG)
+        .center_y()
+        .child(
+            text(label.to_string())
+                .font(theme::TEXT_SMALL)
+                .color(p.ink)
+                .w(180.0),
+        )
+        .child(
+            text(desc.into())
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(action_button_tx(p, "row-action", action, false, on_press))
+}
+
+fn action_button_tx(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> El {
     el().key(key)
         .role("button")

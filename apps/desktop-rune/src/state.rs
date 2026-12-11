@@ -356,6 +356,33 @@ pub struct PendingRestore {
     pub preview: orbit_core::api::full_sync_backup_api::BackupPreview,
 }
 
+/// CSV / ICS 导入弹层：文件已读入内存（界面上限由 core `check_import_bytes` 把关），
+/// 预设切换即重算预览，确认后走 `execute_csv_import` 同步写入。
+pub struct CsvImportState {
+    pub open: bool,
+    pub file_name: String,
+    pub content: String,
+    /// orbit / todoist / ticktick / ics（与 core 预设键一致）。
+    pub preset: String,
+    pub preview: Option<orbit_core::api::csv_import_api::CsvImportPreview>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl Default for CsvImportState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            file_name: String::new(),
+            content: String::new(),
+            preset: "orbit".to_string(),
+            preview: None,
+            busy: false,
+            error: None,
+        }
+    }
+}
+
 /// 模板结构化编辑器（设置「模板」分区内联展开）。
 pub struct TemplateEditor {
     pub open: bool,
@@ -496,6 +523,11 @@ pub struct State {
     pub active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
     /// 设置「数据」/「冲突记录」分区的瞬态状态。
     pub cloud_backups_loading: bool,
+    /// CSV / ICS 导入弹层（文件内容、预设、预览与忙碌态）。
+    pub csv_import: CsvImportState,
+    /// 设置「通知」分区：最近 50 条通知历史与清空确认。
+    pub notifications: Vec<orbit_core::api::notification_log_api::NotificationLogRow>,
+    pub notification_clear_confirm: bool,
     pub backup_time_input: TextEdit,
     pub pending_restore: Option<PendingRestore>,
     pub restore_confirming: bool,
@@ -654,6 +686,9 @@ impl Default for State {
             filter_editor: FilterEditor::default(),
             active_filter: None,
             cloud_backups_loading: false,
+            csv_import: CsvImportState::default(),
+            notifications: Vec::new(),
+            notification_clear_confirm: false,
             backup_time_input: TextEdit::new(""),
             pending_restore: None,
             restore_confirming: false,
@@ -2160,6 +2195,9 @@ impl State {
         if self.settings_section == 1 {
             self.refresh_cloud_backups();
         }
+        if self.settings_section == 10 {
+            self.load_notifications();
+        }
     }
 
     pub fn load_settings(&mut self) {
@@ -2699,6 +2737,143 @@ impl State {
         self.spawn_operation(async move { service::update_holidays(&pool).await });
     }
 
+    // ── 通知历史 ────────────────────────────────────────────────────────────
+
+    /// 装载最近 50 条通知历史（设置「通知」分区）。
+    pub fn load_notifications(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn(async move {
+            match service::notification_list(&pool).await {
+                Ok(rows) => Msg::NotificationLog(rows),
+                Err(error) => Msg::Error(error),
+            }
+        });
+    }
+
+    /// 清空通知历史（行内二次确认后执行）。
+    pub fn clear_notifications(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.notification_clear_confirm = false;
+        self.spawn(async move {
+            match service::notification_clear(&pool).await {
+                Ok(count) => Msg::Operation {
+                    ok: true,
+                    message: format!("通知历史已清空：{count} 条"),
+                },
+                Err(error) => Msg::Operation {
+                    ok: false,
+                    message: error,
+                },
+            }
+        });
+    }
+
+    // ── CSV / ICS 导入 ──────────────────────────────────────────────────────
+
+    /// 选择导入文件（原生打开对话框）：读入内存、按扩展名选预设并预览。
+    pub fn pick_csv_file(&mut self, tx: &mut rune::Tx) {
+        tx.open_file(
+            rune::FileDialogOptions {
+                title: "选择导入文件".into(),
+                filters: vec![("CSV / ICS".into(), vec!["csv".into(), "ics".into()])],
+                ..Default::default()
+            },
+            |s: &mut State, result, _| match result {
+                Ok(Some(path)) => s.open_csv_file(path),
+                Ok(None) => {}
+                Err(error) => {
+                    s.settings_message = Some((false, format!("打开文件失败：{error}")));
+                }
+            },
+        );
+    }
+
+    fn open_csv_file(&mut self, path: std::path::PathBuf) {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "导入文件".to_string());
+        let content = match std::fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) => {
+                self.settings_message = Some((false, format!("读取导入文件失败：{error}")));
+                return;
+            }
+        };
+        if let Err(error) = orbit_core::api::csv_import_api::check_import_bytes(content.len()) {
+            self.settings_message = Some((false, format!("文件超过导入上限：{error}")));
+            return;
+        }
+        let preset = if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("ics"))
+        {
+            "ics"
+        } else {
+            "orbit"
+        };
+        self.csv_import = CsvImportState {
+            open: true,
+            file_name: name,
+            content,
+            preset: preset.to_string(),
+            preview: None,
+            busy: true,
+            error: None,
+        };
+        self.repreview_csv();
+    }
+
+    /// 按当前预设重新解析预览（不写库）。
+    pub fn set_csv_preset(&mut self, preset: &str) {
+        if self.csv_import.preset == preset {
+            return;
+        }
+        self.csv_import.preset = preset.to_string();
+        self.repreview_csv();
+    }
+
+    fn repreview_csv(&mut self) {
+        let content = self.csv_import.content.clone();
+        if content.is_empty() {
+            return;
+        }
+        let preset = self.csv_import.preset.clone();
+        self.csv_import.busy = true;
+        self.csv_import.error = None;
+        self.spawn(async move {
+            Msg::CsvPreview(Box::new(
+                service::preview_csv_import(&content, &preset).await,
+            ))
+        });
+    }
+
+    /// 确认导入：写入真实库（事件泵随后重拉快照）。
+    pub fn execute_csv_import(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let content = self.csv_import.content.clone();
+        let preset = self.csv_import.preset.clone();
+        if content.is_empty() {
+            return;
+        }
+        self.csv_import.busy = true;
+        self.spawn(async move {
+            Msg::CsvImported(Box::new(
+                service::execute_csv_import(&pool, &content, &preset).await,
+            ))
+        });
+    }
+
+    pub fn close_csv_import(&mut self) {
+        self.csv_import = CsvImportState::default();
+    }
+
     pub fn run_maintenance(&mut self) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -3208,41 +3383,82 @@ impl State {
         });
     }
 
-    pub fn export_plaintext(&mut self, csv: bool) {
-        let Some(pool) = self.pool.clone() else {
+    /// 明文导出（JSON / CSV）：原生保存对话框选路径，后台生成内容并写文件。
+    pub fn export_plaintext(&mut self, tx: &mut rune::Tx, csv: bool) {
+        if self.pool.is_none() {
             return;
-        };
-        let dir = self.data_dir.join("exports");
-        let _ = std::fs::create_dir_all(&dir);
-        self.spawn_operation(async move {
-            let result = service::export_plaintext(&pool, csv, true).await?;
-            let name = if csv {
-                format!("orbit-{}.csv", chrono::Local::now().format("%Y%m%d-%H%M%S"))
-            } else {
-                format!(
-                    "orbit-{}.json",
-                    chrono::Local::now().format("%Y%m%d-%H%M%S")
-                )
-            };
-            let path = dir.join(name);
-            std::fs::write(&path, result.content).map_err(|e| format!("写入导出文件失败：{e}"))?;
-            let rows: usize = result.table_counts.values().sum();
-            Ok(format!("明文导出完成：{} 行 → {}", rows, path.display()))
-        });
+        }
+        let extension = if csv { "csv" } else { "json" };
+        let default_name = format!(
+            "orbit-export-{}.{extension}",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        tx.save_file(
+            rune::FileDialogOptions {
+                title: "导出明文数据".into(),
+                file_name: Some(default_name),
+                filters: vec![(extension.to_uppercase(), vec![extension.into()])],
+                ..Default::default()
+            },
+            move |s: &mut State, result, _| match result {
+                Ok(Some(path)) => {
+                    let Some(pool) = s.pool.clone() else {
+                        return;
+                    };
+                    s.spawn_operation(async move {
+                        let result = service::export_plaintext(&pool, csv, true).await?;
+                        std::fs::write(&path, &result.content)
+                            .map_err(|error| format!("写入导出文件失败：{error}"))?;
+                        let rows: usize = result.table_counts.values().sum();
+                        Ok(format!(
+                            "{} 已导出：{} 行 / {} 字节 → {}",
+                            extension.to_uppercase(),
+                            rows,
+                            result.content.len(),
+                            path.display()
+                        ))
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => s.fail_operation(format!("保存对话框不可用：{error}")),
+            },
+        );
     }
 
-    pub fn export_ics(&mut self) {
-        let Some(pool) = self.pool.clone() else {
+    /// ICS 导出（RFC 5545 VTODO）：原生保存对话框选路径。
+    pub fn export_ics(&mut self, tx: &mut rune::Tx) {
+        if self.pool.is_none() {
             return;
-        };
-        let dir = self.data_dir.join("exports");
-        let _ = std::fs::create_dir_all(&dir);
-        self.spawn_operation(async move {
-            let (content, filename, bytes) = service::export_ics(&pool).await?;
-            let path = dir.join(filename);
-            std::fs::write(&path, content).map_err(|e| format!("写入 ICS 失败：{e}"))?;
-            Ok(format!("ICS 导出完成：{bytes} 字节 → {}", path.display()))
-        });
+        }
+        let default_name = format!("orbit-{}.ics", chrono::Local::now().format("%Y-%m-%d"));
+        tx.save_file(
+            rune::FileDialogOptions {
+                title: "导出 ICS".into(),
+                file_name: Some(default_name),
+                filters: vec![("ICS".into(), vec!["ics".into()])],
+                ..Default::default()
+            },
+            move |s: &mut State, result, _| match result {
+                Ok(Some(path)) => {
+                    let Some(pool) = s.pool.clone() else {
+                        return;
+                    };
+                    s.spawn_operation(async move {
+                        let (content, _suggested, bytes) = service::export_ics(&pool).await?;
+                        std::fs::write(&path, &content)
+                            .map_err(|error| format!("写入 ICS 文件失败：{error}"))?;
+                        Ok(format!("ICS 已导出：{bytes} 字节 → {}", path.display()))
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => s.fail_operation(format!("保存对话框不可用：{error}")),
+            },
+        );
+    }
+
+    /// 同步路径里的操作失败：状态栏不可见时也能看到结果。
+    fn fail_operation(&mut self, message: String) {
+        self.settings_message = Some((false, message));
     }
 
     /// 从模板新建任务（payload 的 title/notes/priority/due_offset_days/subtasks）。
@@ -4142,6 +4358,41 @@ impl State {
                 self.pending_restore = Some(*pending);
                 self.restore_confirming = false;
                 self.busy = false;
+            }
+            Msg::NotificationLog(rows) => {
+                self.notifications = rows;
+            }
+            Msg::CsvPreview(result) => {
+                self.csv_import.busy = false;
+                match *result {
+                    Ok(preview) => {
+                        self.csv_import.error = None;
+                        self.csv_import.preview = Some(preview);
+                    }
+                    Err(error) => {
+                        self.csv_import.preview = None;
+                        self.csv_import.error = Some(error);
+                    }
+                }
+            }
+            Msg::CsvImported(result) => {
+                self.csv_import.busy = false;
+                match *result {
+                    Ok(stats) => {
+                        let message = format!(
+                            "导入完成：成功 {} 行，跳过 {} 行",
+                            stats.success, stats.skipped
+                        );
+                        self.csv_import = CsvImportState::default();
+                        self.settings_message = Some((true, message.clone()));
+                        self.push_toast(message, None, ToastKind::Success, 4.0);
+                        self.reload();
+                    }
+                    Err(error) => {
+                        self.csv_import.error = Some(error.clone());
+                        self.settings_message = Some((false, error));
+                    }
+                }
             }
         }
     }
