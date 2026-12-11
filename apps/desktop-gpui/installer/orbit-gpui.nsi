@@ -65,6 +65,11 @@ Function .onInit
     StrCpy $IsUpdate "1"
     SetSilent silent
   ${EndIf}
+  ; 安装/升级 smoke：CI 无交互桌面，/UPDATE 装完不得拉起应用。
+  ReadEnvStr $R2 "ORBIT_INSTALL_SMOKE"
+  ${If} $R2 == "1"
+    StrCpy $IsUpdate "0"
+  ${EndIf}
 FunctionEnd
 
 Section "Install"

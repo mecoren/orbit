@@ -37,7 +37,9 @@
   `aria_keyshortcuts`、Tooltip 与菜单/Select 互斥。
 - **性能**：详情任务借用 + 选项源 `Rc`、`Rc<StatsData>`、表格选中惰性复制、
   周回顾剩余计数 O(1)、隐藏窗口轮询降频 1s、启动 WinRT 清理投后台；
-  N2/N3/N4 等 P2 长尾按门槛达标登记下一轮。
+  N3（谓词下推单趟）与 N4（侧栏后代计数快照预算）已关闭，N2 等 P2 长尾登记下一轮。
+- **工程门禁**：GPUI CI 纳入 lib 单测（`cargo test --lib --test pure_logic`）；
+  安装包 smoke 转硬门禁并覆盖 install → `/UPDATE` → uninstall，本机实跑三条路径退出码均 0。
 
 ### 新增：Rune 桌面壳可运行版（apps/desktop-rune，2026-12-11）
 

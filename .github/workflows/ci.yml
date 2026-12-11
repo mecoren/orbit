@@ -182,8 +182,10 @@ jobs:
       - name: clippy（lib，-D warnings）
         run: cargo clippy --lib -- -D warnings
 
-      - name: 纯逻辑测试
-        run: cargo test --test pure_logic
+      # --lib 收 lib 内 #[cfg(test)]（比如此前未进 CI 的 logic.rs 用例）；
+      # --test pure_logic 收跨模块集成用例，两者都必须跑。
+      - name: 纯逻辑测试（lib + 集成）
+        run: cargo test --lib --test pure_logic
 
   flutter-mobile:
     runs-on: ubuntu-latest

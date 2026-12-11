@@ -450,6 +450,7 @@ fn logbook_groups_done_by_day_desc() {
         &Prefs::default(),
         "",
         &Default::default(),
+        None,
     );
     let rows = &projection.rows;
 
@@ -631,7 +632,7 @@ fn master_password_setup_unlock_and_clear_roundtrip() {
 }
 
 // ===== 时间轴时间块（logic.rs 的对标纯函数）=====
-use chrono::{Local, TimeZone};
+use chrono::TimeZone;
 use orbit_core::models::business::TodoTaskListItem;
 
 fn timeline_task(
@@ -1501,6 +1502,7 @@ fn manual_sort_keeps_overdue_in_position_order_with_readonly_bar() {
         &Prefs::default(),
         "",
         &Default::default(),
+        None,
     );
     let rows = &projection.rows;
     assert!(matches!(

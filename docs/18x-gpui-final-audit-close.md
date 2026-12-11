@@ -96,13 +96,13 @@
 | P5 | 详情每帧 2 次 task 深拷贝 + 项目/标签全表克隆（P-P1-9 回退，`detail.rs:2701/2908/3532`） | 借用 detail.task；projects/labels 改 Rc；菜单点击时构建 | ✅ 18y N1：任务按引用、`projects/labels` 改 `Rc<Vec<…>>`、属性菜单点击时构建 |
 | P6 | 详情写 + 事件泵组合造成一次字段写两次全量刷新 | 由 P1+P2 共同关闭 | ✅ 由 P1+P2 关闭：一次字段写不再有第二次 50k reload |
 | P7 | 乐观 patch 每次写两次全表扫描（`app.rs:6046-6048`） | 计数增量更新；`next_overdue_boundary` 仅在 due/done 变化时重算 | 🟡 登记：计数/逾期边界仍每写两趟 O(N)；50k 实测 p95 达标，增量计数下一批 |
-| P8 | `visible_rows` 项目/筛选选中时二次深拷贝（`app.rs:5810-5866`） | 过滤链单次收集；active_key 用 Rc | 🟡 登记：项目/筛选切换二次收集，下一批 |
+| P8 | `visible_rows` 项目/筛选选中时二次深拷贝（`app.rs:5810-5866`） | 过滤链单次收集；active_key 用 Rc | ✅ 18y `6e25120e`：N3 谓词下推单趟扫描 |
 | P9 | `project_scope_ids` 命中仍克隆后代集合、每个项目行每帧调用（`app.rs:5710-5755/7276`） | 缓存 `Rc<HashSet>` + root→含后代 undone 总数 | ✅ 18y `0da5e65`：值改 `Rc<HashSet>`，命中只克隆指针 |
 | P10 | 表格 `content_height` 每帧 5 万次求和（`table.rs:1190`） | `set_data` 时存字段 | ✅ 本批：`content_height` 入 `set_data`，渲染帧不再 5 万次求和 |
 | P11 | 表格 j/k 定位每次 O(N) 线性查找（`table.rs:339-343`） | `set_data` 建 id→index | ✅ 本批：`row_index` id→行，j/k 定位 O(1) |
 | P12 | 周回顾每次处置克隆整个剩余桶、每帧全量过滤（`weekly_review.rs:231-260`） | 桶 Rc + 索引 retain；remaining 计数器 | 🟡 18y：`remaining_cache` 已 O(1)；处置整桶 clone 仍登记 N6 |
 | P13 | 日历右栏缓存键含 selected，点任一天整月重建（`app.rs:13556-13632`） | 键去 selected；Week 用 week_start、Year 用 year | ✅ 本批：缓存键改范围首日（Week 周首/Year 年初/Month 月首），点日不重建 |
-| P14 | 侧栏每帧克隆归档项目与筛选器条件（`app.rs:7103-7108/6895/7697`） | 归档项目 Rc；菜单闭包捕获 Rc/id | 🟡 登记：侧栏归档项目/筛选器 Rc，下一批 |
+| P14 | 侧栏每帧克隆归档项目与筛选器条件（`app.rs:7103-7108/6895/7697`） | 归档项目 Rc；菜单闭包捕获 Rc/id | 🟡 18y：归档切片 + 后代计数预算（`6e25120e`）；筛选器条件 Rc 化仍登记 |
 | P15 | 验收探针环境变量每帧查 7 次（`app.rs:16144-16230`） | `OnceLock` 启动读入 | ✅ 18y `0da5e65`：`ProbeEnv` 启动读一次 |
 | P16 | 200ms 常驻轮询在隐藏/空闲仍运行（`app.rs:1444-1497`） | 通道唤醒替代定 tick；退而窗口不可见降到 1s | ✅ 18y：窗口激活态订阅 + 不可见 1s 降频（通道唤醒仍为可选项） |
 | P17 | `stats()` 每换代三趟全表 + `today_strip` 每帧克隆整包（`app.rs:6125-6222/8157`） | 增量字段或按 due/日界重算；返回 `Rc<StatsData>` | ✅ 18y N5：`stats_cache`/返回值改 `Rc<StatsData>`，`today_strip` 不再深克隆；重建按代次一次 |
