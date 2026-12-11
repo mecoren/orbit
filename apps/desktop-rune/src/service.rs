@@ -484,6 +484,17 @@ pub async fn create_project(pool: &SqlitePool, title: String) -> Result<i64, Str
     .map_err(|e| e.to_string())
 }
 
+/// 项目编辑器新建（标题/颜色/父项目）。
+pub async fn create_project_input(
+    pool: &SqlitePool,
+    input: orbit_core::models::business::TodoProjectCreateInput,
+) -> Result<i64, String> {
+    business_api::create_todo_project(pool, &input)
+        .await
+        .map(|p| p.id)
+        .map_err(|e| e.to_string())
+}
+
 pub async fn create_task_full(
     pool: &SqlitePool,
     title: String,
@@ -504,6 +515,17 @@ pub async fn create_task_full(
     .await
     .map(|task| task.id)
     .map_err(|e| e.to_string())
+}
+
+/// 完整新建（抽屉）：一次提交全部字段，壳层不拼业务规则。
+pub async fn create_task_input(
+    pool: &SqlitePool,
+    input: TodoTaskCreateInput,
+) -> Result<i64, String> {
+    business_api::create_todo_task(pool, &input)
+        .await
+        .map(|task| task.id)
+        .map_err(|e| e.to_string())
 }
 
 pub async fn update_task_text(
@@ -867,6 +889,7 @@ pub async fn update_project(
     title: Option<String>,
     hex_color: Option<String>,
     is_archived: Option<i32>,
+    parent_uuid: Option<Option<String>>,
 ) -> Result<(), String> {
     business_api::update_todo_project(
         pool,
@@ -877,7 +900,7 @@ pub async fn update_project(
             hex_color,
             sort_order: None,
             is_archived,
-            parent_uuid: None,
+            parent_uuid,
             review_interval_days: None,
             review_last_at: None,
             review_snooze_until: None,
@@ -1096,6 +1119,18 @@ pub fn empty_task_update() -> TodoTaskUpdateInput {
         my_day_date: None,
         duration_minutes: None,
     }
+}
+
+/// 详情属性写路径：调用方只填要改的字段（其余 None）。
+pub async fn update_task(
+    pool: &SqlitePool,
+    id: i64,
+    input: TodoTaskUpdateInput,
+) -> Result<(), String> {
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// 回收站：软删任务（deleted_at 降序）。

@@ -61,6 +61,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.filter_editor.open {
         root = root.child(views::dialogs::filter_editor(s, &p, dark));
     }
+    if s.create_open {
+        root = root.child(views::dialogs::create_drawer(s, &p, dark));
+    }
+    if s.project_editor_open {
+        root = root.child(views::dialogs::project_editor(s, &p, dark));
+    }
     if s.toast.is_some() {
         root = root.child(toast_overlay(s, &p));
     }
@@ -664,17 +670,9 @@ fn sidebar(s: &State, p: &Palette) -> El {
     let mut projects = col().key("sidebar-projects").w_full().gap(2.0).pt(SPACE_MD);
     projects = projects.child(widgets::nav_section::<State>(p, "项目", None));
     if let Some(snap) = &s.snapshot {
-        for proj in snap.projects.iter().take(200) {
-            let count = snap.project_undone.get(&proj.id).copied().unwrap_or(0);
-            let active = s.project_filter == Some(Some(proj.id));
-            projects = projects.child(project_row(
-                p,
-                proj.id,
-                &proj.title,
-                &proj.hex_color,
-                count,
-                active,
-            ));
+        for row in project_tree(snap, &s.collapsed_projects, false) {
+            let active = s.project_filter == Some(Some(row.id));
+            projects = projects.child(project_row(p, &row, active));
         }
         let active = s.project_filter == Some(None);
         projects = projects.child(project_row_plain(
@@ -684,6 +682,21 @@ fn sidebar(s: &State, p: &Palette) -> El {
             snap.ungrouped_undone,
             active,
         ));
+        let archived = project_tree(snap, &s.collapsed_projects, true);
+        if !archived.is_empty() {
+            projects = projects.child(
+                text("已归档")
+                    .font(theme::TEXT_CAPTION_MEDIUM)
+                    .color(p.faint)
+                    .px(SPACE_LG)
+                    .pt(SPACE_MD)
+                    .pb(SPACE_XS),
+            );
+            for row in archived {
+                let active = s.project_filter == Some(Some(row.id));
+                projects = projects.child(project_row(p, &row, active));
+            }
+        }
     }
 
     let mut filters = col().key("sidebar-filters").w_full().gap(2.0).pt(SPACE_MD);
@@ -815,17 +828,110 @@ fn sidebar(s: &State, p: &Palette) -> El {
         )
 }
 
-fn project_row(p: &Palette, id: i64, title: &str, hex: &str, count: i64, active: bool) -> El {
-    let color = parse_hex(hex, p.accent);
-    row()
+struct SidebarProject {
+    id: i64,
+    title: String,
+    hex: String,
+    count: i64,
+    depth: usize,
+    has_children: bool,
+    archived: bool,
+    collapsed: bool,
+}
+
+/// 项目树拍平（按 parent_uuid 建层级；折叠节点的后代不输出）。
+fn project_tree(
+    snap: &crate::service::Snapshot,
+    collapsed: &std::collections::HashSet<i64>,
+    archived: bool,
+) -> Vec<SidebarProject> {
+    let source = if archived {
+        &snap.archived_projects
+    } else {
+        &snap.projects
+    };
+    let ids_by_uuid: std::collections::HashMap<&str, i64> = source
+        .iter()
+        .map(|project| (project.uuid.as_str(), project.id))
+        .collect();
+    let mut children: std::collections::HashMap<Option<i64>, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (index, project) in source.iter().enumerate() {
+        let parent = project
+            .parent_uuid
+            .as_deref()
+            .and_then(|uuid| ids_by_uuid.get(uuid).copied());
+        children.entry(parent).or_default().push(index);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        source: &[orbit_core::models::business::TodoProject],
+        children: &std::collections::HashMap<Option<i64>, Vec<usize>>,
+        collapsed: &std::collections::HashSet<i64>,
+        counts: &std::collections::HashMap<i64, i64>,
+        archived: bool,
+        parent: Option<i64>,
+        depth: usize,
+        out: &mut Vec<SidebarProject>,
+    ) {
+        let Some(indices) = children.get(&parent) else {
+            return;
+        };
+        for &index in indices {
+            let project = &source[index];
+            let has_children = children.contains_key(&Some(project.id));
+            out.push(SidebarProject {
+                id: project.id,
+                title: project.title.clone(),
+                hex: project.hex_color.clone(),
+                count: counts.get(&project.id).copied().unwrap_or(0),
+                depth,
+                has_children,
+                archived,
+                collapsed: collapsed.contains(&project.id),
+            });
+            if has_children && !collapsed.contains(&project.id) {
+                walk(
+                    source,
+                    children,
+                    collapsed,
+                    counts,
+                    archived,
+                    Some(project.id),
+                    depth + 1,
+                    out,
+                );
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        source,
+        &children,
+        collapsed,
+        &snap.project_undone,
+        archived,
+        None,
+        0,
+        &mut out,
+    );
+    out
+}
+
+fn project_row(p: &Palette, project: &SidebarProject, active: bool) -> El {
+    let id = project.id;
+    let color = parse_hex(&project.hex, p.accent);
+    let collapsed = project.collapsed;
+    let title = project.title.clone();
+    let mut line = row()
         .key(format!("project-{id}"))
         .role("button")
-        .label(title.to_string())
+        .label(title.clone())
         .focusable(true)
         .w_full()
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .pl(SPACE_SM + 16.0)
+        .pl(SPACE_XS + project.depth as f32 * 16.0)
         .pr(SPACE_MD)
         .gap(SPACE_SM)
         .center_y()
@@ -837,16 +943,41 @@ fn project_row(p: &Palette, id: i64, title: &str, hex: &str, count: i64, active:
             p.hover
         })
         .on_press(move |s: &mut State| s.set_project(Some(id)))
-        .child(icon(&icons::FOLDER, 15.0).color(color))
+        .on_secondary_press(move |s: &mut State, press, tx| s.open_project_menu(id, press, tx));
+    if project.has_children {
+        let caret = if collapsed {
+            &icons::CHEVRON_RIGHT
+        } else {
+            &icons::CHEVRON_DOWN
+        };
+        line = line.child(
+            el().key(format!("project-caret-{id}"))
+                .role("button")
+                .label(if collapsed { "展开" } else { "折叠" })
+                .size(14.0, 18.0)
+                .center()
+                .on_press(move |s: &mut State| s.toggle_project_collapse(id))
+                .child(icon(caret, 12.0).color(p.faint)),
+        );
+    } else {
+        line = line.child(el().size(14.0, 1.0));
+    }
+    line.child(icon(&icons::FOLDER, 15.0).color(if project.archived { p.faint } else { color }))
         .child(
-            text(title.to_string())
+            text(title)
                 .font(theme::TEXT_UI)
-                .color(if active { p.accent } else { p.ink })
+                .color(if active {
+                    p.accent
+                } else if project.archived {
+                    p.faint
+                } else {
+                    p.ink
+                })
                 .grow(1.0)
                 .truncate(),
         )
         .child(
-            text(count.to_string())
+            text(project.count.to_string())
                 .font(theme::TEXT_CAPTION)
                 .color(if active { p.accent } else { p.faint }),
         )
@@ -1003,6 +1134,20 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .radius(RADIUS_MENU)
         .border(1.0, p.stroke)
         .fill(p.layer);
+    // Argus 分段：单个绝对滑块在选项间滑移（250ms），不在各按钮上跳底色。
+    let active_index = ViewMode::ALL
+        .iter()
+        .position(|mode| *mode == s.view_mode)
+        .unwrap_or(0);
+    views = views.child(
+        el().key("view-segment-pill")
+            .absolute(2.0 + active_index as f32 * 34.0, 2.0)
+            .size(32.0, CONTROL_MEDIUM - 2.0)
+            .radius(RADIUS)
+            .border(1.0, p.stroke)
+            .fill(p.control_checked)
+            .motion(rune::Spring::new(0.25, 0.0)),
+    );
     for (key, ic, mode) in [
         ("view-list", &icons::LIST, ViewMode::List),
         ("view-board", &icons::COLUMNS_3, ViewMode::Board),
@@ -1020,8 +1165,6 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .size(32.0, CONTROL_MEDIUM - 2.0)
                 .radius(RADIUS)
                 .center()
-                .fill(if on { p.control_checked } else { NONE })
-                .border(if on { 1.0 } else { 0.0 }, if on { p.stroke } else { NONE })
                 .hover(p.hover)
                 .press(p.press)
                 .on_press(move |s: &mut State| s.view_mode = mode)
@@ -1049,12 +1192,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     "new-task",
                     &icons::PLUS,
                     "新建",
-                    |s: &mut State| {
-                        s.quick_add.replace_text("新任务");
-                        s.quick_add.anchor = 0;
-                        s.quick_add.focus = 0;
-                        s.quick_add.focused = true;
-                    },
+                    |s: &mut State, tx: &mut rune::Tx| s.open_create(tx),
                 ))
                 .child(ghost_button(
                     p,
@@ -1113,7 +1251,7 @@ fn primary_button<S: 'static>(
     key: impl Into<String> + rune::IntoMemoKey,
     ic: &'static rune::Icon,
     name: &'static str,
-    on_press: impl Fn(&mut S) + 'static,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     row()
         .key(key)
@@ -1282,7 +1420,7 @@ fn unlock_page(s: &State, p: &Palette, dark: bool) -> El {
                 "unlock",
                 &icons::LOCK,
                 "解锁",
-                |s: &mut State| s.unlock(),
+                |s: &mut State, _| s.unlock(),
             ))),
     )
 }

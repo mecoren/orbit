@@ -5,7 +5,7 @@
 //! 条件为 14 键白名单 JSON，本模块只负责表单编排，序列化在 `state`。
 
 use rune::{Color, El, col, el, icon, row, text};
-use rune_kit::TextInput;
+use rune_kit::{TextArea, TextInput};
 
 use crate::logic;
 use crate::state::State;
@@ -726,6 +726,327 @@ fn action_button(
                 .font(theme::TEXT_CAPTION_MEDIUM)
                 .color(if primary { p.on_accent } else { p.muted }),
         )
+}
+
+/// 项目编辑器：新建/改名/改色/父项目/归档删除（删除行内二次确认）。
+pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let parent_label = s
+        .project_parent_uuid
+        .as_deref()
+        .and_then(|uuid| {
+            s.snapshot
+                .as_ref()
+                .and_then(|snap| snap.projects.iter().find(|project| project.uuid == uuid))
+        })
+        .map(|project| project.title.clone())
+        .unwrap_or_else(|| "顶层项目".to_string());
+    let mut swatches = row().gap(SPACE_SM);
+    for (name, hex) in SWATCHES {
+        let on = s.project_color.eq_ignore_ascii_case(hex);
+        let hex_owned = hex.to_string();
+        swatches = swatches.child(
+            el().key(format!("project-color-{name}"))
+                .role("button")
+                .label(name)
+                .size(36.0, 36.0)
+                .radius(18.0)
+                .border(2.0, if on { p.ink } else { p.stroke })
+                .fill(parse_hex(hex, p.accent))
+                .on_press(move |s: &mut State| s.project_color = hex_owned.clone())
+                .child(if on {
+                    icon(&icons::CHECK, 14.0).color(p.on_accent)
+                } else {
+                    el()
+                }),
+        );
+    }
+    let card = col()
+        .key("project-editor-card")
+        .w(480.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text(if s.project_edit_id.is_some() {
+                        "编辑项目"
+                    } else {
+                        "新建项目"
+                    })
+                    .font(theme::TEXT_MD_SEMIBOLD)
+                    .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            TextInput::new(&s.project_name)
+                .placeholder("项目名称")
+                .plain()
+                .width(None)
+                .height(32.0)
+                .on_edit(|s: &mut State| &mut s.project_name)
+                .on_submit(|s: &mut State, _| s.save_project_editor())
+                .build(kit)
+                .key("project-name"),
+        )
+        .child(text("颜色").font(theme::TEXT_CAPTION).color(p.faint))
+        .child(swatches)
+        .child(text_field(
+            p,
+            kit,
+            "父项目",
+            el().key("project-parent")
+                .role("button")
+                .label(parent_label.clone())
+                .h(26.0)
+                .px(SPACE_MD)
+                .radius(RADIUS)
+                .border(1.0, p.stroke)
+                .fill(p.control)
+                .hover(p.hover)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_project_parent_menu(tx))
+                .child(icon(&icons::FOLDER, ICON_XS).color(p.muted))
+                .child(
+                    text(parent_label)
+                        .font(theme::TEXT_XS)
+                        .color(p.ink)
+                        .grow(1.0),
+                )
+                .child(icon(&icons::CHEVRON_DOWN, ICON_XS).color(p.faint)),
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(if s.project_edit_id.is_some() {
+                    action_button(
+                        p,
+                        "project-delete",
+                        if s.project_confirm_delete {
+                            "确认删除"
+                        } else {
+                            "删除项目"
+                        },
+                        false,
+                        |s: &mut State| s.delete_project_editor(),
+                    )
+                } else {
+                    el()
+                })
+                .child(el().grow(1.0))
+                .child(action_button(p, "project-cancel", "取消", false, |s| {
+                    s.close_project_editor()
+                }))
+                .child(action_button(p, "project-save", "保存", true, |s| {
+                    s.save_project_editor()
+                })),
+        );
+    modal_root(p, "project-editor", State::close_project_editor, card)
+}
+
+/// 完整新建抽屉（全视图共用）：标题/描述/日期/优先级/项目/标签/重复/子任务。
+pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let project_label = match s.create_project {
+        Some(id) => s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.projects.iter().find(|proj| proj.id == id))
+            .map(|proj| proj.title.clone())
+            .unwrap_or_else(|| "未分组".to_string()),
+        None => "未分组".to_string(),
+    };
+    let repeat_label =
+        ["不重复", "每天", "每周", "工作日", "每月", "每年"][s.create_repeat.clamp(0, 5) as usize];
+
+    let mut priorities = row().gap(SPACE_XS);
+    for value in 0..6i32 {
+        let on = s.create_priority == value;
+        priorities = priorities.child(
+            el().key(format!("create-priority-{value}"))
+                .role("button")
+                .label(logic::PRIORITY_LABELS[value as usize])
+                .h(24.0)
+                .px(SPACE_MD)
+                .center()
+                .radius(RADIUS)
+                .fill(if on { p.accent_soft() } else { p.control })
+                .border(1.0, if on { p.accent } else { p.stroke })
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.create_priority = value)
+                .child(
+                    text(logic::PRIORITY_LABELS[value as usize])
+                        .font(theme::TEXT_CAPTION)
+                        .color(if on {
+                            p.accent
+                        } else if value == 0 {
+                            p.faint
+                        } else {
+                            p.muted
+                        }),
+                ),
+        );
+    }
+
+    let mut labels = row().gap(SPACE_XS);
+    let all_labels = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.labels.as_slice())
+        .unwrap_or(&[]);
+    for label in all_labels.iter().take(10) {
+        let id = label.id;
+        let on = s.create_labels.contains(&id);
+        labels = labels.child(
+            el().key(format!("create-label-{id}"))
+                .role("checkbox")
+                .label(label.title.clone())
+                .checked(on)
+                .h(24.0)
+                .px(SPACE_MD)
+                .gap(SPACE_XS)
+                .center_y()
+                .radius(RADIUS_PILL)
+                .fill(if on { p.accent_soft() } else { p.hover })
+                .on_press(move |s: &mut State| s.toggle_create_label(id))
+                .child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(parse_hex(&label.hex_color, p.accent)),
+                )
+                .child(
+                    text(label.title.clone())
+                        .font(theme::TEXT_CAPTION)
+                        .color(if on { p.accent } else { p.muted }),
+                ),
+        );
+    }
+    if all_labels.is_empty() {
+        labels = labels.child(
+            text("暂无标签 · 可稍后在详情里添加")
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        );
+    }
+
+    let card = col()
+        .key("create-drawer-card")
+        .w(620.0)
+        .max_h(700.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(text("新建任务").font(theme::TEXT_MD_SEMIBOLD).color(p.ink))
+                .child(el().grow(1.0))
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            TextInput::new(&s.create_title)
+                .placeholder("任务标题")
+                .plain()
+                .width(None)
+                .height(32.0)
+                .on_edit(|s: &mut State| &mut s.create_title)
+                .on_submit(|s: &mut State, _| s.submit_create())
+                .build(kit)
+                .key("create-title"),
+        )
+        .child(
+            TextArea::new(&s.create_desc)
+                .plain()
+                .width(None)
+                .rows(3)
+                .placeholder("补充说明…")
+                .on_edit(|s: &mut State| &mut s.create_desc)
+                .build(kit)
+                .key("create-desc"),
+        )
+        .child(text_field(
+            p,
+            kit,
+            "截止",
+            TextInput::new(&s.create_due)
+                .placeholder("YYYY-MM-DD HH:mm（可空）")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.create_due)
+                .build(kit)
+                .key("create-due"),
+        ))
+        .child(text_field(p, kit, "优先级", priorities))
+        .child(text_field(
+            p,
+            kit,
+            "项目",
+            el().key("create-project")
+                .role("button")
+                .label(project_label.clone())
+                .h(26.0)
+                .px(SPACE_MD)
+                .radius(RADIUS)
+                .border(1.0, p.stroke)
+                .fill(p.control)
+                .hover(p.hover)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create_project_menu(tx))
+                .child(icon(&icons::FOLDER, ICON_XS).color(p.muted))
+                .child(
+                    text(project_label)
+                        .font(theme::TEXT_XS)
+                        .color(p.ink)
+                        .grow(1.0),
+                )
+                .child(icon(&icons::CHEVRON_DOWN, ICON_XS).color(p.faint)),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "重复",
+            el().key("create-repeat")
+                .role("button")
+                .label(repeat_label)
+                .h(26.0)
+                .px(SPACE_MD)
+                .center()
+                .radius(RADIUS)
+                .border(1.0, p.stroke)
+                .fill(p.control)
+                .hover(p.hover)
+                .on_press(|s: &mut State| s.create_repeat = (s.create_repeat + 1) % 6)
+                .child(text(repeat_label).font(theme::TEXT_XS).color(p.ink)),
+        ))
+        .child(text_field(p, kit, "标签", labels))
+        .child(
+            TextArea::new(&s.create_subtasks)
+                .plain()
+                .width(None)
+                .rows(3)
+                .placeholder("子任务（每行一个，可空）")
+                .on_edit(|s: &mut State| &mut s.create_subtasks)
+                .build(kit)
+                .key("create-subtasks"),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(action_button(p, "create-cancel", "取消", false, |s| {
+                    s.close_create()
+                }))
+                .child(action_button(p, "create-submit", "创建", true, |s| {
+                    s.submit_create()
+                })),
+        );
+    modal_root(p, "create-drawer", State::close_create, card)
 }
 
 fn parse_hex(hex: &str, fallback: Color) -> Color {

@@ -553,7 +553,19 @@ fn day_cell(
                 .font(theme::TEXT_MICRO)
                 .color(if task.done { p.faint } else { p.ink })
                 .truncate()
-                .on_press(move |s: &mut State| s.open_detail(id)),
+                .on_press(move |s: &mut State| s.open_detail(id))
+                .on_drag(
+                    move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                        if drag.phase != rune::Phase::Up || drag.cancelled() {
+                            return;
+                        }
+                        let cell_w = s.calendar_cell_w.max(1.0);
+                        let cell_h = s.calendar_cell_h.max(1.0);
+                        let days = (drag.dx / cell_w).round() as i64
+                            + (drag.dy / cell_h).round() as i64 * 7;
+                        s.reschedule_task(id, days);
+                    },
+                ),
         );
     }
     if tasks.len() > max_chips {
@@ -576,6 +588,10 @@ fn day_cell(
         .radius(RADIUS)
         .border(1.0, if is_today { p.accent } else { p.stroke })
         .fill(if is_today { p.accent_soft() } else { NONE })
+        .on_layout_tx(|s: &mut State, rect: [f32; 4], _: &mut rune::Tx| {
+            s.calendar_cell_w = rect[2];
+            s.calendar_cell_h = rect[3];
+        })
         .child(
             row()
                 .w_full()

@@ -410,6 +410,26 @@ pub struct State {
     pub search_generation: u64,
     pub quick_add: TextEdit,
     pub password: TextEdit,
+    /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务。
+    pub create_open: bool,
+    pub create_title: TextEdit,
+    pub create_desc: TextEdit,
+    pub create_due: TextEdit,
+    pub create_priority: i32,
+    pub create_project: Option<i64>,
+    pub create_labels: HashSet<i64>,
+    pub create_repeat: i32,
+    pub create_subtasks: TextEdit,
+    /// 侧栏项目树折叠与项目编辑器。
+    pub collapsed_projects: HashSet<i64>,
+    pub project_editor_open: bool,
+    pub project_edit_id: Option<i64>,
+    pub project_name: TextEdit,
+    pub project_color: String,
+    pub project_parent_uuid: Option<String>,
+    pub project_confirm_delete: bool,
+    /// 当前项目作用域（含全部后代；空集 = 未分组）。
+    pub project_scope: Option<HashSet<i64>>,
     pub detail_title: TextEdit,
     pub detail_desc: TextEdit,
     /// 详情面板的关联输入与按需装载结果。
@@ -418,6 +438,8 @@ pub struct State {
     pub label_input: TextEdit,
     pub reminder_input: TextEdit,
     pub due_input: TextEdit,
+    pub start_input: TextEdit,
+    pub duration_input: TextEdit,
     pub detail_data: Option<service::DetailData>,
     pub detail_loading: bool,
     pub detail_project_open: bool,
@@ -462,6 +484,8 @@ pub struct State {
 
     pub project_filter: Option<Option<i64>>,
     pub hide_completed: bool,
+    pub calendar_cell_w: f32,
+    pub calendar_cell_h: f32,
     pub calendar_month: i32,
     pub calendar_mode: CalendarMode,
     pub calendar_week_offset: i32,
@@ -501,6 +525,8 @@ pub struct State {
     pub task_refs: Vec<TaskRef>,
     pub rows: Vec<ListRow>,
     pub selected: Option<i64>,
+    /// 键盘光标（列表/表格/看板的当前任务，j/k 与方向键移动）。
+    pub cursor: Option<i64>,
     pub detail_open: bool,
     pub error: Option<String>,
     pub busy: bool,
@@ -541,6 +567,23 @@ impl Default for State {
             search_generation: 0,
             quick_add: TextEdit::new(""),
             password: TextEdit::new(""),
+            create_open: false,
+            create_title: TextEdit::new(""),
+            create_desc: TextEdit::new(""),
+            create_due: TextEdit::new(""),
+            create_priority: 0,
+            create_project: None,
+            create_labels: HashSet::new(),
+            create_repeat: 0,
+            create_subtasks: TextEdit::new(""),
+            collapsed_projects: HashSet::new(),
+            project_editor_open: false,
+            project_edit_id: None,
+            project_name: TextEdit::new(""),
+            project_color: "#3b82f6".to_string(),
+            project_parent_uuid: None,
+            project_confirm_delete: false,
+            project_scope: None,
             detail_title: TextEdit::new(""),
             detail_desc: TextEdit::new(""),
             subtask_input: TextEdit::new(""),
@@ -548,6 +591,8 @@ impl Default for State {
             label_input: TextEdit::new(""),
             reminder_input: TextEdit::new(""),
             due_input: TextEdit::new(""),
+            start_input: TextEdit::new(""),
+            duration_input: TextEdit::new(""),
             detail_data: None,
             detail_loading: false,
             detail_project_open: false,
@@ -588,6 +633,8 @@ impl Default for State {
             calendar_lunar: true,
             project_filter: None,
             hide_completed: false,
+            calendar_cell_w: 96.0,
+            calendar_cell_h: 90.0,
             calendar_month: 0,
             calendar_mode: CalendarMode::Month,
             calendar_week_offset: 0,
@@ -622,6 +669,7 @@ impl Default for State {
             task_refs: Vec::new(),
             rows: Vec::new(),
             selected: None,
+            cursor: None,
             detail_open: false,
             error: None,
             busy: false,
@@ -706,6 +754,13 @@ impl State {
                 )
             });
         }
+        // 项目作用域含全部后代；空集 = 未分组。
+        if let Some(scope) = &self.project_scope {
+            refs.retain(|task| match task.project {
+                Some(id) => scope.contains(&id),
+                None => scope.is_empty(),
+            });
+        }
         self.task_refs = refs;
         let keyword = self.search.text.trim().to_lowercase();
         let rows = logic::build_rows(
@@ -716,10 +771,18 @@ impl State {
                 now: logic::now_ms(),
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
-                project: self.project_filter,
+                project: None,
             },
         );
         self.rows = logic::apply_collapsed(&rows, &self.collapsed);
+        if let Some(id) = self.cursor
+            && !self.rows.iter().any(|row| match row {
+                ListRow::Task(index) => self.task_refs.get(*index).is_some_and(|t| t.id == id),
+                ListRow::Header { .. } => false,
+            })
+        {
+            self.cursor = None;
+        }
     }
 
     pub fn visible_task_count(&self) -> usize {
@@ -743,7 +806,7 @@ impl State {
                 now: logic::now_ms(),
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
-                project: self.project_filter,
+                project: None,
             },
         );
         let mut seen = std::collections::HashSet::new();
@@ -753,6 +816,64 @@ impl State {
                 _ => None,
             })
             .collect()
+    }
+
+    /// 列表键盘导航：j/k/↑↓/Home/End/PgUp/PgDn 移动光标并滚动到可视区。
+    pub fn move_cursor(&mut self, delta: i32, tx: &mut rune::Tx) {
+        let ids: Vec<i64> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => self.task_refs.get(*index).map(|task| task.id),
+                ListRow::Header { .. } => None,
+            })
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let current = self
+            .cursor
+            .and_then(|id| ids.iter().position(|candidate| *candidate == id))
+            .unwrap_or(0);
+        // 首次按键：向下从第一行开始，向上从最后一行开始。
+        let next = if self.cursor.is_none() {
+            if delta >= 0 { 0 } else { ids.len() - 1 }
+        } else {
+            (current as i32 + delta).clamp(0, ids.len() as i32 - 1) as usize
+        };
+        let id = ids[next];
+        self.cursor = Some(id);
+        self.selected = Some(id);
+        // 行高固定 30：按行序累计偏移，居中到可视区。
+        let mut y = 0.0;
+        for (pos, row) in self.rows.iter().enumerate() {
+            if let ListRow::Task(index) = row
+                && self.task_refs.get(*index).is_some_and(|task| task.id == id)
+            {
+                break;
+            }
+            let _ = pos;
+            y += ROW_HEIGHT;
+        }
+        tx.scroll_to_y_f64("list-scroll", (y - 120.0).max(0.0) as f64);
+    }
+
+    /// Enter/Space：多选模式切换选中，否则打开详情。
+    pub fn activate_cursor(&mut self) {
+        let Some(id) = self.cursor.or(self.selected) else {
+            return;
+        };
+        if self.multi_mode {
+            self.toggle_multi(id);
+        } else {
+            self.open_detail(id);
+        }
+    }
+
+    pub fn toggle_cursor_multi(&mut self) {
+        if let Some(id) = self.cursor.or(self.selected) {
+            self.toggle_multi(id);
+        }
     }
 
     pub fn completed_in_view(&self) -> usize {
@@ -770,6 +891,7 @@ impl State {
         self.page = Page::Todo;
         self.quick = quick;
         self.project_filter = None;
+        self.project_scope = None;
         self.active_filter = None;
         self.rebuild_rows();
     }
@@ -777,6 +899,40 @@ impl State {
     pub fn set_project(&mut self, project: Option<i64>) {
         self.page = Page::Todo;
         self.project_filter = Some(project);
+        self.project_scope = Some(match project {
+            None => HashSet::new(),
+            Some(root) => {
+                // 项目作用域含全部后代（parent_uuid 链）。
+                let projects = self
+                    .snapshot
+                    .as_ref()
+                    .map(|snap| snap.projects.clone())
+                    .unwrap_or_default();
+                let mut scope = HashSet::from([root]);
+                loop {
+                    let mut changed = false;
+                    for item in &projects {
+                        let Some(parent_uuid) = item.parent_uuid.as_deref() else {
+                            continue;
+                        };
+                        let Some(parent_id) = projects
+                            .iter()
+                            .find(|candidate| candidate.uuid == parent_uuid)
+                            .map(|candidate| candidate.id)
+                        else {
+                            continue;
+                        };
+                        if scope.contains(&parent_id) && scope.insert(item.id) {
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+                scope
+            }
+        });
         self.quick = QuickView::All;
         self.active_filter = None;
         self.rebuild_rows();
@@ -796,7 +952,7 @@ impl State {
                     now: logic::now_ms(),
                     hide_completed: self.hide_completed,
                     keyword: &keyword,
-                    project: self.project_filter,
+                    project: None,
                 },
             );
             self.rows = logic::apply_collapsed(&rows, &self.collapsed);
@@ -947,6 +1103,313 @@ impl State {
         }
         self.rebuild_rows();
         self.spawn_write(async move { service::set_due(&pool, id, due).await });
+    }
+
+    /// 完整新建抽屉：所有视图共用（Ctrl+N / 动作行「新建」）。
+    pub fn open_create(&mut self, tx: &mut rune::Tx) {
+        self.create_title = TextEdit::new("");
+        self.create_desc = TextEdit::new("");
+        self.create_due = TextEdit::new("");
+        self.create_priority = 0;
+        self.create_project = self.project_filter.flatten();
+        self.create_labels.clear();
+        self.create_repeat = 0;
+        self.create_subtasks = TextEdit::new("");
+        self.create_open = true;
+        tx.focus("create-title", false);
+        tx.request_poll();
+    }
+
+    pub fn close_create(&mut self) {
+        self.create_open = false;
+    }
+
+    pub fn toggle_create_label(&mut self, id: i64) {
+        if !self.create_labels.remove(&id) {
+            self.create_labels.insert(id);
+        }
+    }
+
+    pub fn submit_create(&mut self) {
+        let title = self.create_title.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let description = self.create_desc.text.trim().to_string();
+        let due = logic::parse_local_datetime(self.create_due.text.trim());
+        // 重复档位：0 无 / 1 每天 / 2 每周 / 3 工作日 / 4 每月 / 5 每年。
+        let mut preset = (0, 1, 0);
+        for _ in 0..self.create_repeat.clamp(0, 5) {
+            preset = logic::next_repeat_preset(preset);
+        }
+        let (mode, after, weekdays) = preset;
+        let labels: Vec<i64> = self.create_labels.iter().copied().collect();
+        let subtasks: Vec<String> = self
+            .create_subtasks
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect();
+        let input = orbit_core::models::business::TodoTaskCreateInput {
+            title,
+            description: (!description.is_empty()).then_some(description),
+            project_id: self.create_project,
+            priority: Some(self.create_priority.clamp(0, 5)),
+            due_date: due,
+            repeat_mode: Some(mode),
+            repeat_after: Some(after),
+            repeat_weekdays: Some(weekdays),
+            ..Default::default()
+        };
+        self.create_open = false;
+        self.create_title = TextEdit::new("");
+        self.create_subtasks = TextEdit::new("");
+        self.spawn_write(async move {
+            let id = service::create_task_input(&pool, input).await?;
+            for label in labels {
+                service::toggle_task_label(&pool, id, label, false).await?;
+            }
+            for subtask in subtasks {
+                service::create_subtask(&pool, id, subtask).await?;
+            }
+            Ok(())
+        });
+    }
+
+    /// 新建抽屉的「项目」选择菜单（锚在按钮上，应用内浮层）。
+    pub fn open_create_project_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("project:none", "未分组").checked(self.create_project.is_none()),
+        );
+        if let Some(snapshot) = &self.snapshot {
+            for project in snapshot.projects.iter().take(40) {
+                menu = menu.item(
+                    rune::PopupItem::new(format!("project:{}", project.id), project.title.clone())
+                        .checked(self.create_project == Some(project.id)),
+                );
+            }
+        }
+        tx.popup_menu(
+            menu,
+            "create-project",
+            |s: &mut State, picked, _| match picked {
+                Some("project:none") => s.create_project = None,
+                Some(id) => {
+                    if let Some(id) = id.strip_prefix("project:")
+                        && let Ok(id) = id.parse::<i64>()
+                    {
+                        s.create_project = Some(id);
+                    }
+                }
+                None => {}
+            },
+        );
+    }
+
+    /// 项目编辑器（新建/改名/改色/归档/删除；侧栏右键与「+」入口）。
+    pub fn open_project_editor(&mut self, id: Option<i64>, tx: &mut rune::Tx) {
+        let existing = id.and_then(|id| {
+            self.snapshot
+                .as_ref()
+                .and_then(|snap| {
+                    snap.projects
+                        .iter()
+                        .chain(snap.archived_projects.iter())
+                        .find(|project| project.id == id)
+                })
+                .cloned()
+        });
+        self.project_edit_id = id;
+        self.project_editor_open = true;
+        self.project_confirm_delete = false;
+        match existing {
+            Some(project) => {
+                self.project_name = TextEdit::new(project.title);
+                self.project_color = project.hex_color;
+                self.project_parent_uuid = project.parent_uuid;
+            }
+            None => {
+                self.project_name = TextEdit::new("");
+                self.project_color = "#3b82f6".to_string();
+                // 新建子项目时默认挂到当前项目。
+                self.project_parent_uuid = self.project_filter.flatten().and_then(|id| {
+                    self.snapshot
+                        .as_ref()
+                        .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+                        .map(|p| p.uuid.clone())
+                });
+            }
+        }
+        tx.focus("project-name", false);
+        tx.request_poll();
+    }
+
+    pub fn close_project_editor(&mut self) {
+        self.project_editor_open = false;
+        self.project_confirm_delete = false;
+    }
+
+    pub fn toggle_project_collapse(&mut self, id: i64) {
+        if !self.collapsed_projects.remove(&id) {
+            self.collapsed_projects.insert(id);
+        }
+    }
+
+    pub fn save_project_editor(&mut self) {
+        let title = self.project_name.text.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let color = self.project_color.clone();
+        let parent = self.project_parent_uuid.clone();
+        let edit = self.project_edit_id;
+        self.project_editor_open = false;
+        self.spawn_write(async move {
+            match edit {
+                Some(id) => {
+                    service::update_project(&pool, id, Some(title), Some(color), None, Some(parent))
+                        .await
+                }
+                None => service::create_project_input(
+                    &pool,
+                    orbit_core::models::business::TodoProjectCreateInput {
+                        title,
+                        description: None,
+                        hex_color: Some(color),
+                        sort_order: None,
+                        parent_uuid: parent,
+                    },
+                )
+                .await
+                .map(|_| ()),
+            }
+        });
+    }
+
+    pub fn delete_project_editor(&mut self) {
+        if !self.project_confirm_delete {
+            self.project_confirm_delete = true;
+            return;
+        }
+        let Some(id) = self.project_edit_id else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.project_editor_open = false;
+        if self.project_filter == Some(Some(id)) {
+            self.project_filter = None;
+            self.project_scope = None;
+        }
+        self.spawn_write(async move { service::delete_project(&pool, id).await });
+    }
+
+    /// 项目行右键菜单：编辑 / 新建子项目 / 归档 / 删除。
+    pub fn open_project_menu(&mut self, id: i64, press: rune::PointerPress, tx: &mut rune::Tx) {
+        let Some(project) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let archived = project.is_archived != 0;
+        let menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("edit", "编辑项目…"))
+            .item(rune::PopupItem::new("child", "新建子项目…"))
+            .separator()
+            .item(rune::PopupItem::new(
+                "archive",
+                if archived {
+                    "取消归档"
+                } else {
+                    "归档项目"
+                },
+            ))
+            .separator()
+            .item(rune::PopupItem::new("delete", "删除项目"));
+        tx.popup_menu(menu, press, move |s: &mut State, picked, tx| match picked {
+            Some("edit") => s.open_project_editor(Some(id), tx),
+            Some("child") => s.open_project_editor(None, tx),
+            Some("archive") => {
+                let Some(pool) = s.pool.clone() else {
+                    return;
+                };
+                let next = if archived { 0 } else { 1 };
+                s.spawn_write(async move {
+                    service::update_project(&pool, id, None, None, Some(next), None).await
+                });
+            }
+            Some("delete") => {
+                s.project_edit_id = Some(id);
+                s.project_confirm_delete = true;
+                s.project_editor_open = true;
+                s.project_name = TextEdit::new(project.title.clone());
+                s.project_color = project.hex_color.clone();
+                s.project_parent_uuid = project.parent_uuid.clone();
+                s.delete_project_editor();
+            }
+            _ => {}
+        });
+    }
+
+    /// 项目编辑器的父项目选择菜单。
+    pub fn open_project_parent_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("parent:none", "顶层项目")
+                .checked(self.project_parent_uuid.is_none()),
+        );
+        if let Some(snapshot) = &self.snapshot {
+            for project in snapshot.projects.iter() {
+                if Some(project.id) == self.project_edit_id {
+                    continue;
+                }
+                menu = menu.item(
+                    rune::PopupItem::new(format!("parent:{}", project.uuid), project.title.clone())
+                        .checked(
+                            self.project_parent_uuid.as_deref() == Some(project.uuid.as_str()),
+                        ),
+                );
+            }
+        }
+        tx.popup_menu(
+            menu,
+            "project-parent",
+            |s: &mut State, picked, _| match picked {
+                Some("parent:none") => s.project_parent_uuid = None,
+                Some(value) => {
+                    if let Some(uuid) = value.strip_prefix("parent:") {
+                        s.project_parent_uuid = Some(uuid.to_string());
+                    }
+                }
+                None => {}
+            },
+        );
+    }
+
+    /// 日历拖拽改期：保留原时刻；无日期任务落到目标日 18:00。
+    pub fn reschedule_task(&mut self, id: i64, days: i64) {
+        if days == 0 {
+            return;
+        }
+        let due = self.task(id).and_then(|task| task.due_date);
+        let next = match due {
+            Some(value) => Some(value + days * 86_400_000),
+            None => Some(
+                logic::day_start(logic::local_today_zero() + days * 86_400_000) + 18 * 3_600_000,
+            ),
+        };
+        self.set_due(id, next);
     }
 
     /// 快速添加：解析日期/优先级/项目，回车创建。
@@ -1263,6 +1726,85 @@ impl State {
         });
     }
 
+    /// 详情开始日期：`YYYY-MM-DD HH:mm`；空 = 清除。
+    pub fn set_start_from_input(&mut self) {
+        let raw = self.start_input.text.trim().to_string();
+        let value = logic::parse_local_datetime(&raw);
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.start_input = TextEdit::new("");
+        self.spawn_detail_write(async move {
+            service::update_task(
+                &pool,
+                id,
+                orbit_core::models::business::TodoTaskUpdateInput {
+                    start_date: Some(value),
+                    ..service::empty_task_update()
+                },
+            )
+            .await
+        });
+    }
+
+    /// 详情时长（分钟）；空/非法 = 清除。
+    pub fn set_duration_from_input(&mut self) {
+        let raw = self.duration_input.text.trim().to_string();
+        let minutes = raw.parse::<i64>().ok().filter(|value| *value > 0);
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.duration_input = TextEdit::new("");
+        self.spawn_detail_write(async move {
+            service::update_task(
+                &pool,
+                id,
+                orbit_core::models::business::TodoTaskUpdateInput {
+                    duration_minutes: Some(minutes),
+                    ..service::empty_task_update()
+                },
+            )
+            .await
+        });
+    }
+
+    /// 详情状态循环：未开始 → 进行中 → 已完成 → 未开始。
+    pub fn cycle_status(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let current = self
+            .detail_data
+            .as_ref()
+            .and_then(|data| data.detail.as_ref())
+            .map(|detail| detail.task.status.clone())
+            .unwrap_or_else(|| "pending".to_string());
+        let next = match current.as_str() {
+            "doing" => "done",
+            "done" => "pending",
+            _ => "doing",
+        };
+        self.spawn_detail_write(async move {
+            match next {
+                "done" => service::complete(&pool, id).await,
+                "pending" => {
+                    service::uncomplete(&pool, id).await?;
+                    service::set_status(&pool, id, "pending".to_string()).await
+                }
+                other => service::set_status(&pool, id, other.to_string()).await,
+            }
+        });
+    }
+
     pub fn set_task_project(&mut self, project_id: Option<i64>) {
         let Some(id) = self.selected else {
             return;
@@ -1467,6 +2009,7 @@ impl State {
                 self.page = Page::Todo;
                 self.quick = QuickView::All;
                 self.project_filter = None;
+                self.project_scope = None;
                 self.rebuild_rows();
                 self.open_detail(id);
                 self.close_search();
@@ -2295,6 +2838,7 @@ impl State {
                 self.page = Page::Todo;
                 self.quick = QuickView::All;
                 self.project_filter = None;
+                self.project_scope = None;
                 self.active_filter = Some((id, filter.name.clone(), conditions));
                 self.rebuild_rows();
                 self.toast = Some((format!("已应用筛选器「{}」", filter.name), None));
@@ -2689,6 +3233,7 @@ impl State {
                     .checked(self.hide_completed)
                     .enabled(!hide_disabled),
             )
+            .item(rune::PopupItem::new("new-project", "新建项目…"))
             .item(
                 rune::PopupItem::new("multi", "多选模式")
                     .checked(self.multi_mode)
@@ -2717,6 +3262,7 @@ impl State {
                     s.rebuild_rows();
                     save_prefs(s);
                 }
+                Some("new-project") => s.open_project_editor(None, tx),
                 Some("multi") => {
                     s.multi_mode = !s.multi_mode;
                     s.multi.clear();
@@ -3687,6 +4233,20 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
+    if s.create_open {
+        if ev.key == Key::Escape {
+            s.close_create();
+            return true;
+        }
+        return false;
+    }
+    if s.project_editor_open {
+        if ev.key == Key::Escape {
+            s.close_project_editor();
+            return true;
+        }
+        return false;
+    }
     if s.palette_open {
         match ev.key {
             Key::Escape => {
@@ -3729,6 +4289,66 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             _ => {}
         }
     }
+    // 列表键盘导航（输入框聚焦时文本键先被输入层消费，不会误触）。
+    if s.page == Page::Todo && !s.detail_open {
+        let plain = !ev.mods.cmd && !ev.mods.alt && !ev.mods.ctrl;
+        match &ev.key {
+            Key::Down => {
+                s.move_cursor(1, tx);
+                return true;
+            }
+            Key::Up => {
+                s.move_cursor(-1, tx);
+                return true;
+            }
+            Key::PageDown => {
+                s.move_cursor(10, tx);
+                return true;
+            }
+            Key::PageUp => {
+                s.move_cursor(-10, tx);
+                return true;
+            }
+            Key::Home => {
+                s.move_cursor(-10_000, tx);
+                return true;
+            }
+            Key::End => {
+                s.move_cursor(10_000, tx);
+                return true;
+            }
+            Key::Text(text) if plain && text == "j" => {
+                s.move_cursor(1, tx);
+                return true;
+            }
+            Key::Text(text) if plain && text == "k" => {
+                s.move_cursor(-1, tx);
+                return true;
+            }
+            Key::Text(text) if plain && text == "x" => {
+                s.multi_mode = true;
+                s.toggle_cursor_multi();
+                return true;
+            }
+            Key::Text(text) if plain && text == " " => {
+                if let Some(id) = s.cursor.or(s.selected) {
+                    s.toggle_complete(id);
+                }
+                return true;
+            }
+            Key::Enter => {
+                s.activate_cursor();
+                return true;
+            }
+            Key::Delete => {
+                if let Some(id) = s.cursor.or(s.selected) {
+                    s.delete_task(id);
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
     match ev.key {
         // 口径对齐 GPUI/Tauri：Ctrl+P 命令面板，Ctrl+K 全局搜索。
         Key::Command('p') => {
@@ -3745,8 +4365,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             true
         }
         Key::Command('n') => {
-            tx.focus("quick-add-input", false);
-            tx.request_poll();
+            s.open_create(tx);
             true
         }
         Key::Command('f') => {

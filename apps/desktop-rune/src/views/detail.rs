@@ -173,6 +173,17 @@ fn properties(
         .map(|p| p.title.clone())
         .unwrap_or_else(|| "未分组".to_string());
     let repeat = logic::repeat_label(task.repeat_mode, task.repeat_weekdays);
+    let status_text = match task.status.as_str() {
+        "doing" => "进行中",
+        "done" => "已完成",
+        _ => "未开始",
+    };
+    let start_text = task
+        .start_date
+        .map(logic::format_local_datetime)
+        .unwrap_or_else(|| "—".to_string());
+    let duration_text = logic::duration_label(task.duration_minutes);
+    let progress_text = format!("{}%", task.percent_done.round().clamp(0.0, 100.0) as i64);
 
     let mut box_ = col()
         .key("detail-properties")
@@ -188,6 +199,20 @@ fn properties(
             logic::PRIORITY_LABELS[priority as usize],
             p.priority(priority),
             move |s: &mut State| s.set_priority(id, (priority + 1) % 6),
+        ))
+        .child(prop_row(
+            p,
+            &icons::CIRCLE_CHECK,
+            "状态",
+            status_text,
+            if task.status == "done" {
+                p.ok
+            } else if task.status == "doing" {
+                p.accent
+            } else {
+                p.muted
+            },
+            move |s: &mut State| s.cycle_status(),
         ))
         .child(prop_row(
             p,
@@ -246,6 +271,70 @@ fn properties(
                         .build(kit),
                 ),
         )
+        .child(prop_row(
+            p,
+            &icons::CALENDAR,
+            "开始",
+            &start_text,
+            if task.start_date.is_some() {
+                p.ink
+            } else {
+                p.muted
+            },
+            |_: &mut State| {},
+        ))
+        .child(
+            row()
+                .key("detail-start-input")
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(icon(&icons::CALENDAR, ICON_XS).color(p.faint))
+                .child(
+                    TextInput::new(&s.start_input)
+                        .placeholder("开始时间，如 2026-12-31 09:00（空=清除）")
+                        .plain()
+                        .width(None)
+                        .height(26.0)
+                        .on_edit(|s: &mut State| &mut s.start_input)
+                        .on_submit(|s: &mut State, _| s.set_start_from_input())
+                        .build(kit),
+                ),
+        )
+        .child(prop_row(
+            p,
+            &icons::CLOCK,
+            "时长",
+            &duration_text,
+            p.ink,
+            |_: &mut State| {},
+        ))
+        .child(
+            row()
+                .key("detail-duration-input")
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(icon(&icons::CLOCK, ICON_XS).color(p.faint))
+                .child(
+                    TextInput::new(&s.duration_input)
+                        .placeholder("时长分钟，如 45（空=清除）")
+                        .plain()
+                        .width(None)
+                        .height(26.0)
+                        .on_edit(|s: &mut State| &mut s.duration_input)
+                        .on_submit(|s: &mut State, _| s.set_duration_from_input())
+                        .build(kit),
+                ),
+        )
+        .child(prop_row(
+            p,
+            &icons::CIRCLE_CHECK,
+            "进度",
+            &progress_text,
+            p.muted,
+            |_: &mut State| {},
+        ))
         .child(prop_row(
             p,
             &icons::FOLDER,

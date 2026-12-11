@@ -3,7 +3,7 @@
 //! 每列最多 60 张卡（与 GPUI 窗口化口径一致）；卡片点击打开右侧详情。
 //! 分组维度由页头按钮循环切换（Project → Label → Priority → Due → Status）。
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 
 use crate::logic;
 use crate::state::{BoardGroup, State};
@@ -422,14 +422,37 @@ fn board_card(
         )
         .child(
             row()
-                .gap(SPACE_MD)
+                .gap(SPACE_SM)
                 .center_y()
+                .child(widgets::checkbox(
+                    p,
+                    format!("board-check-{id}"),
+                    task.done,
+                    format!("完成 {}", task.title),
+                    Some(p.priority(task.priority)),
+                    move |s: &mut State| s.toggle_complete(id),
+                ))
                 .child(
                     text(task.title.clone())
                         .font(theme::TEXT_XS)
-                        .color(p.ink)
+                        .color(if task.done { p.faint } else { p.ink })
                         .grow(1.0)
                         .truncate(),
+                )
+                .child(
+                    el().key(format!("board-fav-{id}"))
+                        .role("button")
+                        .label("收藏")
+                        .size(20.0, 20.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State| s.toggle_favorite(id))
+                        .child(icon(&icons::STAR, 12.0).color(if task.favorite {
+                            p.fav
+                        } else {
+                            p.faint
+                        })),
                 )
                 .child(
                     text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])

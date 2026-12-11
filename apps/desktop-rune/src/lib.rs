@@ -65,7 +65,53 @@ pub fn desktop_spec() -> AppSpec<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orbit_core::models::business::{TodoProject, TodoTaskListItem};
     use rune::{Env, Runtime};
+
+    fn task_item(id: i64, title: &str, done: i32) -> TodoTaskListItem {
+        TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: if done == 1 { "done" } else { "pending" }.to_string(),
+            done,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        }
+    }
+
+    fn project(id: i64, uuid: &str, title: &str, parent: Option<&str>) -> TodoProject {
+        TodoProject {
+            id,
+            uuid: uuid.to_string(),
+            title: title.to_string(),
+            description: None,
+            hex_color: "#3b82f6".to_string(),
+            sort_order: id as f64,
+            parent_uuid: parent.map(str::to_string),
+            review_interval_days: None,
+            review_last_at: None,
+            review_snooze_until: None,
+            is_archived: 0,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: None,
+            version: 1,
+        }
+    }
 
     fn boot() -> Runtime<State> {
         let mut state = State::default();
@@ -483,5 +529,78 @@ mod tests {
 
         tokio_rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 完整新建抽屉：动作行/快捷键入口渲染表单，Esc 关闭。
+    #[test]
+    fn create_drawer_renders_full_form() {
+        let mut rt = boot();
+        rt.update(|s, tx| s.open_create(tx));
+        rt.frame(0.0);
+        for key in [
+            "create-drawer",
+            "create-title",
+            "create-desc",
+            "create-due",
+            "create-priority-3",
+            "create-project",
+            "create-repeat",
+            "create-subtasks",
+            "create-submit",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        rt.update(|s, _| s.close_create());
+        rt.frame(0.0);
+        assert!(rt.find("create-drawer").is_none());
+    }
+
+    /// 项目树：parent_uuid 嵌套 + 折叠隐藏子树 + 归档分区。
+    #[test]
+    fn sidebar_project_tree_nests_and_collapses() {
+        let snapshot = crate::service::Snapshot {
+            projects: vec![
+                project(1, "uuid-parent", "父项目", None),
+                project(2, "uuid-child", "子项目", Some("uuid-parent")),
+            ],
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("project-1").is_some(), "父项目");
+        assert!(rt.find("project-2").is_some(), "子项目");
+        rt.update(|s, _| {
+            s.collapsed_projects.insert(1);
+        });
+        rt.frame(0.0);
+        assert!(rt.find("project-1").is_some(), "折叠后父项目仍在");
+        assert!(rt.find("project-2").is_none(), "折叠后子项目隐藏");
+    }
+
+    /// 键盘导航：光标在可见行间移动并同步选中。
+    #[test]
+    fn keyboard_navigation_moves_cursor() {
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "甲", 0), task_item(2, "乙", 0)],
+            all: 2,
+            undone: 2,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| s.move_cursor(1, tx));
+        assert_eq!(rt.state.cursor, Some(1));
+        rt.update(|s, tx| s.move_cursor(1, tx));
+        assert_eq!(rt.state.cursor, Some(2));
+        assert_eq!(rt.state.selected, Some(2));
     }
 }
