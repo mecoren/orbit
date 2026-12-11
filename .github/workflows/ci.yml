@@ -202,6 +202,9 @@ jobs:
         os: [ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    # 与 build_gpui.bat 同口径：lib test 的 gpui_pre_macros 展开会超默认栈。
+    env:
+      RUST_MIN_STACK: "268435456"
     defaults:
       run:
         working-directory: apps/desktop-gpui
