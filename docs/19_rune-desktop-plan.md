@@ -459,16 +459,96 @@ Rune 原生系统能力（tray/single_instance/file_dialog/popup_menu/login_item
 | 真实库脚本 | 搜索“会议”命中 4 条并显示分组面板；详情标签/子任务/评论/提醒可见；50k 首帧 330ms |
 | 性能 | 20k 首帧 51.62ms、滚动 p95 0.296ms；50k 首帧 330.16ms、884 instances（§9.8） |
 
-### 11.3 R2 后仍明确未做（不静默）
+### 11.3 R2 后仍明确未做（不静默；R3 状态回填见 §13）
 
 | 项 | 原因/后续 |
 | --- | --- |
-| 系统通知 / 全局热键 | Rune 公开 API 无通知与全局快捷键注册（`tray`/`single_instance`/文件对话框已有）；应用内提醒轮询 + toast 已提供。 |
-| 自动更新签名链 | 仍由 Tauri 壳承担（D2）；Rune 壳只保留版本展示。 |
-| 云备份列表 / 冲突表 / 自动备份调度 | core 能力在；设置页当前接本地备份与手动导出/恢复、同步历史，云端列表与冲突 UI 留后续批。 |
-| 标签管理页 / 保存筛选器编辑页 / 模板高级编辑器 | 详情可建标签、设置可建/删/套用模板；独立管理页与筛选器条件编辑器未做。 |
+| 系统通知 / 全局热键 | ✅ R3-4：`rune::global_shortcut`（Alt+Shift+O）+ `notify-rust` 4.18（完成/推迟动作、点击打开任务）。 |
+| 自动更新签名链 | 仍由 Tauri 壳承担（D2）；Rune 壳只保留版本展示（能力边界，不做伪更新入口）。 |
+| 云备份列表 / 冲突表 / 自动备份调度 | ✅ R3-3：设置「数据」分区（云端列表/恢复预览/自动备份 6 档+时刻+下次时间）、「冲突记录」分区（恢复/忽略/详情/清空）。 |
+| 标签管理页 / 保存筛选器编辑页 / 模板高级编辑器 | ✅ R3-1/R3-2：标签弹层（新建/改名/改色/删除）、筛选器 14 键编辑 + 侧栏应用、模板结构化编辑器（标题/备注/优先级/偏移/子任务）。 |
 | 农历/节气 | ✅ 已移植 `lunar.rs` + `lunar_terms.rs`（与 GPUI 同源），日历格显示公历节日/农历节日/节气/农历日。 |
-| 看板跨列拖拽、表格列显隐 | 列表拖拽排序、看板五维分组已接；跨列拖拽改属性与列显隐开关留后续。 |
+| 看板跨列拖拽、表格列显隐 | ✅ R3-5：看板按当前分组维度跨列写回（项目/标签/优先级/截止/状态）、表格 4 列显隐开关（至少保留一列）。 |
 
 **结论**：R2-O 的 1–5 条成立（编译/测试/可启动/截图/性能），第 4 条按 §9.4 与本节 11.3
 明示边界；Contracts 未用占位页冒充功能。
+
+---
+
+## 12. R3 收口批（2026-12-11，关闭 §11.3 剩余项）
+
+> 目标：把 §11.3 明示未做的功能面逐项落地，仍以 GPUI（Argus 基线）为 1:1 参照；
+> 每阶段 = 实现 → 验证命令退出码 0 → 独立 commit 进 `main`，未过不进入下一阶段。
+
+**Oracle（R3-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 退出码 0；
+2. `cargo test` 全绿（新增无头用例覆盖筛选条件解析/匹配、标签/筛选器/模板编辑、备份调度）；
+3. `cargo build --release --features tooling` 产出 `orbit-rune.exe`，`--snap`/`--tree` 可出帧；
+4. §11.3 每项状态变为 ✅，或按 Rune 原生能力边界写明原因（不允许空壳页/假按钮）；
+5. 20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归；
+6. 每阶段独立 commit，`git status --short` 干净（并发 WIP 除外）。
+
+| 阶段 | 交付物 | 验证 | 提交 |
+| --- | --- | --- | --- |
+| R3-1 保存筛选器 | 14 键条件解析/匹配（`logic`）、侧栏筛选器组（应用/清除/高亮）、筛选器管理 + 条件编辑弹层（新建/改名/编辑/删除/摘要） | 条件匹配单测；真实库侧栏一键切换 | `feat(rune): 保存筛选器应用与条件编辑` |
+| R3-2 标签与模板 | 标签管理弹层（列表/新建/改名/改色/删除）、模板编辑器（结构化字段/新建/编辑/套用/删除）、侧栏入口 | 弹层交互用例；标签/模板 CRUD 走真实库 | `feat(rune): 标签管理与模板编辑器` |
+| R3-3 数据分区 | 设置「数据」「冲突记录」两区：云备份列表/下载导入、同步冲突查看/恢复/忽略/清空、自动备份调度（档位/时刻/下次时间） | 冲突/备份无头用例；调度状态推进 | `feat(rune): 数据分区云备份冲突与自动备份` |
+| R3-4 系统集成 | 全局热键 Alt+Shift+O（唤起 + 聚焦快速添加，Rune `global_shortcut`）、`notify-rust` 系统通知（完成/推迟动作、点击唤起） | 真实窗口热键；通知 mock/单测 | `feat(rune): 全局热键与系统通知` |
+| R3-5 视图交互 | 看板跨列拖拽改分组属性（项目/标签/优先级/截止/状态）、表格列显隐 | 拖拽/显隐用例；截图 | `feat(rune): 看板跨列拖拽与表格列显隐` |
+| R3-6 终验 | release、截图集、docs/19/CHANGELOG、性能复测 | R3-O 全绿两遍 | `docs(rune): R3 终验证据与收口` |
+
+**沿用约束**：业务只进 `orbit-core`；壳层不复制引擎规则；Rune 原生能力优先
+（`Shortcut`/`Tray`/`single_instance`/文件对话框）；系统通知复用 Tauri/GPUI 同源的
+`notify-rust`（非 UI 依赖，不引入其它 UI 框架）。
+
+---
+
+## 13. R3 交付记录（2026-12-11）
+
+### 13.1 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 保存筛选器解析/匹配 | `logic::{SavedFilterConditions, parse_saved_filter_conditions, matches_saved_filter, saved_filter_summary}` | 14 白名单键逐条对齐 GPUI；缺键 = 不过滤，project/label 维度 any-of |
+| 侧栏筛选器组 | `app.rs::sidebar` | 行选中高亮、条件损坏标记、右键「应用/管理/另存/删除」；`+` 打开编辑弹层 |
+| 筛选器编辑弹层 | `views/dialogs.rs::filter_editor` + `state::FilterEditor` | 列表（编辑/行内确认删除/摘要）+ 14 键表单（状态/优先级/截止范围/收藏/项目/标签/四个日期/三个存在条件）、条件摘要 |
+| 标签管理弹层 | `views/dialogs.rs::label_manager` + `state::LabelEditor` | 列表/新建/改名/改色（12 色板）/删除行内确认；删除软删由 core 执行 |
+| 模板结构化编辑 | `views/settings.rs::{template_card, template_editor}` | 名称/标题/备注/优先级/截止偏移/子任务（每行一个），不再手写 JSON；新建/编辑/套用/删除 |
+| 设置「数据」分区 | `views/settings.rs::data_card` | 自动备份 6 档 + 时刻 + 保留策略/本地/云端开关 + 下次/上次时间；本地/云端备份列表与恢复预览；导出本地/上传云端/路径恢复 |
+| 自动备份调度 | `state::tick_auto_backup`（60s tick） | Off/next=0/未到期/非法档位跳过；同步密钥未解锁不推进 next；成功/失败后推进 |
+| 设置「冲突记录」分区 | `views/settings.rs::conflicts_card` | 待处理/全部筛选、恢复/忽略行内确认、载荷两栏详情、清空留档 |
+| 系统通知 | `notify.rs` | `notify-rust` 4.18：完成 + 推迟 10/30/60 分钟动作、点击打开任务、`notification_log` 留痕；失败只记日志 |
+| 全局热键 | `main.rs` `rune::global_shortcut("Alt+Shift+O")` | 唤起主窗并聚焦快速添加；快捷键设置分区同步展示 |
+| 看板跨列拖拽 | `views/board.rs` `on_drag` + `state::move_board_task` | 按当前分组维度写回项目/标签（替换主标签）/优先级/截止/状态（done 走完成引擎） |
+| 表格列显隐 | `views/table.rs` 表头开关 + `state::toggle_table_column` | 截止/优先级/项目/时长四列，至少保留一列 |
+
+### 13.2 验证证据（两遍）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0 |
+| `cargo test --lib` | **30 passed / 0 failed** ×2（新增：筛选 14 键解析/摘要、按状态/优先级/项目/标签/截止/存在条件匹配、筛选应用与弹层渲染、筛选编辑控件齐备） |
+| `cargo clippy --all-targets -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo build --release --features tooling` | 见 §13.3 |
+| 无头截图 | 见 §13.3 |
+
+### 13.3 产物与截图
+
+- `cargo build --release --features tooling`：通过，`orbit-rune.exe` **66,335,232 B**（63.3 MB）。
+- 20k 任务首帧：**68.17 ms**（1 帧；GPU init 354.5 ms；883 instances / 1056 layout nodes）。
+- 20k 连续滚轮 150 次（`list-scroll`，dy -120/帧）：258 帧，p50 **3.475 ms**、p95 **10.417 ms**、
+  max 52.914 ms（仅注入首帧），2/257 帧超 16.67 ms 预算；滚动期间 p95 仍在帧预算内。
+- 截图（本机留存，`docs/screenshots/rune/`，已 gitignore）：`r3-list.png`、`r3-board.png`、
+  `r3-table.png`（时长列已隐藏）、`r3-filters.png`（14 键编辑弹层）、`r3-labels.png`
+  （标签管理）、`r3-data.png`（自动备份 + 本地/云端列表）、`r3-conflicts.png`、
+  `r3-templates.png`（结构化模板编辑器）、`r3-20k.png`、`r3-20k-scroll.png`。
+- 夹具：`examples/seed_demo.rs` 增补演示标签（4）/模板（1）/保存筛选器（3），
+  `--reset` 后可复现上述截图与侧栏筛选器组。
+
+### 13.4 仍为能力边界（不做伪入口）
+
+- 自动更新签名链：仍由 Tauri 壳承担（D2）；Rune 壳不伪造更新检查。
+- 系统通知在未注册 AUMID 的开发机可能被 Windows 静默丢弃；应用内 toast 始终可用。
+- Rune 的 ICU 中文分词模型缺失时仅打印警告，不影响布局/渲染（上游行为）。

@@ -93,7 +93,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18w_GPUI残余清零.md](18w-gpui-residual-close.md) | 2026-12-10：18t 最后两项 P2——弹层实体按需创建/关闭释放、设置数据行去逐帧克隆（200 行上限 + Argus 同构证据）；可访问性数据行补口；release/63 截图/20k·50k 同数据集 A/B/安装包终验 |
 | [18x_GPUI终局审计收口.md](18x-gpui-final-audit-close.md) | 2026-12-10：新一轮三路审计（Tauri 功能面 / Argus 原语 / 性能架构）差距清零、`18t §2.2` 状态回填、全量终验与投产收口 |
 | [18y_GPUI全面终态.md](18y-gpui-complete-parity.md) | 2026-12-11：第 20 轮三路审计与 18x §2.3 的 12 项性能长尾清零；Y0–Y6 阶段、全量终验与投产复验 |
-| [19_Rune桌面壳计划.md](19_rune-desktop-plan.md) | 2026-12-10：`apps/desktop-rune` 用 Rune + Rune Kit 复刻桌面端——完成判据 R-O1–R-O8、架构决策 R1–R11、P0–P8 阶段计划、功能面/几何/色板基线、依赖源兜底与差异登记 |
+| [19_Rune桌面壳计划.md](19_rune-desktop-plan.md) | 2026-12-11：`apps/desktop-rune` 用 Rune + Rune Kit 复刻桌面端——完成判据 R-O1–R-O8、架构决策 R1–R11、P0–P8 阶段计划、R2 全量端口与 R3 收口批（保存筛选器/标签/模板/数据/冲突/热键/通知/看板拖拽/表格列显隐）、功能面/几何/色板基线、依赖源兜底与差异登记 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
