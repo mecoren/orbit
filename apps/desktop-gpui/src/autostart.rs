@@ -6,7 +6,9 @@
 /// 自启注册项的命令行参数：与 `main.rs` 的隐藏启动判定单一同源。
 pub const HIDDEN_FLAG: &str = "--hidden";
 
+#[cfg(target_os = "windows")]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(target_os = "windows")]
 const VALUE_NAME: &str = "Orbit";
 
 /// 命令行是否含隐藏启动标记（精确匹配，`--hidden=1` 不算）。

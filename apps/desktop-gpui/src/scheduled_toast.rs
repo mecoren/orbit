@@ -100,6 +100,7 @@ pub fn schedule_all_on_quit(handle: &tokio::runtime::Handle, pool: &sqlx::Sqlite
 pub fn schedule_all_on_quit(_handle: &tokio::runtime::Handle, _pool: &sqlx::SqlitePool) {}
 
 /// 上次退出排程标记文件：存在才说明系统调度器里可能有本应用的旧计划。
+#[cfg(target_os = "windows")]
 fn marker_path() -> std::path::PathBuf {
     crate::service::resolve_data_dir()
         .join("cache")

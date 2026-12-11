@@ -1,0 +1,803 @@
+//! 列表/表格卡片与批量操作条渲染。
+//!
+//! 拆自 `app.rs`（R5）：卡片、行/表头与批量条；写路径仍走 OrbitApp。
+
+use super::*;
+
+impl OrbitApp {
+    pub(super) fn list_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let rows = self.visible_rows();
+
+        // 虚拟列表：只渲染可见行（分组头 30 / 任务行 36），10k 行不建全量 Element。
+        let body: AnyElement = if rows.is_empty() {
+            let logbook = self.selection.quick_view() == Some(QuickView::Done);
+            let empty = widgets::empty_state(
+                &p,
+                icons::INBOX,
+                if logbook {
+                    "还没有完成记录"
+                } else {
+                    "没有符合条件的任务"
+                },
+                if logbook {
+                    "完成的任务会按完成日归档在这里，形成你的完成历史"
+                } else if self.keyword.is_empty() {
+                    // Tauri 空态指向底部快速添加栏；本壳的快速添加在页头工具条。
+                    "在顶部「添加任务」栏输入标题，回车即可创建。"
+                } else {
+                    "换个关键词，或清空搜索后再看看。"
+                },
+            );
+            // 空态入口：非搜索/非完成记录时给「新建任务」（Tauri 空态同语义）。
+            if logbook || !self.keyword.is_empty() {
+                empty.into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(empty)
+                    .child(
+                        widgets::button(&p, "empty-create-task", "新建任务", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pending_create = true;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }
+        } else {
+            let rows_for_render = rows.clone();
+            let tasks_for_render = self.visible_tasks_shared();
+            let sizes = self.visible_row_sizes();
+            let content_height = self.visible_content_height();
+            let list = v_virtual_list(
+                cx.entity(),
+                "list-rows",
+                sizes,
+                move |this, range, _window, cx| {
+                    range
+                        .map(|index| {
+                            this.render_list_row(&rows_for_render, &tasks_for_render, index, cx)
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.list_scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full();
+            // C16：Argus 自绘滚动条（虚拟列表本身不画条），轨道按压 87.5% 翻页 +
+            // 250ms 后每 50ms 连翻；滚轮 capture 阶段走 glide（Argus 同款）。
+            let list_scrollbar =
+                crate::ui::scrollbar::scrollbar("list-scrollbar", &self.list_scroll, p.dark)
+                    .content(px(content_height));
+            div()
+                .flex_1()
+                .min_h_0()
+                // 拖到列表空白区（行 hitbox 之外）= 追加到末尾。
+                .on_drop::<ListDrag>(cx.listener(|this, drag: &ListDrag, _window, cx| {
+                    this.drop_task_to_end(drag.task_id, cx);
+                }))
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.list_scroll,
+                    &self.list_scroll,
+                    cx.entity().entity_id(),
+                ))
+                .child(list)
+                .child(list_scrollbar)
+                .into_any_element()
+        };
+
+        let card = widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(
+                &p,
+                cx,
+                vec![widgets::icon_button(&p, "todo-details", icons::PANEL, 28., self.details_open)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.details_open = !this.details_open;
+                            cx.notify();
+                        }))
+                        .into_any_element()],
+            ));
+        // 今日条由共享 card_header 统一挂载（A6），列表卡不再重复。
+        card.child(self.column_header(&p, TableLayout::List))
+            .child(body)
+            .into_any_element()
+    }
+    /// 批量写同一 patch：一次 runtime 内逐条写库，完成后只 reload 一次。
+    /// 批量动作的逆 patch 集合（选中任务的原字段值；快照缺失的任务跳过）。
+    pub(super) fn batch_previous_patches(
+        &self,
+        patch: &TodoTaskUpdateInput,
+    ) -> Vec<(i64, TodoTaskUpdateInput)> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        self.selected_ids
+            .iter()
+            .filter_map(|id| {
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
+                    .map(|task| (*id, invert_batch_patch(task, patch)))
+            })
+            .collect()
+    }
+    pub(super) fn batch_patch(
+        &mut self,
+        patch: TodoTaskUpdateInput,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let ids: Vec<i64> = self.selected_ids.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        // 撤销快照：只记录本次 patch 触及的字段原值（批量写成功后可写回）。
+        let previous = self.batch_previous_patches(&patch);
+        let undo_label = label.to_string();
+        // P4：批量乐观 patch（单次重算计数 + 一次 sync_views）。
+        self.apply_task_updates_optimistic(&ids, &patch, cx);
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    for id in ids {
+                        business_api::update_todo_task(&pool, id, &patch)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result.unwrap_or_else(|error| Err(error.to_string())) {
+                    Ok(()) => {
+                        this.selected_ids.clear();
+                        if !previous.is_empty() {
+                            this.arm_undo_entry(
+                                UndoKind::BatchRestoreFields {
+                                    patches: previous,
+                                    label: undo_label,
+                                },
+                                cx,
+                            );
+                        }
+                        this.push_toast(
+                            format!("已{label} {count} 条"),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
+                        // 批量纯字段写：乐观快照即真值；失败分支才 reload 回滚。
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        // 回滚乐观批量 patch。
+                        this.reload(cx);
+                        this.push_toast(
+                            format!("{label}失败：{error}"),
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn selected_all_done(&self) -> bool {
+        let Some(snapshot) = &self.snapshot else {
+            return false;
+        };
+        !self.selected_ids.is_empty()
+            && self.selected_ids.iter().all(|id| {
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
+                    .is_some_and(|task| task.done != 0)
+            })
+    }
+    /// 批量完成/取消完成：完成走引擎（重复任务续排），取消只清标记。
+    pub(super) fn batch_toggle_complete(&mut self, cx: &mut Context<Self>) {
+        if self.selected_all_done() {
+            let mut patch = service::empty_task_update();
+            patch.status = Some("pending".into());
+            patch.done = Some(0);
+            patch.done_at = Some(None);
+            self.batch_patch(patch, "移回待办", cx);
+        } else {
+            self.complete_selected(cx);
+        }
+    }
+    pub(super) fn batch_set_status(&mut self, status: &str, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.status = Some(status.to_string());
+        patch.done = Some(0);
+        patch.done_at = Some(None);
+        self.batch_patch(
+            patch,
+            if status == "doing" {
+                "移入进行中"
+            } else {
+                "移回待办"
+            },
+            cx,
+        );
+    }
+    pub(super) fn batch_set_my_day(&mut self, cx: &mut Context<Self>) {
+        let today = date_utils::start_of_day(self.now_ms());
+        let mut patch = service::empty_task_update();
+        patch.my_day_date = Some(Some(today));
+        self.batch_patch(patch, "加入我的一天", cx);
+    }
+    pub(super) fn batch_set_favorite(&mut self, value: bool, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.is_favorite = Some(i32::from(value));
+        self.batch_patch(patch, if value { "收藏" } else { "取消收藏" }, cx);
+    }
+    pub(super) fn batch_set_priority(&mut self, priority: i32, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.priority = Some(priority.clamp(0, 5));
+        self.batch_patch(patch, "设置优先级", cx);
+    }
+    pub(super) fn batch_set_due(&mut self, due: Option<i64>, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.due_date = Some(due);
+        self.batch_patch(
+            patch,
+            if due.is_some() {
+                "批量改期"
+            } else {
+                "清除截止"
+            },
+            cx,
+        );
+    }
+    pub(super) fn batch_set_project(&mut self, project_id: Option<i64>, cx: &mut Context<Self>) {
+        let mut patch = service::empty_task_update();
+        patch.project_id = Some(project_id);
+        self.batch_patch(patch, "移动到项目", cx);
+    }
+    /// 多选工具条（Tauri `task-list-view.tsx` 同款）：底部居中浮动，
+    /// 计数 + 图标动作 + 优先级/改期/项目三档菜单 + 删除 + 退出。
+    pub(super) fn batch_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.selected_ids.len();
+        if count == 0 {
+            return None;
+        }
+        let p = *p;
+        let all_done = self.selected_all_done();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.flyout)
+            .shadow(motion::dialog_shadow(p.dark))
+            .child(
+                div()
+                    .px(px(8.))
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(p.muted)
+                    .child(format!("已选 {count} 条")),
+            )
+            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(p.stroke));
+        macro_rules! tip_button {
+            ($id:expr, $text:expr, $button:expr $(,)?) => {{
+                let button = $button;
+                crate::ui::tooltip::trigger($id, $text, button, cx)
+            }};
+        }
+        bar = bar
+            .child(tip_button!(
+                "batch-tip-complete",
+                if all_done {
+                    "标记未完成"
+                } else {
+                    "标记完成"
+                },
+                widgets::icon_button(
+                    &p,
+                    "batch-complete",
+                    if all_done {
+                        icons::CIRCLE_DOT
+                    } else {
+                        icons::CIRCLE_CHECK
+                    },
+                    32.,
+                    false,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.batch_toggle_complete(cx)
+                })),
+            ))
+            .child(tip_button!(
+                "batch-tip-status",
+                if all_done {
+                    "移回待办"
+                } else {
+                    "移入进行中"
+                },
+                widgets::icon_button(&p, "batch-status", icons::CIRCLE_DOT, 32., false).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.batch_set_status(if all_done { "pending" } else { "doing" }, cx)
+                    }),
+                ),
+            ))
+            .child(tip_button!(
+                "batch-tip-myday",
+                "加入我的一天",
+                widgets::icon_button(&p, "batch-myday", icons::SUNRISE, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.batch_set_my_day(cx)),
+                ),
+            ))
+            .child(tip_button!(
+                "batch-tip-fav",
+                "收藏",
+                widgets::icon_button(&p, "batch-fav", icons::STAR, 32., false).on_click(
+                    cx.listener(
+                        |this, _: &ClickEvent, _window, cx| this.batch_set_favorite(true, cx)
+                    ),
+                ),
+            ))
+            .child(tip_button!(
+                "batch-tip-unfav",
+                "取消收藏",
+                widgets::icon_button(&p, "batch-unfav", icons::STAR, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.batch_set_favorite(false, cx)
+                    }),
+                ),
+            ));
+        // 优先级六档菜单。
+        let entity = cx.entity().downgrade();
+        let priority_items: Vec<OrbitMenuItem> = crate::state::PRIORITY_LABELS
+            .iter()
+            .enumerate()
+            .map(|(level, label)| {
+                let owner = entity.clone();
+                OrbitMenuItem::new(*label)
+                    .icon("icons/flag.svg", theme::priority_color(level as i32))
+                    .on_click(move |_window, cx| {
+                        owner
+                            .update(cx, |this, cx| this.batch_set_priority(level as i32, cx))
+                            .ok();
+                    })
+            })
+            .collect();
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        bar = bar.child(tip_button!(
+            "batch-tip-priority",
+            "设置优先级",
+            widgets::icon_button(&p, "batch-priority", "icons/flag.svg", 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        priority_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),),
+        ));
+        // 改期：今天 / 明天 / 下周一 / 清除（零点归 18:00，与 React 同口径）。
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let at18 = |day_zero: i64| day_zero + 18 * 3_600_000;
+        let entity = cx.entity().downgrade();
+        let due_today = entity.clone();
+        let due_tomorrow = entity.clone();
+        let due_monday = entity.clone();
+        let due_clear = entity.clone();
+        let due_items = vec![
+            OrbitMenuItem::new("今天").on_click(move |_window, cx| {
+                due_today
+                    .update(cx, |this, cx| {
+                        this.batch_set_due(Some(at18(today_zero)), cx)
+                    })
+                    .ok();
+            }),
+            OrbitMenuItem::new("明天").on_click(move |_window, cx| {
+                due_tomorrow
+                    .update(cx, |this, cx| {
+                        this.batch_set_due(Some(at18(date_utils::add_days(today_zero, 1))), cx)
+                    })
+                    .ok();
+            }),
+            OrbitMenuItem::new("下周一").on_click(move |_window, cx| {
+                due_monday
+                    .update(cx, |this, cx| {
+                        let monday = date_utils::start_of_week(today_zero) + 7 * DAY_MS;
+                        this.batch_set_due(Some(at18(monday)), cx)
+                    })
+                    .ok();
+            }),
+            OrbitMenuItem::separator(),
+            OrbitMenuItem::new("清除截止").on_click(move |_window, cx| {
+                due_clear
+                    .update(cx, |this, cx| this.batch_set_due(None, cx))
+                    .ok();
+            }),
+        ];
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        bar = bar.child(tip_button!(
+            "batch-tip-due",
+            "批量改期",
+            widgets::icon_button(&p, "batch-due", icons::CALENDAR_CLOCK, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        due_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),),
+        ));
+        // 移动到项目（未分组 + 全部活跃项目）。
+        let entity = cx.entity().downgrade();
+        let mut project_items = vec![OrbitMenuItem::new("未分组").on_click(move |_window, cx| {
+            entity
+                .update(cx, |this, cx| this.batch_set_project(None, cx))
+                .ok();
+        })];
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                let owner = cx.entity().downgrade();
+                let id = project.id;
+                project_items.push(
+                    OrbitMenuItem::new(project.title.clone())
+                        .icon(icons::FOLDER, project_color(&project.hex_color))
+                        .on_click(move |_window, cx| {
+                            owner
+                                .update(cx, |this, cx| this.batch_set_project(Some(id), cx))
+                                .ok();
+                        }),
+                );
+            }
+        }
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        bar = bar.child(tip_button!(
+            "batch-tip-project",
+            "移动到项目",
+            widgets::icon_button(&p, "batch-project", icons::FOLDER, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_menu_at(
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        project_items.clone(),
+                        window,
+                        cx,
+                    );
+                }),),
+        ));
+        bar = bar
+            .child(tip_button!(
+                "batch-tip-delete",
+                "删除",
+                widgets::icon_button(&p, "batch-delete", icons::TRASH, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.request_batch_delete(cx)),
+                ),
+            ))
+            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(p.stroke))
+            .child(tip_button!(
+                "batch-tip-exit",
+                "退出多选",
+                widgets::icon_button(&p, "batch-clear", icons::X, 32., false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }),
+                ),
+            ));
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(16.))
+                .flex()
+                .justify_center()
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+    /// 虚拟列表按索引取行：分组头与任务行共用同一行模型。
+    pub(super) fn render_list_row(
+        &self,
+        rows: &[ListRow],
+        tasks: &[TodoTaskListItem],
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::current(cx);
+        match rows.get(index) {
+            Some(ListRow::Header {
+                key,
+                label,
+                count,
+                overdue,
+                collapsible,
+            }) => self.group_header(&p, key, label, *count, *overdue, *collapsible, cx),
+            Some(ListRow::DoneDay { label, count, .. }) => {
+                self.logbook_day_header(&p, label, *count)
+            }
+            Some(ListRow::Task(task_index)) => {
+                let Some(task) = tasks.get(*task_index) else {
+                    return div().into_any_element();
+                };
+                self.task_row(&p, TableLayout::List, task, cx)
+            }
+            None => div().into_any_element(),
+        }
+    }
+    pub(super) fn table_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let tasks = self.visible_tasks_shared();
+        let mut body: Vec<AnyElement> = Vec::new();
+        if tasks.is_empty() {
+            body.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(widgets::empty_state(
+                        &p,
+                        icons::TABLE,
+                        "没有可显示的任务",
+                        "切换视图或创建一条任务。",
+                    ))
+                    .child(
+                        widgets::button(&p, "empty-create-table", "新建任务", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pending_create = true;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            for task in tasks.iter() {
+                body.push(self.task_row(&p, TableLayout::Table, task, cx));
+            }
+        }
+
+        widgets::card(&p)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(&p, cx, Vec::new()))
+            .child(self.column_header(&p, TableLayout::Table))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .id("table-scroll")
+                    .overflow_y_scroll()
+                    .children(body),
+            )
+            .into_any_element()
+    }
+    pub(super) fn column_header(&self, p: &Palette, layout: TableLayout) -> Div {
+        let cell = |label: &'static str, width: f32| {
+            div()
+                .w(px(width))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_size(crate::theme::font(FONT_XS))
+                .font_weight(crate::theme::body_weight())
+                .text_color(p.muted)
+                .child(label)
+        };
+        let mut row = div()
+            .flex()
+            .items_center()
+            .h(px(TABLE_HEADER_HEIGHT))
+            .px(px(10.))
+            .border_b_1()
+            .border_color(p.stroke)
+            .bg(p.background)
+            .flex_shrink_0()
+            .child(div().w(px(26.)).flex_shrink_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .font_weight(crate::theme::body_weight())
+                    .text_color(p.muted)
+                    .child("任务名称"),
+            )
+            .child(cell("截止", 120.))
+            .child(cell("优先级", 92.))
+            .child(cell("项目", 118.));
+        if layout == TableLayout::Table {
+            row = row.child(cell("创建", 108.)).child(cell("状态", 64.));
+        }
+        // 行尾两枚 24px 快捷钮（我的一天 + 收藏）占 48：表头同宽留白，
+        // 否则表头「项目」会比行内列右移 20px（Argus 表格对齐口径）。
+        row.child(div().w(px(48.)).flex_shrink_0())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn group_header(
+        &self,
+        p: &Palette,
+        key: &str,
+        label: &str,
+        count: usize,
+        overdue: bool,
+        collapsible: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = collapsible && !self.collapsed.contains(key);
+        let color = if overdue { p.danger } else { p.accent };
+        let key_owned = key.to_string();
+        let mut head = div()
+            .id(format!("group-{key}"))
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(8.))
+            .h(px(GROUP_HEADER_HEIGHT))
+            .px(px(10.))
+            .bg(if overdue {
+                p.danger.opacity(0.08)
+            } else {
+                p.accent.opacity(0.08)
+            })
+            .border_b_1()
+            .border_color(p.stroke);
+        if collapsible {
+            head = head
+                .cursor_pointer()
+                .hover(move |style| {
+                    style.bg(if overdue {
+                        p.danger.opacity(0.12)
+                    } else {
+                        p.accent.opacity(0.12)
+                    })
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if this.collapsed.contains(&key_owned) {
+                        this.collapsed.remove(&key_owned);
+                    } else {
+                        this.collapsed.insert(key_owned.clone());
+                    }
+                    this.persist_collapsible_state();
+                    cx.notify();
+                }))
+                .child(widgets::glyph(
+                    if open {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    },
+                    12.,
+                ));
+        }
+        head = head
+            .child(div().size(px(7.)).rounded(px(RADIUS_PILL)).bg(color))
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(label.to_string()),
+            )
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!("{count}")),
+            );
+        if overdue {
+            // 逾期处置条「顺延」：今天 / 明天两档（点选即执行，不折叠分组）。
+            let entity = cx.entity().downgrade();
+            let today_entity = entity.clone();
+            let tomorrow_entity = entity;
+            let items = vec![
+                OrbitMenuItem::new("顺延到今天").on_click(move |_window, cx| {
+                    today_entity
+                        .update(cx, |this, cx| this.rollover_overdue(true, cx))
+                        .ok();
+                }),
+                OrbitMenuItem::new("顺延到明天").on_click(move |_window, cx| {
+                    tomorrow_entity
+                        .update(cx, |this, cx| this.rollover_overdue(false, cx))
+                        .ok();
+                }),
+            ];
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
+            let slot = trigger_bounds.clone();
+            head = head.child(div().flex_1()).child(
+                div()
+                    .id("group-rollover")
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(RADIUS))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.danger)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.danger.opacity(0.1)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_menu_at(
+                            crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                            items.clone(),
+                            window,
+                            cx,
+                        );
+                    }))
+                    .child(widgets::icon(icons::CALENDAR_CLOCK, 12., p.danger))
+                    .child("顺延"),
+            );
+        }
+        head.into_any_element()
+    }
+    /// Logbook 完成日头：勾选图标 + 日期（今天为强调色胶囊）+ N 条 + 分隔线。
+    ///
+    /// 与 Tauri `logbook-view.tsx` 的日头同版式；高度 34 介于段头 30 与行 36
+    /// 之间，避免与列表分段头（带折叠箭头与整行底色）混淆。
+    pub(super) fn logbook_day_header(&self, p: &Palette, label: &str, count: usize) -> AnyElement {
+        let is_today = label == "今天";
+        let mut tag = div()
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(RADIUS))
+            .text_size(crate::theme::font(FONT_XS))
+            .font_weight(FontWeight::MEDIUM);
+        tag = if is_today {
+            tag.bg(p.accent).text_color(p.on_accent)
+        } else {
+            tag.text_color(p.muted)
+        };
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(SPACE_MD))
+            .h(px(34.))
+            .px(px(SPACE_LG))
+            .child(widgets::icon(icons::CIRCLE_CHECK, ICON_SM, p.ok))
+            .child(tag.child(label.to_string()))
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!("{count} 条")),
+            )
+            .child(div().flex_1().h(px(1.)).bg(p.stroke))
+            .into_any_element()
+    }
+}

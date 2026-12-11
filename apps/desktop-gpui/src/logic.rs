@@ -59,6 +59,51 @@ pub fn next_cursor_index(current: Option<usize>, len: usize, delta: isize) -> Op
     }
 }
 
+/// 有界 LIFO 撤销栈（Tauri undo-stack 同口径：30 条，超出丢最旧）。
+///
+/// 只做容器语义；撤销条 token/动作执行由调用方处理。
+pub struct UndoStack<T> {
+    entries: std::collections::VecDeque<T>,
+    capacity: usize,
+}
+
+impl<T> UndoStack<T> {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    /// 压入栈顶；超出容量时丢最旧一条。
+    pub fn push(&mut self, entry: T) {
+        while self.entries.len() >= self.capacity {
+            self.entries.pop_back();
+        }
+        self.entries.push_front(entry);
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        self.entries.pop_front()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn position(&self, predicate: impl FnMut(&T) -> bool) -> Option<usize> {
+        self.entries.iter().position(predicate)
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<T> {
+        self.entries.remove(index)
+    }
+
+    pub fn retain(&mut self, predicate: impl FnMut(&T) -> bool) {
+        self.entries.retain(predicate);
+    }
+}
+
 pub fn today_zero() -> i64 {
     local_today_zero()
 }
@@ -695,6 +740,46 @@ mod tests {
         assert_eq!(next_cursor_index(Some(2), 3, 1), Some(2));
         assert_eq!(next_cursor_index(Some(1), 5, 10), Some(4));
         assert_eq!(next_cursor_index(Some(4), 5, -10), Some(0));
+    }
+
+    #[test]
+    fn undo_stack_is_lifo_and_bounded() {
+        let mut stack = UndoStack::new(3);
+        assert_eq!(stack.pop(), None);
+        for value in 1..=4 {
+            stack.push(value);
+        }
+        assert_eq!(stack.len(), 3);
+        assert_eq!(stack.pop(), Some(4));
+        assert_eq!(stack.pop(), Some(3));
+        assert_eq!(stack.pop(), Some(2));
+        assert_eq!(stack.pop(), None);
+    }
+
+    #[test]
+    fn undo_stack_supports_lookup_remove_and_retain() {
+        let mut stack = UndoStack::new(10);
+        stack.push(1);
+        stack.push(2);
+        stack.push(3); // 栈顶 3 → 2 → 1
+        assert_eq!(stack.position(|value| *value == 2), Some(1));
+        assert_eq!(stack.remove(1), Some(2));
+        stack.retain(|value| *value != 1);
+        assert_eq!(stack.len(), 1);
+        assert_eq!(stack.pop(), Some(3));
+    }
+
+    #[test]
+    fn shortcut_groups_are_well_formed() {
+        assert!(!SHORTCUT_GROUPS.is_empty());
+        for (group, items) in SHORTCUT_GROUPS {
+            assert!(!group.is_empty(), "快捷键分组名不能为空");
+            assert!(!items.is_empty(), "分组 {group} 至少一条");
+            for (keys, description) in *items {
+                assert!(!keys.is_empty(), "分组 {group} 的键位不能为空");
+                assert!(!description.is_empty(), "分组 {group} 的说明不能为空");
+            }
+        }
     }
 
     #[test]
