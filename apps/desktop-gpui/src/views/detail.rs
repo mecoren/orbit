@@ -1479,6 +1479,7 @@ impl DetailDrawer {
 
     /// 删除子任务（软删；子任务树由 core 一并处理）。
     /// 删除动作：未确认时画删除图标，确认态换成「取消 / 删除」行内控件。
+    #[allow(clippy::too_many_arguments)]
     fn delete_action(
         &self,
         p: &Palette,
@@ -3281,11 +3282,11 @@ impl DetailDrawer {
             Self::readonly_value(p, done_text, done_at.is_none()),
         );
 
-        let repeat_text = repeat_summary(&task).unwrap_or_else(|| "不重复".to_string());
+        let repeat_text = repeat_summary(task).unwrap_or_else(|| "不重复".to_string());
         let repeat_mode = task.repeat_mode;
         // 菜单构建闭包要求 'static：只拷贝小字段，不整包 clone。
         let repeat_weekdays = task.repeat_weekdays;
-        let repeat_editor_draft = RepeatDraft::from_task(&task);
+        let repeat_editor_draft = RepeatDraft::from_task(task);
         let repeat_cell = Self::info_cell(
             p,
             "icons/repeat.svg",

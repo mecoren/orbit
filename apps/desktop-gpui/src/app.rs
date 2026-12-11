@@ -688,6 +688,7 @@ pub struct OrbitApp {
     /// 项目根 → 自身+全部后代 id（snapshot_rev 键；侧栏每行查 O(1)）。
     project_scope_cache: ProjectScopeCache,
     /// 每个项目「含全部后代」的未完成数（N4：侧栏行 O(1) 查，快照代次失效）。
+    #[allow(clippy::type_complexity)]
     project_undone_totals: std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, i64>>)>>,
     /// 时间轴按天分组（可见任务 Rc + 范围键；渲染帧零克隆）。
     timeline_cache: TimelineCache,
