@@ -349,12 +349,12 @@ void main() {
     await settle(tester);
 
     // mock 节假日：2026-01-01「休」/2026-01-04「班」/2026-02-17「休」
-    // （当前 2026-09 不含节假日 → 翻月验证数据链路）
+    // （当前月不含节假日 → 翻月验证数据链路）
     // 页头：月份导航标题仅显月份（「日历」文字标题已收敛进月份标题）
     expect(headerText('${DateTime.now().month}月'), findsOneWidget);
 
-    // 从 2026-09 向前翻到 2026-01（同年 → 标题无年份前缀）
-    for (var i = 0; i < 10; i++) {
+    // 从当前月向前翻到 1 月：最多 12 次覆盖任意起始月（跨年时标题带年份前缀）
+    for (var i = 0; i < 12; i++) {
       if (headerText('1月').evaluate().isNotEmpty) break;
       await tester.tap(find.byTooltip('上个月'));
       await tester.pumpAndSettle();
