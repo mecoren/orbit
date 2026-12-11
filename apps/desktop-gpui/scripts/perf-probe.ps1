@@ -121,6 +121,10 @@ function Measure-Orbit([int]$run) {
     Start-Sleep -Seconds 5
     $p.Refresh()
     $idleCpu = $p.TotalProcessorTime.TotalSeconds - $cpu0
+    # 稳态内存（12s 口径）：与 6s 的 ws_mb 对照，可区分「启动尾活未释放」与
+    # 「运行期持续增长」（18y §6.3 的 50k 重复运行上浮需要这两个点）。
+    $wsLate = $p.WorkingSet64 / 1MB
+    $privateLate = $p.PrivateMemorySize64 / 1MB
     $cpu0 = $p.TotalProcessorTime.TotalSeconds
     $rect = New-Object OrbitPerf+RECT
     [OrbitPerf]::GetWindowRect($hwnd, [ref]$rect) | Out-Null
@@ -160,6 +164,8 @@ function Measure-Orbit([int]$run) {
         first_frame_ms = $firstFrame
         ws_mb = [math]::Round($ws, 1)
         private_mb = [math]::Round($private, 1)
+        ws_late_mb = [math]::Round($wsLate, 1)
+        private_late_mb = [math]::Round($privateLate, 1)
         idle_cpu_s = [math]::Round($idleCpu, 3)
         early_idle_cpu_s = [math]::Round($earlyIdle, 3)
         scroll_cpu_s = [math]::Round($scrollCpu, 3)
