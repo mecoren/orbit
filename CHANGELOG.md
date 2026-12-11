@@ -59,6 +59,27 @@
   83.5–84.9MB 与 18x 基线一致，冷复制目录首跑 130MB 为环境态；50k 同二进制未复现
   单调上浮（首跑 105.5 → 稳态 119–120.7MB，与 18x 同档）；窗口表面尺寸假设经
   1510×979/1280×832 A/B 证伪；perf-probe 增 12s 稳态 WS/私有内存采样。
+### Rune 桌面壳 R6 长尾收口（apps/desktop-rune，2026-12-12）
+
+按 [`docs/19`](docs/19_rune-desktop-plan.md) §16 关闭 §15.2 剩余 ⬜/◐：
+
+- **动效与浮层**：菜单行补图标与危险行（按动作 id/标题映射 lucide），菜单卡
+  167ms scale .96 + fade 进场（定位/翻转/键盘/子菜单仍走 `rune_kit::Menu`）；
+  轻提示进 250ms（上移 16 + 淡入）/ 出 167ms（左移 24 + 淡出）；弹层遮罩淡入 +
+  卡面 scale .96→1；工具栏图标 hover 微缩放；侧栏选中指示条跨行弹簧滑移；
+  标题栏置顶（pin）走 `WindowHandle::set_always_on_top`。
+- **交互**：详情面板左描边 5px 拖拽调宽（280–560，落盘恢复）；时间轴块拖拽改期
+  （跨列改日 + 15 分钟吸附）与拖底边改时长（落库口径同 Tauri：显式 start 写
+  start、截止倒推只写 due、时长写 duration）；批量标签多选弹层（交集基线 +
+  差异增删）。
+- **系统与数据**：窗口位置恢复（`on_placement` 节流落盘 `window_placement.json`，
+  启动 `window_placement` 还原）；托盘退出/无托盘关闭前同步（全屏遮罩 + 15s
+  超时放行）；诊断分区新增云端孤儿附件扫描→确认删除（epoch CAS）与孤儿分桶回收。
+- **性能与滚动**：清单/表格虚拟行改自绘 4px 拇指（`on_visible_rows` 可见窗几何，
+  拖拽 `scroll_to_y` 同帧落位），不再用会打断 `virtual_rows` 的 `ScrollBar` wrap。
+- **边界登记**：Windows 计划通知（需 AUMID + 系统 Toast 调度）、分段控件全站滑块
+  （Rune 无公开文本测量）、`rune::memo` 整树缓存（20k/50k 实测已达标）分别按
+  能力边界/负收益登记，不做假按钮。
 
 ### 修复：GPUI 桌面壳 18y 全面终态批（apps/desktop-gpui，2026-12-11）
 

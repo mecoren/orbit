@@ -1,6 +1,6 @@
 # 19 Rune 桌面壳全量复刻计划（apps/desktop-rune）
 
-> 状态：**本批交付**（2026-12-10 立项，2026-12-11 收口；剩余缺口见 §9.4）。
+> 状态：**本批交付**（2026-12-10 立项，2026-12-11 收口；R6 长尾收口见 §16）。
 > 目标一句话：在 `apps/desktop-rune/` 用 **Rune + Rune Kit**（2026-12-10 `dev` 最新技术，
 > rev `82bf855`）复刻 Orbit 桌面端。信息架构与功能面以本仓 **Tauri 桌面版**为准，
 > 共享组件几何/材质/动效/交互语义/性能架构以 **GPUI 壳**（`apps/desktop-gpui`，其视觉
@@ -754,3 +754,71 @@ Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口�
 内容 + `clip_rounded(0)` + `on_wheel` 写 `timeline_scroll`，默认落在 07:00，右侧自绘
 4px 拇指。其余 19 处 `.scroll()` 视口保持原样（设置页等），后续以同一自绘方案补齐
 登记的「虚拟列表滚动条原语边界」。
+
+---
+
+## 16. R6 长尾收口批（2026-12-12，关闭 §15.2 剩余 ⬜/◐）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、分阶段提交并
+> 交付可投产版本」。本批按 §15.2 仍开着的行逐条落地；Rune 原生能力边界内的项
+> 写明原因（不允许静默、不允许假按钮）。阶段推进条件仍为「验证命令退出码 0」。
+
+**Oracle（R6-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
+2. `cargo test --lib` 全绿且用例只增不减（R5 为 46，本批目标 ≥51）；
+3. `cargo build --release --features tooling` 产出 `orbit-rune.exe`，`--snap` 可出帧；
+4. §15.2 剩余项每项 ✅ 或按 Rune 原生能力边界写明原因；
+5. 20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归；
+6. 每阶段独立 commit，`git status --short` 干净（并发 WIP 除外）。
+
+### 16.1 阶段拆分
+
+| 阶段 | 交付物 | 验证 |
+| --- | --- | --- |
+| R6-1 动效与浮层 | 菜单行图标/危险行 + 167ms 进场；toast 进/退场；弹层遮罩淡入 + 卡面 scale .96→1；图标 hover 弹簧；侧栏指示条跨行滑移；标题栏 pin（`set_always_on_top`） | headless 首屏 + 截图；`cargo test --lib` |
+| R6-2 交互补齐 | 详情宽度拖拽（280–560，落盘）；时间轴块拖拽改期/改时长（15 分钟吸附）；批量标签（交集基线 + 差异增删） | 时间轴纯逻辑用例；批量标签交集用例；截图 |
+| R6-3 系统与数据 | 窗口位置恢复（`on_placement` → `window_placement`）；退出前同步（15s 超时放行 + 遮罩）；云端孤儿附件扫描/删除 + 孤儿分桶回收（诊断分区） | 位置往返单测；诊断分区 key 断言 |
+| R6-4 性能与滚动 | 清单/表格虚拟行自绘 4px 拇指（可见窗几何 + 拖拽 `scroll_to_y`）；20k/50k 复测 | 拇指几何用例；`--snap` 性能数据 |
+| R6-5 终验 | check/clippy/fmt/test ×2、release、截图集、本文档 + CHANGELOG | R6-O 全绿 |
+
+### 16.2 §15.2 剩余项关闭状态
+
+| 原登记项 | 状态 | 落点/说明 |
+| --- | --- | --- |
+| 菜单进出动画 / icon / danger 行 | ✅ | 自建 `PopupEntry → MenuItem` 适配（图标按 id/标题映射、`delete` 等危险行红字），菜单卡 167ms scale .96 + fade 进场、退场即时；定位/翻转/键盘/子菜单仍走 `rune_kit::Menu`，锚点用 `{key}-trigger` 占位件 |
+| 图标 hover 动效（F18） | ✅（近似） | `icon_button*` 的整钮 `hover_group` + 图标 `group_scale(1.12)`（Rune paint-only 弹簧、零视图提交）；Argus 的逐图标一次性方向曲线（齿轮转 60°）需逐控件计时，登记为近似档 |
+| 侧栏指示条跨行滑移 | ✅ | `sidebar-active-indicator`：单一 3×16 绝对条按活动行 y `Spring(0.25)` 滑移，行内不再各画 |
+| 详情宽度拖拽（G17 尾） | ✅ | 详情左描边 5px 热区；280–560 夹取；`rune_settings.json#detail_width` 落盘恢复 |
+| 时间轴块拖拽改期 | ✅ | 拖块体跨列改日 + 纵向 15 分钟吸附；拖底边改时长；落库口径与 Tauri `timeslotDropPatch` 一致（显式 start 写 start、截止倒推只写 due、时长写 duration） |
+| 批量标签（PAR-09/10 尾） | ✅ | 批量条「标签」→ 多选弹层：打开取所选任务标签交集，应用按差异增删（逐任务 `toggle_task_label`） |
+| 窗口位置恢复（R-08 尾） | ✅ | `App::on_placement` + `WindowHandle::placement` 写 `window_placement.json`（1s 节流），启动 `App::window_placement` 恢复（屏幕拔插由 Rune 丢弃不可达位置） |
+| 退出前同步（R-10 前半） | ✅ | 托盘退出/无托盘 X：`EXIT_SYNC_REQUEST` → 全屏遮罩 → `sync_config_record + run_sync` 15s 超时 → 关窗；失败只留日志 |
+| Windows 计划通知（R-10 后半） | ⬜ 边界 | 需注册 AUMID 与 Windows Toast 调度器（进程退出后由系统弹）；Rune 只提供即时 `notify`，本壳保留 20s 轮询 + 应用内 toast，登记下一批评估 |
+| 云端孤儿清理（R-19 尾） | ✅ | 诊断分区「云端孤儿附件」扫描 → 二次点击确认删除（epoch CAS）+「孤儿分桶」回收（只动 `tables/`，24h 前） |
+| 虚拟列表滚动条（§14.3 尾） | ✅ | 清单/表格 `on_visible_rows` 可见窗 → 自绘 4px 拇指（hover 变色），拖拽经 `scroll_to_y` 同帧落位；不再用会打断 virtual_rows 的 `ScrollBar` wrap |
+| 分段滑块全站化（F7 尾） | ⬜ 边界 | Rune 无公开文本测量 API；设置/日历档位按钮为变宽文本，固定宽滑块会与 Argus 量宽像素不符。主视图纯图标档已单滑块；其余保持逐按钮换底 |
+| `rune::memo` 整树缓存（F15 尾） | ⬜ 不做 | R6 实测 20k 首帧 49–114ms、50k 307–310ms、滚轮 at-rest p95 1.03–1.18ms 已达标；引入整树 memo 收益为负风险（缓存键含任务集版本，写入路径易漏失效） |
+| 标题栏 pin（F20 前半） | ✅ | `window-pin` 图标钮 → `WindowHandle::set_always_on_top`（会话内，激活转强调色） |
+| 原生 caption 46×32（F20 后半） | ⬜ 边界 | Rune `Titlebar` 由 winit 原生 caption 绘制（Windows 固定 46×48）；自绘窗控需改窗口装饰模式，本批不触碰窗口框架 |
+
+### 16.3 验证证据（2026-12-12）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0 |
+| `cargo clippy --all-targets -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **52 passed / 0 failed**（R5 46 → 新增 6：时间轴拖拽/虚拟滚动几何/批量标签交集/菜单图标与危险行/位置落盘往返/批量标签弹层渲染） |
+| `cargo build --release --features tooling` | 0；`orbit-rune.exe` **70,844,416 B**（13m46s 冷构建；末版增量 2m23s） |
+| 20k 首帧 | **49.23 / 113.67 ms**（`--snap --settle` 两次，903 instances；≤400ms） |
+| 20k 同帧 150 次滚轮 | 61 帧，**at-rest p95 1.034 / 1.183 ms**、p50 0.543–0.570 ms，0/60 帧超 16.67ms（≤2ms） |
+| 50k 首帧与装载 | **307.09 / 310.21 ms**（909 instances；首轮冷启含 50k 一次性装载出现 819.97ms 单样本，复采两轮稳定在 307–310ms，与 R2 §9.8 的 330ms 同档）；状态栏 任务 50000 / 未完成 44444 / 已完成 5556 / 今日 13889 |
+| 20k 拇指拖拽（合成 300px/0.6s） | 91 动画帧 p50 **5.47 ms** / p95 20.91 ms，24/151 帧超预算；跨 5k+ 行的大跳触发整窗重挂，登记为「拖拽大跳口径」——滚轮/at-rest 门禁不受影响 |
+| 真实库功能验证 | 菜单点选「完成」后任务落 `done` 并移组（截图 r6-menu-pick）；时间轴拖块 1 天/1 小时后出现「时段已调整（截止时刻同步）」toast 且块落新列（r6-timeline-drag）；详情左缘拖宽从 348→437（r6-detail-width）；批量标签弹层交集/差异（r6-batch-labels）；20k 拇指拖拽滚到第 ~6690 条（r6-20k-thumb-drag） |
+| 视觉证据（本机留存，gitignore） | `docs/screenshots/rune/r6-list.png`、`r6-menu.png`、`r6-menu-pick.png`、`r6-batch-labels.png`、`r6-diagnostics.png`、`r6-timeline.png`、`r6-timeline-drag.png`、`r6-detail-width.png`、`r6-20k-list.png`、`r6-20k-run1.png`、`r6-20k-run2.png`、`r6-20k-thumb-drag.png`、`r6-20k-wheel.png`、`r6-50k-list.png`、`r6-50k-run1.png`、`r6-50k-run2.png` |
+
+**采样注记**：本机采样时有并发 cargo 构建（clippy/openssl 重建）与其它常驻应用；
+上表为 release + tooling 口径。50k 首轮 819.97ms 出现在 seed 刚结束、页缓存未热时，
+两轮复采 307/310ms；20k 两轮 49/114ms 的差异亦为页缓存冷热差。
+

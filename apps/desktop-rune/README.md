@@ -101,6 +101,19 @@ naga = { path = "<rune>/vendor/naga" }
 - **边界**：窗口位置恢复（Rune 无公开 getter）、时间轴块拖拽、批量标签、云孤儿清理、
   菜单进出动画等登记于 docs/19 §15.2。
 
+## 功能面（R6 增量，2026-12-12）
+
+- **动效与浮层**：菜单行图标/危险行 + 167ms scale .96 进场；轻提示进 250ms / 出
+  167ms；弹层遮罩淡入 + 卡面 scale .96→1；工具栏图标 hover 微缩放；侧栏指示条
+  跨行弹簧滑移；标题栏置顶（pin，`set_always_on_top`）。
+- **交互**：详情宽度拖拽（280–560 落盘）；时间轴块拖拽改期（跨列 + 15 分钟吸附）
+  与拖底边改时长；批量标签（交集基线 + 差异增删）。
+- **系统与数据**：窗口位置恢复（`window_placement.json`）；退出前同步（15s 超时
+  放行 + 全屏遮罩）；诊断分区云端孤儿附件扫描/删除与孤儿分桶回收。
+- **滚动**：清单/表格虚拟行自绘 4px 拇指（可见窗几何 + 拖拽 `scroll_to_y`）。
+- **仍登记**：Windows 计划通知（AUMID + 系统 Toast 调度）、分段控件全站滑块
+  （Rune 无公开文本测量）、`rune::memo`（实测已达标，负收益）。
+
 截图/夹具：
 ```bash
 cargo run --example seed_demo -- --dir <data-dir> --count 40 --reset
@@ -122,6 +135,11 @@ ORBIT_DATA_DIR=<data-dir> cargo run -- --snap out.png --size 1280x832 --settle -
    $env:OPENSSL_NO_VENDOR="1"; $env:OPENSSL_STATIC="1"
    ```
    没有现成产物时让 `openssl-src` 自建（需要可用的 Perl/nasm）。
+   本机若 Git-for-Windows 的 MSYS `perl` 在受限作业里建共享段失败
+   （`NtCreateDirectoryObject ... 0xC0000022`），改用 Strawberry Perl + VS2022
+   BuildTools 的 nmake/cl 环境（先 `call VsDevCmd.bat -arch=amd64`，再把
+   `C:\Strawberry\perl\bin` 与 `C:\Strawberry\c\bin` 前置到 PATH）；
+   `target/cargo-vs.bat` 即此包装（gitignored，仅本机）。
 3. `vendor/cc` 是 cc-rs 的最小构建补丁：长路径下追加静态库时把归档名以相对路径
    交给 `lib.exe`（见 `vendor/cc/src/lib.rs` 的 Orbit patch 注释）；不改变业务语义。
 
