@@ -129,7 +129,9 @@
 
 - **跨平台状态（2026-12-11 续批）**：macOS/Linux 的 autostart/keychain/hotkey/tray/updater
   已接真实后端，`gpui-shell-unix`（ubuntu-22.04 + macos-latest）跑 `--all-targets` 与
-  纯逻辑/无头测试；release 增 `gpui-macos`/`gpui-linux` 打包 job。**仍需真机/CI 结果确认**。
+  纯逻辑/无头测试；release 增 `gpui-macos`/`gpui-linux` 打包 job。
+  **Linux 已在 WSL（Ubuntu 24.04 / Rust 1.100）实跑 `cargo check --all-targets` EXIT=0**；
+  macOS 待 GitHub `gpui-shell-unix (macos-latest)` 结果。
 - **安装器实跑**：Windows install → `/UPDATE` → uninstall 已在 0.1.4 包上本机实跑通过；
   其余平台等 `gpui-macos`/`gpui-linux` 的首次 tag 构建。
 - **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议
