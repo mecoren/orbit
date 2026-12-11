@@ -71,7 +71,7 @@ global-hotkey = "0.8"
 [dev-dependencies]
 # 无头 widget 测试：TestAppContext / VisualTestContext（gpui 的 lib target 名为 gpui）。
 # 与 target 依赖同源（都走 [patch.crates-io] 的 vendor 路径），只加 test-support。
-gpui-pre = { version = "=0.3.15", features = ["test-support"] }
+gpui-pre = { version = "=0.3.15", default-features = false, features = ["test-support"] }
 
 [profile.dev.package."*"]
 opt-level = 3
