@@ -41,6 +41,9 @@ pub struct Snapshot {
     pub today: i64,
     pub week: i64,
     pub favorite: i64,
+    /// 我的一天 / 计划内计数（侧栏 O(1) 徽标，避免逐帧扫全表）。
+    pub myday: i64,
+    pub planned: i64,
     pub projects: Vec<TodoProject>,
     pub archived_projects: Vec<TodoProject>,
     pub labels: Vec<TodoLabel>,
@@ -71,6 +74,7 @@ impl Snapshot {
         let week_end = today_end + 6 * 86_400_000;
         let (mut undone, mut done, mut today, mut week, mut favorite) =
             (0i64, 0i64, 0i64, 0i64, 0i64);
+        let (mut myday, mut planned) = (0i64, 0i64);
         let mut project_undone = HashMap::new();
         let mut ungrouped_undone = 0i64;
         for task in &self.tasks {
@@ -79,6 +83,12 @@ impl Snapshot {
                 continue;
             }
             undone += 1;
+            if task.my_day_date == Some(today_zero) {
+                myday += 1;
+            }
+            if task.due_date.is_some() {
+                planned += 1;
+            }
             if task.due_date.is_some_and(|due| due < today_end) {
                 today += 1;
             }
@@ -99,6 +109,8 @@ impl Snapshot {
         self.today = today;
         self.week = week;
         self.favorite = favorite;
+        self.myday = myday;
+        self.planned = planned;
         self.project_undone = project_undone;
         self.ungrouped_undone = ungrouped_undone;
     }
@@ -299,12 +311,20 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let mut favorite = 0i64;
     let mut project_undone: HashMap<i64, i64> = HashMap::new();
     let mut ungrouped_undone = 0i64;
+    let mut myday = 0i64;
+    let mut planned = 0i64;
     for task in &tasks {
         if task.done != 0 {
             done += 1;
             continue;
         }
         undone += 1;
+        if task.my_day_date == Some(today_zero) {
+            myday += 1;
+        }
+        if task.due_date.is_some() {
+            planned += 1;
+        }
         if task.due_date.is_some_and(|due| due < today_end) {
             today += 1;
         }
@@ -415,6 +435,8 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         today,
         week,
         favorite,
+        myday,
+        planned,
         projects,
         archived_projects,
         labels,

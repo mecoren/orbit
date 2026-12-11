@@ -15,7 +15,6 @@ use crate::theme::{self, Palette, over};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
-use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
@@ -143,12 +142,13 @@ fn list_body(s: &State, p: &Palette) -> El {
             |s: &State, i| row_key(s, i),
             move |s: &State, i| build_row(s, i, &p),
         );
+    // 虚拟列表不接 rune-kit ScrollBar：其 wrap 会打断 virtual_rows 的 scroll 祖先
+    // 识别（实测滚轮失效并告警）；滚动条覆盖在表头/卡片层另行处理（docs/19 §14.3）。
     col()
         .key("list-scroll")
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
         .child(rows)
 }
 

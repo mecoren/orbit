@@ -717,26 +717,17 @@ fn shell_body(s: &State, p: &Palette, dark: bool) -> El {
 }
 
 fn sidebar(s: &State, p: &Palette) -> El {
-    let today = logic::local_today_zero();
     let counts = |q: QuickView| -> i64 {
         let Some(snap) = &s.snapshot else {
             return 0;
         };
         match q {
-            QuickView::MyDay => snap
-                .tasks
-                .iter()
-                .filter(|t| t.done == 0 && t.my_day_date == Some(today))
-                .count() as i64,
+            QuickView::MyDay => snap.myday,
             QuickView::All => snap.all,
             QuickView::Undone => snap.undone,
             QuickView::Done => snap.done,
             QuickView::Today => snap.today,
-            QuickView::Planned => snap
-                .tasks
-                .iter()
-                .filter(|t| t.done == 0 && t.due_date.is_some())
-                .count() as i64,
+            QuickView::Planned => snap.planned,
             QuickView::Week => snap.week,
             QuickView::Favorite => snap.favorite,
         }
@@ -899,6 +890,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .w_full()
                 .padding(SPACE_SM)
                 .gap(2.0)
+                .fill(p.background)
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
                 .child(widgets::nav_row(
                     p,

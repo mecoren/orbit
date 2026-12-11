@@ -917,7 +917,6 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
         .child(
             TextInput::new(&s.project_name)
                 .placeholder("项目名称")
-                .plain()
                 .width(None)
                 .height(32.0)
                 .on_edit(|s: &mut State| &mut s.project_name)
@@ -1083,7 +1082,6 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         .child(
             TextInput::new(&s.create_title)
                 .placeholder("任务标题")
-                .plain()
                 .width(None)
                 .height(32.0)
                 .on_edit(|s: &mut State| &mut s.create_title)
@@ -1093,7 +1091,6 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         )
         .child(
             TextArea::new(&s.create_desc)
-                .plain()
                 .width(None)
                 .rows(3)
                 .placeholder("补充说明…")
@@ -1107,11 +1104,11 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             "截止",
             TextInput::new(&s.create_due)
                 .placeholder("YYYY-MM-DD HH:mm（可空）")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.create_due)
                 .build(kit)
+                .grow(1.0)
                 .key("create-due"),
         ))
         .child(text_field(p, kit, "优先级", priorities))
@@ -1158,7 +1155,6 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         .child(text_field(p, kit, "标签", labels))
         .child(
             TextArea::new(&s.create_subtasks)
-                .plain()
                 .width(None)
                 .rows(3)
                 .placeholder("子任务（每行一个，可空）")

@@ -10,7 +10,6 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
-use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
@@ -133,7 +132,6 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(rows),
         )
 }

@@ -550,6 +550,9 @@ pub struct State {
     pub snapshot: Option<Snapshot>,
     pub task_refs: Vec<TaskRef>,
     pub rows: Vec<ListRow>,
+    /// 当前过滤后的可见任务数/完成数（头卡 O(1)，不逐帧扫 20k 行）。
+    pub visible_tasks: usize,
+    pub visible_done: usize,
     pub selected: Option<i64>,
     /// 键盘光标（列表/表格/看板的当前任务，j/k 与方向键移动）。
     pub cursor: Option<i64>,
@@ -698,6 +701,8 @@ impl Default for State {
             snapshot: None,
             task_refs: Vec::new(),
             rows: Vec::new(),
+            visible_tasks: 0,
+            visible_done: 0,
             selected: None,
             cursor: None,
             detail_open: false,
@@ -756,6 +761,8 @@ impl State {
         let Some(snapshot) = &self.snapshot else {
             self.task_refs.clear();
             self.rows.clear();
+            self.visible_tasks = 0;
+            self.visible_done = 0;
             return;
         };
         let mut refs: Vec<TaskRef> = snapshot
@@ -805,6 +812,16 @@ impl State {
             },
         );
         self.rows = logic::apply_collapsed(&rows, &self.collapsed);
+        self.visible_tasks = 0;
+        self.visible_done = 0;
+        for row in &self.rows {
+            if let ListRow::Task(index) = row {
+                self.visible_tasks += 1;
+                if self.task_refs.get(*index).is_some_and(|task| task.done) {
+                    self.visible_done += 1;
+                }
+            }
+        }
         if let Some(id) = self.cursor
             && !self.rows.iter().any(|row| match row {
                 ListRow::Task(index) => self.task_refs.get(*index).is_some_and(|t| t.id == id),
@@ -816,10 +833,7 @@ impl State {
     }
 
     pub fn visible_task_count(&self) -> usize {
-        self.rows
-            .iter()
-            .filter(|r| matches!(r, ListRow::Task(_)))
-            .count()
+        self.visible_tasks
     }
 
     /// 当前快捷视图/项目/关键字/隐藏已完成过滤后的任务索引（不应用分组折叠）。
@@ -907,14 +921,7 @@ impl State {
     }
 
     pub fn completed_in_view(&self) -> usize {
-        self.rows
-            .iter()
-            .filter_map(|r| match r {
-                ListRow::Task(i) => self.task_refs.get(*i),
-                _ => None,
-            })
-            .filter(|t| t.done)
-            .count()
+        self.visible_done
     }
 
     pub fn set_quick(&mut self, quick: QuickView) {
