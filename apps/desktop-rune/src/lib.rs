@@ -130,6 +130,7 @@ mod tests {
         assert!(rt.find("statusbar").is_some(), "statusbar");
         assert!(rt.find("todo-card").is_some(), "todo card");
         assert!(rt.find("todo-empty").is_some(), "empty state");
+        assert!(rt.find("nav-review").is_some(), "review entry");
     }
 
     #[test]
@@ -229,11 +230,15 @@ mod tests {
         assert!(rt.popup_menu().is_some(), "context menu requested");
 
         rt.update(|s, _| {
-            s.toast = Some(("提醒：批量操作".to_string(), Some(task.id)));
-            s.toast_until = 1000.0;
+            s.push_toast(
+                "提醒：批量操作",
+                Some(task.id),
+                crate::state::ToastKind::Info,
+                8.0,
+            );
         });
         rt.frame(0.0);
-        assert!(rt.find("toast").is_some(), "toast rendered");
+        assert!(rt.find("toast-stack").is_some(), "toast stack rendered");
 
         tokio_rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);

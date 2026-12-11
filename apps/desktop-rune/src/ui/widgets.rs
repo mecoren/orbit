@@ -102,15 +102,23 @@ pub fn nav_row<S: 'static>(
         .fill(bg)
         .hover(if active { p.hover_strong } else { p.hover })
         .press(p.press)
-        .on_press(on_press)
-        .child(icon(ic, ICON_MD).color(fg))
-        .child(
-            text(name)
-                .font(crate::theme::TEXT_UI_MEDIUM)
-                .color(fg)
-                .grow(1.0)
-                .truncate(),
+        .on_press(on_press);
+    if active {
+        // Argus 选中指示条（3×16）；滑移动画需逐行几何，列为边界。
+        r = r.child(
+            el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
+                .size(3.0, 16.0)
+                .radius(1.5)
+                .fill(p.accent),
         );
+    }
+    r = r.child(icon(ic, ICON_MD).color(fg)).child(
+        text(name)
+            .font(crate::theme::TEXT_UI_MEDIUM)
+            .color(fg)
+            .grow(1.0)
+            .truncate(),
+    );
     if let Some(count) = count {
         r = r.child(
             text(count.to_string())

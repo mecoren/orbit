@@ -59,6 +59,8 @@ pub struct Snapshot {
     pub open_subtask_task_ids: HashSet<i64>,
     pub relation_task_ids: HashSet<i64>,
     pub tasks_truncated: bool,
+    /// 待回顾项目（回顾中心徽标与列表；只读聚合）。
+    pub review_due: Vec<orbit_core::api::project_review_api::ProjectReviewStatus>,
 }
 
 impl Snapshot {
@@ -400,6 +402,12 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         .map(|(index, task)| (task.id, index))
         .collect();
 
+    let review_due = orbit_core::api::project_review_api::list_projects_due_for_review(
+        pool,
+        chrono::Local::now().timestamp_millis(),
+    )
+    .await
+    .unwrap_or_default();
     Ok(Snapshot {
         all: undone + done,
         undone,
@@ -425,6 +433,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         open_subtask_task_ids,
         relation_task_ids,
         tasks_truncated,
+        review_due,
     })
 }
 
@@ -915,6 +924,43 @@ pub async fn delete_project(pool: &SqlitePool, id: i64) -> Result<(), String> {
     business_api::delete_todo_project(pool, id)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// 回顾中心：标记已回顾。
+pub async fn mark_project_reviewed(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::project_review_api::mark_project_reviewed(pool, id)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 回顾中心：暂缓 N 天。
+pub async fn snooze_project_review(pool: &SqlitePool, id: i64, days: i64) -> Result<(), String> {
+    orbit_core::api::project_review_api::snooze_project_review(
+        pool,
+        id,
+        days,
+        chrono::Local::now().timestamp_millis(),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 回顾中心：设置回顾周期（0 = 关闭）。
+pub async fn set_project_review_interval(
+    pool: &SqlitePool,
+    id: i64,
+    days: i64,
+) -> Result<(), String> {
+    orbit_core::api::project_review_api::set_project_review_interval(
+        pool,
+        id,
+        (days > 0).then_some(days),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 pub async fn project_undone_count(pool: &SqlitePool, id: i64) -> Result<i64, String> {

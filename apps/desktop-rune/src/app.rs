@@ -67,7 +67,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.project_editor_open {
         root = root.child(views::dialogs::project_editor(s, &p, dark));
     }
-    if s.toast.is_some() {
+    if s.review_open {
+        root = root.child(views::dialogs::review_center(s, &p));
+    }
+    if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }
     for overlay in popup_menu_layers(s, &p, dark) {
@@ -100,12 +103,69 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
     layer
 }
 
+/// 右下角轻提示栈：380 宽、gap 8、最多 4 条；悬停暂停计时。
 fn toast_overlay(s: &State, p: &Palette) -> El {
-    let Some((message, task_id)) = &s.toast else {
-        return el();
-    };
-    let task_id = *task_id;
-    el().key("toast-scrim")
+    let mut stack = col()
+        .key("toast-stack")
+        .justify_end()
+        .items_end()
+        .gap(SPACE_MD);
+    for toast in &s.toasts {
+        let id = toast.id;
+        let task_id = toast.task_id;
+        let (kind_icon, kind_color) = match toast.kind {
+            crate::state::ToastKind::Success => (&icons::CIRCLE_CHECK, p.ok),
+            crate::state::ToastKind::Error => (&icons::TRIANGLE_ALERT, p.danger),
+            crate::state::ToastKind::Info => (&icons::INFO, p.accent),
+        };
+        stack = stack.child(
+            row()
+                .key(format!("toast-{id}"))
+                .w(380.0)
+                .min_h(44.0)
+                .px(SPACE_LG)
+                .py(SPACE_MD)
+                .gap(SPACE_MD)
+                .center_y()
+                .radius(RADIUS_CARD)
+                .border(1.0, p.stroke_strong)
+                .fill(p.flyout)
+                .on_press(move |s: &mut State| {
+                    s.remove_toast(id);
+                    if let Some(task_id) = task_id {
+                        s.open_detail(task_id);
+                    }
+                })
+                .on_hover_change(move |s: &mut State, inside: bool, _: &mut rune::Tx| {
+                    if let Some(toast) = s.toasts.iter_mut().find(|toast| toast.id == id) {
+                        toast.hovered = inside;
+                        if !inside {
+                            toast.until = crate::state::now_seconds() + 2.5;
+                        }
+                    }
+                })
+                .child(icon(kind_icon, ICON_MD).color(kind_color))
+                .child(
+                    text(toast.message.clone())
+                        .font(theme::TEXT_SMALL)
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    el().key(format!("toast-close-{id}"))
+                        .role("button")
+                        .label("关闭提示")
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State| s.remove_toast(id))
+                        .child(icon(&icons::X, ICON_SM).color(p.muted)),
+                ),
+        );
+    }
+    el().key("toast-layer")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -114,36 +174,10 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                 .w_full()
                 .h_full()
                 .justify_end()
-                .items_center()
-                .pb(52.0)
-                .child(
-                    row()
-                        .key("toast")
-                        .max_w(520.0)
-                        .px(SPACE_XL)
-                        .py(SPACE_MD)
-                        .gap(SPACE_MD)
-                        .center_y()
-                        .radius(RADIUS_CARD)
-                        .border(1.0, p.stroke_strong)
-                        .fill(p.flyout)
-                        .shadow(12.0, 24.0, p.scrim)
-                        .on_press(move |s: &mut State| {
-                            s.toast = None;
-                            if let Some(id) = task_id {
-                                s.open_detail(id);
-                            }
-                        })
-                        .child(icon(&icons::BELL, ICON_MD).color(p.accent))
-                        .child(
-                            text(message.clone())
-                                .font(theme::TEXT_SMALL)
-                                .color(p.ink)
-                                .grow(1.0)
-                                .truncate(),
-                        )
-                        .child(widgets::kbd(p, "点击查看")),
-                ),
+                .items_end()
+                .pr(SPACE_XXL)
+                .pb(40.0)
+                .child(stack),
         )
 }
 
@@ -666,6 +700,21 @@ fn sidebar(s: &State, p: &Palette) -> El {
             move |s: &mut State| s.set_quick(q),
         ));
     }
+    // 项目回顾入口：待回顾项目数即徽标（与 GPUI 侧栏同口径）。
+    let review_due = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.review_due.len())
+        .unwrap_or(0);
+    views = views.child(widgets::nav_row(
+        p,
+        "nav-review",
+        &icons::CLOCK,
+        "回顾",
+        (review_due > 0).then_some(review_due as i64),
+        s.review_open,
+        |s: &mut State| s.show_review(),
+    ));
 
     let mut projects = col().key("sidebar-projects").w_full().gap(2.0).pt(SPACE_MD);
     projects = projects.child(widgets::nav_section::<State>(p, "项目", None));
@@ -944,6 +993,14 @@ fn project_row(p: &Palette, project: &SidebarProject, active: bool) -> El {
         })
         .on_press(move |s: &mut State| s.set_project(Some(id)))
         .on_secondary_press(move |s: &mut State, press, tx| s.open_project_menu(id, press, tx));
+    if active {
+        line = line.child(
+            el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
+                .size(3.0, 16.0)
+                .radius(1.5)
+                .fill(p.accent),
+        );
+    }
     if project.has_children {
         let caret = if collapsed {
             &icons::CHEVRON_RIGHT
@@ -1085,18 +1142,31 @@ fn quick_icon(q: QuickView) -> &'static rune::Icon {
 // ── 页面区 ───────────────────────────────────────────────────────────────────
 
 fn page_area(s: &State, p: &Palette, dark: bool) -> El {
-    col()
-        .key("page-area")
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .child(match s.page {
-            Page::Todo => todo_page(s, p, dark),
-            Page::Stats => views::stats::render(s, p),
-            Page::Trash => views::trash::render(s, p),
-            Page::Settings => views::settings::render(s, p, dark),
-            Page::About => about_page(p),
-        })
+    // 页面入场：24px 上滑、250ms；退出即时（Argus 口径），按页/快捷视图/筛选键重挂载。
+    let page_key = format!(
+        "page-{:?}-{:?}-{:?}-{:?}",
+        s.page,
+        s.quick,
+        s.project_filter,
+        s.active_filter.as_ref().map(|f| f.0)
+    );
+    col().key("page-area").grow(1.0).min_w(0.0).h_full().child(
+        el().key(page_key)
+            .w_full()
+            .h_full()
+            .transition(rune::Transition::offset(0.0, 24.0))
+            .transition_motion(
+                rune::Curve::tween(0.25, rune::Easing::EASE_OUT),
+                rune::Anim::INSTANT,
+            )
+            .child(match s.page {
+                Page::Todo => todo_page(s, p, dark),
+                Page::Stats => views::stats::render(s, p),
+                Page::Trash => views::trash::render(s, p),
+                Page::Settings => views::settings::render(s, p, dark),
+                Page::About => about_page(p),
+            }),
+    )
 }
 
 fn todo_page(s: &State, p: &Palette, dark: bool) -> El {

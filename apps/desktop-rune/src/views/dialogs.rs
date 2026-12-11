@@ -37,6 +37,8 @@ const FILTER_SHEET_WIDTH: f32 = 520.0;
 fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
         .role("dialog")
+        .modal_trap()
+        .on_escape(move |s: &mut State, _| close(s))
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -726,6 +728,136 @@ fn action_button(
                 .font(theme::TEXT_CAPTION_MEDIUM)
                 .color(if primary { p.on_accent } else { p.muted }),
         )
+}
+
+/// 项目回顾中心：待回顾项目 + 已回顾/暂缓/周期三动作（不做批量）。
+pub fn review_center(s: &State, p: &Palette) -> El {
+    let rows = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.review_due.as_slice())
+        .unwrap_or(&[]);
+    let mut list = col().key("review-list").w_full().gap(0.0);
+    for entry in rows {
+        let id = entry.project.id;
+        let title = entry.project.title.clone();
+        let interval = entry.project.review_interval_days.unwrap_or(0);
+        let interval_days = entry.project.review_interval_days;
+        let interval_label = match interval {
+            0 => "关闭".to_string(),
+            7 => "每周".to_string(),
+            14 => "每两周".to_string(),
+            30 => "每月".to_string(),
+            90 => "每季度".to_string(),
+            other => format!("每 {other} 天"),
+        };
+        list = list.child(
+            row()
+                .key(format!("review-{id}"))
+                .w_full()
+                .min_h(56.0)
+                .px(SPACE_LG)
+                .py(SPACE_MD)
+                .gap(SPACE_MD)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text(title)
+                                .font(theme::TEXT_UI_MEDIUM)
+                                .color(p.ink)
+                                .truncate(),
+                        )
+                        .child(
+                            text(format!(
+                                "逾期 {} 天 · 还有 {} 件待处理 · 周期 {}",
+                                entry.overdue_days, entry.open_task_count, interval_label
+                            ))
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint),
+                        ),
+                )
+                .child(action_button(
+                    p,
+                    "review-snooze",
+                    "暂缓 7 天",
+                    false,
+                    move |s| s.snooze_project_review(id, 7),
+                ))
+                .child(action_button(
+                    p,
+                    "review-interval",
+                    "改周期",
+                    false,
+                    move |s| s.cycle_project_review(id, interval_days),
+                ))
+                .child(action_button(
+                    p,
+                    "review-done",
+                    "已回顾",
+                    true,
+                    move |s| s.mark_project_reviewed(id),
+                )),
+        );
+    }
+    if rows.is_empty() {
+        list = list.child(
+            col()
+                .w_full()
+                .py(48.0)
+                .center()
+                .child(
+                    text("没有到期的项目回顾")
+                        .font(theme::TEXT_UI_MEDIUM)
+                        .color(p.muted),
+                )
+                .child(
+                    text("在项目编辑器里开启回顾周期后，会在这里按到期顺序列出。")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                ),
+        );
+    }
+    let card = col()
+        .key("review-card")
+        .w(640.0)
+        .max_h(640.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_MD)
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(text("项目回顾").font(theme::TEXT_MD_SEMIBOLD).color(p.ink))
+                .child(widgets::count_pill(p, rows.len()))
+                .child(el().grow(1.0))
+                .child(
+                    el().key("review-close")
+                        .role("button")
+                        .label("关闭回顾")
+                        .h(26.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State| s.close_review())
+                        .child(text("关闭").font(theme::TEXT_CAPTION).color(p.muted)),
+                ),
+        )
+        .child(
+            col()
+                .key("review-scroll")
+                .w_full()
+                .max_h(540.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .child(list),
+        );
+    modal_root(p, "review-center", State::close_review, card)
 }
 
 /// 项目编辑器：新建/改名/改色/父项目/归档删除（删除行内二次确认）。

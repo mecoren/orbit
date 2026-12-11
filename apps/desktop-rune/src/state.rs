@@ -394,6 +394,25 @@ static AUTO_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 static NEXT_SYNC_ATTEMPT_MS: AtomicI64 = AtomicI64::new(0);
 static SYNC_FAILURES: AtomicU8 = AtomicU8::new(0);
 
+/// 轻提示类型（图标与颜色）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// 轻提示条目（Argus 右下角 380 宽、最多 4 条、悬停暂停）。
+#[derive(Clone, Debug)]
+pub struct ToastEntry {
+    pub id: u64,
+    pub message: String,
+    pub task_id: Option<i64>,
+    pub kind: ToastKind,
+    pub until: f64,
+    pub hovered: bool,
+}
+
 pub struct State {
     pub theme_mode: ThemeMode,
     pub page: Page,
@@ -430,6 +449,9 @@ pub struct State {
     pub project_confirm_delete: bool,
     /// 当前项目作用域（含全部后代；空集 = 未分组）。
     pub project_scope: Option<HashSet<i64>>,
+    /// 项目回顾中心。
+    pub review_open: bool,
+    pub review_message: Option<String>,
     pub detail_title: TextEdit,
     pub detail_desc: TextEdit,
     /// 详情面板的关联输入与按需装载结果。
@@ -495,8 +517,9 @@ pub struct State {
     pub multi: std::collections::HashSet<i64>,
     pub drag_task: Option<i64>,
     pub drag_steps: i32,
-    pub toast: Option<(String, Option<i64>)>,
-    pub toast_until: f64,
+    /// 右下角轻提示栈（最多 4 条；悬停暂停计时）。
+    pub toasts: Vec<ToastEntry>,
+    pub next_toast_id: u64,
     pub last_reminder_poll: f64,
     pub last_backup_check: f64,
     pub last_digest_day: Option<i64>,
@@ -584,6 +607,8 @@ impl Default for State {
             project_parent_uuid: None,
             project_confirm_delete: false,
             project_scope: None,
+            review_open: false,
+            review_message: None,
             detail_title: TextEdit::new(""),
             detail_desc: TextEdit::new(""),
             subtask_input: TextEdit::new(""),
@@ -644,8 +669,8 @@ impl Default for State {
             multi: HashSet::new(),
             drag_task: None,
             drag_steps: 0,
-            toast: None,
-            toast_until: 0.0,
+            toasts: Vec::new(),
+            next_toast_id: 1,
             last_reminder_poll: 0.0,
             last_backup_check: 0.0,
             last_digest_day: None,
@@ -1410,6 +1435,81 @@ impl State {
             ),
         };
         self.set_due(id, next);
+    }
+
+    /// 推入一条轻提示（超过 4 条淘汰最旧）。
+    pub fn push_toast(
+        &mut self,
+        message: impl Into<String>,
+        task_id: Option<i64>,
+        kind: ToastKind,
+        seconds: f64,
+    ) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        self.toasts.push(ToastEntry {
+            id,
+            message: message.into(),
+            task_id,
+            kind,
+            until: now_seconds() + seconds.max(0.1),
+            hovered: false,
+        });
+        while self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+    }
+
+    pub fn remove_toast(&mut self, id: u64) {
+        self.toasts.retain(|toast| toast.id != id);
+    }
+
+    /// 回顾中心：打开/关闭与三个处置动作（全部走 core 语义化入口）。
+    pub fn show_review(&mut self) {
+        self.review_open = true;
+        self.review_message = None;
+    }
+
+    pub fn open_review(&mut self, tx: &mut rune::Tx) {
+        self.review_open = true;
+        self.review_message = None;
+        tx.focus("review-close", false);
+        tx.request_poll();
+    }
+
+    pub fn close_review(&mut self) {
+        self.review_open = false;
+    }
+
+    pub fn mark_project_reviewed(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_write(async move { service::mark_project_reviewed(&pool, id).await });
+    }
+
+    pub fn snooze_project_review(&mut self, id: i64, days: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_write(async move { service::snooze_project_review(&pool, id, days).await });
+    }
+
+    /// 周期档循环：关闭 → 每周 → 双周 → 每月 → 每季度 → 关闭。
+    pub fn cycle_project_review(&mut self, id: i64, current: Option<i64>) {
+        let next = match current.unwrap_or(0) {
+            0 => 7,
+            7 => 14,
+            14 => 30,
+            30 => 90,
+            _ => 0,
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_write(
+            async move { service::set_project_review_interval(&pool, id, next).await },
+        );
     }
 
     /// 快速添加：解析日期/优先级/项目，回车创建。
@@ -2841,15 +2941,20 @@ impl State {
                 self.project_scope = None;
                 self.active_filter = Some((id, filter.name.clone(), conditions));
                 self.rebuild_rows();
-                self.toast = Some((format!("已应用筛选器「{}」", filter.name), None));
-                self.toast_until = now_seconds() + 3.0;
+                self.push_toast(
+                    format!("已应用筛选器「{}」", filter.name),
+                    None,
+                    ToastKind::Info,
+                    3.0,
+                );
             }
             None => {
-                self.toast = Some((
+                self.push_toast(
                     format!("筛选器「{}」的条件无法解析，请重新保存", filter.name),
                     None,
-                ));
-                self.toast_until = now_seconds() + 4.0;
+                    ToastKind::Error,
+                    4.0,
+                );
             }
         }
     }
@@ -3234,6 +3339,7 @@ impl State {
                     .enabled(!hide_disabled),
             )
             .item(rune::PopupItem::new("new-project", "新建项目…"))
+            .item(rune::PopupItem::new("review", "项目回顾…"))
             .item(
                 rune::PopupItem::new("multi", "多选模式")
                     .checked(self.multi_mode)
@@ -3263,6 +3369,7 @@ impl State {
                     save_prefs(s);
                 }
                 Some("new-project") => s.open_project_editor(None, tx),
+                Some("review") => s.open_review(tx),
                 Some("multi") => {
                     s.multi_mode = !s.multi_mode;
                     s.multi.clear();
@@ -3945,8 +4052,7 @@ impl State {
                     2 => {
                         if ok {
                             self.filter_editor = FilterEditor::default();
-                            self.toast = Some((message, None));
-                            self.toast_until = now_seconds() + 3.0;
+                            self.push_toast(message, None, ToastKind::Success, 3.0);
                         } else {
                             self.filter_editor.message = Some(message);
                         }
@@ -3976,15 +4082,16 @@ impl State {
                     }
                 }
                 if let Some(first) = poll.reminders.first() {
-                    self.toast = Some((
+                    self.push_toast(
                         format!(
                             "提醒：{}（{}）",
                             first.title,
                             logic::format_local_datetime(first.remind_at)
                         ),
                         Some(first.task_id),
-                    ));
-                    self.toast_until = self.last_reminder_poll + 8.0;
+                        ToastKind::Info,
+                        8.0,
+                    );
                 }
             }
             Msg::Conflicts(conflicts) => {
@@ -4247,6 +4354,13 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
+    if s.review_open {
+        if ev.key == Key::Escape {
+            s.close_review();
+            return true;
+        }
+        return false;
+    }
     if s.palette_open {
         match ev.key {
             Key::Escape => {
@@ -4480,8 +4594,12 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         s.open_detail(task_id);
         changed = true;
     }
-    if s.toast.is_some() && t > s.toast_until {
-        s.toast = None;
+    // 轻提示到期清理（悬停中的不清理；系统时钟口径与 push_toast 一致）。
+    let now_toast = now_seconds();
+    let toast_count = s.toasts.len();
+    s.toasts
+        .retain(|toast| toast.hovered || toast.until > now_toast);
+    if s.toasts.len() != toast_count {
         changed = true;
     }
     if s.boot == Boot::Ready
@@ -4647,7 +4765,7 @@ fn conditions_to_json(conditions: &logic::SavedFilterConditions) -> String {
 }
 
 /// 当前本地时间（秒，浮点；toast 停留计时的兜底来源）。
-fn now_seconds() -> f64 {
+pub fn now_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64())
