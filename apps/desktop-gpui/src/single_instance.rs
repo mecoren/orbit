@@ -72,3 +72,7 @@ pub(crate) fn activate_existing_window() {
         SetForegroundWindow(hwnd);
     }
 }
+
+/// 非 Windows 暂无窗口枚举 API；请求标记仍由主线程轮询消费，这里留空实现。
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn activate_existing_window() {}
