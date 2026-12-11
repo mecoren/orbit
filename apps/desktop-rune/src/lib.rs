@@ -29,6 +29,9 @@ pub static ALLOW_CLOSE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// 托盘「新建任务」请求（poll 消费后聚焦快速添加输入框）。
 pub static QUICK_ADD_REQUEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// 托盘「退出」请求：poll 启动退出前同步（15s 超时放行），完成后关窗。
+pub static EXIT_SYNC_REQUEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// 唤起并聚焦主窗口（从后台线程调用时经 Rune 事件代理回 UI 线程）。
 pub fn focus_main_window() {
@@ -39,15 +42,64 @@ pub fn focus_main_window() {
 }
 
 /// 关闭按钮语义：收进托盘（无托盘/主动退出时真正关闭）。
-pub fn on_close_request(_s: &mut State, _tx: &mut rune::Tx) -> rune::CloseResponse {
+///
+/// 无托盘时 X = 真退出：先走退出前同步（15s 超时放行），完成后 `finish_exit_sync`
+/// 置 ALLOW_CLOSE 并关窗；否则请求直接返回后会丢同步。
+pub fn on_close_request(s: &mut State, _tx: &mut rune::Tx) -> rune::CloseResponse {
     use std::sync::atomic::Ordering;
-    if !TRAY_AVAILABLE.load(Ordering::Relaxed) || ALLOW_CLOSE.load(Ordering::Relaxed) {
+    save_window_placement(s);
+    if ALLOW_CLOSE.load(Ordering::Relaxed) {
         return rune::CloseResponse::Close;
+    }
+    if !TRAY_AVAILABLE.load(Ordering::Relaxed) {
+        EXIT_SYNC_REQUEST.store(true, Ordering::SeqCst);
+        return rune::CloseResponse::Defer;
     }
     if let Some(window) = WINDOW.get() {
         window.hide();
     }
     rune::CloseResponse::Defer
+}
+
+/// 窗口位置变化：节流落盘（物理像素；Wayland/无头不回调）。
+pub fn on_placement(s: &mut State, placement: rune::WindowPlacement, _tx: &mut rune::Tx) -> bool {
+    crate::settings::save_placement(&s.data_dir, placement_from(placement));
+    false
+}
+
+/// 立即保存当前窗口位置（关闭/退出时调用，绕过节流）。
+pub fn save_window_placement(s: &State) {
+    let Some(window) = WINDOW.get() else {
+        return;
+    };
+    let Some(placement) = window.placement() else {
+        return;
+    };
+    crate::settings::save_placement(&s.data_dir, placement_from(placement));
+}
+
+fn placement_from(placement: rune::WindowPlacement) -> crate::settings::Placement {
+    let (w, h) = placement.content_size;
+    crate::settings::Placement {
+        x: placement.position.0,
+        y: placement.position.1,
+        w,
+        h,
+        scale: placement.scale,
+        maximized: placement.maximized,
+    }
+}
+
+/// 启动时恢复上次窗口位置（没有记录时返回 None，交系统默认定位）。
+pub fn restored_placement(prefs: crate::settings::Placement) -> rune::WindowPlacement {
+    rune::WindowPlacement {
+        position: (prefs.x, prefs.y),
+        content_position: (prefs.x, prefs.y),
+        content_size: (prefs.w, prefs.h),
+        scale: if prefs.scale > 0.0 { prefs.scale } else { 1.0 },
+        maximized: prefs.maximized,
+        ..Default::default()
+    }
 }
 
 /// 桌面窗口装配（尺寸/最小尺寸/字体族与 GPUI 壳一致）。
@@ -976,5 +1028,161 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
+    }
+
+    /// 批量标签弹层渲染（空标签也给空态与取消/应用）。
+    #[test]
+    fn batch_labels_modal_renders() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.batch_labels_open = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "batch-labels-modal",
+            "batch-labels-card",
+            "batch-label-list",
+            "batch-label-cancel",
+            "batch-label-apply",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
+    /// 时间轴拖拽纯逻辑：15 分钟吸附、跨列改日、改时长与落库字段口径。
+    #[test]
+    fn timeslot_drag_logic_snaps_and_patches() {
+        use chrono::{Local, TimeZone};
+
+        let at = |hour: u32, minute: u32| {
+            Local
+                .with_ymd_and_hms(2026, 1, 5, hour, minute, 0)
+                .single()
+                .expect("local time")
+                .timestamp_millis()
+        };
+        let mut task = task_item(1, "显式排程", 0);
+        task.start_date = Some(at(10, 0));
+        task.duration_minutes = Some(30);
+        let block = crate::logic::task_time_block(&task).expect("block");
+        assert_eq!(block.start_ms, at(10, 0));
+
+        // 右移一列 + 下移一小时：次日 11:00。
+        let (start, index) =
+            crate::logic::resolve_timeslot_move(&block, 0, 7, 120.0, 48.0, 48.0, 120.0);
+        assert_eq!(index, 1);
+        assert_eq!(start, at(11, 0) + 86_400_000);
+        // 底边下拖 24px = +30 分钟。
+        assert_eq!(crate::logic::resolve_timeslot_resize(30, 24.0, 48.0), 60);
+        // 无变化不写库。
+        assert!(crate::logic::timeslot_patch(&task, at(10, 0), 30).is_none());
+
+        // 截止倒推块：只写 due（起点+时长），不种 start。
+        let mut derived = task_item(2, "截止倒推", 0);
+        derived.due_date = Some(at(18, 0));
+        let patch = crate::logic::timeslot_patch(&derived, at(17, 0), 30).expect("patch");
+        assert_eq!(patch.start_date, None);
+        assert_eq!(patch.due_date, Some(at(17, 30)));
+
+        assert!(!crate::logic::has_time_part(Some(at(0, 0))));
+        assert!(crate::logic::has_time_part(Some(at(18, 0))));
+    }
+
+    /// 虚拟列表自绘滚动拇指：几何按可见窗比例换算。
+    #[test]
+    fn virtual_scroll_metrics_follow_visible_window() {
+        let mut state = State::default();
+        state.list_visible = (10, 30);
+        let (offset, max, viewport, thumb) = state.virtual_scroll_metrics(0, 100, 30.0);
+        assert!((offset - 300.0).abs() < 0.01);
+        assert!((max - 2400.0).abs() < 0.01);
+        assert!((viewport - 600.0).abs() < 0.01);
+        assert!((thumb - 120.0).abs() < 0.01);
+    }
+
+    /// 批量标签：打开时取所选任务标签交集；应用差异不误删非交集项。
+    #[test]
+    fn batch_labels_seed_from_intersection() {
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "A", 0), task_item(2, "B", 0)],
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.task_label_index.insert(1, vec![10, 11]);
+        snapshot.task_label_index.insert(2, vec![11, 12]);
+        let mut state = State::default();
+        state.snapshot = Some(snapshot);
+        state.multi.insert(1);
+        state.multi.insert(2);
+        state.open_batch_labels();
+        assert!(state.batch_labels_open);
+        assert_eq!(
+            state.batch_labels,
+            std::collections::HashSet::from([11]),
+            "交集只有 11"
+        );
+        state.toggle_batch_label(12);
+        assert!(state.batch_labels.contains(&12));
+    }
+
+    /// 菜单行图标/危险行映射（Argus 菜单视觉）。
+    #[test]
+    fn menu_rows_map_icons_and_danger() {
+        use crate::ui::icons;
+        assert!(std::ptr::eq(
+            app::menu_icon("toggle", "完成").expect("toggle icon"),
+            &icons::CIRCLE_CHECK
+        ));
+        assert!(std::ptr::eq(
+            app::menu_icon("delete", "删除任务").expect("delete icon"),
+            &icons::TRASH_2
+        ));
+        assert!(std::ptr::eq(
+            app::menu_icon("due:clear", "清除日期").expect("due clear icon"),
+            &icons::X
+        ));
+        assert!(app::menu_danger("delete"));
+        assert!(!app::menu_danger("due:clear"));
+    }
+
+    /// 窗口位置落盘/恢复：独立 `window_placement.json`（物理像素），小于 min 尺寸拒收。
+    #[test]
+    fn window_placement_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-rune-placement-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let placement = crate::settings::Placement {
+            x: -1200,
+            y: 80,
+            w: 1440,
+            h: 900,
+            scale: 1.5,
+            maximized: false,
+        };
+        crate::settings::save_placement(&dir, placement);
+        let loaded = crate::settings::load_placement(&dir).expect("placement");
+        assert_eq!(loaded, placement);
+        // 恢复成 Rune placement：位置/尺寸/scale 原样，maximized 透传。
+        let restored = restored_placement(loaded);
+        assert_eq!(restored.position, (-1200, 80));
+        assert_eq!(restored.content_size, (1440, 900));
+        assert!((restored.scale - 1.5).abs() < f64::EPSILON);
+        // 过小窗口视为无效记录（不把窗口恢复到 0 尺寸）。
+        crate::settings::save_placement(
+            &dir,
+            crate::settings::Placement {
+                w: 320,
+                h: 200,
+                ..placement
+            },
+        );
+        assert!(crate::settings::load_placement(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

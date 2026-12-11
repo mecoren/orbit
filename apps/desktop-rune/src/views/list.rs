@@ -125,6 +125,12 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
             ))
             .child(batch_button(
                 p,
+                "batch-labels",
+                "标签",
+                |s: &mut State| s.open_batch_labels(),
+            ))
+            .child(batch_button(
+                p,
                 "batch-delete",
                 "删除",
                 |s: &mut State| s.batch_delete(),
@@ -153,15 +159,90 @@ fn list_body(s: &State, p: &Palette) -> El {
             ROW_HEIGHT,
             |s: &State, i| row_key(s, i),
             move |s: &State, i| build_row(s, i, &p),
-        );
-    // 虚拟列表不接 rune-kit ScrollBar：其 wrap 会打断 virtual_rows 的 scroll 祖先
-    // 识别（实测滚轮失效并告警）；滚动条覆盖在表头/卡片层另行处理（docs/19 §14.3）。
-    col()
-        .key("list-scroll")
+        )
+        .on_visible_rows(|s: &mut State, range| {
+            let next = (range.start, range.end);
+            if s.list_visible != next {
+                s.list_visible = next;
+                // 拇指拖拽期间：指针事件本身每帧都会重跑视图，这里不再额外请求一次
+                // （2×20k 大跨跳时省掉半帧视图成本）；滚轮/程序滚动仍需同帧重跑。
+                s.virtual_thumb_drag.is_none()
+            } else {
+                false
+            }
+        });
+    let total = s.rows.len();
+    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(0, total, ROW_HEIGHT);
+    let top = if max > 0.0 {
+        offset / max * (viewport - thumb)
+    } else {
+        0.0
+    };
+    let mut body = col()
+        .key("list-scroll-wrap")
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(rows)
+        .clip_rounded(0.0)
+        .child(
+            col()
+                .key("list-scroll")
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(rows),
+        );
+    // 虚拟列表自绘拇指（4px，常显；拖拽经 scroll_to_y 同帧落位）：
+    // rune-kit ScrollBar 的 wrap 会打断 virtual_rows 的 scroll 祖先识别，
+    // 故用纯 overlay + on_visible_rows 的可见窗几何。
+    if max > 0.0 {
+        body = body.child(
+            // 外层必须是 col（交叉轴 = 水平）才能把拇指靠右；`el()` 默认横向布局，
+            // items_end 会变成纵向贴底（曾把拇指画到列表左缘）。
+            col()
+                .key("list-scroll-overlay")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .items_end()
+                .child(
+                    col()
+                        .w(8.0)
+                        .h_full()
+                        .items_end()
+                        .child(el().w(4.0).h(top))
+                        .child(
+                            el().key("list-scroll-thumb")
+                                .w(4.0)
+                                .h(thumb)
+                                .radius(2.0)
+                                .fill(p.scroll_thumb)
+                                .hover(p.scroll_thumb_hover)
+                                .on_drag(
+                                    move |s: &mut State,
+                                          drag: &mut rune::Drag,
+                                          tx: &mut rune::Tx| {
+                                        match drag.phase {
+                                            rune::Phase::Down => s.begin_virtual_thumb_drag(
+                                                0,
+                                                s.virtual_scroll_metrics(0, total, ROW_HEIGHT).0,
+                                            ),
+                                            rune::Phase::Up => s.end_virtual_thumb_drag(),
+                                            _ => s.apply_virtual_thumb_drag(
+                                                0,
+                                                drag.dy,
+                                                tx,
+                                                "list-scroll",
+                                                total,
+                                                ROW_HEIGHT,
+                                            ),
+                                        }
+                                    },
+                                ),
+                        ),
+                ),
+        );
+    }
+    body
 }
 
 fn row_key<'a>(s: &'a State, i: usize) -> Cow<'a, str> {

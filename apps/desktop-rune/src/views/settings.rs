@@ -2421,6 +2421,49 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "立即维护",
         |s: &mut State| s.run_maintenance(),
     ));
+    // 云端孤儿清理（docs/15）：扫描 → 确认删除（epoch CAS）；分桶回收只动 tables/。
+    let orphan_count = s
+        .cloud_orphans
+        .as_ref()
+        .map(|scan| scan.items.len())
+        .unwrap_or(0);
+    let orphan_hint = if s.cloud_orphans_busy {
+        "处理中…".to_string()
+    } else if let Some(scan) = &s.cloud_orphans {
+        if scan.items.is_empty() {
+            "没有可清理的孤儿附件".to_string()
+        } else {
+            format!(
+                "已扫描到 {} 个（仅 {} 天前；再次点击删除）",
+                scan.items.len(),
+                scan.min_age_secs / 86_400
+            )
+        }
+    } else {
+        "扫描云端清单未引用的附件对象".to_string()
+    };
+    rows.push(action_row(
+        p,
+        "云端孤儿附件",
+        orphan_hint,
+        if orphan_count > 0 {
+            "确认删除"
+        } else {
+            "扫描"
+        },
+        if orphan_count > 0 {
+            |s: &mut State| s.delete_cloud_orphans()
+        } else {
+            |s: &mut State| s.scan_cloud_orphans()
+        },
+    ));
+    rows.push(action_row(
+        p,
+        "云端孤儿分桶",
+        "回收 tables/ 下清单未引用且早于 24h 的数据桶",
+        "清理",
+        |s: &mut State| s.gc_cloud_orphan_chunks(),
+    ));
     rows.push(action_row(
         p,
         "数据目录",

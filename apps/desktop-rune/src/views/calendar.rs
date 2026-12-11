@@ -319,7 +319,8 @@ fn week_view(s: &State, p: &Palette) -> El {
 // ── 时间轴 ──────────────────────────────────────────────────────────────────
 
 /// 时间轴：N 天 × 24 小时网格（默认一周）；带时刻的 start/due 渲染为绝对定位块。
-/// 块体点击打开详情；拖拽改期在时间轴批次后续接入（docs/19 §14.3 登记）。
+/// 块体点击打开详情；拖块体改时段（跨列改日、15 分钟吸附），拖底边改时长；
+/// 落库口径由 `logic::timeslot_patch` 决定（截止倒推块只写 due，不种 start）。
 fn timeline_view(s: &State, p: &Palette) -> El {
     const HOUR_PX: f32 = 48.0;
     const COL_W: f32 = 120.0;
@@ -367,7 +368,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         .child(span_bar)
         .child(el().grow(1.0))
         .child(
-            text("点击块打开详情 · 拖拽改期在后续批次")
+            text("点击块打开详情 · 拖拽块体改期 · 拖底边改时长")
                 .font(theme::TEXT_MICRO)
                 .color(p.faint),
         );
@@ -436,18 +437,25 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .color(if date == today { p.accent } else { p.muted }),
             ),
         );
-        for (start_ms, duration, id, title) in &blocks {
-            if *start_ms < day_start || *start_ms >= day_end {
+        for (orig_start, orig_duration, id, title) in &blocks {
+            let (start_ms, duration) = s
+                .timeline_preview(*id)
+                .unwrap_or((*orig_start, *orig_duration));
+            if start_ms < day_start || start_ms >= day_end {
                 continue;
             }
             let dt = Local
-                .timestamp_millis_opt(*start_ms)
+                .timestamp_millis_opt(start_ms)
                 .single()
                 .unwrap_or_else(Local::now);
             let minute = dt.hour() as f32 * 60.0 + dt.minute() as f32;
             let top = minute / 60.0 * HOUR_PX;
-            let height = (*duration as f32 / 60.0 * HOUR_PX).max(17.0);
+            let height = (duration as f32 / 60.0 * HOUR_PX).max(17.0);
             let task_id = *id;
+            let dragging = s
+                .timeline_drag
+                .as_ref()
+                .is_some_and(|d| d.task_id == task_id);
             column = column.child(
                 el().key(format!("cal-timeline-block-{task_id}"))
                     .role("button")
@@ -462,11 +470,41 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .border_sides([0.0, 0.0, 0.0, 2.0], p.accent)
                     .hover(p.accent_on_control())
                     .on_press(move |s: &mut State| s.open_detail(task_id))
+                    .on_drag(
+                        move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| match drag
+                            .phase
+                        {
+                            rune::Phase::Down => s.begin_timeline_drag(task_id, false),
+                            rune::Phase::Up => s.commit_timeline_drag(),
+                            _ => s.update_timeline_drag(
+                                drag.dx, drag.dy, anchor_ms, days, HOUR_PX, COL_W,
+                            ),
+                        },
+                    )
                     .child(
                         text(title.clone())
                             .font(theme::TEXT_MICRO)
                             .color(p.ink)
                             .truncate(),
+                    )
+                    // 底边 5px 热区：拖拽改时长（只在块足够高时露出）。
+                    .child(
+                        el().key(format!("cal-timeline-resize-{task_id}"))
+                            .absolute(0.0, height - 5.0)
+                            .w_full()
+                            .h(5.0)
+                            .fill(if dragging { p.accent_soft() } else { NONE })
+                            .on_drag(
+                                move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                                    match drag.phase {
+                                        rune::Phase::Down => s.begin_timeline_drag(task_id, true),
+                                        rune::Phase::Up => s.commit_timeline_drag(),
+                                        _ => s.update_timeline_drag(
+                                            drag.dx, drag.dy, anchor_ms, days, HOUR_PX, COL_W,
+                                        ),
+                                    }
+                                },
+                            ),
                     ),
             );
         }

@@ -32,7 +32,17 @@ pub fn render(s: &State, p: &Palette) -> El {
                 }
             },
             move |s: &State, i| table_row(s, indices[i], &palette),
-        );
+        )
+        .on_visible_rows(|s: &mut State, range| {
+            let next = (range.start, range.end);
+            if s.table_visible != next {
+                s.table_visible = next;
+                // 拇指拖拽期间不额外请求视图重跑（指针事件每帧自带一次）。
+                s.virtual_thumb_drag.is_none()
+            } else {
+                false
+            }
+        });
 
     let mut head = row()
         .key("table-head")
@@ -134,11 +144,17 @@ pub fn render(s: &State, p: &Palette) -> El {
         .pl(SPACE_MD),
     );
 
-    widgets::card(p)
-        .key("table-card")
+    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(1, count, ROW_HEIGHT);
+    let top = if max > 0.0 {
+        offset / max * (viewport - thumb)
+    } else {
+        0.0
+    };
+    let mut body = col()
+        .key("table-scroll-wrap")
         .grow(1.0)
-        .h_full()
-        .child(head)
+        .min_h(0.0)
+        .clip_rounded(0.0)
         .child(
             col()
                 .key("table-scroll")
@@ -146,7 +162,61 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(rows),
-        )
+        );
+    if max > 0.0 {
+        body = body.child(
+            // 外层 col（交叉轴 = 水平）才能把拇指靠右；见清单视图同注释。
+            col()
+                .key("table-scroll-overlay")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .items_end()
+                .child(
+                    col()
+                        .w(8.0)
+                        .h_full()
+                        .items_end()
+                        .child(el().w(4.0).h(top))
+                        .child(
+                            el().key("table-scroll-thumb")
+                                .w(4.0)
+                                .h(thumb)
+                                .radius(2.0)
+                                .fill(p.scroll_thumb)
+                                .hover(p.scroll_thumb_hover)
+                                .on_drag(
+                                    move |s: &mut State,
+                                          drag: &mut rune::Drag,
+                                          tx: &mut rune::Tx| {
+                                        match drag.phase {
+                                            rune::Phase::Down => s.begin_virtual_thumb_drag(
+                                                1,
+                                                s.virtual_scroll_metrics(1, count, ROW_HEIGHT).0,
+                                            ),
+                                            rune::Phase::Up => s.end_virtual_thumb_drag(),
+                                            _ => s.apply_virtual_thumb_drag(
+                                                1,
+                                                drag.dy,
+                                                tx,
+                                                "table-scroll",
+                                                count,
+                                                ROW_HEIGHT,
+                                            ),
+                                        }
+                                    },
+                                ),
+                        ),
+                ),
+        );
+    }
+
+    widgets::card(p)
+        .key("table-card")
+        .grow(1.0)
+        .h_full()
+        .child(head)
+        .child(body)
 }
 
 fn head_button(

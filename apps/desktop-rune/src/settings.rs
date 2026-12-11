@@ -38,6 +38,9 @@ pub struct Prefs {
     pub window_width: Option<f32>,
     #[serde(default)]
     pub window_height: Option<f32>,
+    /// 详情面板宽度（拖拽 280–560）。
+    #[serde(default)]
+    pub detail_width: Option<f32>,
     /// 视图布局（R-20）：视图档 / 快捷视图 / 看板分组 / 表格排序/列宽/显隐 /
     /// 日历档与跨度；启动恢复上次形态。
     #[serde(default)]
@@ -80,6 +83,52 @@ pub fn save(data_dir: &Path, prefs: &Prefs) {
     let Ok(raw) = serde_json::to_vec_pretty(prefs) else {
         return;
     };
+    if std::fs::write(&tmp, raw).is_ok() {
+        let _ = std::fs::rename(&tmp, &target);
+    }
+}
+
+/// 窗口位置（物理桌面像素；与 `rune::WindowPlacement` 同字段子集）。
+///
+/// 独立 `window_placement.json`：位置随拖动高频变化，不能与 3s 布局落盘共用
+/// `rune_settings.json`（两者 load-modify-save 会互相覆盖）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub scale: f64,
+    pub maximized: bool,
+}
+
+const PLACEMENT_FILE: &str = "window_placement.json";
+/// 拖动节流：1s 内只写一次（Rune `on_placement` 空闲合并后仍可能连发）。
+static LAST_PLACEMENT_WRITE: std::sync::Mutex<Option<(std::time::Instant, Placement)>> =
+    std::sync::Mutex::new(None);
+
+pub fn load_placement(data_dir: &Path) -> Option<Placement> {
+    let raw = std::fs::read_to_string(data_dir.join(PLACEMENT_FILE)).ok()?;
+    let placement: Placement = serde_json::from_str(&raw).ok()?;
+    (placement.w >= 900 && placement.h >= 600).then_some(placement)
+}
+
+/// 保存窗口位置；1s 内同几何变更跳过（拖动/缩放连续事件）。
+pub fn save_placement(data_dir: &Path, placement: Placement) {
+    let Ok(mut last) = LAST_PLACEMENT_WRITE.lock() else {
+        return;
+    };
+    if let Some((at, previous)) = last.as_ref()
+        && *previous == placement
+        && at.elapsed() < std::time::Duration::from_secs(1)
+    {
+        return;
+    }
+    *last = Some((std::time::Instant::now(), placement));
+    drop(last);
+    let raw = serde_json::to_vec_pretty(&placement).unwrap_or_default();
+    let target = data_dir.join(PLACEMENT_FILE);
+    let tmp = target.with_extension("json.tmp");
     if std::fs::write(&tmp, raw).is_ok() {
         let _ = std::fs::rename(&tmp, &target);
     }

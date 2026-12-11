@@ -18,6 +18,9 @@ fn main() {
     }
 
     let opaque = std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
+    // 窗口位置恢复（物理像素）：上次退出/移动时落盘 `window_placement.json`。
+    let data_dir = orbit_rune::service::resolve_data_dir();
+    let saved_placement = orbit_rune::settings::load_placement(&data_dir);
     let mut app = App::new(desktop_spec())
         .titlebar(Titlebar::new(48.0))
         .color_scheme(ColorScheme::System)
@@ -26,11 +29,16 @@ fn main() {
         // 右键/下拉菜单走应用内浮层（Argus 同源卡面与行高），不用 Win32 原生菜单。
         .in_window_popup_menus(true)
         .on_popup_menu(orbit_rune::state::receive_popup)
+        // 移动/缩放时观察位置（空闲合并 + 1s 节流落盘）。
+        .on_placement(orbit_rune::on_placement)
         // 关闭按钮默认收进托盘；托盘不可用或托盘「退出」时才真正关闭。
         .on_close_request(orbit_rune::on_close_request)
-        .on_ready(|handle| {
+        .on_ready(move |handle| {
             let _ = orbit_rune::WINDOW.set(handle.clone());
-            // 恢复上次窗口尺寸（位置由系统窗口管理器恢复）。
+            // 有位置记录时尺寸随 placement 恢复；没有时退回尺寸偏好。
+            if saved_placement.is_some() {
+                return;
+            }
             let prefs = orbit_rune::settings::load(&orbit_rune::service::resolve_data_dir());
             if let (Some(w), Some(h)) = (prefs.window_width, prefs.window_height)
                 && w >= 900.0
@@ -50,6 +58,9 @@ fn main() {
         window_options = window_options.visible(false);
     }
     app = app.window_options(window_options);
+    if let Some(saved) = saved_placement {
+        app = app.window_placement(orbit_rune::restored_placement(saved));
+    }
     if !opaque {
         app = app.window_backdrop(WindowBackdrop::Mica);
     }
@@ -82,10 +93,9 @@ fn main() {
                 }
             }
             rune::TrayEvent::Menu(ref id) if id == "quit" => {
-                orbit_rune::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Some(window) = orbit_rune::WINDOW.get() {
-                    window.close();
-                }
+                // 退出前同步：唤起主窗 → poll 启动同步（15s 超时）→ 完成后关窗。
+                orbit_rune::focus_main_window();
+                orbit_rune::EXIT_SYNC_REQUEST.store(true, std::sync::atomic::Ordering::SeqCst);
             }
             _ => {}
         },

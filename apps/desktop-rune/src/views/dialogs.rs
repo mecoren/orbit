@@ -43,6 +43,12 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
         .w_full()
         .h_full()
         .fill(p.scrim)
+        // Argus 弹层入场：遮罩 167ms 淡入、卡面 250ms scale .96 → 1（退出即时）。
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        )
         .on_press(close)
         .child(
             col()
@@ -56,6 +62,13 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                         .fill(p.flyout)
                         .clip_rounded(RADIUS_CARD)
                         .shadow(16.0, 32.0, p.scrim)
+                        .transition(
+                            rune::Transition::scale(0.96).combined(rune::Transition::opacity()),
+                        )
+                        .transition_motion(
+                            rune::Curve::tween(0.25, rune::Easing::EASE_OUT),
+                            rune::Anim::INSTANT,
+                        )
                         .on_press(|_: &mut State| {}),
                 ),
         )
@@ -1361,6 +1374,123 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 )),
         );
     modal_root(p, "csv-import-modal", State::close_csv_import, card)
+}
+
+/// 批量标签弹层（多选集合：勾选清单 + 确认应用）。
+///
+/// 行外观与设置项下拉偏好行同源（标题 + 尾随值 + 双箭头），但数据形态是多选，
+/// 故交互仍是「勾选 + 应用」，不套单选玻璃菜单。
+pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
+    let labels = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.labels.as_slice())
+        .unwrap_or(&[]);
+    let mut list = col()
+        .key("batch-label-list")
+        .w_full()
+        .gap(2.0)
+        .max_h(360.0)
+        .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p));
+    if labels.is_empty() {
+        list = list.child(
+            text("还没有标签")
+                .font(theme::TEXT_SMALL)
+                .color(p.faint)
+                .py(SPACE_XXL)
+                .w_full()
+                .center(),
+        );
+    }
+    for label in labels {
+        let id = label.id;
+        let title = label.title.clone();
+        let color = parse_hex(&label.hex_color, p.accent);
+        let checked = s.batch_labels.contains(&id);
+        list = list.child(
+            row()
+                .key(format!("batch-label-{id}"))
+                .role("button")
+                .label(title.clone())
+                .focusable(true)
+                .w_full()
+                .h(38.0)
+                .px(SPACE_MD)
+                .gap(SPACE_MD)
+                .center_y()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.toggle_batch_label(id))
+                .child(
+                    el().size(16.0, 16.0)
+                        .radius(4.0)
+                        .border(1.0, if checked { p.accent } else { p.stroke })
+                        .fill(if checked { p.accent } else { NONE })
+                        .center()
+                        .child(if checked {
+                            icon(&icons::CHECK, 11.0).color(p.on_accent)
+                        } else {
+                            el()
+                        }),
+                )
+                .child(el().size(10.0, 10.0).radius(5.0).fill(color))
+                .child(
+                    text(title)
+                        .font(theme::TEXT_SMALL)
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                ),
+        );
+    }
+    let card = col()
+        .key("batch-labels-card")
+        .w(420.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(text("批量标签").font(theme::TEXT_14_SEMIBOLD).color(p.ink))
+                .child(
+                    el().key("batch-labels-close")
+                        .role("button")
+                        .label("关闭")
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State| s.close_batch_labels())
+                        .child(icon(&icons::X, 14.0).color(p.muted)),
+                ),
+        )
+        .child(
+            text("勾选要保留/添加的标签；未勾选的将从所选任务移除。")
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        )
+        .child(list)
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(SPACE_MD)
+                .child(action_button(
+                    p,
+                    "batch-label-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_batch_labels(),
+                ))
+                .child(action_button(p, "batch-label-apply", "应用", true, |s| {
+                    s.apply_batch_labels()
+                })),
+        );
+    modal_root(p, "batch-labels-modal", State::close_batch_labels, card)
 }
 
 pub(crate) fn parse_hex(hex: &str, fallback: Color) -> Color {

@@ -477,6 +477,20 @@ pub struct ToastEntry {
     pub hovered: bool,
 }
 
+/// 时间轴块拖拽运行态：起点像素 + 原始时段 + 预览落点（15 分钟吸附）。
+#[derive(Clone, Debug)]
+pub struct TimelineDrag {
+    pub task_id: i64,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub origin_start: i64,
+    pub origin_duration: i64,
+    pub preview_start: i64,
+    pub preview_duration: i64,
+    /// true = 拖块底边改时长；false = 拖块体改时段。
+    pub resize: bool,
+}
+
 pub struct State {
     pub theme_mode: ThemeMode,
     pub page: Page,
@@ -486,6 +500,9 @@ pub struct State {
     /// 侧栏宽度（拖拽 150–320；持久化到 rune_settings.json）。
     pub sidebar_width: f32,
     pub resize_origin: Option<(u8, f32)>,
+    /// 详情面板宽度（拖拽 280–560；持久化到 rune_settings.json）。
+    pub detail_width: f32,
+    pub detail_resize_origin: Option<f32>,
     pub encrypted: bool,
 
     /// 标题栏全局搜索 / 卡头快速添加 / 解锁密码 / 详情标题与描述。
@@ -502,6 +519,13 @@ pub struct State {
     pub viewport_h: f32,
     /// 时间轴纵向偏移（自绘滚动：0..24h 网格高 - 视口高）。
     pub timeline_scroll: f32,
+    /// 时间轴块拖拽（None = 未拖）。
+    pub timeline_drag: Option<TimelineDrag>,
+    /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格）：自绘滚动拇指的几何来源。
+    pub list_visible: (usize, usize),
+    pub table_visible: (usize, usize),
+    /// 自绘滚动拇指拖拽（索引, 起始偏移像素）。
+    pub virtual_thumb_drag: Option<(u8, f32)>,
     pub quick_add: TextEdit,
     pub password: TextEdit,
     /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务。
@@ -552,6 +576,9 @@ pub struct State {
     /// 设置页数据与表单（同步/备份/安全/日历/通知）。
     pub settings_data: Option<service::SettingsData>,
     pub settings_loading: bool,
+    /// 云端孤儿附件扫描结果（诊断分区；点「删除」带 epoch CAS）。
+    pub cloud_orphans: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
+    pub cloud_orphans_busy: bool,
     pub settings_message: Option<(bool, String)>,
     pub sync_protocol: u8,
     pub sync_endpoint: TextEdit,
@@ -623,6 +650,10 @@ pub struct State {
     pub board_group: BoardGroup,
     pub multi_mode: bool,
     pub multi: std::collections::HashSet<i64>,
+    /// 批量标签弹层：打开态、当前勾选、打开时交集（应用时按差异增删）。
+    pub batch_labels_open: bool,
+    pub batch_labels: HashSet<i64>,
+    pub batch_labels_base: HashSet<i64>,
     pub drag_task: Option<i64>,
     pub drag_steps: i32,
     /// 右下角轻提示栈（最多 4 条；悬停暂停计时）。
@@ -654,6 +685,8 @@ pub struct State {
     pub collapsed: HashSet<String>,
 
     pub boot: Boot,
+    /// 退出前同步进行中（弹全屏遮罩，完成后自动关窗退出）。
+    pub exit_sync: bool,
     pub snapshot: Option<Snapshot>,
     pub task_refs: Vec<TaskRef>,
     pub rows: Vec<ListRow>,
@@ -702,6 +735,8 @@ impl Default for State {
             sidebar_collapsed: false,
             sidebar_width: 184.0,
             resize_origin: None,
+            detail_width: crate::ui::tokens::DETAILS_WIDTH,
+            detail_resize_origin: None,
             encrypted: false,
             search: TextEdit::new(""),
             search_open: false,
@@ -712,6 +747,10 @@ impl Default for State {
             anim_t: 0.0,
             viewport_h: 832.0,
             timeline_scroll: 0.0,
+            timeline_drag: None,
+            list_visible: (0, 0),
+            table_visible: (0, 0),
+            virtual_thumb_drag: None,
             quick_add: TextEdit::new(""),
             password: TextEdit::new(""),
             create_open: false,
@@ -754,6 +793,8 @@ impl Default for State {
             detail_activity_limit: 30,
             settings_data: None,
             settings_loading: false,
+            cloud_orphans: None,
+            cloud_orphans_busy: false,
             settings_message: None,
             sync_protocol: 0,
             sync_endpoint: TextEdit::new(""),
@@ -816,6 +857,9 @@ impl Default for State {
             board_group: BoardGroup::Project,
             multi_mode: false,
             multi: HashSet::new(),
+            batch_labels_open: false,
+            batch_labels: HashSet::new(),
+            batch_labels_base: HashSet::new(),
             drag_task: None,
             drag_steps: 0,
             toasts: Vec::new(),
@@ -840,6 +884,7 @@ impl Default for State {
             last_deleted: None,
             collapsed: HashSet::new(),
             boot: Boot::Checking,
+            exit_sync: false,
             snapshot: None,
             task_refs: Vec::new(),
             rows: Vec::new(),
@@ -1191,6 +1236,53 @@ impl State {
         }
     }
 
+    /// 托盘「退出」：已就绪时先同步云端（15s 超时放行），遮罩由 `exit_sync` 驱动。
+    pub fn start_exit_sync(&mut self) {
+        if self.exit_sync {
+            return;
+        }
+        let (Some(pool), Boot::Ready) = (self.pool.clone(), &self.boot) else {
+            self.finish_exit_sync(Err("库未就绪，直接退出".to_string()));
+            return;
+        };
+        self.exit_sync = true;
+        let data_dir = self.data_dir.clone();
+        self.spawn(async move {
+            let result = async {
+                match service::sync_config_record(&pool).await? {
+                    None => Ok("未配置云同步，跳过".to_string()),
+                    Some(record) => {
+                        let engine = service::sync_engine(&pool, &data_dir)?;
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(15),
+                            service::run_sync(&engine, &record, &data_dir),
+                        )
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => Err("退出前同步超时（15s），放行退出".to_string()),
+                        }
+                    }
+                }
+            }
+            .await;
+            Msg::ExitSyncDone(result)
+        });
+    }
+
+    /// 退出前同步收尾：无论成败都放行关闭（失败只留日志，不把退出卡死）。
+    fn finish_exit_sync(&mut self, result: Result<String, String>) {
+        match &result {
+            Ok(message) => log::info!("[exit-sync] {message}"),
+            Err(error) => log::warn!("[exit-sync] {error}"),
+        }
+        self.exit_sync = false;
+        crate::ALLOW_CLOSE.store(true, Ordering::SeqCst);
+        if let Some(window) = crate::WINDOW.get() {
+            window.close();
+        }
+    }
+
     /// 写路径成功后重载快照。
     fn spawn_write<F>(&mut self, fut: F)
     where
@@ -1516,6 +1608,25 @@ impl State {
         }
     }
 
+    /// 详情面板拖拽：记录起点宽度（向右拖变窄，向左拖变宽）。
+    pub fn begin_detail_resize(&mut self) {
+        self.detail_resize_origin = Some(self.detail_width);
+    }
+
+    pub fn apply_detail_resize(&mut self, dx: f32) {
+        if let Some(origin) = self.detail_resize_origin {
+            self.detail_width = (origin - dx).clamp(280.0, 560.0);
+        }
+    }
+
+    pub fn commit_detail_resize(&mut self) {
+        if self.detail_resize_origin.take().is_some() {
+            let mut prefs = crate::settings::load(&self.data_dir);
+            prefs.detail_width = Some(self.detail_width);
+            crate::settings::save(&self.data_dir, &prefs);
+        }
+    }
+
     pub fn save_project_editor(&mut self) {
         let title = self.project_name.text.trim().to_string();
         if title.is_empty() {
@@ -1666,6 +1777,179 @@ impl State {
             ),
         };
         self.set_due(id, next);
+    }
+
+    /// 时间轴块按下：记录原始时段（15 分钟吸附的预览由 Move 更新）。
+    pub fn begin_timeline_drag(&mut self, task_id: i64, resize: bool) {
+        let Some(block) = self.task(task_id).and_then(logic::task_time_block) else {
+            return;
+        };
+        self.timeline_drag = Some(TimelineDrag {
+            task_id,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            origin_start: block.start_ms,
+            origin_duration: block.duration_min,
+            preview_start: block.start_ms,
+            preview_duration: block.duration_min,
+            resize,
+        });
+    }
+
+    /// 时间轴块拖动：按指针位移换算预览落点（跨列夹在面板内）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_timeline_drag(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        anchor_ms: i64,
+        day_count: i64,
+        hour_px: f32,
+        column_width: f32,
+    ) {
+        let Some(drag) = self.timeline_drag.as_ref() else {
+            return;
+        };
+        let Some(block) = self.task(drag.task_id).and_then(logic::task_time_block) else {
+            return;
+        };
+        let Some(from_index) = logic::block_day_index(&block, anchor_ms, day_count) else {
+            return;
+        };
+        let (start, duration) = if drag.resize {
+            (
+                drag.origin_start,
+                logic::resolve_timeslot_resize(drag.origin_duration, dy as f64, hour_px as f64),
+            )
+        } else {
+            (
+                logic::resolve_timeslot_move(
+                    &block,
+                    from_index,
+                    day_count,
+                    dx as f64,
+                    dy as f64,
+                    hour_px as f64,
+                    column_width as f64,
+                )
+                .0,
+                drag.origin_duration,
+            )
+        };
+        if let Some(drag) = self.timeline_drag.as_mut() {
+            drag.preview_start = start;
+            drag.preview_duration = duration;
+        }
+    }
+
+    /// 时间轴松手：折算写库字段（无变化只提示，不写库）。
+    pub fn commit_timeline_drag(&mut self) {
+        let Some(drag) = self.timeline_drag.take() else {
+            return;
+        };
+        let Some(task) = self.task(drag.task_id).cloned() else {
+            return;
+        };
+        let Some(patch) = logic::timeslot_patch(&task, drag.preview_start, drag.preview_duration)
+        else {
+            self.push_toast("时段没有变化", None, ToastKind::Info, 2.5);
+            return;
+        };
+        if let Some(task) = self.task_mut(drag.task_id) {
+            if let Some(value) = patch.start_date {
+                task.start_date = Some(value);
+            }
+            if let Some(value) = patch.due_date {
+                task.due_date = Some(value);
+            }
+            if let Some(value) = patch.duration_minutes {
+                task.duration_minutes = Some(value);
+            }
+        }
+        self.rebuild_rows();
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let mut input = service::empty_task_update();
+        input.start_date = patch.start_date.map(Some);
+        input.due_date = patch.due_date.map(Some);
+        input.duration_minutes = patch.duration_minutes.map(Some);
+        let id = drag.task_id;
+        let message = if patch.due_date.is_some() {
+            "时段已调整（截止时刻同步）"
+        } else {
+            "时段已调整"
+        };
+        self.spawn_write(async move { service::update_task(&pool, id, input).await });
+        self.push_toast(message, Some(id), ToastKind::Success, 2.5);
+    }
+
+    /// 时间轴块预览（渲染时取；同任务未拖时返回原始时段）。
+    pub fn timeline_preview(&self, task_id: i64) -> Option<(i64, i64)> {
+        let drag = self
+            .timeline_drag
+            .as_ref()
+            .filter(|d| d.task_id == task_id)?;
+        Some((drag.preview_start, drag.preview_duration))
+    }
+
+    /// 虚拟列表滚动几何：(offset, max, viewport, thumb_h)，单位像素。
+    pub fn virtual_scroll_metrics(
+        &self,
+        index: u8,
+        total: usize,
+        row_height: f32,
+    ) -> (f32, f32, f32, f32) {
+        let (start, end) = if index == 0 {
+            self.list_visible
+        } else {
+            self.table_visible
+        };
+        let viewport = (end.saturating_sub(start) as f32 * row_height).max(0.0);
+        let content = total as f32 * row_height;
+        let max = (content - viewport).max(0.0);
+        let offset = (start as f32 * row_height).clamp(0.0, max);
+        let thumb = if content > 0.0 {
+            (viewport / content * viewport)
+                .max(17.0)
+                .min(viewport.max(17.0))
+        } else {
+            0.0
+        };
+        (offset, max, viewport, thumb)
+    }
+
+    pub fn begin_virtual_thumb_drag(&mut self, index: u8, offset: f32) {
+        self.virtual_thumb_drag = Some((index, offset));
+    }
+
+    /// 拖拽拇指：像素位移按轨道比例换算成滚动偏移，经 `scroll_to_y` 同帧落位。
+    pub fn apply_virtual_thumb_drag(
+        &mut self,
+        index: u8,
+        dy: f32,
+        tx: &mut rune::Tx,
+        scroll_key: &'static str,
+        total: usize,
+        row_height: f32,
+    ) {
+        let Some((drag_index, origin)) = self.virtual_thumb_drag else {
+            return;
+        };
+        if drag_index != index {
+            return;
+        }
+        let (_, max, viewport, thumb) = self.virtual_scroll_metrics(index, total, row_height);
+        let travel = viewport - thumb;
+        if travel <= 0.0 || max <= 0.0 {
+            return;
+        }
+        let target = (origin + dy / travel * max).clamp(0.0, max);
+        tx.scroll_to_y(scroll_key, target);
+    }
+
+    pub fn end_virtual_thumb_drag(&mut self) {
+        self.virtual_thumb_drag = None;
     }
 
     /// 推入一条轻提示（超过 4 条淘汰最旧）。
@@ -3204,6 +3488,87 @@ impl State {
 
     // ── 同步密钥恢复（换密 / 密钥包 / rekey / v1→v2） ─────────────────────────
 
+    /// 云端孤儿附件：只读扫描（结果进诊断卡片，删除需再点一次确认）。
+    pub fn scan_cloud_orphans(&mut self) {
+        if self.cloud_orphans_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.cloud_orphans_busy = true;
+        self.spawn(async move {
+            Msg::CloudOrphans(Box::new(
+                service::cloud_orphans_scan(&pool, &data_dir).await,
+            ))
+        });
+    }
+
+    /// 删除扫描出的孤儿附件（沿用扫描 epoch 做 CAS；云端已变则提示重扫）。
+    pub fn delete_cloud_orphans(&mut self) {
+        let Some(scan) = self.cloud_orphans.take() else {
+            return;
+        };
+        if scan.items.is_empty() || self.cloud_orphans_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let hashes: Vec<String> = scan.items.iter().map(|item| item.hash.clone()).collect();
+        let count = hashes.len();
+        let epoch = scan.epoch;
+        self.cloud_orphans_busy = true;
+        self.spawn(async move {
+            let result = service::cloud_orphans_delete(&pool, &data_dir, hashes, epoch).await;
+            Msg::Operation {
+                ok: result.is_ok(),
+                message: match result {
+                    Ok(deleted) if deleted.stale_manifest => {
+                        "云端清单已变化，请重新扫描后再删除".to_string()
+                    }
+                    Ok(deleted) => format!(
+                        "已删除 {count} 个云端孤儿附件（对象 {} 个，账本收尾 {} 行）",
+                        deleted.deleted_objects, deleted.local_rows_cleaned
+                    ),
+                    Err(error) => error,
+                },
+            }
+        });
+    }
+
+    /// 回收云端孤儿数据分桶（`tables/` 下清单未引用且早于 24h）。
+    pub fn gc_cloud_orphan_chunks(&mut self) {
+        if self.cloud_orphans_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.cloud_orphans_busy = true;
+        self.spawn(async move {
+            let result = service::cloud_orphan_chunks_gc(&pool, &data_dir).await;
+            Msg::Operation {
+                ok: result.is_ok(),
+                message: match result {
+                    Ok(gc) => format!(
+                        "已回收 {} 个孤儿数据分桶{}",
+                        gc.deleted_buckets,
+                        if gc.errors.is_empty() {
+                            String::new()
+                        } else {
+                            format!("（{} 个对象失败）", gc.errors.len())
+                        }
+                    ),
+                    Err(error) => error,
+                },
+            }
+        });
+    }
+
     pub fn open_sync_recovery(&mut self) {
         self.sync_key_mismatch = true;
         self.sync_recovery_message = None;
@@ -4438,6 +4803,82 @@ impl State {
     pub fn clear_multi(&mut self) {
         self.multi.clear();
         self.multi_mode = false;
+        self.batch_labels_open = false;
+    }
+
+    /// 批量标签弹层：打开时取所选任务标签交集作为基线勾选。
+    pub fn open_batch_labels(&mut self) {
+        if self.multi.is_empty() {
+            return;
+        }
+        let mut selected = self.multi.iter().copied();
+        let mut base: Option<HashSet<i64>> = None;
+        if let Some(snapshot) = &self.snapshot {
+            for id in selected.by_ref() {
+                let linked: HashSet<i64> = snapshot
+                    .task_label_index
+                    .get(&id)
+                    .map(|labels| labels.iter().copied().collect())
+                    .unwrap_or_default();
+                base = Some(match base {
+                    None => linked,
+                    Some(current) => current.intersection(&linked).copied().collect(),
+                });
+            }
+        }
+        self.batch_labels = base.clone().unwrap_or_default();
+        self.batch_labels_base = base.unwrap_or_default();
+        self.batch_labels_open = true;
+    }
+
+    pub fn close_batch_labels(&mut self) {
+        self.batch_labels_open = false;
+    }
+
+    pub fn toggle_batch_label(&mut self, id: i64) {
+        if !self.batch_labels.remove(&id) {
+            self.batch_labels.insert(id);
+        }
+    }
+
+    /// 应用批量标签：按「基线交集 → 当前勾选」的差异逐任务增删。
+    pub fn apply_batch_labels(&mut self) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            self.batch_labels_open = false;
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let added: Vec<i64> = self
+            .batch_labels
+            .difference(&self.batch_labels_base)
+            .copied()
+            .collect();
+        let removed: Vec<i64> = self
+            .batch_labels_base
+            .difference(&self.batch_labels)
+            .copied()
+            .collect();
+        self.batch_labels_open = false;
+        self.multi.clear();
+        self.multi_mode = false;
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        self.push_toast("已更新标签", None, ToastKind::Success, 2.5);
+        self.spawn_write(async move {
+            for id in ids {
+                for label_id in &added {
+                    service::toggle_task_label(&pool, id, *label_id, false).await?;
+                }
+                for label_id in &removed {
+                    service::toggle_task_label(&pool, id, *label_id, true).await?;
+                }
+            }
+            Ok(())
+        });
     }
 
     pub fn batch_complete(&mut self) {
@@ -4895,6 +5336,7 @@ impl State {
         self.calendar_mode.label().hash(&mut hasher);
         self.calendar_span.hash(&mut hasher);
         self.autostart.hash(&mut hasher);
+        self.detail_width.to_bits().hash(&mut hasher);
         hasher.finish()
     }
 
@@ -5177,6 +5619,7 @@ impl State {
                 }
             }
             Msg::Reloading => self.busy = true,
+            Msg::ExitSyncDone(result) => self.finish_exit_sync(result),
             Msg::Trash(tasks) => {
                 self.trash = tasks;
                 self.busy = false;
@@ -5225,8 +5668,29 @@ impl State {
                 }
             }
             Msg::Operation { ok, message } => {
+                self.cloud_orphans_busy = false;
                 self.settings_message = Some((ok, message));
                 self.busy = false;
+            }
+            Msg::CloudOrphans(result) => {
+                self.cloud_orphans_busy = false;
+                match *result {
+                    Ok(scan) => {
+                        let count = scan.items.len();
+                        self.settings_message = Some((
+                            true,
+                            format!(
+                                "扫描完成：{count} 个云端孤儿附件（仅 {} 天前的对象）",
+                                scan.min_age_secs / 86_400
+                            ),
+                        ));
+                        self.cloud_orphans = Some(scan);
+                    }
+                    Err(error) => {
+                        self.cloud_orphans = None;
+                        self.settings_message = Some((false, error));
+                    }
+                }
             }
             Msg::EditorDone {
                 target,
@@ -5643,6 +6107,13 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return true;
     }
+    if s.batch_labels_open {
+        if ev.key == Key::Escape {
+            s.close_batch_labels();
+            return true;
+        }
+        return false;
+    }
     if s.label_editor.open {
         if ev.key == Key::Escape {
             s.close_label_manager();
@@ -5881,6 +6352,10 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.hide_completed = prefs.hide_completed.unwrap_or(false);
     s.sidebar_collapsed = prefs.sidebar_collapsed.unwrap_or(false);
     s.sidebar_width = prefs.sidebar_width.unwrap_or(184.0).clamp(150.0, 320.0);
+    s.detail_width = prefs
+        .detail_width
+        .unwrap_or(crate::ui::tokens::DETAILS_WIDTH)
+        .clamp(280.0, 560.0);
     s.calendar_week_start = prefs.calendar_week_start.unwrap_or(0);
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
@@ -5989,12 +6464,26 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         tx.request_poll();
         changed = true;
     }
+    if crate::EXIT_SYNC_REQUEST.swap(false, Ordering::SeqCst) {
+        s.start_exit_sync();
+        tx.request_poll();
+        changed = true;
+    }
+    if s.exit_sync {
+        tx.request_poll();
+        changed = true;
+    }
     if let Some(rx) = s.rx.take() {
+        let toasts_before = s.toasts.len();
         while let Ok(msg) = rx.try_recv() {
             s.apply(msg);
             changed = true;
         }
         s.rx = Some(rx);
+        // 后台消息带来的轻提示也要播 250ms 入场（非输入触发的提交默认即时）。
+        if s.toasts.len() != toasts_before {
+            tx.animated();
+        }
     }
     // 窗口尺寸每 3 秒落盘一次（仅在变化时写；位置交给系统恢复）。
     if t - s.last_window_save >= 3.0 {
@@ -6023,6 +6512,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
                 prefs.calendar_mode = Some(s.calendar_mode.label().to_string());
                 prefs.calendar_span = Some(s.calendar_span);
                 prefs.autostart = Some(s.autostart);
+                prefs.detail_width = Some(s.detail_width);
                 dirty = true;
             }
             if dirty {
@@ -6039,11 +6529,13 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         changed = true;
     }
     // 轻提示到期清理（悬停中的不清理；系统时钟口径与 push_toast 一致）。
+    // 到期是 poll 提交（非输入触发），显式 animated 让 167ms 退场按时播放。
     let now_toast = now_seconds();
     let toast_count = s.toasts.len();
     s.toasts
         .retain(|toast| toast.hovered || toast.until > now_toast);
     if s.toasts.len() != toast_count {
+        tx.animated();
         changed = true;
     }
     if s.boot == Boot::Ready

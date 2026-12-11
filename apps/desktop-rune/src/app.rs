@@ -63,6 +63,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.filter_editor.open {
         root = root.child(views::dialogs::filter_editor(s, &p, dark));
     }
+    if s.batch_labels_open {
+        root = root.child(views::dialogs::batch_labels_modal(s, &p));
+    }
     if s.create_open {
         root = root.child(views::dialogs::create_drawer(s, &p, dark));
     }
@@ -93,31 +96,344 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     for overlay in popup_menu_layers(s, &p, dark) {
         root = root.child(overlay);
     }
+    if s.exit_sync {
+        root = root.child(exit_sync_overlay(s, &p));
+    }
     root
+}
+
+/// 退出前同步遮罩：全屏 scrim + 居中卡（同步完成后自动关窗退出）。
+fn exit_sync_overlay(s: &State, p: &Palette) -> El {
+    el().key("exit-sync-overlay")
+        .role("dialog")
+        .label("正在同步云端")
+        .modal_trap()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .child(
+                    col()
+                        .w(340.0)
+                        .padding(SPACE_XXXL)
+                        .gap(SPACE_MD)
+                        .items_center()
+                        .radius(RADIUS_CARD)
+                        .border(1.0, p.stroke_strong)
+                        .fill(p.flyout)
+                        .shadow(16.0, 32.0, p.scrim)
+                        .transition(
+                            rune::Transition::scale(0.96).combined(rune::Transition::opacity()),
+                        )
+                        .transition_motion(
+                            rune::Curve::tween(0.2, rune::Easing::EASE_OUT),
+                            rune::Anim::INSTANT,
+                        )
+                        .child(widgets::ring_spinner(p, s.anim_t, 24.0))
+                        .child(
+                            text("正在同步云端…")
+                                .font(theme::TEXT_14_SEMIBOLD)
+                                .color(p.ink),
+                        )
+                        .child(
+                            text("完成后将自动退出（最多等待 15 秒）")
+                                .font(theme::TEXT_SMALL)
+                                .color(p.muted),
+                        ),
+                ),
+        )
 }
 
 /// 应用内浮层菜单层：卡面/行高/阴影与 Argus 菜单同源（`rune_kit::Menu`），
 /// 由 `App::in_window_popup_menus` 把右键与文本菜单统一路由到此。
+///
+/// 在库内适配器（`Menu::from_popup_menu`）的公共面之外补两处 Argus 规格：
+/// 行图标（按动作 id/标题映射 lucide）与危险行红字；进场 167ms scale .96 + fade
+/// （退场即时，与 GPUI `ui/menu.rs` 同口径）。锚定改为在浮层里放一个
+/// `{key}-trigger` 占位件——库内定位/翻转/焦点返回/子菜单键盘全保持原逻辑。
 fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     let Some(req) = s.popup.clone() else {
         return Vec::new();
     };
+    let key = "orbit-popup-menu";
     let mut layer = Vec::new();
-    rune_kit::Menu::from_popup_menu(
-        "orbit-popup-menu",
-        req,
-        |s: &mut State, picked, tx: &mut rune::Tx| {
+    let anchor_key = match req.anchor() {
+        rune::PopupAnchor::Key(key) => Some(key.clone()),
+        rune::PopupAnchor::Point(..) => None,
+    };
+    // 锚点占位件：库内菜单按 `{key}-trigger` 解析几何（下方弹出 + 4 间隙）。
+    let (x, y, w, h) = match req.anchor_rect() {
+        Some([x, y, w, _h]) if req.positioned().is_some() => (x, y, w, 0.0),
+        Some([x, y, w, h]) => (x, y, w, h),
+        None => {
+            let point = req.point();
+            (point.x, point.y, 0.0, 0.0)
+        }
+    };
+    layer.push(
+        el().key(format!("{key}-trigger"))
+            .absolute(x, y)
+            .size(w, h)
+            .unmirrored()
+            .a11y_hidden(),
+    );
+
+    let open_path: Rc<RefCell<Vec<usize>>> = req.submenu_open_path();
+    let current_open = open_path.borrow().clone();
+    let entries = menu_entries(
+        key,
+        req.menu().entries(),
+        &[],
+        &current_open,
+        &open_path,
+        &anchor_key,
+    );
+
+    let close_open = open_path.clone();
+    let close_focus = anchor_key.clone();
+    let mut menu = rune_kit::Menu::new(key)
+        .label(rune::labels::label(rune::Label::ContextMenu))
+        .placement(rune_kit::Placement::BottomStart)
+        .gutter(
+            if req.anchor_rect().is_some() && req.positioned().is_none() {
+                4.0
+            } else {
+                0.0
+            },
+        )
+        .min_width(req.min_width().max(220.0))
+        .open(req.is_open())
+        .padding(SPACE_XS)
+        .separator_spacing(9.0, 9.0)
+        .inner_border(1.0)
+        .surface_fill(p.flyout)
+        .on_close_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            close_open.borrow_mut().clear();
             s.popup = None;
-            tx.resolve_popup_menu(picked);
-        },
-    )
-    .min_width(220.0)
-    .padding(SPACE_XS)
-    .separator_spacing(9.0, 9.0)
-    .inner_border(1.0)
-    .surface_fill(p.flyout)
-    .build_overlay(s.kit(dark), &mut layer);
+            tx.resolve_popup_menu(None);
+            if let Some(key) = close_focus.as_deref() {
+                tx.focus(key, false);
+            }
+        });
+    for entry in entries {
+        menu = match entry {
+            rune_kit::MenuEntry::Item(item) => menu.item(*item),
+            rune_kit::MenuEntry::Separator => menu.separator(),
+            rune_kit::MenuEntry::Label(label) => menu.group_label(label),
+            rune_kit::MenuEntry::Custom(row) => menu.custom(row),
+        };
+    }
+    let before = layer.len();
+    menu.build_overlay(s.kit(dark), &mut layer);
+    // 进场 167ms（scale .96 → 1 + 淡入）；退场即时（Argus 菜单口径）。
+    for overlay in &mut layer[before..] {
+        let element = std::mem::replace(overlay, el());
+        *overlay = element
+            .transition(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
+            .transition_motion(
+                rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
+                rune::Anim::INSTANT,
+            );
+    }
     layer
+}
+
+/// 菜单条目映射：库内 `PopupEntry` → `MenuEntry`，补图标/危险行/勾选/快捷键。
+fn menu_entries(
+    menu_key: &str,
+    entries: &[rune::PopupEntry],
+    prefix: &[usize],
+    current_open: &[usize],
+    open_path: &std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+    anchor_key: &Option<String>,
+) -> Vec<rune_kit::MenuEntry> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| match entry {
+            rune::PopupEntry::Separator => rune_kit::MenuEntry::Separator,
+            rune::PopupEntry::Item(item) => {
+                let id = item.id().to_owned();
+                let title = item.title().to_owned();
+                let mut row = rune_kit::MenuItem::new(title.clone())
+                    .key(format!("{menu_key}-item-{id}"))
+                    .disabled(!item.is_enabled());
+                if let Some(icon) = menu_icon(&id, &title) {
+                    row = row.icon(icon);
+                }
+                if menu_danger(&id) {
+                    row = row.danger(true);
+                }
+                if item.is_checked() {
+                    row = row.checked(true);
+                }
+                if let Some(shortcut) = item.key_equivalent_shortcut() {
+                    row =
+                        row.shortcut(shortcut.menu_keycaps().join(if cfg!(target_os = "macos") {
+                            ""
+                        } else {
+                            "+"
+                        }));
+                }
+                if let Some(access) = item.access_key_char() {
+                    row = row.access_key(access);
+                }
+                let picked = id;
+                let clear = std::rc::Rc::clone(open_path);
+                let focus = anchor_key.clone();
+                rune_kit::MenuEntry::item(row.on_select_tx(
+                    move |s: &mut State, tx: &mut rune::Tx| {
+                        clear.borrow_mut().clear();
+                        s.popup = None;
+                        tx.resolve_popup_menu(Some(&picked));
+                        if let Some(key) = focus.as_deref() {
+                            tx.focus(key, false);
+                        }
+                    },
+                ))
+            }
+            rune::PopupEntry::Submenu {
+                title,
+                menu,
+                enabled,
+                ..
+            } => {
+                let mut path = Vec::with_capacity(prefix.len() + 1);
+                path.extend_from_slice(prefix);
+                path.push(index);
+                let is_open = *enabled && current_open.starts_with(&path);
+                let sub_entries = menu_entries(
+                    menu_key,
+                    menu.entries(),
+                    &path,
+                    current_open,
+                    open_path,
+                    anchor_key,
+                );
+                let sub_key = {
+                    let mut key = format!("{menu_key}-sub");
+                    for part in &path {
+                        key.push('-');
+                        key.push_str(&part.to_string());
+                    }
+                    key
+                };
+                let mut row = rune_kit::MenuItem::new(title.clone())
+                    .key(sub_key)
+                    .disabled(!*enabled);
+                if let Some(icon) = menu_icon("", title) {
+                    row = row.icon(icon);
+                }
+                let path: std::rc::Rc<[usize]> = std::rc::Rc::from(path);
+                let toggle_open = std::rc::Rc::clone(open_path);
+                let toggle_path = std::rc::Rc::clone(&path);
+                let click_open = std::rc::Rc::clone(open_path);
+                let click_path = path;
+                rune_kit::MenuEntry::item(
+                    row.submenu(sub_entries, is_open)
+                        .on_submenu(move |_: &mut State, open: bool| {
+                            let mut current = toggle_open.borrow_mut();
+                            if open {
+                                current.clear();
+                                current.extend_from_slice(&toggle_path);
+                            } else if current.starts_with(&toggle_path) {
+                                current.truncate(toggle_path.len() - 1);
+                            }
+                        })
+                        .on_select(move |_: &mut State| {
+                            let mut current = click_open.borrow_mut();
+                            if current.starts_with(&click_path) {
+                                current.truncate(click_path.len() - 1);
+                            } else {
+                                current.clear();
+                                current.extend_from_slice(&click_path);
+                            }
+                        }),
+                )
+            }
+            _ => rune_kit::MenuEntry::Separator,
+        })
+        .collect()
+}
+
+/// 动作 id/标题 → 行图标（Argus 菜单行 16 图标位）。
+pub(crate) fn menu_icon(id: &str, title: &str) -> Option<&'static rune::Icon> {
+    if let Some(view) = id.strip_prefix("view:") {
+        return Some(match view {
+            "list" => &icons::LIST,
+            "board" => &icons::COLUMNS_3,
+            "calendar" => &icons::CALENDAR,
+            "table" => &icons::TABLE,
+            "matrix" => &icons::LAYOUT_GRID,
+            _ => &icons::LAYERS,
+        });
+    }
+    let icon = match id {
+        "toggle" => &icons::CIRCLE_CHECK,
+        "fav" => &icons::STAR,
+        "myday" => &icons::SUN_MEDIUM,
+        "duplicate" => &icons::COPY,
+        "delete" => &icons::TRASH_2,
+        "edit" | "save_as" => &icons::SQUARE_PEN,
+        "child" | "new" | "new-project" => &icons::PLUS,
+        "hide-done" | "apply" => &icons::CHECK,
+        "review" => &icons::CLOCK,
+        "weekly" => &icons::CALENDAR_DAYS,
+        "plan-day" => &icons::SUN_MEDIUM,
+        "triage" => &icons::INBOX,
+        "multi" => &icons::CIRCLE_CHECK,
+        "stats" => &icons::BAR_CHART_3,
+        "trash" => &icons::TRASH_2,
+        "refresh" => &icons::REFRESH_CW,
+        "settings" | "manage" => &icons::SETTINGS,
+        "about" => &icons::INFO,
+        _ if id.starts_with("priority:") => &icons::FLAG,
+        _ if id == "due:clear" => &icons::X,
+        _ if id.starts_with("due:") => &icons::CALENDAR,
+        _ if id.starts_with("project:")
+            || id.starts_with("parent:")
+            || id.starts_with("batch-project") =>
+        {
+            &icons::FOLDER
+        }
+        _ => match title {
+            "视图" => &icons::LAYERS,
+            "优先级" => &icons::FLAG,
+            "截止日期" => &icons::CALENDAR,
+            "移动到项目" => &icons::FOLDER,
+            _ => {
+                if title.contains("删除") || title.contains("清空") {
+                    &icons::TRASH_2
+                } else if title.contains("收藏") {
+                    &icons::STAR
+                } else if title.contains("完成") {
+                    &icons::CIRCLE_CHECK
+                } else if title.contains("今天") || title.contains("明天") {
+                    &icons::CALENDAR
+                } else {
+                    return None;
+                }
+            }
+        },
+    };
+    Some(icon)
+}
+
+/// 危险行（红字）：仅破坏性或断开类动作，日期「清除日期」不算。
+pub(crate) fn menu_danger(id: &str) -> bool {
+    matches!(
+        id,
+        "delete" | "batch-delete" | "clear-all" | "disconnect" | "quit"
+    )
 }
 
 /// 右下角轻提示栈：380 宽、gap 8、最多 4 条；悬停暂停计时。
@@ -147,6 +463,15 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                 .radius(RADIUS_CARD)
                 .border(1.0, p.stroke_strong)
                 .fill(p.flyout)
+                // Argus toast：进 250ms（上移 16 + 淡入）；出 167ms（左移 24 + 淡出）。
+                .transition(rune::Transition::asymmetric(
+                    rune::Transition::offset(0.0, 16.0).combined(rune::Transition::opacity()),
+                    rune::Transition::offset(-24.0, 0.0).combined(rune::Transition::opacity()),
+                ))
+                .transition_motion(
+                    rune::Curve::tween(0.25, rune::Easing::EASE_OUT),
+                    rune::Curve::tween(0.167, rune::Easing::EASE_IN),
+                )
                 .on_press(move |s: &mut State| {
                     s.remove_toast(id);
                     if let Some(task_id) = task_id {
@@ -755,16 +1080,40 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .pt(SPACE_MD)
         .pb(SPACE_MD);
     views = views.child(widgets::nav_section::<State>(p, "视图", None));
+    // Argus 选中指示条跨行滑移：视图区行几何固定（分组头 28 + 行 36 + gap 2），
+    // 由单一绝对条按活动行 y 弹簧移动（250ms）；行内不再各画一条。
+    let quick_active = if s.page == Page::Todo && s.project_filter.is_none() {
+        QuickView::ALL.iter().position(|q| *q == s.quick)
+    } else {
+        None
+    };
+    let review_active = quick_active.is_none() && s.review_open;
+    if let Some(index) = quick_active.or(review_active.then_some(QuickView::ALL.len())) {
+        let y = SPACE_MD
+            + NAV_SECTION_HEIGHT
+            + SPACE_XXS
+            + index as f32 * (NAV_ROW_HEIGHT + SPACE_XXS)
+            + (NAV_ROW_HEIGHT - 16.0) / 2.0;
+        views = views.child(
+            el().key("sidebar-active-indicator")
+                .absolute(NAV_INSET, y)
+                .size(3.0, 16.0)
+                .radius(1.5)
+                .fill(p.accent)
+                .motion(rune::Spring::new(0.25, 0.0)),
+        );
+    }
     for q in QuickView::ALL {
-        let active = s.page == Page::Todo && s.project_filter.is_none() && s.quick == q;
+        let active = quick_active.is_some_and(|index| QuickView::ALL[index] == q);
         let count = counts(q);
-        views = views.child(widgets::nav_row(
+        views = views.child(widgets::nav_row_ex(
             p,
             format!("quick-{}", q.key()),
             quick_icon(q),
             q.label(),
             (count > 0).then_some(count),
             active,
+            false,
             move |s: &mut State| s.set_quick(q),
         ));
     }
@@ -774,13 +1123,14 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|snap| snap.review_due.len())
         .unwrap_or(0);
-    views = views.child(widgets::nav_row(
+    views = views.child(widgets::nav_row_ex(
         p,
         "nav-review",
         &icons::CLOCK,
         "回顾",
         (review_due > 0).then_some(review_due as i64),
-        s.review_open,
+        review_active,
+        false,
         |s: &mut State| s.show_review(),
     ));
 

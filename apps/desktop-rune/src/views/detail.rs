@@ -19,7 +19,7 @@ use rune_kit::ScrollBar as _;
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let Some(id) = s.selected else {
-        return empty_panel(p);
+        return empty_panel(s, p);
     };
     let detail = s
         .detail_data
@@ -118,19 +118,34 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
 
     col()
         .key("detail-panel")
-        .w(DETAILS_WIDTH)
+        .w(s.detail_width)
         .h_full()
         .fill(p.card())
         .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke)
+        // 宽度拖拽把手压在左描边上（5px 热区，负向探入卡片间隙）。
+        .child(
+            el().key("detail-resize")
+                .w(5.0)
+                .h_full()
+                .absolute(-3.0, 0.0)
+                .hover(p.hover)
+                .on_drag(|s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                    match drag.phase {
+                        rune::Phase::Down => s.begin_detail_resize(),
+                        rune::Phase::Up => s.commit_detail_resize(),
+                        _ => s.apply_detail_resize(drag.dx),
+                    }
+                }),
+        )
         .child(header)
         .child(body)
         .on_drop_files(|s: &mut State, files, _| s.add_attachments(files))
 }
 
-fn empty_panel(p: &Palette) -> El {
+fn empty_panel(s: &State, p: &Palette) -> El {
     col()
         .key("detail-empty")
-        .w(DETAILS_WIDTH)
+        .w(s.detail_width)
         .h_full()
         .fill(p.card())
 }
@@ -138,7 +153,7 @@ fn empty_panel(p: &Palette) -> El {
 fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
     let mut panel = col()
         .key("detail-loading")
-        .w(DETAILS_WIDTH)
+        .w(s.detail_width)
         .h_full()
         .fill(p.card())
         .gap(SPACE_MD)

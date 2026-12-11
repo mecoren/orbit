@@ -45,8 +45,12 @@ pub fn icon_button<S: 'static>(
             p.control_hover
         })
         .press(p.press)
+        // F18 图标 hover 动效：整钮作 hover group，图标在指针进入/焦点可见时
+        // 鼓一下（Rune paint-only 弹簧，零视图提交；Argus `icon_motion` 的持久
+        // 微缩放近似——逐图标一次性曲线需逐控件状态，此档不引入）。
+        .hover_group()
         .on_press(on_press)
-        .child(icon(ic, ICON_MD).color(fg))
+        .child(icon(ic, ICON_MD).color(fg).group_scale(1.12))
 }
 
 /// 标题栏 / 分段里的小图标钮：24×24。
@@ -70,18 +74,23 @@ pub fn icon_button_small<S: 'static>(
         .fill(if active { p.accent_soft() } else { NONE })
         .hover(p.hover)
         .press(p.press)
+        .hover_group()
         .on_press(on_press)
-        .child(icon(ic, ICON_SM).color(fg))
+        .child(icon(ic, ICON_SM).color(fg).group_scale(1.12))
 }
 
 /// 侧导航行：36 高、mx 4、px 8、gap 8、圆角 4；选中 `hover_strong` + ink。
-pub fn nav_row<S: 'static>(
+///
+/// `draw_indicator = false` 用于外部统一绘制跨行滑移的选中指示条（侧栏视图区）。
+#[allow(clippy::too_many_arguments)] // 原语：key/图标/文案/计数/选中/指示条/动作。
+pub fn nav_row_ex<S: 'static>(
     p: &Palette,
     key: impl Into<String> + rune::IntoMemoKey,
     ic: &'static Icon,
     name: impl Into<String>,
     count: Option<i64>,
     active: bool,
+    draw_indicator: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let name: String = name.into();
@@ -102,9 +111,10 @@ pub fn nav_row<S: 'static>(
         .fill(bg)
         .hover(if active { p.hover_strong } else { p.hover })
         .press(p.press)
+        .hover_group()
         .on_press(on_press);
-    if active {
-        // Argus 选中指示条（3×16）；滑移动画需逐行几何，列为边界。
+    if active && draw_indicator {
+        // Argus 选中指示条（3×16）；跨行滑移由 `sidebar_views_indicator` 统一绘制。
         r = r.child(
             el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
                 .size(3.0, 16.0)
@@ -112,7 +122,7 @@ pub fn nav_row<S: 'static>(
                 .fill(p.accent),
         );
     }
-    r = r.child(icon(ic, ICON_MD).color(fg)).child(
+    r = r.child(icon(ic, ICON_MD).color(fg).group_scale(1.1)).child(
         text(name)
             .font(crate::theme::TEXT_UI_MEDIUM)
             .color(fg)
@@ -127,6 +137,19 @@ pub fn nav_row<S: 'static>(
         );
     }
     r
+}
+
+/// 兼容入口：默认在行内绘制指示条。
+pub fn nav_row<S: 'static>(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    ic: &'static Icon,
+    name: impl Into<String>,
+    count: Option<i64>,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    nav_row_ex(p, key, ic, name, count, active, true, on_press)
 }
 
 /// 侧栏分组头：28 高、px 12、11px SEMIBOLD、faint；可选尾部 22 高图标钮。

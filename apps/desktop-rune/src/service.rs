@@ -212,6 +212,10 @@ pub enum Msg {
         next_due: Option<i64>,
         snapshot: Box<Snapshot>,
     },
+    /// 退出前同步完成（成功/失败/超时都继续退出，失败原因只进日志）。
+    ExitSyncDone(Result<String, String>),
+    /// 云端孤儿附件扫描结果（诊断分区展示「删除 N 个」）。
+    CloudOrphans(Box<Result<orbit_core::api::cloud_sync_api::CloudUnusedScanResult, String>>),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -1448,6 +1452,58 @@ pub async fn sync_config_record(
         .get_active_config()
         .await
         .map_err(|error| format!("[database] 读取同步配置失败：{error}"))
+}
+
+/// 云端孤儿附件扫描（只读；需已配置云同步 + 同步密钥已解锁）。
+pub async fn cloud_orphans_scan(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::api::cloud_sync_api::CloudUnusedScanResult, String> {
+    let record = sync_config_record(pool)
+        .await?
+        .ok_or_else(|| "未配置云同步".to_string())?;
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+        .ok_or_else(|| "当前同步配置不支持云端清单".to_string())?;
+    let engine = sync_engine(pool, data_dir)?;
+    orbit_core::api::cloud_sync_api::cloud_unused_attachments_scan(&engine, &config).await
+}
+
+/// 删除扫描出的云端孤儿附件（epoch CAS；成功后收尾本地账本）。
+pub async fn cloud_orphans_delete(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    hashes: Vec<String>,
+    epoch: u64,
+) -> Result<orbit_core::api::cloud_sync_api::CloudUnusedDeleteResult, String> {
+    let record = sync_config_record(pool)
+        .await?
+        .ok_or_else(|| "未配置云同步".to_string())?;
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+        .ok_or_else(|| "当前同步配置不支持云端清单".to_string())?;
+    let engine = sync_engine(pool, data_dir)?;
+    let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
+    orbit_core::api::cloud_sync_api::cloud_unused_attachments_delete(
+        &engine,
+        &config,
+        &attachments,
+        hashes,
+        epoch,
+    )
+    .await
+}
+
+/// 回收 `tables/` 下清单未引用的数据分桶（24h 前；不动附件对象）。
+pub async fn cloud_orphan_chunks_gc(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::api::cloud_sync_api::OrphanChunkGcResult, String> {
+    let record = sync_config_record(pool)
+        .await?
+        .ok_or_else(|| "未配置云同步".to_string())?;
+    let config = orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+        .ok_or_else(|| "当前同步配置不支持云端清单".to_string())?;
+    let engine = sync_engine(pool, data_dir)?;
+    orbit_core::api::cloud_sync_api::cloud_orphan_chunks_gc(&engine, &config).await
 }
 
 pub async fn save_sync_config(
