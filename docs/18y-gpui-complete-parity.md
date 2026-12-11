@@ -224,5 +224,5 @@
 | R2 | N2 行模型增量 patch | 未做；乐观写仍靠 `snapshot_rev` 触发 rows/table 全量重建 | 字段写行级 patch，排序键不变跳过 sort；20k/50k 同数据集 A/B 不退化 |
 | R3 | 20k/50k 性能复采 | 未做；需 release exe + `perf-20k`/`perf-50k` 种子 | release 首帧中位/WS/p95 达 18x 阈值 |
 | R4 | macOS/Linux 真机与发布链 | 代码接入；Linux `cargo check --all-targets` 经 WSL EXIT=0；macOS 待 CI；`gpui-macos`/`gpui-linux` 首次 tag 构建未跑 | `gpui-shell-unix` 双平台绿 + 三平台安装/升级/卸载实跑 |
-| R5 | app.rs 单体拆分 | 🟡 已从 17,318 拆到 **8,987 行（-48%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row 共 11 个模块；跨壳 parity 门禁未建 | 继续拆 menus/kanban/state/write ops 至 <5k；geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
+| R5 | app.rs 单体拆分 | 🟡 已从 17,318 拆到 **8,165 行（-53%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row/kanban_view 共 12 个模块；跨壳 parity 门禁未建 | 继续拆 menus/state/write ops 至 <5k；geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
 | R6 | `latest-gpui.json` 应用内更新实跑 | 安装器路径已实跑；应用内「检查→下载→验签→安装」未在签名 Release 上跑 | 真机完成一次跨版本升级并保留用户数据 |

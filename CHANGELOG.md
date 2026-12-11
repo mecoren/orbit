@@ -41,9 +41,9 @@
 - **工程门禁**：GPUI CI 纳入 lib 单测（`cargo test --lib --test pure_logic`）与无头交互
   测试（`tests/ui_behavior.rs`，Enter/Space 走同一 `on_click`）；安装包 smoke 转硬门禁并
   覆盖 install → `/UPDATE` → uninstall，本机实跑三条路径退出码均 0。
-- **壳层结构（R5）**：`app.rs` 17,318 → **8,987 行**，拆出 sidebar / chrome / cards /
-  calendar_view / matrix_view / trash_view / about_view / overlays / detail_pane /
-  todo_page / task_row 共 11 个模块；行为不变，逐批 `check` 通过。
+- **壳层结构（R5）**：`app.rs` 17,318 → **8,165 行（-53%）**，拆出 sidebar / chrome /
+  cards / calendar_view / matrix_view / trash_view / about_view / overlays /
+  detail_pane / todo_page / task_row / kanban_view 共 12 个模块；行为不变，逐批 `check` 通过。
 - **交互测试**：抽出有界 `logic::UndoStack<T>`（30 条 LIFO）与 `next_cursor_index`，
   补撤销/容量/光标边界/快捷键分组完整性用例；Windows CI 改走 `build_gpui.bat` 环境，
   Linux 补 `libdbus-1-dev`/`libssl-dev`，三平台编译口径统一。
