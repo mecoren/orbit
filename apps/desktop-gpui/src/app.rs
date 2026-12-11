@@ -763,7 +763,7 @@ pub struct OrbitApp {
     /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
     undo_delete: Option<UndoEntry>,
     /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
-    undo_stack: std::collections::VecDeque<UndoEntry>,
+    undo_stack: logic::UndoStack<UndoEntry>,
     /// 自写事件抑制：乐观补丁写过的任务 id → 记录时刻。db-change 回来时
     /// 同一行的 Update 事件不再触发全量 reload（快照已是真值）；5s 窗口。
     self_events: std::cell::RefCell<HashMap<i64, std::time::Instant>>,
@@ -1316,7 +1316,7 @@ impl OrbitApp {
             trash_scroll: VirtualListScrollHandle::new(),
             selected_ids: HashSet::new(),
             undo_delete: None,
-            undo_stack: std::collections::VecDeque::new(),
+            undo_stack: logic::UndoStack::new(30),
             self_events: std::cell::RefCell::new(HashMap::new()),
             undo_seq: 0,
             calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
@@ -3492,11 +3492,8 @@ impl OrbitApp {
 
     /// 压入撤销历史（30 条 LIFO，超出丢最旧；Tauri undo-stack 同口径）。
     fn push_undo_stack(&mut self, entry: UndoEntry) {
-        // bounded: 30 条历史（Tauri undo-stack 上限），超出丢最旧。
-        while self.undo_stack.len() >= 30 {
-            self.undo_stack.pop_back();
-        }
-        self.undo_stack.push_front(entry);
+        // bounded: `logic::UndoStack` 固定 30 条，push 时丢最旧。
+        self.undo_stack.push(entry);
     }
 
     /// 挂 5 秒撤销条；token 防止旧计时器清掉新一条（历史仍留在撤销栈）。
@@ -3556,7 +3553,7 @@ impl OrbitApp {
                 .timer(std::time::Duration::from_secs(5))
                 .await;
             this.update(cx, |this, cx| {
-                let found = this.undo_stack.iter().position(|item| item.token == token);
+                let found = this.undo_stack.position(|item| item.token == token);
                 if let Some(index) = found
                     && let Some(entry) = this.undo_stack.remove(index)
                     && let UndoKind::Purge { ids, all, .. } = entry.kind
@@ -4049,7 +4046,7 @@ impl OrbitApp {
     }
 
     fn undo_last_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.undo_stack.pop_front() else {
+        let Some(entry) = self.undo_stack.pop() else {
             return;
         };
         if self
