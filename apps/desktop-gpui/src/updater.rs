@@ -179,8 +179,29 @@ fn verify_signature(
     Ok(())
 }
 
-/// 写入临时文件并以 NSIS `/UPDATE` 启动安装器；调用方随后退出进程。
+/// 安装更新并退出；调用方随后退出进程。
 pub fn install_and_exit(bytes: &[u8], version: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        install_windows(bytes, version)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        install_macos(bytes, version)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        install_linux(bytes, version)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (bytes, version);
+        Err("当前平台暂不支持自动安装更新".to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows(bytes: &[u8], version: &str) -> Result<(), String> {
     let path = std::env::temp_dir().join(format!("Orbit_{version}_x64-setup.exe"));
     let mut file = std::fs::File::create(&path)
         .map_err(|error| format!("写入更新包失败（{}）：{error}", path.display()))?;
@@ -188,15 +209,89 @@ pub fn install_and_exit(bytes: &[u8], version: &str) -> Result<(), String> {
         .map_err(|error| format!("写入更新包失败（{}）：{error}", path.display()))?;
     drop(file);
 
-    let mut command = std::process::Command::new(&path);
-    #[cfg(target_os = "windows")]
-    {
-        // Tauri NSIS 更新模板识别的自定义参数：保留用户数据并静默升级。
-        command.arg("/UPDATE");
-    }
-    command
+    // Tauri NSIS 更新模板识别的自定义参数：保留用户数据并静默升级。
+    std::process::Command::new(&path)
+        .arg("/UPDATE")
         .spawn()
         .map_err(|error| format!("启动安装程序失败：{error}"))?;
+    Ok(())
+}
+
+/// macOS：下载物为 `.app.tar.gz`，解包后替换当前 `.app` 并 `open -n` 新实例。
+#[cfg(target_os = "macos")]
+fn install_macos(bytes: &[u8], version: &str) -> Result<(), String> {
+    let work = std::env::temp_dir().join(format!("orbit-update-{version}"));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|error| format!("创建更新临时目录失败：{error}"))?;
+    let archive = work.join("Orbit.app.tar.gz");
+    std::fs::write(&archive, bytes)
+        .map_err(|error| format!("写入更新包失败（{}）：{error}", archive.display()))?;
+
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&work)
+        .status()
+        .map_err(|error| format!("解包更新失败：{error}"))?;
+    if !status.success() {
+        return Err(format!("解包更新失败：tar 退出码 {:?}", status.code()));
+    }
+    let new_app = std::fs::read_dir(&work)
+        .map_err(|error| format!("读取解包目录失败：{error}"))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.to_string_lossy() == "app")
+        })
+        .ok_or_else(|| "更新包内未找到 .app".to_string())?;
+
+    let current =
+        std::env::current_exe().map_err(|error| format!("定位当前可执行文件失败：{error}"))?;
+    let bundle = current
+        .ancestors()
+        .find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.to_string_lossy() == "app")
+        })
+        .ok_or_else(|| "当前进程不在 .app 包内，无法自动更新".to_string())?
+        .to_path_buf();
+    let backup = bundle.with_extension("app.old");
+    let _ = std::fs::remove_dir_all(&backup);
+    std::fs::rename(&bundle, &backup).map_err(|error| format!("移出旧版本失败：{error}"))?;
+    if let Err(error) = std::fs::rename(&new_app, &bundle) {
+        let _ = std::fs::rename(&backup, &bundle);
+        return Err(format!("替换新版本失败：{error}"));
+    }
+    let _ = std::fs::remove_dir_all(&backup);
+    std::process::Command::new("open")
+        .arg("-n")
+        .arg(&bundle)
+        .spawn()
+        .map_err(|error| format!("启动新版本失败：{error}"))?;
+    Ok(())
+}
+
+/// Linux：仅 AppImage 支持自替换；写入同目录临时文件后原子 rename，再拉起新实例。
+#[cfg(target_os = "linux")]
+fn install_linux(bytes: &[u8], version: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let target = std::env::var("APPIMAGE")
+        .map_err(|_| "当前 Linux 安装不是 AppImage，无法自动更新".to_string())?;
+    let target = std::path::PathBuf::from(target);
+    let tmp = target.with_extension(format!("{version}.new"));
+    std::fs::write(&tmp, bytes)
+        .map_err(|error| format!("写入更新包失败（{}）：{error}", tmp.display()))?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+        .map_err(|error| format!("设置更新包权限失败：{error}"))?;
+    std::fs::rename(&tmp, &target)
+        .map_err(|error| format!("替换 AppImage 失败（{}）：{error}", target.display()))?;
+    std::process::Command::new(&target)
+        .arg("--hidden")
+        .spawn()
+        .map_err(|error| format!("启动新版本失败：{error}"))?;
     Ok(())
 }
 

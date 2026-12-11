@@ -923,6 +923,16 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
         ),
 
         c(
+            "global-hotkey",
+            "0.8",
+            S::Rust,
+            "跨平台全局热键（macOS / Linux X11）",
+            "Apache-2.0 OR MIT",
+            "https://github.com/tauri-apps/global-hotkey",
+            "",
+        ),
+
+        c(
             "tauri-plugin-single-instance",
             "2",
             S::Rust,
