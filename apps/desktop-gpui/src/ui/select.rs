@@ -65,8 +65,11 @@ impl SelectOption {
 /// 当前值按钮：透明底，hover 出浅面，右侧双箭头；点击展开 listbox。
 ///
 /// `on_pick` 收到被点选项在 `options` 中的下标（当前档 disabled，不会被调）。
+/// `app` 用于渲染期读取 `SelectHost`：本钮打开的 listbox 存续期间保持
+/// `control_hover` 面（Argus widgets.rs 1419-1424 `if open` 同口径）。
 pub fn select_button(
     p: &Palette,
+    app: &App,
     id: impl Into<ElementId>,
     current: impl Into<SharedString>,
     options: Vec<SelectOption>,
@@ -82,6 +85,11 @@ pub fn select_button(
         .unwrap_or(0);
     let trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let prepaint_bounds = trigger_bounds.clone();
+    // 上一帧的触发钮 bounds 即本钮锚点；与宿主当前锚点相同 = 由本钮打开。
+    let open = trigger_bounds.get().is_some_and(|bounds| {
+        app.try_global::<SelectHostGlobal>()
+            .is_some_and(|handle| handle.0.read(app).matches_trigger(&bounds))
+    });
     // Argus `select_with`：所有选项文案同列排布，非当前项 `h_0 + invisible`——
     // 触发钮宽度按最长选项固定，不随当前值变化而抖动。
     let labels: Vec<SharedString> = options.iter().map(|option| option.label.clone()).collect();
@@ -98,7 +106,7 @@ pub fn select_button(
         // Argus 非 compact select：1px stroke + 控件面，13px/ChevronDown 12。
         .border_1()
         .border_color(p.stroke)
-        .bg(p.control)
+        .bg(if open { hover } else { p.control })
         .relative()
         // 底缘强边与输入框同档（Argus widgets.rs 1393-1407）。
         .child(crate::ui::field::control_edge(p))
@@ -356,8 +364,12 @@ impl SelectHost {
             return;
         }
         let on_pick = state.on_pick.clone();
+        let is_same = index == state.selected;
         self.begin_leave(window, cx);
-        on_pick(index, window, cx);
+        // Argus widgets.rs 1631：点当前已选项只收起，不回调（避免重复写库）。
+        if !is_same {
+            on_pick(index, window, cx);
+        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -434,7 +446,8 @@ impl Render for SelectHost {
             if elapsed * 1000. < LEAVE_MS as f32 {
                 window.request_animation_frame();
             }
-            1. - super::motion::ease_in()((elapsed * 1000. / LEAVE_MS as f32).min(1.))
+            // Argus widgets.rs 1657-1664：收起为线性 83ms（不是 ease_in）。
+            (1. - elapsed * 1000. / LEAVE_MS as f32).max(0.)
         } else if motion {
             let elapsed = now.saturating_duration_since(state.opened).as_secs_f32();
             super::motion::ease_out()((elapsed * 1000. / ENTER_MS as f32).min(1.))
@@ -460,6 +473,8 @@ impl Render for SelectHost {
         let scrolls = state.full_height > f32::from(size.height) + 0.5;
         let selected = state.selected;
         let active = state.active;
+        // Argus widgets.rs 1650-1656/1703：收起 83ms 窗内遮罩不再拦截背景点击。
+        let interactive = state.leaving_at.is_none();
 
         let rows = state
             .options
@@ -567,7 +582,8 @@ impl Render for SelectHost {
             .absolute()
             .inset_0()
             // B1：列表外遮罩吞掉点击（否则关掉 listbox 的同一次点击会穿透到背景控件）。
-            .occlude()
+            // 收起窗内不拦截（Argus 仅 interactive 时 occlude）。
+            .when(interactive, |overlay| overlay.occlude())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             // Argus widgets.rs 1755-1768：列表外滚轮收起 listbox 且不滚背后页面。

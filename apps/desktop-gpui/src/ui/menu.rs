@@ -610,7 +610,10 @@ impl MenuHost {
         }
         let layout = measure(&item.children, window, cx);
         let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
-        let row_top = state.layout.tops.get(index).copied().unwrap_or(0.);
+        // Argus menus.rs 1124-1135：行顶要叠加父菜单当前滚动偏移（行可能被滚出
+        // 可视区），否则可滚动主菜单里的子菜单会落在旧位置。
+        let scroll_shift = f32::from(state.scroll.offset().y);
+        let row_top = state.layout.tops.get(index).copied().unwrap_or(0.) + scroll_shift;
         let viewport = window.viewport_size();
         // Argus `submenu_origin`：贴父卡内容右缘 −4（`right - 4`），翻到左侧时 +4；
         // 纵向与所属行内容顶对齐并上提 5（`owner_top - 5`）。
@@ -842,8 +845,9 @@ impl MenuHost {
                     self.activate(index, window, cx);
                 }
             }
-            // K12：菜单独占键盘，Tab 不把焦点漏到背后的页面控件。
-            "tab" => self.close(window, cx),
+            // Argus backend.rs 1520-1527：菜单独占键盘，Tab 是无操作（既不
+            // 切焦点也不关菜单）；Esc/Enter 才是退出路径。
+            "tab" => {}
             _ => return,
         }
         cx.stop_propagation();
@@ -1151,6 +1155,18 @@ impl MenuHost {
                     .when_some(scroll, |list, handle| list.track_scroll(handle))
                     .children(rows),
             );
+            // Argus menus.rs 1334-1350：可滚动菜单补自绘滚动条（10px 槽/4px
+            // 拇指，轨道翻页与连翻同列表），`border(1.)` 向内收 1px。
+            if let Some(handle) = scroll {
+                card = card.child(
+                    crate::ui::scrollbar::scrollbar(
+                        ("orbit-menu-scrollbar", seq),
+                        handle,
+                        palette.dark,
+                    )
+                    .border(1.),
+                );
+            }
         } else {
             card = card.children(rows);
         }

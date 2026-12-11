@@ -1367,6 +1367,10 @@ impl TableView {
 
     /// C7：列宽双击复位后的 700ms 强调 wash（Argus `tables/header.rs:291-336`）。
     fn column_wash(&self, p: &Palette) -> Option<AnyElement> {
+        // Argus `header.rs:320-326`：减少动效时 wash 直接不画（不是播 0ms）。
+        if crate::theme::reduced_motion() {
+            return None;
+        }
         let p = *p;
         let (column, _, seq) = self.restored?;
         let bounds = self.header_bounds.borrow().get(&column).copied()?;
@@ -1473,6 +1477,7 @@ impl TableView {
                     .child(
                         select_button(
                             p,
+                            cx,
                             "table-sort-select",
                             self.sort_key.label(),
                             sort_options,
@@ -1629,12 +1634,13 @@ impl TableView {
                         }
                     }
                 }))
-                // Argus：hover 出 2px 强调竖线（表头高度内），拖动期间常显。
+                // Argus tables/header.rs 236-266：hover 竖线高 = 表头高−12（22px），
+                // 强调色 80%，拖动期间由表级贯通线接力。
                 .child(
                     div()
                         .absolute()
                         .left(px(2.5))
-                        .top(px(2.))
+                        .top(px(6.))
                         .bottom(px(6.))
                         .w(px(2.))
                         .rounded(px(1.))
@@ -1644,7 +1650,7 @@ impl TableView {
                         .when(dragging, |line| line.opacity(0.))
                         .when(!dragging, |line| {
                             line.opacity(0.)
-                                .group_hover(resize_group.clone(), |style| style.opacity(1.))
+                                .group_hover(resize_group.clone(), |style| style.opacity(0.8))
                         }),
                 )
                 .on_mouse_down(

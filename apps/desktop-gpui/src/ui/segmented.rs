@@ -187,7 +187,12 @@ pub fn segments(
             .when(!chosen, move |option| {
                 option.hover(move |style| style.bg(hover).text_color(ink))
             })
-            .on_click(move |event, window, cx| handler(index, event, window, cx));
+            // Argus `button_face`：分段选项吞掉按下/点击，不冒泡到页面/行。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                handler(index, event, window, cx);
+            });
         if let Some(icon) = item.icon {
             option = option.child(widgets::glyph(icon, ICON_MD));
         }

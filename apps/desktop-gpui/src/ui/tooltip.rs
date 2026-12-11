@@ -7,7 +7,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -55,6 +54,9 @@ pub struct TooltipHost {
 struct TooltipState {
     text: SharedString,
     anchor: Bounds<Pixels>,
+    /// 指针位置（真实悬停路径）：Argus/gpui 以光标右下 (1,1) 为锚，
+    /// 越界才上/左翻。None = 合成锚点（截图探针/表格列拖拽提示）。
+    pointer: Option<Point<Pixels>>,
     seq: u64,
     /// 单元格提示的最大宽（Argus `tips.rs` 420 换行档）；None = 单行自然宽。
     max_width: Option<f32>,
@@ -102,6 +104,29 @@ impl TooltipHost {
         self.state = Some(TooltipState {
             text,
             anchor,
+            pointer: None,
+            seq: self.seq,
+            max_width,
+            opened: Instant::now(),
+        });
+        cx.notify();
+        self.seq
+    }
+
+    /// 真实悬停路径：以指针位置为锚（Argus/gpui `bounds = mouse + (1,1)`，
+    /// 越界右/下翻到指针左侧/上方）。
+    pub fn show_at_pointer(
+        &mut self,
+        text: SharedString,
+        pointer: Point<Pixels>,
+        max_width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.seq += 1;
+        self.state = Some(TooltipState {
+            text,
+            anchor: Bounds::new(pointer, size(px(1.), px(1.))),
+            pointer: Some(pointer),
             seq: self.seq,
             max_width,
             opened: Instant::now(),
@@ -163,19 +188,34 @@ impl Render for TooltipHost {
             wrapped_lines
         };
         let height = lines * (4. / 3. * 12.) + 8.;
-        let center = state.anchor.center().x;
-        let x = (center - px(width / 2.))
-            .max(px(12.))
-            .min(viewport.width - px(width) - px(12.));
-        // Argus/gpui 默认优先上方，空间不足才下翻。
-        let above = state.anchor.origin.y - px(height) - px(12.);
-        let below = state.anchor.origin.y + state.anchor.size.height + px(12.);
-        let y = if above >= px(12.) {
-            above
-        } else if below + px(height) <= viewport.height - px(12.) {
-            below
+        // 真实悬停：以指针右下 (1,1) 为锚，右/下越界翻到另一侧（Argus
+        // `window.rs` 4469-4499 同口径）；截图探针的合成锚点沿用居中/上方。
+        let (x, y) = if let Some(mouse) = state.pointer {
+            let mut x = mouse.x + px(1.);
+            let mut y = mouse.y + px(1.);
+            if x + px(width) > viewport.width - px(12.) {
+                x = mouse.x - px(width) - px(1.);
+            }
+            if y + px(height) > viewport.height - px(12.) {
+                y = mouse.y - px(height) - px(1.);
+            }
+            (x.max(px(12.)), y.max(px(12.)))
         } else {
-            (state.anchor.origin.y - px(height) - px(12.)).max(px(12.))
+            let center = state.anchor.center().x;
+            let x = (center - px(width / 2.))
+                .max(px(12.))
+                .min(viewport.width - px(width) - px(12.));
+            // Argus/gpui 默认优先上方，空间不足才下翻。
+            let above = state.anchor.origin.y - px(height) - px(12.);
+            let below = state.anchor.origin.y + state.anchor.size.height + px(12.);
+            let y = if above >= px(12.) {
+                above
+            } else if below + px(height) <= viewport.height - px(12.) {
+                below
+            } else {
+                (state.anchor.origin.y - px(height) - px(12.)).max(px(12.))
+            };
+            (x, y)
         };
         let tip = div()
             .absolute()
@@ -196,13 +236,9 @@ impl Render for TooltipHost {
             .text_color(p.ink)
             .when(state.max_width.is_some(), |tip| tip.whitespace_normal())
             .when(state.max_width.is_none(), |tip| tip.whitespace_nowrap())
+            // Argus/gpui 提示在槽内直接绘制，无入场动画（此前 167ms 淡入既
+            // 偏离参考，又绕过减少动效门）。
             .child(state.text.clone())
-            .with_animation(
-                ("orbit-tooltip", state.seq),
-                Animation::new(Duration::from_millis(167))
-                    .with_easing(crate::ui::motion::ease_out()),
-                |tip, delta| tip.opacity(delta),
-            )
             .into_any_element();
         InputDismiss {
             child: tip,
@@ -359,72 +395,69 @@ fn trigger_with<T: 'static>(
     cx: &mut Context<T>,
 ) -> TooltipTrigger {
     let text: SharedString = text.into();
-    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
     let token = Rc::new(Cell::new(0u64));
     let shown = Rc::new(Cell::new(0u64));
-    let bounds_writer = bounds.clone();
     let token_writer = token.clone();
-    let inner = div()
-        .id(id)
-        .relative()
-        .on_prepaint(move |element_bounds, _window, _cx| {
-            bounds_writer.set(element_bounds);
-        })
-        .on_hover(cx.listener(move |_this, hovered: &bool, _window, cx| {
-            let Some(handle) = cx.try_global::<TooltipHostGlobal>() else {
-                return;
-            };
-            let host = handle.0.clone();
-            if *hovered {
-                if overlay_open(cx) {
+    let inner =
+        div()
+            .id(id)
+            .relative()
+            .on_hover(cx.listener(move |_this, hovered: &bool, window, cx| {
+                let Some(handle) = cx.try_global::<TooltipHostGlobal>() else {
                     return;
-                }
-                // Argus dwell 口径：提示仍在屏（300ms 宽限内）时移到相邻目标立即换文案，
-                // 不重等 500ms；已收起才走完整延迟。
-                let wait = if host.read(cx).is_visible() {
-                    Duration::ZERO
-                } else {
-                    delay
                 };
-                let next = token_writer.get() + 1;
-                token_writer.set(next);
-                let text = text.clone();
-                let bounds = bounds.clone();
-                let token = token.clone();
-                let shown = shown.clone();
-                cx.spawn(async move |_this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    if token.get() != next {
+                let host = handle.0.clone();
+                if *hovered {
+                    if overlay_open(cx) {
                         return;
                     }
-                    let seq = host.update(cx, |host, cx| {
-                        if overlay_open(cx) {
-                            return 0;
+                    // Argus dwell 口径：提示仍在屏（300ms 宽限内）时移到相邻目标立即换文案，
+                    // 不重等 500ms；已收起才走完整延迟。
+                    let wait = if host.read(cx).is_visible() {
+                        Duration::ZERO
+                    } else {
+                        delay
+                    };
+                    // 指针位置在进 hover 时冻结：提示以光标右下为锚（Argus 同口径）。
+                    let pointer = window.mouse_position();
+                    let next = token_writer.get() + 1;
+                    token_writer.set(next);
+                    let text = text.clone();
+                    let token = token.clone();
+                    let shown = shown.clone();
+                    cx.spawn(async move |_this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        if token.get() != next {
+                            return;
                         }
-                        host.show_limited(text, bounds.get(), max_width, cx)
-                    });
-                    shown.set(seq);
-                })
-                .detach();
-            } else {
-                // Argus/gpui：移出后 300ms 宽限，期内重新进入则取消收起。
-                let next = token_writer.get() + 1;
-                token_writer.set(next);
-                let token = token.clone();
-                let shown = shown.clone();
-                cx.spawn(async move |_this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(300))
-                        .await;
-                    if token.get() != next {
-                        return;
-                    }
-                    let seq = shown.get();
-                    host.update(cx, |host, cx| host.hide_if(seq, cx));
-                })
-                .detach();
-            }
-        }));
+                        let seq = host.update(cx, |host, cx| {
+                            if overlay_open(cx) {
+                                return 0;
+                            }
+                            host.show_at_pointer(text, pointer, max_width, cx)
+                        });
+                        shown.set(seq);
+                    })
+                    .detach();
+                } else {
+                    // Argus/gpui：移出后 300ms 宽限，期内重新进入则取消收起。
+                    let next = token_writer.get() + 1;
+                    token_writer.set(next);
+                    let token = token.clone();
+                    let shown = shown.clone();
+                    cx.spawn(async move |_this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        if token.get() != next {
+                            return;
+                        }
+                        let seq = shown.get();
+                        host.update(cx, |host, cx| host.hide_if(seq, cx));
+                    })
+                    .detach();
+                }
+            }));
     let inner = style(inner).child(child);
     TooltipTrigger {
         inner,

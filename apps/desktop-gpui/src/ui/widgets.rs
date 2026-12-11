@@ -160,7 +160,11 @@ fn button_face(
                         .h(px(1.))
                         .bg(palette.control_edge),
                 )
-            }),
+            })
+            // Argus widgets.rs 978：按钮吞掉按下/点击，嵌套在可点击行内时
+            // 不把动作冒泡成打开详情/切换选择（行尾星标/我的一天踩过）。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation()),
         palette.accent,
     )
 }
@@ -272,6 +276,9 @@ pub fn button_small(
             .when(plain, |style| {
                 style.child(super::field::control_edge(palette))
             })
+            // 同 `button_face`：小按钮也吞掉按下/点击，防嵌套行冒泡。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(label),
         palette.accent,
     )
@@ -318,6 +325,9 @@ pub fn icon_button(
                     super::icon_motion::hover(&hover_id);
                 }
             })
+            // Argus `button_face`：图标钮同样吞掉按下/点击，行内不冒泡。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(super::icon_motion::moving_icon(
                 id, icon_path, ICON_MD, None,
             )),
@@ -357,6 +367,8 @@ pub fn toolbar_icon_button(
                     super::icon_motion::hover(&hover_id);
                 }
             })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(super::field::control_edge(palette))
             .child(super::icon_motion::moving_icon(
                 id, icon_path, ICON_MD, None,

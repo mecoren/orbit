@@ -41,7 +41,8 @@ pub enum FieldKind {
 pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focused: bool) -> Div {
     let (height, pad) = match kind {
         FieldKind::Boxed => (32., SPACE_TEN),
-        FieldKind::Bare => (36., SPACE_TEN),
+        // Argus widgets.rs 849：裸框水平内边距 11（实心框仍是 10）。
+        FieldKind::Bare => (36., 11.),
     };
     let mut face = div()
         .relative()

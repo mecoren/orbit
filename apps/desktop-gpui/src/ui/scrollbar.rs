@@ -114,6 +114,12 @@ impl Scrollbar {
         self
     }
 
+    /// 滚动器内缩的边框宽度（Argus 菜单滚动条传 1，与卡面 1px 描边对齐）。
+    pub fn border(mut self, width: f32) -> Self {
+        self.border = px(width);
+        self
+    }
+
     fn geometry(&self) -> Option<Geometry> {
         let viewport = self.handle.bounds();
         let border = self.border;

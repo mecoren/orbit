@@ -4316,6 +4316,7 @@ impl SettingsPage {
                     .gap(px(SPACE_SM))
                     .child(crate::ui::select::select_button(
                         p,
+                        cx,
                         "holiday-range-start",
                         SharedString::from(range_start.to_string()),
                         start_options,
@@ -4334,6 +4335,7 @@ impl SettingsPage {
                     )
                     .child(crate::ui::select::select_button(
                         p,
+                        cx,
                         "holiday-range-end",
                         SharedString::from(range_end.to_string()),
                         end_options,
