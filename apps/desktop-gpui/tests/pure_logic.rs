@@ -70,6 +70,74 @@ fn undo_stack_supports_lookup_remove_and_retain() {
     assert_eq!(stack.pop(), Some(3));
 }
 
+/// N2：乐观字段写只有命中排序键/搜索维度才允许整表重投影，其余走行级 patch。
+#[test]
+fn optimistic_patch_classifies_order_sensitive_fields() {
+    let mut content = orbit_gpui::service::empty_task_update();
+    content.description = Some(Some("补充".into()));
+    content.percent_done = Some(40.);
+    content.duration_minutes = Some(Some(45));
+    content.repeat_mode = Some(1);
+    // 开始日期只在按开始时间排序时影响顺序；默认手动档下是纯展示字段。
+    content.start_date = Some(Some(1_700_000_000_000));
+    assert!(!logic::optimistic_patch_touches_order(
+        &content,
+        "",
+        state::SortKey::Manual
+    ));
+    assert!(logic::optimistic_patch_touches_order(
+        &content,
+        "",
+        state::SortKey::Start
+    ));
+
+    for structural in [
+        "done",
+        "due_date",
+        "project_id",
+        "is_favorite",
+        "my_day_date",
+        "position",
+        "priority",
+        "status",
+    ] {
+        let mut input = orbit_gpui::service::empty_task_update();
+        match structural {
+            "done" => input.done = Some(1),
+            "due_date" => input.due_date = Some(Some(1_700_000_000_000)),
+            "project_id" => input.project_id = Some(Some(7)),
+            "is_favorite" => input.is_favorite = Some(1),
+            "my_day_date" => input.my_day_date = Some(Some(1_700_000_000_000)),
+            "position" => input.position = Some(2.),
+            "priority" => input.priority = Some(3),
+            "status" => input.status = Some("doing".into()),
+            _ => unreachable!(),
+        }
+        assert!(
+            logic::optimistic_patch_touches_order(&input, "", state::SortKey::Manual),
+            "{structural} 必须触发重投影"
+        );
+    }
+
+    let mut title = orbit_gpui::service::empty_task_update();
+    title.title = Some("新标题".into());
+    assert!(!logic::optimistic_patch_touches_order(
+        &title,
+        "",
+        state::SortKey::Manual
+    ));
+    assert!(logic::optimistic_patch_touches_order(
+        &title,
+        "",
+        state::SortKey::Title
+    ));
+    assert!(logic::optimistic_patch_touches_order(
+        &title,
+        "关键词",
+        state::SortKey::Manual
+    ));
+}
+
 #[test]
 fn date_utils_day_buckets_are_monotonic() {
     // 跨年边界必须单调（365/366 天拼接曾致错位）。

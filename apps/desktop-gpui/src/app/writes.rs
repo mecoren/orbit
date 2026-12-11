@@ -1562,6 +1562,9 @@ impl OrbitApp {
             return;
         }
         let now = self.now_ms();
+        // N2：只有命中当前排序键/搜索维度的字段才需要整表重投影；其余按 id patch。
+        let order_dirty =
+            logic::optimistic_patch_touches_order(input, &self.keyword, self.prefs.sort_key);
         // P7：只有改变聚合口径的字段才重算计数/逾期边界；标题、描述、优先级、
         // 状态、位置等纯字段写在 50k 库上不再各自触发两趟全表扫描。
         let counts_dirty = input.done.is_some()
@@ -1641,6 +1644,9 @@ impl OrbitApp {
             }
         }
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
+        if !order_dirty {
+            self.patch_rows_content(ids, cx);
+        }
         {
             let now = std::time::Instant::now();
             let mut pending = self.self_events.borrow_mut();

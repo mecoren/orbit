@@ -322,50 +322,48 @@ impl OrbitApp {
         let needs_prefilter =
             conditions.is_some() || has_toolbar_filters || project_scope.is_some();
         // N3：保存筛选/工具栏筛选/项目作用域谓词下推，和可见性/关键词合成一趟扫描。
-        let prefilter = needs_prefilter.then(|| {
-            |task: &TodoTaskListItem| -> bool {
-                if let Some(conditions) = conditions
-                    && !logic::matches_saved_filter(
-                        task,
-                        conditions,
-                        today_zero,
-                        snapshot
-                            .task_label_index
-                            .get(&task.id)
-                            .map(Vec::as_slice)
-                            .unwrap_or(empty_labels.as_slice()),
-                        snapshot.reminder_task_ids.contains(&task.id),
-                        snapshot.attachment_task_ids.contains(&task.id),
-                        snapshot.open_subtask_task_ids.contains(&task.id),
-                    )
-                {
-                    return false;
-                }
-                if has_toolbar_filters {
-                    let status_ok = self.status_filter == 0
-                        || self.status_filter & status_of(&task.status) != 0;
-                    let priority_ok = self
-                        .priority_filter
-                        .is_none_or(|priority| task.priority == priority);
-                    let label_ok = self.label_filter.is_none_or(|label_id| {
-                        snapshot
-                            .task_label_index
-                            .get(&task.id)
-                            .is_some_and(|ids| ids.contains(&label_id))
-                    });
-                    if !(status_ok && priority_ok && label_ok) {
-                        return false;
-                    }
-                }
-                if let Some(scope) = &project_scope
-                    && !task
-                        .project_id
-                        .is_some_and(|project_id| scope.contains(&project_id))
-                {
-                    return false;
-                }
-                true
+        let prefilter = needs_prefilter.then_some(|task: &TodoTaskListItem| -> bool {
+            if let Some(conditions) = conditions
+                && !logic::matches_saved_filter(
+                    task,
+                    conditions,
+                    today_zero,
+                    snapshot
+                        .task_label_index
+                        .get(&task.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(empty_labels.as_slice()),
+                    snapshot.reminder_task_ids.contains(&task.id),
+                    snapshot.attachment_task_ids.contains(&task.id),
+                    snapshot.open_subtask_task_ids.contains(&task.id),
+                )
+            {
+                return false;
             }
+            if has_toolbar_filters {
+                let status_ok =
+                    self.status_filter == 0 || self.status_filter & status_of(&task.status) != 0;
+                let priority_ok = self
+                    .priority_filter
+                    .is_none_or(|priority| task.priority == priority);
+                let label_ok = self.label_filter.is_none_or(|label_id| {
+                    snapshot
+                        .task_label_index
+                        .get(&task.id)
+                        .is_some_and(|ids| ids.contains(&label_id))
+                });
+                if !(status_ok && priority_ok && label_ok) {
+                    return false;
+                }
+            }
+            if let Some(scope) = &project_scope
+                && !task
+                    .project_id
+                    .is_some_and(|project_id| scope.contains(&project_id))
+            {
+                return false;
+            }
+            true
         });
         let rows_selection = match self.selection {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
@@ -429,6 +427,66 @@ impl OrbitApp {
             rows: rows.clone(),
         });
         rows
+    }
+    /// 乐观字段写的行缓存原地 patch（N2）。
+    ///
+    /// 调用方已确认本次写不触及行集合/顺序（`logic::optimistic_patch_touches_order`）；
+    /// 这里只把命中的任务副本与快照对齐，并把缓存代次推进到当前 `snapshot_rev`，
+    /// 下一次 `visible_rows` 直接命中，不再整表过滤+排序。日历/表格的派生模型按
+    /// Rc 身份缓存，patch 前先释放旧引用（惰性重建，避免拿到过期任务副本）。
+    pub(super) fn patch_rows_content(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        // 释放共享 Rc，保证下面的 make_mut 原地修改而不是整表克隆。
+        *self.timeline_cache.borrow_mut() = None;
+        *self.agenda_cache.borrow_mut() = None;
+        self.table_data = None;
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let mut changed: HashMap<i64, &TodoTaskListItem> = HashMap::new();
+        for id in ids {
+            if let Some(index) = self.task_by_id.get(id).copied()
+                && let Some(task) = snapshot.tasks.get(index)
+            {
+                changed.insert(*id, task);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        let mut cache = self.rows_cache.borrow_mut();
+        let Some(cached) = cache.as_mut() else {
+            return;
+        };
+        let tasks = std::rc::Rc::make_mut(&mut cached.tasks);
+        for task in tasks.iter_mut() {
+            if let Some(next) = changed.get(&task.id) {
+                *task = (*next).clone();
+            }
+        }
+        cached.snapshot_rev = self.snapshot_rev;
+        let patched = cached.tasks.clone();
+        drop(cache);
+        // 表格行是独立字段快照：按 id patch 命中行，顺序/尺寸不动。
+        if self.prefs.view_mode == ViewMode::Table
+            && let Some(view) = self.table_view.clone()
+        {
+            let rows: Vec<TodoTaskListItem> = patched
+                .iter()
+                .filter(|task| changed.contains_key(&task.id))
+                .cloned()
+                .collect();
+            view.update(cx, |view, cx| {
+                view.patch_rows(
+                    &rows,
+                    &snapshot.projects,
+                    &snapshot.labels,
+                    &snapshot.task_label_index,
+                    &snapshot.reminder_task_ids,
+                    cx,
+                );
+            });
+            self.table_data = Some(patched);
+        }
     }
     /// 行缓存里的 (任务数, 已完成数)；未命中时先构建缓存。
     pub(super) fn visible_row_counts(&self) -> (i64, i64) {

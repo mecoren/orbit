@@ -4,7 +4,7 @@
 //! 便于单元测试覆盖跨日/逾期/空值排序等边界。
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
-use orbit_core::models::business::TodoTaskListItem;
+use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
 
 use crate::service::local_today_zero;
 use crate::state::{Prefs, QuickView, Selection, SortDir, SortKey};
@@ -89,6 +89,10 @@ impl<T> UndoStack<T> {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     pub fn position(&self, predicate: impl FnMut(&T) -> bool) -> Option<usize> {
@@ -1861,4 +1865,32 @@ pub fn parse_time_unit(raw: &str, max: u32, fallback: u32) -> u32 {
 /// 时分展示：两位补零。
 pub fn format_time_unit(value: u32) -> String {
     format!("{value:02}")
+}
+
+/// 乐观字段写是否触及当前视图的行集合/顺序（N2）。
+///
+/// 只有命中当前排序键（含手动档的 position）或搜索/筛选维度的字段才需要整表
+/// 重投影；描述/进度/时长/重复档等纯展示字段可以按 id 原地 patch 行缓存，
+/// 不再因一次标题描述编辑把 20k/50k 行模型与表格模型全部重建。
+pub fn optimistic_patch_touches_order(
+    input: &TodoTaskUpdateInput,
+    keyword: &str,
+    sort_key: SortKey,
+) -> bool {
+    let structural = input.done.is_some()
+        || input.done_at.is_some()
+        || input.due_date.is_some()
+        || input.project_id.is_some()
+        || input.is_favorite.is_some()
+        || input.my_day_date.is_some()
+        || input.position.is_some()
+        || input.priority.is_some()
+        || input.status.is_some();
+    if structural {
+        return true;
+    }
+    if input.title.is_some() && (!keyword.trim().is_empty() || sort_key == SortKey::Title) {
+        return true;
+    }
+    input.start_date.is_some() && sort_key == SortKey::Start
 }

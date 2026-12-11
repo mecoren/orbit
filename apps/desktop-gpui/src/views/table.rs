@@ -160,6 +160,7 @@ struct HeaderDrag {
 }
 
 /// 渲染行模型：把任务 + 项目映射预计算成只读展示数据，避免每帧查表/格式化。
+#[derive(Clone)]
 struct TableRow {
     id: i64,
     title: SharedString,
@@ -389,6 +390,50 @@ impl TableView {
             .map(|(index, row)| (row.id, index))
             .collect();
         cx.notify();
+    }
+
+    /// 乐观字段写的行级 patch（N2）：只重算命中的 id，行顺序/尺寸/索引不变。
+    ///
+    /// 调用方保证本次写不触及排序键与筛选维度（见
+    /// `logic::optimistic_patch_touches_order`）；新增/删除/重排行仍走 [`Self::set_data`]。
+    pub fn patch_rows(
+        &mut self,
+        tasks: &[TodoTaskListItem],
+        projects: &[TodoProject],
+        labels: &[TodoLabel],
+        task_label_index: &HashMap<i64, Vec<i64>>,
+        reminder_task_ids: &HashSet<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if tasks.is_empty() {
+            return;
+        }
+        let projects = project_map(projects);
+        let labels = label_map(labels);
+        let today_zero = crate::logic::today_zero();
+        let now = chrono::Local::now().timestamp_millis();
+        let rows = Rc::make_mut(&mut self.rows);
+        let mut changed = false;
+        for task in tasks {
+            let Some(&index) = self.row_index.get(&task.id) else {
+                continue;
+            };
+            if let Some(row) = rows.get_mut(index) {
+                *row = build_row(
+                    task,
+                    &projects,
+                    &labels,
+                    task_label_index,
+                    reminder_task_ids,
+                    today_zero,
+                    now,
+                );
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     fn width(&self, column: Column) -> f32 {
@@ -1802,38 +1847,59 @@ fn build_rows(
     tasks
         .iter()
         .map(|task| {
-            let done = task.done != 0;
-            let priority = task.priority.clamp(0, 5) as usize;
-            TableRow {
-                id: task.id,
-                title: SharedString::from(task.title.clone()),
-                done,
-                favorite: task.is_favorite != 0,
-                priority,
-                percent: task.percent_done,
-                project: task.project_id.and_then(|id| projects.get(&id).cloned()),
-                labels: task_label_index
-                    .get(&task.id)
-                    .map(|ids| {
-                        ids.iter()
-                            .filter_map(|id| labels.get(id).cloned())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                due_text: task.due_date.map(format_date),
-                start_text: task.start_date.map(format_date),
-                duration_text: task
-                    .duration_minutes
-                    .filter(|minutes| *minutes > 0)
-                    .map(|minutes| SharedString::from(crate::logic::format_minutes_short(minutes))),
-                overdue: !done && task.due_date.is_some_and(|due| due < now),
-                has_reminder: reminder_task_ids.contains(&task.id),
-                my_day_today: task
-                    .my_day_date
-                    .is_some_and(|day| crate::date_utils::start_of_day(day) == today_zero),
-            }
+            build_row(
+                task,
+                &projects,
+                &labels,
+                task_label_index,
+                reminder_task_ids,
+                today_zero,
+                now,
+            )
         })
         .collect()
+}
+
+/// 单行构建（`set_data` 与增量 `patch_rows` 共用，避免两套字段映射漂移）。
+fn build_row(
+    task: &TodoTaskListItem,
+    projects: &HashMap<i64, (SharedString, Hsla)>,
+    labels: &HashMap<i64, (SharedString, Hsla)>,
+    task_label_index: &HashMap<i64, Vec<i64>>,
+    reminder_task_ids: &HashSet<i64>,
+    today_zero: i64,
+    now: i64,
+) -> TableRow {
+    let done = task.done != 0;
+    let priority = task.priority.clamp(0, 5) as usize;
+    TableRow {
+        id: task.id,
+        title: SharedString::from(task.title.clone()),
+        done,
+        favorite: task.is_favorite != 0,
+        priority,
+        percent: task.percent_done,
+        project: task.project_id.and_then(|id| projects.get(&id).cloned()),
+        labels: task_label_index
+            .get(&task.id)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| labels.get(id).cloned())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        due_text: task.due_date.map(format_date),
+        start_text: task.start_date.map(format_date),
+        duration_text: task
+            .duration_minutes
+            .filter(|minutes| *minutes > 0)
+            .map(|minutes| SharedString::from(crate::logic::format_minutes_short(minutes))),
+        overdue: !done && task.due_date.is_some_and(|due| due < now),
+        has_reminder: reminder_task_ids.contains(&task.id),
+        my_day_today: task
+            .my_day_date
+            .is_some_and(|day| crate::date_utils::start_of_day(day) == today_zero),
+    }
 }
 
 /// 标签 id →（标题，染色）映射，颜色取标签 hex_color，非法值回落中性灰。
