@@ -589,7 +589,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
     let mut card = col()
         .key("filter-editor")
         .w(FILTER_SHEET_WIDTH)
-        .max_h(640.0)
+        .max_h(720.0)
         .padding(SPACE_XXL)
         .gap(SPACE_LG);
     card = card

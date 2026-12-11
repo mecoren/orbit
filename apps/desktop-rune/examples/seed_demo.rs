@@ -188,6 +188,72 @@ async fn seed(dir: PathBuf, count: usize) -> i64 {
         created += 1;
     }
 
+    // 演示标签 / 模板 / 保存筛选器（截图与目检用；已有则跳过）。
+    let has_labels = business_api::list_todo_labels(
+        &pool,
+        &orbit_core::models::business::ListFilter {
+            page: 1,
+            page_size: 500,
+            ..Default::default()
+        },
+    )
+    .await
+    .map(|labels| !labels.is_empty())
+    .unwrap_or(false);
+    if !has_labels {
+        for (title, color) in [
+            ("工作", "#3B82F6"),
+            ("生活", "#F59E0B"),
+            ("紧急", "#EF4444"),
+            ("学习", "#8B5CF6"),
+        ] {
+            let _ = business_api::create_todo_label(
+                &pool,
+                &orbit_core::models::business::TodoLabelCreateInput {
+                    title: title.to_string(),
+                    hex_color: Some(color.to_string()),
+                },
+            )
+            .await;
+        }
+    }
+    let has_templates = orbit_core::api::template_api::list_templates(&pool)
+        .await
+        .map(|items| !items.is_empty())
+        .unwrap_or(false);
+    if !has_templates {
+        let _ = orbit_core::api::template_api::create_template(
+            &pool,
+            &orbit_core::models::business::TodoTemplateCreateInput {
+                name: "周报".to_string(),
+                payload: r#"{"title":"写周报","notes":"整理本周进展","priority":2,"due_offset_days":1,"subtasks":["汇总进展","列出风险"]}"#.to_string(),
+                sort_order: None,
+            },
+        )
+        .await;
+    }
+    let has_filters = orbit_core::api::saved_filter_api::list_saved_filters(&pool)
+        .await
+        .map(|items| !items.is_empty())
+        .unwrap_or(false);
+    if !has_filters {
+        for (name, conditions) in [
+            ("高优先级", r#"{"priority_min":3}"#),
+            ("7 天内到期", r#"{"due_within_days":7}"#),
+            ("仅收藏", r#"{"favorite_only":true}"#),
+        ] {
+            let _ = orbit_core::api::saved_filter_api::create_saved_filter(
+                &pool,
+                &orbit_core::models::business::TodoSavedFilterCreateInput {
+                    name: name.to_string(),
+                    conditions: conditions.to_string(),
+                    sort_order: None,
+                },
+            )
+            .await;
+        }
+    }
+
     // 首条任务补详情演示数据（标签/子任务/评论/提醒），供截图与目检。
     if let Some(task_id) = first_task {
         if let Ok(label) = business_api::create_todo_label(
