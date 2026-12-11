@@ -207,9 +207,19 @@ pub enum Msg {
     PlanDay(Box<Result<orbit_core::api::day_planner_api::DayPlan, String>>),
     /// 统计聚合装载完成。
     Stats(Box<Result<orbit_core::api::stats_api::StatsAggregate, String>>),
+    /// 完成任务（重复任务带下一期截止时间）。
+    CompletedNext {
+        next_due: Option<i64>,
+        snapshot: Box<Snapshot>,
+    },
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
+/// 诊断日志目录（env_logger 文件目标；`logs/orbit.log`）。
+pub fn log_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("logs")
+}
+
 pub fn resolve_data_dir() -> PathBuf {
     if let Some(custom) = std::env::var_os("ORBIT_DATA_DIR") {
         let custom = PathBuf::from(custom);
@@ -486,6 +496,14 @@ pub async fn complete(pool: &SqlitePool, id: i64) -> Result<(), String> {
     orbit_core::api::todo_api::complete_todo_task(pool, id)
         .await
         .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 完成任务并返回下一期（重复任务）的截止时间；普通任务为 None。
+pub async fn complete_with_next(pool: &SqlitePool, id: i64) -> Result<Option<i64>, String> {
+    orbit_core::api::todo_api::complete_todo_task(pool, id)
+        .await
+        .map(|result| result.next_instance.and_then(|task| task.due_date))
         .map_err(|e| e.to_string())
 }
 

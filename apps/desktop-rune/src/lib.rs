@@ -754,6 +754,39 @@ mod tests {
         assert!(rt.find("unlock-page").is_some());
     }
 
+    /// 视图布局偏好：写 rune_settings.json 后原样读回（R-20）。
+    #[test]
+    fn layout_prefs_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("orbit-rune-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut prefs = crate::settings::Prefs {
+            view_mode: Some("table".to_string()),
+            quick_view: Some("week".to_string()),
+            board_group: Some("按标签".to_string()),
+            table_sort: Some("优先级".to_string()),
+            table_widths: Some(vec![78.0, 92.0, 96.0, 104.0, 78.0, 58.0]),
+            table_hidden: Some(vec![false, false, false, false, true, false]),
+            calendar_mode: Some("时间轴".to_string()),
+            calendar_span: Some(3),
+            autostart: Some(true),
+            ..Default::default()
+        };
+        crate::settings::save(&dir, &prefs);
+        let loaded = crate::settings::load(&dir);
+        assert_eq!(loaded.view_mode.as_deref(), Some("table"));
+        assert_eq!(loaded.quick_view.as_deref(), Some("week"));
+        assert_eq!(loaded.board_group.as_deref(), Some("按标签"));
+        assert_eq!(loaded.table_sort.as_deref(), Some("优先级"));
+        assert_eq!(loaded.table_hidden.as_ref().map(|v| v[4]), Some(true));
+        assert_eq!(loaded.calendar_span, Some(3));
+        assert_eq!(loaded.autostart, Some(true));
+        prefs.autostart = Some(false);
+        crate::settings::save(&dir, &prefs);
+        assert_eq!(crate::settings::load(&dir).autostart, Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 日历时间轴档：跨度档、24 小时网格与带时刻任务块。
     #[test]
     fn calendar_timeline_renders_grid_and_blocks() {

@@ -669,9 +669,12 @@ pub struct State {
     pub event_pump_started: bool,
     /// 启动同步只投递一次。
     pub startup_sync_started: bool,
-    /// 窗口尺寸落盘节流（3s，与 GPUI 同口径）。
+    /// 窗口尺寸/布局落盘节流（3s，与 GPUI 同口径）。
     pub last_window_save: f64,
     pub saved_window_size: Option<(f32, f32)>,
+    pub saved_layout_fingerprint: Option<u64>,
+    /// 开机自启（Windows Run / Linux autostart；`--hidden` 启动）。
+    pub autostart: bool,
 
     kit_light: rune_kit::Kit,
     kit_dark: rune_kit::Kit,
@@ -841,6 +844,8 @@ impl Default for State {
             startup_sync_started: false,
             last_window_save: 0.0,
             saved_window_size: None,
+            saved_layout_fingerprint: None,
+            autostart: false,
             kit_light: theme::build_kit(false),
             kit_dark: theme::build_kit(true),
         }
@@ -1199,7 +1204,21 @@ impl State {
         if done {
             self.spawn_write(async move { service::uncomplete(&pool, id).await });
         } else {
-            self.spawn_write(async move { service::complete(&pool, id).await });
+            self.spawn(async move {
+                match service::complete_with_next(&pool, id).await {
+                    Ok(next_due) => {
+                        let snapshot = service::load_snapshot(&pool).await;
+                        match snapshot {
+                            Ok(snapshot) => Msg::CompletedNext {
+                                next_due,
+                                snapshot: Box::new(snapshot),
+                            },
+                            Err(error) => Msg::Error(error),
+                        }
+                    }
+                    Err(error) => Msg::Error(error),
+                }
+            });
         }
     }
 
@@ -4327,6 +4346,12 @@ impl State {
         let _ = rune::open_path(&self.data_dir);
     }
 
+    pub fn open_log_dir(&mut self) {
+        let dir = service::log_dir(&self.data_dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = rune::open_path(&dir);
+    }
+
     // ── 多选批量 ────────────────────────────────────────────────────────────
 
     pub fn toggle_multi(&mut self, id: i64) {
@@ -4780,6 +4805,65 @@ impl State {
         }
     }
 
+    /// 布局指纹：3s tick 只在形态变化时写 rune_settings.json。
+    fn layout_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.view_mode.key().hash(&mut hasher);
+        self.quick.key().hash(&mut hasher);
+        self.board_group.label().hash(&mut hasher);
+        self.table_sort.label().hash(&mut hasher);
+        self.table_widths
+            .iter()
+            .for_each(|width| width.to_bits().hash(&mut hasher));
+        self.table_hidden.hash(&mut hasher);
+        self.calendar_mode.label().hash(&mut hasher);
+        self.calendar_span.hash(&mut hasher);
+        self.autostart.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// 开机自启（Rune login item）：注册时带 `--hidden`，登录后直接收进托盘。
+    pub fn set_autostart(&mut self, enabled: bool) {
+        let options = rune::LoginItemOptions::new()
+            .app_id("cn.wait.orbit")
+            .display_name("循迹")
+            .arg("--hidden");
+        let result = if enabled {
+            rune::login_item::enable_with(&options)
+        } else {
+            rune::login_item::disable_with(&options)
+        };
+        match result {
+            Ok(status) => {
+                let applied = matches!(
+                    status,
+                    rune::LoginItemStatus::Enabled | rune::LoginItemStatus::RequiresApproval
+                );
+                self.autostart = applied;
+                self.settings_message = Some((
+                    true,
+                    format!(
+                        "开机自启：{}",
+                        if applied {
+                            if matches!(status, rune::LoginItemStatus::RequiresApproval) {
+                                "已注册，等待系统批准"
+                            } else {
+                                "已启用（登录后最小化到托盘）"
+                            }
+                        } else {
+                            "已关闭"
+                        }
+                    ),
+                ));
+            }
+            Err(error) => {
+                self.autostart = false;
+                self.settings_message = Some((false, format!("开机自启设置失败：{error}")));
+            }
+        }
+    }
+
     pub fn set_calendar_span(&mut self, span: i64) {
         self.calendar_span = span.clamp(1, 14);
     }
@@ -5000,8 +5084,22 @@ impl State {
                 self.busy = false;
             }
             Msg::Error(error) => {
+                self.push_toast(error.clone(), None, ToastKind::Error, 5.0);
                 self.error = Some(error);
                 self.busy = false;
+            }
+            Msg::CompletedNext { next_due, snapshot } => {
+                self.snapshot = Some(*snapshot);
+                self.busy = false;
+                self.rebuild_rows();
+                if let Some(due) = next_due {
+                    self.push_toast(
+                        format!("已生成下一期：{}", logic::format_local_datetime(due)),
+                        None,
+                        ToastKind::Success,
+                        4.0,
+                    );
+                }
             }
             Msg::Reloading => self.busy = true,
             Msg::Trash(tasks) => {
@@ -5677,6 +5775,65 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.calendar_week_start = prefs.calendar_week_start.unwrap_or(0);
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
+    if let Some(key) = prefs.view_mode.as_deref()
+        && let Some(mode) = ViewMode::ALL.iter().find(|mode| mode.key() == key)
+    {
+        s.view_mode = *mode;
+    }
+    if let Some(key) = prefs.quick_view.as_deref()
+        && let Some(quick) = QuickView::ALL.iter().find(|quick| quick.key() == key)
+    {
+        s.quick = *quick;
+    }
+    if let Some(label) = prefs.board_group.as_deref()
+        && let Some(group) = [
+            BoardGroup::Project,
+            BoardGroup::Label,
+            BoardGroup::Priority,
+            BoardGroup::Due,
+            BoardGroup::Status,
+        ]
+        .into_iter()
+        .find(|group| group.label() == label)
+    {
+        s.board_group = group;
+    }
+    if let Some(label) = prefs.table_sort.as_deref()
+        && let Some(sort) = [
+            TableSort::Manual,
+            TableSort::Due,
+            TableSort::Priority,
+            TableSort::Title,
+        ]
+        .into_iter()
+        .find(|sort| sort.label() == label)
+    {
+        s.table_sort = sort;
+    }
+    if let Some(widths) = prefs.table_widths.as_ref()
+        && widths.len() == 6
+    {
+        for (slot, width) in s.table_widths.iter_mut().zip(widths.iter()) {
+            *slot = width.clamp(48.0, 280.0);
+        }
+    }
+    if let Some(hidden) = prefs.table_hidden.as_ref()
+        && hidden.len() == 6
+        && hidden.iter().any(|hidden| !hidden)
+    {
+        for (slot, hide) in s.table_hidden.iter_mut().zip(hidden.iter()) {
+            *slot = *hide;
+        }
+    }
+    if let Some(label) = prefs.calendar_mode.as_deref()
+        && let Some(mode) = CalendarMode::ALL.iter().find(|mode| mode.label() == label)
+    {
+        s.calendar_mode = *mode;
+    }
+    s.calendar_span = prefs.calendar_span.unwrap_or(7).clamp(1, 14);
+    s.autostart = prefs
+        .autostart
+        .unwrap_or_else(|| matches!(rune::login_item_status(), rune::LoginItemStatus::Enabled));
     s.encrypted = orbit_core::db::lifecycle::has_master_auth(&dir);
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -5716,11 +5873,29 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
             && let Some((raw_w, raw_h)) = window.outer_size()
         {
             let size = (raw_w.round(), raw_h.round());
+            let mut prefs = crate::settings::load(&s.data_dir);
+            let mut dirty = false;
             if size.0 >= 900.0 && size.1 >= 600.0 && s.saved_window_size != Some(size) {
                 s.saved_window_size = Some(size);
-                let mut prefs = crate::settings::load(&s.data_dir);
                 prefs.window_width = Some(size.0);
                 prefs.window_height = Some(size.1);
+                dirty = true;
+            }
+            let fingerprint = s.layout_fingerprint();
+            if s.saved_layout_fingerprint != Some(fingerprint) {
+                s.saved_layout_fingerprint = Some(fingerprint);
+                prefs.view_mode = Some(s.view_mode.key().to_string());
+                prefs.quick_view = Some(s.quick.key().to_string());
+                prefs.board_group = Some(s.board_group.label().to_string());
+                prefs.table_sort = Some(s.table_sort.label().to_string());
+                prefs.table_widths = Some(s.table_widths.to_vec());
+                prefs.table_hidden = Some(s.table_hidden.to_vec());
+                prefs.calendar_mode = Some(s.calendar_mode.label().to_string());
+                prefs.calendar_span = Some(s.calendar_span);
+                prefs.autostart = Some(s.autostart);
+                dirty = true;
+            }
+            if dirty {
                 crate::settings::save(&s.data_dir, &prefs);
             }
         }

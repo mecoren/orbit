@@ -228,6 +228,17 @@ fn appearance_card(s: &State, p: &Palette) -> El {
             ),
             setting_row(
                 p,
+                "开机自启",
+                Some(toggle(
+                    p,
+                    "pref-autostart",
+                    s.autostart,
+                    "开机自启",
+                    |s| s.set_autostart(!s.autostart),
+                )),
+            ),
+            setting_row(
+                p,
                 "本地优先",
                 Some(
                     text("无账号 · 无遥测 · 端到端加密")
@@ -2417,6 +2428,13 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "打开",
         |s: &mut State| s.open_data_dir(),
     ));
+    rows.push(action_row(
+        p,
+        "诊断日志",
+        "logs/orbit.log（env_logger 文件目标）",
+        "打开日志目录",
+        |s: &mut State| s.open_log_dir(),
+    ));
     settings_card(p, "诊断", "本地库读数与维护（只读聚合）", rows)
 }
 
@@ -2540,6 +2558,15 @@ fn about_card(p: &Palette) -> El {
             Some(info_text(p, "与 Tauri / GPUI 壳共用".to_string())),
         ),
     ];
+    rows.push(action_row_tx(
+        p,
+        "检查更新",
+        "打开发布页（应用内签名更新链仍由 Tauri 壳承担）",
+        "打开",
+        |_s: &mut State, tx: &mut rune::Tx| {
+            let _ = tx.open_url_redacted("https://github.com/mecoren/orbit/releases");
+        },
+    ));
     for version in versions.iter().take(6) {
         rows.push(setting_row(
             p,

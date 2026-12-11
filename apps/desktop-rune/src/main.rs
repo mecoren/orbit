@@ -10,7 +10,7 @@ use orbit_rune::{desktop_spec, state::State};
 use rune::{App, ColorScheme, Titlebar, WindowBackdrop, WindowOptions};
 
 fn main() {
-    let _ = env_logger::try_init();
+    init_logging();
     rune::set_app_id("cn.wait.orbit");
     // 单实例：后启动的进程把链接/激活转交给已运行实例后退出。
     if !rune::single_instance("cn.wait.orbit") {
@@ -43,10 +43,15 @@ fn main() {
         .settle_ready(std::time::Duration::from_secs(20), |s: &State| {
             !matches!(s.boot, orbit_rune::state::Boot::Checking)
         });
+    // 开机自启带 `--hidden`：窗口创建即隐藏，只留托盘。
+    let hidden = std::env::args().any(|arg| arg == "--hidden");
+    let mut window_options = WindowOptions::default().transparent(!opaque);
+    if hidden {
+        window_options = window_options.visible(false);
+    }
+    app = app.window_options(window_options);
     if !opaque {
-        app = app
-            .window_options(WindowOptions::default().transparent(true))
-            .window_backdrop(WindowBackdrop::Mica);
+        app = app.window_backdrop(WindowBackdrop::Mica);
     }
 
     // 托盘：新建任务 / 显示 / 隐藏 / 退出；图标为品牌强调色圆形。
@@ -90,6 +95,23 @@ fn main() {
     let _tray = tray;
 
     app.run();
+}
+
+/// 日志：写数据目录 `logs/orbit.log`（诊断分区可打开）；不可写时退 stderr。
+fn init_logging() {
+    let dir = orbit_rune::service::log_dir(&orbit_rune::service::resolve_data_dir());
+    let _ = std::fs::create_dir_all(&dir);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("orbit.log"));
+    if let Ok(file) = file {
+        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+            .target(env_logger::Target::Pipe(Box::new(file)))
+            .try_init();
+    } else {
+        let _ = env_logger::try_init();
+    }
 }
 
 /// 全局热键处理：唤起主窗并聚焦快速添加输入框。

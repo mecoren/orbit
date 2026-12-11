@@ -38,6 +38,27 @@ pub struct Prefs {
     pub window_width: Option<f32>,
     #[serde(default)]
     pub window_height: Option<f32>,
+    /// 视图布局（R-20）：视图档 / 快捷视图 / 看板分组 / 表格排序/列宽/显隐 /
+    /// 日历档与跨度；启动恢复上次形态。
+    #[serde(default)]
+    pub view_mode: Option<String>,
+    #[serde(default)]
+    pub quick_view: Option<String>,
+    #[serde(default)]
+    pub board_group: Option<String>,
+    #[serde(default)]
+    pub table_sort: Option<String>,
+    #[serde(default)]
+    pub table_widths: Option<Vec<f32>>,
+    #[serde(default)]
+    pub table_hidden: Option<Vec<bool>>,
+    #[serde(default)]
+    pub calendar_mode: Option<String>,
+    #[serde(default)]
+    pub calendar_span: Option<i64>,
+    /// 开机自启（Rune login item，带 `--hidden`）。
+    #[serde(default)]
+    pub autostart: Option<bool>,
 }
 
 pub fn path(data_dir: &Path) -> PathBuf {
