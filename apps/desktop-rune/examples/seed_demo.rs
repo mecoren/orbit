@@ -147,7 +147,10 @@ async fn seed(dir: PathBuf, count: usize) -> i64 {
             &TodoTaskCreateInput {
                 title,
                 description: if i % 4 == 0 {
-                    Some("演示用描述：这个任务带说明。".to_string())
+                    Some(
+                        "## 背景\n演示用描述：支持 **粗体**、*斜体*、`行内代码` 与 ~~删除线~~。\n\n- 列表项一\n- [x] 已完成项\n\n> 引用一段说明\n\n```rust\nlet done = true;\n```\n\n---\n[链接](https://example.com)"
+                            .to_string(),
+                    )
                 } else {
                     None
                 },

@@ -583,21 +583,50 @@ fn project_pick_row(
 }
 
 fn description(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
-    col()
+    let empty = s.detail_desc.text.trim().is_empty();
+    let mut section = col()
         .key("detail-description")
         .w_full()
         .gap(SPACE_SM)
-        .child(section_title(p, &icons::SQUARE_PEN, "描述", None))
-        .child(
+        .child(section_title(
+            p,
+            &icons::SQUARE_PEN,
+            "描述",
+            Some(("detail-desc-edit", "编辑", |s: &mut State| {
+                s.detail_desc_editing = true
+            })),
+        ));
+    if s.detail_desc_editing || empty {
+        section = section.child(
             TextArea::new(&s.detail_desc)
                 .plain()
                 .width(None)
                 .rows(4)
-                .placeholder("补充说明…")
+                .placeholder("补充说明…（支持 Markdown：**粗体**、列表、`代码`）")
                 .on_edit(|s: &mut State| &mut s.detail_desc)
-                .on_blur(|s: &mut State, _| s.save_detail())
+                .on_blur(|s: &mut State, _| {
+                    s.save_detail();
+                    s.detail_desc_editing = false;
+                })
                 .build(kit),
-        )
+        );
+    } else {
+        section = section.child(
+            el().key("detail-desc-preview")
+                .w_full()
+                .px(SPACE_SM)
+                .py(SPACE_XS)
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(|s: &mut State| s.detail_desc_editing = true)
+                .child(crate::views::markdown::render(
+                    &s.detail_desc.text,
+                    p,
+                    theme::FONT_SM,
+                )),
+        );
+    }
+    section
 }
 
 fn labels_section(

@@ -6,6 +6,7 @@ pub mod date_picker;
 pub mod detail;
 pub mod dialogs;
 pub mod list;
+pub mod markdown;
 pub mod matrix;
 pub mod review;
 pub mod settings;

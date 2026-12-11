@@ -609,6 +609,8 @@ pub struct State {
     pub review_message: Option<String>,
     pub detail_title: TextEdit,
     pub detail_desc: TextEdit,
+    /// 描述编辑态：false 时渲染 Markdown 预览，点击预览进入编辑。
+    pub detail_desc_editing: bool,
     /// 详情面板的关联输入与按需装载结果。
     pub subtask_input: TextEdit,
     pub comment_input: TextEdit,
@@ -838,6 +840,7 @@ impl Default for State {
             review_message: None,
             detail_title: TextEdit::new(""),
             detail_desc: TextEdit::new(""),
+            detail_desc_editing: false,
             subtask_input: TextEdit::new(""),
             comment_input: TextEdit::new(""),
             label_input: TextEdit::new(""),
@@ -2840,6 +2843,7 @@ impl State {
         let description = task.description.clone().unwrap_or_default();
         self.detail_title = TextEdit::new(title);
         self.detail_desc = TextEdit::new(description);
+        self.detail_desc_editing = false;
         self.subtask_input = TextEdit::new("");
         self.comment_input = TextEdit::new("");
         self.label_input = TextEdit::new("");
@@ -2854,6 +2858,22 @@ impl State {
         self.selected = Some(id);
         self.detail_open = true;
         self.load_detail(id);
+    }
+
+    /// 详情装载结果应用：非编辑态同步描述文本（列表模型不带 description）。
+    fn apply_detail_data(&mut self, data: service::DetailData) {
+        if self.selected != Some(data.task_id) {
+            return;
+        }
+        if !self.detail_desc_editing
+            && let Some(detail) = &data.detail
+        {
+            let description = detail.task.description.clone().unwrap_or_default();
+            if self.detail_desc.text != description {
+                self.detail_desc = TextEdit::new(description);
+            }
+        }
+        self.detail_data = Some(data);
     }
 
     /// 装载当前详情（切换任务时丢弃旧结果由 apply 校验 task_id）。
@@ -6085,16 +6105,12 @@ impl State {
                 self.busy = false;
             }
             Msg::Detail(data) => {
-                if self.selected == Some(data.task_id) {
-                    self.detail_data = Some(*data);
-                }
+                self.apply_detail_data(*data);
                 self.detail_loading = false;
                 self.busy = false;
             }
             Msg::DetailAndSnapshot { data, snapshot } => {
-                if self.selected == Some(data.task_id) {
-                    self.detail_data = Some(*data);
-                }
+                self.apply_detail_data(*data);
                 self.snapshot = Some(*snapshot);
                 self.detail_loading = false;
                 self.busy = false;
