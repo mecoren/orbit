@@ -3258,10 +3258,8 @@ impl OrbitApp {
         let current = self
             .cursor
             .and_then(|cursor| nav.order.get(&cursor).copied());
-        let next = match current {
-            Some(index) => (index as isize + delta).clamp(0, nav.ids.len() as isize - 1) as usize,
-            None if delta >= 0 => 0,
-            None => nav.ids.len() - 1,
+        let Some(next) = logic::next_cursor_index(current, nav.ids.len(), delta) else {
+            return;
         };
         self.cursor = Some(nav.ids[next]);
         self.scroll_cursor_into_view();

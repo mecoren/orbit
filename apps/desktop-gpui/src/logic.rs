@@ -45,6 +45,20 @@ pub const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// 本地时区「今天零点」（毫秒）。
+/// 键盘光标单步移动（列表 j/k、PgUp/PgDn、Home/End 共用）。
+///
+/// 空列表返回 None；无光标时向后再按落在首行、向前落在末行。
+pub fn next_cursor_index(current: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match current {
+        Some(index) => Some((index as isize + delta).clamp(0, len as isize - 1) as usize),
+        None if delta >= 0 => Some(0),
+        None => Some(len - 1),
+    }
+}
+
 pub fn today_zero() -> i64 {
     local_today_zero()
 }
@@ -670,6 +684,17 @@ mod tests {
             created_at: 1_000 + id,
             updated_at: 1_000 + id,
         }
+    }
+
+    #[test]
+    fn cursor_step_clamps_and_initializes_edges() {
+        assert_eq!(next_cursor_index(None, 0, 1), None);
+        assert_eq!(next_cursor_index(None, 3, 1), Some(0));
+        assert_eq!(next_cursor_index(None, 3, -1), Some(2));
+        assert_eq!(next_cursor_index(Some(0), 3, -1), Some(0));
+        assert_eq!(next_cursor_index(Some(2), 3, 1), Some(2));
+        assert_eq!(next_cursor_index(Some(1), 5, 10), Some(4));
+        assert_eq!(next_cursor_index(Some(4), 5, -10), Some(0));
     }
 
     #[test]
