@@ -298,6 +298,8 @@ fn list_body(s: &State, p: &Palette) -> El {
             |s: &State, i| row_key(s, i),
             move |s: &State, i| build_row(s, i, &p),
         )
+        // 行表未变时跳过全行 key 重算（50k 下每次 view 提交省 5 万次 format）。
+        .virtual_rows_version(s.rows_gen)
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
             if s.list_visible != next {

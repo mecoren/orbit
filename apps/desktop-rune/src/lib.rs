@@ -1160,6 +1160,30 @@ mod tests {
         }
     }
 
+    /// 可见索引缓存随筛选更新，行表代次只增（虚拟行 version 的失效依据）。
+    #[test]
+    fn visible_indices_cache_tracks_filters_and_generation() {
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![
+                task_item(1, "A", 0),
+                task_item(2, "B", 0),
+                task_item(3, "C", 1),
+            ],
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        assert_eq!(state.visible_task_indices(), &[0, 1, 2]);
+        let generation = state.rows_gen;
+        state.status_filter = 2;
+        state.rebuild_rows();
+        // 索引域 = 预过滤后的 task_refs 位置（任务 3 变成唯一元素）。
+        assert_eq!(state.visible_task_indices(), &[0], "已完成筛选");
+        assert!(state.rows_gen > generation, "行表代次递增");
+    }
+
     /// 全局排序与快捷筛选：标题升序 + 状态筛选只留对应行。
     #[test]
     fn global_sort_and_filters_shape_visible_rows() {

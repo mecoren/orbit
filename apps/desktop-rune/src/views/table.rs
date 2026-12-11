@@ -14,7 +14,7 @@ use crate::ui::widgets::{self, NONE};
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
     // 表格消费过滤后的可见任务集（不含列表分组折叠，PAR-19）。
-    let indices = s.visible_task_indices();
+    let indices = s.visible_task_indices().to_vec();
     let count = indices.len();
     let rows = col()
         .key("table-rows")
@@ -32,6 +32,7 @@ pub fn render(s: &State, p: &Palette) -> El {
             },
             move |s: &State, i| table_row(s, indices[i], &palette),
         )
+        .virtual_rows_version(s.rows_gen)
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
             if s.table_visible != next {

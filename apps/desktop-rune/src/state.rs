@@ -728,6 +728,10 @@ pub struct State {
     pub snapshot: Option<Snapshot>,
     pub task_refs: Vec<TaskRef>,
     pub rows: Vec<ListRow>,
+    /// 行表代次：list/table 的 `virtual_rows_version` 用它跳过全行重键。
+    pub rows_gen: u64,
+    /// 预过滤后的可见任务索引（rebuild_rows 一次算好，四视图共享）。
+    pub visible_indices: Vec<usize>,
     /// 当前过滤后的可见任务数/完成数（头卡 O(1)，不逐帧扫 20k 行）。
     pub visible_tasks: usize,
     pub visible_done: usize,
@@ -937,6 +941,8 @@ impl Default for State {
             snapshot: None,
             task_refs: Vec::new(),
             rows: Vec::new(),
+            rows_gen: 0,
+            visible_indices: Vec::new(),
             visible_tasks: 0,
             visible_done: 0,
             selected: None,
@@ -1075,7 +1081,20 @@ impl State {
                 sort_desc: self.table_sort_desc,
             },
         );
+        self.visible_indices.clear();
+        {
+            let mut seen = vec![false; self.task_refs.len()];
+            for row in &rows {
+                if let ListRow::Task(index) = row
+                    && !seen[*index]
+                {
+                    seen[*index] = true;
+                    self.visible_indices.push(*index);
+                }
+            }
+        }
         self.rows = logic::apply_collapsed(&rows, &self.collapsed);
+        self.rows_gen = self.rows_gen.wrapping_add(1);
         self.visible_tasks = 0;
         self.visible_done = 0;
         for row in &self.rows {
@@ -1102,30 +1121,9 @@ impl State {
 
     /// 当前快捷视图/项目/关键字/隐藏已完成过滤后的任务索引（不应用分组折叠）。
     ///
-    /// 看板/日历/四象限/表格共用：它们不消费列表的扁平行序，但必须与列表
-    /// 看到同一份可见任务集（PAR-01/PAR-19）。
-    pub fn visible_task_indices(&self) -> Vec<usize> {
-        let keyword = self.search.text.trim().to_lowercase();
-        let rows = logic::build_rows(
-            &self.task_refs,
-            ListQuery {
-                view: self.quick,
-                today: logic::local_today_zero(),
-                now: logic::now_ms(),
-                hide_completed: self.hide_completed,
-                keyword: &keyword,
-                project: None,
-                sort: self.table_sort,
-                sort_desc: self.table_sort_desc,
-            },
-        );
-        let mut seen = std::collections::HashSet::new();
-        rows.into_iter()
-            .filter_map(|row| match row {
-                ListRow::Task(index) if seen.insert(index) => Some(index),
-                _ => None,
-            })
-            .collect()
+    /// 看板/日历/四象限/表格共用；`rebuild_rows` 已算好缓存，读取 O(1)。
+    pub fn visible_task_indices(&self) -> &[usize] {
+        &self.visible_indices
     }
 
     /// 列表键盘导航：j/k/↑↓/Home/End/PgUp/PgDn 移动光标并滚动到可视区。
@@ -1302,6 +1300,7 @@ impl State {
                 },
             );
             self.rows = logic::apply_collapsed(&rows, &self.collapsed);
+            self.rows_gen = self.rows_gen.wrapping_add(1);
             let _ = snapshot;
         }
     }
@@ -1409,15 +1408,16 @@ impl State {
     }
 
     fn task(&self, id: i64) -> Option<&orbit_core::models::business::TodoTaskListItem> {
-        self.snapshot.as_ref()?.tasks.iter().find(|t| t.id == id)
+        let snapshot = self.snapshot.as_ref()?;
+        snapshot
+            .task_by_id
+            .get(&id)
+            .and_then(|index| snapshot.tasks.get(*index))
     }
 
     fn task_mut(&mut self, id: i64) -> Option<&mut orbit_core::models::business::TodoTaskListItem> {
-        self.snapshot
-            .as_mut()?
-            .tasks
-            .iter_mut()
-            .find(|t| t.id == id)
+        let index = *self.snapshot.as_ref()?.task_by_id.get(&id)?;
+        self.snapshot.as_mut()?.tasks.get_mut(index)
     }
 
     pub fn toggle_complete(&mut self, id: i64) {
@@ -6153,11 +6153,15 @@ impl State {
                 self.rebuild_rows();
             }
             Msg::DbChanged(at) => {
-                // 显式重拉已在该事件到达之后开始 → 这次写入已被快照覆盖。
-                if !self
-                    .last_reload_started
-                    .is_some_and(|started| started >= at)
-                {
+                // 自写事件抑制：写路径在同一批次里自带快照重拉（spawn_write 写完
+                // 立即 load_snapshot），事件经 250ms 合并后才到；以 1s 窗口把这类
+                // 自写事件视为已覆盖，避免「一次写 = 两次 50k 全量 reload」。
+                let covered = self.last_reload_started.is_some_and(|started| {
+                    started
+                        .checked_add(std::time::Duration::from_secs(1))
+                        .is_some_and(|window| window >= at)
+                });
+                if !covered {
                     self.reload();
                 }
             }

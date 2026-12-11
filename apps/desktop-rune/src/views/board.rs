@@ -167,7 +167,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 color: p.faint,
                 items: Vec::new(),
             });
-            for idx in s.visible_task_indices() {
+            for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 if task.done {
                     continue;
@@ -203,7 +203,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 color: p.faint,
                 items: Vec::new(),
             });
-            for idx in s.visible_task_indices() {
+            for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 if task.done {
                     continue;
@@ -237,7 +237,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     items: Vec::new(),
                 })
                 .collect();
-            for idx in s.visible_task_indices() {
+            for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 if task.done {
                     continue;
@@ -271,7 +271,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 items: Vec::new(),
             })
             .collect();
-            for idx in s.visible_task_indices() {
+            for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 if task.done {
                     continue;
@@ -309,7 +309,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     items: Vec::new(),
                 },
             ];
-            for idx in s.visible_task_indices() {
+            for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 let slot = if task.done {
                     2

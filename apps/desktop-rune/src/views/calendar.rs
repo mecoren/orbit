@@ -929,7 +929,7 @@ fn weekday_names(week_start: u8) -> [&'static str; 7] {
 
 fn tasks_by_day(s: &State) -> std::collections::HashMap<i64, Vec<usize>> {
     let mut by_day: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
-    for idx in s.visible_task_indices() {
+    for &idx in s.visible_task_indices() {
         let Some(due) = s.task_refs[idx].due else {
             continue;
         };
