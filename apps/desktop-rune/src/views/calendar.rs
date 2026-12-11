@@ -27,6 +27,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .key("calendar-card")
         .grow(1.0)
         .h_full()
+        .min_h(0.0)
         .child(header)
         .child(body)
 }
@@ -54,7 +55,12 @@ fn header(s: &State, p: &Palette) -> El {
                 .border(if on { 1.0 } else { 0.0 }, if on { p.stroke } else { NONE })
                 .hover(p.hover)
                 .press(p.press)
-                .on_press(move |s: &mut State| s.calendar_mode = mode)
+                .on_press(move |s: &mut State| {
+                    s.calendar_mode = mode;
+                    if mode == CalendarMode::Timeline && s.timeline_scroll <= 0.0 {
+                        s.timeline_scroll = 7.0 * 48.0; // 默认从 07:00 起看
+                    }
+                })
                 .child(text(mode.label()).font(theme::TEXT_SMALL).color(if on {
                     p.ink
                 } else {
@@ -102,6 +108,7 @@ fn header(s: &State, p: &Palette) -> El {
                     s.calendar_month = 0;
                     s.calendar_week_offset = 0;
                     s.calendar_year = 0;
+                    s.timeline_scroll = 7.0 * 48.0;
                 })
                 .child(text("今天").font(theme::TEXT_XS).color(p.muted)),
         )
@@ -451,7 +458,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .px(SPACE_XS)
                     .py(1.0)
                     .radius(3.0)
-                    .fill(p.accent_soft())
+                    .fill(widgets::selection_fill(p))
                     .border_sides([0.0, 0.0, 0.0, 2.0], p.accent)
                     .hover(p.accent_on_control())
                     .on_press(move |s: &mut State| s.open_detail(task_id))
@@ -465,21 +472,44 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         }
         grid = grid.child(column);
     }
-    let scroll = col()
+    // 自绘滚动：Rune 的 .scroll() 在嵌套 grow 链里解析为 0 高（a11y 探针实测），
+    // 24h 网格改为「定高视口 + 负偏移内容 + clip」，wheel 直接写偏移。
+    let viewport_h = (s.viewport_h - 184.0).max(300.0);
+    let content_h = 24.0 * HOUR_PX;
+    let max_scroll = (content_h - viewport_h).max(0.0);
+    let offset = s.timeline_scroll.clamp(0.0, max_scroll);
+    let mut viewport = col()
         .key("cal-timeline-scroll")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
-        .child(grid);
+        .h(viewport_h)
+        .clip_rounded(0.0)
+        .on_wheel(move |s: &mut State, event: rune::WheelEvent, _| {
+            s.timeline_scroll = (s.timeline_scroll - event.dy).clamp(0.0, max_scroll);
+            true
+        })
+        .child(
+            col()
+                .key("cal-timeline-content")
+                .absolute(0.0, -offset)
+                .w_full()
+                .h(content_h)
+                .child(grid),
+        );
+    if max_scroll > 0.0 {
+        let thumb_h = (viewport_h * viewport_h / content_h).max(24.0);
+        let thumb_y = offset / max_scroll * (viewport_h - thumb_h);
+        viewport = viewport.child(
+            el().absolute(-6.0, thumb_y)
+                .size(4.0, thumb_h)
+                .radius(2.0)
+                .fill(p.scroll_thumb),
+        );
+    }
     col()
         .key("cal-timeline-body")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
         .child(span_row)
-        .child(scroll)
+        .child(viewport)
 }
 
 // ── 议程 ────────────────────────────────────────────────────────────────────

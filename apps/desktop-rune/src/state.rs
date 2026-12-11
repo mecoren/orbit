@@ -498,6 +498,10 @@ pub struct State {
     pub search_pending: Option<std::time::Instant>,
     /// 单调动画秒（spinner 等连续动画的相位源；poll 每帧更新）。
     pub anim_t: f64,
+    /// 最近一帧窗口外层高度（时间轴等定高滚动区用；poll 更新）。
+    pub viewport_h: f32,
+    /// 时间轴纵向偏移（自绘滚动：0..24h 网格高 - 视口高）。
+    pub timeline_scroll: f32,
     pub quick_add: TextEdit,
     pub password: TextEdit,
     /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务。
@@ -706,6 +710,8 @@ impl Default for State {
             search_generation: 0,
             search_pending: None,
             anim_t: 0.0,
+            viewport_h: 832.0,
+            timeline_scroll: 0.0,
             quick_add: TextEdit::new(""),
             password: TextEdit::new(""),
             create_open: false,
@@ -5958,6 +5964,11 @@ pub fn setup(s: &mut State, waker: Waker) {
 pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     s.anim_t = t;
+    if let Some(window) = crate::WINDOW.get()
+        && let Some((_, height)) = window.outer_size()
+    {
+        s.viewport_h = height;
+    }
     // 加载期连续动画（环形 spinner）：每帧重提交。
     if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {
         tx.request_poll();
