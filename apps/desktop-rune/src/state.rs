@@ -512,6 +512,16 @@ pub struct State {
     pub sync_skip_tls: bool,
     pub sync_auto_sync: bool,
     pub sync_upload_cloud: bool,
+    /// 同步密钥换密 / 恢复面板（密钥包导入、rekey、v1→v2 升级）。
+    pub sync_old_password: TextEdit,
+    pub sync_new_password: TextEdit,
+    pub sync_rekey_confirm: bool,
+    pub sync_upgrade_confirm: bool,
+    pub sync_key_mismatch: bool,
+    pub sync_bundle_pending: Option<(String, String)>,
+    pub sync_bundle_password: TextEdit,
+    pub sync_bundle_force: bool,
+    pub sync_recovery_message: Option<String>,
     pub backup_path: TextEdit,
     pub master_old: TextEdit,
     pub master_new: TextEdit,
@@ -677,6 +687,15 @@ impl Default for State {
             sync_skip_tls: false,
             sync_auto_sync: false,
             sync_upload_cloud: false,
+            sync_old_password: TextEdit::new(""),
+            sync_new_password: TextEdit::new(""),
+            sync_rekey_confirm: false,
+            sync_upgrade_confirm: false,
+            sync_key_mismatch: false,
+            sync_bundle_pending: None,
+            sync_bundle_password: TextEdit::new(""),
+            sync_bundle_force: false,
+            sync_recovery_message: None,
             backup_path: TextEdit::new(""),
             master_old: TextEdit::new(""),
             master_new: TextEdit::new(""),
@@ -2602,9 +2621,191 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
+        self.spawn(async move {
+            let result = async {
+                let engine = service::sync_engine(&pool, &data_dir)?;
+                service::run_sync(&engine, &record, &data_dir).await
+            }
+            .await;
+            match result {
+                Ok(message) => Msg::Operation { ok: true, message },
+                Err(error) => {
+                    let key_mismatch = error.contains("[key_mismatch]");
+                    Msg::SyncOutcome {
+                        message: error,
+                        key_mismatch,
+                    }
+                }
+            }
+        });
+    }
+
+    // ── 同步密钥恢复（换密 / 密钥包 / rekey / v1→v2） ─────────────────────────
+
+    pub fn open_sync_recovery(&mut self) {
+        self.sync_key_mismatch = true;
+        self.sync_recovery_message = None;
+    }
+
+    pub fn close_sync_recovery(&mut self) {
+        self.sync_key_mismatch = false;
+        self.sync_recovery_message = None;
+        self.sync_bundle_pending = None;
+        self.sync_bundle_force = false;
+    }
+
+    /// 导出密钥包（JSON，不含明文密码）：原生保存对话框。
+    pub fn export_sync_bundle(&mut self, tx: &mut rune::Tx) {
+        let dir = self.data_dir.clone();
+        let name = format!(
+            "orbit-crypto-bundle-{}.json",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        tx.save_file(
+            rune::FileDialogOptions {
+                title: "导出同步密钥包".into(),
+                file_name: Some(name),
+                filters: vec![("JSON".into(), vec!["json".into()])],
+                ..Default::default()
+            },
+            move |s: &mut State, result, _| match result {
+                Ok(Some(path)) => match service::sync_export_bundle_json(&dir) {
+                    Ok(json) => {
+                        if let Err(error) = std::fs::write(&path, json) {
+                            s.fail_operation(format!("写入密钥包失败：{error}"));
+                        } else {
+                            s.settings_message =
+                                Some((true, format!("密钥包已导出 → {}", path.display())));
+                        }
+                    }
+                    Err(error) => s.fail_operation(error),
+                },
+                Ok(None) => {}
+                Err(error) => s.fail_operation(format!("保存对话框不可用：{error}")),
+            },
+        );
+    }
+
+    /// 选择密钥包（JSON）：读入内存，等待输入同步密码后导入。
+    pub fn pick_sync_bundle(&mut self, tx: &mut rune::Tx) {
+        tx.open_file(
+            rune::FileDialogOptions {
+                title: "导入同步密钥包".into(),
+                filters: vec![("JSON".into(), vec!["json".into()])],
+                ..Default::default()
+            },
+            |s: &mut State, result, _| match result {
+                Ok(Some(path)) => match std::fs::read_to_string(&path) {
+                    Ok(json) => {
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "密钥包".to_string());
+                        s.sync_bundle_pending = Some((name.clone(), json));
+                        s.sync_bundle_force = false;
+                        s.sync_recovery_message =
+                            Some(format!("已选择「{name}」，输入同步密码后导入"));
+                    }
+                    Err(error) => {
+                        s.sync_recovery_message = Some(format!("读取密钥包失败：{error}"));
+                    }
+                },
+                Ok(None) => {}
+                Err(error) => {
+                    s.sync_recovery_message = Some(format!("打开文件失败：{error}"));
+                }
+            },
+        );
+    }
+
+    /// 导入已选密钥包；本地元数据不一致时先提示「强制覆盖」，再次点击才带 force。
+    pub fn import_sync_bundle(&mut self) {
+        let Some((name, json)) = self.sync_bundle_pending.clone() else {
+            self.sync_recovery_message = Some("请先选择密钥包".to_string());
+            return;
+        };
+        let password = self.sync_bundle_password.text.clone();
+        if password.is_empty() {
+            self.sync_recovery_message = Some("请输入同步密码".to_string());
+            return;
+        }
+        let dir = self.data_dir.clone();
+        let force = self.sync_bundle_force;
+        self.spawn(async move {
+            match service::sync_import_bundle_json(&dir, &json, &password, force) {
+                Ok(()) => Msg::SyncRecovered(format!("密钥包「{name}」已导入并解锁")),
+                Err(error) => Msg::SyncOutcome {
+                    message: error,
+                    key_mismatch: true,
+                },
+            }
+        });
+    }
+
+    /// 确认「以本机为准」：全量重加密云端（云端独有数据会被覆盖丢弃）。
+    pub fn rekey_cloud(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(record) = self
+            .settings_data
+            .as_ref()
+            .and_then(|d| d.sync_config.clone())
+        else {
+            self.sync_recovery_message = Some("请先保存同步配置".to_string());
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.sync_rekey_confirm = false;
         self.spawn_operation(async move {
             let engine = service::sync_engine(&pool, &data_dir)?;
-            service::run_sync(&engine, &record, &data_dir).await
+            service::sync_rekey(&engine, &record, &data_dir).await
+        });
+    }
+
+    /// v1 → v2 升级：校验密码后改为确定性派生，并紧接着全量重加密云端。
+    pub fn upgrade_sync_v2(&mut self) {
+        let password = self.sync_crypto_password.text.clone();
+        if password.is_empty() {
+            self.settings_message = Some((false, "请先填写同步密码".to_string()));
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(record) = self
+            .settings_data
+            .as_ref()
+            .and_then(|d| d.sync_config.clone())
+        else {
+            self.settings_message = Some((false, "升级后需要重传云端：尚未配置云同步".to_string()));
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.sync_upgrade_confirm = false;
+        self.spawn_operation(async move {
+            service::sync_upgrade_v2(&data_dir, &password)?;
+            let engine = service::sync_engine(&pool, &data_dir)?;
+            let summary = service::sync_rekey(&engine, &record, &data_dir).await?;
+            Ok(format!("已升级到 v2 并重传云端。{summary}"))
+        });
+    }
+
+    /// 修改同步密码（v1 只重包装；v2 改密 + 全量重传，失败自动回滚）。
+    pub fn change_sync_password(&mut self) {
+        let old = self.sync_old_password.text.clone();
+        let new = self.sync_new_password.text.clone();
+        if old.is_empty() || new.len() < 6 {
+            self.settings_message = Some((false, "请填写当前密码与至少 6 位的新密码".to_string()));
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn_operation(async move {
+            let engine = service::sync_engine(&pool, &data_dir)?;
+            service::sync_change_password(&pool, &engine, &data_dir, &old, &new).await
         });
     }
 
@@ -3350,9 +3551,14 @@ impl State {
             return;
         };
         let dir = self.data_dir.clone();
-        self.spawn_operation(async move {
-            service::setup_master_password(&pool, &dir, &password).await?;
-            Ok("主密码已设置，请重启应用后使用新密码解锁".to_string())
+        self.spawn(async move {
+            if let Err(error) = service::setup_master_password(&pool, &dir, &password).await {
+                return Msg::Error(error);
+            }
+            match service::boot_dir(dir).await {
+                Ok(outcome) => Msg::Reboot(Box::new(outcome)),
+                Err(error) => Msg::Error(error),
+            }
         });
     }
 
@@ -3377,9 +3583,14 @@ impl State {
             return;
         };
         let dir = self.data_dir.clone();
-        self.spawn_operation(async move {
-            service::clear_master_password(&pool, &dir, &password).await?;
-            Ok("主密码已清除，请重启应用（数据库将回到明文库）".to_string())
+        self.spawn(async move {
+            if let Err(error) = service::clear_master_password(&pool, &dir, &password).await {
+                return Msg::Error(error);
+            }
+            match service::boot_dir(dir).await {
+                Ok(outcome) => Msg::Reboot(Box::new(outcome)),
+                Err(error) => Msg::Error(error),
+            }
         });
     }
 
@@ -4391,6 +4602,53 @@ impl State {
                     Err(error) => {
                         self.csv_import.error = Some(error.clone());
                         self.settings_message = Some((false, error));
+                    }
+                }
+            }
+            Msg::SyncOutcome {
+                message,
+                key_mismatch,
+            } => {
+                self.busy = false;
+                if key_mismatch {
+                    self.sync_key_mismatch = true;
+                    self.sync_recovery_message = Some(message.clone());
+                    self.settings_section = 5;
+                    if message.contains("[local_meta_exists]") {
+                        self.sync_bundle_force = true;
+                    }
+                }
+                self.settings_message = Some((false, message));
+            }
+            Msg::SyncRecovered(message) => {
+                self.sync_key_mismatch = false;
+                self.sync_recovery_message = None;
+                self.sync_bundle_pending = None;
+                self.sync_bundle_force = false;
+                self.settings_message = Some((true, message));
+                self.busy = false;
+            }
+            Msg::Reboot(outcome) => {
+                // 主密码启用/清除会迁移库并关闭旧池：整进程内重新走 boot_dir。
+                self.pool = None;
+                self.snapshot = None;
+                self.detail_data = None;
+                self.settings_data = None;
+                self.event_pump_started = false;
+                self.startup_sync_started = false;
+                self.last_reload_started = None;
+                self.error = None;
+                self.busy = false;
+                match *outcome {
+                    service::BootOutcome::UnlockRequired => {
+                        self.boot = Boot::Unlock;
+                    }
+                    service::BootOutcome::Ready { pool, snapshot } => {
+                        self.pool = Some(pool);
+                        self.snapshot = Some(*snapshot);
+                        self.boot = Boot::Ready;
+                        self.rebuild_rows();
+                        self.start_event_pump();
                     }
                 }
             }

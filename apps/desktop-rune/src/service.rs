@@ -192,6 +192,15 @@ pub enum Msg {
     CsvPreview(Box<Result<orbit_core::api::csv_import_api::CsvImportPreview, String>>),
     /// CSV/ICS 导入执行完成（成功后由事件泵重拉快照）。
     CsvImported(Box<Result<orbit_core::api::csv_import_api::CsvImportStats, String>>),
+    /// 手动同步结果：命中 `[key_mismatch]` 时打开恢复面板。
+    SyncOutcome {
+        message: String,
+        key_mismatch: bool,
+    },
+    /// 主密码设置/清除后的进程内重启（重新走 boot_dir）。
+    Reboot(Box<BootOutcome>),
+    /// 密钥包导入成功（关闭恢复面板并提示）。
+    SyncRecovered(String),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -1367,6 +1376,160 @@ pub fn restore_sync_session(data_dir: &Path) {
     if let Err(error) = svc.unlock(&password) {
         log::warn!("[sync_crypto] 缓存密码恢复失败，清除缓存: {error}");
         crate::keystore::clear_cached_sync_password();
+    }
+}
+
+/// 同步密钥方案版本（None = 未设置；v1 = 随机 Data Key；v2 = 密码确定性派生）。
+pub fn sync_crypto_meta_version(data_dir: &Path) -> Option<String> {
+    sync_crypto(data_dir).meta_version().ok().flatten()
+}
+
+/// 导出同步加密元数据包（JSON 文本，不含明文密码）。
+pub fn sync_export_bundle_json(data_dir: &Path) -> Result<String, String> {
+    let meta = sync_crypto(data_dir)
+        .export_crypto_bundle()
+        .map_err(|error| format!("[sync_crypto] {error}"))?;
+    serde_json::to_string_pretty(&meta)
+        .map_err(|error| format!("[sync_crypto] 序列化密钥包失败：{error}"))
+}
+
+/// 导入同步加密元数据包并解锁；本地已有不同元数据时返回 `[local_meta_exists]`
+/// 前缀，UI 据此弹「强制覆盖」确认后以 `force = true` 重试。
+pub fn sync_import_bundle_json(
+    data_dir: &Path,
+    json: &str,
+    password: &str,
+    force: bool,
+) -> Result<(), String> {
+    let meta: orbit_core::sync_crypto::SyncCryptoMeta =
+        serde_json::from_str(json).map_err(|error| format!("[bundle] 密钥包格式无效：{error}"))?;
+    sync_crypto(data_dir)
+        .import_crypto_bundle(&meta, password, force)
+        .map(|_| ())
+        .map_err(|error| match error {
+            orbit_core::sync_crypto::SyncCryptoError::LocalMetaExists => {
+                "[local_meta_exists] 本地已存在不同的同步密钥，覆盖会切换本机 Data Key".to_string()
+            }
+            other => format!("[sync_crypto] {other}"),
+        })
+}
+
+/// v1 → v2 一次性升级（校验密码后改为确定性派生；不触碰云端）。
+///
+/// 成功后必须接着 `sync_rekey` 全量重加密云端，否则本机新 Key 与云端 v1
+/// 密文必然 KeyMismatch（core 文档口径）。
+pub fn sync_upgrade_v2(data_dir: &Path, password: &str) -> Result<(), String> {
+    sync_crypto(data_dir)
+        .upgrade_to_v2(password)
+        .map(|_| ())
+        .map_err(|error| format!("[sync_crypto] {error}"))
+}
+
+/// 以本机 Data Key 为准全量重加密云端（rekey）。
+///
+/// 用于 KeyMismatch 的「以本机为准」兜底与 v1→v2 升级后的重传：本机没有的
+/// 云端数据会被覆盖丢弃，UI 必须先做破坏性确认。
+pub async fn sync_rekey(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &orbit_core::models::sync_config::SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+    else {
+        return Err("[config] 当前配置不支持云同步（local 引擎）".to_string());
+    };
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::rekey_cloud(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    Ok(format!(
+        "已用本机密钥全量重加密云端：推送 {} 个模块 / 附件 {} 个，耗时 {}ms",
+        result.pushed_modules, result.uploaded_attachments, result.duration_ms
+    ))
+}
+
+/// 修改同步密码。
+///
+/// v1：只重新包装 Data Key（Key 不变，云端无需重传）。
+/// v2：密码即密钥，改密后必须 rekey 全量重传；失败回滚本机密码，保证
+/// 本机与云端 Key 一致（与 GPUI `sync_change_password` 同口径）。
+pub async fn sync_change_password(
+    pool: &SqlitePool,
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    data_dir: &Path,
+    old_password: &str,
+    new_password: &str,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+
+    let svc = sync_crypto(data_dir);
+    let is_v2 = svc.meta_version().ok().flatten().as_deref()
+        == Some(orbit_core::sync_crypto::KEY_DERIVATION_V2);
+    if !is_v2 {
+        svc.change_sync_password(old_password, new_password)
+            .map_err(|error| format!("[sync_crypto] {error}"))?;
+        engine.set_sync_password(new_password.to_string());
+        crate::keystore::cache_sync_password(new_password);
+        return Ok("同步密码已修改（v1：仅重新包装 Data Key，无需重传）".to_string());
+    }
+
+    let record = sync_config_record(pool)
+        .await?
+        .ok_or_else(|| "[config] v2 改密需要重传云端数据：尚未配置云同步".to_string())?;
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+    else {
+        return Err("[config] v2 改密需要重传云端数据：当前为本地同步配置".to_string());
+    };
+    svc.change_sync_password(old_password, new_password)
+        .map_err(|error| format!("[sync_crypto] {error}"))?;
+    engine.set_sync_password(new_password.to_string());
+
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    match cloud_sync_api::rekey_cloud(
+        engine,
+        &config,
+        SyncOrigin::Manual,
+        &device_id,
+        &attachments,
+    )
+    .await
+    {
+        Ok(result) => {
+            crate::keystore::cache_sync_password(new_password);
+            Ok(format!(
+                "同步密码已修改并全量重传：模块 {} / 附件 {} / {}ms",
+                result.pushed_modules, result.uploaded_attachments, result.duration_ms
+            ))
+        }
+        Err(error) => {
+            let rollback = svc.change_sync_password(new_password, old_password);
+            if rollback.is_ok() {
+                engine.set_sync_password(old_password.to_string());
+            }
+            Err(format!(
+                "[{}] v2 改密后全量重传失败：{}{}",
+                error.category_tag(),
+                error,
+                if rollback.is_ok() {
+                    "（已回滚本机密码）"
+                } else {
+                    "；本机回滚也失败，请在恢复面板「以本机为准」重置云端"
+                }
+            ))
+        }
     }
 }
 

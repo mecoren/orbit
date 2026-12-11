@@ -732,7 +732,13 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     }
 
     let (has_sync, unlocked) = crate::service::sync_crypto_status(&s.data_dir);
-    let fields = vec![
+    let crypto_version = crate::service::sync_crypto_meta_version(&s.data_dir);
+    let version_text = match crypto_version.as_deref() {
+        Some("v2") => "v2 · 密码确定性派生",
+        Some("v1") => "v1 · 随机 Data Key",
+        _ => "未设置同步密钥",
+    };
+    let mut fields = vec![
         setting_row(p, "同步方式", Some(proto)),
         setting_row(
             p,
@@ -748,6 +754,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 },
             )),
         ),
+        setting_row(p, "密钥方案", Some(info_text(p, version_text.to_string()))),
         text_field_row(
             p,
             "同步密码",
@@ -867,7 +874,73 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 },
             )),
         ),
+        text_field_row(
+            p,
+            "当前同步密码",
+            TextInput::new(&s.sync_old_password)
+                .placeholder("修改同步密码时填写")
+                .secure()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.sync_old_password)
+                .build(kit),
+        ),
+        text_field_row(
+            p,
+            "新同步密码",
+            TextInput::new(&s.sync_new_password)
+                .placeholder("至少 6 位")
+                .secure()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.sync_new_password)
+                .on_submit(|s: &mut State, _| s.change_sync_password())
+                .build(kit),
+        ),
+        action_row(
+            p,
+            "修改同步密码",
+            if crypto_version.as_deref() == Some("v2") {
+                "v2 改密会全量重传云端，失败自动回滚"
+            } else {
+                "v1 改密只重新包装 Data Key，无需重传"
+            },
+            "修改",
+            |s: &mut State| s.change_sync_password(),
+        ),
+        action_row_tx(
+            p,
+            "导出同步密钥包",
+            "换机 / 忘记云端密码时导出（不含明文密码）",
+            "导出",
+            |s: &mut State, tx| s.export_sync_bundle(tx),
+        ),
+        action_row_tx(
+            p,
+            "导入同步密钥包",
+            "从 JSON 密钥包恢复 Data Key",
+            "选择文件",
+            |s: &mut State, tx| s.pick_sync_bundle(tx),
+        ),
     ];
+    if crypto_version.as_deref() == Some("v1") {
+        fields.push(action_row(
+            p,
+            "升级到 v2",
+            "改用密码确定性派生并全量重加密云端",
+            "升级",
+            |s: &mut State| s.sync_upgrade_confirm = true,
+        ));
+    }
+    if has_sync {
+        fields.push(action_row(
+            p,
+            "以本机为准重加密",
+            "丢弃云端独有数据，用本机密钥全量覆盖",
+            "重置云端",
+            |s: &mut State| s.sync_rekey_confirm = true,
+        ));
+    }
     let mut card = settings_card(p, "同步", "WebDAV / S3 / OSS", fields);
     card = card.child(
         col()
@@ -916,6 +989,208 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                     )),
             ),
     );
+    // KeyMismatch 恢复：重输密码无效（密码本身正确，是本机与云端 Data Key 不同），
+    // 唯一出口是导入正确密钥包或以本机为准重加密云端。
+    if s.sync_key_mismatch {
+        let mut recovery = col()
+            .key("sync-recovery")
+            .w_full()
+            .px(SPACE_XL)
+            .py(SPACE_LG)
+            .gap(SPACE_SM)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+            .child(
+                text("云端密钥与本机不一致（KeyMismatch）")
+                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .color(p.danger),
+            )
+            .child(
+                text(
+                    "重输密码不会解决：本机 Data Key 与云端密文不匹配。请导入原设备的密钥包，                     或以本机为准全量重加密云端（云端独有数据会被丢弃）。",
+                )
+                .font(theme::TEXT_CAPTION)
+                .color(p.muted)
+                .wrap(),
+            );
+        if let Some(message) = &s.sync_recovery_message {
+            recovery = recovery.child(
+                text(message.clone())
+                    .font(theme::TEXT_CAPTION)
+                    .color(if message.contains("[local_meta_exists]") {
+                        p.warn
+                    } else {
+                        p.danger
+                    })
+                    .wrap(),
+            );
+        }
+        if let Some((name, _)) = &s.sync_bundle_pending {
+            recovery = recovery.child(
+                text(format!("已选择：{name}"))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted),
+            );
+        }
+        recovery = recovery.child(
+            row()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(action_button_tx(
+                    p,
+                    "sync-bundle-pick",
+                    "选择密钥包…",
+                    false,
+                    |s: &mut State, tx| s.pick_sync_bundle(tx),
+                ))
+                .child(action_button(
+                    p,
+                    "sync-bundle-import",
+                    if s.sync_bundle_force {
+                        "强制导入"
+                    } else {
+                        "导入密钥包"
+                    },
+                    true,
+                    |s: &mut State| s.import_sync_bundle(),
+                ))
+                .child(action_button(
+                    p,
+                    "sync-recovery-close",
+                    "关闭",
+                    false,
+                    |s| s.close_sync_recovery(),
+                )),
+        );
+        if s.sync_bundle_pending.is_some() {
+            recovery = recovery.child(
+                row()
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .child(
+                        TextInput::new(&s.sync_bundle_password)
+                            .placeholder("密钥包密码")
+                            .secure()
+                            .width(Some(220.0))
+                            .height(28.0)
+                            .on_edit(|s: &mut State| &mut s.sync_bundle_password)
+                            .build(s.kit(dark))
+                            .key("sync-bundle-password"),
+                    )
+                    .child(
+                        text("导入后本机 Data Key 切换为密钥包中的密钥")
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint),
+                    ),
+            );
+        }
+        recovery = recovery
+            .child(
+                text(if s.sync_rekey_confirm {
+                    "确认丢弃云端独有数据？此操作不可撤销。"
+                } else {
+                    "或者：以本机为准，全量重加密云端"
+                })
+                .font(theme::TEXT_CAPTION)
+                .color(if s.sync_rekey_confirm {
+                    p.danger
+                } else {
+                    p.faint
+                }),
+            )
+            .child(if s.sync_rekey_confirm {
+                row()
+                    .gap(SPACE_MD)
+                    .child(action_button(
+                        p,
+                        "sync-rekey-cancel",
+                        "取消",
+                        false,
+                        |s| s.sync_rekey_confirm = false,
+                    ))
+                    .child(action_button(
+                        p,
+                        "sync-rekey-confirm",
+                        "确认重置云端",
+                        false,
+                        |s: &mut State| s.rekey_cloud(),
+                    ))
+            } else {
+                row().gap(SPACE_MD).child(action_button(
+                    p,
+                    "sync-rekey",
+                    "以本机为准重置云端",
+                    false,
+                    |s: &mut State| s.sync_rekey_confirm = true,
+                ))
+            });
+        card = card.child(recovery);
+    }
+    if s.sync_upgrade_confirm {
+        card = card.child(
+            col()
+                .key("sync-upgrade-confirm")
+                .w_full()
+                .gap(SPACE_SM)
+                .px(SPACE_XL)
+                .py(SPACE_LG)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(
+                    text("升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.danger),
+                )
+                .child(
+                    row()
+                        .gap(SPACE_MD)
+                        .justify_end()
+                        .child(action_button(p, "sync-upgrade-cancel", "取消", false, |s| {
+                            s.sync_upgrade_confirm = false
+                        }))
+                        .child(action_button(
+                            p,
+                            "sync-upgrade-confirm",
+                            "确认升级",
+                            true,
+                            |s: &mut State| s.upgrade_sync_v2(),
+                        )),
+                ),
+        );
+    }
+    if s.sync_rekey_confirm && !s.sync_key_mismatch {
+        card = card.child(
+            col()
+                .key("sync-rekey-confirm-card")
+                .w_full()
+                .gap(SPACE_SM)
+                .px(SPACE_XL)
+                .py(SPACE_LG)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(
+                    text("将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.danger),
+                )
+                .child(
+                    row()
+                        .gap(SPACE_MD)
+                        .justify_end()
+                        .child(action_button(
+                            p,
+                            "sync-rekey-cancel",
+                            "取消",
+                            false,
+                            |s| s.sync_rekey_confirm = false,
+                        ))
+                        .child(action_button(
+                            p,
+                            "sync-rekey-confirm",
+                            "确认重置云端",
+                            false,
+                            |s: &mut State| s.rekey_cloud(),
+                        )),
+                ),
+        );
+    }
     card.child(
         col()
             .key("sync-history-card")

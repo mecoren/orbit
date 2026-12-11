@@ -691,4 +691,51 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("csv-import-modal").is_none(), "关闭后弹层移除");
     }
+
+    /// 同步 KeyMismatch 恢复面板：密钥包导入与以本机为准两个出口都在。
+    #[test]
+    fn sync_recovery_panel_renders_recovery_actions() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 5;
+        state.sync_key_mismatch = true;
+        state.sync_recovery_message = Some("[key_mismatch] 云端密钥不一致".to_string());
+        state.sync_bundle_pending = Some(("bundle.json".to_string(), "{}".to_string()));
+        state.sync_rekey_confirm = false;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "sync-recovery",
+            "sync-bundle-pick",
+            "sync-bundle-import",
+            "sync-bundle-password",
+            "sync-rekey",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
+    /// 主密码启用/清除后的进程内重启：旧池丢弃，回到解锁页。
+    #[test]
+    fn reboot_message_discards_pool_and_returns_to_unlock() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.event_pump_started = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, _| {
+            s.apply(crate::service::Msg::Reboot(Box::new(
+                crate::service::BootOutcome::UnlockRequired,
+            )))
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.state.boot, crate::state::Boot::Unlock);
+        assert!(rt.state.pool.is_none());
+        assert!(rt.state.snapshot.is_none());
+        assert!(!rt.state.event_pump_started);
+        assert!(rt.find("unlock-page").is_some());
+    }
 }
