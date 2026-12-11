@@ -3366,6 +3366,9 @@ impl OrbitApp {
         self.syncing = true;
         self.sync_badge = None;
         self.sync_progress_text = None;
+        // 丢弃上一轮残留进度（如未被轮询消费的 Done），避免新一次同步首 tick
+        // 把旧终态显示成当前阶段。
+        while service::take_sync_progress().is_some() {}
         cx.notify();
         // R2：同步期间轮询 core 进度，标题栏 tooltip 显示当前阶段；首同步
         // （无账本）会先到 `Starting { full_compare: true }`，文案直接取 core
