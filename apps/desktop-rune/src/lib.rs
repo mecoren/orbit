@@ -6,6 +6,7 @@
 pub mod app;
 pub mod logic;
 pub mod lunar;
+pub mod notify;
 pub mod service;
 pub mod settings;
 pub mod state;
@@ -213,11 +214,11 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("search-card").is_some(), "search card");
         assert!(rt.find("search-scrim").is_some(), "scrim");
-        assert_eq!(crate::state::COMMANDS.len(), 21);
-        assert!(rt.state.palette_rows().len() <= 21);
+        assert_eq!(crate::state::COMMANDS.len(), 25);
+        assert!(rt.state.palette_rows().len() <= 25);
     }
 
-    /// 设置页 11 分区：每区都能渲染出各自的控件（不允许空壳）。
+    /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
     #[test]
     fn settings_sections_render_real_controls() {
         let mut state = State::default();
@@ -227,18 +228,20 @@ mod tests {
         state.page = crate::state::Page::Settings;
         state.data_dir =
             std::env::temp_dir().join(format!("orbit-rune-settings-ui-{}", std::process::id()));
-        let expected: [(u8, &str); 11] = [
+        let expected: [(u8, &str); 13] = [
             (0, "theme-segment"),
-            (1, "retention-segment"),
-            (2, "week-start-segment"),
-            (3, "digest-hour-segment"),
-            (4, "sync-proto-segment"),
-            (5, "backup-list"),
-            (6, "template-list"),
+            (1, "backup-schedule"),
+            (2, "retention-segment"),
+            (3, "week-start-segment"),
+            (4, "setting-数据库加密"),
+            (5, "sync-proto-segment"),
+            (6, "backup-list"),
             (7, "setting-命令面板"),
-            (8, "setting-数据库体积"),
-            (9, "setting-数据库加密"),
-            (10, "setting-版本"),
+            (8, "template-list"),
+            (9, "conflict-filter-pending"),
+            (10, "digest-hour-segment"),
+            (11, "setting-数据库体积"),
+            (12, "setting-版本"),
         ];
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         for (section, key) in expected {
@@ -247,6 +250,115 @@ mod tests {
             assert!(rt.find("settings-page").is_some(), "section {section}");
             assert!(rt.find(key).is_some(), "section {section}: {key}");
         }
+    }
+
+    /// 保存筛选器应用 + 标签/筛选器弹层渲染（R3-1/R3-2）。
+    #[test]
+    fn saved_filter_applies_and_editor_dialogs_render() {
+        use orbit_core::models::business::{TodoSavedFilter, TodoTaskListItem};
+
+        let task = |id: i64, title: &str, done: i32| TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 3,
+            status: if done == 1 { "done" } else { "pending" }.to_string(),
+            done,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task(1, "待处理", 0), task(2, "已完成", 1)],
+            all: 2,
+            undone: 1,
+            done: 1,
+            saved_filters: vec![TodoSavedFilter {
+                id: 7,
+                uuid: "filter-uuid".to_string(),
+                name: "只看待处理".to_string(),
+                conditions: r#"{"status":"pending"}"#.to_string(),
+                sort_order: 1,
+                is_deleted: 0,
+                created_at: 1,
+                updated_at: 1,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.rebuild_rows();
+
+        state.apply_saved_filter(7);
+        assert_eq!(state.task_refs.len(), 1, "筛选后仅剩待处理");
+        assert_eq!(state.task_refs[0].title, "待处理");
+        assert_eq!(state.view_title(), "只看待处理");
+
+        state.clear_saved_filter();
+        assert_eq!(state.task_refs.len(), 2);
+
+        state.open_label_manager();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("label-manager").is_some(), "标签管理弹层");
+        assert!(rt.find("label-swatches").is_some(), "色板");
+    }
+
+    /// 筛选器编辑弹层 14 键控件齐备，侧栏筛选器组可见。
+    #[test]
+    fn filter_editor_and_sidebar_render_condition_controls() {
+        use orbit_core::models::business::TodoSavedFilter;
+
+        let snapshot = crate::service::Snapshot {
+            saved_filters: vec![TodoSavedFilter {
+                id: 3,
+                uuid: "f".to_string(),
+                name: "我的筛选".to_string(),
+                conditions: r#"{"priority_min":3,"due_within_days":7}"#.to_string(),
+                sort_order: 1,
+                is_deleted: 0,
+                created_at: 1,
+                updated_at: 1,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.open_filter_editor();
+        assert!(state.filter_editor.open, "state open");
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "filter-editor",
+            "filter-status",
+            "filter-priority",
+            "filter-due",
+            "filter-projects",
+            "filter-labels",
+            "filter-has-reminder",
+            "filter-has-attachment",
+            "filter-has-subtask",
+            "filter-save",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        assert!(rt.find("filter-3").is_some(), "侧栏筛选器行");
     }
 
     /// 详情面板：真实库写入标签/子任务/评论/提醒后，六个分区全部渲染。

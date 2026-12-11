@@ -1,0 +1,730 @@
+//! 全局弹层：标签管理 / 保存筛选器编辑。
+//!
+//! 几何照 GPUI（Argus 基线）：标签卡 480、筛选器卡 520，遮罩 0.28/0.45，
+//! 卡面 `flyout` + 8 圆角；点遮罩关闭、卡内点击不透传。
+//! 条件为 14 键白名单 JSON，本模块只负责表单编排，序列化在 `state`。
+
+use rune::{Color, El, col, el, icon, row, text};
+use rune_kit::TextInput;
+
+use crate::logic;
+use crate::state::State;
+use crate::theme::{self, Palette};
+use crate::ui::icons;
+use crate::ui::tokens::*;
+use crate::ui::widgets::NONE;
+
+/// 与 `color_palette` 前 12 色同源（标签不提供自由取色）。
+pub const SWATCHES: [(&str, &str); 12] = [
+    ("蓝", "#3B82F6"),
+    ("靛", "#6366F1"),
+    ("紫", "#8B5CF6"),
+    ("粉", "#EC4899"),
+    ("红", "#EF4444"),
+    ("橙", "#F97316"),
+    ("琥珀", "#F59E0B"),
+    ("黄", "#EAB308"),
+    ("绿", "#22C55E"),
+    ("青", "#14B8A6"),
+    ("天蓝", "#0EA5E9"),
+    ("灰", "#64748B"),
+];
+
+const LABEL_SHEET_WIDTH: f32 = 480.0;
+const FILTER_SHEET_WIDTH: f32 = 520.0;
+
+fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
+    el().key(key)
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .on_press(close)
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .child(card.on_press(|_: &mut State| {})),
+        )
+}
+
+// ── 标签管理 ────────────────────────────────────────────────────────────────
+
+pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let editor = &s.label_editor;
+    let labels = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.labels.as_slice())
+        .unwrap_or(&[]);
+
+    let mut list = col().key("label-list").w_full().gap(0.0);
+    for label in labels {
+        let id = label.id;
+        let title = label.title.clone();
+        let color = parse_hex(&label.hex_color, p.accent);
+        let confirming = editor.confirm_delete == Some(id);
+        let mut line = row()
+            .key(format!("label-row-{id}"))
+            .w_full()
+            .min_h(40.0)
+            .px(SPACE_MD)
+            .gap(SPACE_MD)
+            .center_y()
+            .radius(RADIUS)
+            .hover(p.hover)
+            .child(el().size(10.0, 10.0).radius(5.0).fill(color))
+            .child(
+                text(title)
+                    .font(theme::TEXT_SMALL)
+                    .color(p.ink)
+                    .grow(1.0)
+                    .truncate(),
+            );
+        if confirming {
+            line = line
+                .child(
+                    text("删除后任务上的该标签一并移除")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.danger),
+                )
+                .child(action_button(
+                    p,
+                    "label-cancel-delete",
+                    "取消",
+                    false,
+                    |s| s.label_editor.confirm_delete = None,
+                ))
+                .child(action_button(
+                    p,
+                    "label-confirm-delete",
+                    "确认删除",
+                    true,
+                    move |s| s.delete_label(id),
+                ));
+        } else {
+            line = line
+                .child(action_button(p, "label-edit", "编辑", false, move |s| {
+                    s.begin_label_edit(id)
+                }))
+                .child(action_button(
+                    p,
+                    "label-delete",
+                    "删除",
+                    false,
+                    move |s| s.label_editor.confirm_delete = Some(id),
+                ));
+        }
+        list = list.child(line);
+    }
+    if labels.is_empty() {
+        list = list.child(
+            text("还没有标签")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .px(SPACE_MD)
+                .py(SPACE_MD),
+        );
+    }
+
+    let mut swatches = row().key("label-swatches").gap(SPACE_SM);
+    for (name, hex) in SWATCHES {
+        let selected = editor.color.eq_ignore_ascii_case(hex);
+        swatches = swatches.child(
+            el().key(format!("label-swatch-{hex}"))
+                .role("button")
+                .label(format!("颜色 {name}"))
+                .help(name)
+                .focusable(true)
+                .size(22.0, 22.0)
+                .radius(11.0)
+                .fill(parse_hex(hex, p.accent))
+                .border(
+                    if selected { 2.0 } else { 1.0 },
+                    if selected { p.ink } else { p.stroke },
+                )
+                .on_press(move |s: &mut State| s.set_label_color(hex)),
+        );
+    }
+
+    let mut card = col()
+        .key("label-manager")
+        .w(LABEL_SHEET_WIDTH)
+        .max_h(560.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG);
+    card = card
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(SPACE_MD)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(text("标签管理").font(theme::TEXT_14_SEMIBOLD).color(p.ink))
+                        .child(
+                            text("标签用于跨项目的横向归类；删除后任务上的该标签一并移除。")
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.faint),
+                        ),
+                )
+                .child(action_button(p, "label-close", "关闭", false, |s| {
+                    s.close_label_manager()
+                })),
+        )
+        .child(
+            col()
+                .key("label-list-scroll")
+                .w_full()
+                .max_h(240.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(list),
+        );
+    if let Some(message) = &editor.message {
+        card = card.child(
+            text(message.clone())
+                .font(theme::TEXT_CAPTION)
+                .color(p.danger),
+        );
+    }
+    card = card
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    TextInput::new(&editor.name)
+                        .placeholder("标签名称")
+                        .plain()
+                        .width(None)
+                        .height(32.0)
+                        .on_edit(|s: &mut State| &mut s.label_editor.name)
+                        .on_submit(|s: &mut State, _| s.save_label())
+                        .build(kit),
+                )
+                .child(action_button(
+                    p,
+                    "label-save",
+                    if editor.edit_id.is_some() {
+                        "保存"
+                    } else {
+                        "添加"
+                    },
+                    true,
+                    |s| s.save_label(),
+                )),
+        )
+        .child(swatches)
+        .child(
+            text(if editor.edit_id.is_some() {
+                "正在编辑已有标签；清空输入后点「添加」即新建。"
+            } else {
+                "选择颜色后输入名称，回车或点「添加」创建。"
+            })
+            .font(theme::TEXT_CAPTION)
+            .color(p.faint),
+        );
+
+    modal_root(p, "label-scrim", |s| s.close_label_manager(), card)
+}
+
+// ── 保存筛选器 ──────────────────────────────────────────────────────────────
+
+pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let editor = &s.filter_editor;
+    let filters = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.saved_filters.as_slice())
+        .unwrap_or(&[]);
+
+    let mut list = col().key("filter-list").w_full().gap(0.0);
+    for filter in filters {
+        let id = filter.id;
+        let name = filter.name.clone();
+        let summary = logic::parse_saved_filter_conditions(&filter.conditions)
+            .map(|conditions| logic::saved_filter_summary(&conditions))
+            .unwrap_or_else(|| "条件损坏".to_string());
+        let editing = editor.edit_id == Some(id);
+        let mut line = row()
+            .key(format!("filter-row-{id}"))
+            .w_full()
+            .min_h(40.0)
+            .px(SPACE_MD)
+            .gap(SPACE_MD)
+            .center_y()
+            .radius(RADIUS)
+            .fill(if editing { p.accent_soft() } else { NONE })
+            .hover(p.hover)
+            .child(icon(&icons::FILTER, ICON_SM).color(if editing { p.accent } else { p.muted }))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(
+                        text(name)
+                            .font(theme::TEXT_SMALL)
+                            .color(if editing { p.accent } else { p.ink })
+                            .truncate(),
+                    )
+                    .child(
+                        text(summary)
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint)
+                            .truncate(),
+                    ),
+            )
+            .child(action_button(p, "filter-edit", "编辑", false, move |s| {
+                s.begin_filter_edit(id)
+            }));
+        if editor.confirm_delete == Some(id) {
+            line = line
+                .child(action_button(
+                    p,
+                    "filter-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.filter_editor.confirm_delete = None,
+                ))
+                .child(action_button(
+                    p,
+                    "filter-delete-confirm",
+                    "确认删除",
+                    true,
+                    move |s| s.delete_filter(id),
+                ));
+        } else {
+            line = line.child(action_button(
+                p,
+                "filter-delete",
+                "删除",
+                false,
+                move |s| s.filter_editor.confirm_delete = Some(id),
+            ));
+        }
+        if editing {
+            line = line.child(text("正在编辑").font(theme::TEXT_CAPTION).color(p.accent));
+        }
+        list = list.child(line);
+    }
+    if filters.is_empty() {
+        list = list.child(
+            text("还没有保存的筛选器")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .px(SPACE_MD)
+                .py(SPACE_MD),
+        );
+    }
+
+    let chip_row = |key: &'static str, items: Vec<(&'static str, bool, u8)>| -> El {
+        let mut row_ = row().key(key).gap(SPACE_XS);
+        for (label, selected, value) in items {
+            row_ = row_.child(
+                el().key(format!("{key}-{value}"))
+                    .role("button")
+                    .label(label)
+                    .checked(selected)
+                    .focusable(true)
+                    .h(24.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if selected { p.accent_soft() } else { p.control })
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| match key {
+                        "filter-status" => s.filter_editor.status = value,
+                        "filter-priority" => s.filter_editor.priority = value as i32 - 1,
+                        "filter-due" => s.filter_editor.due_range = value,
+                        _ => {}
+                    })
+                    .child(
+                        text(label)
+                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .color(if selected { p.accent } else { p.muted }),
+                    ),
+            );
+        }
+        row_
+    };
+
+    let status = chip_row(
+        "filter-status",
+        vec![
+            ("不限", editor.status == 0, 0),
+            ("待处理", editor.status == 1, 1),
+            ("进行中", editor.status == 2, 2),
+            ("已完成", editor.status == 3, 3),
+        ],
+    );
+    let priority = chip_row(
+        "filter-priority",
+        std::iter::once(("不限", editor.priority < 0, 0))
+            .chain(
+                logic::PRIORITY_LABELS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| (*label, editor.priority == i as i32, i as u8 + 1)),
+            )
+            .collect(),
+    );
+    let due = chip_row(
+        "filter-due",
+        vec![
+            ("不限", editor.due_range == 0, 0),
+            ("7 天内到期", editor.due_range == 1, 1),
+            ("30 天内到期", editor.due_range == 2, 2),
+            ("仅逾期", editor.due_range == 3, 3),
+        ],
+    );
+
+    let mut projects = row().key("filter-projects").gap(SPACE_XS);
+    if let Some(snap) = &s.snapshot {
+        for project in snap.projects.iter().take(20) {
+            let id = project.id;
+            let on = editor.projects.contains(&id);
+            projects = projects.child(
+                el().key(format!("filter-project-{id}"))
+                    .role("checkbox")
+                    .label(project.title.clone())
+                    .checked(on)
+                    .focusable(true)
+                    .h(24.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if on { p.accent_soft() } else { p.control })
+                    .hover(p.hover)
+                    .on_press(move |s: &mut State| {
+                        if !s.filter_editor.projects.remove(&id) {
+                            s.filter_editor.projects.insert(id);
+                        }
+                    })
+                    .child(
+                        text(project.title.clone())
+                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .color(if on { p.accent } else { p.muted }),
+                    ),
+            );
+        }
+    }
+    let mut labels = row().key("filter-labels").gap(SPACE_XS);
+    if let Some(snap) = &s.snapshot {
+        for label in snap.labels.iter().take(20) {
+            let id = label.id;
+            let on = editor.labels.contains(&id);
+            labels = labels.child(
+                el().key(format!("filter-label-{id}"))
+                    .role("checkbox")
+                    .label(label.title.clone())
+                    .checked(on)
+                    .focusable(true)
+                    .h(24.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if on { p.accent_soft() } else { p.control })
+                    .hover(p.hover)
+                    .on_press(move |s: &mut State| {
+                        if !s.filter_editor.labels.remove(&id) {
+                            s.filter_editor.labels.insert(id);
+                        }
+                    })
+                    .child(
+                        text(label.title.clone())
+                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .color(if on { p.accent } else { p.muted }),
+                    ),
+            );
+        }
+    }
+
+    let tri = |key: &'static str, value: u8, label: &'static str| -> El {
+        let mut row_ = row().key(key).gap(SPACE_XS);
+        for (text_label, option) in [("不限", 0u8), ("有", 1), ("无", 2)] {
+            let on = value == option;
+            row_ = row_.child(
+                el().key(format!("{key}-{option}"))
+                    .role("button")
+                    .label(format!("{label}：{text_label}"))
+                    .checked(on)
+                    .focusable(true)
+                    .h(24.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if on { p.accent_soft() } else { p.control })
+                    .hover(p.hover)
+                    .on_press(move |s: &mut State| match key {
+                        "filter-has-reminder" => s.filter_editor.has_reminder = option,
+                        "filter-has-attachment" => s.filter_editor.has_attachment = option,
+                        "filter-has-subtask" => s.filter_editor.has_open_subtask = option,
+                        _ => {}
+                    })
+                    .child(
+                        text(text_label)
+                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .color(if on { p.accent } else { p.muted }),
+                    ),
+            );
+        }
+        row_
+    };
+
+    let form = col()
+        .key("filter-form")
+        .w_full()
+        .max_h(360.0)
+        .gap(SPACE_SM)
+        .scroll(rune::ScrollSpec::default())
+        .child(text_field(
+            p,
+            kit,
+            "名称",
+            TextInput::new(&editor.name)
+                .placeholder("筛选器名称")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.filter_editor.name)
+                .build(kit),
+        ))
+        .child(condition_row(p, "状态", status))
+        .child(condition_row(p, "优先级下限", priority))
+        .child(condition_row(p, "截止范围", due))
+        .child(condition_row(
+            p,
+            "仅收藏",
+            action_button(
+                p,
+                "filter-favorite",
+                if editor.favorite { "是" } else { "否" },
+                editor.favorite,
+                |s| s.filter_editor.favorite = !s.filter_editor.favorite,
+            ),
+        ))
+        .child(condition_row(p, "项目", projects))
+        .child(condition_row(p, "标签", labels))
+        .child(text_field(
+            p,
+            kit,
+            "截止起",
+            TextInput::new(&editor.due_from)
+                .placeholder("YYYY-MM-DD")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.filter_editor.due_from)
+                .build(kit),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "截止止",
+            TextInput::new(&editor.due_until)
+                .placeholder("YYYY-MM-DD（不含）")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.filter_editor.due_until)
+                .build(kit),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "创建起",
+            TextInput::new(&editor.created_from)
+                .placeholder("YYYY-MM-DD")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.filter_editor.created_from)
+                .build(kit),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "完成起",
+            TextInput::new(&editor.done_from)
+                .placeholder("YYYY-MM-DD")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.filter_editor.done_from)
+                .build(kit),
+        ))
+        .child(condition_row(
+            p,
+            "有提醒",
+            tri("filter-has-reminder", editor.has_reminder, "有提醒"),
+        ))
+        .child(condition_row(
+            p,
+            "有附件",
+            tri("filter-has-attachment", editor.has_attachment, "有附件"),
+        ))
+        .child(condition_row(
+            p,
+            "未完成子任务",
+            tri(
+                "filter-has-subtask",
+                editor.has_open_subtask,
+                "有未完成子任务",
+            ),
+        ));
+
+    let summary = editor
+        .summary()
+        .unwrap_or_else(|| "条件：日期格式应为 YYYY-MM-DD".to_string());
+
+    let mut card = col()
+        .key("filter-editor")
+        .w(FILTER_SHEET_WIDTH)
+        .max_h(640.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG);
+    card = card
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(SPACE_MD)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(
+                            text("保存筛选器")
+                                .font(theme::TEXT_14_SEMIBOLD)
+                                .color(p.ink),
+                        )
+                        .child(
+                            text("把常用条件存成侧栏可一键切回的筛选器。")
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.faint),
+                        ),
+                )
+                .child(action_button(p, "filter-close", "关闭", false, |s| {
+                    s.close_filter_editor()
+                })),
+        )
+        .child(
+            col()
+                .key("filter-list-scroll")
+                .w_full()
+                .max_h(160.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(list),
+        )
+        .child(form)
+        .child(text(summary).font(theme::TEXT_CAPTION).color(p.faint));
+    if let Some(message) = &editor.message {
+        card = card.child(
+            text(message.clone())
+                .font(theme::TEXT_CAPTION)
+                .color(p.danger),
+        );
+    }
+    card = card.child(
+        row()
+            .gap(SPACE_MD)
+            .justify_end()
+            .child(action_button(p, "filter-cancel", "取消", false, |s| {
+                s.close_filter_editor()
+            }))
+            .child(action_button(
+                p,
+                "filter-save",
+                "保存筛选器",
+                true,
+                |s| s.save_filter_editor(),
+            )),
+    );
+
+    modal_root(p, "filter-scrim", |s| s.close_filter_editor(), card)
+}
+
+fn condition_row(p: &Palette, label: &'static str, control: El) -> El {
+    row()
+        .w_full()
+        .min_h(30.0)
+        .gap(SPACE_MD)
+        .center_y()
+        .child(text(label).font(theme::TEXT_SMALL).color(p.muted).w(88.0))
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(SPACE_XS)
+                .scroll(rune::ScrollSpec::default())
+                .child(control),
+        )
+}
+
+fn text_field(p: &Palette, _kit: &rune_kit::Kit, label: &'static str, input: El) -> El {
+    row()
+        .w_full()
+        .min_h(30.0)
+        .gap(SPACE_MD)
+        .center_y()
+        .child(text(label).font(theme::TEXT_SMALL).color(p.muted).w(88.0))
+        .child(input)
+}
+
+fn action_button(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .h(26.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .fill(if primary { p.accent } else { p.control })
+        .border(if primary { 0.0 } else { 1.0 }, p.stroke)
+        .hover(if primary {
+            Color {
+                a: 0.88,
+                ..p.accent
+            }
+        } else {
+            p.control_hover
+        })
+        .press(p.press)
+        .on_press(on_press)
+        .child(
+            text(label)
+                .font(theme::TEXT_CAPTION_MEDIUM)
+                .color(if primary { p.on_accent } else { p.muted }),
+        )
+}
+
+fn parse_hex(hex: &str, fallback: Color) -> Color {
+    let hex = hex.trim_start_matches('#');
+    if hex.len() < 6 {
+        return fallback;
+    }
+    let value = u32::from_str_radix(&hex[0..6], 16).unwrap_or(0);
+    Color {
+        r: ((value >> 16) & 0xff) as f32 / 255.0,
+        g: ((value >> 8) & 0xff) as f32 / 255.0,
+        b: (value & 0xff) as f32 / 255.0,
+        a: 1.0,
+    }
+}

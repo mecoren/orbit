@@ -3,6 +3,7 @@
 pub mod board;
 pub mod calendar;
 pub mod detail;
+pub mod dialogs;
 pub mod list;
 pub mod matrix;
 pub mod settings;

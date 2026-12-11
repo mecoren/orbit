@@ -1,5 +1,5 @@
-//! 设置页（11 分区）：外观 / 待办 / 日历 / 通知 / 同步 / 备份 / 模板 /
-//! 快捷键 / 诊断 / 安全 / 关于。
+//! 设置页（13 分区）：外观 / 数据 / 待办 / 日历 / 安全 / 同步 / 备份 /
+//! 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 关于。
 //!
 //! 外壳几何照 GPUI `views/settings.rs`：左导航 184、内容最大宽 720、行 44、
 //! 卡头 20/14、卡脚 11。所有开关/表单都落真实数据源（`orbit-core` 或
@@ -16,7 +16,7 @@ use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
-    let section = s.settings_section.min(10);
+    let section = s.settings_section.min(12);
     row()
         .key("settings-page")
         .w_full()
@@ -44,16 +44,18 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                             el()
                         })
                         .child(match section {
-                            1 => todo_card(s, p),
-                            2 => calendar_card(s, p),
-                            3 => notification_card(s, p),
-                            4 => sync_card(s, p, dark),
-                            5 => backup_card(s, p, dark),
-                            6 => template_card(s, p, dark),
+                            1 => data_card(s, p, dark),
+                            2 => todo_card(s, p),
+                            3 => calendar_card(s, p),
+                            4 => security_card(s, p, dark),
+                            5 => sync_card(s, p, dark),
+                            6 => backup_card(s, p, dark),
                             7 => shortcut_card(p),
-                            8 => diagnostics_card(s, p),
-                            9 => security_card(s, p, dark),
-                            10 => about_card(p),
+                            8 => template_card(s, p, dark),
+                            9 => conflicts_card(s, p),
+                            10 => notification_card(s, p),
+                            11 => diagnostics_card(s, p),
+                            12 => about_card(p),
                             _ => appearance_card(s, p),
                         }),
                 ),
@@ -102,16 +104,18 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
                 .pb(SPACE_LG),
         )
         .child(item("set-appearance", "外观", &icons::SUN, 0))
-        .child(item("set-todo", "待办", &icons::LIST_TODO, 1))
-        .child(item("set-calendar", "日历", &icons::CALENDAR, 2))
-        .child(item("set-notify", "通知", &icons::BELL, 3))
-        .child(item("set-sync", "同步", &icons::CLOUD, 4))
-        .child(item("set-backup", "备份", &icons::HARD_DRIVE, 5))
-        .child(item("set-template", "模板", &icons::COPY, 6))
+        .child(item("set-data", "数据", &icons::DATABASE, 1))
+        .child(item("set-todo", "待办", &icons::LIST_TODO, 2))
+        .child(item("set-calendar", "日历", &icons::CALENDAR, 3))
+        .child(item("set-security", "安全", &icons::SHIELD, 4))
+        .child(item("set-sync", "同步", &icons::CLOUD, 5))
+        .child(item("set-backup", "备份", &icons::HARD_DRIVE, 6))
         .child(item("set-keys", "快捷键", &icons::KEYBOARD, 7))
-        .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 8))
-        .child(item("set-security", "安全", &icons::SHIELD, 9))
-        .child(item("set-about", "关于", &icons::INFO, 10))
+        .child(item("set-template", "模板", &icons::COPY, 8))
+        .child(item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9))
+        .child(item("set-notify", "通知", &icons::BELL, 10))
+        .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
+        .child(item("set-about", "关于", &icons::INFO, 12))
         .child(el().grow(1.0))
         .child(
             text("改动自动保存 · 本地优先")
@@ -954,6 +958,658 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
     )
 }
 
+// ── 数据（云备份 / 自动备份 / 恢复预览） ───────────────────────────────────
+
+fn data_card(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let data = s.settings_data.as_ref();
+    let prefs = data.map(|d| d.backup_prefs.clone()).unwrap_or_default();
+    use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+    let schedule_kind = match prefs.schedule_type {
+        ScheduleType::Off => 0u8,
+        ScheduleType::Hourly => 1,
+        ScheduleType::Daily => 2,
+        ScheduleType::Weekly => 3,
+        ScheduleType::Monthly => 4,
+        ScheduleType::Yearly => 5,
+    };
+    let mut schedule = row().key("backup-schedule").gap(SPACE_XS);
+    for (label, kind) in [
+        ("关闭", 0u8),
+        ("每小时", 1),
+        ("每天", 2),
+        ("每周", 3),
+        ("每月", 4),
+        ("每年", 5),
+    ] {
+        let on = schedule_kind == kind;
+        schedule = schedule.child(
+            el().key(format!("backup-schedule-{kind}"))
+                .role("button")
+                .label(label)
+                .checked(on)
+                .focusable(true)
+                .h(28.0)
+                .px(SPACE_LG)
+                .center()
+                .radius(RADIUS)
+                .fill(if on { p.accent_soft() } else { p.control })
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.set_backup_schedule(kind))
+                .child(text(label).font(theme::TEXT_SMALL_MEDIUM).color(if on {
+                    p.accent
+                } else {
+                    p.muted
+                })),
+        );
+    }
+    let next_text = if prefs.next_backup_at > 0 {
+        logic::format_local_datetime(prefs.next_backup_at * 1000)
+    } else {
+        "未排期".to_string()
+    };
+    let last_text = if prefs.last_backup_at > 0 {
+        logic::format_local_datetime(prefs.last_backup_at * 1000)
+    } else {
+        "尚无".to_string()
+    };
+
+    let mut local_list = col().key("backup-list").w_full();
+    for item in data
+        .map(|d| d.backups.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .take(20)
+    {
+        let path = item.file_path.display().to_string();
+        let path_for_delete = path.clone();
+        let label = item.filename.clone();
+        local_list = local_list.child(
+            row()
+                .key(format!("backup-{}", item.filename))
+                .w_full()
+                .min_h(38.0)
+                .px(SPACE_XL)
+                .gap(SPACE_MD)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(icon(&icons::HARD_DRIVE, ICON_XS).color(p.muted))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text(item.filename.clone())
+                                .font(theme::TEXT_SMALL)
+                                .color(p.ink)
+                                .truncate(),
+                        )
+                        .child(
+                            text(format!(
+                                "{} · {}",
+                                format_size(item.file_size as i64),
+                                logic::format_local_datetime(item.modified_at * 1000)
+                            ))
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint),
+                        ),
+                )
+                .child(action_button(
+                    p,
+                    "backup-restore",
+                    "恢复",
+                    false,
+                    move |s| {
+                        s.preview_local_backup(
+                            std::path::PathBuf::from(path.clone()),
+                            label.clone(),
+                        )
+                    },
+                ))
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("backup-del-{}", item.filename),
+                    &icons::X,
+                    "删除备份",
+                    false,
+                    move |s: &mut State| s.delete_backup(path_for_delete.clone()),
+                )),
+        );
+    }
+    if local_list_placeholder(data) {
+        local_list = local_list.child(
+            text("还没有本地备份")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .px(SPACE_XL)
+                .py(SPACE_MD),
+        );
+    }
+
+    let mut card = settings_card(
+        p,
+        "数据",
+        "全量备份包含业务数据与附件清单；自动备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
+        vec![
+            setting_row(p, "自动备份", Some(row().gap(SPACE_XS).child(schedule))),
+            text_field_row(
+                p,
+                "备份时刻",
+                TextInput::new(&s.backup_time_input)
+                    .placeholder("HH:mm")
+                    .plain()
+                    .width(None)
+                    .height(28.0)
+                    .on_edit(|s: &mut State| &mut s.backup_time_input)
+                    .on_submit(|s: &mut State, _| s.save_backup_time())
+                    .build(kit),
+            ),
+            action_row(
+                p,
+                "保存时刻",
+                "仅每天/每周/每月/每年档位生效",
+                "保存",
+                |s: &mut State| s.save_backup_time(),
+            ),
+            setting_row(
+                p,
+                "仅保留最新一份",
+                Some(toggle(
+                    p,
+                    "backup-keep",
+                    prefs.keep_latest,
+                    "仅保留最新",
+                    move |s| s.set_backup_pref(0, !prefs.keep_latest),
+                )),
+            ),
+            setting_row(
+                p,
+                "本地副本",
+                Some(toggle(
+                    p,
+                    "backup-local",
+                    prefs.local_backup_enabled,
+                    "本地副本",
+                    move |s| s.set_backup_pref(1, !prefs.local_backup_enabled),
+                )),
+            ),
+            setting_row(
+                p,
+                "云端副本",
+                Some(toggle(
+                    p,
+                    "backup-cloud",
+                    prefs.cloud_backup_enabled,
+                    "云端副本",
+                    move |s| s.set_backup_pref(2, !prefs.cloud_backup_enabled),
+                )),
+            ),
+            setting_row(p, "下次备份", Some(info_text(p, next_text))),
+            setting_row(p, "上次备份", Some(info_text(p, last_text))),
+            action_row(
+                p,
+                "立即导出本地备份",
+                "生成 .orfullsync 到数据目录 backups/",
+                "导出",
+                |s: &mut State| s.export_backup(false),
+            ),
+            action_row(
+                p,
+                "导出并上传云端",
+                "需要先在同步分区解锁同步密码",
+                "导出",
+                |s: &mut State| s.export_backup(true),
+            ),
+            text_field_row(
+                p,
+                "从路径恢复",
+                TextInput::new(&s.backup_path)
+                    .placeholder("备份文件绝对路径 .orfullsync")
+                    .plain()
+                    .width(None)
+                    .height(28.0)
+                    .on_edit(|s: &mut State| &mut s.backup_path)
+                    .on_submit(|s: &mut State, _| s.import_backup())
+                    .build(kit),
+            ),
+        ],
+    );
+    card = card.child(
+        col()
+            .key("backup-list-card")
+            .w_full()
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+            .child(
+                text("本地备份")
+                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .color(p.muted)
+                    .px(SPACE_XL)
+                    .py(SPACE_MD),
+            )
+            .child(local_list),
+    );
+
+    // 云端备份（仅配置了云同步时显示）
+    if data.and_then(|d| d.sync_config.as_ref()).is_some() {
+        let mut cloud_list = col().key("cloud-backup-list").w_full();
+        if s.cloud_backups_loading {
+            cloud_list = cloud_list.child(
+                text("加载中…")
+                    .font(theme::TEXT_XS)
+                    .color(p.faint)
+                    .px(SPACE_XL)
+                    .py(SPACE_MD),
+            );
+        } else {
+            for entry in data.map(|d| d.cloud_backups.as_slice()).unwrap_or(&[]) {
+                let path = entry.cloud_path.clone();
+                let label = entry.name.clone();
+                cloud_list = cloud_list.child(
+                    row()
+                        .key(format!("cloud-backup-{}", entry.name))
+                        .w_full()
+                        .min_h(38.0)
+                        .px(SPACE_XL)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                        .child(icon(&icons::CLOUD, ICON_XS).color(p.muted))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(1.0)
+                                .child(
+                                    text(entry.name.clone())
+                                        .font(theme::TEXT_SMALL)
+                                        .color(p.ink)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(format!(
+                                        "{} · {}",
+                                        format_size(entry.size_bytes as i64),
+                                        logic::format_local_datetime(entry.modified_at)
+                                    ))
+                                    .font(theme::TEXT_CAPTION)
+                                    .color(p.faint),
+                                ),
+                        )
+                        .child(action_button(
+                            p,
+                            "cloud-restore",
+                            "恢复",
+                            false,
+                            move |s| s.preview_cloud_backup(path.clone(), label.clone()),
+                        )),
+                );
+            }
+            if data.map(|d| d.cloud_backups.is_empty()).unwrap_or(true) {
+                cloud_list = cloud_list.child(
+                    text("云端暂无备份")
+                        .font(theme::TEXT_XS)
+                        .color(p.faint)
+                        .px(SPACE_XL)
+                        .py(SPACE_MD),
+                );
+            }
+        }
+        card = card.child(
+            col()
+                .key("cloud-backup-card")
+                .w_full()
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(
+                    row()
+                        .w_full()
+                        .px(SPACE_XL)
+                        .py(SPACE_MD)
+                        .center_y()
+                        .child(
+                            text("云端备份")
+                                .font(theme::TEXT_SMALL_MEDIUM)
+                                .color(p.muted)
+                                .grow(1.0),
+                        )
+                        .child(action_button(p, "cloud-refresh", "刷新", false, |s| {
+                            s.refresh_cloud_backups()
+                        })),
+                )
+                .child(cloud_list),
+        );
+    }
+
+    if let Some(pending) = &s.pending_restore {
+        let mismatch = if pending.preview.schema_mismatch {
+            format!(
+                " · schema 不一致（备份 {} / 当前 {}），确认后强制导入",
+                pending.preview.manifest.schema_version, pending.preview.current_schema_version
+            )
+        } else {
+            String::new()
+        };
+        card = card.child(
+            col()
+                .key("restore-confirm")
+                .w_full()
+                .gap(SPACE_SM)
+                .px(SPACE_XL)
+                .py(SPACE_LG)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(
+                    text(format!(
+                        "确认用「{}」覆盖当前数据？此操作不可撤销。",
+                        pending.label
+                    ))
+                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .color(p.danger),
+                )
+                .child(
+                    text(format!(
+                        "备份 v{} · {} · 任务 {}（存活 {} / 完成 {} / 墓碑 {}）{}",
+                        pending.preview.manifest.app_version,
+                        logic::format_local_datetime(pending.preview.manifest.created_at_ts * 1000),
+                        pending.preview.task_stats.total,
+                        pending.preview.task_stats.alive,
+                        pending.preview.task_stats.done,
+                        pending.preview.task_stats.deleted,
+                        mismatch
+                    ))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.faint),
+                )
+                .child(
+                    row()
+                        .gap(SPACE_MD)
+                        .justify_end()
+                        .child(action_button(p, "restore-cancel", "取消", false, |s| {
+                            s.pending_restore = None
+                        }))
+                        .child(action_button(
+                            p,
+                            "restore-confirm",
+                            if s.restore_confirming {
+                                "恢复中…"
+                            } else {
+                                "确认恢复"
+                            },
+                            true,
+                            |s| s.confirm_restore(),
+                        )),
+                ),
+        );
+    }
+    card
+}
+
+fn local_list_placeholder(data: Option<&crate::service::SettingsData>) -> bool {
+    data.map(|d| d.backups.is_empty()).unwrap_or(true)
+}
+
+// ── 冲突记录 ────────────────────────────────────────────────────────────────
+
+fn conflicts_card(s: &State, p: &Palette) -> El {
+    let all = s
+        .settings_data
+        .as_ref()
+        .map(|d| d.conflicts.as_slice())
+        .unwrap_or(&[]);
+    let pending = all
+        .iter()
+        .filter(|conflict| conflict.resolution == "unresolved")
+        .count();
+    let rows: Vec<_> = all
+        .iter()
+        .filter(|conflict| !s.conflict_pending_only || conflict.resolution == "unresolved")
+        .collect();
+
+    let mut list = col().key("conflict-list").w_full();
+    if rows.is_empty() {
+        list = list.child(
+            text("没有冲突记录")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .px(SPACE_XL)
+                .py(SPACE_MD),
+        );
+    }
+    for conflict in rows {
+        let id = conflict.id;
+        let expanded = s.conflict_expanded == Some(id);
+        let unresolved = conflict.resolution == "unresolved";
+        let status = match conflict.resolution.as_str() {
+            "restored" => "已恢复",
+            "dismissed" => "已忽略",
+            _ => "待处理",
+        };
+        let mut line = row()
+            .key(format!("conflict-{id}"))
+            .w_full()
+            .min_h(44.0)
+            .px(SPACE_XL)
+            .gap(SPACE_MD)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(icon(&icons::TRIANGLE_ALERT, ICON_SM).color(if unresolved {
+                p.warn
+            } else {
+                p.faint
+            }))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(
+                        text(format!(
+                            "{} · {}",
+                            conflict_table_label(&conflict.table_name),
+                            conflict.record_title
+                        ))
+                        .font(theme::TEXT_SMALL)
+                        .color(p.ink)
+                        .truncate(),
+                    )
+                    .child(
+                        text(format!(
+                            "{} · {}",
+                            status,
+                            logic::format_local_datetime(conflict.created_at)
+                        ))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                    ),
+            );
+        if let Some((confirm_id, restore)) = s.conflict_confirm
+            && confirm_id == id
+        {
+            line = line
+                .child(action_button(p, "conflict-cancel", "取消", false, |s| {
+                    s.conflict_confirm = None
+                }))
+                .child(action_button(
+                    p,
+                    "conflict-confirm",
+                    if restore {
+                        "确认恢复"
+                    } else {
+                        "确认忽略"
+                    },
+                    true,
+                    move |s| {
+                        if restore {
+                            s.restore_conflict(id)
+                        } else {
+                            s.dismiss_conflict(id)
+                        }
+                    },
+                ));
+        } else {
+            if unresolved {
+                line = line
+                    .child(action_button(
+                        p,
+                        "conflict-restore",
+                        "恢复",
+                        false,
+                        move |s| s.conflict_confirm = Some((id, true)),
+                    ))
+                    .child(action_button(
+                        p,
+                        "conflict-dismiss",
+                        "忽略",
+                        false,
+                        move |s| s.conflict_confirm = Some((id, false)),
+                    ));
+            }
+            line = line.child(action_button(
+                p,
+                "conflict-expand",
+                if expanded { "收起" } else { "详情" },
+                false,
+                move |s| s.conflict_expanded = if expanded { None } else { Some(id) },
+            ));
+        }
+        list = list.child(line);
+        if expanded {
+            let loser = pretty_payload(&conflict.loser_payload);
+            let winner = pretty_payload(&conflict.winner_payload);
+            list = list.child(
+                col()
+                    .key(format!("conflict-detail-{id}"))
+                    .w_full()
+                    .gap(SPACE_SM)
+                    .px(SPACE_XL)
+                    .py(SPACE_MD)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                    .fill(p.hover)
+                    .child(
+                        text("本机被覆盖的版本")
+                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .color(p.muted),
+                    )
+                    .child(text(loser).font(theme::TEXT_CAPTION).color(p.faint))
+                    .child(
+                        text("云端胜出版本")
+                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .color(p.muted),
+                    )
+                    .child(text(winner).font(theme::TEXT_CAPTION).color(p.faint)),
+            );
+        }
+    }
+
+    let mut card = settings_card(
+        p,
+        "冲突记录",
+        "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
+        vec![
+            setting_row(
+                p,
+                "筛选",
+                Some(
+                    row()
+                        .gap(SPACE_XS)
+                        .child(action_button(
+                            p,
+                            "conflict-filter-pending",
+                            "待处理",
+                            s.conflict_pending_only,
+                            |s| s.conflict_pending_only = true,
+                        ))
+                        .child(action_button(
+                            p,
+                            "conflict-filter-all",
+                            "全部",
+                            !s.conflict_pending_only,
+                            |s| s.conflict_pending_only = false,
+                        ))
+                        .child(
+                            text(format!("待处理 {pending} / 全部 {}", all.len()))
+                                .font(theme::TEXT_CAPTION)
+                                .color(p.faint),
+                        ),
+                ),
+            ),
+            list,
+        ],
+    );
+    if s.conflict_clear_confirm {
+        card = card.child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .px(SPACE_XL)
+                .py(SPACE_LG)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(
+                    text("只删除本地留档，不影响业务数据")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint)
+                        .grow(1.0),
+                )
+                .child(action_button(
+                    p,
+                    "conflict-clear-cancel",
+                    "取消",
+                    false,
+                    |s| s.conflict_clear_confirm = false,
+                ))
+                .child(action_button(
+                    p,
+                    "conflict-clear-confirm",
+                    "确认清空",
+                    true,
+                    |s| s.clear_conflicts(),
+                )),
+        );
+    } else {
+        card = card.child(
+            row()
+                .w_full()
+                .justify_end()
+                .px(SPACE_XL)
+                .py(SPACE_LG)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(action_button(
+                    p,
+                    "conflict-clear",
+                    "清空记录",
+                    false,
+                    |s| s.conflict_clear_confirm = true,
+                )),
+        );
+    }
+    card
+}
+
+fn conflict_table_label(table: &str) -> &str {
+    match table {
+        "todo_projects" => "项目",
+        "todo_tasks" => "任务",
+        "todo_subtasks" => "子任务",
+        "todo_labels" => "标签",
+        "todo_task_labels" => "任务标签",
+        "todo_comments" => "评论",
+        "todo_task_relations" => "任务关系",
+        "todo_reminders" => "提醒",
+        "todo_task_attachments" => "附件关联",
+        "todo_saved_filters" => "筛选器",
+        "todo_templates" => "任务模板",
+        other => other,
+    }
+}
+
+fn pretty_payload(raw: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|value| serde_json::to_string_pretty(&value).ok())
+        .unwrap_or_else(|| "载荷损坏，无法解析".to_string())
+}
+
 // ── 模板 ────────────────────────────────────────────────────────────────────
 
 fn template_card(s: &State, p: &Palette, dark: bool) -> El {
@@ -967,23 +1623,55 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
     for template in templates {
         let id = template.id;
         let name = template.name.clone();
-        list = list.child(
-            row()
-                .key(format!("template-{id}"))
-                .w_full()
-                .h(40.0)
-                .px(SPACE_XL)
-                .gap(SPACE_MD)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                .child(icon(&icons::COPY, ICON_SM).color(p.muted))
+        let summary = template_summary(&template.payload);
+        let confirming = s.template_editor.confirm_delete == Some(id);
+        let mut row_ = row()
+            .key(format!("template-{id}"))
+            .w_full()
+            .min_h(44.0)
+            .px(SPACE_XL)
+            .gap(SPACE_MD)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(icon(&icons::COPY, ICON_SM).color(p.muted))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(text(name).font(theme::TEXT_SMALL).color(p.ink).truncate())
+                    .child(
+                        text(summary)
+                            .font(theme::TEXT_CAPTION)
+                            .color(p.faint)
+                            .truncate(),
+                    ),
+            );
+        if confirming {
+            row_ = row_
                 .child(
-                    text(name)
-                        .font(theme::TEXT_SMALL)
-                        .color(p.ink)
-                        .grow(1.0)
-                        .truncate(),
+                    text("删除后不可恢复")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.danger),
                 )
+                .child(action_button(
+                    p,
+                    "template-cancel-delete",
+                    "取消",
+                    false,
+                    |s| {
+                        s.template_editor.confirm_delete = None;
+                    },
+                ))
+                .child(action_button(
+                    p,
+                    "template-confirm-delete",
+                    "确认删除",
+                    true,
+                    move |s| s.delete_template(id),
+                ));
+        } else {
+            row_ = row_
                 .child(action_button(
                     p,
                     "template-apply",
@@ -991,63 +1679,237 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
                     false,
                     move |s| s.apply_template(id),
                 ))
+                .child(action_button(
+                    p,
+                    "template-edit",
+                    "编辑",
+                    false,
+                    move |s| s.open_template_editor(Some(id)),
+                ))
                 .child(widgets::icon_button_small(
                     p,
                     format!("template-del-{id}"),
                     &icons::X,
                     "删除模板",
                     false,
-                    move |s: &mut State| s.delete_template(id),
-                )),
-        );
+                    move |s: &mut State| s.template_editor.confirm_delete = Some(id),
+                ));
+        }
+        list = list.child(row_);
     }
     if templates.is_empty() {
         list = list.child(
-            text("暂无模板")
+            text("还没有任务模板。新建一个，把常用任务骨架存下来。")
                 .font(theme::TEXT_XS)
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
         );
     }
-    settings_card(
+    let mut card = settings_card(
         p,
         "模板",
-        "模板内容为 JSON：title / notes / priority / due_offset_days / subtasks",
-        vec![
-            list,
-            text_field_row(
+        "模板是自包含 JSON（标题 / 备注 / 优先级 / 截止偏移 / 子任务），不引用项目与标签 id。",
+        vec![list],
+    );
+    card = card.child(
+        row()
+            .key("template-actions")
+            .w_full()
+            .px(SPACE_XL)
+            .py(SPACE_LG)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+            .child(action_button(
                 p,
-                "模板名称",
-                TextInput::new(&s.template_name)
-                    .placeholder("如：周报")
-                    .plain()
-                    .width(None)
-                    .height(28.0)
-                    .on_edit(|s: &mut State| &mut s.template_name)
-                    .build(kit),
-            ),
-            text_field_row(
-                p,
-                "模板内容 JSON",
-                TextInput::new(&s.template_payload)
-                    .placeholder("{\"title\":\"写周报\",\"priority\":2,\"due_offset_days\":1}")
-                    .plain()
-                    .width(None)
-                    .height(28.0)
-                    .on_edit(|s: &mut State| &mut s.template_payload)
-                    .on_submit(|s: &mut State, _| s.create_template())
-                    .build(kit),
-            ),
-            action_row(
-                p,
+                "template-new",
                 "新建模板",
-                "留空内容时按名称生成标题",
-                "创建",
-                |s: &mut State| s.create_template(),
-            ),
-        ],
-    )
+                false,
+                |s: &mut State| s.open_template_editor(None),
+            )),
+    );
+    if s.template_editor.open {
+        card = card.child(template_editor(p, s, kit));
+    }
+    card
+}
+
+/// 模板 payload 摘要（与 GPUI `template_summary` 同文案）。
+fn template_summary(payload: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return "（模板内容无法解析）".to_string();
+    };
+    let Some(object) = value.as_object() else {
+        return "（模板内容无法解析）".to_string();
+    };
+    let mut parts = Vec::new();
+    if let Some(title) = object.get("title").and_then(|value| value.as_str())
+        && !title.trim().is_empty()
+    {
+        parts.push(format!("标题：{title}"));
+    }
+    if let Some(priority) = object.get("priority").and_then(|value| value.as_i64()) {
+        parts.push(format!("优先级 {priority}"));
+    }
+    if let Some(offset) = object
+        .get("due_offset_days")
+        .and_then(|value| value.as_i64())
+    {
+        parts.push(format!("截止偏移 {offset} 天"));
+    }
+    if let Some(subtasks) = object.get("subtasks").and_then(|value| value.as_array())
+        && !subtasks.is_empty()
+    {
+        parts.push(format!("{} 条子任务", subtasks.len()));
+    }
+    if parts.is_empty() {
+        "（空模板）".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// 模板结构化编辑器（设置「模板」分区内联展开）。
+fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
+    use rune_kit::TextArea;
+
+    let editor = &s.template_editor;
+    let mut priorities = row().key("template-priority").gap(SPACE_XS);
+    for priority in 0..=5 {
+        let on = editor.priority == priority;
+        priorities = priorities.child(
+            el().key(format!("template-priority-{priority}"))
+                .role("button")
+                .label(crate::logic::PRIORITY_LABELS[priority as usize])
+                .checked(on)
+                .focusable(true)
+                .h(24.0)
+                .px(SPACE_MD)
+                .center()
+                .radius(RADIUS)
+                .fill(if on { p.accent_soft() } else { p.control })
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.template_editor.priority = priority)
+                .child(
+                    text(crate::logic::PRIORITY_LABELS[priority as usize])
+                        .font(theme::TEXT_CAPTION_MEDIUM)
+                        .color(if on { p.accent } else { p.muted }),
+                ),
+        );
+    }
+    let mut column = col()
+        .key("template-editor")
+        .w_full()
+        .px(SPACE_XL)
+        .py(SPACE_LG)
+        .gap(SPACE_MD)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text(if editor.edit_id.is_some() {
+                        "编辑模板"
+                    } else {
+                        "新建模板"
+                    })
+                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .color(p.ink),
+                )
+                .child(
+                    text("只保存有值字段；空字符串不会写进 payload。")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                ),
+        );
+    if let Some(message) = &editor.message {
+        column = column.child(
+            text(message.clone())
+                .font(theme::TEXT_CAPTION)
+                .color(p.danger),
+        );
+    }
+    column = column
+        .child(text_field_row(
+            p,
+            "名称",
+            TextInput::new(&editor.name)
+                .placeholder("如：周报")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.template_editor.name)
+                .build(kit),
+        ))
+        .child(text_field_row(
+            p,
+            "标题",
+            TextInput::new(&editor.title)
+                .placeholder("任务标题")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.template_editor.title)
+                .build(kit),
+        ))
+        .child(text_field_row(
+            p,
+            "备注",
+            TextArea::new(&editor.notes)
+                .placeholder("任务备注（可选）")
+                .plain()
+                .width(None)
+                .auto_grow(2, 4)
+                .on_edit(|s: &mut State| &mut s.template_editor.notes)
+                .build(kit),
+        ))
+        .child(
+            row()
+                .gap(SPACE_LG)
+                .center_y()
+                .child(
+                    text("优先级")
+                        .font(theme::TEXT_SMALL)
+                        .color(p.muted)
+                        .w(180.0),
+                )
+                .child(priorities),
+        )
+        .child(text_field_row(
+            p,
+            "截止偏移",
+            TextInput::new(&editor.due_offset)
+                .placeholder("天（可正可负，套用时按今天加减）")
+                .plain()
+                .width(None)
+                .height(28.0)
+                .on_edit(|s: &mut State| &mut s.template_editor.due_offset)
+                .build(kit),
+        ))
+        .child(text_field_row(
+            p,
+            "子任务",
+            TextArea::new(&editor.subtasks)
+                .placeholder("每行一个子任务")
+                .plain()
+                .width(None)
+                .auto_grow(2, 5)
+                .on_edit(|s: &mut State| &mut s.template_editor.subtasks)
+                .build(kit),
+        ))
+        .child(
+            row()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(action_button(p, "template-cancel", "取消", false, |s| {
+                    s.close_template_editor()
+                }))
+                .child(action_button(p, "template-save", "保存", true, |s| {
+                    s.save_template_editor()
+                })),
+        );
+    column
 }
 
 // ── 快捷键 ──────────────────────────────────────────────────────────────────
@@ -1058,6 +1920,7 @@ fn shortcut_card(p: &Palette) -> El {
         ("新建任务", "Ctrl+N"),
         ("全局搜索", "Ctrl+F"),
         ("刷新", "Ctrl+R"),
+        ("全局快速添加", "Alt+Shift+O"),
         ("快捷视图", "Ctrl+1 … Ctrl+8"),
         ("关闭浮层 / 详情", "Esc"),
         ("列表导航", "↑ / ↓"),

@@ -149,6 +149,14 @@ pub enum Msg {
         ok: bool,
         message: String,
     },
+    /// 编辑器写路径结果（标签 / 保存筛选器 / 模板）；成功时带重载后的快照。
+    EditorDone {
+        /// 1 标签 / 2 筛选器 / 3 模板
+        target: u8,
+        ok: bool,
+        message: String,
+        snapshot: Option<Box<Snapshot>>,
+    },
     /// 全局搜索结果（带查询代次，丢弃过期响应）。
     Search {
         generation: u64,
@@ -156,6 +164,12 @@ pub enum Msg {
     },
     /// 到期提醒 / 每日摘要轮询结果。
     Notifications(NotificationPoll),
+    /// 同步冲突记录装载完成。
+    Conflicts(Vec<orbit_core::api::sync_conflict_api::SyncConflict>),
+    /// 云端备份列表装载完成。
+    CloudBackups(Vec<CloudBackupEntry>),
+    /// 恢复预览完成（确认前不写库）。
+    RestorePreview(Box<crate::state::PendingRestore>),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -650,6 +664,23 @@ pub async fn set_project(
     .map_err(|e| e.to_string())
 }
 
+/// 看板「按状态」跨列移动：pending/doing 清完成态，done 由引擎完成（调用方分流）。
+pub async fn set_status(pool: &SqlitePool, id: i64, status: String) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            status: Some(status),
+            done: Some(0),
+            done_at: Some(None),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 // ── 详情关联数据（标签 / 子任务 / 评论 / 提醒 / 附件） ──────────────────────
 
 /// 打开任务详情时一次取齐关联数据（详情 / 附件 / 活动流）。
@@ -932,6 +963,26 @@ pub async fn create_saved_filter(
         &orbit_core::models::business::TodoSavedFilterCreateInput {
             name,
             conditions,
+            sort_order: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn update_saved_filter(
+    pool: &SqlitePool,
+    id: i64,
+    name: String,
+    conditions: String,
+) -> Result<(), String> {
+    orbit_core::api::saved_filter_api::update_saved_filter(
+        pool,
+        id,
+        &orbit_core::models::business::TodoSavedFilterUpdateInput {
+            name: Some(name),
+            conditions: Some(conditions),
             sort_order: None,
         },
     )
@@ -1393,6 +1444,160 @@ pub async fn backup_peek_local(
         .map_err(|error| format!("[backup] 预览失败：{error}"))
 }
 
+/// 云端备份条目（设置「数据」分区列表用）。
+#[derive(Clone, Debug)]
+pub struct CloudBackupEntry {
+    pub name: String,
+    pub cloud_path: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+}
+
+fn cloud_adapter(
+    config: &orbit_core::sync::engine::SyncConfig,
+) -> Result<Box<dyn orbit_core::sync_adapters::SyncAdapter>, String> {
+    orbit_core::sync::engine::create_adapter(config)
+        .map_err(|error| format!("[sync] 构造适配器失败：{error}"))
+}
+
+async fn active_cloud_config(
+    pool: &SqlitePool,
+) -> Result<orbit_core::sync::engine::SyncConfig, String> {
+    orbit_core::api::full_sync_backup_api::get_active_cloud_config_from_db(pool)
+        .await
+        .map_err(|error| format!("[backup] {error}"))?
+        .ok_or_else(|| "[config] 尚未配置云同步".to_string())
+}
+
+/// 列出云端 `{base_path}/backups/` 下的备份（最新在前，最多 50 条）。
+pub async fn cloud_backup_list(pool: &SqlitePool) -> Result<Vec<CloudBackupEntry>, String> {
+    let config = active_cloud_config(pool).await?;
+    let adapter = cloud_adapter(&config)?;
+    let files = orbit_core::api::full_sync_backup_api::list_cloud_backups(
+        adapter.as_ref(),
+        &config.base_path,
+    )
+    .await
+    .map_err(|error| format!("[backup] 列出云端备份失败：{error}"))?;
+    Ok(files
+        .into_iter()
+        .take(50)
+        .map(|file| CloudBackupEntry {
+            cloud_path: format!(
+                "{}/backups/{}",
+                config.base_path.trim_end_matches('/'),
+                file.name
+            ),
+            name: file.name,
+            size_bytes: file.size,
+            modified_at: file.last_modified * 1000,
+        })
+        .collect())
+}
+
+/// 下载云端备份并预览（不写库）。
+pub async fn cloud_backup_peek(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    cloud_path: &str,
+) -> Result<orbit_core::api::full_sync_backup_api::BackupPreview, String> {
+    let config = active_cloud_config(pool).await?;
+    let adapter = cloud_adapter(&config)?;
+    let bytes =
+        orbit_core::api::full_sync_backup_api::download_cloud_backup(adapter.as_ref(), cloud_path)
+            .await
+            .map_err(|error| format!("[backup] 下载云端备份失败：{error}"))?;
+    let svc = sync_crypto(data_dir);
+    orbit_core::api::full_sync_backup_api::peek_backup_preview(pool, &svc, &bytes)
+        .await
+        .map_err(|error| format!("[backup] 预览失败：{error}"))
+}
+
+/// 下载云端备份并全量恢复；返回 (成功表数, 失败数)。
+pub async fn cloud_backup_import(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    cloud_path: &str,
+    ignore_schema_mismatch: bool,
+) -> Result<(i64, i64), String> {
+    let config = active_cloud_config(pool).await?;
+    let adapter = cloud_adapter(&config)?;
+    let bytes =
+        orbit_core::api::full_sync_backup_api::download_cloud_backup(adapter.as_ref(), cloud_path)
+            .await
+            .map_err(|error| format!("[backup] 下载云端备份失败：{error}"))?;
+    let svc = sync_crypto(data_dir);
+    let result = orbit_core::api::full_sync_backup_api::import_full_sync_backup(
+        pool,
+        &svc,
+        &bytes,
+        ignore_schema_mismatch,
+    )
+    .await
+    .map_err(|error| format!("[backup] 云端恢复失败：{error}"))?;
+    Ok((result.success_count, result.error_count))
+}
+
+/// 自动备份（宿主 60s 调度器调用；origin = Auto，未解锁时返回错误让调用侧顺延）。
+pub async fn backup_export_auto(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    prefs: &orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
+) -> Result<(String, u64), String> {
+    use orbit_core::api::full_sync_backup_api::{self, BackupOrigin};
+    let svc = sync_crypto(data_dir);
+    let cloud_config = if prefs.cloud_backup_enabled {
+        Some(active_cloud_config(pool).await?)
+    } else {
+        None
+    };
+    let result = full_sync_backup_api::export_full_sync_backup(
+        pool,
+        data_dir,
+        &svc,
+        BackupOrigin::Auto,
+        cloud_config,
+        prefs.cloud_backup_enabled,
+    )
+    .await
+    .map_err(|error| format!("[backup] 自动备份失败：{error}"))?;
+    let path = result
+        .local_path
+        .clone()
+        .unwrap_or(result.file_path.clone());
+    Ok((path, result.file_size))
+}
+
+/// 同步冲突：列出（默认未处理优先，按创建时间倒序）。
+pub async fn conflict_list(
+    pool: &SqlitePool,
+    pending_only: bool,
+) -> Result<Vec<orbit_core::api::sync_conflict_api::SyncConflict>, String> {
+    let resolution = pending_only.then(|| "unresolved".to_string());
+    orbit_core::api::sync_conflict_api::list_conflicts(pool, resolution, 200, 0)
+        .await
+        .map_err(|error| format!("[conflict] 读取冲突记录失败：{error}"))
+}
+
+pub async fn conflict_restore(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::sync_conflict_api::restore_conflict(pool, id)
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("[conflict] 恢复失败：{error}"))
+}
+
+pub async fn conflict_dismiss(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::sync_conflict_api::dismiss_conflict(pool, id)
+        .await
+        .map_err(|error| format!("[conflict] 忽略失败：{error}"))
+}
+
+pub async fn conflict_clear(pool: &SqlitePool) -> Result<u64, String> {
+    orbit_core::api::sync_conflict_api::clear_conflicts(pool, None)
+        .await
+        .map_err(|error| format!("[conflict] 清空失败：{error}"))
+}
+
 /// 明文导出（JSON / CSV）；`exclude_deleted=false` 时包含墓碑行。
 pub async fn export_plaintext(
     pool: &SqlitePool,
@@ -1618,6 +1823,7 @@ pub fn change_master_password(
 }
 
 /// 设置页一次性装载的数据（只读聚合；失败项按默认值降级）。
+#[derive(Clone)]
 pub struct SettingsData {
     pub trash_retention_days: i64,
     pub digest_enabled: bool,
@@ -1630,6 +1836,8 @@ pub struct SettingsData {
     pub backup_prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
     pub sync_config: Option<orbit_core::models::sync_config::SyncConfigRecord>,
     pub sync_history: Vec<orbit_core::models::business::SyncHistory>,
+    pub conflicts: Vec<orbit_core::api::sync_conflict_api::SyncConflict>,
+    pub cloud_backups: Vec<CloudBackupEntry>,
 }
 
 impl Default for SettingsData {
@@ -1646,12 +1854,24 @@ impl Default for SettingsData {
             backup_prefs: Default::default(),
             sync_config: None,
             sync_history: Vec::new(),
+            conflicts: Vec::new(),
+            cloud_backups: Vec::new(),
         }
     }
 }
 
 pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<SettingsData, String> {
-    let (trash, digest, holiday, diagnostics, backups, backup_prefs, sync_config, history) = tokio::join!(
+    let (
+        trash,
+        digest,
+        holiday,
+        diagnostics,
+        backups,
+        backup_prefs,
+        sync_config,
+        history,
+        conflicts,
+    ) = tokio::join!(
         trash_retention_days(pool),
         digest_prefs(pool),
         holiday_meta(pool),
@@ -1660,6 +1880,7 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         backup_prefs(data_dir),
         sync_config_record(pool),
         sync_history(pool, "all", 20),
+        conflict_list(pool, false),
     );
     let digest = digest.ok();
     let holiday = holiday.ok();
@@ -1676,6 +1897,8 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         backup_prefs,
         sync_config: sync_config.ok().flatten(),
         sync_history: history.unwrap_or_default(),
+        conflicts: conflicts.unwrap_or_default(),
+        cloud_backups: Vec::new(),
     };
     data.backups.truncate(50);
     Ok(data)

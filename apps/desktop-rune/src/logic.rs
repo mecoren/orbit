@@ -30,6 +30,7 @@ pub struct TaskRef {
     pub position: f64,
     pub duration_minutes: Option<i64>,
     pub status: String,
+    pub created_at: i64,
 }
 
 impl TaskRef {
@@ -48,7 +49,222 @@ impl TaskRef {
             position: task.position,
             duration_minutes: task.duration_minutes,
             status: task.status.clone(),
+            created_at: task.created_at,
         }
+    }
+}
+
+/// 保存筛选器条件（`todo_saved_filters.conditions` 的 14 个白名单键）。
+///
+/// 与 GPUI `logic::SavedFilterConditions` 同语义：缺键 = 不过滤；条件应用在
+/// 壳层内存，core 只做键白名单校验与存取。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedFilterConditions {
+    pub status: Option<String>,
+    pub priority_min: Option<i32>,
+    pub project_ids: Option<Vec<i64>>,
+    pub label_ids: Option<Vec<i64>>,
+    pub due_within_days: Option<i64>,
+    pub due_overdue: Option<bool>,
+    pub favorite_only: Option<bool>,
+    pub due_from: Option<i64>,
+    pub due_until: Option<i64>,
+    pub created_from: Option<i64>,
+    pub done_from: Option<i64>,
+    pub has_reminder: Option<bool>,
+    pub has_attachment: Option<bool>,
+    pub has_open_subtask: Option<bool>,
+}
+
+/// 解析保存筛选器条件 JSON；损坏返回 `None`（调用侧按「不过滤」降级）。
+pub fn parse_saved_filter_conditions(raw: &str) -> Option<SavedFilterConditions> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let object = value.as_object()?;
+    let number = |key: &str| object.get(key).and_then(|value| value.as_i64());
+    let boolean = |key: &str| object.get(key).and_then(|value| value.as_bool());
+    let ids = |key: &str| {
+        object
+            .get(key)
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_i64())
+                    .collect::<Vec<_>>()
+            })
+    };
+    Some(SavedFilterConditions {
+        status: object
+            .get("status")
+            .and_then(|value| value.as_str())
+            .map(|value| value.to_string()),
+        priority_min: number("priority_min").map(|value| value as i32),
+        project_ids: ids("project_ids"),
+        label_ids: ids("label_ids"),
+        due_within_days: number("due_within_days"),
+        due_overdue: boolean("due_overdue"),
+        favorite_only: boolean("favorite_only"),
+        due_from: number("due_from"),
+        due_until: number("due_until"),
+        created_from: number("created_from"),
+        done_from: number("done_from"),
+        has_reminder: boolean("has_reminder"),
+        has_attachment: boolean("has_attachment"),
+        has_open_subtask: boolean("has_open_subtask"),
+    })
+}
+
+/// 单任务是否命中保存筛选器（与 GPUI `matches_saved_filter` 逐条对齐）。
+pub fn matches_saved_filter(
+    task: &TaskRef,
+    conditions: &SavedFilterConditions,
+    today_zero: i64,
+    task_label_ids: &[i64],
+    has_reminder: bool,
+    has_attachment: bool,
+    has_open_subtask: bool,
+) -> bool {
+    if let Some(status) = &conditions.status
+        && &task.status != status
+    {
+        return false;
+    }
+    if let Some(min) = conditions.priority_min
+        && task.priority < min
+    {
+        return false;
+    }
+    if let Some(project_ids) = &conditions.project_ids
+        && !project_ids.contains(&task.project.unwrap_or(-1))
+    {
+        return false;
+    }
+    if let Some(label_ids) = &conditions.label_ids
+        && !label_ids.is_empty()
+        && !label_ids.iter().any(|id| task_label_ids.contains(id))
+    {
+        return false;
+    }
+    if let Some(days) = conditions.due_within_days {
+        let Some(due) = task.due else {
+            return false;
+        };
+        if due < today_zero || due >= today_zero + days * 86_400_000 {
+            return false;
+        }
+    }
+    if conditions.due_overdue == Some(true) {
+        let Some(due) = task.due else {
+            return false;
+        };
+        if due >= today_zero || task.done {
+            return false;
+        }
+    }
+    if conditions.favorite_only == Some(true) && !task.favorite {
+        return false;
+    }
+    if let Some(from) = conditions.due_from
+        && task.due.is_none_or(|due| due < from)
+    {
+        return false;
+    }
+    if let Some(until) = conditions.due_until
+        && task.due.is_none_or(|due| due >= until)
+    {
+        return false;
+    }
+    if let Some(from) = conditions.created_from
+        && task.created_at < from
+    {
+        return false;
+    }
+    if let Some(from) = conditions.done_from
+        && (!task.done || task.done_at.unwrap_or(0) < from)
+    {
+        return false;
+    }
+    if let Some(want) = conditions.has_reminder
+        && has_reminder != want
+    {
+        return false;
+    }
+    if let Some(want) = conditions.has_attachment
+        && has_attachment != want
+    {
+        return false;
+    }
+    if let Some(want) = conditions.has_open_subtask
+        && has_open_subtask != want
+    {
+        return false;
+    }
+    true
+}
+
+/// 条件摘要（侧栏管理行副标题/详情提示）：按维度拼可读文案。
+pub fn saved_filter_summary(conditions: &SavedFilterConditions) -> String {
+    let mut parts = Vec::new();
+    if let Some(status) = &conditions.status {
+        let label = match status.as_str() {
+            "pending" => "待处理",
+            "doing" => "进行中",
+            "done" => "已完成",
+            other => other,
+        };
+        parts.push(format!("状态={label}"));
+    }
+    if conditions.due_from.is_some() || conditions.due_until.is_some() {
+        parts.push("截止区间".into());
+    }
+    if conditions.created_from.is_some() {
+        parts.push("创建时间".into());
+    }
+    if conditions.done_from.is_some() {
+        parts.push("完成时间".into());
+    }
+    if let Some(value) = conditions.has_reminder {
+        parts.push(if value { "有提醒" } else { "无提醒" }.into());
+    }
+    if let Some(value) = conditions.has_attachment {
+        parts.push(if value { "有附件" } else { "无附件" }.into());
+    }
+    if let Some(value) = conditions.has_open_subtask {
+        parts.push(
+            if value {
+                "有未完成子任务"
+            } else {
+                "无未完成子任务"
+            }
+            .into(),
+        );
+    }
+    if let Some(priority) = conditions.priority_min {
+        parts.push(format!("优先级≥{priority}"));
+    }
+    if let Some(days) = conditions.due_within_days {
+        parts.push(format!("{days} 天内到期"));
+    }
+    if conditions.due_overdue == Some(true) {
+        parts.push("仅逾期".into());
+    }
+    if conditions.favorite_only == Some(true) {
+        parts.push("仅收藏".into());
+    }
+    if let Some(ids) = &conditions.project_ids
+        && !ids.is_empty()
+    {
+        parts.push(format!("{} 个项目", ids.len()));
+    }
+    if let Some(ids) = &conditions.label_ids
+        && !ids.is_empty()
+    {
+        parts.push(format!("{} 个标签", ids.len()));
+    }
+    if parts.is_empty() {
+        "全部任务（无条件）".into()
+    } else {
+        parts.join(" · ")
     }
 }
 
@@ -350,6 +566,7 @@ mod tests {
             position,
             duration_minutes: None,
             status: "pending".to_string(),
+            created_at: 0,
         }
     }
 
@@ -486,6 +703,143 @@ mod tests {
         assert_eq!(duration_label(Some(120)), "2h");
         assert_eq!(duration_label(Some(150)), "2h30m");
         assert_eq!(duration_label(None), "—");
+    }
+
+    #[test]
+    fn saved_filter_parses_all_fourteen_keys_and_summarizes() {
+        let raw = r#"{
+            "status":"doing","priority_min":3,"project_ids":[2,4],"label_ids":[7],
+            "due_within_days":7,"due_overdue":true,"favorite_only":true,
+            "due_from":100,"due_until":200,"created_from":50,"done_from":60,
+            "has_reminder":true,"has_attachment":false,"has_open_subtask":true
+        }"#;
+        let conditions = parse_saved_filter_conditions(raw).expect("parse");
+        assert_eq!(conditions.status.as_deref(), Some("doing"));
+        assert_eq!(conditions.priority_min, Some(3));
+        assert_eq!(conditions.project_ids, Some(vec![2, 4]));
+        assert_eq!(conditions.label_ids, Some(vec![7]));
+        assert_eq!(conditions.due_within_days, Some(7));
+        assert_eq!(conditions.due_overdue, Some(true));
+        assert_eq!(conditions.favorite_only, Some(true));
+        assert_eq!(conditions.due_from, Some(100));
+        assert_eq!(conditions.due_until, Some(200));
+        assert_eq!(conditions.created_from, Some(50));
+        assert_eq!(conditions.done_from, Some(60));
+        assert_eq!(conditions.has_reminder, Some(true));
+        assert_eq!(conditions.has_attachment, Some(false));
+        assert_eq!(conditions.has_open_subtask, Some(true));
+        let summary = saved_filter_summary(&conditions);
+        assert!(summary.contains("状态=进行中"));
+        assert!(summary.contains("优先级≥3"));
+        assert!(summary.contains("仅逾期"));
+        assert!(summary.contains("仅收藏"));
+        assert_eq!(
+            saved_filter_summary(&SavedFilterConditions::default()),
+            "全部任务（无条件）"
+        );
+        assert!(parse_saved_filter_conditions("{").is_none());
+        assert!(parse_saved_filter_conditions("[]").is_none());
+    }
+
+    #[test]
+    fn saved_filter_matches_task_dimensions_and_presence_flags() {
+        let mut task = task(1, false, Some(today() + 2 * 86_400_000), 1.0);
+        task.priority = 4;
+        task.project = Some(9);
+        task.favorite = true;
+        task.status = "pending".to_string();
+        task.created_at = 1_000;
+        let conditions = SavedFilterConditions {
+            status: Some("pending".to_string()),
+            priority_min: Some(3),
+            project_ids: Some(vec![9]),
+            label_ids: Some(vec![5]),
+            due_within_days: Some(7),
+            favorite_only: Some(true),
+            created_from: Some(500),
+            has_reminder: Some(true),
+            has_attachment: Some(false),
+            ..Default::default()
+        };
+        assert!(matches_saved_filter(
+            &task,
+            &conditions,
+            today(),
+            &[5, 8],
+            true,
+            false,
+            false
+        ));
+        assert!(!matches_saved_filter(
+            &task,
+            &conditions,
+            today(),
+            &[8],
+            true,
+            false,
+            false
+        ));
+        assert!(!matches_saved_filter(
+            &task,
+            &conditions,
+            today(),
+            &[5],
+            false,
+            false,
+            false
+        ));
+
+        let overdue = SavedFilterConditions {
+            due_overdue: Some(true),
+            ..Default::default()
+        };
+        assert!(!matches_saved_filter(
+            &task,
+            &overdue,
+            today(),
+            &[],
+            false,
+            false,
+            false
+        ));
+        let mut late = task.clone();
+        late.due = Some(today() - 86_400_000);
+        assert!(matches_saved_filter(
+            &late,
+            &overdue,
+            today(),
+            &[],
+            false,
+            false,
+            false
+        ));
+        late.done = true;
+        assert!(!matches_saved_filter(
+            &late,
+            &overdue,
+            today(),
+            &[],
+            false,
+            false,
+            false
+        ));
+
+        let done_from = SavedFilterConditions {
+            done_from: Some(2_000),
+            ..Default::default()
+        };
+        let mut done = task.clone();
+        done.done = true;
+        done.done_at = Some(2_500);
+        assert!(matches_saved_filter(
+            &done,
+            &done_from,
+            today(),
+            &[],
+            false,
+            false,
+            false
+        ));
     }
 }
 

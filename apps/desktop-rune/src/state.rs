@@ -4,7 +4,9 @@
 //! 写路径统一走 `State` 上的命令式方法（与 GPUI `OrbitApp` 同名动作对齐）。
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use chrono::TimeZone;
 use chrono::Timelike;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -247,6 +249,130 @@ pub enum Boot {
     Failed(String),
 }
 
+/// 标签管理弹层（列表 / 新建 / 改名 / 改色 / 删除）。
+pub struct LabelEditor {
+    pub open: bool,
+    pub edit_id: Option<i64>,
+    pub name: TextEdit,
+    pub color: String,
+    pub confirm_delete: Option<i64>,
+    pub message: Option<String>,
+}
+
+impl Default for LabelEditor {
+    fn default() -> Self {
+        Self {
+            open: false,
+            edit_id: None,
+            name: TextEdit::new(""),
+            color: "#3B82F6".to_string(),
+            confirm_delete: None,
+            message: None,
+        }
+    }
+}
+
+/// 保存筛选器编辑弹层（14 键条件 + 管理列表）。
+pub struct FilterEditor {
+    pub open: bool,
+    pub edit_id: Option<i64>,
+    pub name: TextEdit,
+    /// 0 不限 / 1 待处理 / 2 进行中 / 3 已完成
+    pub status: u8,
+    /// -1 = 不限；0..=5 = 优先级下限
+    pub priority: i32,
+    /// 0 不限 / 1 7 天内 / 2 30 天内 / 3 仅逾期
+    pub due_range: u8,
+    pub favorite: bool,
+    pub projects: HashSet<i64>,
+    pub labels: HashSet<i64>,
+    pub due_from: TextEdit,
+    pub due_until: TextEdit,
+    pub created_from: TextEdit,
+    pub done_from: TextEdit,
+    /// 行内二次确认删除的筛选器 id。
+    pub confirm_delete: Option<i64>,
+    /// 0 不限 / 1 有 / 2 无
+    pub has_reminder: u8,
+    pub has_attachment: u8,
+    pub has_open_subtask: u8,
+    pub message: Option<String>,
+}
+
+impl Default for FilterEditor {
+    fn default() -> Self {
+        Self {
+            open: false,
+            edit_id: None,
+            name: TextEdit::new(""),
+            status: 0,
+            priority: -1,
+            due_range: 0,
+            favorite: false,
+            projects: HashSet::new(),
+            labels: HashSet::new(),
+            due_from: TextEdit::new(""),
+            due_until: TextEdit::new(""),
+            created_from: TextEdit::new(""),
+            done_from: TextEdit::new(""),
+            confirm_delete: None,
+            has_reminder: 0,
+            has_attachment: 0,
+            has_open_subtask: 0,
+            message: None,
+        }
+    }
+}
+
+/// 备份恢复来源（本地文件 / 云端对象）。
+#[derive(Clone, Debug)]
+pub enum RestoreSource {
+    Local(PathBuf),
+    Cloud(String),
+}
+
+/// 待确认的恢复（预览已解密诊断，确认前不写库）。
+#[derive(Clone, Debug)]
+pub struct PendingRestore {
+    pub label: String,
+    pub source: RestoreSource,
+    pub preview: orbit_core::api::full_sync_backup_api::BackupPreview,
+}
+
+/// 模板结构化编辑器（设置「模板」分区内联展开）。
+pub struct TemplateEditor {
+    pub open: bool,
+    pub edit_id: Option<i64>,
+    pub name: TextEdit,
+    pub title: TextEdit,
+    pub notes: TextEdit,
+    pub priority: i32,
+    pub due_offset: TextEdit,
+    pub subtasks: TextEdit,
+    pub confirm_delete: Option<i64>,
+    pub message: Option<String>,
+}
+
+impl Default for TemplateEditor {
+    fn default() -> Self {
+        Self {
+            open: false,
+            edit_id: None,
+            name: TextEdit::new(""),
+            title: TextEdit::new(""),
+            notes: TextEdit::new(""),
+            priority: 0,
+            due_offset: TextEdit::new(""),
+            subtasks: TextEdit::new(""),
+            confirm_delete: None,
+            message: None,
+        }
+    }
+}
+
+/// 自动备份进行中标记（进程级，防重入；调度每 60s 一次）。
+static AUTO_BACKUP_RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub struct State {
     pub theme_mode: ThemeMode,
     pub page: Page,
@@ -295,8 +421,20 @@ pub struct State {
     pub master_old: TextEdit,
     pub master_new: TextEdit,
     pub master_confirm: TextEdit,
-    pub template_name: TextEdit,
-    pub template_payload: TextEdit,
+    pub label_editor: LabelEditor,
+    pub filter_editor: FilterEditor,
+    pub template_editor: TemplateEditor,
+    /// 当前应用的保存筛选器（id / 名称 / 已解析条件）。
+    pub active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
+    /// 设置「数据」/「冲突记录」分区的瞬态状态。
+    pub cloud_backups_loading: bool,
+    pub backup_time_input: TextEdit,
+    pub pending_restore: Option<PendingRestore>,
+    pub restore_confirming: bool,
+    pub conflict_pending_only: bool,
+    pub conflict_expanded: Option<i64>,
+    pub conflict_confirm: Option<(i64, bool)>,
+    pub conflict_clear_confirm: bool,
     pub calendar_week_start: u8,
     pub calendar_show_weeks: bool,
     pub calendar_lunar: bool,
@@ -315,11 +453,14 @@ pub struct State {
     pub toast: Option<(String, Option<i64>)>,
     pub toast_until: f64,
     pub last_reminder_poll: f64,
+    pub last_backup_check: f64,
     pub last_digest_day: Option<i64>,
     pub table_sort: TableSort,
     pub table_sort_desc: bool,
     /// 表格列宽：截止 / 优先级 / 项目 / 时长。
     pub table_widths: [f32; 4],
+    /// 表格列显隐：截止 / 优先级 / 项目 / 时长（true = 隐藏）。
+    pub table_hidden: [bool; 4],
     pub table_resizing: Option<(u8, f32)>,
     pub settings_section: u8,
     pub palette_open: bool,
@@ -396,8 +537,18 @@ impl Default for State {
             master_old: TextEdit::new(""),
             master_new: TextEdit::new(""),
             master_confirm: TextEdit::new(""),
-            template_name: TextEdit::new(""),
-            template_payload: TextEdit::new(""),
+            template_editor: TemplateEditor::default(),
+            label_editor: LabelEditor::default(),
+            filter_editor: FilterEditor::default(),
+            active_filter: None,
+            cloud_backups_loading: false,
+            backup_time_input: TextEdit::new(""),
+            pending_restore: None,
+            restore_confirming: false,
+            conflict_pending_only: true,
+            conflict_expanded: None,
+            conflict_confirm: None,
+            conflict_clear_confirm: false,
             calendar_week_start: 0,
             calendar_show_weeks: false,
             calendar_lunar: true,
@@ -415,10 +566,12 @@ impl Default for State {
             toast: None,
             toast_until: 0.0,
             last_reminder_poll: 0.0,
+            last_backup_check: 0.0,
             last_digest_day: None,
             table_sort: TableSort::Manual,
             table_sort_desc: false,
             table_widths: [78.0, 92.0, 96.0, 58.0],
+            table_hidden: [false; 4],
             table_resizing: None,
             settings_section: 0,
             palette_open: false,
@@ -461,8 +614,11 @@ impl State {
         }
     }
 
-    /// 当前视图标题（项目筛选时显示项目名）。
+    /// 当前视图标题（活跃筛选器 / 项目筛选 / 快捷视图）。
     pub fn view_title(&self) -> String {
+        if let Some((_, name, _)) = &self.active_filter {
+            return name.clone();
+        }
         if let Some(project) = self.project_filter {
             return match project {
                 Some(id) => self
@@ -483,18 +639,39 @@ impl State {
             self.rows.clear();
             return;
         };
-        self.task_refs = snapshot
+        let mut refs: Vec<TaskRef> = snapshot
             .tasks
             .iter()
             .enumerate()
             .map(|(i, t)| TaskRef::from_item(i, t))
             .collect();
+        let today = logic::local_today_zero();
+        // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
+        // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
+        if let Some((_, _, conditions)) = &self.active_filter {
+            refs.retain(|task| {
+                logic::matches_saved_filter(
+                    task,
+                    conditions,
+                    today,
+                    snapshot
+                        .task_label_index
+                        .get(&task.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]),
+                    snapshot.reminder_task_ids.contains(&task.id),
+                    snapshot.attachment_task_ids.contains(&task.id),
+                    snapshot.open_subtask_task_ids.contains(&task.id),
+                )
+            });
+        }
+        self.task_refs = refs;
         let keyword = self.search.text.trim().to_lowercase();
         let rows = logic::build_rows(
             &self.task_refs,
             ListQuery {
                 view: self.quick,
-                today: logic::local_today_zero(),
+                today,
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
                 project: self.project_filter,
@@ -525,6 +702,7 @@ impl State {
         self.page = Page::Todo;
         self.quick = quick;
         self.project_filter = None;
+        self.active_filter = None;
         self.rebuild_rows();
     }
 
@@ -532,6 +710,7 @@ impl State {
         self.page = Page::Todo;
         self.project_filter = Some(project);
         self.quick = QuickView::All;
+        self.active_filter = None;
         self.rebuild_rows();
     }
 
@@ -1231,9 +1410,12 @@ impl State {
 
     pub fn open_settings(&mut self, section: u8) {
         self.page = Page::Settings;
-        self.settings_section = section.min(10);
+        self.settings_section = section.min(12);
         self.settings_message = None;
         self.load_settings();
+        if self.settings_section == 1 {
+            self.refresh_cloud_backups();
+        }
     }
 
     pub fn load_settings(&mut self) {
@@ -1250,6 +1432,228 @@ impl State {
                     message: e,
                 },
             }
+        });
+    }
+
+    // ── 数据分区：云备份 / 自动备份调度 ─────────────────────────────────────
+
+    pub fn refresh_cloud_backups(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if self
+            .settings_data
+            .as_ref()
+            .is_none_or(|data| data.sync_config.is_none())
+        {
+            return;
+        }
+        self.cloud_backups_loading = true;
+        self.spawn(async move {
+            match service::cloud_backup_list(&pool).await {
+                Ok(entries) => Msg::CloudBackups(entries),
+                Err(error) => {
+                    log::debug!("cloud backups: {error}");
+                    Msg::CloudBackups(Vec::new())
+                }
+            }
+        });
+    }
+
+    /// 修改自动备份档位并立刻落盘（含下次触发时间）。
+    pub fn set_backup_schedule(&mut self, kind: u8) {
+        let Some(data) = self.settings_data.clone() else {
+            return;
+        };
+        let mut prefs = data.backup_prefs.clone();
+        use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+        prefs.schedule_type = match kind {
+            1 => ScheduleType::Hourly,
+            2 => ScheduleType::Daily,
+            3 => ScheduleType::Weekly,
+            4 => ScheduleType::Monthly,
+            5 => ScheduleType::Yearly,
+            _ => ScheduleType::Off,
+        };
+        if let Some((hour, minute)) =
+            orbit_core::full_sync_backup::backup_prefs::BackupPrefs::parse_schedule_time(
+                &self.backup_time_input.text,
+            )
+        {
+            prefs.schedule_time = format!("{hour:02}:{minute:02}");
+        }
+        prefs.next_backup_at = orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(
+            chrono::Local::now().timestamp(),
+            &prefs,
+        );
+        self.persist_backup_prefs(prefs, "自动备份偏好已保存");
+    }
+
+    /// 保存「备份时刻」并重算下次触发。
+    pub fn save_backup_time(&mut self) {
+        let raw = self.backup_time_input.text.trim().to_string();
+        let Some((hour, minute)) =
+            orbit_core::full_sync_backup::backup_prefs::BackupPrefs::parse_schedule_time(&raw)
+        else {
+            self.settings_message = Some((false, "自动备份时刻格式应为 HH:mm".to_string()));
+            return;
+        };
+        let Some(data) = self.settings_data.clone() else {
+            return;
+        };
+        let mut prefs = data.backup_prefs.clone();
+        prefs.schedule_time = format!("{hour:02}:{minute:02}");
+        prefs.next_backup_at = orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(
+            chrono::Local::now().timestamp(),
+            &prefs,
+        );
+        self.persist_backup_prefs(prefs, "自动备份时刻已保存");
+    }
+
+    pub fn set_backup_pref(&mut self, which: u8, value: bool) {
+        let Some(data) = self.settings_data.clone() else {
+            return;
+        };
+        let mut prefs = data.backup_prefs.clone();
+        match which {
+            0 => prefs.keep_latest = value,
+            1 => prefs.local_backup_enabled = value,
+            2 => prefs.cloud_backup_enabled = value,
+            _ => {}
+        }
+        self.persist_backup_prefs(prefs, "备份偏好已保存");
+    }
+
+    fn persist_backup_prefs(
+        &mut self,
+        prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
+        message: &'static str,
+    ) {
+        let data_dir = self.data_dir.clone();
+        match service::save_backup_prefs(&data_dir, &prefs) {
+            Ok(()) => {
+                if let Some(data) = &mut self.settings_data {
+                    data.backup_prefs = prefs;
+                }
+                self.settings_message = Some((true, message.to_string()));
+            }
+            Err(error) => self.settings_message = Some((false, error)),
+        }
+    }
+
+    /// 本地备份：先解密预览，确认后才覆盖。
+    pub fn preview_local_backup(&mut self, path: PathBuf, label: String) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn(async move {
+            match service::backup_peek_local(&pool, &data_dir, &path).await {
+                Ok(preview) => Msg::RestorePreview(Box::new(PendingRestore {
+                    label,
+                    source: RestoreSource::Local(path),
+                    preview,
+                })),
+                Err(error) => Msg::Operation {
+                    ok: false,
+                    message: error,
+                },
+            }
+        });
+    }
+
+    /// 云端备份：先下载解密预览，确认后才覆盖。
+    pub fn preview_cloud_backup(&mut self, cloud_path: String, label: String) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.spawn(async move {
+            match service::cloud_backup_peek(&pool, &data_dir, &cloud_path).await {
+                Ok(preview) => Msg::RestorePreview(Box::new(PendingRestore {
+                    label,
+                    source: RestoreSource::Cloud(cloud_path),
+                    preview,
+                })),
+                Err(error) => Msg::Operation {
+                    ok: false,
+                    message: error,
+                },
+            }
+        });
+    }
+
+    /// 确认恢复：本地/云端按来源分流；成功后重载快照。
+    pub fn confirm_restore(&mut self) {
+        let Some(pending) = self.pending_restore.take() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        self.restore_confirming = true;
+        self.spawn_settings_write(async move {
+            let (ok, failed) = match pending.source {
+                RestoreSource::Local(path) => {
+                    service::backup_import(&pool, &data_dir, &path, true).await?
+                }
+                RestoreSource::Cloud(cloud_path) => {
+                    service::cloud_backup_import(&pool, &data_dir, &cloud_path, true).await?
+                }
+            };
+            Ok(format!("恢复完成：{ok} 张表成功，{failed} 张失败"))
+        });
+        self.restore_confirming = false;
+    }
+
+    // ── 冲突记录 ────────────────────────────────────────────────────────────
+
+    pub fn refresh_conflicts(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn(async move {
+            match service::conflict_list(&pool, false).await {
+                Ok(conflicts) => Msg::Conflicts(conflicts),
+                Err(error) => Msg::Operation {
+                    ok: false,
+                    message: error,
+                },
+            }
+        });
+    }
+
+    pub fn restore_conflict(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.conflict_confirm = None;
+        self.spawn_settings_write(async move {
+            service::conflict_restore(&pool, id).await?;
+            Ok("已恢复为败方版本；下次同步以该版本为准".to_string())
+        });
+    }
+
+    pub fn dismiss_conflict(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.conflict_confirm = None;
+        self.spawn_settings_write(async move {
+            service::conflict_dismiss(&pool, id).await?;
+            Ok("已忽略该冲突记录".to_string())
+        });
+    }
+
+    pub fn clear_conflicts(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.conflict_clear_confirm = false;
+        self.spawn_settings_write(async move {
+            let count = service::conflict_clear(&pool).await?;
+            Ok(format!("已清空冲突记录（{count} 条）"))
         });
     }
 
@@ -1565,36 +1969,444 @@ impl State {
         });
     }
 
-    pub fn create_template(&mut self) {
-        let name = self.template_name.text.trim().to_string();
-        if name.is_empty() {
-            self.settings_message = Some((false, "请填写模板名称".to_string()));
-            return;
-        }
-        let payload = self.template_payload.text.trim().to_string();
-        let payload = if payload.is_empty() {
-            format!("{{\"title\":\"{name}\"}}")
-        } else {
-            payload
-        };
+    /// 编辑器写路径：成功后重载快照；结果回到对应弹层（标签/筛选器/模板）。
+    fn spawn_editor_write<F>(&mut self, target: u8, success: &'static str, fut: F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.template_name = TextEdit::new("");
-        self.template_payload = TextEdit::new("");
-        self.spawn_settings_write(async move {
-            service::create_template(&pool, name, payload).await?;
-            Ok("模板已创建".to_string())
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.busy = true;
+        service::kick(&rt, &tx, &w, async move {
+            match fut.await {
+                Ok(()) => match service::load_snapshot(&pool).await {
+                    Ok(snapshot) => Msg::EditorDone {
+                        target,
+                        ok: true,
+                        message: success.to_string(),
+                        snapshot: Some(Box::new(snapshot)),
+                    },
+                    Err(e) => Msg::EditorDone {
+                        target,
+                        ok: false,
+                        message: e,
+                        snapshot: None,
+                    },
+                },
+                Err(e) => Msg::EditorDone {
+                    target,
+                    ok: false,
+                    message: e,
+                    snapshot: None,
+                },
+            }
         });
+    }
+
+    // ── 标签管理 ────────────────────────────────────────────────────────────
+
+    pub fn open_label_manager(&mut self) {
+        self.label_editor = LabelEditor {
+            open: true,
+            ..LabelEditor::default()
+        };
+    }
+
+    pub fn close_label_manager(&mut self) {
+        self.label_editor = LabelEditor::default();
+    }
+
+    pub fn begin_label_edit(&mut self, id: i64) {
+        let Some(label) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.labels.iter().find(|l| l.id == id))
+        else {
+            return;
+        };
+        self.label_editor.edit_id = Some(id);
+        self.label_editor.name = TextEdit::new(label.title.clone());
+        self.label_editor.color = label.hex_color.to_uppercase();
+        self.label_editor.confirm_delete = None;
+        self.label_editor.message = None;
+    }
+
+    pub fn set_label_color(&mut self, color: &str) {
+        self.label_editor.color = color.to_uppercase();
+    }
+
+    pub fn save_label(&mut self) {
+        let title = self.label_editor.name.text.trim().to_string();
+        if title.is_empty() {
+            self.label_editor.message = Some("请输入标签名称".to_string());
+            return;
+        }
+        let color = self.label_editor.color.clone();
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let Some(id) = self.label_editor.edit_id {
+            self.spawn_editor_write(1, "标签已保存", async move {
+                service::update_label(&pool, id, title, Some(color)).await
+            });
+        } else {
+            self.spawn_editor_write(1, "标签已创建", async move {
+                service::create_label(&pool, title, Some(color))
+                    .await
+                    .map(|_| ())
+            });
+        }
+        self.label_editor.name = TextEdit::new("");
+        self.label_editor.edit_id = None;
+    }
+
+    pub fn delete_label(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.label_editor.confirm_delete = None;
+        self.label_editor.message = None;
+        self.spawn_editor_write(1, "标签已删除", async move {
+            service::delete_label(&pool, id).await
+        });
+    }
+
+    // ── 保存筛选器 ──────────────────────────────────────────────────────────
+
+    pub fn open_filter_editor(&mut self) {
+        self.filter_editor = FilterEditor {
+            open: true,
+            ..FilterEditor::default()
+        };
+    }
+
+    pub fn close_filter_editor(&mut self) {
+        self.filter_editor = FilterEditor::default();
+    }
+
+    /// 编辑已有筛选器：把 JSON 条件回填到表单；损坏时保留只读提示并禁止保存。
+    pub fn begin_filter_edit(&mut self, id: i64) {
+        let Some(filter) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.saved_filters.iter().find(|f| f.id == id))
+        else {
+            return;
+        };
+        self.filter_editor = FilterEditor {
+            open: true,
+            edit_id: Some(id),
+            name: TextEdit::new(filter.name.clone()),
+            ..FilterEditor::default()
+        };
+        match logic::parse_saved_filter_conditions(&filter.conditions) {
+            Some(conditions) => self.apply_conditions_to_editor(&conditions),
+            None => {
+                self.filter_editor.message = Some(
+                    "条件 JSON 损坏；为避免用空条件覆盖原设置，已禁止保存，请删除后重新创建"
+                        .to_string(),
+                )
+            }
+        }
+    }
+
+    fn apply_conditions_to_editor(&mut self, conditions: &logic::SavedFilterConditions) {
+        let editor = &mut self.filter_editor;
+        editor.status = match conditions.status.as_deref() {
+            Some("pending") => 1,
+            Some("doing") => 2,
+            Some("done") => 3,
+            _ => 0,
+        };
+        editor.priority = conditions.priority_min.unwrap_or(-1);
+        editor.due_range = if conditions.due_overdue == Some(true) {
+            3
+        } else {
+            match conditions.due_within_days {
+                Some(7) => 1,
+                Some(30) => 2,
+                _ => 0,
+            }
+        };
+        editor.favorite = conditions.favorite_only == Some(true);
+        editor.projects = conditions
+            .project_ids
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        editor.labels = conditions
+            .label_ids
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        editor.due_from = TextEdit::new(date_input_text(conditions.due_from));
+        editor.due_until = TextEdit::new(date_input_text(conditions.due_until));
+        editor.created_from = TextEdit::new(date_input_text(conditions.created_from));
+        editor.done_from = TextEdit::new(date_input_text(conditions.done_from));
+        editor.has_reminder = tri_state_from(conditions.has_reminder);
+        editor.has_attachment = tri_state_from(conditions.has_attachment);
+        editor.has_open_subtask = tri_state_from(conditions.has_open_subtask);
+    }
+
+    /// 把表单拼成 core 认的 14 键 JSON；日期非法时返回中文错误。
+    fn editor_to_conditions(&self) -> Result<logic::SavedFilterConditions, String> {
+        filter_editor_conditions(&self.filter_editor)
+    }
+
+    pub fn save_filter_editor(&mut self) {
+        let name = self.filter_editor.name.text.trim().to_string();
+        if name.is_empty() {
+            self.filter_editor.message = Some("请输入筛选器名称".to_string());
+            return;
+        }
+        let conditions = match self.editor_to_conditions() {
+            Ok(conditions) => conditions,
+            Err(message) => {
+                self.filter_editor.message = Some(message);
+                return;
+            }
+        };
+        let json = conditions_to_json(&conditions);
+        let id = self.filter_editor.edit_id;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let Some(id) = id {
+            self.spawn_editor_write(2, "筛选器已保存", async move {
+                service::update_saved_filter(&pool, id, name, json).await
+            });
+        } else {
+            self.spawn_editor_write(2, "筛选器已创建", async move {
+                service::create_saved_filter(&pool, name, json).await
+            });
+        }
+        self.filter_editor.name = TextEdit::new("");
+        self.filter_editor.edit_id = None;
+    }
+
+    pub fn delete_filter(&mut self, id: i64) {
+        if self
+            .active_filter
+            .as_ref()
+            .is_some_and(|(active, _, _)| *active == id)
+        {
+            self.active_filter = None;
+        }
+        if self.filter_editor.edit_id == Some(id) {
+            self.filter_editor = FilterEditor::default();
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_editor_write(2, "筛选器已删除", async move {
+            service::delete_saved_filter(&pool, id).await
+        });
+    }
+
+    /// 应用保存筛选器：切到任务页「全部」并清空项目筛选（条件内自行包含项目维度）。
+    pub fn apply_saved_filter(&mut self, id: i64) {
+        let Some(filter) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.saved_filters.iter().find(|f| f.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        match logic::parse_saved_filter_conditions(&filter.conditions) {
+            Some(conditions) => {
+                self.page = Page::Todo;
+                self.quick = QuickView::All;
+                self.project_filter = None;
+                self.active_filter = Some((id, filter.name.clone(), conditions));
+                self.rebuild_rows();
+                self.toast = Some((format!("已应用筛选器「{}」", filter.name), None));
+                self.toast_until = now_seconds() + 3.0;
+            }
+            None => {
+                self.toast = Some((
+                    format!("筛选器「{}」的条件无法解析，请重新保存", filter.name),
+                    None,
+                ));
+                self.toast_until = now_seconds() + 4.0;
+            }
+        }
+    }
+
+    pub fn clear_saved_filter(&mut self) {
+        self.active_filter = None;
+        self.rebuild_rows();
+    }
+
+    /// 从当前视图/项目筛选生成「另存为」预设（与 GPUI `ConditionsPreset` 同口径）。
+    fn preset_filter_conditions(&self) -> logic::SavedFilterConditions {
+        let mut conditions = logic::SavedFilterConditions::default();
+        match self.quick {
+            QuickView::Done => conditions.status = Some("done".to_string()),
+            QuickView::Undone => conditions.status = Some("pending".to_string()),
+            QuickView::Favorite => conditions.favorite_only = Some(true),
+            _ => {}
+        }
+        if let Some(Some(project_id)) = self.project_filter {
+            conditions.project_ids = Some(vec![project_id]);
+        }
+        conditions
+    }
+
+    // ── 模板编辑器 ──────────────────────────────────────────────────────────
+
+    pub fn open_template_editor(&mut self, id: Option<i64>) {
+        if let Some(id) = id {
+            let Some(template) = self
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.templates.iter().find(|t| t.id == id))
+                .cloned()
+            else {
+                return;
+            };
+            let value: serde_json::Value =
+                serde_json::from_str(&template.payload).unwrap_or(serde_json::Value::Null);
+            if !value.is_object() {
+                self.settings_message = Some((
+                    false,
+                    "模板内容已损坏，为避免空白覆盖已禁止编辑；请删除后重建".to_string(),
+                ));
+                return;
+            }
+            let object = value.as_object().cloned().unwrap_or_default();
+            let get_str = |key: &str| {
+                object
+                    .get(key)
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let subtasks = object
+                .get("subtasks")
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            self.template_editor = TemplateEditor {
+                open: true,
+                edit_id: Some(id),
+                name: TextEdit::new(template.name),
+                title: TextEdit::new(get_str("title")),
+                notes: TextEdit::new(get_str("notes")),
+                priority: object
+                    .get("priority")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0)
+                    .clamp(0, 5) as i32,
+                due_offset: TextEdit::new(
+                    object
+                        .get("due_offset_days")
+                        .and_then(|value| value.as_i64())
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                ),
+                subtasks: TextEdit::new(subtasks),
+                confirm_delete: None,
+                message: None,
+            };
+        } else {
+            self.template_editor = TemplateEditor {
+                open: true,
+                ..TemplateEditor::default()
+            };
+        }
+    }
+
+    pub fn close_template_editor(&mut self) {
+        self.template_editor = TemplateEditor::default();
+    }
+
+    pub fn save_template_editor(&mut self) {
+        let editor = &self.template_editor;
+        let name = editor.name.text.trim().to_string();
+        if name.is_empty() {
+            self.template_editor.message = Some("模板名称不能为空".to_string());
+            return;
+        }
+        let due_offset = editor.due_offset.text.trim().to_string();
+        let due_offset = if due_offset.is_empty() {
+            None
+        } else {
+            match due_offset.parse::<i64>() {
+                Ok(value) => Some(value),
+                Err(_) => {
+                    self.template_editor.message = Some("截止偏移天数必须是整数".to_string());
+                    return;
+                }
+            }
+        };
+        let mut object = serde_json::Map::new();
+        let title = editor.title.text.trim().to_string();
+        if !title.is_empty() {
+            object.insert("title".into(), serde_json::json!(title));
+        }
+        let notes = editor.notes.text.trim().to_string();
+        if !notes.is_empty() {
+            object.insert("notes".into(), serde_json::json!(notes));
+        }
+        if editor.priority != 0 {
+            object.insert("priority".into(), serde_json::json!(editor.priority));
+        }
+        if let Some(offset) = due_offset {
+            object.insert("due_offset_days".into(), serde_json::json!(offset));
+        }
+        let subtasks: Vec<&str> = editor
+            .subtasks
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        if !subtasks.is_empty() {
+            object.insert("subtasks".into(), serde_json::json!(subtasks));
+        }
+        let payload = serde_json::Value::Object(object).to_string();
+        let id = editor.edit_id;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let Some(id) = id {
+            self.spawn_editor_write(3, "模板已保存", async move {
+                service::update_template(&pool, id, name, payload)
+                    .await
+                    .map(|_| ())
+            });
+        } else {
+            self.spawn_editor_write(3, "模板已创建", async move {
+                service::create_template(&pool, name, payload)
+                    .await
+                    .map(|_| ())
+            });
+        }
+        self.template_editor.open = false;
+        self.template_editor.edit_id = None;
     }
 
     pub fn delete_template(&mut self, id: i64) {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_settings_write(async move {
-            service::delete_template(&pool, id).await?;
-            Ok("模板已删除".to_string())
+        self.template_editor.confirm_delete = None;
+        self.spawn_editor_write(3, "模板已删除", async move {
+            service::delete_template(&pool, id).await
         });
     }
 
@@ -1813,6 +2625,38 @@ impl State {
 
     // ── 右键菜单 ────────────────────────────────────────────────────────────
 
+    /// 侧栏筛选器右键：应用 / 管理 / 另存 / 删除（与 GPUI 同文案）。
+    pub fn open_filter_menu(&mut self, id: i64, press: rune::PointerPress, tx: &mut rune::Tx) {
+        let Some(filter) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.saved_filters.iter().find(|f| f.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("apply", "应用筛选器"))
+            .item(rune::PopupItem::new("manage", "管理筛选器…"))
+            .item(rune::PopupItem::new("save_as", "以该条件另存…"))
+            .separator()
+            .item(rune::PopupItem::new("delete", "删除筛选器"));
+        tx.popup_menu(menu, press, move |s: &mut State, picked, _| match picked {
+            Some("apply") => s.apply_saved_filter(id),
+            Some("manage") => s.begin_filter_edit(id),
+            Some("save_as") => {
+                s.open_filter_editor();
+                if let Some(conditions) = logic::parse_saved_filter_conditions(&filter.conditions) {
+                    s.apply_conditions_to_editor(&conditions);
+                }
+                s.filter_editor.edit_id = None;
+                s.filter_editor.name = TextEdit::new("");
+            }
+            Some("delete") => s.delete_filter(id),
+            _ => {}
+        });
+    }
+
     pub fn open_task_menu(&mut self, id: i64, press: rune::PointerPress, tx: &mut rune::Tx) {
         let Some(task) = self.task(id) else {
             return;
@@ -1975,6 +2819,89 @@ impl State {
         );
     }
 
+    /// 看板跨列拖拽：把任务移入目标分组（按当前分组维度写回业务字段）。
+    pub fn move_board_task(&mut self, id: i64, group: BoardGroup, target: &str) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        match group {
+            BoardGroup::Project => {
+                let value = target.strip_prefix("project:").unwrap_or("none");
+                let project = (value != "none")
+                    .then(|| value.parse::<i64>().ok())
+                    .flatten();
+                self.spawn_write(async move { service::set_project(&pool, id, project).await });
+            }
+            BoardGroup::Priority => {
+                let value = target
+                    .strip_prefix("priority:")
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .unwrap_or(0)
+                    .clamp(0, 5);
+                self.spawn_write(async move { service::set_priority(&pool, id, value).await });
+            }
+            BoardGroup::Status => {
+                let status = target.strip_prefix("status:").unwrap_or("pending");
+                if status == "done" {
+                    self.spawn_write(async move { service::complete(&pool, id).await });
+                } else {
+                    let status = status.to_string();
+                    self.spawn_write(async move {
+                        if status == "pending" {
+                            service::uncomplete(&pool, id).await?;
+                        }
+                        service::set_status(&pool, id, status).await
+                    });
+                }
+            }
+            BoardGroup::Due => {
+                let today = logic::local_today_zero();
+                let due = match target.strip_prefix("due:").unwrap_or("none") {
+                    "overdue" => Some(logic::day_start(today) - 86_400_000 + 18 * 3_600_000),
+                    "today" => Some(today + 18 * 3_600_000),
+                    "week" => Some(today + 3 * 86_400_000 + 18 * 3_600_000),
+                    "later" => Some(today + 14 * 86_400_000 + 18 * 3_600_000),
+                    _ => None,
+                };
+                self.spawn_write(async move { service::set_due(&pool, id, due).await });
+            }
+            BoardGroup::Label => {
+                let target = target.strip_prefix("label:").unwrap_or("none");
+                let target = (target != "none")
+                    .then(|| target.parse::<i64>().ok())
+                    .flatten();
+                let current = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snap| snap.task_primary_label.get(&id).copied());
+                if current == target {
+                    return;
+                }
+                self.spawn_write(async move {
+                    if let Some(old) = current {
+                        service::toggle_task_label(&pool, id, old, true).await?;
+                    }
+                    if let Some(new) = target {
+                        service::toggle_task_label(&pool, id, new, false).await?;
+                    }
+                    Ok(())
+                });
+            }
+        }
+    }
+
+    /// 表格列显隐（截止/优先级/项目/时长至少保留一列）。
+    pub fn toggle_table_column(&mut self, column: usize) {
+        if column >= self.table_hidden.len() {
+            return;
+        }
+        let visible = self.table_hidden.iter().filter(|hidden| !**hidden).count();
+        if !self.table_hidden[column] && visible <= 1 {
+            return;
+        }
+        self.table_hidden[column] = !self.table_hidden[column];
+    }
+
     pub fn begin_table_resize(&mut self, column: u8) {
         let width = self
             .table_widths
@@ -2007,6 +2934,60 @@ impl State {
     }
 
     // ── 启动与消息 ──────────────────────────────────────────────────────────
+
+    /// 自动备份调度（60s tick，与 GPUI `scheduler.rs` 同口径）：
+    /// 未解锁同步密钥时只顺延重试、不推进 `next_backup_at`；成功/失败后推进。
+    fn tick_auto_backup(&mut self, now_secs: i64) {
+        use orbit_core::full_sync_backup::backup_prefs::{self, ScheduleType};
+        let Ok(mut prefs) = backup_prefs::load_prefs(&self.data_dir) else {
+            return;
+        };
+        if prefs.schedule_type == ScheduleType::Off {
+            return;
+        }
+        if prefs.next_backup_at == 0 {
+            prefs.next_backup_at =
+                orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(now_secs, &prefs);
+            let _ = backup_prefs::save_prefs(&self.data_dir, &prefs);
+            return;
+        }
+        if now_secs < prefs.next_backup_at || prefs.validate_schedule().is_err() {
+            return;
+        }
+        if !service::sync_crypto_status(&self.data_dir).1 {
+            return;
+        }
+        if AUTO_BACKUP_RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (Some(pool), Some(rt)) = (self.pool.clone(), self.rt.clone()) else {
+            AUTO_BACKUP_RUNNING.store(false, Ordering::SeqCst);
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        rt.spawn(async move {
+            match service::backup_export_auto(&pool, &data_dir, &prefs).await {
+                Ok((path, size)) => {
+                    log::info!("auto backup ok: {path} ({size} bytes)");
+                    let _ = orbit_core::api::full_sync_backup_api::update_scheduler_state_after_trigger(
+                        &data_dir,
+                        now_secs,
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    log::warn!("auto backup failed: {error}");
+                    let mut prefs = prefs;
+                    prefs.next_backup_at =
+                        orbit_core::full_sync_backup::scheduler::calculate_next_backup_at(
+                            now_secs, &prefs,
+                        );
+                    let _ = backup_prefs::save_prefs(&data_dir, &prefs);
+                }
+            }
+            AUTO_BACKUP_RUNNING.store(false, Ordering::SeqCst);
+        });
+    }
 
     pub fn apply(&mut self, msg: Msg) {
         match msg {
@@ -2060,6 +3041,9 @@ impl State {
                 self.settings_data = Some(*data);
                 self.settings_loading = false;
                 self.busy = false;
+                if self.settings_section == 1 {
+                    self.refresh_cloud_backups();
+                }
             }
             Msg::SettingsAndSnapshot {
                 data,
@@ -2074,10 +3058,52 @@ impl State {
                 self.busy = false;
                 self.error = None;
                 self.rebuild_rows();
+                if self.settings_section == 1 {
+                    self.refresh_cloud_backups();
+                }
             }
             Msg::Operation { ok, message } => {
                 self.settings_message = Some((ok, message));
                 self.busy = false;
+            }
+            Msg::EditorDone {
+                target,
+                ok,
+                message,
+                snapshot,
+            } => {
+                if let Some(snapshot) = snapshot {
+                    self.snapshot = Some(*snapshot);
+                    self.rebuild_rows();
+                }
+                self.busy = false;
+                match target {
+                    1 => {
+                        self.label_editor.message = Some(message);
+                        if ok {
+                            self.label_editor.edit_id = None;
+                            self.label_editor.name = TextEdit::new("");
+                        }
+                    }
+                    2 => {
+                        if ok {
+                            self.filter_editor = FilterEditor::default();
+                            self.toast = Some((message, None));
+                            self.toast_until = now_seconds() + 3.0;
+                        } else {
+                            self.filter_editor.message = Some(message);
+                        }
+                    }
+                    3 => {
+                        if ok {
+                            self.template_editor = TemplateEditor::default();
+                        } else {
+                            self.template_editor.message = Some(message);
+                            self.template_editor.open = true;
+                        }
+                    }
+                    _ => {}
+                }
             }
             Msg::Search { generation, result } => {
                 if generation == self.search_generation {
@@ -2086,6 +3112,12 @@ impl State {
                 }
             }
             Msg::Notifications(poll) => {
+                if let (Some(rt), Some(pool)) = (self.rt.clone(), self.pool.clone()) {
+                    let handle = rt.handle().clone();
+                    for row in &poll.reminders {
+                        crate::notify::notify_due(handle.clone(), pool.clone(), row.clone());
+                    }
+                }
                 if let Some(first) = poll.reminders.first() {
                     self.toast = Some((
                         format!(
@@ -2113,6 +3145,24 @@ impl State {
                     }
                 }
             }
+            Msg::Conflicts(conflicts) => {
+                if let Some(data) = &mut self.settings_data {
+                    data.conflicts = conflicts;
+                }
+                self.busy = false;
+            }
+            Msg::CloudBackups(entries) => {
+                if let Some(data) = &mut self.settings_data {
+                    data.cloud_backups = entries;
+                }
+                self.cloud_backups_loading = false;
+                self.busy = false;
+            }
+            Msg::RestorePreview(pending) => {
+                self.pending_restore = Some(*pending);
+                self.restore_confirming = false;
+                self.busy = false;
+            }
         }
     }
 
@@ -2133,6 +3183,9 @@ impl State {
             self.sync_timeout = config.timeout;
             self.sync_skip_tls = config.skip_tls_verify != 0;
             self.sync_auto_sync = config.is_auto_sync != 0;
+        }
+        if self.backup_time_input.text.is_empty() {
+            self.backup_time_input = TextEdit::new(data.backup_prefs.schedule_time.clone());
         }
     }
 
@@ -2176,7 +3229,7 @@ impl State {
 }
 
 /// 命令面板条目（标签, 快捷键提示）。
-pub const COMMANDS: [(&str, &str); 21] = [
+pub const COMMANDS: [(&str, &str); 25] = [
     ("新建任务", "Ctrl+N"),
     ("我的一天", "Ctrl+1"),
     ("全部任务", "Ctrl+2"),
@@ -2198,6 +3251,10 @@ pub const COMMANDS: [(&str, &str); 21] = [
     ("打开同步设置", ""),
     ("打开备份设置", ""),
     ("导出本地备份", ""),
+    ("标签管理", ""),
+    ("保存当前筛选器", ""),
+    ("管理筛选器", ""),
+    ("新建模板", ""),
 ];
 
 impl State {
@@ -2276,9 +3333,20 @@ impl State {
                 self.page = Page::Todo;
                 self.view_mode = ViewMode::Matrix;
             }
-            18 => self.open_settings(4),
-            19 => self.open_settings(5),
+            18 => self.open_settings(5),
+            19 => self.open_settings(6),
             20 => self.export_backup(false),
+            21 => self.open_label_manager(),
+            22 => {
+                self.open_filter_editor();
+                let preset = self.preset_filter_conditions();
+                self.apply_conditions_to_editor(&preset);
+            }
+            23 => self.open_filter_editor(),
+            24 => {
+                self.open_settings(8);
+                self.open_template_editor(None);
+            }
             _ => {}
         }
         self.palette_open = false;
@@ -2308,6 +3376,20 @@ impl State {
 /// 键盘快捷键：命令面板 / 快速添加 / 全局搜索 / 视图切换 / Esc。
 pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     use rune::Key;
+    if s.label_editor.open {
+        if ev.key == Key::Escape {
+            s.close_label_manager();
+            return true;
+        }
+        return false;
+    }
+    if s.filter_editor.open {
+        if ev.key == Key::Escape {
+            s.close_filter_editor();
+            return true;
+        }
+        return false;
+    }
     if s.palette_open {
         match ev.key {
             Key::Escape => {
@@ -2424,6 +3506,14 @@ pub fn poll(s: &mut State, t: f64, _tx: &mut rune::Tx) -> bool {
         }
         s.rx = Some(rx);
     }
+    // 系统通知正文点击：打开对应任务详情（只在已就绪时生效）。
+    if let Some(task_id) = crate::notify::take_open_request()
+        && s.boot == Boot::Ready
+        && s.snapshot.is_some()
+    {
+        s.open_detail(task_id);
+        changed = true;
+    }
     if s.toast.is_some() && t > s.toast_until {
         s.toast = None;
         changed = true;
@@ -2440,7 +3530,160 @@ pub fn poll(s: &mut State, t: f64, _tx: &mut rune::Tx) -> bool {
             }
         });
     }
+    if s.boot == Boot::Ready && t - s.last_backup_check >= 60.0 {
+        s.last_backup_check = t;
+        let now_secs = chrono::Local::now().timestamp();
+        s.tick_auto_backup(now_secs);
+    }
     changed
+}
+
+fn tri_state_from(value: Option<bool>) -> u8 {
+    match value {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }
+}
+
+/// 筛选器表单 → 条件；日期非法时返回中文错误（保存与摘要共用）。
+fn filter_editor_conditions(editor: &FilterEditor) -> Result<logic::SavedFilterConditions, String> {
+    let due_from = parse_filter_date("截止起", &editor.due_from.text)?;
+    let due_until = parse_filter_date("截止止", &editor.due_until.text)?;
+    let created_from = parse_filter_date("创建起", &editor.created_from.text)?;
+    let done_from = parse_filter_date("完成起", &editor.done_from.text)?;
+    let (due_within_days, due_overdue) = match editor.due_range {
+        1 => (Some(7), None),
+        2 => (Some(30), None),
+        3 => (None, Some(true)),
+        _ => (None, None),
+    };
+    Ok(logic::SavedFilterConditions {
+        status: match editor.status {
+            1 => Some("pending".to_string()),
+            2 => Some("doing".to_string()),
+            3 => Some("done".to_string()),
+            _ => None,
+        },
+        priority_min: (editor.priority >= 0).then_some(editor.priority),
+        project_ids: (!editor.projects.is_empty())
+            .then(|| editor.projects.iter().copied().collect()),
+        label_ids: (!editor.labels.is_empty()).then(|| editor.labels.iter().copied().collect()),
+        due_within_days,
+        due_overdue,
+        favorite_only: editor.favorite.then_some(true),
+        due_from,
+        due_until,
+        created_from,
+        done_from,
+        has_reminder: tri_state_to(editor.has_reminder),
+        has_attachment: tri_state_to(editor.has_attachment),
+        has_open_subtask: tri_state_to(editor.has_open_subtask),
+    })
+}
+
+impl FilterEditor {
+    /// 当前表单的条件摘要（日期非法时返回 None，供弹层提示）。
+    pub fn summary(&self) -> Option<String> {
+        filter_editor_conditions(self)
+            .ok()
+            .map(|conditions| logic::saved_filter_summary(&conditions))
+    }
+}
+
+fn tri_state_to(value: u8) -> Option<bool> {
+    match value {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// 日期输入框展示：`YYYY-MM-DD` 本地日期；None 显示空串。
+fn date_input_text(ms: Option<i64>) -> String {
+    ms.and_then(|ms| {
+        chrono::Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .map(|dt| dt.format("%Y-%m-%d").to_string())
+    })
+    .unwrap_or_default()
+}
+
+/// 解析筛选器日期输入（本地日零点，左闭右开区间用）。
+fn parse_filter_date(label: &str, raw: &str) -> Result<Option<i64>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let date = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map_err(|_| format!("{label}日期格式应为 YYYY-MM-DD"))?;
+    let midnight = date.and_hms_opt(0, 0, 0).unwrap_or_default();
+    chrono::Local
+        .from_local_datetime(&midnight)
+        .single()
+        .map(|dt| Some(dt.timestamp_millis()))
+        .ok_or_else(|| format!("{label}日期无法换算到本地时区"))
+}
+
+/// 条件 → core 认的 JSON（只写已设置的键，缺键 = 不过滤）。
+fn conditions_to_json(conditions: &logic::SavedFilterConditions) -> String {
+    let mut map = serde_json::Map::new();
+    if let Some(status) = &conditions.status {
+        map.insert("status".into(), serde_json::json!(status));
+    }
+    if let Some(priority) = conditions.priority_min {
+        map.insert("priority_min".into(), serde_json::json!(priority));
+    }
+    if let Some(ids) = &conditions.project_ids
+        && !ids.is_empty()
+    {
+        map.insert("project_ids".into(), serde_json::json!(ids));
+    }
+    if let Some(ids) = &conditions.label_ids
+        && !ids.is_empty()
+    {
+        map.insert("label_ids".into(), serde_json::json!(ids));
+    }
+    if let Some(days) = conditions.due_within_days {
+        map.insert("due_within_days".into(), serde_json::json!(days));
+    }
+    if let Some(overdue) = conditions.due_overdue {
+        map.insert("due_overdue".into(), serde_json::json!(overdue));
+    }
+    if let Some(favorite) = conditions.favorite_only {
+        map.insert("favorite_only".into(), serde_json::json!(favorite));
+    }
+    if let Some(value) = conditions.due_from {
+        map.insert("due_from".into(), serde_json::json!(value));
+    }
+    if let Some(value) = conditions.due_until {
+        map.insert("due_until".into(), serde_json::json!(value));
+    }
+    if let Some(value) = conditions.created_from {
+        map.insert("created_from".into(), serde_json::json!(value));
+    }
+    if let Some(value) = conditions.done_from {
+        map.insert("done_from".into(), serde_json::json!(value));
+    }
+    if let Some(value) = conditions.has_reminder {
+        map.insert("has_reminder".into(), serde_json::json!(value));
+    }
+    if let Some(value) = conditions.has_attachment {
+        map.insert("has_attachment".into(), serde_json::json!(value));
+    }
+    if let Some(value) = conditions.has_open_subtask {
+        map.insert("has_open_subtask".into(), serde_json::json!(value));
+    }
+    serde_json::Value::Object(map).to_string()
+}
+
+/// 当前本地时间（秒，浮点；toast 停留计时的兜底来源）。
+fn now_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 /// 退出/换库前落盘壳层偏好。

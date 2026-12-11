@@ -40,63 +40,98 @@ pub fn render(s: &State, p: &Palette) -> El {
             move |s: &State, i| table_row(s, indices[i], &palette),
         );
 
+    let mut head = row()
+        .key("table-head")
+        .w_full()
+        .h(TABLE_HEADER_HEIGHT)
+        .px(SPACE_LG)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(
+            text("表格")
+                .font(theme::TEXT_UI_SEMIBOLD)
+                .color(p.ink)
+                .w(320.0),
+        );
+    if !s.table_hidden[0] {
+        head = head
+            .child(head_button(
+                p,
+                "due",
+                "截止",
+                s.table_widths[0],
+                crate::state::TableSort::Due,
+                s,
+            ))
+            .child(col_divider(p, 0));
+    }
+    if !s.table_hidden[1] {
+        head = head
+            .child(head_button(
+                p,
+                "priority",
+                "优先级",
+                s.table_widths[1],
+                crate::state::TableSort::Priority,
+                s,
+            ))
+            .child(col_divider(p, 1));
+    }
+    if !s.table_hidden[2] {
+        head = head
+            .child(head_cell(p, "项目", s.table_widths[2]))
+            .child(col_divider(p, 2));
+    }
+    if !s.table_hidden[3] {
+        head = head
+            .child(head_cell(p, "时长", s.table_widths[3]))
+            .child(col_divider(p, 3));
+    }
+    head = head.child(el().grow(1.0));
+    for (column, label) in ["截止", "优先级", "项目", "时长"].iter().enumerate() {
+        let hidden = s.table_hidden[column];
+        head = head.child(
+            el().key(format!("table-col-toggle-{column}"))
+                .role("switch")
+                .label(format!("显示{label}列"))
+                .checked(!hidden)
+                .focusable(true)
+                .h(22.0)
+                .px(SPACE_SM)
+                .center()
+                .radius(RADIUS)
+                .fill(if hidden { NONE } else { p.control })
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.toggle_table_column(column))
+                .child(text(*label).font(theme::TEXT_CAPTION).color(if hidden {
+                    p.faint
+                } else {
+                    p.muted
+                })),
+        );
+    }
+    head = head.child(
+        text(format!(
+            "排序：{}{}",
+            s.table_sort.label(),
+            if s.table_sort == crate::state::TableSort::Manual {
+                ""
+            } else if s.table_sort_desc {
+                " ↓"
+            } else {
+                " ↑"
+            }
+        ))
+        .font(theme::TEXT_CAPTION)
+        .color(p.faint)
+        .pl(SPACE_MD),
+    );
+
     widgets::card(p)
         .key("table-card")
         .grow(1.0)
         .h_full()
-        .child(
-            row()
-                .key("table-head")
-                .w_full()
-                .h(TABLE_HEADER_HEIGHT)
-                .px(SPACE_LG)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                .child(
-                    text("表格")
-                        .font(theme::TEXT_UI_SEMIBOLD)
-                        .color(p.ink)
-                        .w(320.0),
-                )
-                .child(head_button(
-                    p,
-                    "due",
-                    "截止",
-                    s.table_widths[0],
-                    crate::state::TableSort::Due,
-                    s,
-                ))
-                .child(col_divider(p, 0))
-                .child(head_button(
-                    p,
-                    "priority",
-                    "优先级",
-                    s.table_widths[1],
-                    crate::state::TableSort::Priority,
-                    s,
-                ))
-                .child(col_divider(p, 1))
-                .child(head_cell(p, "项目", s.table_widths[2]))
-                .child(col_divider(p, 2))
-                .child(head_cell(p, "时长", s.table_widths[3]))
-                .child(col_divider(p, 3))
-                .child(el().grow(1.0))
-                .child(
-                    text(format!(
-                        "排序：{}{}",
-                        s.table_sort.label(),
-                        if s.table_sort == crate::state::TableSort::Manual {
-                            ""
-                        } else if s.table_sort_desc {
-                            " ↓"
-                        } else {
-                            " ↑"
-                        }
-                    ))
-                    .font(theme::TEXT_CAPTION)
-                    .color(p.faint),
-                ),
-        )
+        .child(head)
         .child(
             col()
                 .key("table-scroll")
@@ -185,7 +220,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
     let selected = s.selected == Some(id);
     let done = task.done;
 
-    row()
+    let mut r = row()
         .key(format!("table-row-{id}"))
         .w_full()
         .h(ROW_HEIGHT)
@@ -228,15 +263,18 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                         .grow(1.0)
                         .truncate(),
                 ),
-        )
-        .child(
+        );
+    if !s.table_hidden[0] {
+        r = r.child(
             el().w(s.table_widths[0]).px(SPACE_TEN).child(
                 text(due_text)
                     .font(theme::TEXT_XS)
                     .color(if overdue { p.danger } else { p.muted }),
             ),
-        )
-        .child(
+        );
+    }
+    if !s.table_hidden[1] {
+        r = r.child(
             row()
                 .w(s.table_widths[1])
                 .px(SPACE_TEN)
@@ -252,8 +290,10 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                         .font(theme::TEXT_XS)
                         .color(p.muted),
                 ),
-        )
-        .child(
+        );
+    }
+    if !s.table_hidden[2] {
+        r = r.child(
             el().w(s.table_widths[2]).px(SPACE_TEN).child(
                 text(
                     project
@@ -264,23 +304,25 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                 .color(p.muted)
                 .truncate(),
             ),
-        )
-        .child(
+        );
+    }
+    if !s.table_hidden[3] {
+        r = r.child(
             el().w(s.table_widths[3]).px(SPACE_TEN).child(
                 text(logic::duration_label(task.duration_minutes))
                     .font(theme::TEXT_XS)
                     .color(p.faint),
             ),
-        )
-        .child(el().grow(1.0))
-        .child(widgets::icon_button_small(
-            p,
-            format!("table-fav-{id}"),
-            &icons::STAR,
-            "收藏",
-            task.favorite,
-            move |s: &mut State| s.toggle_favorite(id),
-        ))
+        );
+    }
+    r.child(el().grow(1.0)).child(widgets::icon_button_small(
+        p,
+        format!("table-fav-{id}"),
+        &icons::STAR,
+        "收藏",
+        task.favorite,
+        move |s: &mut State| s.toggle_favorite(id),
+    ))
 }
 
 fn sort_indices(s: &State, indices: &mut [usize]) {

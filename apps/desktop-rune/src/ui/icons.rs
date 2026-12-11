@@ -40,6 +40,11 @@ icon!(
     r#"<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
 );
 icon!(PLUS, "plus", r#"<path d="M5 12h14M12 5v14"/>"#);
+icon!(
+    FILTER,
+    "filter",
+    r#"<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>"#
+);
 icon!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
 icon!(
     PANEL_LEFT,
@@ -244,6 +249,11 @@ icon!(
 );
 
 // 设置分区
+icon!(
+    DATABASE,
+    "database",
+    r#"<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/>"#
+);
 icon!(
     HARD_DRIVE,
     "hard-drive",

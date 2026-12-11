@@ -57,6 +57,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         shell
     };
+    // 标签管理 / 筛选器编辑是页内瞬态弹层，压在最上层（含命令面板与搜索）。
+    let root = if s.label_editor.open {
+        el().key("orbit-label-overlay")
+            .w_full()
+            .h_full()
+            .child(root)
+            .child(views::dialogs::label_manager(s, &p, dark))
+    } else {
+        root
+    };
+    let root = if s.filter_editor.open {
+        el().key("orbit-filter-overlay")
+            .w_full()
+            .h_full()
+            .child(root)
+            .child(views::dialogs::filter_editor(s, &p, dark))
+    } else {
+        root
+    };
     if s.toast.is_some() {
         el().key("orbit-toast-root")
             .w_full()
@@ -657,6 +676,72 @@ fn sidebar(s: &State, p: &Palette) -> El {
         ));
     }
 
+    let mut filters = col().key("sidebar-filters").w_full().gap(2.0).pt(SPACE_MD);
+    filters = filters.child(widgets::nav_section::<State>(
+        p,
+        "筛选器",
+        Some((&icons::PLUS, "新建筛选器", |s: &mut State| {
+            s.open_filter_editor()
+        })),
+    ));
+    let saved_filters = s
+        .snapshot
+        .as_ref()
+        .map(|snap| snap.saved_filters.clone())
+        .unwrap_or_default();
+    for filter in &saved_filters {
+        let id = filter.id;
+        let title = filter.name.clone();
+        let conditions = logic::parse_saved_filter_conditions(&filter.conditions);
+        let broken = conditions.is_none();
+        let active = s
+            .active_filter
+            .as_ref()
+            .is_some_and(|(fid, _, _)| *fid == id);
+        filters = filters.child(
+            row()
+                .key(format!("filter-{id}"))
+                .role("button")
+                .label(title.clone())
+                .help(
+                    conditions
+                        .as_ref()
+                        .map(logic::saved_filter_summary)
+                        .unwrap_or_else(|| "条件损坏，点击管理修复".to_string()),
+                )
+                .focusable(true)
+                .w_full()
+                .h(NAV_ROW_HEIGHT)
+                .mx(NAV_INSET)
+                .px(SPACE_MD)
+                .gap(SPACE_MD)
+                .center_y()
+                .radius(RADIUS)
+                .fill(if active { p.accent_soft() } else { NONE })
+                .hover(if active {
+                    p.accent_on_control()
+                } else {
+                    p.hover
+                })
+                .on_press(move |s: &mut State| s.apply_saved_filter(id))
+                .on_secondary_press(move |s: &mut State, press, tx| {
+                    s.open_filter_menu(id, press, tx)
+                })
+                .child(icon(&icons::FILTER, ICON_MD).color(if active { p.accent } else { p.muted }))
+                .child(
+                    text(if broken {
+                        format!("{title}（条件损坏）")
+                    } else {
+                        title
+                    })
+                    .font(theme::TEXT_SMALL)
+                    .color(if active { p.accent } else { p.ink })
+                    .grow(1.0)
+                    .truncate(),
+                ),
+        );
+    }
+
     col()
         .key("sidebar")
         .w(NAV_WIDTH)
@@ -670,7 +755,8 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
                 .child(views)
-                .child(projects),
+                .child(projects)
+                .child(filters),
         )
         .child(
             col()

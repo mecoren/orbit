@@ -30,20 +30,28 @@ pub fn render(s: &State, p: &Palette) -> El {
     let today_end = logic::day_start(today) + 86_400_000;
     let groups = build_groups(s, snap, p);
 
+    let group_keys: Vec<String> = groups.iter().map(|group| group.key.clone()).collect();
     let mut columns = row()
         .key("board-columns")
         .h_full()
         .gap(SPACE_TEN)
         .padding(SPACE_LG);
 
-    for group in groups {
+    for (column_index, group) in groups.into_iter().enumerate() {
         let mut cards = col()
             .key(format!("board-col-body-{}", group.key))
             .w_full()
             .gap(SPACE_MD);
         for idx in group.items.iter().take(MAX_CARDS) {
             let task = &s.task_refs[*idx];
-            cards = cards.child(board_card(s, p, task, today_end));
+            cards = cards.child(board_card(
+                s,
+                p,
+                task,
+                today_end,
+                group_keys.clone(),
+                column_index,
+            ));
         }
         if group.items.len() > MAX_CARDS {
             cards = cards.child(
@@ -302,7 +310,14 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
     }
 }
 
-fn board_card(s: &State, p: &Palette, task: &logic::TaskRef, today_end: i64) -> El {
+fn board_card(
+    s: &State,
+    p: &Palette,
+    task: &logic::TaskRef,
+    today_end: i64,
+    group_keys: Vec<String>,
+    column_index: usize,
+) -> El {
     let id = task.id;
     let (due_text, overdue) = logic::due_label(task.due, logic::local_today_zero());
     let _ = today_end;
@@ -368,6 +383,26 @@ fn board_card(s: &State, p: &Palette, task: &logic::TaskRef, today_end: i64) -> 
         .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
             s.open_task_menu(id, press, tx);
         })
+        .on_drag(
+            move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                if drag.phase != rune::Phase::Up || drag.cancelled() {
+                    return;
+                }
+                let step = (COLUMN_WIDTH + SPACE_TEN).max(1.0);
+                let steps = (drag.dx / step).round() as i32;
+                if steps == 0 {
+                    return;
+                }
+                let target =
+                    (column_index as i32 + steps).clamp(0, group_keys.len() as i32 - 1) as usize;
+                if target == column_index {
+                    return;
+                }
+                let key = group_keys[target].clone();
+                let group = s.board_group;
+                s.move_board_task(id, group, &key);
+            },
+        )
         .child(
             row()
                 .gap(SPACE_MD)

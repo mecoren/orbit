@@ -23,6 +23,8 @@ fn main() {
     let mut app = App::new(desktop_spec())
         .titlebar(Titlebar::new(48.0))
         .color_scheme(ColorScheme::System)
+        // 全局热键：Alt+Shift+O 唤起主窗并聚焦快速添加（与 Tauri/GPUI 同档）。
+        .global_shortcut("Alt+Shift+O", focus_quick_add)
         .on_ready(|handle| {
             let _ = WINDOW.set(handle.clone());
         })
@@ -73,6 +75,16 @@ fn main() {
     .ok();
 
     app.run();
+}
+
+/// 全局热键处理：唤起主窗并聚焦快速添加输入框。
+fn focus_quick_add(_s: &mut State, tx: &mut rune::Tx) {
+    if let Some(window) = WINDOW.get() {
+        window.show();
+        window.focus();
+    }
+    tx.focus("quick-add-input", false);
+    tx.request_poll();
 }
 
 /// 32×32 品牌色圆点（RGBA，透明底）。
