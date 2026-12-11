@@ -76,7 +76,10 @@ fn write_string_value(
     let status =
         unsafe { RegSetValueExW(key, name.as_ptr(), 0, REG_SZ, data.as_ptr().cast(), bytes) };
     if status != ERROR_SUCCESS {
-        return Err(format!("写 AUMID 值「{}」失败：错误码 {status}", String::from_utf16_lossy(&name[..name.len().saturating_sub(1)])));
+        return Err(format!(
+            "写 AUMID 值「{}」失败：错误码 {status}",
+            String::from_utf16_lossy(&name[..name.len().saturating_sub(1)])
+        ));
     }
     Ok(())
 }
