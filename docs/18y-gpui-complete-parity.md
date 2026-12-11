@@ -166,7 +166,7 @@
 | `cargo fmt --check` | 0 |
 | `pure_logic` | **85 passed / 0 failed**（3.91s；`cargo test --test pure_logic -j 4`） |
 | `ui_behavior`（无头） | **1 passed / 0 failed**（连续两次）：真实建窗/绘制/聚焦，派发 Enter/Space KeyUp 各触发一次 `on_click`，普通字母不触发 |
-| Linux 全目标编译（WSL） | `cargo check --all-targets` **EXIT=0**（Ubuntu 24.04 / Rust 1.100；仅 5 个死代码警告）。修复 `build.rs` 无条件引用 `winresource`、非 Windows `activate_existing_window` 缺失、`gpui-pre` dev-dep 未关默认特性三处 |
+| Linux 编译（WSL） | `cargo check --lib --bins` **EXIT=0 且 0 warning**；`--all-targets` 的 lib test 曾因 `gpui_pre_macros` 宏展开超默认栈（SIGSEGV），已定位并给 CI/unix 补 `RUST_MIN_STACK=256MB`，复跑结果见 §7/CI。此前修复 `build.rs` 无条件 `winresource`、非 Windows `activate_existing_window`、`gpui-pre` dev-dep 默认特性三处 |
 | 仓库同步 | HEAD `335e90f`，`origin/main..HEAD` 与 `HEAD..origin/main` 均为空 |
 | Argus 参考版本 | HEAD `0d297bd0`；gpui-kit `=0.12.0`；vendor `gpui-pre 0.3.15` |
 
