@@ -1,0 +1,829 @@
+//! 看板视图：列分组、卡片渲染与跨列拖拽。
+//!
+//! 拆自 `app.rs`（R5）：分组键由 kanban_group 提供，写回走 OrbitApp。
+
+use super::*;
+
+impl OrbitApp {
+    /// 看板：五档分组（按项目 / 状态 / 优先级 / 标签 / 截止日期）。
+    ///
+    /// 分列定义与任务归属键全部取自 `crate::kanban_group` 纯函数——与 React
+    /// `shared/kanban-group.ts` 同一口径（空列保留、脏值回落、多标签取最小 id）。
+    /// 列内顺序沿用父层已排序序（`visible_tasks` 已按工具栏排序档排过），
+    /// 与 React「本视图不再 position 重排」一致，避免截止/优先级档在看板失效。
+    /// 看板跨列拖拽：按当前分组维度改写归属字段（与 React `moveAcross` 同口径）。
+    ///
+    /// - project：写 project_id（未分组列显式清空）；
+    /// - status：写 status，done 列同时置 done/done_at；
+    /// - priority：写 priority；
+    /// - due：写桶代表时刻（18:00，各桶恒落自家桶）；
+    /// - label：换主标签（解挂源、挂目标；其余标签不动）。
+    ///
+    /// A3：卡片级落点（Tauri 看板同口径）。
+    ///
+    /// 同列：仅 manual 排序档写 position 中值（落在目标卡上/下方）；
+    /// 异列：改归属并同时插到目标位置。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn kanban_card_drop(
+        &mut self,
+        dragged: i64,
+        group_by: kanban_group::GroupBy,
+        from_column: String,
+        target: i64,
+        to_column: String,
+        target_pos: f64,
+        prev_pos: Option<f64>,
+        next_pos: Option<f64>,
+        above: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged == target || group_by != self.prefs.kanban_group {
+            return;
+        }
+        let position = if above {
+            logic::midpoint(prev_pos, Some(target_pos))
+        } else {
+            logic::midpoint(Some(target_pos), next_pos)
+        };
+        if from_column != to_column {
+            // 异列：改归属后按目标位置插入（非 manual 档也允许改归属）。
+            self.kanban_move_task(dragged, to_column, group_by, Some(position), cx);
+            return;
+        }
+        if self.prefs.sort_key != SortKey::Manual {
+            self.push_toast(
+                "列内顺序由当前排序档决定".to_string(),
+                crate::ui::toast::ToastKind::Info,
+                cx,
+            );
+            return;
+        }
+        // 同列 manual：先乐观改 position，再写库并 reload 收敛。
+        let optimistic = orbit_core::models::business::TodoTaskUpdateInput {
+            position: Some(position),
+            ..service::empty_task_update()
+        };
+        self.apply_task_update_optimistic(dragged, &optimistic, cx);
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let patch = serde_json::json!({ "position": position });
+            let result = handle
+                .spawn(async move { service::update_task_patch(&pool, dragged, patch).await })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
+                    this.notice = Some(format!("移动失败：{error}").into());
+                }
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn kanban_move_task(
+        &mut self,
+        task_id: i64,
+        to_key: String,
+        group_by: kanban_group::GroupBy,
+        position: Option<f64>,
+        cx: &mut Context<Self>,
+    ) {
+        use kanban_group::GroupBy;
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let handle = self.service.handle();
+        let now = self.now_ms();
+        let today_zero = date_utils::start_of_day(now);
+        let from_label = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.task_primary_label.get(&task_id).copied());
+        let to_label = to_key
+            .strip_prefix("label:")
+            .filter(|suffix| *suffix != "none")
+            .and_then(|suffix| suffix.parse::<i64>().ok());
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let result = match group_by {
+                        GroupBy::Project => {
+                            let project_id = to_key
+                                .strip_prefix("project:")
+                                .filter(|suffix| *suffix != "none")
+                                .and_then(|suffix| suffix.parse::<i64>().ok());
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    project_id: Some(project_id),
+                                    position,
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Status => {
+                            let status = to_key
+                                .strip_prefix("status:")
+                                .unwrap_or("pending")
+                                .to_string();
+                            if status == "done" {
+                                // 拖入「已完成」列必须走完成引擎（重复任务滚下一期）。
+                                orbit_core::api::todo_api::complete_todo_task(&pool, task_id)
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|error| error.to_string())
+                            } else {
+                                business_api::update_todo_task(
+                                    &pool,
+                                    task_id,
+                                    &TodoTaskUpdateInput {
+                                        status: Some(status),
+                                        done: Some(0),
+                                        done_at: Some(None),
+                                        position,
+                                        ..service::empty_task_update()
+                                    },
+                                )
+                                .await
+                                .map(|_| ())
+                                .map_err(|error| error.to_string())
+                            }
+                        }
+                        GroupBy::Priority => {
+                            let priority = to_key
+                                .strip_prefix("priority:")
+                                .and_then(|suffix| suffix.parse::<i32>().ok())
+                                .unwrap_or(0)
+                                .clamp(0, 5);
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    priority: Some(priority),
+                                    position,
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Due => {
+                            let due = match to_key.strip_prefix("due:").unwrap_or("none") {
+                                "overdue" => Some(today_zero - DAY_MS + 18 * 3_600_000),
+                                "today" => Some(today_zero + 18 * 3_600_000),
+                                "week" => Some(today_zero + 3 * DAY_MS + 18 * 3_600_000),
+                                "later" => Some(today_zero + 14 * DAY_MS + 18 * 3_600_000),
+                                _ => None,
+                            };
+                            business_api::update_todo_task(
+                                &pool,
+                                task_id,
+                                &TodoTaskUpdateInput {
+                                    due_date: Some(due),
+                                    ..service::empty_task_update()
+                                },
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                        }
+                        GroupBy::Label => {
+                            if from_label != to_label {
+                                if let Some(from_id) = from_label {
+                                    let links = business_api::list_todo_task_labels(
+                                        &pool,
+                                        &orbit_core::models::business::ListFilter {
+                                            page: 1,
+                                            page_size: 1000,
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .await
+                                    .unwrap_or_default();
+                                    if let Some(link) = links.iter().find(|link| {
+                                        link.task_id == task_id
+                                            && link.label_id == from_id
+                                            && link.is_deleted == 0
+                                    }) {
+                                        let _ =
+                                            business_api::delete_todo_task_label(&pool, link.id)
+                                                .await;
+                                    }
+                                }
+                                if let Some(to_id) = to_label {
+                                    business_api::create_todo_task_label(
+                                        &pool,
+                                        &TodoTaskLabelCreateInput {
+                                            task_id,
+                                            label_id: to_id,
+                                        },
+                                    )
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|error| error.to_string())?;
+                                }
+                            }
+                            Ok(())
+                        }
+                    };
+                    if result.is_ok()
+                        && let Some(position) = position
+                    {
+                        // Due/Label 分支的归属写与落位同一轮完成，只 reload 一次。
+                        business_api::update_todo_task(
+                            &pool,
+                            task_id,
+                            &TodoTaskUpdateInput {
+                                position: Some(position),
+                                ..service::empty_task_update()
+                            },
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())?;
+                    }
+                    result
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.notice = Some(format!("移动任务失败：{error}").into());
+                }
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let tasks = self.visible_tasks_shared();
+        // 视图级空态：无任务时不再铺空列（Tauri 看板同口径）。
+        if tasks.is_empty() {
+            return widgets::card(&p)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(self.card_header(&p, cx, Vec::new()))
+                .child(widgets::empty_state(
+                    &p,
+                    icons::KANBAN,
+                    "还没有任务",
+                    "创建任务或调整筛选后，在这里按分组查看",
+                ))
+                .into_any_element();
+        }
+        let group_by = self.prefs.kanban_group;
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let week_end = today_zero + 7 * DAY_MS;
+
+        let empty_projects: Vec<TodoProject> = Vec::new();
+        let projects: &[TodoProject] = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.projects.as_slice())
+            .unwrap_or(&empty_projects);
+        let empty_task_label = HashMap::new();
+        let task_label = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| &snapshot.task_primary_label)
+            .unwrap_or(&empty_task_label);
+
+        // P7：分桶与列定义只在视图任务换代 / 分组档 / 日界变化时重算（持有 Rc
+        // 防地址复用）；标签/项目映射也只在换代时构建，不再每帧克隆。
+        {
+            let mut cache = self.kanban_cache.borrow_mut();
+            let stale = !cache.as_ref().is_some_and(|cached| {
+                std::rc::Rc::ptr_eq(&cached.tasks, &tasks)
+                    && cached.group_by == group_by
+                    && cached.today_zero == today_zero
+            });
+            if stale {
+                let labels: HashMap<i64, (String, String)> = self
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| {
+                        snapshot
+                            .labels
+                            .iter()
+                            .map(|label| (label.id, (label.title.clone(), label.hex_color.clone())))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // P5 审计：按项目分组用 id 集 O(1) 判定，避免 N×P 线性扫描。
+                let project_ids: std::collections::HashSet<i64> =
+                    projects.iter().map(|project| project.id).collect();
+                let context = kanban_group::GroupContext {
+                    projects,
+                    project_ids: &project_ids,
+                    task_label,
+                    labels: &labels,
+                    today_zero,
+                    week_end,
+                };
+                let defs = kanban_group::columns(group_by, &context);
+                let label_chips: HashMap<i64, (SharedString, Hsla)> = self
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| {
+                        snapshot
+                            .labels
+                            .iter()
+                            .map(|label| {
+                                (
+                                    label.id,
+                                    (
+                                        SharedString::from(label.title.clone()),
+                                        crate::theme::project_color(&label.hex_color),
+                                    ),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
+                for (index, task) in tasks.iter().enumerate() {
+                    let key = kanban_group::task_column_key(task, group_by, &context);
+                    buckets.entry(key).or_default().push(index);
+                }
+                *cache = Some(KanbanCache {
+                    tasks: tasks.clone(),
+                    group_by,
+                    today_zero,
+                    buckets,
+                    columns: std::rc::Rc::new(defs),
+                    label_chips,
+                });
+            }
+        }
+        let kanban_cache = self.kanban_cache.borrow();
+        let kanban_cache = kanban_cache.as_ref().expect("看板分桶缓存已建立");
+        let defs = kanban_cache.columns.clone();
+
+        let now = self.now_ms();
+        let mut columns: Vec<AnyElement> = Vec::new();
+        for (column_index, def) in defs.iter().enumerate() {
+            let card_column = def.key.clone();
+            let items = kanban_cache
+                .buckets
+                .get(&def.key)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            // 看板不虚拟化（列内自由滚动），全量卡片在万级数据下会打满 CPU；
+            // 与 React 看板同口径只渲染每列前 60 条，剩余数量在列头标出。
+            let shown = items.len().min(Self::KANBAN_PAGE_LIMIT);
+            let cards: Vec<AnyElement> = items
+                .iter()
+                .take(shown)
+                .enumerate()
+                .map(|(card_index, item_index)| {
+                    let task = &tasks[*item_index];
+                    let id = task.id;
+                    let done = task.done != 0;
+                    // A8：多选态（与列表/表格同口径）：卡片换多选框、选中底色、左缘优先级条。
+                    let multi = !self.selected_ids.is_empty();
+                    let selected = self.selected_ids.contains(&id);
+                    let priority = task.priority;
+                    let target_pos = task.position;
+                    let prev_pos = card_index
+                        .checked_sub(1)
+                        .and_then(|index| items.get(index))
+                        .map(|index| tasks[*index].position);
+                    let next_pos = items
+                        .get(card_index + 1)
+                        .map(|index| tasks[*index].position);
+                    let drop_column = card_column.clone();
+                    let favorite = task.is_favorite != 0;
+                    let due = task.due_date;
+                    let overdue = !done && due.is_some_and(|due| due < now);
+                    let percent = task.percent_done;
+                    let reminder = self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                    let chips: Vec<(SharedString, Hsla)> = self
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.task_label_index.get(&id))
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(|label_id| kanban_cache.label_chips.get(label_id))
+                                .take(2)
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut card = div()
+                        .id(("kanban-card", id as usize))
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(10.))
+                        .rounded(px(RADIUS_CARD))
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.stroke })
+                        .bg(if selected { p.accent_soft() } else { p.card() })
+                        .cursor_pointer()
+                        .hover(move |style| {
+                            style.border_color(if selected { p.accent } else { p.stroke_strong })
+                        })
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            let (shift, control) = match event {
+                                ClickEvent::Mouse(click) => {
+                                    (click.down.modifiers.shift, click.down.modifiers.control)
+                                }
+                                _ => (false, false),
+                            };
+                            this.cursor = Some(id);
+                            if shift {
+                                this.select_range(id, cx);
+                            } else if control || !this.selected_ids.is_empty() {
+                                this.toggle_selected(id, cx);
+                                this.sync_views(cx);
+                            } else {
+                                this.select_task(id, window, cx);
+                            }
+                            cx.notify();
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                this.open_task_menu(id, event.position, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_drag(
+                            KanbanDrag {
+                                task_id: id,
+                                title: task.title.clone(),
+                                group_by,
+                                column: card_column.clone(),
+                            },
+                            move |drag, _, _, cx| {
+                                let title = drag.title.clone();
+                                cx.new(move |_| CalendarDragPreview { title })
+                            },
+                        )
+                        .drag_over::<KanbanDrag>(move |style, drag, _, _| {
+                            if drag.task_id == id {
+                                style
+                            } else {
+                                style.border_color(p.accent)
+                            }
+                        })
+                        .on_drag_move::<KanbanDrag>(cx.listener(
+                            move |this, event: &DragMoveEvent<KanbanDrag>, _window, cx| {
+                                if event.drag(cx).task_id == id {
+                                    return;
+                                }
+                                let middle = event.bounds.origin.y + event.bounds.size.height / 2.;
+                                let above = event.event.position.y < middle;
+                                if this.kanban_drop_hint != Some((id, above)) {
+                                    this.kanban_drop_hint = Some((id, above));
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                        .on_drop(cx.listener(move |this, drag: &KanbanDrag, _window, cx| {
+                            let above = this
+                                .kanban_drop_hint
+                                .filter(|(target, _)| *target == id)
+                                .map(|(_, above)| above)
+                                .unwrap_or(true);
+                            this.kanban_drop_hint = None;
+                            this.kanban_card_drop(
+                                drag.task_id,
+                                drag.group_by,
+                                drag.column.clone(),
+                                id,
+                                drop_column.clone(),
+                                target_pos,
+                                prev_pos,
+                                next_pos,
+                                above,
+                                cx,
+                            );
+                        }));
+                    // A8：多选态左缘优先级条（Tauri 仅多选态显示）。
+                    if multi {
+                        card = card.child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(6.))
+                                .bottom(px(6.))
+                                .w(px(3.))
+                                .rounded(px(RADIUS_PILL))
+                                .bg(crate::theme::priority_color(priority)),
+                        );
+                    }
+                    let check = if multi {
+                        div()
+                            .id(("kanban-check", id as usize))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if selected {
+                                p.accent
+                            } else {
+                                p.muted.opacity(0.35)
+                            })
+                            .cursor_pointer()
+                            .when(selected, |style| {
+                                style.bg(p.accent).child(
+                                    widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_selected(id, cx);
+                                this.sync_views(cx);
+                                cx.notify();
+                            }))
+                    } else {
+                        div()
+                            .id(("kanban-check", id as usize))
+                            .child(widgets::checkbox(&p, done, p.accent))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.toggle_task(id, done, cx)
+                            }))
+                    };
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(check)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .when(done, |style| style.line_through().text_color(p.faint))
+                                    .child(task.title.clone()),
+                            )
+                            .when(favorite, |row| {
+                                row.child(widgets::icon(
+                                    widgets::icons::STAR,
+                                    13.,
+                                    Hsla::from(gpui_kit::rgb(0xf5b83d)),
+                                ))
+                            }),
+                    );
+                    // A2: card meta line (Tauri kanban parity): labels left,
+                    // percent/reminder/due right group pinned to bottom-right.
+                    if !chips.is_empty() || percent > 0. || reminder || due.is_some() {
+                        let mut meta = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.muted);
+                        if !chips.is_empty() {
+                            let mut chip_row = div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .gap(px(4.))
+                                .min_w_0()
+                                .overflow_hidden();
+                            for (title, color) in chips {
+                                chip_row = chip_row.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.))
+                                        .min_w_0()
+                                        .child(div().size(px(6.)).rounded_full().bg(color))
+                                        .child(div().truncate().text_color(p.muted).child(title)),
+                                );
+                            }
+                            meta = meta.child(chip_row);
+                        }
+                        let mut right = div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.))
+                            .ml_auto();
+                        if percent > 0. {
+                            right = right.child(format!("{:.0}%", percent));
+                        }
+                        if reminder {
+                            right = right.child(widgets::icon("icons/bell.svg", 11., p.muted));
+                        }
+                        if let Some(due) = due {
+                            let color = if overdue { p.danger } else { p.muted };
+                            let mut chip = div()
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
+                                .gap(px(3.))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(RADIUS))
+                                .text_size(crate::theme::font(11.))
+                                .text_color(color);
+                            if overdue {
+                                chip = chip.bg(p.danger.opacity(0.1));
+                            }
+                            chip = chip
+                                .child(widgets::icon(widgets::icons::CALENDAR, 11., color))
+                                .child(date_utils::format_mm_dd(due));
+                            right = right.child(chip);
+                        }
+                        card = card.child(meta.child(right));
+                    }
+                    card.into_any_element()
+                })
+                .collect();
+
+            let header = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .size(px(7.))
+                        .rounded(px(RADIUS_PILL))
+                        .bg(Hsla::from(rgb(def.color))),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(def.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(if shown < items.len() {
+                            format!("{shown} / {}", items.len())
+                        } else {
+                            items.len().to_string()
+                        }),
+                );
+
+            columns.push(
+                div()
+                    .w(px(248.))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(header)
+                    .child({
+                        let column_key = def.key.clone();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .min_h(px(80.))
+                            .rounded(px(RADIUS_CARD))
+                            .drag_over::<KanbanDrag>(move |style, _, _, _| {
+                                style.bg(p.accent_soft())
+                            })
+                            .on_drop(cx.listener(move |this, drag: &KanbanDrag, _window, cx| {
+                                if drag.group_by == group_by {
+                                    this.kanban_move_task(
+                                        drag.task_id,
+                                        column_key.clone(),
+                                        group_by,
+                                        None,
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .children(cards)
+                            // 列满 60 条：给出与 Tauri 看板一致的出口（剩余条目在列表视图全量可见）。
+                            // A7：能映射到工具栏筛选的分组档带上条件。
+                            .when(shown < items.len(), |column| {
+                                let hidden = items.len() - shown;
+                                let more_priority = if group_by == kanban_group::GroupBy::Priority {
+                                    def.key
+                                        .strip_prefix("priority:")
+                                        .and_then(|suffix| suffix.parse::<i32>().ok())
+                                        .map(|value| value.clamp(0, 5))
+                                } else {
+                                    None
+                                };
+                                let more_status = if group_by == kanban_group::GroupBy::Status {
+                                    match def.key.as_str() {
+                                        "status:pending" => 1u8,
+                                        "status:doing" => 2,
+                                        "status:done" => 4,
+                                        _ => 0,
+                                    }
+                                } else {
+                                    0
+                                };
+                                column.child(
+                                    div()
+                                        .id(("kanban-more", column_index))
+                                        .px(px(8.))
+                                        .py(px(6.))
+                                        .rounded(px(RADIUS))
+                                        .text_size(crate::theme::font(FONT_CAPTION))
+                                        .text_color(p.accent)
+                                        .cursor_pointer()
+                                        .hover(move |style| style.bg(p.hover))
+                                        .child(format!("还有 {hidden} 条 · 在列表查看"))
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _window, cx| {
+                                                if let Some(priority) = more_priority {
+                                                    this.priority_filter = Some(priority);
+                                                }
+                                                if more_status != 0 {
+                                                    this.status_filter = more_status;
+                                                }
+                                                this.prefs.view_mode = ViewMode::List;
+                                                this.prefs.save();
+                                                this.sync_views(cx);
+                                                cx.notify();
+                                            },
+                                        )),
+                                )
+                            })
+                    })
+                    .into_any_element(),
+            );
+        }
+
+        let extra: Vec<AnyElement> = vec![
+            widgets::button_with_icon(
+                &p,
+                "kanban-group",
+                group_by.label(),
+                icons::KANBAN,
+                ButtonKind::Ghost,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let current = this.prefs.kanban_group;
+                    let app = cx.entity().downgrade();
+                    let items: Vec<OrbitMenuItem> = kanban_group::GroupBy::ALL
+                        .into_iter()
+                        .map(|group| {
+                            let app = app.clone();
+                            OrbitMenuItem::new(group.label())
+                                .checked(group == current)
+                                .on_click(move |_window, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        this.prefs.kanban_group = group;
+                                        this.prefs.save();
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .collect();
+                    this.open_menu_at(MenuAnchor::Point(event.position), items, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element(),
+        ];
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(self.card_header(&p, cx, extra))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .p(px(12.))
+                    .flex_1()
+                    .min_h_0()
+                    .id("kanban-scroll")
+                    .overflow_x_scroll()
+                    .children(columns),
+            )
+            .into_any_element()
+    }
+}
