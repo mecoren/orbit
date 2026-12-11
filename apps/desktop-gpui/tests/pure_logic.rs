@@ -1743,6 +1743,20 @@ fn menu_row_width_accounts_for_detail_column() {
     assert_eq!(menu_row_width(100., Some(40.), Some(20.), true), 248.);
 }
 
+/// B7：菜单翻转按 Argus `opening_size(0.96)` 落位：宽度未被视口钳制时两边同缩，
+/// 钳制过的宽度不缩（否则贴边多缩 4%），高度恒缩；减少动效 scale=1 原样。
+#[test]
+fn menu_opening_size_scales_unless_width_is_clamped() {
+    use orbit_gpui::ui::menu::opening_size;
+    let close = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let (w, h) = opening_size(220., 300., false, 0.96);
+    assert!(close(w, 211.2) && close(h, 288.), "未钳制：{w}x{h}");
+    let (w, h) = opening_size(180., 200., true, 0.96);
+    assert!(close(w, 180.) && close(h, 192.), "已钳制：{w}x{h}");
+    let (w, h) = opening_size(220., 300., false, 1.);
+    assert!(close(w, 220.) && close(h, 300.), "减少动效：{w}x{h}");
+}
+
 /// 退出前排程：Unix ms → WinRT DateTime（1601 元年 100ns）+ XML 转义。
 #[test]
 fn scheduled_toast_datetime_and_xml() {

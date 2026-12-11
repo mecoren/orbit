@@ -32,6 +32,8 @@ const SEPARATOR: f32 = 9.;
 const ICON_ROW: f32 = 36.;
 const MARGIN: f32 = 8.;
 const ENTER_MS: u64 = 167;
+/// 打开落位尺寸比例（Argus `ENTER_SCALE`）：只参与翻转/落位计算，不改卡面尺寸。
+const ENTER_SCALE: f32 = 0.96;
 const SUBMENU_DELAY_MS: u64 = 250;
 
 /// 菜单项回调：拿窗口与 App（通常是 `WeakEntity<OrbitApp>` 包一层）。
@@ -252,6 +254,17 @@ struct MenuLayout {
     width: Pixels,
     height: Pixels,
     tops: Vec<f32>,
+    /// 宽度被视口钳制过：落位时宽度不再按打开比例缩（Argus `limited_width`）。
+    limited_width: bool,
+}
+
+/// Argus `MenuLayout::opening_size`：落位/翻转用的打开尺寸。
+///
+/// 宽度未被视口钳制时按 `scale` 缩（贴边菜单翻到内侧时少占 4%，与 Argus
+/// 落位逐像素一致）；被钳制过的宽度不缩，否则贴右/贴底会多缩一截。高度恒缩。
+pub fn opening_size(width: f32, height: f32, limited_width: bool, scale: f32) -> (f32, f32) {
+    let width = if limited_width { width } else { width * scale };
+    (width, height * scale)
 }
 
 /// 菜单行内容宽：图标位 + 标签 + 可选 hint/detail 第二列 + 子菜单箭头。
@@ -308,6 +321,7 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
         width: px(widest),
         height: px(y + INSET + 1.),
         tops,
+        limited_width: false,
     }
 }
 
@@ -335,8 +349,8 @@ fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -
 }
 
 /// 视口钳制（Argus `constrain_menu_layout`）：超高时限高并加 10px 滚动条槽，
-/// 超宽时限宽；返回最终尺寸与是否滚动。
-fn constrain_menu(layout: &MenuLayout, viewport: Size<Pixels>) -> (Size<Pixels>, bool) {
+/// 超宽时限宽并记 `limited_width`（落位时宽度不再按打开比例缩）；返回最终尺寸与是否滚动。
+fn constrain_menu(layout: &mut MenuLayout, viewport: Size<Pixels>) -> (Size<Pixels>, bool) {
     let max_height = (viewport.height - px(2. * MARGIN)).max(px(0.));
     let max_width = (viewport.width - px(2. * MARGIN)).max(px(0.));
     let scrollable = layout.height > max_height;
@@ -345,7 +359,12 @@ fn constrain_menu(layout: &MenuLayout, viewport: Size<Pixels>) -> (Size<Pixels>,
     } else {
         layout.width
     };
-    let width = if width > max_width { max_width } else { width };
+    layout.limited_width = width > max_width;
+    let width = if layout.limited_width {
+        max_width
+    } else {
+        width
+    };
     let height = if scrollable {
         max_height
     } else {
@@ -371,6 +390,8 @@ struct MenuState {
     origin: Point<Pixels>,
     size: Size<Pixels>,
     scrollable: bool,
+    /// 打开落位比例：减少动效为 1，否则 `ENTER_SCALE`（渲染与命中测试共用）。
+    enter_scale: f32,
     #[allow(dead_code)] // 动效阶段（P2）按打开时刻做 scale 采样。
     opened: std::time::Instant,
     seq: u64,
@@ -501,9 +522,22 @@ impl MenuHost {
         }
         self.seq += 1;
         self.sub_token += 1;
-        let layout = measure(&items, window, cx);
-        let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
-        let origin = menu_origin(anchor, size, window.viewport_size());
+        let mut layout = measure(&items, window, cx);
+        let viewport = window.viewport_size();
+        let (menu_size, scrollable) = constrain_menu(&mut layout, viewport);
+        // Argus menus.rs 1102：翻转/落位按打开尺寸（.96）算，卡面仍用完整尺寸。
+        let enter_scale = if crate::theme::reduced_motion() {
+            1.
+        } else {
+            ENTER_SCALE
+        };
+        let (open_w, open_h) = opening_size(
+            f32::from(menu_size.width),
+            f32::from(menu_size.height),
+            layout.limited_width,
+            enter_scale,
+        );
+        let origin = menu_origin(anchor, size(px(open_w), px(open_h)), viewport);
         // Argus：打开时键盘焦点落在首项（视觉不亮），Down 走第二项；
         // 指针悬停独立记在 hovered，不污染键盘起点。
         let first = items
@@ -514,8 +548,9 @@ impl MenuHost {
             items,
             layout,
             origin,
-            size,
+            size: menu_size,
             scrollable,
+            enter_scale,
             opened: std::time::Instant::now(),
             seq: self.seq,
             active: first,
@@ -608,19 +643,21 @@ impl MenuHost {
         if item.disabled || item.separator || item.children.is_empty() {
             return;
         }
-        let layout = measure(&item.children, window, cx);
-        let (size, scrollable) = constrain_menu(&layout, window.viewport_size());
+        let mut layout = measure(&item.children, window, cx);
+        let (size, scrollable) = constrain_menu(&mut layout, window.viewport_size());
         // Argus menus.rs 1124-1135：行顶要叠加父菜单当前滚动偏移（行可能被滚出
         // 可视区），否则可滚动主菜单里的子菜单会落在旧位置。
         let scroll_shift = f32::from(state.scroll.offset().y);
         let row_top = state.layout.tops.get(index).copied().unwrap_or(0.) + scroll_shift;
         let viewport = window.viewport_size();
         // Argus `submenu_origin`：贴父卡内容右缘 −4（`right - 4`），翻到左侧时 +4；
-        // 纵向与所属行内容顶对齐并上提 5（`owner_top - 5`）。
+        // 纵向与所属行内容顶对齐并上提 5（`owner_top - 5`）。父卡用完整尺寸，
+        // 子卡宽度按打开比例（.96）参与翻转判定，卡面仍用完整尺寸。
         let inset = px(1. + INSET);
+        let open_width = size.width * state.enter_scale;
         let mut x = state.origin.x + state.size.width - inset - px(4.);
-        if x + size.width > viewport.width - px(MARGIN) {
-            x = state.origin.x + inset - size.width + px(4.);
+        if x + open_width > viewport.width - px(MARGIN) {
+            x = state.origin.x + inset - open_width + px(4.);
         }
         // 主菜单滚动时行可能不在可视区：把子菜单落位钳在父卡范围内。
         let min_y = state.origin.y;
@@ -1189,7 +1226,14 @@ impl Render for MenuHost {
         };
         let p = Palette::current(cx);
         let viewport = window.viewport_size();
-        let origin = menu_origin(state.anchor, state.size, viewport);
+        // 与打开时同一落位口径（减少动效 = 1，否则 .96）。
+        let (open_w, open_h) = opening_size(
+            f32::from(state.size.width),
+            f32::from(state.size.height),
+            state.layout.limited_width,
+            state.enter_scale,
+        );
+        let origin = menu_origin(state.anchor, size(px(open_w), px(open_h)), viewport);
         let mut layer = div()
             .id("orbit-menu-overlay")
             .absolute()
