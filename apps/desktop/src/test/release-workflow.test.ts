@@ -53,8 +53,10 @@ describe("发布流水线 latest.json 合成", () => {
     expect(ciWorkflow).toContain("workflow_call:");
     expect(workflow).toMatch(/uses: \.\/\.github\/workflows\/ci\.yml/);
     expect(workflow).toContain("secrets: inherit");
-    // desktop 与 android 两个构建作业都必须等 CI 与 audit 全绿
+    // desktop / android / gpui-macos / gpui-linux 四个构建作业都必须等 CI 与 audit 全绿；
+    // GPUI Windows 安装包另等 desktop（复用其签名/产物链）。
     const needs = [...workflow.matchAll(/^    needs: \[audit, ci\]$/gm)];
-    expect(needs).toHaveLength(2);
+    expect(needs).toHaveLength(4);
+    expect(workflow).toContain("needs: [audit, ci, desktop]");
   });
 });
