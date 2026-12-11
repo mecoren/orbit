@@ -1757,6 +1757,28 @@ fn menu_opening_size_scales_unless_width_is_clamped() {
     assert!(close(w, 220.) && close(h, 300.), "减少动效：{w}x{h}");
 }
 
+/// Argus `tidy`：首/尾/连续分隔线去掉，菜单不留空白分隔行。
+#[test]
+fn menu_items_tidy_drops_edge_and_duplicate_separators() {
+    use orbit_gpui::ui::menu::{MenuItem, tidy_menu_items};
+    let items = vec![
+        MenuItem::separator(),
+        MenuItem::new("a"),
+        MenuItem::separator(),
+        MenuItem::separator(),
+        MenuItem::new("b"),
+        MenuItem::separator(),
+    ];
+    let tidy = tidy_menu_items(items);
+    let labels: Vec<&str> = tidy
+        .iter()
+        .filter(|item| !item.is_separator())
+        .map(|item| item.label())
+        .collect();
+    assert_eq!(labels, vec!["a", "b"]);
+    assert_eq!(tidy.len(), 3, "a / 单分隔 / b");
+}
+
 /// R1：状态筛选多选——逐档翻转可并存、再点取消；归零回到「不限」。
 #[test]
 fn status_filter_multi_select_toggles_each_bit() {

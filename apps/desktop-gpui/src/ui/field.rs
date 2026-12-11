@@ -20,7 +20,24 @@ use super::widgets;
 ///
 /// 所有页面用这个入口建 `Input`，不要再裸调 `Input::new`（会漏字号）。
 pub fn input(state: &Entity<InputState>) -> Input {
+    use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
+    let source = state.downgrade();
     Input::new(state)
+        // 库默认右键菜单读的 catalog 缺中文；Argus widgets.rs 461-481 同款在
+        // 本地装 Cut/Copy/Paste/SelectAll，禁用态按选区与可编辑性派生。
+        .context_menu(move |menu, _, cx| {
+            let Some(source) = source.upgrade() else {
+                return menu;
+            };
+            let capabilities = source.read(cx).context_menu_capabilities();
+            let editable = !capabilities.is_disabled() && !capabilities.is_readonly();
+            let copyable = capabilities.is_copyable();
+            menu.menu_with_disabled("剪切", !(editable && copyable), Box::new(Cut))
+                .menu_with_disabled("复制", !copyable, Box::new(Copy))
+                .menu_with_disabled("粘贴", !editable, Box::new(Paste))
+                .separator()
+                .menu("全选", Box::new(SelectAll))
+        })
         .text_size(crate::theme::font(crate::theme::FONT_BASE))
         // 库内边距 10/8 会叠在面层 px10 之上（文字右移 10px）；Argus 输入元素
         // 显式清零（widgets.rs 869-873），水平留白只由面层给。
@@ -124,7 +141,7 @@ pub fn placeholder(palette: &Palette, text: impl Into<SharedString>, left: f32, 
         .overflow_hidden()
         .whitespace_nowrap()
         .text_size(crate::theme::font(crate::theme::FONT_BASE))
-        .line_height(relative(1.25))
+        .line_height(rems(1.25))
         .text_color(palette.faint)
         .child(text.into())
 }

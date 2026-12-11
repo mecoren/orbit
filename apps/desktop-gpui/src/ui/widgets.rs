@@ -417,10 +417,12 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
                 .py(px(2.))
                 .px(px(8.))
                 .rounded(px(4.))
+                // Argus widgets.rs 1096-1122：四边 1px + 底边 2px，文字 ink。
+                .border_1()
                 .border_b_2()
                 .border_color(palette.stroke_strong)
                 .bg(palette.control)
-                .text_color(palette.faint)
+                .text_color(palette.ink)
                 .text_size(crate::theme::font(12.))
                 .child(part)
         }))

@@ -197,6 +197,31 @@ impl MenuItem {
         self.keep_open = true;
         self
     }
+
+    /// 行标题（重建期/测试判定用）。
+    pub fn label(&self) -> &str {
+        self.label.as_ref()
+    }
+
+    /// 是否分隔线（tidy 测试用）。
+    pub fn is_separator(&self) -> bool {
+        self.separator
+    }
+}
+
+/// Argus `menus.rs tidy`：去掉首/尾分隔线与连续分隔线（多留一）。
+pub fn tidy_menu_items(items: Vec<MenuItem>) -> Vec<MenuItem> {
+    let mut out: Vec<MenuItem> = Vec::with_capacity(items.len());
+    for item in items {
+        if item.separator && (out.is_empty() || out.last().is_some_and(|last| last.separator)) {
+            continue;
+        }
+        out.push(item);
+    }
+    while out.last().is_some_and(|item| item.separator) {
+        out.pop();
+    }
+    out
 }
 
 /// 菜单条目重建回调：`keep_open` 动作执行后按最新 App 状态重新生成 items。
@@ -529,7 +554,8 @@ impl MenuHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if items.iter().all(|item| item.separator) {
+        let items = tidy_menu_items(items);
+        if items.is_empty() {
             return;
         }
         // SHUT_CLICK：刚被这次点击关掉的菜单不再同一锚点重开。
@@ -691,7 +717,7 @@ impl MenuHost {
         let Some(rebuild) = self.state.as_ref().and_then(|state| state.rebuild.clone()) else {
             return;
         };
-        let items = rebuild(window, cx);
+        let items = tidy_menu_items(rebuild(window, cx));
         let viewport = window.viewport_size();
         let sub_owner = self
             .state
@@ -771,15 +797,11 @@ impl MenuHost {
         if x + open_width > viewport.width - px(MARGIN) {
             x = state.origin.x + inset - open_width + px(4.);
         }
-        // 主菜单滚动时行可能不在可视区：把子菜单落位钳在父卡范围内。
-        let min_y = state.origin.y;
-        let max_y = (state.origin.y + state.size.height - size.height).max(min_y);
-        let mut y = (state.origin.y + px(row_top) - px(5.))
-            .min(max_y)
-            .max(min_y);
-        if y + size.height > viewport.height - px(MARGIN) {
-            y = (viewport.height - size.height - px(MARGIN)).max(px(MARGIN));
-        }
+        // Argus `submenu_origin_in`：纵向只钳视口（(top−5).min(底−高).max(边距)），
+        // 不钳进父卡——子菜单比父卡高时仍与所属行对齐。
+        let y = (state.origin.y + px(row_top) - px(5.))
+            .min(viewport.height - size.height - px(MARGIN))
+            .max(px(MARGIN));
         state.sub = Some(Submenu {
             owner: index,
             layout,
@@ -891,8 +913,12 @@ impl MenuHost {
         let Some(state) = &mut self.state else {
             return;
         };
-        if let Some(sub) = &state.sub
-            && let Some(owner) = state.items.get(sub.owner)
+        if state.sub.is_some()
+            && state.sub_active.is_some()
+            && let Some(owner) = state
+                .sub
+                .as_ref()
+                .and_then(|sub| state.items.get(sub.owner))
         {
             let len = owner.children.len();
             if len == 0 {
@@ -955,9 +981,11 @@ impl MenuHost {
         }
         match event.keystroke.key.as_str() {
             "escape" => {
-                // 子菜单先退回上级，再按一次才关整个菜单（Argus 层级行为）。
+                // 键盘焦点在子菜单才逐级退回；悬停展开的子菜单不算焦点，
+                // 第一次 Esc 直接关整个菜单（Argus `MenuFocus::in_sub`）。
                 if let Some(state) = &mut self.state
                     && state.sub.is_some()
+                    && state.sub_active.is_some()
                 {
                     state.sub = None;
                     state.sub_pending = None;
@@ -1021,6 +1049,7 @@ impl MenuHost {
             if item.separator {
                 rows.push(
                     div()
+                        .flex_shrink_0()
                         .h(px(1.))
                         .mx(px(-INSET))
                         .my(px(INSET))
@@ -1367,8 +1396,21 @@ impl Render for MenuHost {
                     && event.position.y >= origin.y
                     && event.position.y <= origin.y + height;
                 if !inside {
-                    // 记录这次点击位置：若同一次点击落到触发钮上，open 会吞掉重开。
-                    this.shut = Some((event.position, std::time::Instant::now()));
+                    // 仅当这次按下落在旧菜单自己的触发钮上才记 SHUT（Argus
+                    // menus.rs 487-494）：点另一个触发钮时应只关旧菜单，并在
+                    // 同一次点击打开新菜单；无条件记 SHUT 会把新菜单吞掉。
+                    let own_trigger = match state.anchor {
+                        MenuAnchor::Bounds(bounds) => {
+                            event.position.x >= bounds.origin.x
+                                && event.position.x <= bounds.origin.x + bounds.size.width
+                                && event.position.y >= bounds.origin.y
+                                && event.position.y <= bounds.origin.y + bounds.size.height
+                        }
+                        MenuAnchor::Point(_) => false,
+                    };
+                    if own_trigger {
+                        this.shut = Some((event.position, std::time::Instant::now()));
+                    }
                     this.close(window, cx);
                 }
             }));

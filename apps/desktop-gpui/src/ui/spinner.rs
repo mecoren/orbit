@@ -18,7 +18,8 @@ use crate::theme::Palette;
 /// 忙态转圈（尺寸按调用方；颜色取主题强调色）。
 pub fn spinner(palette: &Palette, size: f32) -> AnyElement {
     let accent = palette.accent;
-    let stroke = (size * 0.12).max(1.5);
+    // Argus widgets.rs 1139：描边 = size/8（下限 1.5）。
+    let stroke = (size / 8.).max(1.5);
     let progress = Rc::new(Cell::new(0f32));
     let paint_progress = progress.clone();
     let motion = !crate::theme::reduced_motion();
