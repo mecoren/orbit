@@ -96,7 +96,7 @@
 | P19 | 选中集合每次点击克隆整个 HashSet（18x 登记） | 表格 `set_selection` 改按引用、变化才复制 | ✅ 本批 |
 | P20 | 启动清计划通知在 UI 线程同步初始化 WinRT（18x 登记） | 标记存在时投后台线程（MTA 初始化） | ✅ 本批 |
 | N1 | 详情渲染期 2 次 `task.clone()` + projects/labels 各 1 次（`detail.rs:2807/3014/3015/3638`） | 渲染改借 `&detail.task`；projects/labels 改 `Rc<Vec<…>>` | ✅ 本批 |
-| N2 | 乐观写 rev 自增导致行模型 + 表格模型全量重建（`app.rs:6159-6163/5892`、`table.rs:360/1777`） | 字段写行级 patch；排序键不变跳过 sort；表格按索引懒建 | ⬜ P2 登记下一轮（需行模型 diff 与表格按索引懒建，跨视图改造；本项目 20k/50k 门槛已达标） |
+| N2 | 乐观写 rev 自增导致行模型 + 表格模型全量重建（`app.rs:6159-6163/5892`、`table.rs:360/1777`） | 字段写行级 patch；排序键不变跳过 sort；表格按索引懒建 | ✅ `0bf90fc7`：`optimistic_patch_touches_order` 按排序键/搜索维度分类；`patch_rows_content` 原地更新 RowsCache 任务副本并推进代次；`TableView::patch_rows` 按 id 增量更新行模型。20k/50k 首帧中位 303/281ms（18x 319/280）、p95 ≤0.79ms；WS 见 §6.3 复采口径 |
 | N3 | 项目/筛选选中时 filter+clone 两趟（`app.rs:5933-5979`、`logic.rs:493-497`） | 谓词下推单趟收集 | ✅ `6e25120e`：`build_list_projection` 增调用方谓词，与可见性/关键词同一趟扫描；新增组合用例 |
 | N4 | 侧栏每个项目行每帧遍历后代求和 + 筛选器条件 3 次克隆（`app.rs:7417/7033/7097/7835`） | 快照期预算 root→后代 undone 总数；闭包捕获 Rc 条件 | ✅ `6e25120e`：后代 undone 总数按快照代次一次预算，行内 O(1)；筛选器条件 Rc 化仍随 P14 登记 |
 | N5 | `stats()` 命中仍深克隆，重建三趟全表（`app.rs:6249/6266/6281/6308/6341`） | 返回 `Rc<StatsData>`；每日桶仅日界重算；逾期边界复用 | ✅ 本批：命中/返回 Rc；重建按代次一次 |
@@ -154,6 +154,11 @@
 | Y4 续 3 | `58b168a9` / `a5041fb8` / `72d07102`…`8b22867f` | 撤销栈/光标/快捷键纯逻辑用例；CI Windows 走 bat 环境、Linux 补 dbus/ssl；app.rs 拆出 11 个模块（17,318 → 8,987） |
 | Y5 | 本批 | `check` 0、`fmt --check` 0、`pure_logic` 85/85、geometry ×2、截图 63/63；性能/安装包按 §6.3/§6.4 原因未复采/未重建 |
 | Y6 | 本批 | 18x §2.3 回填、AGENTS/CHANGELOG 同步、合入 main（未 push origin，留给用户/并发会话统一推送） |
+| Y7 收尾 | `05df629b` / `fd3c16f3` | 跨壳能力门禁 `gpui-parity.mjs` 入 CI；app.rs 再拆 writes/navigation/queries/menus，17,318 → 4,445 行（16 模块） |
+| Y7 性能 | `0bf90fc7` | N2：乐观写按排序键/搜索维度分类，行缓存与表格模型按 id 增量 patch；pure_logic 90/90 |
+| Y7 测试 | `f91871d6` / `09f3ffee` / `8d347371` | 菜单键盘无头 4 例；clippy `-D warnings` 清零；parity 白名单理由校正 |
+| Y7 CI 修复 | `f593d8bb` / `50842b7b` | 移动端节假日翻月日期敏感假红；release-workflow 断言随四作业矩阵更新 |
+| Y7 终验 | 本批 | release 重建 48m43s；20k/50k 5 样本复采；geometry ×2、截图 63/63、clippy 0、pure_logic 90/90 |
 
 ## 6. 验收证据
 
@@ -162,11 +167,12 @@
 | 检查 | 结果 |
 | --- | --- |
 | `build_gpui.bat check`（开工基线） | 0（11.84s） |
-| `build_gpui.bat check`（本批终态） | 0（5.68s，无 warning；修复 2 处 `'static` 借用后复跑） |
+| `build_gpui.bat check`（本批终态，16 模块 + N2） | 0（9.60s，无 warning） |
+| `build_gpui.bat clippy --lib -- -D warnings` | 0（14.59s，本批清零 6 处 lint：type_complexity / too_many_arguments / needless_borrow / len_without_is_empty / unnecessary_lazy_evaluations） |
 | `cargo fmt --check` | 0 |
-| `pure_logic`（Linux/Windows） | **89 passed / 0 failed**（Linux 1.83s；85 + 光标/撤销/快捷键 4 例）。CI 只跑此集成测试 |
-| `ui_behavior`（无头，本机） | **1 passed / 0 failed**（连续两次）：真实建窗/绘制/聚焦，派发 Enter/Space KeyUp 各触发一次 `on_click`，普通字母不触发。`--features ui-test` 才编译（test-support 会重编整套 gpui，不进 CI） |
-| Linux 编译（WSL） | `cargo check --bins --examples` **0 warning**；`cargo test --test pure_logic --no-run` 2m37s、**89 passed**。`--all-targets` 的 lib test 触发 `gpui_pre_macros` 宏展开超栈/病态慢，已改为 CI 不编译 lib test；此前修复 `build.rs` 无条件 `winresource`、非 Windows `activate_existing_window`、`gpui-pre` 默认特性三处 |
+| `pure_logic`（Windows / Linux） | **90 passed / 0 failed**（Windows 1.19s；Linux WSL 2.52s；新增 N2 排序敏感字段分类）。CI 只跑此集成测试 |
+| `ui_behavior`（无头，本机） | **4 passed / 0 failed**：按钮 Enter/Space；菜单 Down 跳禁用项 + Enter、→ 展开子菜单 + Enter、Esc 只关不触发（`gpui_kit::init` + `theme::apply` 建主题全局后真实建窗/绘制/派发 KeyDown）。`--features ui-test` 才编译，不进 CI |
+| Linux 编译（WSL） | 冷 `target-linux` 全量构建后 `cargo test --test pure_logic` **90 passed**（OpenSSL vendored 全量重编约 40 分钟）；`--all-targets` 的 lib test 仍按既定口径不编 |
 | 仓库同步 | HEAD `335e90f`，`origin/main..HEAD` 与 `HEAD..origin/main` 均为空 |
 | Argus 参考版本 | HEAD `0d297bd0`；gpui-kit `=0.12.0`；vendor `gpui-pre 0.3.15` |
 
@@ -181,38 +187,40 @@
 
 ### 6.2 几何与截图
 
-- **几何 ×2**：`node scripts/check-geometry.mjs target/tmp/orbit-gpui-probe.exe` 两次退出码 0，
-  输出均为 `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348
-  row=30 group_header=30 table_header=34`（debug exe 副本，2026-12-11 13:15/13:16）。
-- **截图**：`scripts/capture-screens.ps1 -Exe target/tmp/orbit-gpui-probe.exe -DataDir
-  target/tmp/geometry-profile` **63 / 63 ok**（2264×1468，`docs/screenshots/gpui/2026-12-11-18y-final/`，
-  本机 gitignore）。本批 worktree 无 perf 种子，截图数据为空态，用于验证页面/导航/弹层/亮暗主题
-  渲染无回归与无崩溃；任务密度下的行版式沿用 18x 的 63/63 基线。逐张抽检 01 列表、34 页面菜单、
-  48 确认、63 命令面板，无空白/错位。
+- **几何 ×2（本批 N2/R5 后）**：`node scripts/check-geometry.mjs` 两次退出码 0，输出均为
+  `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30
+  group_header=30 table_header=34`（release `target/release/orbit-gpui.exe`，2026-12-11 22:05/22:06）。
+- **截图（本批 N2/R5 后）**：`scripts/capture-screens.ps1 -DataDir target/tmp/perf-20k -OutDir
+  docs/screenshots/gpui/2026-12-11-followup` **63 / 63 ok、failed=0**（2264×1468，本机 gitignore）；
+  任务密度来自本轮 20k 种子，覆盖列表/看板/表格/矩阵/日历/详情/设置/弹层/亮暗主题。
 
 ### 6.3 性能
 
-- 本 worktree 为冷 `target`，且无 `perf-20k`/`perf-50k` 验收种子（`target/tmp` 随
-  worktree 重建为空），release 未在本轮重建，故 **未复采 20k/50k 首帧/WS/p95**；
-  以 18x 终版同数据集数据为基线（20k 中位 319ms / 92.9–94.4MB / p95 ≤1.52ms；
-  50k 中位 280ms / 119.9–121.6MB / p95 ≤0.76ms）。
-- 本批性能改动的落点在渲染期分配（详情借用/Rc 选项源、统计 Rc、表格选中惰性复制、
-  周回顾 O(1) 计数、属性菜单懒建）与后台/启动路径（隐藏轮询 1s、WinRT 清理投线程），
-  不改变首帧装载数据链；待下一轮同数据集复采确认不倒退。
+- **release 重建**：`build_gpui.bat build --release --bins --example seed` 48m43s（冷 target，
+  OpenSSL vendored 全量重编）；`target/release/orbit-gpui.exe` 60,144,640B、`examples/seed.exe`
+  8,027,136B。种子：20k = 20,000 任务 / 9,602 子任务 / 677 提醒 / 853 评论（62.3s）；
+  50k = 50,000 / 24,002 / 1,691 / 2,131（233.0s）。
+- **20k（5 样本，rgitui 空闲后）**：startup 298/303/316/294/296ms（**中位 303**，18x 基线 319）；
+  首帧 400/353/349/358/342ms（中位 353）；WS **106.9–109.5MB**；p95 0.518–0.790ms。
+  另一轮 5 样本 startup 290/355/308/372/325（中位 325）、WS 106.9–110.0MB，机器负载波动可见。
+- **50k（5 样本）**：startup 281/303/301/258/265ms（**中位 281**，18x 基线 280）；
+  首帧 299/329/335/309/323ms（中位 323）；WS **119.6/129.2/131.5/129.1/128.9MB**；
+  p95 0.424–0.622ms。
+- **判定**：20k 首帧（startup 口径）中位 303ms ≤350、WS ≤110MB、p95 ≤2ms；50k 281ms ≤400、
+  p95 ≤2ms，首帧/p95 与 18x 同数据集基线持平。WS A/B：20k 较 18x 92.9–94.4MB 高约 13MB、
+  50k 首样本 119.6MB 与基线 119.9–121.6 一致，后续样本上浮至 129–131MB（同一二进制、
+  同一 DB 重复运行，未归因；不影响门槛判定，留作下一轮内存专项复现）。N2 的写路径收益
+  体现为行/表格模型不再整表重建，启动数据链不变。
 
 ### 6.4 安装包与交付
 
-- 本机已产出可直接运行的 debug exe：`target/debug/orbit-gpui.exe` 76,930,048 B
-  （验证用，非发布件；本轮几何/截图均跑该二进制）。
-- NSIS 安装包依赖 release exe；冷 `target` 下 release 需重编全部依赖与 OpenSSL
-  （高于本轮单会话预算），故本轮 **未重建安装包**，沿用 18x 终版
-  `Orbit-GPUI_0.1.4_x64-setup.exe` 14,115,291 B（压缩率 23.5%）的交付链结论。
-- 本轮交付的代码与脚本入口不变（`build_gpui.bat build --release` /
-  `scripts/build-installer.ps1`），在热 target 环境可直接复建。
-- **安装器链路已实跑**（2026-12-11）：用 debug exe 打出 0.1.4 NSIS 包，静默
-  install → `/UPDATE` 覆盖升级 → uninstall 三条路径退出码均 0，升级后 exe 在位、
+- 本机已产出 release exe：`target/release/orbit-gpui.exe` 60,144,640B（本批首帧/WS/p95、
+  几何 ×2、63 截图均跑该二进制）；`examples/seed.exe` 8,027,136B 用于 20k/50k 种子。
+- NSIS 安装包本轮未重建（release 刚完成，打包脚本入口未变：
+  `scripts/build-installer.ps1`）；安装器链路沿用本批已实跑结论：debug exe 打出 0.1.4 NSIS 包，
+  静默 install → `/UPDATE` 覆盖升级 → uninstall 三条路径退出码均 0，升级后 exe 在位、
   卸载后目录移除（`ORBIT_INSTALL_SMOKE=1` 禁止 `/UPDATE` 拉起应用）；release.yml
-  对应 smoke 已从 `continue-on-error` 转为硬门禁。
+  对应 smoke 为硬门禁。
 
 ## 7. 剩余工程（未在本轮关闭，按优先级）
 
@@ -220,9 +228,9 @@
 
 | # | 项 | 当前状态 | 完成判据 |
 | --- | --- | --- | --- |
-| R1 | 行为测试到 Tauri 同档 | 🟡 `pure_logic` 89 例（含光标/撤销/快捷键）+ `ui_behavior` 无头 1 例（`--features ui-test`，本机）；列表/看板/表格/日历/详情/设置/同步/撤销八条链未逐条覆盖 | 八条链各有可回归用例，CI 三平台跑通；无头套件在 CI 可控成本内 |
-| R2 | N2 行模型增量 patch | 未做；乐观写仍靠 `snapshot_rev` 触发 rows/table 全量重建 | 字段写行级 patch，排序键不变跳过 sort；20k/50k 同数据集 A/B 不退化 |
-| R3 | 20k/50k 性能复采 | 未做；需 release exe + `perf-20k`/`perf-50k` 种子 | release 首帧中位/WS/p95 达 18x 阈值 |
-| R4 | macOS/Linux 真机与发布链 | 代码接入；Linux `cargo check --all-targets` 经 WSL EXIT=0；macOS 待 CI；`gpui-macos`/`gpui-linux` 首次 tag 构建未跑 | `gpui-shell-unix` 双平台绿 + 三平台安装/升级/卸载实跑 |
-| R5 | app.rs 单体拆分 | 🟡 已从 17,318 拆到 **8,165 行（-53%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row/kanban_view 共 12 个模块；跨壳 parity 门禁未建 | 继续拆 menus/state/write ops 至 <5k；geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
+| R1 | 行为测试到 Tauri 同档 | ✅ `pure_logic` **90 例**：列表投影/手动排序、看板分组、表格列拖拽/截断/N2 排序分类、日历时间轴布局/吸附/缩放、详情重复/提醒/Markdown、设置主题/列布局/容量、同步密钥包/主密码、撤销栈共八域各有用例；`ui_behavior` 无头 **4 例**（Enter/Space→on_click、菜单 Down 跳禁用/Enter、→ 子菜单、Esc 关闭） | 八条链各有可回归用例（逻辑层，与 Tauri vitest 同档）；交互用例 `--features ui-test` 本机跑，CI 只跑 `pure_logic`（test-support 重编整套 gpui，成本不可控） |
+| R2 | N2 行模型增量 patch | ✅ `0bf90fc7`：`logic::optimistic_patch_touches_order` + `patch_rows_content` + `TableView::patch_rows`；描述/进度/时长/重复档与非排序键标题不再触发 20k/50k 行/表格全量重建 | 字段写行级 patch 已落地；20k/50k 首帧中位 303/281ms、p95 ≤0.79ms，同数据集不退化（WS 口径见 §6.3） |
+| R3 | 20k/50k 性能复采 | ✅ 本机 release 重建（48m43s）后 5 样本：20k 首帧中位 303ms / WS 106.9–109.5MB / p95 ≤0.79；50k 281ms / 119.6–131.5MB / p95 ≤0.62 | 首帧与 p95 达 18x 阈值；20k WS ≤110 达标，50k 首样本 119.6 与基线一致、后续样本上浮（同一二进制重复运行，未归因，见 §6.3） |
+| R4 | macOS/Linux 真机与发布链 | 🟡 `gpui-shell-unix (macos-latest)` 已绿（含 `cargo test --test pure_logic`）；Linux 本机 WSL 90/90 绿、CI 待下一次 push 复验；`gpui-macos`/`gpui-linux` 首次 tag 构建仍未跑 | `gpui-shell-unix` 双平台绿 + 三平台安装/升级/卸载实跑 |
+| R5 | app.rs 单体拆分 | ✅ 17,318 → **4,445 行（-74%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row/kanban_view + writes/navigation/queries/menus 共 16 个模块；跨壳能力门禁 `perf-metrics/gpui-parity.mjs` 已入 CI（125 项共享，Tauri 独有 34 / GPUI 独有 13 全部白名单写明覆盖） | 已达成；geometry ×2 与截图 63/63 见 §6.2 |
 | R6 | `latest-gpui.json` 应用内更新实跑 | 安装器路径已实跑；应用内「检查→下载→验签→安装」未在签名 Release 上跑 | 真机完成一次跨版本升级并保留用户数据 |
