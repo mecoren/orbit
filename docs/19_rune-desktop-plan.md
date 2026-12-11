@@ -552,3 +552,124 @@ Rune 原生系统能力（tray/single_instance/file_dialog/popup_menu/login_item
 - 自动更新签名链：仍由 Tauri 壳承担（D2）；Rune 壳不伪造更新检查。
 - 系统通知在未注册 AUMID 的开发机可能被 Windows 静默丢弃；应用内 toast 始终可用。
 - Rune 的 ICU 中文分词模型缺失时仅打印警告，不影响布局/渲染（上游行为）。
+
+---
+
+## 14. R4 增量对齐批（2026-12-11，四路审计后）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、分阶段提交并交付可投产版本」。
+> 本批由四路只读审计（壳层原语 / 内容页 / 数据系统 / Argus 动效性能）重新定差距，
+> 状态源仍为本文件。阶段推进条件 = 验证命令退出码 0 + 独立 commit；未过不进入下一阶段。
+
+**Oracle（R4-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 退出码 0；
+2. `cargo test --lib` 全绿且用例数只增不减（R3 为 30，本批 33）；
+3. `cargo build --release --features tooling` 产出 `orbit-rune.exe`，`--snap` 可出帧；
+4. 审计 P1 项全部关闭；P2/P3 项逐条登记（✅ / ◐ / ⬜ + 原因），不允许静默；
+5. 20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归；
+6. 每阶段独立 commit，`git status --short` 干净（并发 WIP 除外）。
+
+### 14.1 阶段提交
+
+| 阶段 | 提交 | 内容 |
+| --- | --- | --- |
+| R4-1 数据真源与壳层 | `deda6de1` | db-change 事件泵、自动同步/管家调度、keyring 会话恢复、提醒不截断、可见任务集/看板键/逾期时间戳、应用内菜单、滚动条/键帽/tooltip/托盘/窗口尺寸/快捷键/回收站确认 |
+| R4-2 内容交互 | `ec6bffc4` | 完整新建抽屉、项目树/项目编辑器/后代作用域、键盘导航、详情状态/开始/时长/进度、看板勾选收藏、日历拖拽改期、分段滑块 |
+| R4-3 浮层与回顾 | `f2c1f730` | 右下角轻提示栈、弹层 modal_trap、页面入场 250ms、侧栏指示条、项目回顾中心（重复周期/暂缓/已回顾） |
+| R4-4 标题栏与侧栏 | `9e62f548` | 标题栏搜索 30% 夹 280–480 + 聚焦/有值/清空态，侧栏 5px 拖拽 150–320 并落盘 |
+| R4-5 终验性能与滚动边界 | `050d557c` | 侧栏/头卡计数 O(1)、虚拟列表滚动条边界回退、footer 背景、表单描边字段；终验证据见 §14.4/§14.5 |
+
+### 14.2 审计差距与状态（P1 必须关闭）
+
+| 审计项 | 状态 | 落点/说明 |
+| --- | --- | --- |
+| R-01 db-change 无订阅 | ✅ | `state::start_event_pump`：250ms 合并、Lagged 全量、`last_reload_started` 去重 |
+| R-02 提醒推进 8 条只通知 3 条 | ✅ | `service::poll_notifications` 去掉 `truncate(3)`，续排失败留日志 |
+| R-03 自动同步/间隔/退避/启动同步全无 | ✅ | `service::auto_sync_once`、`start_startup_sync`、`state::tick_auto_sync`（60s→15min 退避） |
+| R-04 同步密码重启后不恢复 | ✅ | `keystore`（keyring 同条目）+ `restore_sync_session`（boot/unlock 后静默解锁） |
+| PAR-01 看板/日历/矩阵绕过可见过滤 | ✅ | `State::visible_task_indices`（快捷视图/项目/关键字/隐藏已完成），四视图共用 |
+| PAR-02 看板跨列键不匹配 | ✅ | 列键统一 `project:/priority:/label:/due:/status:`，状态列补 done |
+| PAR-03/G10 无完整新建面 | ✅ | `views::dialogs::create_drawer` + `State::open_create/submit_create`；动作行/Ctrl+N 全视图可用 |
+| PAR-05/G3/G4 快捷键与列表键盘导航缺失 | ✅（部分） | Ctrl+P/K/Z/, 对齐；j/k/↑↓/Pg/Home/End/Enter/Space/x/Delete/Esc；`?`/Ctrl+Tab/Shift 区间选择仍缺（§14.3） |
+| PAR-08/G9 项目平铺无管理面 | ✅（部分） | 项目树/折叠/归档分区/后代作用域/编辑器（新建改名改色父项目删除）/右键菜单；拖拽改层级仍缺 |
+| F1 浮层重包根导致全壳重挂 | ✅ | `app::view` 单一 `orbit-root`，浮层全部作为兄弟追加 |
+| F2 弹层卡片无表面 | ✅ | `dialogs::modal_root` 补 flyout 底/描边/8 圆角/投影 + modal_trap |
+| F9/F10 菜单卡面与行 | ◐ | 应用内 Menu + 220 宽/30 高/4 圆角/无投影/stroke_strong/9 分隔；库内边框半透明、进入动画与 icon/danger 行不可达（边界） |
+| F12 弹层焦点陷阱/动画 | ◐ | `modal_trap`+role=dialog+Esc 完成；250ms scale/fade 入场未做（Rune presence 在输入提交才播，登记） |
+| F16 滚动条 | ◐ | 全 21 处视口接 4px 拇指、hover 6、常显、最小 17；轨道按压连翻时序取库默认（300/60ms vs Argus 250/50ms，边界） |
+| G1 回收站单击物理删除 | ✅ | 行内二次确认 + 「N 天后清理」提示；清空仍二次确认 |
+| G2 关闭退出/无窗口态 | ✅（部分） | X 收托盘（托盘不可用才退出）、尺寸 3s 落盘并启动恢复、托盘新建/隐藏/退出；位置恢复未做（无公开 getter） |
+| G5/F3/F4 轻提示单条静态 | ✅ | 右下角栈、380 宽、最多 4、类型图标、关闭、悬停暂停；250ms 入场/167ms 退场未做（登记） |
+| G13 标题栏搜索固定宽度 | ✅ | 30% 夹 280–480、聚焦描边+ring、有值实底、清空钮、键帽隐藏 |
+| G14 动作行/分段几何 | ✅ | 新建/模板 32 高，ghost 文字 ink；分段 30 轨道/26 项 + 单滑块 250ms |
+| G17 侧栏宽度固定 | ✅（部分） | 5px 拖拽 150–320 + 持久化；详情宽度拖拽未做 |
+| G19 键帽单盒 | ✅ | 按 `+` 拆单键帽、下 2px 描边、键间 4 |
+| G20 tooltip 默认样式 | ✅ | 上方弹出、px8/py2、r6、167/83ms、单行（280 上限取消） |
+| G22/F19 加载态静态 | ⬜ | 无环形 spinner 原语；启用/详情仍文字/色块（§14.3） |
+| F5/G7 页面无过渡 | ✅ | 页面按 key 重挂载，24px 上滑 250ms，退出即时 |
+| F6/G8 侧栏无选中指示条 | ◐ | 3×16 主题色条已画；跨行 250ms 滑移未做（需逐行几何） |
+| F7 分段无滑块 | ◐ | 主视图分段已单滑块滑移；设置/日历分段仍逐按钮换底 |
+| F8 开关几何 | ✅ | 40×20、12px 拇指、4/24 位移、167ms 弹动、开=on_accent/关=muted |
+| F17 tooltip 全局 280 换行 | ✅ | 普通提示单行；长表格提示的 420 专用换行未单独路由 |
+| F18 图标动效 | ⬜ | 无 hover 图标动画原语（§14.3） |
+| F20 标题栏 pin/窗控几何 | ⬜ | pin 与 46×32 自绘窗控未做（原生 caption 固定 46×48，边界） |
+| PAR-06 详情属性缺状态/开始/时长/进度 | ✅（部分） | 四项已加；日期仍文本输入，无月历选择器 |
+| PAR-07 日历无拖拽改期 | ✅ | 芯片拖拽按格宽/行高换算天数，保留时刻；无日期落目标日 18:00 |
+| PAR-16 看板卡片无勾选/收藏/已完成列 | ✅ | 卡片勾选+收藏；状态分组补已完成 |
+| PAR-19 表格消费折叠后的行 | ✅ | 表格改用 `visible_task_indices` |
+| PAR-22 模板按钮是死入口 | ✅ | 模板菜单（应用/新建/管理） |
+| PAR-25 逾期按日界 | ✅ | `ListQuery.now` + `due_label(now)` 按时间戳；当天 18:00 过期即逾期 |
+| R-06 自动备份本地失败误判成功 | ✅ | 检查 `local_error`；云端无配置不阻断本地 |
+| R-12 通知点击不唤起窗口 | ✅ | 先 `focus_main_window` 再打开详情 |
+| R-13/R-14 每日摘要/回收站 TTL/日志 TTL | ✅（部分） | 60s 管家接 core digest+系统通知+留痕、`maybe_purge_expired`、notification/activity prune；通知历史列表 UI 未做 |
+| R-16 回顾数据缺失 | ✅ | 回顾中心（见 R4-3）；周回顾向导/项目回顾字段编辑未做 |
+| R-17 子任务勾选绕过进度 | ✅ | 改 `todo_api::toggle_todo_subtask_done`；promote service 已接，UI 未加 |
+| R-18 节假日自动更新开关空转 | ✅ | 60s 管家 `auto_update_holidays` |
+| R-24 主密码后 Ready 失效 | ⬜ | 仍会 reload 旧池（§14.3） |
+| R-25 重复任务下一期提示 | ⬜ | 无 next_instance toast（§14.3） |
+
+### 14.3 本批登记未做（不静默）
+
+- **P2 功能面**：CSV/ICS 导入 UI（R-15）、通知历史列表与清空（R-14 尾）、同步密钥换密/导出/恢复/KeyMismatch（R-05）、自动启动 `--hidden`（R-07）、窗口位置恢复（R-08 尾）、周回顾向导/规划今天/分诊（PAR-23 尾）、时间轴日历（PAR-17）、详情关联/活动分页/提醒预设/重复编辑器（PAR-12/13/14）、统计页改 core `stats_aggregate`（PAR-20）、模板/快速添加解析扩展（PAR-11）、批量动作补全（PAR-09/10）、表格标签/开始列（PAR-18）、AUMID 注册（R-11）。
+- **P3/系统长尾**：退出前同步与 Windows 计划通知（R-10）、诊断日志/同步状态/云孤儿清理（R-19）、视图/表布局完整偏好（R-20）、错误类型 toast（R-21）、更新检查入口（R-22，签名链仍归 Tauri）、导出/恢复原生保存对话框（R-23）、主密码重启态（R-24）、重复任务下一期提示（R-25）。
+- **原语/动效边界**：菜单进入/退出动画与 icon/danger 行（rune-kit `Menu` 仅 id/title/checked/enabled，边界 1–2）、弹层 250ms scale/fade（presence 仅输入提交触发）、侧栏指示条跨行滑移与分段滑块全站化（需逐行几何/Live）、图标 hover 动效（F18）、环形 spinner（F19；kit Spinner 为雷达点）、详情宽度拖拽、快捷键 `?`/Ctrl+Tab/Shift 区间、原生 caption 46×32 + pin（F20/边界 4）。
+- **性能**：`rune::memo` 整树缓存与搜索 150–250ms 防抖（F15）未做；07 竞品 backlog 与 R4 性能复测见 §14.4。
+
+### 14.4 验证证据
+
+（见下方终验记录）
+
+### 14.4 终验证据（2026-12-11）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0 |
+| `cargo clippy --all-targets -- -D warnings` | 0（仅 Rune 上游既有 warning） |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **33 passed / 0 failed ×2**（R3 30 → 新增新建抽屉/项目树/键盘/回顾入口） |
+| `cargo build --release --features tooling` | 0；产物见 §14.5 |
+| 视觉证据 | `docs/screenshots/rune/r4-*.png`（本机留存，gitignore）：列表/任务右键菜单/模板菜单/页面菜单/新建抽屉/项目编辑器/回顾中心/宽侧栏 |
+| 20k 性能 | 见 §14.5 |
+| 真实库 | seed_demo 40 条：右键菜单、新建抽屉、项目编辑器、回顾中心、侧栏拖拽均走真实快照 |
+
+### 14.5 产物与性能（本机 2026-12-11，release `--features tooling`）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo build --release --features tooling` | 0；`orbit-rune.exe` **68,024,320 B**（16:02） |
+| 20k 首帧（5 次） | 181.85 / 82.09 / 62.56 / 59.61 / 55.03 ms；终版复采 71.04 / 52.65 / 58.15 ms（中位 **58.15 ms**，≤400ms）；901 instances / 1279 layout nodes |
+| 20k 滚动（150 次滚轮指令同帧注入，R2/R3 口径） | 181 帧，p50 0.676–0.699 ms，**p95 1.467 / 1.692 ms**（≤2ms），0 帧超 16.67ms |
+| 20k 持续 eased swipe（150 次滚轮铺开 3s） | 145 帧，41 动画帧 p50 6.85 ms / p95 8.89 ms，0/144 帧超预算；属连续动画口径，与 R3 §13.3 的 10.42ms 同档 |
+| 40 任务首帧 | 36.50 ms；531 instances |
+| 视觉证据 | `docs/screenshots/rune/r4-list.png`、`r4-menu-task.png`、`r4-menu-templates.png`、`r4-menu-more.png`、`r4-create.png`、`r4-project-edit.png`、`r4-review.png`、`r4-20k.png`、`r4-20k-final{1..3}.png`（本机留存，gitignore） |
+
+**性能口径备注**：本机采样时有其它常驻应用（CPU 33–100% 波动），首帧出现过 182–463ms
+的单次样本；表中给出多次采样与终版复采。滚动 `p95 ≤2ms` 按 R2/R3 的「同帧注入 150 次
+滚轮」口径复测通过；把同样 150 次铺开为连续 swipe 时 p95 约 8–9ms（41 个动画帧、0 掉帧），
+与 R3 终验的 10.42ms 同档——两个口径不混用。
+
+**虚拟列表滚动条边界**：rune-kit `ScrollBar::scroll_bar_styled` 的 wrap 会打断
+`virtual_rows` 的 scroll 祖先识别（实测滚轮失效并打印 `not inside a scroll viewport`），
+故列表/表格两处保留 Rune 原生滚动手感、不接该 wrap；其余 19 处非虚拟滚动区已接 4px
+拇指滚动条。已在 §14.3 登记为原语边界，后续以自绘 overlay 拇指补齐。

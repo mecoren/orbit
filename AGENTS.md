@@ -149,6 +149,13 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 - 当前状态源：`docs/18v-gpui-productionization.md`（CI/安装包/独立更新链）与 `docs/18w-gpui-residual-close.md`（P2 残余清零）；`docs/18x-gpui-final-audit-close.md`（终局审计）与 `docs/18y-gpui-complete-parity.md`（第 20 轮审计、P2 长尾与终验）为本轮动态；历史批次见 `docs/18`–`18t`。
 - 改 UI 后必须跑 check/clippy/fmt + `pure_logic` + geometry；视觉变更用截图脚本留证，不手改单张基线图。
 
+## Rune 桌面壳（apps/desktop-rune）
+
+- **独立 Cargo workspace**（包名 `orbit-rune`，不进根 workspace）：`rune` + `rune-kit` 固定同 git rev（见 `Cargo.toml`/docs/19 §5），目录级 Rust 1.99.1；本机离线可 `--config .cargo/local.toml` 指到 `.refs/rune`。
+- 构建/验收：`cd apps/desktop-rune` 后 `cargo check/clippy --all-targets`、`cargo test --lib`、`cargo build --release --features tooling`；截图/性能用 `--snap/--script` 与 `examples/seed_demo`；本机构建注意（TEMP/OpenSSL）见 `README.md`。
+- **口径**：信息架构与功能面取 Tauri 桌面版；组件几何/材质/动效/性能以 GPUI 壳（Argus 基线）为 1:1 参照；业务直连 `orbit-core`，不做 Tauri command 兼容层。
+- 当前状态源与逐项差距：`docs/19_rune-desktop-plan.md`（R2/R3/R4 交付记录与 §14.3 未做登记）；改 UI 后必须跑 check/clippy/fmt + 无头用例，视觉变更用 `--snap` 留证（`docs/screenshots/rune/` 本机留存、gitignore）。
+
 ## 版本发布与更新流程（改版本号时自动执行）
 
 用户说「改版本号 / 升版本 / bump 到 X.Y.Z / 发版」时，按下列顺序**完整执行**，不是只改数字。流程权威文档 `docs/08_发布与更新流程.md`（优化蓝本 = qraft 的发布流程），签名矩阵见 `docs/adr/0004-release-engineering.md`。
