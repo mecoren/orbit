@@ -466,6 +466,16 @@ pub enum ToastKind {
     Error,
 }
 
+/// 快速添加合并结果（`qa_effective`）：NLP 显式 token 优先，chip 取消项已剔除。
+struct QaEffective {
+    due: Option<i64>,
+    priority: i32,
+    project_id: Option<i64>,
+    project_name: Option<String>,
+    labels: Vec<String>,
+    reminder: Option<i64>,
+}
+
 /// 轻提示条目（Argus 右下角 380 宽、最多 4 条、悬停暂停）。
 #[derive(Clone, Debug)]
 pub struct ToastEntry {
@@ -529,6 +539,13 @@ pub struct State {
     /// 自绘滚动拇指拖拽（索引, 起始偏移像素）。
     pub virtual_thumb_drag: Option<(u8, f32)>,
     pub quick_add: TextEdit,
+    /// 快速添加工具条（日期/提醒/优先级/项目）：NLP 显式 token 优先于这里的值。
+    pub qa_due: Option<i64>,
+    pub qa_reminder: Option<i64>,
+    pub qa_priority: Option<i32>,
+    pub qa_project: Option<i64>,
+    /// 已取消的解析 chip（键带解析值，改词后自动重新出现）。
+    pub qa_dismissed: HashSet<String>,
     pub password: TextEdit,
     /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务。
     pub create_open: bool,
@@ -755,6 +772,11 @@ impl Default for State {
             table_visible: (0, 0),
             virtual_thumb_drag: None,
             quick_add: TextEdit::new(""),
+            qa_due: None,
+            qa_reminder: None,
+            qa_priority: None,
+            qa_project: None,
+            qa_dismissed: HashSet::new(),
             password: TextEdit::new(""),
             create_open: false,
             create_title: TextEdit::new(""),
@@ -2346,6 +2368,242 @@ impl State {
     }
 
     /// 快速添加：解析日期/优先级/项目，回车创建。
+    /// 快速添加的合并结果：NLP 显式 token 优先于工具条选择；已取消的 chip 不参与提交。
+    fn qa_effective(&self, parsed: &logic::QuickParse) -> QaEffective {
+        let due = parsed
+            .due
+            .or(self.qa_due)
+            .filter(|due| !self.qa_dismissed.contains(&format!("due:{due}")));
+        let mut priority = if parsed.priority > 0 {
+            parsed.priority
+        } else {
+            self.qa_priority.unwrap_or(0)
+        };
+        if priority > 0 && self.qa_dismissed.contains(&format!("priority:{priority}")) {
+            priority = 0;
+        }
+        // `#项目` 命中已有项目按 id；未命中保留标题，提交时内联新建。
+        let parsed_project_id = parsed.project.as_ref().and_then(|name| {
+            self.snapshot
+                .as_ref()?
+                .projects
+                .iter()
+                .find(|p| p.title.eq_ignore_ascii_case(name))
+                .map(|p| p.id)
+        });
+        let (project_id, project_name) = match (parsed_project_id, &parsed.project) {
+            (Some(id), _) => {
+                if self.qa_dismissed.contains(&format!("project:{id}")) {
+                    (None, None)
+                } else {
+                    (Some(id), parsed.project.clone())
+                }
+            }
+            (None, Some(name)) => (None, Some(name.clone())),
+            (None, None) => match self.qa_project {
+                Some(id) if !self.qa_dismissed.contains(&format!("project:{id}")) => {
+                    (Some(id), None)
+                }
+                _ => (None, None),
+            },
+        };
+        let mut labels = parsed.labels.clone();
+        if !labels.is_empty()
+            && self
+                .qa_dismissed
+                .contains(&format!("label:{}", labels.join(",")))
+        {
+            labels.clear();
+        }
+        let reminder = self
+            .qa_reminder
+            .filter(|remind_at| !self.qa_dismissed.contains(&format!("reminder:{remind_at}")));
+        QaEffective {
+            due,
+            priority,
+            project_id,
+            project_name,
+            labels,
+            reminder,
+        }
+    }
+
+    /// 快加解析 chips（按当前文本 + 工具条选择；已取消的不显示）。
+    ///
+    /// 每项 = `(取消键, 文案)`；点 chip 写入 `qa_dismissed`，改词后键变自动重现。
+    pub fn qa_chips(&self) -> Vec<(String, String)> {
+        let raw = self.quick_add.text.trim();
+        if raw.is_empty() {
+            return Vec::new();
+        }
+        let parsed = logic::parse_quick(raw, logic::local_today_zero());
+        let effective = self.qa_effective(&parsed);
+        let mut chips = Vec::new();
+        if let Some(due) = effective.due {
+            chips.push((
+                format!("due:{due}"),
+                logic::due_label(Some(due), logic::local_today_zero(), logic::now_ms()).0,
+            ));
+        }
+        if effective.priority > 0 {
+            chips.push((
+                format!("priority:{}", effective.priority),
+                logic::PRIORITY_LABELS[effective.priority.clamp(0, 5) as usize].to_string(),
+            ));
+        }
+        if let Some(id) = effective.project_id {
+            if let Some(project) = self
+                .snapshot
+                .as_ref()
+                .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+            {
+                chips.push((format!("project:{id}"), project.title.clone()));
+            }
+        } else if let Some(name) = &effective.project_name {
+            chips.push((format!("project-name:{name}"), name.clone()));
+        }
+        if !effective.labels.is_empty() {
+            chips.push((
+                format!("label:{}", effective.labels.join(",")),
+                effective.labels.join("、"),
+            ));
+        }
+        if let Some(remind_at) = effective.reminder {
+            let label = chrono::Local
+                .timestamp_millis_opt(remind_at)
+                .single()
+                .map(|time| time.format("%m-%d %H:%M").to_string())
+                .unwrap_or_default();
+            chips.push((format!("reminder:{remind_at}"), format!("提醒 {label}")));
+        }
+        chips
+    }
+
+    pub fn dismiss_qa_chip(&mut self, key: String) {
+        self.qa_dismissed.insert(key);
+    }
+
+    /// 日期工具菜单：今天/明天 18:00、下周、清除（自定义选择在 R7-3 接入）。
+    pub fn open_qa_due_menu(&mut self, tx: &mut rune::Tx) {
+        let today = logic::due_at_local(0, 18);
+        let tomorrow = logic::due_at_local(1, 18);
+        let next_week = logic::now_ms() + 7 * 86_400_000;
+        let current = self.qa_due;
+        let menu = rune::PopupMenu::new()
+            .item(
+                rune::PopupItem::new("qa-due:today", "今天 18:00").checked(current == Some(today)),
+            )
+            .item(
+                rune::PopupItem::new("qa-due:tomorrow", "明天 18:00")
+                    .checked(current == Some(tomorrow)),
+            )
+            .item(rune::PopupItem::new("qa-due:week", "下周").checked(current == Some(next_week)))
+            .separator()
+            .item(rune::PopupItem::new("qa-due:clear", "清除日期").checked(current.is_none()));
+        tx.popup_menu(menu, "qa-due", |s: &mut State, picked, _| {
+            let value = match picked {
+                Some("qa-due:today") => Some(logic::due_at_local(0, 18)),
+                Some("qa-due:tomorrow") => Some(logic::due_at_local(1, 18)),
+                Some("qa-due:week") => Some(logic::now_ms() + 7 * 86_400_000),
+                Some("qa-due:clear") => None,
+                _ => return,
+            };
+            if let Some(due) = value {
+                s.qa_dismissed.remove(&format!("due:{due}"));
+            }
+            s.qa_due = value;
+        });
+    }
+
+    /// 提醒工具菜单：1 小时后 / 今晚 18:00 / 明早 09:00 / 不提醒。
+    pub fn open_qa_reminder_menu(&mut self, tx: &mut rune::Tx) {
+        let hour = logic::now_ms() + 3_600_000;
+        let tonight = logic::due_at_local(0, 18);
+        let tomorrow = logic::due_at_local(1, 9);
+        let current = self.qa_reminder;
+        let menu = rune::PopupMenu::new()
+            .item(
+                rune::PopupItem::new("qa-reminder:hour", "1 小时后").checked(current == Some(hour)),
+            )
+            .item(
+                rune::PopupItem::new("qa-reminder:tonight", "今晚 18:00")
+                    .checked(current == Some(tonight)),
+            )
+            .item(
+                rune::PopupItem::new("qa-reminder:tomorrow", "明早 09:00")
+                    .checked(current == Some(tomorrow)),
+            )
+            .separator()
+            .item(rune::PopupItem::new("qa-reminder:clear", "不提醒").checked(current.is_none()));
+        tx.popup_menu(menu, "qa-reminder", |s: &mut State, picked, _| {
+            let value = match picked {
+                Some("qa-reminder:hour") => Some(logic::now_ms() + 3_600_000),
+                Some("qa-reminder:tonight") => Some(logic::due_at_local(0, 18)),
+                Some("qa-reminder:tomorrow") => Some(logic::due_at_local(1, 9)),
+                Some("qa-reminder:clear") => None,
+                _ => return,
+            };
+            if let Some(remind_at) = value {
+                s.qa_dismissed.remove(&format!("reminder:{remind_at}"));
+            }
+            s.qa_reminder = value;
+        });
+    }
+
+    pub fn open_qa_priority_menu(&mut self, tx: &mut rune::Tx) {
+        let current = self.qa_priority.unwrap_or(0);
+        let mut menu = rune::PopupMenu::new();
+        for (level, label) in logic::PRIORITY_LABELS.iter().enumerate() {
+            menu = menu.item(
+                rune::PopupItem::new(format!("qa-priority:{level}"), *label)
+                    .checked(current == level as i32),
+            );
+        }
+        tx.popup_menu(menu, "qa-priority", |s: &mut State, picked, _| {
+            let Some(level) = picked
+                .and_then(|id| id.strip_prefix("qa-priority:"))
+                .and_then(|level| level.parse::<i32>().ok())
+            else {
+                return;
+            };
+            let value = (level > 0).then_some(level);
+            if level > 0 {
+                s.qa_dismissed.remove(&format!("priority:{level}"));
+            }
+            s.qa_priority = value;
+        });
+    }
+
+    pub fn open_qa_project_menu(&mut self, tx: &mut rune::Tx) {
+        let current = self.qa_project;
+        let mut menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("qa-project:none", "未分组").checked(current.is_none()));
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                menu = menu.item(
+                    rune::PopupItem::new(
+                        format!("qa-project:{}", project.id),
+                        project.title.clone(),
+                    )
+                    .checked(current == Some(project.id)),
+                );
+            }
+        }
+        tx.popup_menu(menu, "qa-project", |s: &mut State, picked, _| {
+            let value = match picked {
+                Some("qa-project:none") => None,
+                Some(id) => id
+                    .strip_prefix("qa-project:")
+                    .and_then(|id| id.parse::<i64>().ok()),
+                None => return,
+            };
+            if let Some(id) = value {
+                s.qa_dismissed.remove(&format!("project:{id}"));
+            }
+            s.qa_project = value;
+        });
+    }
+
     pub fn submit_quick_add(&mut self) {
         let raw = self.quick_add.text.trim().to_string();
         if raw.is_empty() {
@@ -2356,15 +2614,7 @@ impl State {
         };
         let today = logic::local_today_zero();
         let parsed = logic::parse_quick(&raw, today);
-        let project_id = parsed.project.as_ref().and_then(|name| {
-            self.snapshot
-                .as_ref()?
-                .projects
-                .iter()
-                .find(|p| p.title.eq_ignore_ascii_case(name))
-                .map(|p| p.id)
-        });
-        let project_name = parsed.project.clone();
+        let effective = self.qa_effective(&parsed);
         let title = if parsed.title.is_empty() {
             raw
         } else {
@@ -2374,23 +2624,36 @@ impl State {
         self.quick_add.anchor = 0;
         self.quick_add.focus = 0;
         self.quick_add.focused = true;
+        self.qa_due = None;
+        self.qa_reminder = None;
+        self.qa_priority = None;
+        self.qa_project = None;
+        self.qa_dismissed.clear();
         self.spawn_write(async move {
             // `#项目` 未命中已有项目时先建项目（与 GPUI 的「新建项目」内联入口同语义）。
-            let project_id = match project_id {
+            let project_id = match effective.project_id {
                 Some(id) => Some(id),
-                None => match project_name {
+                None => match effective.project_name {
                     Some(name) if !name.trim().is_empty() => {
                         Some(service::create_project(&pool, name.trim().to_string()).await?)
                     }
                     _ => None,
                 },
             };
-            let task_id =
-                service::create_task_full(&pool, title, parsed.due, parsed.priority, project_id)
-                    .await?;
-            for label in parsed.labels {
+            let task_id = service::create_task_full(
+                &pool,
+                title,
+                effective.due,
+                effective.priority,
+                project_id,
+            )
+            .await?;
+            for label in effective.labels {
                 let label_id = service::ensure_label(&pool, &label).await?;
                 service::toggle_task_label(&pool, task_id, label_id, false).await?;
+            }
+            if let Some(remind_at) = effective.reminder {
+                service::create_reminder(&pool, task_id, remind_at).await?;
             }
             Ok(())
         });

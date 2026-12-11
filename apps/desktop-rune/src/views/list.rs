@@ -18,38 +18,99 @@ use crate::ui::widgets::{self, NONE};
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
-    widgets::card(p)
+    let mut card = widgets::card(p)
         .key("todo-card")
         .grow(1.0)
         .h_full()
-        .child(card_header(s, p, kit))
-        .child(column_header(p))
-        .child(if s.rows.is_empty() {
-            col()
-                .key("todo-empty")
-                .grow(1.0)
-                .min_h(0.0)
-                .center()
-                .child(widgets::empty_state(
-                    p,
-                    &icons::INBOX,
-                    "没有符合条件的任务",
-                    "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
-                ))
-        } else {
-            list_body(s, p)
-        })
+        .child(card_header(s, p, kit));
+    if let Some(chips) = quick_add_chips(s, p) {
+        card = card.child(chips);
+    }
+    card.child(column_header(p)).child(if s.rows.is_empty() {
+        col()
+            .key("todo-empty")
+            .grow(1.0)
+            .min_h(0.0)
+            .center()
+            .child(widgets::empty_state(
+                p,
+                &icons::INBOX,
+                "没有符合条件的任务",
+                "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
+            ))
+    } else {
+        list_body(s, p)
+    })
+}
+
+/// 快速添加解析 chips：空白文本不显示；每枚可点取消（改词后自动重现）。
+fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
+    let chips = s.qa_chips();
+    if chips.is_empty() {
+        return None;
+    }
+    let mut bar = row()
+        .key("qa-chips")
+        .w_full()
+        .h(24.0)
+        .px(SPACE_LG)
+        .gap(SPACE_XS)
+        .center_y();
+    for (key, label) in chips {
+        let pressed = key.clone();
+        bar = bar.child(
+            row()
+                .key(format!("qa-chip-{key}"))
+                .role("button")
+                .label(format!("取消 {label}"))
+                .help("取消此项")
+                .h(20.0)
+                .px(SPACE_SM)
+                .gap(3.0)
+                .center_y()
+                .radius(RADIUS)
+                .fill(p.accent_soft())
+                .hover(p.accent_on_control())
+                .on_press(move |s: &mut State| s.dismiss_qa_chip(pressed.clone()))
+                .child(text(label).font(theme::TEXT_CAPTION).color(p.accent))
+                .child(icon(&icons::X, 10.0).color(p.accent)),
+        );
+    }
+    Some(bar)
+}
+
+/// 快加工具钮（22×22，选中态 accent_soft 底 + 主题色图标）。
+fn qa_tool(
+    p: &Palette,
+    key: &'static str,
+    ic: &'static rune::Icon,
+    name: &'static str,
+    active: bool,
+    on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(name)
+        .help(name)
+        .size(22.0, 22.0)
+        .center()
+        .radius(RADIUS)
+        .fill(if active { p.accent_soft() } else { NONE })
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(icon(ic, 14.0).color(if active { p.accent } else { p.muted }))
 }
 
 fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
     let count = s.visible_task_count();
     let completed = s.completed_in_view();
-    let mut tail = row()
+    let tail = row()
         .key("quick-add")
         .w(400.0)
         .h(CONTROL_HEIGHT)
         .pl(SPACE_MD)
-        .pr(SPACE_SM)
+        .pr(SPACE_XS)
         .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS)
@@ -57,18 +118,53 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
         .fill(p.control)
         .child(icon(&icons::PLUS, ICON_SM).color(p.faint))
         .child(
-            TextInput::new(&s.quick_add)
-                .placeholder("添加任务，回车创建…")
-                .plain()
-                .width(None)
-                .height(24.0)
-                .on_edit(|s: &mut State| &mut s.quick_add)
-                .on_submit(|s: &mut State, _| s.submit_quick_add())
-                .build(kit)
-                .key("quick-add-input"),
+            // TextInput 的 width(None) 是「铺满父宽」；必须包一层 grow 容器吃掉剩余
+            // 宽度，否则 100% 基准会把右侧四工具与 Enter 键帽挤出 400 宽输入条。
+            el().grow(1.0).min_w(0.0).child(
+                TextInput::new(&s.quick_add)
+                    .placeholder("添加任务，回车创建…")
+                    .plain()
+                    .width(None)
+                    .height(24.0)
+                    .on_edit(|s: &mut State| &mut s.quick_add)
+                    .on_submit(|s: &mut State, _| s.submit_quick_add())
+                    .build(kit)
+                    .key("quick-add-input"),
+            ),
         )
+        .child(qa_tool(
+            p,
+            "qa-due",
+            &icons::CALENDAR,
+            "截止日期",
+            s.qa_due.is_some(),
+            |s: &mut State, tx: &mut rune::Tx| s.open_qa_due_menu(tx),
+        ))
+        .child(qa_tool(
+            p,
+            "qa-reminder",
+            &icons::BELL,
+            "提醒",
+            s.qa_reminder.is_some(),
+            |s: &mut State, tx: &mut rune::Tx| s.open_qa_reminder_menu(tx),
+        ))
+        .child(qa_tool(
+            p,
+            "qa-priority",
+            &icons::CHECK,
+            "优先级",
+            s.qa_priority.is_some(),
+            |s: &mut State, tx: &mut rune::Tx| s.open_qa_priority_menu(tx),
+        ))
+        .child(qa_tool(
+            p,
+            "qa-project",
+            &icons::FOLDER,
+            "项目",
+            s.qa_project.is_some(),
+            |s: &mut State, tx: &mut rune::Tx| s.open_qa_project_menu(tx),
+        ))
         .child(widgets::kbd(p, "Enter"));
-    tail = tail.child(el().size(1.0, 16.0).mx(2.0).fill(p.stroke));
     let today = logic::local_today_zero();
     let _ = today;
 

@@ -1125,6 +1125,55 @@ mod tests {
         assert!(state.batch_labels.contains(&12));
     }
 
+    /// 快加工具条：解析 chips 合并工具选择；取消 chip 后不再显示且不参与提交。
+    #[test]
+    fn quick_add_chips_merge_tools_and_dismiss() {
+        let mut state = State::default();
+        state.quick_add = rune::TextEdit::new("写周报");
+        state.qa_due = Some(crate::logic::due_at_local(1, 18));
+        state.qa_priority = Some(3);
+        let chips = state.qa_chips();
+        assert!(
+            chips
+                .iter()
+                .any(|(key, text)| key.starts_with("due:") && text == "明天"),
+            "日期 chip 缺失：{chips:?}"
+        );
+        assert!(chips.iter().any(|(key, _)| key == "priority:3"));
+        let key = chips
+            .iter()
+            .find(|(key, _)| key == "priority:3")
+            .map(|(key, _)| key.clone())
+            .expect("priority chip");
+        state.dismiss_qa_chip(key);
+        let chips = state.qa_chips();
+        assert!(!chips.iter().any(|(key, _)| key == "priority:3"));
+        assert!(chips.iter().any(|(key, _)| key.starts_with("due:")));
+    }
+
+    /// 快加四工具与 chips 在头卡渲染（无头 DOM 键断言）。
+    #[test]
+    fn quick_add_tools_render_in_card_header() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.quick_add = rune::TextEdit::new("写周报 明天 !3");
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "quick-add",
+            "quick-add-input",
+            "qa-due",
+            "qa-reminder",
+            "qa-priority",
+            "qa-project",
+            "qa-chips",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
     /// 菜单行图标/危险行映射（Argus 菜单视觉）。
     #[test]
     fn menu_rows_map_icons_and_danger() {
