@@ -673,3 +673,84 @@ Rune 原生系统能力（tray/single_instance/file_dialog/popup_menu/login_item
 `virtual_rows` 的 scroll 祖先识别（实测滚轮失效并打印 `not inside a scroll viewport`），
 故列表/表格两处保留 Rune 原生滚动手感、不接该 wrap；其余 19 处非虚拟滚动区已接 4px
 拇指滚动条。已在 §14.3 登记为原语边界，后续以自绘 overlay 拇指补齐。
+
+---
+
+## 15. R5 增量对齐批（2026-12-11，关闭 §14.3 剩余项）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、分阶段提交并
+> 交付可投产版本」。本批按 §14.3 登记的未做项逐条落地；阶段推进条件仍为
+> 「验证命令退出码 0 + 独立 commit」。
+
+**Oracle（R5-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
+2. `cargo test --lib` 全绿且用例只增不减（R4 为 33，本批 46）；
+3. `cargo build --release --features tooling` 产出 `orbit-rune.exe`，`--snap` 可出帧；
+4. §14.3 每项 ✅ 或按 Rune 原生能力边界写明原因（不允许空壳页/假按钮）；
+5. 20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归；
+6. 每阶段独立 commit，`git status --short` 干净（并发 WIP 除外）。
+
+### 15.1 阶段提交
+
+| 阶段 | 提交 | 内容 |
+| --- | --- | --- |
+| R5-1 导入导出与通知 | `45597a71` | CSV/ICS 导入（原生打开对话框、四档预设、前 50 行预览、确认写库）、明文 JSON/CSV 与 ICS 导出改原生保存对话框、「通知」分区最近 50 条通知历史 + 清空 |
+| R5-2 同步密钥与主密码 | `ddb49de9` | 密钥方案 v1/v2 展示、改密（v2 失败回滚）、密钥包导出/导入、v1→v2 升级 + rekey、KeyMismatch 恢复面板；主密码启用/清除改进程内 boot_dir 重启（旧池丢弃） |
+| R5-3 回顾/规划/分诊 | `63ff2b1d` | 周回顾三步向导（逾期/无日期/停滞）、规划今天（core day_planner 预览 + 勾选应用）、分诊（未分组逐条指派/今天/跳过/删除）；入口进「更多」菜单与命令面板 |
+| R5-4 时间轴与详情 | `326753d3` | 日历时间轴档（1/3/7/14 天、24h 网格、带时刻块点击开详情）、详情提醒预设、结构化重复编辑器、关联任务搜索/双向列表、活动流加载更多 |
+| R5-5 统计与表格/快加/批量 | `f3f22e73` | 统计改读 core `stats_api::aggregate`（年份切换、streak/近 7/30 天）、表格补标签与开始列（6 列显隐/拖宽）、快速添加解析扩展（今晚/下周X/M月D日/时刻/@标签）、批量优先级与移动项目 |
+| R5-6 系统与布局偏好 | `13483875` | 开机自启（Rune login item，`--hidden`）、视图/表格/日历布局偏好落盘与恢复、重复任务下一期 toast、错误类型 toast、`logs/orbit.log` 与打开日志目录、关于页发布页入口 |
+| R5-7 原语/快捷键/防抖 | `3fb8cee3` | 环形 spinner（详情装载态）、`?` 快捷键手册、Ctrl+Tab 循环视图、Shift 区间多选、搜索 150ms 防抖 |
+
+### 15.2 §14.3 关闭状态
+
+| 原登记项 | 状态 | 落点/说明 |
+| --- | --- | --- |
+| CSV/ICS 导入 UI（R-15） | ✅ | `views/settings.rs` 备份分区 + `views/dialogs.rs::csv_import_modal` |
+| 通知历史与清空（R-14 尾） | ✅ | 设置「通知」分区：最近 50 条 + 行内清空确认 |
+| 同步密钥换密/导出/恢复/KeyMismatch（R-05） | ✅ | 同步分区 + 恢复面板；service `sync_change_password/export/import/upgrade_v2/rekey` |
+| 自动启动 `--hidden`（R-07） | ✅ | `main.rs` 参数 + `rune::login_item`；外观分区开关 |
+| 窗口位置恢复（R-08 尾） | ⬜ | Rune 无公开位置 getter（只有 `set_position`）；尺寸恢复已做，位置交系统还原 |
+| 周回顾/规划今天/分诊（PAR-23） | ✅ | `views/review.rs` 三个弹层 + core day_planner/update_todo_task |
+| 时间轴日历（PAR-17） | ✅（部分） | `views/calendar.rs::timeline_view`：渲染/跨度/点击；块体拖拽改期仍缺（Rune drag 原生能力可接，登记下一批） |
+| 详情关联/活动分页/提醒预设/重复编辑器（PAR-12/13/14） | ✅ | `views/detail.rs` 四块 + service relations/activity limit |
+| 统计改 core 聚合（PAR-20） | ✅ | `service::stats_aggregate` + 统计页主源；快照仅首帧兜底 |
+| 模板/快速添加解析扩展（PAR-11） | ✅（常用子集） | 日期/时刻/标签/项目/优先级；时长与重复 NLP 仍未移植（登记） |
+| 批量动作补全（PAR-09/10） | ✅（核心动作） | 完成/我的一天/删除/优先级/移动项目；标签批量仍缺（登记） |
+| 表格标签/开始列（PAR-18） | ✅ | 6 列显隐与拖宽 |
+| AUMID 注册（R-11） | ✅（Rune 原生） | `rune::set_app_id("cn.wait.orbit")` + 托盘 id；不另写注册表 |
+| 退出前同步 / Windows 计划通知（R-10） | ⬜ | 托盘退出即关；定时通知依赖 AUMID 注册与 Toast 调度，登记下一批 |
+| 诊断日志/同步状态/云孤儿清理（R-19） | ✅（部分） | 文件日志 + 打开日志目录；云孤儿清理未接（需同步已解锁，登记） |
+| 视图/表布局完整偏好（R-20） | ✅ | rune_settings.json：view/quick/board/table/calendar/span/autostart |
+| 错误类型 toast（R-21） | ✅ | `Msg::Error` 统一错误 toast |
+| 更新检查入口（R-22） | ✅（边界） | 关于页打开发布页；应用内签名更新链仍归 Tauri（D2） |
+| 导出/恢复原生保存对话框（R-23） | ✅ | `tx.save_file`（明文/ICS/密钥包）与 `tx.open_file`（CSV/备份/密钥包） |
+| 主密码重启态（R-24） | ✅ | `Msg::Reboot`：关旧池 → boot_dir → 解锁页/明文 Ready |
+| 重复任务下一期提示（R-25） | ✅ | `complete_with_next` + `Msg::CompletedNext` toast |
+| 菜单进出动画 / icon/danger 行 / 原生 caption / 详情宽度拖拽 | ⬜ | 仍是 rune-kit Menu / 自绘 caption 原语边界（§14.3 原说明不变） |
+| 图标 hover 动效（F18） | ⬜ | Rune 无 hover 驱动弹簧原语；登记下一批评估 |
+| 环形 spinner（F19） | ✅ | `ui/widgets.rs::ring_spinner`（详情装载态） |
+| 侧栏指示条跨行滑移 / 分段滑块全站化 | ⬜ | 仍缺逐行几何；主视图分段已有单滑块（§14.2 F7） |
+| 快捷键 `?` / Ctrl+Tab / Shift 区间 | ✅ | `on_key` + 快捷键手册弹层 + `move_cursor_shift` |
+| 搜索防抖 / memo（F15） | ✅（防抖） | 150ms 防抖；`rune::memo` 整树缓存未做（登记） |
+
+### 15.3 验证证据（两遍）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0（6.54s / 2.99s） |
+| `cargo clippy --all-targets -- -D warnings` | 0（8.60s / 4.63s；仅 Rune 上游既有 warning） |
+| `cargo fmt --check` | 0 ×2 |
+| `cargo test --lib` | **46 passed / 0 failed ×2**（R4 33 → 新增 13：CSV/通知/同步恢复/回顾三步/时间轴/重复编辑器/关联/布局偏好/快捷键/Shift 区间等） |
+| `cargo build --release --features tooling` | 0（增量 1m20s–1m33s）；`orbit-rune.exe` **69,657,600 B** |
+| 20k 首帧（3 次） | 133.35 / 52.99 / 56.89 ms（中位 **56.89 ms**，≤400ms）；860 instances / 1075 layout nodes |
+| 20k 同帧 150 次滚轮（3 次） | 58 帧静止：p50 0.63–0.70 ms、**p95 1.07–1.28 ms**；2 帧滚动动画 ~9.0–10.3 ms（1/60 帧超 16.67ms，与 R4 §14.5 eased swipe 8.89ms 同档） |
+| 视觉证据（本机留存，gitignore） | `docs/screenshots/rune/r5-20k.png`、`r5-timeline-default.png`（默认 07:00 起）、`r5-timeline-final.png`（滚至 18:00 任务块）、`r5-list-scroll.png`、`r5-20k-scroll.png` |
+
+**时间轴滚动口径（本批实测边界）**：`El::scroll()` 在 `todo-page` → `content` → `calendar-card`
+的嵌套 grow 链里解析为 0 高（a11y 树 `scroll: [0,0,0]`，wheel 无效），debug 亦无
+Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口（`viewport_h - 184`）+ 负偏移
+内容 + `clip_rounded(0)` + `on_wheel` 写 `timeline_scroll`，默认落在 07:00，右侧自绘
+4px 拇指。其余 19 处 `.scroll()` 视口保持原样（设置页等），后续以同一自绘方案补齐
+登记的「虚拟列表滚动条原语边界」。
