@@ -48,7 +48,7 @@ keyring = { version = "3", features = ["windows-native"] }
 raw-window-handle = "0.6"
 # 系统强调色（C12）：WinRT UISettings（Argus argus-core/src/theme.rs 同 API）。
 windows = { version = "0.61", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications", "UI_ViewManagement"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Threading", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 # 构建期把品牌 .ico 嵌入 exe（任务栏图标；GPUI WindowOptions 无 icon 字段）。
 [target.'cfg(target_os = "windows")'.build-dependencies]

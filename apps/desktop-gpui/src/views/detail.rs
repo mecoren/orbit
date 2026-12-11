@@ -522,8 +522,9 @@ pub struct DetailDrawer {
     load_seq: u64,
     /// 详情包用 Rc 持有：render 各分区只克隆指针（原每帧 6 次深拷贝）。
     detail: Option<std::rc::Rc<TodoTaskDetail>>,
-    projects: Vec<TodoProject>,
-    labels: Vec<TodoLabel>,
+    /// 选项源同样按 Rc 持有：菜单构建闭包与渲染期只克隆指针（N1）。
+    projects: std::rc::Rc<Vec<TodoProject>>,
+    labels: std::rc::Rc<Vec<TodoLabel>>,
     /// 新建标签输入（回车即创建并挂到当前任务）。
     new_label: Entity<InputState>,
     /// 正在为哪个子任务添加子级（uuid, 标题）；None = 添加到顶层。
@@ -624,8 +625,8 @@ impl DetailDrawer {
             task_id: 0,
             load_seq: 0,
             detail: None,
-            projects: Vec::new(),
-            labels: Vec::new(),
+            projects: std::rc::Rc::new(Vec::new()),
+            labels: std::rc::Rc::new(Vec::new()),
             new_label,
             subtask_parent: None,
             loading: false,
@@ -813,8 +814,8 @@ impl DetailDrawer {
                         this.desc_draft =
                             bundle.detail.task.description.clone().unwrap_or_default();
                         this.detail = Some(std::rc::Rc::new(bundle.detail));
-                        this.projects = bundle.projects;
-                        this.labels = bundle.labels;
+                        this.projects = std::rc::Rc::new(bundle.projects);
+                        this.labels = std::rc::Rc::new(bundle.labels);
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
                         this.attachments = bundle.attachments;
@@ -824,8 +825,8 @@ impl DetailDrawer {
                     Err(error) => {
                         this.error = Some(error);
                         this.detail = None;
-                        this.projects.clear();
-                        this.labels.clear();
+                        this.projects = std::rc::Rc::new(Vec::new());
+                        this.labels = std::rc::Rc::new(Vec::new());
                         this.activity.clear();
                         this.relation_titles.clear();
                         this.attachments.clear();
@@ -879,8 +880,8 @@ impl DetailDrawer {
                                 bundle.detail.task.description.clone().unwrap_or_default();
                         }
                         this.detail = Some(std::rc::Rc::new(bundle.detail));
-                        this.projects = bundle.projects;
-                        this.labels = bundle.labels;
+                        this.projects = std::rc::Rc::new(bundle.projects);
+                        this.labels = std::rc::Rc::new(bundle.labels);
                         this.activity = bundle.activity;
                         this.relation_titles = bundle.relation_titles;
                         this.attachments = bundle.attachments;
@@ -945,8 +946,8 @@ impl DetailDrawer {
         self.detail = None;
         self.loading = false;
         self.error = None;
-        self.projects.clear();
-        self.labels.clear();
+        self.projects = std::rc::Rc::new(Vec::new());
+        self.labels = std::rc::Rc::new(Vec::new());
         self.task_id = 0;
         self.show_delete_confirm = false;
         self.title_draft.clear();
@@ -1645,7 +1646,7 @@ impl DetailDrawer {
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(label) => this.labels.push(label),
+                    Ok(label) => std::rc::Rc::make_mut(&mut this.labels).push(label),
                     Err(error) => this.error = Some(format!("新建标签失败：{error}")),
                 }
                 this.reload_detail(cx);
@@ -2727,9 +2728,9 @@ impl DetailDrawer {
         F: Fn(Entity<DetailDrawer>, MenuItems) -> MenuItems + 'static,
     {
         let _ = p;
-        let items = builder(cx.entity(), MenuItems::default()).into_vec();
         let trigger_bounds = orbit_menu::trigger_bounds();
         let slot = trigger_bounds.clone();
+        let entity = cx.entity();
         Button::new(id)
             .ghost()
             .h(px(26.))
@@ -2741,9 +2742,11 @@ impl DetailDrawer {
             .label(value)
             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
+                // N7：属性菜单在点击时才拼装，渲染期不再急切构建整份条目。
+                let items = builder(entity.clone(), MenuItems::default()).into_vec();
                 orbit_menu::open_global(
                     orbit_menu::trigger_anchor(&trigger_bounds, window),
-                    items.clone(),
+                    items,
                     window,
                     cx,
                 );
@@ -2813,7 +2816,8 @@ impl DetailDrawer {
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
         };
-        let task = detail.task.clone();
+        // N1：借用 Rc 内的任务，渲染期不再整包深拷贝。
+        let task = &detail.task;
         let done = task.done != 0;
         let priority_color = if task.priority > 0 {
             theme::priority_color(task.priority)
@@ -3020,7 +3024,8 @@ impl DetailDrawer {
         let Some(detail) = self.detail.clone() else {
             return div().into_any_element();
         };
-        let task = detail.task.clone();
+        // N1：任务按引用读；选项源为 Rc，克隆只加引用计数。
+        let task = &detail.task;
         let projects = self.projects.clone();
 
         let priority = task.priority.clamp(0, 5);
@@ -3278,6 +3283,8 @@ impl DetailDrawer {
 
         let repeat_text = repeat_summary(&task).unwrap_or_else(|| "不重复".to_string());
         let repeat_mode = task.repeat_mode;
+        // 菜单构建闭包要求 'static：只拷贝小字段，不整包 clone。
+        let repeat_weekdays = task.repeat_weekdays;
         let repeat_editor_draft = RepeatDraft::from_task(&task);
         let repeat_cell = Self::info_cell(
             p,
@@ -3322,7 +3329,7 @@ impl DetailDrawer {
                         let entity = entity.clone();
                         menu = menu.item(
                             OrbitMenuItem::new(label)
-                                .checked(repeat_mode == 2 && task.repeat_weekdays == bit)
+                                .checked(repeat_mode == 2 && repeat_weekdays == bit)
                                 .on_click(move |_window, cx| {
                                     entity.update(cx, |this, cx| this.set_repeat(2, 1, bit, cx));
                                 }),
@@ -3706,7 +3713,8 @@ impl DetailDrawer {
         {
             let entity = cx.entity();
             let mut menu = MenuItems::default();
-            for label in all_labels.clone() {
+            // 菜单项回调要求 'static：逐项克隆标签（小结构），不整表克隆。
+            for label in all_labels.iter().cloned() {
                 let entity = entity.clone();
                 let attached = attached_label_ids.contains(&label.id);
                 let task_label_id = detail

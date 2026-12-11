@@ -91,24 +91,24 @@
 | --- | --- | --- | --- |
 | P1 | 事件泵对 `todo_activity_log` 等非快照表事件仍全量 reload，自写抑制失效（`app.rs:1751-1778`） | 快照表白名单内才 reload；activity_log 按 payload task_id 走 5s 抑制 | ✅ 本批：快照表白名单；`todo_activity_log`/`todo_comments` 不再触发 50k reload |
 | P2 | 详情字段写仍 `fetch_all` 全包重拉（`detail.rs:967-999/416-493`） | 成功后本地 patch DetailBundle；仅刷 activity/relations/attachments | ✅ 本批：纯字段写本地 patch DetailBundle + 主壳乐观 patch/自写抑制；重复/位置仍整包 |
-| P3 | 时间轴每帧全量扫描并克隆所有时间块（`app.rs:12330-12567`） | `TimelineCache`（tasks Rc + span/口径）+ 先窗过滤再分道 | 🟡 降档登记：可视窗已限滚动期成本（20k 滚动 p95 0.4–0.9ms 达标）；TimelineCache 下一批 |
+| P3 | 时间轴每帧全量扫描并克隆所有时间块（`app.rs:12330-12567`） | `TimelineCache`（tasks Rc + span/口径）+ 先窗过滤再分道 | ✅ 18y `097fcf1`：`TimelineCache` 按天分组 + 项目色索引 |
 | P4 | 快速添加工具栏每帧克隆全部项目并重建 4 个菜单（`app.rs:8383-8610`） | 菜单 items 移到 on_click 构建；项目表 Rc | ✅ 本批：项目菜单点击时构建（P 项不再逐帧 clone）；O(1) 小向量菜单保留逐帧 |
-| P5 | 详情每帧 2 次 task 深拷贝 + 项目/标签全表克隆（P-P1-9 回退，`detail.rs:2701/2908/3532`） | 借用 detail.task；projects/labels 改 Rc；菜单点击时构建 | 🟡 部分：P2 已消除写后 IO；渲染期 2 次 task clone 下一批 |
+| P5 | 详情每帧 2 次 task 深拷贝 + 项目/标签全表克隆（P-P1-9 回退，`detail.rs:2701/2908/3532`） | 借用 detail.task；projects/labels 改 Rc；菜单点击时构建 | ✅ 18y N1：任务按引用、`projects/labels` 改 `Rc<Vec<…>>`、属性菜单点击时构建 |
 | P6 | 详情写 + 事件泵组合造成一次字段写两次全量刷新 | 由 P1+P2 共同关闭 | ✅ 由 P1+P2 关闭：一次字段写不再有第二次 50k reload |
 | P7 | 乐观 patch 每次写两次全表扫描（`app.rs:6046-6048`） | 计数增量更新；`next_overdue_boundary` 仅在 due/done 变化时重算 | 🟡 登记：计数/逾期边界仍每写两趟 O(N)；50k 实测 p95 达标，增量计数下一批 |
 | P8 | `visible_rows` 项目/筛选选中时二次深拷贝（`app.rs:5810-5866`） | 过滤链单次收集；active_key 用 Rc | 🟡 登记：项目/筛选切换二次收集，下一批 |
-| P9 | `project_scope_ids` 命中仍克隆后代集合、每个项目行每帧调用（`app.rs:5710-5755/7276`） | 缓存 `Rc<HashSet>` + root→含后代 undone 总数 | 🟡 登记：scope 命中仍 clone 后代集合，下一批 |
+| P9 | `project_scope_ids` 命中仍克隆后代集合、每个项目行每帧调用（`app.rs:5710-5755/7276`） | 缓存 `Rc<HashSet>` + root→含后代 undone 总数 | ✅ 18y `0da5e65`：值改 `Rc<HashSet>`，命中只克隆指针 |
 | P10 | 表格 `content_height` 每帧 5 万次求和（`table.rs:1190`） | `set_data` 时存字段 | ✅ 本批：`content_height` 入 `set_data`，渲染帧不再 5 万次求和 |
 | P11 | 表格 j/k 定位每次 O(N) 线性查找（`table.rs:339-343`） | `set_data` 建 id→index | ✅ 本批：`row_index` id→行，j/k 定位 O(1) |
-| P12 | 周回顾每次处置克隆整个剩余桶、每帧全量过滤（`weekly_review.rs:231-260`） | 桶 Rc + 索引 retain；remaining 计数器 | 🟡 登记：周回顾桶 Rc/游标，下一批 |
+| P12 | 周回顾每次处置克隆整个剩余桶、每帧全量过滤（`weekly_review.rs:231-260`） | 桶 Rc + 索引 retain；remaining 计数器 | 🟡 18y：`remaining_cache` 已 O(1)；处置整桶 clone 仍登记 N6 |
 | P13 | 日历右栏缓存键含 selected，点任一天整月重建（`app.rs:13556-13632`） | 键去 selected；Week 用 week_start、Year 用 year | ✅ 本批：缓存键改范围首日（Week 周首/Year 年初/Month 月首），点日不重建 |
 | P14 | 侧栏每帧克隆归档项目与筛选器条件（`app.rs:7103-7108/6895/7697`） | 归档项目 Rc；菜单闭包捕获 Rc/id | 🟡 登记：侧栏归档项目/筛选器 Rc，下一批 |
-| P15 | 验收探针环境变量每帧查 7 次（`app.rs:16144-16230`） | `OnceLock` 启动读入 | 🟡 登记：探针 env 每帧 7 次查询（微优化，下一批） |
-| P16 | 200ms 常驻轮询在隐藏/空闲仍运行（`app.rs:1444-1497`） | 通道唤醒替代定 tick；退而窗口不可见降到 1s | 🟡 登记：200ms 轮询改通道唤醒需动热键/托盘线程边界，单独立项 |
-| P17 | `stats()` 每换代三趟全表 + `today_strip` 每帧克隆整包（`app.rs:6125-6222/8157`） | 增量字段或按 due/日界重算；返回 `Rc<StatsData>` | 🟡 登记：stats 已按 rev 缓存；写后一次重建/`Rc<StatsData>` 下一批 |
+| P15 | 验收探针环境变量每帧查 7 次（`app.rs:16144-16230`） | `OnceLock` 启动读入 | ✅ 18y `0da5e65`：`ProbeEnv` 启动读一次 |
+| P16 | 200ms 常驻轮询在隐藏/空闲仍运行（`app.rs:1444-1497`） | 通道唤醒替代定 tick；退而窗口不可见降到 1s | ✅ 18y：窗口激活态订阅 + 不可见 1s 降频（通道唤醒仍为可选项） |
+| P17 | `stats()` 每换代三趟全表 + `today_strip` 每帧克隆整包（`app.rs:6125-6222/8157`） | 增量字段或按 due/日界重算；返回 `Rc<StatsData>` | ✅ 18y N5：`stats_cache`/返回值改 `Rc<StatsData>`，`today_strip` 不再深克隆；重建按代次一次 |
 | P18 | 行内标签线性查、项目标题每行克隆（`app.rs:10323-10340/13848`） | 缓存 `Rc<HashMap<label_id,(SharedString,Hsla)>>` | ✅ 本批：标签映射按 rev 共享，行内标签 O(1)（含全量 chips） |
-| P19 | 选中集合每次点击克隆整个 HashSet（`app.rs:1883`） | `Rc<HashSet>` 写时 make_mut | 🟡 登记：选中集合改 Rc 需跨视图 API，下一批 |
-| P20 | 启动清计划通知在 UI 线程同步初始化 WinRT（`app.rs:1595`） | 标记存在时投递后台线程 | 🟡 登记：启动清计划通知后台化涉及 COM 生命周期，下一批 |
+| P19 | 选中集合每次点击克隆整个 HashSet（`app.rs:1883`） | `Rc<HashSet>` 写时 make_mut | ✅ 18y：表格 `set_selection` 改按引用、变化才复制 |
+| P20 | 启动清计划通知在 UI 线程同步初始化 WinRT（`app.rs:1595`） | 标记存在时投递后台线程 | ✅ 18y：`clear_schedule_on_startup_async` 独立线程 + MTA 初始化 |
 
 ### 2.4 文档漂移（自查）
 

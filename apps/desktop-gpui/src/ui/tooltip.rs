@@ -19,6 +19,18 @@ pub fn delay() -> Duration {
     Duration::from_millis(500)
 }
 
+/// 菜单 / 锚定选择浮层已打开时不再弹提示。
+///
+/// Argus widgets.rs 496-502：浮层打开会先 dismiss 一次，但背景控件的 hover
+/// 仍会重新排队；这里在排队入口与真正显示前各挡一次，避免提示越过浮层。
+fn overlay_open(cx: &App) -> bool {
+    cx.try_global::<super::menu::MenuHostGlobal>()
+        .is_some_and(|handle| handle.0.read(cx).is_open())
+        || cx
+            .try_global::<super::select::SelectHostGlobal>()
+            .is_some_and(|handle| handle.0.read(cx).is_open())
+}
+
 /// 统一规格的提示浮层。
 pub fn tooltip(palette: &Palette, text: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(text.into())
@@ -364,6 +376,9 @@ fn trigger_with<T: 'static>(
             };
             let host = handle.0.clone();
             if *hovered {
+                if overlay_open(cx) {
+                    return;
+                }
                 // Argus dwell 口径：提示仍在屏（300ms 宽限内）时移到相邻目标立即换文案，
                 // 不重等 500ms；已收起才走完整延迟。
                 let wait = if host.read(cx).is_visible() {
@@ -383,6 +398,9 @@ fn trigger_with<T: 'static>(
                         return;
                     }
                     let seq = host.update(cx, |host, cx| {
+                        if overlay_open(cx) {
+                            return 0;
+                        }
                         host.show_limited(text, bounds.get(), max_width, cx)
                     });
                     shown.set(seq);

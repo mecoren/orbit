@@ -47,6 +47,10 @@ pub enum ButtonKind {
 /// `focus_visible` 只在键盘导航后显示，鼠标点击不画环（GPUI 按输入模态判定）。
 /// 外扩用 3px spread 阴影近似：阴影随控件圆角，与库内控件焦点态同档
 /// （`FOCUS_RING_WIDTH = 3.` / `FOCUS_RING_OPACITY = 0.5`）。
+///
+/// Enter/Space 激活不需要另挂键位：vendor `gpui-pre` 已对聚焦元素把两键
+/// 转成 `ClickEvent::Keyboard` 再派发同一批 click 监听（div.rs 3266-3305），
+/// 与 Argus 用 `base::Button` 的键盘语义等价；`tab_index(0)` 即进入焦点链。
 pub fn keyboard_focus(mut element: Stateful<Div>, accent: Hsla) -> Stateful<Div> {
     element = element.tab_index(0).focus_visible(move |style| {
         style.shadow(vec![gpui_kit::BoxShadow {
@@ -68,7 +72,17 @@ pub fn button(
     kind: ButtonKind,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
-    let accessible_label = label.clone();
+    button_face(palette, id, label.clone(), kind).child(label)
+}
+
+/// 按钮的公共皮：只搭外观与无障碍，子元素顺序由 `button` / `button_with_icon` 决定。
+fn button_face(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    accessible_label: SharedString,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
     let (bg, fg, hover, active) = match kind {
         ButtonKind::Primary => (
             palette.accent,
@@ -136,7 +150,6 @@ pub fn button(
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(active).text_color(press_text))
-            .child(label)
             .when(kind == ButtonKind::Secondary, |style| {
                 style.relative().child(
                     div()
@@ -163,17 +176,20 @@ pub fn button_with_icon(
     icon_path: &'static str,
     kind: ButtonKind,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     let id: ElementId = id.into();
     let hover_id = id.clone();
-    button(palette, id.clone(), label, kind)
+    button_face(palette, id.clone(), label.clone(), kind)
         .on_hover(move |hovered, _, _| {
             if *hovered {
                 super::icon_motion::hover(&hover_id);
             }
         })
+        // Argus widgets.rs 973-977：图标在文字之前。
         .child(super::icon_motion::moving_icon(
             id, icon_path, ICON_MD, None,
         ))
+        .child(label)
 }
 
 /// 小按钮（Argus `.btn.small`）：24 高、px8、12px、圆角 4。

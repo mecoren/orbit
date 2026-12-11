@@ -668,7 +668,7 @@ pub struct OrbitApp {
     /// 快速添加 NLP 解析缓存：键 = (输入, snapshot_rev, 选中态, 分钟桶)。
     quick_parse_cache: QuickParseCache,
     /// 统计卡派生缓存：键 = (snapshot_rev, today_zero)；滚动时不再全量扫 20k。
-    stats_cache: std::cell::RefCell<Option<(u64, i64, StatsData)>>,
+    stats_cache: std::cell::RefCell<Option<(u64, i64, std::rc::Rc<StatsData>)>>,
     /// 统计逾期计数的下一条截止时刻（P13：只在此刻失效，不再按分钟桶重算）。
     stats_until: std::cell::Cell<Option<i64>>,
     /// 快捷视图计数缓存（MyDay/Planned 需扫全量）：键 = (snapshot_rev, today_zero)。
@@ -1510,11 +1510,29 @@ impl OrbitApp {
         ));
 
         // 全局热键 Alt+Shift+O：热键线程只置请求标记（跨线程安全），
-        // 主线程 200ms 轮询后聚焦快速添加栏（与 Tauri 壳同语义）。
+        // 主线程轮询后聚焦快速添加栏（与 Tauri 壳同语义）。
+        // 窗口在后台时降频到 1s，避免隐藏期间仍按 5Hz 唤醒 UI（18y P16）。
+        let window_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            window.is_window_active(),
+        ));
+        this._subs.push({
+            let window_active = window_active.clone();
+            cx.observe_window_activation(window, move |_this, window, _cx| {
+                window_active.store(
+                    window.is_window_active(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            })
+        });
         cx.spawn_in(window, async move |this, cx| {
             loop {
+                let wait = if window_active.load(std::sync::atomic::Ordering::Relaxed) {
+                    200
+                } else {
+                    1000
+                };
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(200))
+                    .timer(std::time::Duration::from_millis(wait))
                     .await;
                 if crate::hotkey::take_request() {
                     this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
@@ -1658,8 +1676,8 @@ impl OrbitApp {
             }
             Ok(BootOutcome::Ready { pool, snapshot }) => {
                 // 上次退出排进 Windows 调度器的计划提醒先清空：运行中由轮询
-                // 通道接管，同一提醒不能双弹。
-                crate::scheduled_toast::clear_schedule_on_startup();
+                // 通道接管，同一提醒不能双弹。WinRT 初始化阻塞，投后台线程。
+                crate::scheduled_toast::clear_schedule_on_startup_async();
                 // 提醒轮询守护：数据库就绪后启动（幂等；DB 未就绪时不能起，
                 // 否则首轮会把「历史遗留跳过」误当成已处理）。
                 crate::reminder::start(self.service.handle(), pool.clone());
@@ -1954,7 +1972,7 @@ impl OrbitApp {
                             cx,
                         );
                     }
-                    view.set_selection(self.selected_ids.clone(), self.cursor, cx);
+                    view.set_selection(&self.selected_ids, self.cursor, cx);
                 });
             }
         }
@@ -6311,9 +6329,9 @@ impl OrbitApp {
         self.visible_tasks_shared().as_ref().clone()
     }
 
-    fn stats(&self) -> StatsData {
+    fn stats(&self) -> std::rc::Rc<StatsData> {
         let Some(snapshot) = &self.snapshot else {
-            return StatsData::default();
+            return std::rc::Rc::new(StatsData::default());
         };
         let today_zero = date_utils::start_of_day(self.now_ms());
         let now = self.now_ms();
@@ -6404,6 +6422,8 @@ impl OrbitApp {
         stats.project_rows = project_rows.into_iter().take(6).collect();
         self.stats_until
             .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+        // N5：命中与返回都只克隆 Rc，统计包每代次只构造一次。
+        let stats = std::rc::Rc::new(stats);
         *self.stats_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, stats.clone()));
         stats
     }
@@ -6459,7 +6479,8 @@ impl OrbitApp {
                 ),
             );
         if !filled && !self.search_focused {
-            field = field.child(widgets::kbd(&p, "Ctrl+F"));
+            // Argus layout.rs 986-997：搜索框提示是单个 11px 键帽，不按 `+` 拆分。
+            field = field.child(crate::ui::field::search_hint(&p, "Ctrl+F"));
         }
         // 聚焦 2px / 过滤 1px 强调底线；空闲画 1px control_edge（Argus 搜索框口径）。
         if self.search_focused {
@@ -16823,21 +16844,20 @@ impl Render for OrbitApp {
                     content
                 } else {
                     let direction = self.page_dir;
+                    // Argus widgets.rs 1843：入场位移先吸到整设备像素，逐帧只搬绘制。
+                    let scale = window.scale_factor();
                     content
                         .with_animation(
                             ("page-enter", self.page_seq),
                             Animation::new(motion::duration(motion::SLOW))
                                 .with_easing(motion::ease_enter()),
                             move |element, progress| {
+                                let shift = (1. - progress) * theme::PAGE_ENTER_SHIFT * direction;
+                                let shift = (shift * scale).round() / scale;
                                 div()
                                     .child(element)
                                     .paint_transform(gpui_kit::LiveTransformValue {
-                                        offset: point(
-                                            px(0.),
-                                            px((1. - progress)
-                                                * theme::PAGE_ENTER_SHIFT
-                                                * direction),
-                                        ),
+                                        offset: point(px(0.), px(shift)),
                                         ..Default::default()
                                     })
                                     .into_any_element()
