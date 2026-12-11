@@ -80,7 +80,9 @@ impl OrbitApp {
 
             let sync = entity.clone();
             let sync_tip = if self.syncing {
-                "正在同步…".to_string()
+                self.sync_progress_text
+                    .as_ref()
+                    .map_or_else(|| "正在同步…".to_string(), ToString::to_string)
             } else {
                 match &self.sync_badge {
                     Some(SyncBadge::Error(message)) => format!("同步失败：{message}"),

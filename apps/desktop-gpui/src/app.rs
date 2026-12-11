@@ -935,6 +935,9 @@ pub struct OrbitApp {
     sync_configured: bool,
     /// 手动同步是否在途（标题栏按钮进入「同步中」态；完成后刷新）。
     syncing: bool,
+    /// 手动同步当前阶段文案（core `SyncProgress::display_text`，标题栏 tooltip）；
+    /// 首同步无账本时即「正在做全量比对…」，完成后清空。
+    sync_progress_text: Option<SharedString>,
     /// 标题栏同步徽标：成功后 1.8s 对勾、失败红点常驻到下次成功。
     sync_badge: Option<SyncBadge>,
     /// 徽标代次：1.8s 自动清除只对最后一次成功生效。
@@ -1422,6 +1425,7 @@ impl OrbitApp {
             settings_loaded: false,
             sync_configured: false,
             syncing: false,
+            sync_progress_text: None,
             sync_badge: None,
             sync_badge_seq: 0,
             quitting: false,
@@ -3361,7 +3365,31 @@ impl OrbitApp {
         let handle = self.service.handle();
         self.syncing = true;
         self.sync_badge = None;
+        self.sync_progress_text = None;
         cx.notify();
+        // R2：同步期间轮询 core 进度，标题栏 tooltip 显示当前阶段；首同步
+        // （无账本）会先到 `Starting { full_compare: true }`，文案直接取 core
+        // `display_text`，与设置页/移动端同句。
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if let Some(progress) = service::take_sync_progress() {
+                            this.sync_progress_text = Some(progress.display_text().into());
+                            cx.notify();
+                        }
+                        this.syncing
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
@@ -3375,6 +3403,7 @@ impl OrbitApp {
                 .and_then(|result| result);
             this.update(cx, |this, cx| {
                 this.syncing = false;
+                this.sync_progress_text = None;
                 match result {
                     Ok(summary) => {
                         // 成功：对勾驻留 1.8s（代次保证只清最后一次成功）。
