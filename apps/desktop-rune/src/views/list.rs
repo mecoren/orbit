@@ -23,6 +23,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .grow(1.0)
         .h_full()
         .child(card_header(s, p, kit))
+        .child(column_header(p))
         .child(if s.rows.is_empty() {
             col()
                 .key("todo-empty")
@@ -144,7 +145,48 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
     } else {
         header = header.child(tail);
     }
+    // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，2px 主题色
+    // 贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
+    if completed > 0 && completed < count {
+        header = header.child(
+            el().absolute(0.0, 38.0)
+                .w_frac(completed as f32 / count as f32)
+                .h(2.0)
+                .fill(p.accent)
+                .a11y_hidden(),
+        );
+    }
     header
+}
+
+/// 列头：与行同列宽（勾选 26 / 标题 flex / 截止 120 / 优先级 92 / 项目 118 /
+/// 行尾 48），高 34、px 10、底边 1px，与 GPUI `cards.rs::column_header` 同版式。
+fn column_header(p: &Palette) -> El {
+    let cell = |label: &'static str, width: f32| {
+        el().w(width)
+            .child(text(label).font(theme::TEXT_XS).color(p.muted).truncate())
+    };
+    row()
+        .key("list-column-header")
+        .w_full()
+        .h(TABLE_HEADER_HEIGHT)
+        .px(CELL_PADDING)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .fill(p.background)
+        .child(el().w(26.0))
+        .child(
+            el().grow(1.0).min_w(0.0).child(
+                text("任务名称")
+                    .font(theme::TEXT_XS)
+                    .color(p.muted)
+                    .truncate(),
+            ),
+        )
+        .child(cell("截止", 120.0))
+        .child(cell("优先级", 92.0))
+        .child(cell("项目", 118.0))
+        .child(el().w(48.0))
 }
 
 fn list_body(s: &State, p: &Palette) -> El {
@@ -270,7 +312,7 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
     let bg = over(p.card(), Color { a: 0.08, ..base });
     let hover = over(p.card(), Color { a: 0.12, ..base });
     let key_owned = key.to_string();
-    row()
+    let mut head = row()
         .key(format!("header-{key}"))
         .w_full()
         .h(GROUP_HEADER_HEIGHT)
@@ -297,7 +339,29 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
                 .font(theme::TEXT_CAPTION)
                 .color(p.faint),
         )
-        .child(el().grow(1.0))
+        .child(el().grow(1.0));
+    if danger {
+        // 逾期处置条「顺延」：今天 / 明天两档（点选即执行，不折叠分组）。
+        head = head.child(
+            el().key("group-rollover")
+                .role("button")
+                .label("顺延")
+                .help("顺延逾期任务")
+                .h(24.0)
+                .px(SPACE_MD)
+                .gap(SPACE_XS)
+                .center_y()
+                .radius(RADIUS)
+                .hover(Color {
+                    a: 0.10,
+                    ..p.danger
+                })
+                .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_rollover_menu(tx))
+                .child(icon(&icons::CALENDAR_CLOCK, 12.0).color(p.danger))
+                .child(text("顺延").font(theme::TEXT_CAPTION).color(p.danger)),
+        );
+    }
+    head
 }
 
 fn task_row(s: &State, idx: usize, p: &Palette) -> El {

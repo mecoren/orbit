@@ -1437,6 +1437,54 @@ impl State {
         self.spawn_write(async move { service::set_due(&pool, id, due).await });
     }
 
+    /// 逾期分组「顺延」菜单：今天 / 明天两档（GPUI `group_rollover` 同口径）。
+    pub fn open_rollover_menu(&mut self, tx: &mut rune::Tx) {
+        let menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("rollover:today", "顺延到今天"))
+            .item(rune::PopupItem::new("rollover:tomorrow", "顺延到明天"));
+        tx.popup_menu(
+            menu,
+            "group-rollover",
+            |s: &mut State, picked, _| match picked {
+                Some("rollover:today") => s.rollover_overdue(true),
+                Some("rollover:tomorrow") => s.rollover_overdue(false),
+                _ => {}
+            },
+        );
+    }
+
+    /// 把当前列表「已逾期」分组内的任务截止时刻改到今/明 18:00（点选即执行，
+    /// 不折叠分组）；本地行先 patch 再单飞 reload，写库逐条走 core。
+    pub fn rollover_overdue(&mut self, today: bool) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let ids = logic::overdue_group_ids(&self.rows, &self.task_refs);
+        if ids.is_empty() {
+            return;
+        }
+        let due = logic::due_at_local(if today { 0 } else { 1 }, 18);
+        for id in &ids {
+            if let Some(task) = self.task_mut(*id) {
+                task.due_date = Some(due);
+            }
+        }
+        self.rebuild_rows();
+        let label = if today { "今天" } else { "明天" };
+        self.push_toast(
+            format!("已把 {} 条顺延到{}", ids.len(), label),
+            None,
+            ToastKind::Success,
+            3.0,
+        );
+        self.spawn_write(async move {
+            for id in ids {
+                service::set_due(&pool, id, Some(due)).await?;
+            }
+            Ok(())
+        });
+    }
+
     /// 完整新建抽屉：所有视图共用（Ctrl+N / 动作行「新建」）。
     pub fn open_create(&mut self, tx: &mut rune::Tx) {
         self.create_title = TextEdit::new("");

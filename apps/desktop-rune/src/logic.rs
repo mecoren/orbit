@@ -288,6 +288,32 @@ pub enum HeaderKind {
     Plain,
 }
 
+/// 「已逾期」分组内的任务 id：扁平行里 Header 切换分组、Task 连续收集。
+///
+/// 列表分组头的「顺延」只用当前分组（可见过滤后）的任务，不扫整库。
+pub fn overdue_group_ids(rows: &[ListRow], tasks: &[TaskRef]) -> Vec<i64> {
+    let mut ids = Vec::new();
+    // 逾期头是置顶段、其后没有新的分组头收尾，按 `count` 截断而不是等下一个 Header。
+    let mut remaining = 0usize;
+    for row in rows {
+        match row {
+            ListRow::Header { kind, count, .. } => {
+                remaining = if *kind == HeaderKind::Overdue {
+                    *count
+                } else {
+                    0
+                };
+            }
+            ListRow::Task(index) if remaining > 0 => {
+                ids.push(tasks[*index].id);
+                remaining -= 1;
+            }
+            _ => {}
+        }
+    }
+    ids
+}
+
 /// 本地时区「今天零点」。
 pub fn local_today_zero() -> i64 {
     let now = Local::now();
@@ -834,6 +860,29 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![1, 2]);
         assert!(matches!(&rows[0], ListRow::Header { title, .. } if title == "已逾期"));
+    }
+
+    #[test]
+    fn overdue_group_ids_only_collects_overdue_section() {
+        let now = now_ms();
+        let tasks = vec![
+            task(1, false, Some(now - 86_400_000), 1.0),
+            task(2, false, Some(now - 1_000), 2.0),
+            task(3, false, Some(now + 86_400_000), 3.0),
+            task(4, true, Some(now - 1_000), 4.0),
+        ];
+        let rows = build_rows(
+            &tasks,
+            ListQuery {
+                view: QuickView::All,
+                today: today(),
+                now,
+                hide_completed: false,
+                keyword: "",
+                project: None,
+            },
+        );
+        assert_eq!(overdue_group_ids(&rows, &tasks), vec![1, 2]);
     }
 
     #[test]
