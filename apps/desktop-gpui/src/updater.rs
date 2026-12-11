@@ -9,7 +9,6 @@
 //!   （与 tauri-plugin-updater 的 Windows 安装路径同语义）。
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -202,6 +201,8 @@ pub fn install_and_exit(bytes: &[u8], version: &str) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn install_windows(bytes: &[u8], version: &str) -> Result<(), String> {
+    use std::io::Write as _;
+
     let path = std::env::temp_dir().join(format!("Orbit_{version}_x64-setup.exe"));
     let mut file = std::fs::File::create(&path)
         .map_err(|error| format!("写入更新包失败（{}）：{error}", path.display()))?;

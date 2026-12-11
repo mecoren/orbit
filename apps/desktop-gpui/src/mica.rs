@@ -38,6 +38,7 @@ pub fn collect() -> MicaReadout {
     } else {
         "MicaBackdrop".to_string()
     };
+    #[allow(unused_mut)]
     let mut readout = MicaReadout {
         platform: std::env::consts::OS.to_string(),
         requested,
