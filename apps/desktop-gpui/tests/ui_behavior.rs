@@ -9,9 +9,10 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     Context, FocusHandle, IntoElement, KeyUpEvent, PlatformInput, Render, TestAppContext, Window,
-    div,
+    div, point, px,
 };
 use orbit_gpui::theme::Palette;
+use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuItem};
 use orbit_gpui::ui::widgets::{self, ButtonKind};
 
 struct CounterView {
@@ -81,4 +82,115 @@ fn enter_and_space_activate_focused_button(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("a");
     assert_eq!(clicks.get(), 2, "普通字母不得触发按钮");
+}
+
+/// 右键/页头共用菜单：Down 跳过禁用项、Enter 触发且关闭（Argus 菜单键盘口径）。
+#[gpui::test]
+fn menu_keyboard_navigation_activates_enabled_item(cx: &mut TestAppContext) {
+    let activated = Rc::new(Cell::new(None::<usize>));
+    let (host, cx) = cx.add_window_view(|window, cx| MenuHost::new(window, cx));
+
+    let items = vec![
+        MenuItem::new("第一项").on_click({
+            let activated = activated.clone();
+            move |_, _| activated.set(Some(0))
+        }),
+        MenuItem::new("禁用项").disabled(true),
+        MenuItem::new("第二项").on_click({
+            let activated = activated.clone();
+            move |_, _| activated.set(Some(2))
+        }),
+    ];
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                MenuAnchor::Point(point(px(24.), px(24.))),
+                items,
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.update(|_, cx| host.read(cx).is_open()),
+        "菜单应处于展开态"
+    );
+
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(activated.get(), Some(2), "Down 应跳过禁用项并命中第二项");
+    assert!(
+        !cx.update(|_, cx| host.read(cx).is_open()),
+        "激活条目后菜单应关闭"
+    );
+}
+
+/// 子菜单：→ 展开并把键盘焦点放到首个子项，Enter 触发子项动作。
+#[gpui::test]
+fn menu_keyboard_opens_submenu_and_activates_child(cx: &mut TestAppContext) {
+    let activated = Rc::new(Cell::new(false));
+    let (host, cx) = cx.add_window_view(|window, cx| MenuHost::new(window, cx));
+
+    let items = vec![
+        MenuItem::new("普通项"),
+        MenuItem::new("更多").children(vec![MenuItem::new("子项").on_click({
+            let activated = activated.clone();
+            move |_, _| activated.set(true)
+        })]),
+    ];
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                MenuAnchor::Point(point(px(24.), px(24.))),
+                items,
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("right");
+    cx.simulate_keystrokes("enter");
+    assert!(activated.get(), "子项动作应由键盘 Enter 触发");
+    assert!(
+        !cx.update(|_, cx| host.read(cx).is_open()),
+        "激活子项后整棵菜单应关闭"
+    );
+}
+
+/// Esc 只关闭菜单，不触发任何条目（弹层不泄漏到页面）。
+#[gpui::test]
+fn menu_escape_closes_without_action(cx: &mut TestAppContext) {
+    let activated = Rc::new(Cell::new(false));
+    let (host, cx) = cx.add_window_view(|window, cx| MenuHost::new(window, cx));
+
+    let items = vec![MenuItem::new("危险项").on_click({
+        let activated = activated.clone();
+        move |_, _| activated.set(true)
+    })];
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                MenuAnchor::Point(point(px(24.), px(24.))),
+                items,
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(!activated.get(), "Esc 不得触发条目动作");
+    assert!(
+        !cx.update(|_, cx| host.read(cx).is_open()),
+        "Esc 应关闭菜单"
+    );
 }

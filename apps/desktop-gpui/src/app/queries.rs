@@ -1,0 +1,859 @@
+//! 只读派生：行投影/统计/侧栏计数/回顾与 FLIP 位置快照。
+//!
+//! 拆自 `app.rs`（R5）：仅移动实现，不改逻辑。
+
+use super::*;
+
+impl OrbitApp {
+    pub(super) fn now_ms(&self) -> i64 {
+        Local::now().timestamp_millis()
+    }
+    pub(super) fn project_map(&self) -> HashMap<i64, (String, Hsla)> {
+        let mut map = HashMap::new();
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                map.insert(
+                    project.id,
+                    (project.title.clone(), project_color(&project.hex_color)),
+                );
+            }
+        }
+        map
+    }
+    /// 项目映射的共享副本：按 snapshot_rev 缓存，任务行/日历行按 id O(1) 取。
+    pub(super) fn project_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+        let cached = self
+            .project_map_cache
+            .borrow()
+            .as_ref()
+            .filter(|(rev, _)| *rev == self.snapshot_rev)
+            .map(|(_, map)| map.clone());
+        if let Some(map) = cached {
+            return map;
+        }
+        let map = std::rc::Rc::new(self.project_map());
+        *self.project_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
+        map
+    }
+    /// 标签 id →（标题, 染色）共享映射（snapshot_rev 键；行渲染 O(1)）。
+    pub(super) fn label_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+        let cached = self
+            .label_map_cache
+            .borrow()
+            .as_ref()
+            .filter(|(rev, _)| *rev == self.snapshot_rev)
+            .map(|(_, map)| map.clone());
+        if let Some(map) = cached {
+            return map;
+        }
+        let map: std::rc::Rc<HashMap<i64, (String, Hsla)>> = std::rc::Rc::new(
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| {
+                    snapshot
+                        .labels
+                        .iter()
+                        .map(|label| {
+                            (
+                                label.id,
+                                (label.title.clone(), project_color(&label.hex_color)),
+                            )
+                        })
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default(),
+        );
+        *self.label_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
+        map
+    }
+    pub(super) fn selection_label(&self) -> String {
+        if let Some((_, name, _)) = &self.active_filter {
+            return name.clone();
+        }
+        match self.selection {
+            Selection::QuickView(view) => view.label().to_string(),
+            Selection::Project(id) => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .map(|project| project.title.clone())
+                })
+                .unwrap_or_else(|| "项目".into()),
+            Selection::Ungrouped => "未分组".into(),
+        }
+    }
+    pub(super) fn selection_color(&self) -> Hsla {
+        if self.active_filter.is_some() {
+            return Hsla::from(rgb(state::TODO_ACCENT));
+        }
+        match self.selection {
+            Selection::QuickView(view) => Hsla::from(rgb(view.color())),
+            Selection::Project(id) => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.id == id)
+                        .map(|project| project_color(&project.hex_color))
+                })
+                .unwrap_or_else(|| Hsla::from(rgb(state::TODO_ACCENT))),
+            Selection::Ungrouped => Palette::of(false).muted,
+        }
+    }
+    /// 侧栏八宫格计数。
+    ///
+    /// 六档直接取 core 的 overview 总数（`COUNT(*)`，与载入行数无关）；
+    /// 「我的一天」「计划内」没有对应的 overview 查询，按已载入行数统计
+    /// （50k 装载上限内准确，超出时低估——接入窗口化查询时一并下推）。
+    pub(super) fn quick_counts(&self) -> [i64; 8] {
+        let Some(snapshot) = &self.snapshot else {
+            return [0; 8];
+        };
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        if let Some((rev, day, counts)) = *self.quick_counts_cache.borrow()
+            && rev == self.snapshot_rev
+            && day == today_zero
+        {
+            return counts;
+        }
+        let mut counts = [0i64; 8];
+        for (index, view) in QuickView::ALL.iter().enumerate() {
+            counts[index] = match view {
+                QuickView::All => snapshot.all,
+                QuickView::Undone => snapshot.undone,
+                QuickView::Done => snapshot.done,
+                QuickView::Today => snapshot.today,
+                QuickView::Week => snapshot.week,
+                QuickView::Favorite => snapshot.favorite,
+                QuickView::MyDay | QuickView::Planned => snapshot
+                    .tasks
+                    .iter()
+                    .filter(|task| logic::matches_quick_view(task, *view, today_zero))
+                    .count() as i64,
+            };
+        }
+        *self.quick_counts_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, counts));
+        counts
+    }
+    /// 项目视图作用域：自身 + 全部后代项目 id（Tauri `projectIdsWithDescendants`）。
+    pub(super) fn project_scope_ids(&self, root: i64) -> std::rc::Rc<HashSet<i64>> {
+        if let Some((rev, map)) = self.project_scope_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && let Some(scope) = map.get(&root)
+        {
+            return scope.clone();
+        }
+        // 全量作用域一次建好（snapshot_rev 键）：children 邻接表 + 每个根一次 DFS，
+        // 取代旧实现「每行各建一次 uuid 映射 + 迭代闭包」的 O(P²)。
+        let Some(snapshot) = &self.snapshot else {
+            return std::rc::Rc::new(HashSet::from([root]));
+        };
+        let uuid_by_id: HashMap<&str, i64> = snapshot
+            .projects
+            .iter()
+            .map(|project| (project.uuid.as_str(), project.id))
+            .collect();
+        let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
+        for project in &snapshot.projects {
+            if let Some(parent) =
+                crate::project_tree::normalize_parent_uuid(project.parent_uuid.as_deref())
+                && let Some(parent_id) = uuid_by_id.get(parent.as_str())
+            {
+                children.entry(*parent_id).or_default().push(project.id);
+            }
+        }
+        let mut map: HashMap<i64, std::rc::Rc<HashSet<i64>>> =
+            HashMap::with_capacity(snapshot.projects.len());
+        for project in &snapshot.projects {
+            let mut ids: HashSet<i64> = HashSet::new();
+            let mut stack = vec![project.id];
+            while let Some(id) = stack.pop() {
+                if !ids.insert(id) {
+                    continue;
+                }
+                if let Some(next) = children.get(&id) {
+                    stack.extend(next.iter().copied());
+                }
+            }
+            map.insert(project.id, std::rc::Rc::new(ids));
+        }
+        let map = std::rc::Rc::new(map);
+        *self.project_scope_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
+        map.get(&root)
+            .cloned()
+            .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
+    }
+    /// 项目行计数：快照期一次算好「根 → 含全部后代 undone」，行内 O(1)。
+    pub(super) fn project_undone_total(&self, root: i64) -> i64 {
+        let Some(snapshot) = &self.snapshot else {
+            return 0;
+        };
+        let cached = {
+            let cache = self.project_undone_totals.borrow();
+            cache
+                .as_ref()
+                .filter(|(rev, _)| *rev == self.snapshot_rev)
+                .map(|(_, map)| map.clone())
+        };
+        if let Some(map) = cached {
+            return map.get(&root).copied().unwrap_or(0);
+        }
+        let mut totals = HashMap::with_capacity(snapshot.projects.len());
+        for project in &snapshot.projects {
+            let total = self
+                .project_scope_ids(project.id)
+                .iter()
+                .filter_map(|id| snapshot.project_undone.get(id))
+                .sum::<i64>();
+            totals.insert(project.id, total);
+        }
+        let totals = std::rc::Rc::new(totals);
+        *self.project_undone_totals.borrow_mut() = Some((self.snapshot_rev, totals.clone()));
+        totals.get(&root).copied().unwrap_or(0)
+    }
+    /// 时间轴按天分组（键 = 可见任务 Rc 身份 + 范围首日 + 天数）。
+    ///
+    /// 分组内已按 `block.start_ms` 排序，渲染期逐日直接借用，不再 clone 整表。
+    pub(super) fn timeline_by_day(
+        &self,
+        tasks: &std::rc::Rc<Vec<TodoTaskListItem>>,
+        range_anchor: i64,
+        day_count: i64,
+    ) -> std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>> {
+        if let Some((cached_tasks, cached_anchor, cached_days, map)) =
+            self.timeline_cache.borrow().as_ref()
+            && std::rc::Rc::ptr_eq(cached_tasks, tasks)
+            && *cached_anchor == range_anchor
+            && *cached_days == day_count
+        {
+            return map.clone();
+        }
+        let mut map: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> = HashMap::new();
+        for task in tasks.iter() {
+            let Some(block) = logic::task_time_block(task) else {
+                continue;
+            };
+            let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
+                continue;
+            };
+            map.entry(range_anchor + index * DAY_MS)
+                .or_default()
+                .push((task.clone(), block));
+        }
+        for blocks in map.values_mut() {
+            blocks.sort_by_key(|(_, block)| block.start_ms);
+        }
+        let map = std::rc::Rc::new(map);
+        *self.timeline_cache.borrow_mut() =
+            Some((tasks.clone(), range_anchor, day_count, map.clone()));
+        map
+    }
+    /// 行缓存相关偏好子集（见 [`RowsCache::rows_key`]）。
+    pub(super) fn rows_cache_key(&self) -> (bool, SortKey, SortDir) {
+        (
+            self.prefs.hide_done,
+            self.prefs.sort_key,
+            self.prefs.effective_sort_dir(),
+        )
+    }
+    pub(super) fn visible_rows(&self) -> std::rc::Rc<Vec<ListRow>> {
+        let Some(snapshot) = &self.snapshot else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        let now_ms = self.now_ms();
+        let today_zero = date_utils::start_of_day(now_ms);
+        // P15：仅在跨过下一条截止时使派生列表失效，不再按分钟桶每分钟重算。
+        if let Some(next) = self.next_overdue_ms.get()
+            && now_ms >= next
+        {
+            self.next_overdue_ms
+                .set(logic::next_overdue_boundary(&snapshot.tasks, now_ms));
+            self.overdue_gen.set(self.overdue_gen.get().wrapping_add(1));
+        }
+        let overdue_gen = self.overdue_gen.get();
+        let active_key = self
+            .active_filter
+            .as_ref()
+            .map(|(id, _, conditions)| (*id, conditions.clone()));
+        let mut cache = self.rows_cache.borrow_mut();
+        if let Some(cached) = cache.as_ref()
+            && cached.snapshot_rev == self.snapshot_rev
+            && cached.selection == self.selection
+            && cached.rows_key == self.rows_cache_key()
+            && cached.keyword == self.keyword
+            && cached.collapsed == self.collapsed
+            && cached.today_zero == today_zero
+            && cached.overdue_gen == overdue_gen
+            && cached.active_filter.as_ref().map(|(id, _)| *id)
+                == active_key.as_ref().map(|(id, _)| *id)
+            && cached
+                .active_filter
+                .as_ref()
+                .map(|(_, conditions)| std::rc::Rc::as_ptr(conditions))
+                == active_key
+                    .as_ref()
+                    .map(|(_, conditions)| std::rc::Rc::as_ptr(conditions))
+            && cached.status_filter == self.status_filter
+            && cached.priority_filter == self.priority_filter
+            && cached.label_filter == self.label_filter
+        {
+            return cached.rows.clone();
+        }
+        // P13：保存筛选器 → 工具栏筛选 → 项目作用域合成单次过滤，
+        // 最坏情况只克隆一份任务表（旧实现每级各克隆一次，50k 下 4 份）。
+        let has_toolbar_filters = self.status_filter != 0
+            || self.priority_filter.is_some()
+            || self.label_filter.is_some();
+        let project_scope = match self.selection {
+            Selection::Project(root) => Some(self.project_scope_ids(root)),
+            _ => None,
+        };
+        let empty_labels: Vec<i64> = Vec::new();
+        let conditions = self
+            .active_filter
+            .as_ref()
+            .map(|(_, _, conditions)| conditions);
+        let needs_prefilter =
+            conditions.is_some() || has_toolbar_filters || project_scope.is_some();
+        // N3：保存筛选/工具栏筛选/项目作用域谓词下推，和可见性/关键词合成一趟扫描。
+        let prefilter = needs_prefilter.then_some(|task: &TodoTaskListItem| -> bool {
+            if let Some(conditions) = conditions
+                && !logic::matches_saved_filter(
+                    task,
+                    conditions,
+                    today_zero,
+                    snapshot
+                        .task_label_index
+                        .get(&task.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(empty_labels.as_slice()),
+                    snapshot.reminder_task_ids.contains(&task.id),
+                    snapshot.attachment_task_ids.contains(&task.id),
+                    snapshot.open_subtask_task_ids.contains(&task.id),
+                )
+            {
+                return false;
+            }
+            if has_toolbar_filters {
+                let status_ok =
+                    self.status_filter == 0 || self.status_filter & status_of(&task.status) != 0;
+                let priority_ok = self
+                    .priority_filter
+                    .is_none_or(|priority| task.priority == priority);
+                let label_ok = self.label_filter.is_none_or(|label_id| {
+                    snapshot
+                        .task_label_index
+                        .get(&task.id)
+                        .is_some_and(|ids| ids.contains(&label_id))
+                });
+                if !(status_ok && priority_ok && label_ok) {
+                    return false;
+                }
+            }
+            if let Some(scope) = &project_scope
+                && !task
+                    .project_id
+                    .is_some_and(|project_id| scope.contains(&project_id))
+            {
+                return false;
+            }
+            true
+        });
+        let rows_selection = match self.selection {
+            Selection::Project(_) => Selection::QuickView(QuickView::All),
+            selection => selection,
+        };
+        let projection = logic::build_list_projection(
+            &snapshot.tasks,
+            rows_selection,
+            &self.prefs,
+            &self.keyword,
+            &self.collapsed,
+            prefilter
+                .as_ref()
+                .map(|accept| accept as &dyn Fn(&TodoTaskListItem) -> bool),
+        );
+        let rows = std::rc::Rc::new(projection.rows);
+        // P5：行只存下标，任务数据在本缓存里只出现一次；列表行与
+        // `visible_tasks_shared()` 的消费者（日历/看板/矩阵/表格）共用这一份。
+        let task_list = std::rc::Rc::new(projection.tasks);
+        let task_count = rows
+            .iter()
+            .filter(|row| matches!(row, ListRow::Task(_)))
+            .count() as i64;
+        let done_count = rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) if task_list[*index].done != 0 => Some(1i64),
+                _ => None,
+            })
+            .sum();
+        let sizes: std::rc::Rc<Vec<Size<Pixels>>> = std::rc::Rc::new(
+            rows.iter()
+                .map(|row| {
+                    let height = match row {
+                        ListRow::Header { .. } | ListRow::DoneDay { .. } => GROUP_HEADER_HEIGHT,
+                        ListRow::Task(_) => ROW_HEIGHT,
+                    };
+                    size(px(1280.), px(height))
+                })
+                .collect(),
+        );
+        let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
+        *cache = Some(RowsCache {
+            snapshot_rev: self.snapshot_rev,
+            selection: self.selection,
+            rows_key: self.rows_cache_key(),
+            keyword: self.keyword.clone(),
+            collapsed: self.collapsed.clone(),
+            today_zero,
+            overdue_gen,
+            active_filter: active_key,
+            status_filter: self.status_filter,
+            priority_filter: self.priority_filter,
+            label_filter: self.label_filter,
+            sizes,
+            content_height,
+            tasks: task_list,
+            task_count,
+            done_count,
+            nav: std::cell::RefCell::new(None),
+            rows: rows.clone(),
+        });
+        rows
+    }
+    /// 乐观字段写的行缓存原地 patch（N2）。
+    ///
+    /// 调用方已确认本次写不触及行集合/顺序（`logic::optimistic_patch_touches_order`）；
+    /// 这里只把命中的任务副本与快照对齐，并把缓存代次推进到当前 `snapshot_rev`，
+    /// 下一次 `visible_rows` 直接命中，不再整表过滤+排序。日历/表格的派生模型按
+    /// Rc 身份缓存，patch 前先释放旧引用（惰性重建，避免拿到过期任务副本）。
+    pub(super) fn patch_rows_content(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        // 释放共享 Rc，保证下面的 make_mut 原地修改而不是整表克隆。
+        *self.timeline_cache.borrow_mut() = None;
+        *self.agenda_cache.borrow_mut() = None;
+        self.table_data = None;
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let mut changed: HashMap<i64, &TodoTaskListItem> = HashMap::new();
+        for id in ids {
+            if let Some(index) = self.task_by_id.get(id).copied()
+                && let Some(task) = snapshot.tasks.get(index)
+            {
+                changed.insert(*id, task);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        let mut cache = self.rows_cache.borrow_mut();
+        let Some(cached) = cache.as_mut() else {
+            return;
+        };
+        let tasks = std::rc::Rc::make_mut(&mut cached.tasks);
+        for task in tasks.iter_mut() {
+            if let Some(next) = changed.get(&task.id) {
+                *task = (*next).clone();
+            }
+        }
+        cached.snapshot_rev = self.snapshot_rev;
+        let patched = cached.tasks.clone();
+        drop(cache);
+        // 表格行是独立字段快照：按 id patch 命中行，顺序/尺寸不动。
+        if self.prefs.view_mode == ViewMode::Table
+            && let Some(view) = self.table_view.clone()
+        {
+            let rows: Vec<TodoTaskListItem> = patched
+                .iter()
+                .filter(|task| changed.contains_key(&task.id))
+                .cloned()
+                .collect();
+            view.update(cx, |view, cx| {
+                view.patch_rows(
+                    &rows,
+                    &snapshot.projects,
+                    &snapshot.labels,
+                    &snapshot.task_label_index,
+                    &snapshot.reminder_task_ids,
+                    cx,
+                );
+            });
+            self.table_data = Some(patched);
+        }
+    }
+    /// 行缓存里的 (任务数, 已完成数)；未命中时先构建缓存。
+    pub(super) fn visible_row_counts(&self) -> (i64, i64) {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return (cache.task_count, cache.done_count);
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| (cache.task_count, cache.done_count))
+            .unwrap_or_default()
+    }
+    /// 复用行缓存里的行高数组（不在每帧重算 14k Size）。
+    pub(super) fn visible_row_sizes(&self) -> std::rc::Rc<Vec<Size<Pixels>>> {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.sizes.clone();
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.sizes.clone())
+            .unwrap_or_default()
+    }
+    /// 列表内容总高（滚动条 content 口径；随行缓存一次求得，不再每帧求和）。
+    pub(super) fn visible_content_height(&self) -> f32 {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.content_height;
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.content_height)
+            .unwrap_or(0.)
+    }
+    /// 导航索引（id → 任务序号 / 行号；随行缓存构建一次）。
+    pub(super) fn nav_index(&self) -> std::rc::Rc<NavIndex> {
+        let _ = self.visible_rows();
+        let empty = || {
+            std::rc::Rc::new(NavIndex {
+                ids: Vec::new(),
+                order: std::collections::HashMap::new(),
+                row: std::collections::HashMap::new(),
+            })
+        };
+        let cache = self.rows_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return empty();
+        };
+        if let Some(nav) = cache.nav.borrow().as_ref().cloned() {
+            return nav;
+        }
+        let mut ids = Vec::new();
+        let mut order = std::collections::HashMap::new();
+        let mut row = std::collections::HashMap::new();
+        for (index, item) in cache.rows.iter().enumerate() {
+            if let ListRow::Task(task_index) = item {
+                let task = &cache.tasks[*task_index];
+                order.insert(task.id, ids.len());
+                row.insert(task.id, index);
+                ids.push(task.id);
+            }
+        }
+        let nav = std::rc::Rc::new(NavIndex { ids, order, row });
+        *cache.nav.borrow_mut() = Some(nav.clone());
+        nav
+    }
+    pub(super) fn visible_tasks_shared(&self) -> std::rc::Rc<Vec<TodoTaskListItem>> {
+        if let Some(cache) = self.rows_cache.borrow().as_ref() {
+            return cache.tasks.clone();
+        }
+        self.visible_rows();
+        self.rows_cache
+            .borrow()
+            .as_ref()
+            .map(|cache| cache.tasks.clone())
+            .unwrap_or_else(|| std::rc::Rc::new(Vec::new()))
+    }
+    /// 兼容旧调用点（需要独有 Vec 时用；热路径改用 [`Self::visible_tasks_shared`]）。
+    pub(super) fn visible_tasks(&self) -> Vec<TodoTaskListItem> {
+        self.visible_tasks_shared().as_ref().clone()
+    }
+    pub(super) fn stats(&self) -> std::rc::Rc<StatsData> {
+        let Some(snapshot) = &self.snapshot else {
+            return std::rc::Rc::new(StatsData::default());
+        };
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        let now = self.now_ms();
+        // P13：逾期计数只在下一条截止时刻失效；其余字段随日界/快照代次失效。
+        if let Some(until) = self.stats_until.get()
+            && now >= until
+        {
+            *self.stats_cache.borrow_mut() = None;
+            self.stats_until.set(None);
+        }
+        if let Some((rev, day, stats)) = self.stats_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *day == today_zero
+        {
+            return stats.clone();
+        }
+        let mut stats = StatsData {
+            total: snapshot.all,
+            today_done: 0,
+            today_planned_minutes: 0,
+            undone: snapshot.undone,
+            done: snapshot.done,
+            today: snapshot.today,
+            week: snapshot.week,
+            favorite: snapshot.favorite,
+            projects: snapshot.projects.len() as i64,
+            ..Default::default()
+        };
+        let day_end = today_zero + DAY_MS;
+        for task in &snapshot.tasks {
+            if task.done == 0 && task.due_date.is_some_and(|due| due < now) {
+                stats.overdue += 1;
+            }
+            // 今日已达成：按完成时刻落本地日界（Tauri `today-strip.tsx` 同口径）。
+            if task.done != 0
+                && task
+                    .done_at
+                    .is_some_and(|done_at| done_at >= today_zero && done_at < day_end)
+            {
+                stats.today_done += 1;
+            }
+            // 今日已排：未完成且 due 落今日窗口的预计时长合计（逾期不计，未设时长跳过）。
+            if task.done == 0
+                && task
+                    .due_date
+                    .is_some_and(|due| due >= today_zero && due < day_end)
+            {
+                stats.today_planned_minutes +=
+                    task.duration_minutes.filter(|m| *m > 0).unwrap_or(0);
+            }
+            if task.priority >= 0 {
+                let index = task.priority.clamp(0, 5) as usize;
+                stats.priority_counts[index] += 1;
+            }
+        }
+        // 近 7 天分桶并入同一派生周期（纯函数单遍扫描）。
+        let (created_days, done_days) = logic::daily_activity(&snapshot.tasks, today_zero);
+        for offset in (0..7).rev() {
+            let day = today_zero - offset * DAY_MS;
+            let label = date_utils::format_day_label_at(day, now);
+            let index = (6 - offset) as usize;
+            stats
+                .daily_created
+                .push((format_weekday(label.as_str()), created_days[index]));
+            stats
+                .daily_done
+                .push((format_weekday(label.as_str()), done_days[index]));
+        }
+        let mut project_rows: Vec<(String, Hsla, i64, i64)> = Vec::new();
+        for project in &snapshot.projects {
+            // 未完成数直接取快照的单遍聚合（不再每项目扫全量 20k）。
+            let unfinished = snapshot
+                .project_undone
+                .get(&project.id)
+                .copied()
+                .unwrap_or(0);
+            if unfinished == 0 {
+                continue;
+            }
+            project_rows.push((
+                project.title.clone(),
+                project_color(&project.hex_color),
+                unfinished,
+                0,
+            ));
+        }
+        project_rows.sort_by_key(|row| std::cmp::Reverse(row.2));
+        stats.project_rows = project_rows.into_iter().take(6).collect();
+        self.stats_until
+            .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+        // N5：命中与返回都只克隆 Rc，统计包每代次只构造一次。
+        let stats = std::rc::Rc::new(stats);
+        *self.stats_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, stats.clone()));
+        stats
+    }
+    /// 当前列表每个任务行相对列表顶部的 Y（FLIP 基线；含分组头高度）。
+    pub(super) fn task_row_positions(&self) -> HashMap<i64, f32> {
+        let rows = self.visible_rows();
+        let tasks = self.visible_tasks_shared();
+        let sizes = self.visible_row_sizes();
+        let mut y = 0f32;
+        let mut positions = HashMap::new();
+        for (index, row) in rows.iter().enumerate() {
+            if let ListRow::Task(task_index) = row
+                && let Some(task) = tasks.get(*task_index)
+            {
+                positions.insert(task.id, y);
+            }
+            y += sizes
+                .get(index)
+                .map(|size| f32::from(size.height))
+                .unwrap_or(0.);
+        }
+        positions
+    }
+    /// reload 落地后计算 FLIP 偏移：新旧 Y 之差 > 0.5px 的行从旧位置滑入。
+    pub(super) fn prepare_flip(&mut self) {
+        let Some(before) = self.pending_flip.take() else {
+            return;
+        };
+        let after = self.task_row_positions();
+        let now = std::time::Instant::now();
+        let mut started = false;
+        for (id, old_y) in before {
+            let Some(new_y) = after.get(&id) else {
+                continue;
+            };
+            let delta = old_y - *new_y;
+            if delta.abs() > 0.5 {
+                // `Flips::moved` 的入参是「新位置 − 旧位置」；中断续播由它负责，
+                // 上一段没滑完就从当前视觉位置继续。
+                self.flip.moved(&id.to_string(), *new_y - old_y, now);
+                started = true;
+            }
+        }
+        if started {
+            self.flip_generation = self.flip_generation.wrapping_add(1);
+        }
+    }
+    /// 保存筛选器条件（snapshot_rev 键一次解析；侧栏与 rail 共用）。
+    pub(super) fn parsed_saved_filters(
+        &self,
+    ) -> std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>> {
+        if let Some((rev, list)) = self.saved_filter_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+        {
+            return list.clone();
+        }
+        let list: Vec<(i64, String, Option<logic::SavedFilterConditions>)> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .saved_filters
+                    .iter()
+                    .map(|filter| {
+                        (
+                            filter.id,
+                            filter.name.clone(),
+                            logic::parse_saved_filter_conditions(&filter.conditions),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let list = std::rc::Rc::new(list);
+        *self.saved_filter_cache.borrow_mut() = Some((self.snapshot_rev, list.clone()));
+        list
+    }
+    /// 到期回顾项目 id 集（快照/日界变化才重算；侧栏行与角标共用）。
+    pub(super) fn review_due_projects(&self) -> std::rc::Rc<HashSet<i64>> {
+        let today_index = Local
+            .timestamp_millis_opt(self.now_ms())
+            .single()
+            .unwrap_or_else(Local::now)
+            .date_naive()
+            .num_days_from_ce() as i64
+            - 719_163;
+        if let Some((rev, day, due)) = self.review_due_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *day == today_index
+        {
+            return due.clone();
+        }
+        let due: HashSet<i64> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .projects
+                    .iter()
+                    .filter(|project| project.is_archived == 0)
+                    .filter(|project| {
+                        orbit_core::api::project_review_api::review_due_day_index(
+                            project,
+                            today_index,
+                        )
+                        .is_some_and(|due| due <= today_index)
+                    })
+                    .map(|project| project.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let due = std::rc::Rc::new(due);
+        *self.review_due_cache.borrow_mut() = Some((self.snapshot_rev, today_index, due.clone()));
+        due
+    }
+    /// 待回顾项目数（周期开启且到期；暂缓只推迟到期判定）。
+    pub(super) fn review_due_count(&self) -> i64 {
+        self.review_due_projects().len() as i64
+    }
+    /// 侧栏项目树展平行（快照/折叠变化才重建；树构建 O(P) 不再逐帧）。
+    pub(super) fn sidebar_project_rows(
+        &self,
+    ) -> std::rc::Rc<Vec<(TodoProject, usize, bool, bool)>> {
+        if let Some((rev, collapsed, rows)) = self.sidebar_tree_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *collapsed == self.collapsed_projects
+        {
+            return rows.clone();
+        }
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        let tree = crate::project_tree::build_project_tree(&snapshot.projects);
+        let collapsed: HashSet<&str> = snapshot
+            .projects
+            .iter()
+            .filter(|project| self.collapsed_projects.contains(&project.id))
+            .map(|project| project.uuid.as_str())
+            .collect();
+        let rows: Vec<(TodoProject, usize, bool, bool)> =
+            crate::project_tree::flatten_project_tree(&tree, &|uuid| collapsed.contains(uuid))
+                .iter()
+                .map(|node| {
+                    (
+                        node.project.clone(),
+                        node.depth,
+                        node.has_children(),
+                        !collapsed.contains(node.uuid()),
+                    )
+                })
+                .collect();
+        let rows = std::rc::Rc::new(rows);
+        *self.sidebar_tree_cache.borrow_mut() = Some((
+            self.snapshot_rev,
+            self.collapsed_projects.clone(),
+            rows.clone(),
+        ));
+        rows
+    }
+    /// 侧栏当前项目行的 Y（每行 30，按项目树展平顺序）。
+    pub(super) fn project_row_positions(&self) -> HashMap<i64, f32> {
+        self.sidebar_project_rows()
+            .iter()
+            .enumerate()
+            .map(|(index, (project, ..))| (project.id, index as f32 * 30.))
+            .collect()
+    }
+    /// 项目拖拽落位后的 FLIP：与任务行同口径（新位置 − 旧位置，中断续播）。
+    pub(super) fn prepare_project_flip(&mut self) {
+        let Some(before) = self.pending_project_flip.take() else {
+            return;
+        };
+        let after = self.project_row_positions();
+        let now = std::time::Instant::now();
+        let mut started = false;
+        for (id, old_y) in before {
+            let Some(new_y) = after.get(&id) else {
+                continue;
+            };
+            let delta = old_y - *new_y;
+            if delta.abs() > 0.5 {
+                self.project_flip
+                    .moved(&id.to_string(), *new_y - old_y, now);
+                started = true;
+            }
+        }
+        if started {
+            self.project_flip_generation = self.project_flip_generation.wrapping_add(1);
+        }
+    }
+}

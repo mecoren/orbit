@@ -53,6 +53,26 @@
 - **三平台发布链**：`gpui-macos` / `gpui-linux` 打包 job 与 macOS `.app`、Linux AppImage
   产物；`latest-gpui.json` 增加 `darwin-aarch64(-app)`、`linux-x86_64(-appimage)` 键。
 
+### 新增：GPUI 收尾批——N2 行级 patch、跨壳门禁与 CI 修复（2026-12-11）
+
+- **N2 行模型增量 patch**：新增 `logic::optimistic_patch_touches_order`，按当前排序键 /
+  搜索维度判断字段写是否影响行集合与顺序；描述/进度/时长/重复档与非排序键标题走
+  `patch_rows_content` 原地更新行缓存任务副本，`TableView::patch_rows` 同步按 id 增量刷新
+  表格模型——20k/50k 下不再因一次字段写整表重投影与重建。pure_logic 新增排序敏感字段
+  分类用例（90/90）。
+- **跨壳能力门禁**：新增 `perf-metrics/gpui-parity.mjs`，扫描 Tauri 桌面命令与 GPUI 壳对
+  `orbit-core` 的 `*_api::fn` 调用差集；125 项共享，Tauri 独有 34 / GPUI 独有 13 全部白名单
+  写明另一侧覆盖方式，入 CI perf-gate。
+- **app.rs 拆分收尾**：再拆 writes / navigation / queries / menus 四模块，17,318 → **4,445 行
+  （-74%）**，共 16 个模块；几何 ×2 与截图 63/63 通过。
+- **行为测试**：`ui_behavior` 增至 4 例——按钮 Enter/Space，菜单 Down 跳禁用项 + Enter、
+  → 展开子菜单 + Enter、Esc 只关不触发（真实建窗 + `gpui_kit::init` 主题全局）。
+- **性能复采**：release 重建（48m43s）后 20k 首帧中位 303ms / WS 106.9–109.5MB / p95 ≤0.79；
+  50k 281ms / 119.6–131.5MB / p95 ≤0.62，首帧与 p95 达 18x 阈值（50k WS 重复样本上浮已登记）。
+- **CI 修复**：clippy `-D warnings` 清零（type_complexity / too_many_arguments / needless_borrow 等
+  6 处）；移动端节假日徽标用例翻月步数放宽到 12（日期敏感假红）；release-workflow 断言随
+  desktop/android/gpui-macos/gpui-linux 四作业矩阵更新。
+
 ### 新增：Rune 桌面壳可运行版（apps/desktop-rune，2026-12-11）
 
 计划与状态：[`docs/19_rune-desktop-plan.md`](docs/19_rune-desktop-plan.md)。用

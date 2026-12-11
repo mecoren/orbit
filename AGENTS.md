@@ -130,6 +130,7 @@ node perf-metrics/memory3.mjs --record         # 回写 baselines.json#desktopEx
 # 双端一致性门禁（入 CI perf-gate job；零依赖，秒级）
 node perf-metrics/mobile-bridge-audit.mjs      # 禁止新增「整文件 List<int> 跨桥」的桥接口
 node perf-metrics/bridge-parity.mjs            # 桌面 Tauri 命令 vs 移动 FRB 函数：禁止单端能力未登记
+node perf-metrics/gpui-parity.mjs              # Tauri 桌面壳 vs GPUI 桌面壳的 core API 差集：禁止单壳能力未登记
 node perf-metrics/oss-parity.mjs --gate        # 开源组件清单 vs 真实直接依赖：新增依赖忘登记即拦停
 
 # 发版（详见 docs/08_发布与更新流程.md）
