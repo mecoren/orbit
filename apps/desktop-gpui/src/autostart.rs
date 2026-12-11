@@ -1,8 +1,7 @@
-//! 开机自启（Windows：HKCU Run 注册项）。
+//! 开机自启（Windows：HKCU Run；macOS：LaunchAgent；Linux：XDG autostart）。
 //!
-//! 与 Tauri 壳的 `tauri-plugin-autostart` 同语义：注册项注入 `--hidden`，
+//! 与 Tauri 壳的 `tauri-plugin-autostart` 同语义：入口注入 `--hidden`，
 //! 自启拉起的进程静默驻留（窗口不显示，托盘/全局热键随时唤起）。
-//! 非 Windows 平台暂未接入（菜单只读展示「未接入」）。
 
 /// 自启注册项的命令行参数：与 `main.rs` 的隐藏启动判定单一同源。
 pub const HIDDEN_FLAG: &str = "--hidden";
@@ -21,7 +20,15 @@ pub fn is_enabled() -> bool {
     {
         registry_value().is_some()
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_plist_path().is_some_and(|path| path.exists())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_desktop_path().is_some_and(|path| path.exists())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         false
     }
@@ -37,11 +44,155 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
             delete_registry_value()
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        set_macos_enabled(enabled)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        set_linux_enabled(enabled)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = enabled;
         Err("当前平台暂未接入开机自启".to_string())
     }
+}
+
+/// XML 文本转义（LaunchAgent plist 的 ProgramArguments）。
+#[allow(dead_code)] // 仅 macOS 运行时使用；在其它目标上由单测覆盖。
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// macOS LaunchAgent plist（纯文本，便于跨平台单测）。
+#[allow(dead_code)] // 仅 macOS 运行时使用；在其它目标上由单测覆盖。
+fn macos_plist(exec: &str) -> String {
+    let exec = xml_escape(exec);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>cn.wait.orbit</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exec}</string>
+    <string>{HIDDEN_FLAG}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// Linux XDG autostart desktop entry（纯文本，便于跨平台单测）。
+#[allow(dead_code)] // 仅 Linux 运行时使用；在其它目标上由单测覆盖。
+fn linux_desktop_entry(exec: &str) -> String {
+    // Desktop Entry 的 Exec 引号规则：含空格/特殊字符时整体加引号并转义反斜杠/引号。
+    let quoted = format!("\"{}\"", exec.replace('\\', "\\\\").replace('"', "\\\""));
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Orbit\nExec={quoted} {HIDDEN_FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    )
+}
+
+/// 自启入口：Linux AppImage 用 APPIMAGE 原路径，避免指向挂载点内的临时可执行文件。
+#[allow(dead_code)] // Windows 走注册表命令行，不需要本函数。
+fn launch_target() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(appimage) = std::env::var("APPIMAGE")
+        && !appimage.trim().is_empty()
+    {
+        return Ok(appimage);
+    }
+    let exe = std::env::current_exe().map_err(|error| format!("定位可执行文件失败：{error}"))?;
+    Ok(exe.to_string_lossy().to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_plist_path() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|home| {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join("cn.wait.orbit.plist")
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_enabled(enabled: bool) -> Result<(), String> {
+    let Some(path) = macos_plist_path() else {
+        return Err("无法定位 LaunchAgents 目录".to_string());
+    };
+    if enabled {
+        let exec = launch_target()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("创建 LaunchAgents 目录失败：{error}"))?;
+        }
+        std::fs::write(&path, macos_plist(&exec))
+            .map_err(|error| format!("写入 LaunchAgent 失败：{error}"))?;
+        // launchctl 失败不阻塞（登录时 launchd 仍会扫描该目录）；只留日志。
+        if let Err(error) = std::process::Command::new("launchctl")
+            .args(["load", "-w"])
+            .arg(&path)
+            .status()
+        {
+            log::warn!("autostart: launchctl load 失败: {error}");
+        }
+    } else {
+        if path.exists()
+            && let Err(error) = std::process::Command::new("launchctl")
+                .args(["unload", "-w"])
+                .arg(&path)
+                .status()
+        {
+            log::warn!("autostart: launchctl unload 失败: {error}");
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("删除 LaunchAgent 失败：{error}")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_desktop_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|config| config.join("autostart").join("cn.wait.orbit.desktop"))
+}
+
+#[cfg(target_os = "linux")]
+fn set_linux_enabled(enabled: bool) -> Result<(), String> {
+    let Some(path) = linux_desktop_path() else {
+        return Err("无法定位 XDG autostart 目录".to_string());
+    };
+    if enabled {
+        let exec = launch_target()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("创建 autostart 目录失败：{error}"))?;
+        }
+        std::fs::write(&path, linux_desktop_entry(&exec))
+            .map_err(|error| format!("写入 autostart 条目失败：{error}"))?;
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("删除 autostart 条目失败：{error}")),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -174,5 +325,23 @@ mod tests {
         assert!(!launched_hidden(&args(&["orbit-gpui.exe"])));
         assert!(!launched_hidden(&args(&["orbit-gpui.exe", "--hidden=1"])));
         assert!(!launched_hidden(&args(&["orbit-gpui.exe", "--hiddenish"])));
+    }
+
+    #[test]
+    fn macos_plist_escapes_exec_and_includes_hidden() {
+        let plist = macos_plist("/Applications/Orbit & Co/Orbit");
+        assert!(plist.contains("<string>/Applications/Orbit &amp; Co/Orbit</string>"));
+        assert!(plist.contains("<string>--hidden</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>"));
+    }
+
+    #[test]
+    fn linux_desktop_entry_quotes_exec_and_includes_hidden() {
+        let entry = linux_desktop_entry("/opt/Orbit GPUI/orbit-gpui");
+        assert!(entry.contains("Exec=\"/opt/Orbit GPUI/orbit-gpui\" --hidden"));
+        assert!(entry.contains("X-GNOME-Autostart-enabled=true"));
+        // 反斜杠/引号需要按 Desktop Entry 规则转义。
+        let entry = linux_desktop_entry(r#"/tmp/a"b\c"#);
+        assert!(entry.contains(r#"Exec="/tmp/a\"b\\c" --hidden"#));
     }
 }

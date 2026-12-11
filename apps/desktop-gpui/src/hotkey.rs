@@ -68,7 +68,45 @@ pub fn register() -> bool {
         .unwrap_or(false)
 }
 
+/// 非 Windows：macOS / Linux(X11) 走 `global-hotkey`。
+///
+/// manager 必须在有事件循环的线程创建（macOS 要求主线程），因此存放在主线程
+/// thread-local 保活；事件监听放在独立线程，收到 Pressed 后置位同一请求标记。
 #[cfg(not(target_os = "windows"))]
 pub fn register() -> bool {
-    false
+    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+    use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+    thread_local! {
+        static MANAGER: std::cell::RefCell<Option<GlobalHotKeyManager>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    let hotkey = HotKey::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyO);
+    let id = hotkey.id();
+    let manager = match GlobalHotKeyManager::new() {
+        Ok(manager) => manager,
+        Err(error) => {
+            log::warn!("hotkey: manager init failed: {error}");
+            return false;
+        }
+    };
+    if let Err(error) = manager.register(hotkey) {
+        log::warn!("hotkey: register Alt+Shift+O failed: {error}");
+        return false;
+    }
+    MANAGER.with(|slot| *slot.borrow_mut() = Some(manager));
+    std::thread::Builder::new()
+        .name("orbit-hotkey".into())
+        .spawn(move || {
+            let receiver = GlobalHotKeyEvent::receiver();
+            while let Ok(event) = receiver.recv() {
+                if event.id == id && event.state == HotKeyState::Pressed {
+                    QUICK_ADD_REQUESTED.store(true, Ordering::SeqCst);
+                    crate::single_instance::activate_existing_window();
+                }
+            }
+        })
+        .ok();
+    true
 }

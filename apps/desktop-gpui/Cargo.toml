@@ -56,9 +56,17 @@ winresource = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui-pre = { version = "=0.3.15", default-features = false, features = ["font-kit"] }
+# 同步密码持久会话：macOS Keychain。
+keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-pre = { version = "=0.3.15", default-features = false, features = ["wayland", "x11"] }
+# 同步密码持久会话：Secret Service（GNOME Keyring/KWallet 经 DBus 实现）。
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+# 非 Windows 的全局热键（macOS / Linux X11；Wayland 不支持时注册失败只告警）。
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+global-hotkey = "0.8"
 
 [profile.dev.package."*"]
 opt-level = 3

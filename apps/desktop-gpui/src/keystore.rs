@@ -1,17 +1,18 @@
 //! 同步密码的钥匙串会话缓存（对齐 Tauri `commands/sync_runtime.rs`）。
 //!
-//! 解锁/设置同步密码成功后写入 Windows Credential Manager
-//! （service `orbit.sync-crypto` / account `sync-password`，与 Tauri 壳同一条目）；
+//! 解锁/设置同步密码成功后写入系统钥匙串（Windows Credential Manager /
+//! macOS Keychain / Linux Secret Service；service `orbit.sync-crypto` /
+//! account `sync-password`，与 Tauri 壳同一条目）；
 //! 启动时用缓存密码静默恢复会话，自动同步与自动备份才能按计划运行。
 //! 密码失效（改密后）读取/解锁失败会清缓存，退化为手动输入。
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 const SERVICE: &str = "orbit.sync-crypto";
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 const ACCOUNT: &str = "sync-password";
 
 /// 缓存同步密码（解锁成功后调用；失败只告警，不影响本次会话）。
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn cache_sync_password(password: &str) {
     let entry = match keyring::Entry::new(SERVICE, ACCOUNT) {
         Ok(entry) => entry,
@@ -26,7 +27,7 @@ pub fn cache_sync_password(password: &str) {
 }
 
 /// 读取缓存的同步密码（无缓存/不可用返回 None）。
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn read_cached_sync_password() -> Option<String> {
     let entry = keyring::Entry::new(SERVICE, ACCOUNT).ok()?;
     match entry.get_password() {
@@ -40,7 +41,7 @@ pub fn read_cached_sync_password() -> Option<String> {
 }
 
 /// 清除钥匙串缓存（忘记会话 / 改密后缓存失效时尽力而为）。
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn clear_cached_sync_password() {
     let Ok(entry) = keyring::Entry::new(SERVICE, ACCOUNT) else {
         return;
@@ -51,13 +52,13 @@ pub fn clear_cached_sync_password() {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn cache_sync_password(_password: &str) {}
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn read_cached_sync_password() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn clear_cached_sync_password() {}
