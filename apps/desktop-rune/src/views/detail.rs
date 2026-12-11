@@ -109,6 +109,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(properties(s, p, id, task, today, kit))
         .child(description(s, p, kit))
         .child(labels_section(s, p, detail, kit))
+        .child(relations_section(s, p, kit))
         .child(subtasks_section(s, p, detail, kit))
         .child(reminders_section(s, p, detail, kit))
         .child(attachments_section(p, s.detail_data.as_ref()))
@@ -353,7 +354,7 @@ fn properties(
             } else {
                 p.muted
             },
-            move |s: &mut State| s.cycle_repeat(),
+            |s: &mut State| s.open_repeat_editor(),
         ));
 
     if s.detail_project_open
@@ -372,7 +373,126 @@ fn properties(
         }
         box_ = box_.child(list);
     }
+    if s.detail_repeat_open {
+        box_ = box_.child(repeat_editor(s, p));
+    }
     box_
+}
+
+/// 结构化重复编辑器：6 档模式 + 间隔 + 每周星期选择。
+fn repeat_editor(s: &State, p: &Palette) -> El {
+    let mode = s.repeat_draft_mode.clamp(0, 5);
+    let modes = ["无", "每天", "每周", "工作日", "每月", "每年"];
+    let mut segment = row().key("repeat-mode").w_full().gap(2.0);
+    for (index, label) in modes.iter().enumerate() {
+        let value = index as i32;
+        let active = mode == value;
+        segment = segment.child(
+            el().key(format!("repeat-mode-{index}"))
+                .role("button")
+                .label(format!("重复{label}"))
+                .checked(active)
+                .h(24.0)
+                .grow(1.0)
+                .center()
+                .radius(RADIUS)
+                .fill(if active { p.accent } else { p.control })
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.set_repeat_draft_mode(value))
+                .child(
+                    text(label.to_string())
+                        .font(theme::TEXT_CAPTION)
+                        .color(if active { p.on_accent } else { p.muted }),
+                ),
+        );
+    }
+    let mut editor = col()
+        .key("detail-repeat-editor")
+        .w_full()
+        .gap(SPACE_SM)
+        .pt(SPACE_SM)
+        .child(segment);
+    if mode == 2 || mode == 3 {
+        let mut weekdays = row().key("repeat-weekdays").w_full().gap(2.0);
+        for (bit, label) in ["一", "二", "三", "四", "五", "六", "日"]
+            .iter()
+            .enumerate()
+        {
+            let active = s.repeat_draft_weekdays & (1 << bit) != 0;
+            weekdays = weekdays.child(
+                el().key(format!("repeat-weekday-{bit}"))
+                    .role("button")
+                    .label(format!("周{label}"))
+                    .checked(active)
+                    .h(24.0)
+                    .grow(1.0)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if active { p.accent_soft() } else { p.control })
+                    .on_press(move |s: &mut State| s.toggle_repeat_weekday(bit as i32))
+                    .child(
+                        text(label.to_string())
+                            .font(theme::TEXT_CAPTION)
+                            .color(if active { p.accent } else { p.muted }),
+                    ),
+            );
+        }
+        editor = editor.child(weekdays);
+    }
+    if mode != 0 {
+        editor = editor
+            .child(
+                row()
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(text("每").font(theme::TEXT_CAPTION).color(p.muted))
+                    .child(small_action(p, "repeat-minus", "−", |s: &mut State| {
+                        s.adjust_repeat_after(-1)
+                    }))
+                    .child(
+                        text(s.repeat_draft_after.to_string())
+                            .font(theme::TEXT_SMALL)
+                            .color(p.ink)
+                            .w(28.0),
+                    )
+                    .child(small_action(p, "repeat-plus", "＋", |s: &mut State| {
+                        s.adjust_repeat_after(1)
+                    }))
+                    .child(
+                        text(match mode {
+                            1 => "天",
+                            2 | 3 => "周",
+                            4 => "个月",
+                            _ => "年",
+                        })
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.muted),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(SPACE_SM)
+                    .justify_end()
+                    .child(small_action(p, "repeat-off", "清除", |s: &mut State| {
+                        s.set_repeat_draft_mode(0);
+                        s.save_repeat_draft();
+                    }))
+                    .child(small_action(
+                        p,
+                        "repeat-save",
+                        "保存重复",
+                        |s: &mut State| s.save_repeat_draft(),
+                    )),
+            );
+    } else {
+        editor = editor.child(row().justify_end().child(small_action(
+            p,
+            "repeat-clear",
+            "关闭",
+            |s| s.detail_repeat_open = false,
+        )));
+    }
+    editor
 }
 
 fn project_pick_row(
@@ -552,6 +672,105 @@ fn labels_section(
     section
 }
 
+/// 关联任务：搜索候选 + 当前关联列表（双向）。
+fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
+    let Some(data) = s.detail_data.as_ref() else {
+        return el();
+    };
+    let task_id = data.task_id;
+    let mut rows = col().key("detail-relations").w_full().gap(2.0);
+    if data.relations.is_empty() {
+        rows = rows.child(
+            text("无关联任务")
+                .font(theme::TEXT_XS)
+                .color(p.faint)
+                .pl(SPACE_XS),
+        );
+    }
+    for relation in &data.relations {
+        let other_id = if relation.task_id == task_id {
+            relation.other_task_id
+        } else {
+            relation.task_id
+        };
+        let title = s
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == other_id))
+            .map(|task| task.title.clone())
+            .unwrap_or_else(|| format!("任务 #{other_id}"));
+        let link_id = relation.id;
+        let open_id = other_id;
+        rows = rows.child(
+            row()
+                .key(format!("relation-row-{link_id}"))
+                .w_full()
+                .h(26.0)
+                .px(SPACE_SM)
+                .gap(SPACE_SM)
+                .center_y()
+                .child(icon(&icons::LINK, ICON_XS).color(p.muted))
+                .child(
+                    el().grow(1.0)
+                        .h(22.0)
+                        .center_y()
+                        .on_press(move |s: &mut State| s.open_detail(open_id))
+                        .child(text(title).font(theme::TEXT_SMALL).color(p.ink).truncate()),
+                )
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("relation-del-{link_id}"),
+                    &icons::X,
+                    "移除关联",
+                    false,
+                    move |s: &mut State| s.remove_relation(link_id),
+                )),
+        );
+    }
+    let candidates = s.relation_candidates();
+    let mut section = col()
+        .key("detail-relations-section")
+        .w_full()
+        .gap(SPACE_SM)
+        .pt(SPACE_SM)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(section_title(p, &icons::LINK, "关联任务", None))
+        .child(rows)
+        .child(
+            TextInput::new(&s.relation_input)
+                .placeholder("搜索任务标题添加关联…")
+                .plain()
+                .width(None)
+                .height(26.0)
+                .on_edit(|s: &mut State| &mut s.relation_input)
+                .build(kit),
+        );
+    if !candidates.is_empty() {
+        let mut list = col().key("relation-candidates").w_full().gap(1.0);
+        for (id, title) in candidates {
+            list = list.child(
+                row()
+                    .key(format!("relation-candidate-{id}"))
+                    .w_full()
+                    .h(26.0)
+                    .px(SPACE_SM)
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .center_y()
+                    .on_press(move |s: &mut State| s.add_relation(id))
+                    .child(
+                        text(title)
+                            .font(theme::TEXT_SMALL)
+                            .color(p.muted)
+                            .truncate(),
+                    ),
+            );
+        }
+        section = section.child(list);
+    }
+    section
+}
+
 fn subtasks_section(
     s: &State,
     p: &Palette,
@@ -689,6 +908,24 @@ fn reminders_section(
                 .on_edit(|s: &mut State| &mut s.reminder_input)
                 .on_submit(|s: &mut State, _| s.add_reminder())
                 .build(kit),
+        )
+        .child(
+            row()
+                .key("detail-reminder-presets")
+                .w_full()
+                .gap(SPACE_XS)
+                .child(small_action(p, "remind-1h", "1 小时后", |s| {
+                    s.add_reminder_preset(0)
+                }))
+                .child(small_action(p, "remind-tonight", "今晚 18:00", |s| {
+                    s.add_reminder_preset(1)
+                }))
+                .child(small_action(p, "remind-tomorrow", "明天 9:00", |s| {
+                    s.add_reminder_preset(2)
+                }))
+                .child(small_action(p, "remind-3d", "3 天后", |s| {
+                    s.add_reminder_preset(3)
+                })),
         )
 }
 
@@ -876,15 +1113,30 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
     if rows.is_empty() {
         list = list.child(text("暂无活动记录").font(theme::TEXT_XS).color(p.faint));
     }
-    let _ = s;
-    col()
+    let has_more = rows.len() as i64 >= s.detail_activity_limit;
+    let mut section = col()
         .key("detail-activity-section")
         .w_full()
         .gap(SPACE_SM)
         .pt(SPACE_SM)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
         .child(section_title(p, &icons::CLOCK, "活动", None))
-        .child(list)
+        .child(list);
+    if has_more {
+        section = section.child(
+            row()
+                .key("activity-load-more")
+                .w_full()
+                .justify_center()
+                .on_press(|s: &mut State| s.load_more_activity())
+                .child(
+                    text("加载更多活动")
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.accent),
+                ),
+        );
+    }
+    section
 }
 
 fn activity_label(action: &str) -> &'static str {

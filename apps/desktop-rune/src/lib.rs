@@ -528,7 +528,17 @@ mod tests {
             "detail-attachments-section",
             "detail-comments-section",
             "detail-activity-section",
+            "detail-relations-section",
+            "detail-reminder-presets",
         ] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        rt.update(|s, _| {
+            s.detail_repeat_open = true;
+            s.repeat_draft_mode = 2;
+        });
+        rt.frame(0.0);
+        for key in ["detail-repeat-editor", "repeat-mode-2", "repeat-save"] {
             assert!(rt.find(key).is_some(), "{key}");
         }
 
@@ -737,6 +747,45 @@ mod tests {
         assert!(rt.state.snapshot.is_none());
         assert!(!rt.state.event_pump_started);
         assert!(rt.find("unlock-page").is_some());
+    }
+
+    /// 日历时间轴档：跨度档、24 小时网格与带时刻任务块。
+    #[test]
+    fn calendar_timeline_renders_grid_and_blocks() {
+        use chrono::TimeZone as _;
+        let today = crate::logic::local_today_zero();
+        let ten_am = chrono::Local
+            .timestamp_millis_opt(today)
+            .single()
+            .expect("today")
+            .date_naive()
+            .and_hms_opt(10, 0, 0)
+            .expect("10:00")
+            .and_local_timezone(chrono::Local)
+            .single()
+            .expect("local")
+            .timestamp_millis();
+        let mut task = task_item(1, "十点会议", 0);
+        task.start_date = Some(ten_am);
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task],
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        state.page = crate::state::Page::Todo;
+        state.view_mode = crate::state::ViewMode::Calendar;
+        state.calendar_mode = crate::state::CalendarMode::Timeline;
+        state.calendar_span = 7;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in ["cal-timeline-body", "cal-span-7", "cal-timeline-block-1"] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        rt.update(|s, _| s.set_calendar_span(1));
+        rt.frame(0.0);
+        assert_eq!(rt.state.calendar_span, 1);
     }
 
     /// 周回顾：三步向导逐条顺延/整批顺延与完成入口。

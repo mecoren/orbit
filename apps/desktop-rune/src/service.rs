@@ -123,6 +123,8 @@ pub struct DetailData {
     pub detail: Option<orbit_core::api::todo_api::TodoTaskDetail>,
     pub attachments: Vec<orbit_core::api::asset_api::TaskAttachmentView>,
     pub activity: Vec<orbit_core::api::activity_log_api::ActivityLogRow>,
+    /// 关联任务（双向：本任务是 task_id 或 other_task_id）。
+    pub relations: Vec<orbit_core::models::business::TodoTaskRelation>,
 }
 
 pub enum Msg {
@@ -816,17 +818,64 @@ pub async fn set_status(pool: &SqlitePool, id: i64, status: String) -> Result<()
 
 /// 打开任务详情时一次取齐关联数据（详情 / 附件 / 活动流）。
 pub async fn load_detail(pool: &SqlitePool, task_id: i64) -> Result<DetailData, String> {
-    let (detail, attachments, activity) = tokio::join!(
+    load_detail_with_activity(pool, task_id, 30).await
+}
+
+/// 详情装载（活动流条数可调；「加载更多」逐步放大）。
+pub async fn load_detail_with_activity(
+    pool: &SqlitePool,
+    task_id: i64,
+    activity_limit: i64,
+) -> Result<DetailData, String> {
+    let filter = orbit_core::models::business::ListFilter {
+        page: 1,
+        page_size: 500,
+        ..Default::default()
+    };
+    let (detail, attachments, activity, relations) = tokio::join!(
         orbit_core::api::todo_api::get_todo_task_detail(pool, task_id),
         orbit_core::api::asset_api::get_task_attachments(pool, task_id),
-        orbit_core::api::activity_log_api::list_task_activity(pool, task_id, Some(30)),
+        orbit_core::api::activity_log_api::list_task_activity(pool, task_id, Some(activity_limit)),
+        orbit_core::api::business_api::list_todo_task_relations(pool, &filter),
     );
+    let relations = relations
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.task_id == task_id || row.other_task_id == task_id)
+        .collect();
     Ok(DetailData {
         task_id,
         detail: Some(detail.map_err(|e| e.to_string())?),
         attachments: attachments.map_err(|e| e.to_string())?,
         activity: activity.unwrap_or_default(),
+        relations,
     })
+}
+
+/// 建立任务关联（relation_type 固定 related；core 双向记活动流）。
+pub async fn create_relation(
+    pool: &SqlitePool,
+    task_id: i64,
+    other_task_id: i64,
+) -> Result<(), String> {
+    orbit_core::api::business_api::create_todo_task_relation(
+        pool,
+        &orbit_core::models::business::TodoTaskRelationCreateInput {
+            task_id,
+            other_task_id,
+            relation_type: "related".to_string(),
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub async fn delete_relation(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::business_api::delete_todo_task_relation(pool, id)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_subtask(pool: &SqlitePool, task_id: i64, title: String) -> Result<(), String> {

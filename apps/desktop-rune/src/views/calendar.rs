@@ -3,7 +3,7 @@
 //! 分桶按本地日界（`logic::day_start`），与列表/统计同口径；今日用主题色实心块。
 //! 周起始与周数/节假日显示取 `rune_settings.json`；节假日名称来自 core 快照。
 
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
 use rune::{El, col, el, row, text};
 
 use crate::logic;
@@ -19,6 +19,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     let body = match s.calendar_mode {
         CalendarMode::Month => month_view(s, p, s.calendar_month),
         CalendarMode::Week => week_view(s, p),
+        CalendarMode::Timeline => timeline_view(s, p),
         CalendarMode::Agenda => agenda_view(s, p),
         CalendarMode::Year => year_view(s, p),
     };
@@ -82,7 +83,7 @@ fn header(s: &State, p: &Palette) -> El {
             false,
             |s: &mut State| match s.calendar_mode {
                 CalendarMode::Month => s.calendar_month -= 1,
-                CalendarMode::Week => s.calendar_week_offset -= 1,
+                CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset -= 1,
                 CalendarMode::Agenda => s.calendar_month -= 1,
                 CalendarMode::Year => s.calendar_year -= 1,
             },
@@ -112,7 +113,7 @@ fn header(s: &State, p: &Palette) -> El {
             false,
             |s: &mut State| match s.calendar_mode {
                 CalendarMode::Month => s.calendar_month += 1,
-                CalendarMode::Week => s.calendar_week_offset += 1,
+                CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset += 1,
                 CalendarMode::Agenda => s.calendar_month += 1,
                 CalendarMode::Year => s.calendar_year += 1,
             },
@@ -138,6 +139,18 @@ fn calendar_label(s: &State) -> String {
                 "{} 月 {} 日 – {} 月 {} 日",
                 start.month(),
                 start.day(),
+                end.month(),
+                end.day()
+            )
+        }
+        CalendarMode::Timeline => {
+            let anchor = week_start(today, s.calendar_week_start)
+                + Duration::weeks(s.calendar_week_offset as i64);
+            let end = anchor + Duration::days(s.calendar_span.max(1) - 1);
+            format!(
+                "时间轴 · {} 月 {} 日 – {} 月 {} 日",
+                anchor.month(),
+                anchor.day(),
                 end.month(),
                 end.day()
             )
@@ -294,6 +307,179 @@ fn week_view(s: &State, p: &Palette) -> El {
         .scroll_bar_styled(widgets::scroll_style(p))
         .padding(SPACE_LG)
         .child(cols)
+}
+
+// ── 时间轴 ──────────────────────────────────────────────────────────────────
+
+/// 时间轴：N 天 × 24 小时网格（默认一周）；带时刻的 start/due 渲染为绝对定位块。
+/// 块体点击打开详情；拖拽改期在时间轴批次后续接入（docs/19 §14.3 登记）。
+fn timeline_view(s: &State, p: &Palette) -> El {
+    const HOUR_PX: f32 = 48.0;
+    const COL_W: f32 = 120.0;
+    let today = Local::now().date_naive();
+    let anchor =
+        week_start(today, s.calendar_week_start) + Duration::weeks(s.calendar_week_offset as i64);
+    let days = s.calendar_span.clamp(1, 14);
+    let anchor_ms = local_day_ms(anchor);
+    let range_end = anchor_ms + days * 86_400_000;
+
+    // 跨度档：日 / 三日 / 周 / 两周。
+    let mut span_bar = row().key("cal-timeline-spans").gap(SPACE_XS).center_y();
+    for (span, label) in [(1i64, "日"), (3, "三日"), (7, "周"), (14, "两周")] {
+        let active = days == span;
+        span_bar = span_bar.child(
+            el().key(format!("cal-span-{span}"))
+                .role("button")
+                .label(label)
+                .checked(active)
+                .h(22.0)
+                .px(SPACE_SM)
+                .center()
+                .radius(RADIUS)
+                .border(1.0, if active { p.accent } else { p.stroke })
+                .fill(if active { p.accent } else { p.card() })
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.set_calendar_span(span))
+                .child(text(label).font(theme::TEXT_MICRO).color(if active {
+                    p.on_accent
+                } else {
+                    p.muted
+                })),
+        );
+    }
+    let span_row = row()
+        .key("cal-timeline-toolbar")
+        .w_full()
+        .h(34.0)
+        .px(SPACE_MD)
+        .gap(SPACE_SM)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+        .child(text("跨度").font(theme::TEXT_MICRO).color(p.faint))
+        .child(span_bar)
+        .child(el().grow(1.0))
+        .child(
+            text("点击块打开详情 · 拖拽改期在后续批次")
+                .font(theme::TEXT_MICRO)
+                .color(p.faint),
+        );
+
+    // 任务块：显式 start 优先；否则带时刻的 due；无时长默认 30 分钟。
+    let mut blocks: Vec<(i64, i64, i64, String)> = Vec::new();
+    if let Some(snapshot) = &s.snapshot {
+        for task in snapshot.tasks.iter() {
+            if task.done != 0 || task.is_deleted != 0 {
+                continue;
+            }
+            let Some(anchor_ts) = task.start_date.or(task.due_date) else {
+                continue;
+            };
+            if anchor_ts < anchor_ms || anchor_ts >= range_end {
+                continue;
+            }
+            let dt = Local
+                .timestamp_millis_opt(anchor_ts)
+                .single()
+                .unwrap_or_else(Local::now);
+            if task.start_date.is_none() && dt.hour() == 0 && dt.minute() == 0 {
+                continue; // 纯日期档不进时间轴（在月/周视图看）。
+            }
+            let duration = task.duration_minutes.unwrap_or(30).max(15);
+            blocks.push((anchor_ts, duration, task.id, task.title.clone()));
+        }
+    }
+
+    let mut time_col = col().key("cal-timeline-time").w(44.0).h(24.0 * HOUR_PX);
+    for hour in 0..24 {
+        time_col = time_col.child(
+            text(format!("{hour:02}:00"))
+                .font(theme::TEXT_MICRO)
+                .color(p.faint)
+                .absolute(0.0, hour as f32 * HOUR_PX - 7.0),
+        );
+    }
+    let mut grid = row()
+        .key("cal-timeline-grid")
+        .h(24.0 * HOUR_PX)
+        .child(time_col);
+    let weekdays = weekday_names(s.calendar_week_start);
+    for index in 0..days {
+        let date = anchor + Duration::days(index);
+        let day_start = local_day_ms(date);
+        let day_end = day_start + 86_400_000;
+        let mut column = col()
+            .key(format!("cal-timeline-day-{}", date.num_days_from_ce()))
+            .w(COL_W)
+            .h(24.0 * HOUR_PX)
+            .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke);
+        for hour in 0..24 {
+            column = column.child(
+                el().absolute(0.0, hour as f32 * HOUR_PX)
+                    .w_full()
+                    .h(1.0)
+                    .fill(p.stroke),
+            );
+        }
+        let weekday = weekdays[(index as usize) % 7];
+        column = column.child(
+            col().absolute(0.0, 0.0).w_full().h(24.0).center().child(
+                text(format!("{} {}", weekday, date.day()))
+                    .font(theme::TEXT_MICRO)
+                    .color(if date == today { p.accent } else { p.muted }),
+            ),
+        );
+        for (start_ms, duration, id, title) in &blocks {
+            if *start_ms < day_start || *start_ms >= day_end {
+                continue;
+            }
+            let dt = Local
+                .timestamp_millis_opt(*start_ms)
+                .single()
+                .unwrap_or_else(Local::now);
+            let minute = dt.hour() as f32 * 60.0 + dt.minute() as f32;
+            let top = minute / 60.0 * HOUR_PX;
+            let height = (*duration as f32 / 60.0 * HOUR_PX).max(17.0);
+            let task_id = *id;
+            column = column.child(
+                el().key(format!("cal-timeline-block-{task_id}"))
+                    .role("button")
+                    .label(title.clone())
+                    .absolute(3.0, top)
+                    .w(COL_W - 8.0)
+                    .h(height)
+                    .px(SPACE_XS)
+                    .py(1.0)
+                    .radius(3.0)
+                    .fill(p.accent_soft())
+                    .border_sides([0.0, 0.0, 0.0, 2.0], p.accent)
+                    .hover(p.accent_on_control())
+                    .on_press(move |s: &mut State| s.open_detail(task_id))
+                    .child(
+                        text(title.clone())
+                            .font(theme::TEXT_MICRO)
+                            .color(p.ink)
+                            .truncate(),
+                    ),
+            );
+        }
+        grid = grid.child(column);
+    }
+    let scroll = col()
+        .key("cal-timeline-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
+        .child(grid);
+    col()
+        .key("cal-timeline-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(span_row)
+        .child(scroll)
 }
 
 // ── 议程 ────────────────────────────────────────────────────────────────────

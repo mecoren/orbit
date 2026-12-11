@@ -175,14 +175,16 @@ impl TableSort {
 pub enum CalendarMode {
     Month,
     Week,
+    Timeline,
     Agenda,
     Year,
 }
 
 impl CalendarMode {
-    pub const ALL: [CalendarMode; 4] = [
+    pub const ALL: [CalendarMode; 5] = [
         CalendarMode::Month,
         CalendarMode::Week,
+        CalendarMode::Timeline,
         CalendarMode::Agenda,
         CalendarMode::Year,
     ];
@@ -191,6 +193,7 @@ impl CalendarMode {
         match self {
             CalendarMode::Month => "月",
             CalendarMode::Week => "周",
+            CalendarMode::Timeline => "时间轴",
             CalendarMode::Agenda => "议程",
             CalendarMode::Year => "年",
         }
@@ -530,6 +533,14 @@ pub struct State {
     pub detail_loading: bool,
     pub detail_project_open: bool,
     pub detail_labels_open: bool,
+    /// 详情重复规则编辑器与关联任务搜索。
+    pub detail_repeat_open: bool,
+    pub repeat_draft_mode: i32,
+    pub repeat_draft_after: i64,
+    pub repeat_draft_weekdays: i32,
+    pub relation_input: TextEdit,
+    /// 活动流当前条数上限（「加载更多」每次 +30）。
+    pub detail_activity_limit: i64,
     /// 设置页数据与表单（同步/备份/安全/日历/通知）。
     pub settings_data: Option<service::SettingsData>,
     pub settings_loading: bool,
@@ -593,6 +604,8 @@ pub struct State {
     pub calendar_cell_h: f32,
     pub calendar_month: i32,
     pub calendar_mode: CalendarMode,
+    /// 时间轴跨度（1/3/7/14 天）。
+    pub calendar_span: i64,
     pub calendar_week_offset: i32,
     pub calendar_year: i32,
     pub board_group: BoardGroup,
@@ -710,6 +723,12 @@ impl Default for State {
             detail_loading: false,
             detail_project_open: false,
             detail_labels_open: false,
+            detail_repeat_open: false,
+            repeat_draft_mode: 0,
+            repeat_draft_after: 1,
+            repeat_draft_weekdays: 0,
+            relation_input: TextEdit::new(""),
+            detail_activity_limit: 30,
             settings_data: None,
             settings_loading: false,
             settings_message: None,
@@ -765,6 +784,7 @@ impl Default for State {
             calendar_cell_h: 90.0,
             calendar_month: 0,
             calendar_mode: CalendarMode::Month,
+            calendar_span: 7,
             calendar_week_offset: 0,
             calendar_year: 0,
             board_group: BoardGroup::Project,
@@ -1966,6 +1986,9 @@ impl State {
         self.detail_data = None;
         self.detail_project_open = false;
         self.detail_labels_open = false;
+        self.detail_repeat_open = false;
+        self.relation_input = TextEdit::new("");
+        self.detail_activity_limit = 30;
         self.selected = Some(id);
         self.detail_open = true;
         self.load_detail(id);
@@ -1977,8 +2000,9 @@ impl State {
             return;
         };
         self.detail_loading = true;
+        let limit = self.detail_activity_limit;
         self.spawn(async move {
-            match service::load_detail(&pool, id).await {
+            match service::load_detail_with_activity(&pool, id, limit).await {
                 Ok(data) => Msg::Detail(Box::new(data)),
                 Err(e) => Msg::Error(e),
             }
@@ -1991,6 +2015,7 @@ impl State {
         self.detail_data = None;
         self.detail_project_open = false;
         self.detail_labels_open = false;
+        self.detail_repeat_open = false;
     }
 
     // ── 详情关联写路径 ──────────────────────────────────────────────────────
@@ -2181,6 +2206,137 @@ impl State {
         self.spawn_detail_write(async move {
             service::set_repeat(&pool, id, mode, after, weekdays).await
         });
+    }
+
+    /// 提醒预设：直接按相对档位创建（1 小时后 / 今晚 18:00 / 明天 9:00 / 3 天后 9:00）。
+    pub fn add_reminder_preset(&mut self, preset: u8) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let now = chrono::Local::now();
+        let remind_at = match preset {
+            0 => now.timestamp_millis() + 3_600_000,
+            1 => logic::due_at_local(0, 18),
+            2 => logic::due_at_local(1, 9),
+            _ => logic::due_at_local(3, 9),
+        };
+        if remind_at <= now.timestamp_millis() {
+            self.push_toast("提醒时间已过，请选更晚的档位", None, ToastKind::Error, 3.0);
+            return;
+        }
+        self.spawn_detail_write(async move {
+            service::create_reminder(&pool, task_id, remind_at).await
+        });
+    }
+
+    // ── 重复规则结构化编辑 ──────────────────────────────────────────────────
+
+    /// 点击「重复」属性：把当前规则装入草稿并就地展开编辑器。
+    pub fn open_repeat_editor(&mut self) {
+        let current = self
+            .detail_data
+            .as_ref()
+            .and_then(|d| d.detail.as_ref())
+            .map(|d| {
+                (
+                    d.task.repeat_mode,
+                    d.task.repeat_after,
+                    d.task.repeat_weekdays,
+                )
+            })
+            .unwrap_or((0, 1, 0));
+        self.repeat_draft_mode = current.0;
+        self.repeat_draft_after = current.1.max(1);
+        self.repeat_draft_weekdays = current.2;
+        self.detail_repeat_open = !self.detail_repeat_open;
+    }
+
+    pub fn set_repeat_draft_mode(&mut self, mode: i32) {
+        self.repeat_draft_mode = mode;
+    }
+
+    pub fn adjust_repeat_after(&mut self, delta: i64) {
+        self.repeat_draft_after = (self.repeat_draft_after + delta).clamp(1, 365);
+    }
+
+    pub fn toggle_repeat_weekday(&mut self, weekday: i32) {
+        self.repeat_draft_weekdays ^= 1 << weekday;
+    }
+
+    /// 保存重复草稿：无档位时 mode=0；每周至少选一天。
+    pub fn save_repeat_draft(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let mode = self.repeat_draft_mode;
+        let after = self.repeat_draft_after.max(1);
+        let mut weekdays = self.repeat_draft_weekdays;
+        if mode == 0 {
+            weekdays = 0;
+        } else if mode == 3 && weekdays == 0 {
+            weekdays = 0b0011111; // 无选择时默认工作日（周一至周五）。
+        }
+        self.detail_repeat_open = false;
+        self.spawn_detail_write(async move {
+            service::set_repeat(&pool, id, mode, after, weekdays).await
+        });
+    }
+
+    // ── 详情关联任务 ────────────────────────────────────────────────────────
+
+    /// 关联候选：标题包含输入的未删除任务（排除本任务，取前 8 条）。
+    pub fn relation_candidates(&self) -> Vec<(i64, String)> {
+        let keyword = self.relation_input.text.trim().to_lowercase();
+        if keyword.is_empty() {
+            return Vec::new();
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let current = self.selected;
+        snapshot
+            .tasks
+            .iter()
+            .filter(|task| Some(task.id) != current && task.is_deleted == 0)
+            .filter(|task| task.title.to_lowercase().contains(&keyword))
+            .take(8)
+            .map(|task| (task.id, task.title.clone()))
+            .collect()
+    }
+
+    pub fn add_relation(&mut self, other_id: i64) {
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.relation_input = TextEdit::new("");
+        self.spawn_detail_write(
+            async move { service::create_relation(&pool, task_id, other_id).await },
+        );
+    }
+
+    pub fn remove_relation(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move { service::delete_relation(&pool, id).await });
+    }
+
+    /// 活动流「加载更多」：每次 +30 条后重载详情。
+    pub fn load_more_activity(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        self.detail_activity_limit = (self.detail_activity_limit + 30).min(300);
+        self.load_detail(id);
     }
 
     /// 详情开始日期：`YYYY-MM-DD HH:mm`；空 = 清除。
@@ -4493,6 +4649,10 @@ impl State {
         {
             *width = (origin + dx).clamp(48.0, 280.0);
         }
+    }
+
+    pub fn set_calendar_span(&mut self, span: i64) {
+        self.calendar_span = span.clamp(1, 14);
     }
 
     pub fn set_calendar_prefs(&mut self) {
