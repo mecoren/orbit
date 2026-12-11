@@ -7,7 +7,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, FocusHandle, IntoElement, Render, TestAppContext, Window, div};
+use gpui::{
+    Context, FocusHandle, IntoElement, KeyUpEvent, PlatformInput, Render, TestAppContext, Window,
+    div,
+};
 use orbit_gpui::theme::Palette;
 use orbit_gpui::ui::widgets::{self, ButtonKind};
 
@@ -35,16 +38,45 @@ fn enter_and_space_activate_focused_button(cx: &mut TestAppContext) {
         clicks: clicks.clone(),
         focus: cx.focus_handle(),
     });
+    // 先画一帧让按钮进入元素树/hitbox，再聚焦并重绘；键盘点击监听在
+    // “已聚焦元素”的布局阶段注册（vendor div.rs 3266-3305）。
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
     let focus = cx.update(|_, cx| view.read(cx).focus.clone());
     cx.update(|window, cx| {
         window.focus(&focus, cx);
         window.activate_window();
+        window.draw(cx).clear(cx);
     });
 
+    assert!(
+        cx.update(|window, cx| window.focused(cx).as_ref() == Some(&focus)),
+        "按钮应拿到键盘焦点"
+    );
+
+    // TestAppContext 的 simulate_keystrokes 只派发 KeyDown；vendor 的按钮激活
+    // 在 KeyUp 上，因此成对派发 down + up。
     cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::KeyUp(KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            }),
+            cx,
+        );
+    });
     assert_eq!(clicks.get(), 1, "Enter 应触发一次 on_click");
 
     cx.simulate_keystrokes("space");
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::KeyUp(KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("space").unwrap(),
+            }),
+            cx,
+        );
+    });
     assert_eq!(clicks.get(), 2, "Space 应触发一次 on_click");
 
     cx.simulate_keystrokes("a");
