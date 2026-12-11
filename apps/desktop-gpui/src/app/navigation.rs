@@ -1,0 +1,479 @@
+//! 列表键盘导航、选中、排序/视图切换与主题/侧栏开关。
+//!
+//! 拆自 `app.rs`（R5）：仅移动实现，不改逻辑。
+
+use super::*;
+
+impl OrbitApp {
+    /// 表格/其他视图行点击：与列表行同口径（Shift 区间、Ctrl 切换、普通点击开详情）。
+    pub fn row_click(
+        &mut self,
+        id: i64,
+        shift: bool,
+        control: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if shift {
+            self.select_range(id, cx);
+        } else if control || !self.selected_ids.is_empty() {
+            // 多选态下普通点击 = 切换勾选（Tauri task-list/table-view 同口径），
+            // 不因误触退出多选并弹详情。
+            self.toggle_selected(id, cx);
+        } else {
+            self.selected_ids.clear();
+            self.select_task(id, window, cx);
+        }
+        // 表格行多选/光标由 TableView 自持，点击后同步一次（列表视图无额外成本）。
+        self.sync_views(cx);
+    }
+    /// 多选：Shift+点击从上一次光标到当前行的区间。
+    pub(super) fn select_range(&mut self, id: i64, cx: &mut Context<Self>) {
+        let nav = self.nav_index();
+        let anchor = self.cursor.unwrap_or(id);
+        let (Some(a), Some(b)) = (nav.order.get(&anchor).copied(), nav.order.get(&id).copied())
+        else {
+            self.selected_ids.insert(id);
+            self.cursor = Some(id);
+            cx.notify();
+            return;
+        };
+        let (low, high) = if a <= b { (a, b) } else { (b, a) };
+        for value in &nav.ids[low..=high] {
+            self.selected_ids.insert(*value);
+        }
+        self.cursor = Some(id);
+        cx.notify();
+    }
+    /// 键盘导航是否可用：焦点在文本输入里时让位给输入法/编辑。
+    pub(super) fn keyboard_nav_ok(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return true;
+        };
+        let inputs = [
+            &self.password,
+            &self.search,
+            &self.quick_add,
+            &self.new_project,
+            &self.detail_title,
+        ];
+        if inputs
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return false;
+        }
+        if self.detail_desc.read(cx).focus_handle(cx) == focused {
+            return false;
+        }
+        true
+    }
+    /// 焦点是否在任一文本输入（含详情/新建内部输入）：Ctrl+Z 归字段级撤销，
+    /// 根层不抢（否则会触发「撤销上一次删除」并吞掉输入框的 undo）。
+    pub(super) fn text_field_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        if !self.keyboard_nav_ok(window, cx) {
+            return true;
+        }
+        if self
+            .detail_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_text_focus(window, cx))
+        {
+            return true;
+        }
+        self.create_view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_text_focus(window, cx))
+    }
+    /// j/k 光标在当前可见任务间移动（分组头不占光标位）。
+    pub(super) fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let nav = self.nav_index();
+        if nav.ids.is_empty() {
+            return;
+        }
+        let current = self
+            .cursor
+            .and_then(|cursor| nav.order.get(&cursor).copied());
+        let Some(next) = logic::next_cursor_index(current, nav.ids.len(), delta) else {
+            return;
+        };
+        self.cursor = Some(nav.ids[next]);
+        self.scroll_cursor_into_view();
+        self.scroll_table_cursor(cx);
+        cx.notify();
+    }
+    /// 键盘光标滚进视野（虚拟列表按行索引，含分组头行）。
+    pub(super) fn scroll_cursor_into_view(&self) {
+        let Some(cursor) = self.cursor else {
+            return;
+        };
+        let nav = self.nav_index();
+        if let Some(index) = nav.row.get(&cursor).copied() {
+            self.list_scroll
+                .scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+    }
+    /// 表格视图的光标滚动（列表滚动条归 `scroll_cursor_into_view`；
+    /// 表格是独立虚拟列表实体，按自己的行索引定位）。
+    pub(super) fn scroll_table_cursor(&self, cx: &mut Context<Self>) {
+        if self.prefs.view_mode == ViewMode::Table
+            && let (Some(view), Some(cursor)) = (self.table_view.clone(), self.cursor)
+        {
+            view.update(cx, |view, _cx| view.scroll_to_task(cursor));
+        }
+    }
+    /// Home / End：光标跳到可见任务首/末。
+    pub(super) fn cursor_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
+        let nav = self.nav_index();
+        let Some(id) = (if end { nav.ids.last() } else { nav.ids.first() }).copied() else {
+            return;
+        };
+        self.cursor = Some(id);
+        self.scroll_cursor_into_view();
+        self.scroll_table_cursor(cx);
+        cx.notify();
+    }
+    /// 键盘动作：Enter 打开详情 / Space·x 勾选 / Delete 删除（带 5 秒撤销）。
+    pub(super) fn keyboard_nav_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let moved = match key {
+            "j" | "down" => {
+                self.move_cursor(1, cx);
+                true
+            }
+            "k" | "up" => {
+                self.move_cursor(-1, cx);
+                true
+            }
+            "pagedown" => {
+                self.move_cursor(10, cx);
+                true
+            }
+            "pageup" => {
+                self.move_cursor(-10, cx);
+                true
+            }
+            "home" => {
+                self.cursor_to_edge(false, cx);
+                true
+            }
+            "end" => {
+                self.cursor_to_edge(true, cx);
+                true
+            }
+            _ => self.keyboard_act(key, window, cx),
+        };
+        // Shift + 方向键 = 连选（每步把光标行并入多选）。
+        if shift
+            && moved
+            && let Some(cursor) = self.cursor
+        {
+            self.selected_ids.insert(cursor);
+            cx.notify();
+        }
+        moved
+    }
+    pub(super) fn keyboard_act(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // A8：Esc 清空多选不要求先有光标（看板首次点击可能只设选中）。
+        if key == "escape" {
+            self.cursor = None;
+            self.selected_ids.clear();
+            self.sync_views(cx);
+            cx.notify();
+            return true;
+        }
+        let Some(id) = self.cursor else {
+            return false;
+        };
+        match key {
+            "enter" | "space" => {
+                // Tauri list-keyboard 同口径：Enter / Space 都打开详情，
+                // 完成切换走勾选框或 x。
+                self.select_task(id, window, cx);
+                true
+            }
+            "x" => {
+                self.toggle_selected(id, cx);
+                true
+            }
+            "delete" | "backspace" => {
+                if self.selected_ids.is_empty() {
+                    self.delete_task(id, cx);
+                } else {
+                    self.request_batch_delete(cx);
+                }
+                true
+            }
+            "escape" => {
+                // 已在函数入口处理（A8：无光标也可清空）。
+                false
+            }
+            _ => false,
+        }
+    }
+    /// 选中任务：打开 348 内联详情面板；再次点击同一行取消选中。
+    pub(super) fn select_task(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_task == Some(id) {
+            self.selected_task = None;
+            cx.notify();
+            return;
+        }
+        self.selected_task = Some(id);
+        self.details_open = true;
+        self.note_recent_task(id);
+        self.ensure_detail_view(window, cx);
+        if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
+            view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
+        }
+        cx.notify();
+    }
+    /// 搜索命中：总是打开详情（不按 toggle 语义）。
+    pub fn reveal_task(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Todo;
+        self.selected_task = Some(id);
+        self.details_open = true;
+        self.note_recent_task(id);
+        self.ensure_detail_view(window, cx);
+        if let (Some(pool), Some(view)) = (self.db.clone(), self.detail_view.clone()) {
+            view.update(cx, |drawer, cx| drawer.open(pool, id, window, cx));
+        }
+        cx.notify();
+    }
+    /// 记录最近打开的任务（命令面板「最近任务」组；去重、最多 5 条）。
+    pub(super) fn note_recent_task(&mut self, id: i64) {
+        self.recent_task_ids.retain(|existing| *existing != id);
+        self.recent_task_ids.insert(0, id);
+        self.recent_task_ids.truncate(5);
+    }
+    /// 把最近任务 id 解析成标题（快照里已删除/不可见的任务跳过）。
+    ///
+    /// 会话内最近打开优先；不足 5 条时按 `updated_at` 降序补全（Tauri 命令面板
+    /// 每次打开取全库最近 5 条同语义，首次启动也有内容）。
+    pub(super) fn recent_tasks(&self) -> Vec<RecentTask> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let mut out: Vec<RecentTask> = self
+            .recent_task_ids
+            .iter()
+            .filter_map(|id| {
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
+                    .map(|task| RecentTask {
+                        id: *id,
+                        title: task.title.clone(),
+                    })
+            })
+            .collect();
+        if out.len() < 5 {
+            // P1 审计：补全池按 snapshot_rev 缓存（一次线性取前 5），不再每次打开
+            // 命令面板都对全表排序。
+            let cached = self
+                .recent_pool_cache
+                .borrow()
+                .as_ref()
+                .filter(|(rev, _)| *rev == self.snapshot_rev)
+                .map(|(_, pool)| pool.clone());
+            let pool = if let Some(pool) = cached {
+                pool
+            } else {
+                let mut top: Vec<(i64, i64, String)> = Vec::with_capacity(6);
+                for task in &snapshot.tasks {
+                    let position = top
+                        .iter()
+                        .position(|(_, updated, _)| task.updated_at > *updated)
+                        .unwrap_or(top.len());
+                    if position < 5 {
+                        top.insert(position, (task.id, task.updated_at, task.title.clone()));
+                        top.truncate(5);
+                    }
+                }
+                let pool: Vec<(i64, String)> =
+                    top.into_iter().map(|(id, _, title)| (id, title)).collect();
+                *self.recent_pool_cache.borrow_mut() = Some((self.snapshot_rev, pool.clone()));
+                pool
+            };
+            for (id, title) in pool {
+                if out.len() >= 5 {
+                    break;
+                }
+                if !self.recent_task_ids.contains(&id) && !out.iter().any(|recent| recent.id == id)
+                {
+                    out.push(RecentTask { id, title });
+                }
+            }
+        }
+        out
+    }
+    pub(super) fn set_theme_mode(
+        &mut self,
+        mode: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dark = match mode {
+            "dark" => true,
+            "light" => false,
+            _ => matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
+        self.theme_mode = mode.to_string();
+        self.dark = dark;
+        settings::save_theme_mode(mode);
+        theme::apply(dark, Some(window), cx);
+        self.stats_view.update(cx, |page, cx| {
+            page.set_palette(dark);
+            cx.notify();
+        });
+        cx.notify();
+    }
+    pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Tauri color-theme 同口径：system → light → dark → system 三态循环。
+        let mode = match self.theme_mode.as_str() {
+            "system" => "light",
+            "light" => "dark",
+            _ => "system",
+        };
+        self.set_theme_mode(mode, window, cx);
+    }
+    /// 切页：所有入口（页签/侧栏/状态栏/快捷键/命令面板）统一走这里，
+    /// 方向 + 序号驱动 250ms 入场；页签点击与侧栏/快捷键不再两种观感。
+    pub(super) fn switch_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page == page {
+            return;
+        }
+        let old = Page::ALL
+            .iter()
+            .position(|candidate| *candidate == self.page)
+            .unwrap_or(0) as f32;
+        let new = Page::ALL
+            .iter()
+            .position(|candidate| *candidate == page)
+            .unwrap_or(0) as f32;
+        self.page_dir = if new >= old { 1. } else { -1. };
+        self.page_seq += 1;
+        let previous = self.page;
+        self.page = page;
+        if page == Page::Trash && !self.trash_loaded {
+            self.refresh_trash(cx);
+        }
+        if page != Page::Todo {
+            self.selected_task = None;
+            // 离开待办页：关闭详情并释放附件缩略图/输入态（返回时按需重开）。
+            if previous == Page::Todo
+                && self.details_open
+                && let Some(view) = self.detail_view.clone()
+            {
+                view.update(cx, |view, cx| view.close_silent(cx));
+                self.details_open = false;
+            }
+        }
+        // 离开统计/设置页：释放聚合与长列表（进入时懒加载重拉）。
+        if previous == Page::Stats && page != Page::Stats {
+            self.stats_loaded = false;
+            let view = self.stats_view.clone();
+            view.update(cx, |view, cx| view.clear(cx));
+        }
+        if previous == Page::Settings && page != Page::Settings {
+            let view = self.settings_view.clone();
+            view.update(cx, |view, _cx| view.release_lists());
+        }
+        cx.notify();
+    }
+    pub(super) fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
+        self.prefs.view_mode = mode;
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+    /// 指定排序键（页签栏「⋯」菜单里的六档单选；与 React SortMenu 同语义）。
+    pub(super) fn set_sort_key(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.prefs.sort_key = key;
+        self.prefs.sort_dir = None;
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+    pub(super) fn toggle_sort_dir(&mut self, cx: &mut Context<Self>) {
+        self.prefs.sort_dir = Some(self.prefs.effective_sort_dir().toggled());
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+    /// 表头点列（表格视图）：同列再点切方向，换列走默认方向。
+    pub fn set_sort_public(&mut self, key: &str, cx: &mut Context<Self>) {
+        let key = SortKey::from_key(key);
+        if self.prefs.sort_key == key {
+            self.toggle_sort_dir(cx);
+        } else {
+            self.set_sort_key(key, cx);
+        }
+    }
+    /// 表格排序下拉：只换排序键，不改方向（与点击列头的「同列切方向」区分）。
+    pub fn set_sort_key_public(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.set_sort_key(SortKey::from_key(key), cx);
+    }
+    /// 表格列布局（宽度/顺序/隐藏列）由表格视图回写；只落盘，页内视图已自更新。
+    pub fn set_table_layout(
+        &mut self,
+        widths: Vec<f32>,
+        order: Vec<String>,
+        hidden: Vec<String>,
+        _cx: &mut Context<Self>,
+    ) {
+        self.prefs.table_column_widths = Some(widths);
+        self.prefs.table_column_order = Some(order);
+        self.prefs.table_hidden_columns = Some(hidden);
+        self.prefs.save();
+    }
+    pub(super) fn toggle_hide_done(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.selection.quick_view(),
+            Some(QuickView::Done) | Some(QuickView::Planned)
+        ) {
+            return;
+        }
+        self.prefs.hide_done = !self.prefs.hide_done;
+        self.prefs.save();
+        self.sync_views(cx);
+        cx.notify();
+    }
+    /// 持久化列表分段/项目树折叠集合（本机视图态，300ms 去抖写盘）。
+    pub(super) fn persist_collapsible_state(&self) {
+        let mut settings = settings::load();
+        settings.collapsed_sections = self.collapsed.iter().cloned().collect();
+        settings.collapsed_projects = self.collapsed_projects.iter().copied().collect();
+        settings::save_debounced(&settings);
+    }
+    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let collapsed = self.prefs.sidebar_collapsed.unwrap_or(false);
+        self.prefs.sidebar_collapsed = Some(!collapsed);
+        self.prefs.save();
+        // Argus `layout.rs:142-147`：侧栏宽度无过渡（即时切换），只有导航
+        // 指示条自己滑动；内容在下一帧按新宽度重排。
+        cx.notify();
+    }
+    /// 侧栏拖拽结束：吸附到 150–320 并落盘。
+    pub(super) fn end_sidebar_drag(&mut self, cx: &mut Context<Self>) {
+        let Some((_, width)) = self.sidebar_drag.take() else {
+            return;
+        };
+        self.sidebar_width = theme::clamp_nav_width(width);
+        self.prefs.sidebar_width = Some(self.sidebar_width);
+        self.prefs.save();
+        cx.notify();
+    }
+}
