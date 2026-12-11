@@ -21,6 +21,13 @@ pub struct ComponentRow {
     pub description: &'static str,
 }
 
+/// 关于页渲染引擎版本标签：与 `Cargo.toml` 的锁版同步（升级 gpui-kit /
+/// gpui-pre 时一并改，pure_logic `engine_label_matches_manifest` 守护）。
+pub const ENGINE_LABEL: &str = "GPUI 0.12 · gpui-pre 0.3.15 · GPUI Kit 0.12.0";
+
+/// 关于页「技术栈」一行。
+pub const TECH_STACK_LABEL: &str = "Rust · GPUI 0.12 · GPUI Kit 0.12.0";
+
 /// 产品整体依赖的开源许可（关于 → 开源许可）。
 pub const LICENSES: &[LicenseRow] = &[
     LicenseRow {

@@ -99,7 +99,7 @@ impl OrbitApp {
                     "明文（SQLite）".to_string()
                 },
             ),
-            ("技术栈", "Rust · GPUI 0.11 · GPUI Kit 0.11".to_string()),
+            ("技术栈", crate::about_data::TECH_STACK_LABEL.to_string()),
             ("界面框架", "GPUI Kit 组件 + 自绘原语".to_string()),
         ];
         let last = rows.len() - 1;

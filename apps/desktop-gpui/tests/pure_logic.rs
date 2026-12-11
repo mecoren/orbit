@@ -1779,6 +1779,40 @@ fn menu_items_tidy_drops_edge_and_duplicate_separators() {
     assert_eq!(tidy.len(), 3, "a / 单分隔 / b");
 }
 
+/// 关于页引擎版本与 Cargo.toml 锁版一致（升级依赖漏改文案时翻红）。
+#[test]
+fn engine_label_matches_manifest() {
+    let manifest = include_str!("../Cargo.toml");
+    let version = |line: &&str| {
+        line.split('"')
+            .nth(1)
+            .unwrap_or_default()
+            .trim_start_matches('=')
+            .to_string()
+    };
+    let kit = version(
+        &manifest
+            .lines()
+            .find(|line| line.starts_with("gpui-kit"))
+            .unwrap_or_default(),
+    );
+    let pre = version(
+        &manifest
+            .lines()
+            .find(|line| line.trim_start().starts_with("gpui-pre") && line.contains("version"))
+            .unwrap_or_default(),
+    );
+    let label = orbit_gpui::about_data::ENGINE_LABEL;
+    assert!(
+        !kit.is_empty() && label.contains(&kit),
+        "gpui-kit {kit} 未进 {label}"
+    );
+    assert!(
+        !pre.is_empty() && label.contains(&pre),
+        "gpui-pre {pre} 未进 {label}"
+    );
+}
+
 /// R1：状态筛选多选——逐档翻转可并存、再点取消；归零回到「不限」。
 #[test]
 fn status_filter_multi_select_toggles_each_bit() {

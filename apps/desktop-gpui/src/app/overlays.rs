@@ -612,10 +612,52 @@ impl OrbitApp {
             })
             .unwrap_or_else(|| "顶层".to_string());
 
-        // Argus 菜单项：顶层 + 其余项目（排除自身）。
+        // Argus 菜单项：顶层 + 候选项目（排除自身与全部后代，Tauri
+        // `parentFolderCandidates` 同口径；core 会拒绝后代作父，菜单不应给出死选项）。
         let parent_entity = cx.entity().downgrade();
         let self_id = state.id;
         let current_parent = state.parent_uuid.clone();
+        let self_uuid = projects
+            .iter()
+            .find(|project| project.id == self_id)
+            .map(|project| project.uuid.clone());
+        let mut excluded: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Some(root) = self_uuid.as_deref() {
+            excluded.insert(root.to_string());
+            let mut frontier = vec![root.to_string()];
+            while let Some(parent_uuid) = frontier.pop() {
+                for project in &projects {
+                    if project.parent_uuid.as_deref() == Some(parent_uuid.as_str())
+                        && excluded.insert(project.uuid.clone())
+                    {
+                        frontier.push(project.uuid.clone());
+                    }
+                }
+            }
+        }
+        // 候选显示名带祖先路径（"父 / 子"），避免不同层级同名歧义
+        // （Tauri `buildFolderPathLabels`）。
+        let path_labels: std::collections::HashMap<String, String> = projects
+            .iter()
+            .map(|project| {
+                let mut parts = vec![project.title.clone()];
+                let mut cursor = project.parent_uuid.clone();
+                let mut depth = 0;
+                while let Some(uuid) = cursor {
+                    let Some(parent) = projects.iter().find(|parent| parent.uuid == uuid) else {
+                        break;
+                    };
+                    parts.push(parent.title.clone());
+                    cursor = parent.parent_uuid.clone();
+                    depth += 1;
+                    if depth > 32 {
+                        break;
+                    }
+                }
+                parts.reverse();
+                (project.uuid.clone(), parts.join(" / "))
+            })
+            .collect();
         let mut parent_items = Vec::new();
         {
             let top = parent_entity.clone();
@@ -632,25 +674,30 @@ impl OrbitApp {
                     }),
             );
         }
-        for project in projects.iter().filter(|project| project.id != self_id) {
+        for project in projects
+            .iter()
+            .filter(|project| !excluded.contains(&project.uuid))
+        {
             let parent = parent_entity.clone();
             let uuid = project.uuid.clone();
             let checked = current_parent
                 .as_deref()
                 .is_some_and(|current| current == project.uuid);
-            parent_items.push(
-                OrbitMenuItem::new(project.title.clone())
-                    .checked(checked)
-                    .on_click(move |_window, cx| {
-                        let uuid = uuid.clone();
-                        let _ = parent.update(cx, |this, cx| {
-                            if let Some(edit) = this.edit_project.as_mut() {
-                                edit.parent_uuid = Some(uuid.clone());
-                            }
-                            cx.notify();
-                        });
-                    }),
-            );
+            let label = path_labels
+                .get(&project.uuid)
+                .cloned()
+                .unwrap_or_else(|| project.title.clone());
+            parent_items.push(OrbitMenuItem::new(label).checked(checked).on_click(
+                move |_window, cx| {
+                    let uuid = uuid.clone();
+                    let _ = parent.update(cx, |this, cx| {
+                        if let Some(edit) = this.edit_project.as_mut() {
+                            edit.parent_uuid = Some(uuid.clone());
+                        }
+                        cx.notify();
+                    });
+                },
+            ));
         }
 
         let mut card = div()

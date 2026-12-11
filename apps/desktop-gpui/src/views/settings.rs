@@ -46,6 +46,9 @@ use crate::ui::widgets::{self, ButtonKind, icons};
 /// 页面内点击处理器的统一装箱类型（分段选择器需按「选项值」生成处理器）。
 type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// 破坏性确认冷静期：Tauri `DangerousConfirmDialog` 默认 5s 同口径。
+const CONFIRM_HOLD_SECS: u64 = 5;
+
 /// 备份恢复来源：本地列表 / 云端副本 / 用户手选外部文件。
 #[derive(Clone)]
 enum RestoreSource {
@@ -442,6 +445,8 @@ pub struct SettingsPage {
     confirm_rekey: bool,
     /// v1 → v2 升级的破坏性确认态。
     confirm_upgrade: bool,
+    /// 破坏性确认冷静期起点（5s 内确认钮禁用；Tauri DangerousConfirmDialog 同口径）。
+    confirm_hold_started: Option<std::time::Instant>,
     /// 修改同步密码：展开态与旧/新密码输入框。
     sync_change_open: bool,
     sync_old_password: Entity<InputState>,
@@ -655,6 +660,7 @@ impl SettingsPage {
             confirm_bundle_force: false,
             confirm_rekey: false,
             confirm_upgrade: false,
+            confirm_hold_started: None,
             backups: Vec::new(),
             backups_loaded: false,
             cloud_backups: Vec::new(),
@@ -2807,6 +2813,7 @@ impl SettingsPage {
         let data_dir = self.data_dir.clone();
         let handle = self.service.clone();
         self.confirm_rekey = false;
+        self.confirm_hold_started = None;
         self.recovery_busy = true;
         self.sync_message = Some("正在以本机为准重加密云端…".into());
         cx.notify();
@@ -2857,6 +2864,7 @@ impl SettingsPage {
         let data_dir = self.data_dir.clone();
         let handle = self.service.clone();
         self.confirm_upgrade = false;
+        self.confirm_hold_started = None;
         self.sync_message = Some("正在升级到 v2 并重加密云端…".into());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -6831,6 +6839,36 @@ impl SettingsPage {
         card.into_any_element()
     }
 
+    /// 破坏性确认剩余冷静秒数（0 = 可执行）。
+    fn confirm_hold_remaining(&self) -> u64 {
+        self.confirm_hold_started
+            .map(|started| CONFIRM_HOLD_SECS.saturating_sub(started.elapsed().as_secs()))
+            .unwrap_or(0)
+    }
+
+    /// 开启破坏性确认冷静期：确认钮禁用并驱动每秒重绘。
+    fn arm_confirm_hold(&mut self, cx: &mut Context<Self>) {
+        self.confirm_hold_started = Some(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            for _ in 0..(CONFIRM_HOLD_SECS * 4) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        this.confirm_hold_started
+                            .is_some_and(|started| started.elapsed().as_secs() < CONFIRM_HOLD_SECS)
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// 同步分区：配置表单 + 同步密码 + 立即同步。
     fn sync_card(
         &mut self,
@@ -6847,6 +6885,7 @@ impl SettingsPage {
             "已设置同步密码但未解锁：请先输入密码解锁。"
         };
         let current = self.engine_choice.as_str();
+        let hold_remaining = self.confirm_hold_remaining();
         let record_hint = self
             .record
             .as_ref()
@@ -7153,6 +7192,7 @@ impl SettingsPage {
                                 .on_click(cx.listener(
                                     |this, _: &ClickEvent, _window, cx| {
                                         this.confirm_upgrade = true;
+                                        this.arm_confirm_hold(cx);
                                         this.sync_message = Some(
                                             "升级会改用密码确定性派生并全量重加密云端；请先确认同步密码已填。"
                                                 .into(),
@@ -7228,6 +7268,7 @@ impl SettingsPage {
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, _window, cx| {
                                     this.confirm_rekey = true;
+                                    this.arm_confirm_hold(cx);
                                     cx.notify();
                                 },
                             )),
@@ -7258,11 +7299,21 @@ impl SettingsPage {
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
                                             this.confirm_upgrade = false;
+                                            this.confirm_hold_started = None;
                                             cx.notify();
                                         },
                                     )),
                                 )
-                                .child(
+                                .child(if hold_remaining > 0 {
+                                    // 冷静期：禁用确认，显示剩余秒数（Tauri 同口径）。
+                                    widgets::button(
+                                        p,
+                                        "sync-upgrade-hold",
+                                        format!("请阅读后果（{hold_remaining}s）"),
+                                        ButtonKind::Secondary,
+                                    )
+                                    .opacity(0.6)
+                                } else {
                                     widgets::button(
                                         p,
                                         "sync-upgrade-confirm",
@@ -7273,8 +7324,8 @@ impl SettingsPage {
                                         |this, _: &ClickEvent, _window, cx| {
                                             this.upgrade_crypto_v2(cx)
                                         },
-                                    )),
-                                ),
+                                    ))
+                                }),
                         ),
                 )
             })
@@ -7302,11 +7353,20 @@ impl SettingsPage {
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
                                             this.confirm_rekey = false;
+                                            this.confirm_hold_started = None;
                                             cx.notify();
                                         },
                                     )),
                                 )
-                                .child(
+                                .child(if hold_remaining > 0 {
+                                    widgets::button(
+                                        p,
+                                        "sync-rekey-hold",
+                                        format!("请阅读后果（{hold_remaining}s）"),
+                                        ButtonKind::Secondary,
+                                    )
+                                    .opacity(0.6)
+                                } else {
                                     widgets::button(
                                         p,
                                         "sync-rekey-confirm",
@@ -7317,8 +7377,8 @@ impl SettingsPage {
                                         |this, _: &ClickEvent, _window, cx| {
                                             this.rekey_cloud(cx)
                                         },
-                                    )),
-                                ),
+                                    ))
+                                }),
                         ),
                 )
             })
@@ -8115,7 +8175,7 @@ impl SettingsPage {
             .child(info_row(
                 p,
                 "渲染引擎",
-                SharedString::from("GPUI 0.11 · gpui-pre 0.3.14 · GPUI Kit 0.11"),
+                SharedString::from(crate::about_data::ENGINE_LABEL),
                 false,
             ))
             .child(info_row(
@@ -8664,6 +8724,7 @@ impl SettingsPage {
         if !self.recovery_open {
             return None;
         }
+        let hold_remaining = self.confirm_hold_remaining();
         let mut card = div()
             .id("sync-recovery-card")
             .w(px(520.))
@@ -8884,6 +8945,7 @@ impl SettingsPage {
                     widgets::button(p, "recovery-rekey", "以本机为准", ButtonKind::DangerGhost)
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.confirm_rekey = true;
+                            this.arm_confirm_hold(cx);
                             cx.notify();
                         })),
                 ),
@@ -8916,11 +8978,20 @@ impl SettingsPage {
                                 .on_click(cx.listener(
                                     |this, _: &ClickEvent, _window, cx| {
                                         this.confirm_rekey = false;
+                                        this.confirm_hold_started = None;
                                         cx.notify();
                                     },
                                 )),
                             )
-                            .child(
+                            .child(if hold_remaining > 0 {
+                                widgets::button(
+                                    p,
+                                    "recovery-rekey-hold",
+                                    format!("请阅读后果（{hold_remaining}s）"),
+                                    ButtonKind::Secondary,
+                                )
+                                .opacity(0.6)
+                            } else {
                                 widgets::button(
                                     p,
                                     "recovery-rekey-confirm",
@@ -8933,8 +9004,8 @@ impl SettingsPage {
                                             this.rekey_cloud(cx)
                                         }
                                     },
-                                )),
-                            ),
+                                ))
+                            }),
                     ),
             );
         }
