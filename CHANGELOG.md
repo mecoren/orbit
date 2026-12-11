@@ -38,8 +38,14 @@
 - **性能**：详情任务借用 + 选项源 `Rc`、`Rc<StatsData>`、表格选中惰性复制、
   周回顾剩余计数 O(1)、隐藏窗口轮询降频 1s、启动 WinRT 清理投后台；
   N3（谓词下推单趟）与 N4（侧栏后代计数快照预算）已关闭，N2 等 P2 长尾登记下一轮。
-- **工程门禁**：GPUI CI 纳入 lib 单测（`cargo test --lib --test pure_logic`）；
-  安装包 smoke 转硬门禁并覆盖 install → `/UPDATE` → uninstall，本机实跑三条路径退出码均 0。
+- **工程门禁**：GPUI CI 纳入 lib 单测（`cargo test --lib --test pure_logic`）与无头交互
+  测试（`tests/ui_behavior.rs`，Enter/Space 走同一 `on_click`）；安装包 smoke 转硬门禁并
+  覆盖 install → `/UPDATE` → uninstall，本机实跑三条路径退出码均 0。
+- **跨平台运行时**：macOS LaunchAgent / Linux XDG 自启、Keychain / Secret Service 钥匙串、
+  `global-hotkey` 全局热键（Linux X11）、非 Windows 托盘显示、macOS `.app.tar.gz` 与
+  Linux AppImage 更新安装；新增 `gpui-shell-unix` 三平台编译/测试 job。
+- **三平台发布链**：`gpui-macos` / `gpui-linux` 打包 job 与 macOS `.app`、Linux AppImage
+  产物；`latest-gpui.json` 增加 `darwin-aarch64(-app)`、`linux-x86_64(-appimage)` 键。
 
 ### 新增：Rune 桌面壳可运行版（apps/desktop-rune，2026-12-11）
 

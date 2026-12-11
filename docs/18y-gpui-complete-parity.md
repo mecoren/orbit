@@ -150,6 +150,7 @@
 | Y4 预 | `0da5e65` / `f2f018f` / `59bba0e` / `a592120` / `097fcf1` | P9/P15、P8、P14（归档切片）、P7（纯字段跳过）、P3（时间轴缓存） |
 | Y4 | `3544bf81` | N1/N5/P5/P17/P19 + P16/P20 + N6/N7：详情借用与 Rc 选项源、统计 Rc 缓存、表格选中惰性复制、隐藏降频 1s、WinRT 后台清理、周回顾 O(1)、属性菜单懒建；B5/B7/B9 页面入场/搜索提示/选中条随批 |
 | Y4 续 | `6e25120e` / `f390bad9` | N3 谓词下推、N4 侧栏计数预算；CI 纳入 lib 单测；安装包 install/update/uninstall smoke 转硬门禁并本机实跑 |
+| Y4 续 2 | `9e1220eb` / `42ddb99a` / `14d84fe3` / `422ee14e` | macOS/Linux 运行时（自启/钥匙串/热键/托盘/更新）、`gpui-shell-unix` 三平台编译、macOS .app / Linux AppImage 发布链、无头交互测试骨架 |
 | Y5 | 本批 | `check` 0、`fmt --check` 0、`pure_logic` 85/85、geometry ×2、截图 63/63；性能/安装包按 §6.3/§6.4 原因未复采/未重建 |
 | Y6 | 本批 | 18x §2.3 回填、AGENTS/CHANGELOG 同步、合入 main（未 push origin，留给用户/并发会话统一推送） |
 
@@ -163,6 +164,8 @@
 | `build_gpui.bat check`（本批终态） | 0（5.68s，无 warning；修复 2 处 `'static` 借用后复跑） |
 | `cargo fmt --check` | 0 |
 | `pure_logic` | **85 passed / 0 failed**（3.91s；`cargo test --test pure_logic -j 4`） |
+| `ui_behavior`（无头） | **1 passed / 0 failed**（连续两次）：真实建窗/绘制/聚焦，派发 Enter/Space KeyUp 各触发一次 `on_click`，普通字母不触发 |
+| Linux 全目标编译（WSL） | `cargo check --all-targets` **EXIT=0**（Ubuntu 24.04 / Rust 1.100；仅 5 个死代码警告）。修复 `build.rs` 无条件引用 `winresource`、非 Windows `activate_existing_window` 缺失、`gpui-pre` dev-dep 未关默认特性三处 |
 | 仓库同步 | HEAD `335e90f`，`origin/main..HEAD` 与 `HEAD..origin/main` 均为空 |
 | Argus 参考版本 | HEAD `0d297bd0`；gpui-kit `=0.12.0`；vendor `gpui-pre 0.3.15` |
 
@@ -170,6 +173,10 @@
 > 且宿主同时段有多个会话构建，OpenSSL/SQLCipher 全量重建成为长尾；验证按
 > `check → pure_logic → 几何/截图` 顺序推进，release/安装包视环境余量复建，
 > 未跑项在对应小节注明原因，不伪造数据。
+>
+> **跨平台验证（2026-12-11 续批 2）**：macOS/Linux 运行时与打包已接线，新增
+> `gpui-shell-unix`（Ubuntu 22.04 + macOS）编译/测试 job；`gpui/**` 分支 push 触发 CI。
+> 结果以 GitHub Actions 为准（私有仓库，本机无 gh token 时无法读取日志）。
 
 ### 6.2 几何与截图
 

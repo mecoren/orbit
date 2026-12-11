@@ -39,7 +39,10 @@ pub fn set_window_visible(window: &mut gpui_kit::Window, visible: bool) {
 
 #[cfg(not(target_os = "windows"))]
 pub fn set_window_visible(window: &mut gpui_kit::Window, visible: bool) {
-    if !visible {
+    // GPUI 未暴露跨平台 hide/show：隐藏退最小化，显示时重新激活并置前。
+    if visible {
+        window.activate_window();
+    } else {
         window.minimize_window();
     }
 }

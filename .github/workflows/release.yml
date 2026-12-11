@@ -405,9 +405,127 @@ jobs:
           SETUP="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x64-setup.exe"
           gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
 
+  # ────────────────────────────────────────────────────────────────────────
+  # GPUI macOS / Linux：与 Windows 同一条独立更新通道。产物格式与
+  # updater 的 platform_keys 一一对应（.app.tar.gz / .AppImage）。
+  # ────────────────────────────────────────────────────────────────────────
+  gpui-macos:
+    name: gpui macos app
+    needs: [audit, ci]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: macos-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: 安装依赖（Tauri signer）
+        run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+      - name: 构建 GPUI release
+        working-directory: apps/desktop-gpui
+        run: cargo build --release --locked
+      - name: 打包 .app / .app.tar.gz
+        working-directory: apps/desktop-gpui
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VERSION="$VER" bash scripts/package-macos.sh
+      - name: 签名（minisign）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
+          ASSET="$(pwd)/apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_${ARCH}.app.tar.gz"
+          pnpm --filter orbit tauri signer sign "$ASSET"
+          test -s "${ASSET}.sig"
+      - name: 上传 macOS 包与签名
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
+          ASSET="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_${ARCH}.app.tar.gz"
+          gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
+
+  gpui-linux:
+    name: gpui linux appimage
+    needs: [audit, ci]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: 安装依赖（Tauri signer）
+        run: pnpm install --frozen-lockfile
+      - name: 安装 Linux 系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libfontconfig1-dev libfuse2
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+      - name: 构建 GPUI release
+        working-directory: apps/desktop-gpui
+        run: cargo build --release --locked
+      - name: 打包 AppImage
+        working-directory: apps/desktop-gpui
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VERSION="$VER" bash scripts/package-linux.sh
+      - name: 签名（minisign）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ASSET="$(pwd)/apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x86_64.AppImage"
+          pnpm --filter orbit tauri signer sign "$ASSET"
+          test -s "${ASSET}.sig"
+      - name: 上传 Linux 包与签名
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ASSET="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x86_64.AppImage"
+          gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
+
   publish-gpui-manifest:
     name: 生成 GPUI 更新清单 latest-gpui.json
-    needs: [gpui-windows]
+    needs: [gpui-windows, gpui-macos, gpui-linux]
     if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
     runs-on: ubuntu-latest
     permissions:
@@ -422,19 +540,32 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           VER=$(node -p "require('./apps/desktop/package.json').version")
-          ASSET="Orbit-GPUI_${VER}_x64-setup.exe"
+          WIN="Orbit-GPUI_${VER}_x64-setup.exe"
+          MAC="Orbit-GPUI_${VER}_aarch64.app.tar.gz"
+          LNX="Orbit-GPUI_${VER}_x86_64.AppImage"
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          API="repos/{owner}/{repo}"
           TMP=$(mktemp -d)
-          gh release download "$TAG" --pattern "${ASSET}.sig" --dir "$TMP"
-          SIG=$(tr -d '[:space:]' < "$TMP/${ASSET}.sig")
-          jq -n --arg v "$VER" --arg s "$SIG" --arg u "${BASE}/${ASSET}" \
+          for asset in "$WIN" "$MAC" "$LNX"; do
+            gh release download "$TAG" --pattern "${asset}.sig" --dir "$TMP"
+          done
+          WSIG=$(tr -d '[:space:]' < "$TMP/${WIN}.sig")
+          MSIG=$(tr -d '[:space:]' < "$TMP/${MAC}.sig")
+          LSIG=$(tr -d '[:space:]' < "$TMP/${LNX}.sig")
+          jq -n \
+            --arg v "$VER" \
+            --arg ws "$WSIG" --arg wu "${BASE}/${WIN}" \
+            --arg ms "$MSIG" --arg mu "${BASE}/${MAC}" \
+            --arg ls "$LSIG" --arg lu "${BASE}/${LNX}" \
             '{ version: $v,
                notes: "更多细节见 CHANGELOG.md（仓库根目录）。",
                pub_date: (now | strftime("%Y-%m-%dT%H:%M:%S.000Z")),
                platforms: {
-                 "windows-x86_64": { signature: $s, url: $u },
-                 "windows-x86_64-nsis": { signature: $s, url: $u }
+                 "windows-x86_64": { signature: $ws, url: $wu },
+                 "windows-x86_64-nsis": { signature: $ws, url: $wu },
+                 "darwin-aarch64-app": { signature: $ms, url: $mu },
+                 "darwin-aarch64": { signature: $ms, url: $mu },
+                 "linux-x86_64-appimage": { signature: $ls, url: $lu },
+                 "linux-x86_64": { signature: $ls, url: $lu }
                } }' > latest-gpui.json
           gh release upload "$TAG" latest-gpui.json --clobber
 
