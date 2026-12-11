@@ -164,9 +164,9 @@
 | `build_gpui.bat check`（开工基线） | 0（11.84s） |
 | `build_gpui.bat check`（本批终态） | 0（5.68s，无 warning；修复 2 处 `'static` 借用后复跑） |
 | `cargo fmt --check` | 0 |
-| `pure_logic` | **85 passed / 0 failed**（3.91s；`cargo test --test pure_logic -j 4`） |
-| `ui_behavior`（无头） | **1 passed / 0 failed**（连续两次）：真实建窗/绘制/聚焦，派发 Enter/Space KeyUp 各触发一次 `on_click`，普通字母不触发 |
-| Linux 全目标编译（WSL） | `cargo check --all-targets` **EXIT=0**（Ubuntu 24.04 / Rust 1.100；仅 5 个死代码警告）。修复 `build.rs` 无条件引用 `winresource`、非 Windows `activate_existing_window` 缺失、`gpui-pre` dev-dep 未关默认特性三处 |
+| `pure_logic`（Linux/Windows） | **89 passed / 0 failed**（Linux 1.83s；85 + 光标/撤销/快捷键 4 例）。CI 只跑此集成测试 |
+| `ui_behavior`（无头，本机） | **1 passed / 0 failed**（连续两次）：真实建窗/绘制/聚焦，派发 Enter/Space KeyUp 各触发一次 `on_click`，普通字母不触发。`--features ui-test` 才编译（test-support 会重编整套 gpui，不进 CI） |
+| Linux 编译（WSL） | `cargo check --bins --examples` **0 warning**；`cargo test --test pure_logic --no-run` 2m37s、**89 passed**。`--all-targets` 的 lib test 触发 `gpui_pre_macros` 宏展开超栈/病态慢，已改为 CI 不编译 lib test；此前修复 `build.rs` 无条件 `winresource`、非 Windows `activate_existing_window`、`gpui-pre` 默认特性三处 |
 | 仓库同步 | HEAD `335e90f`，`origin/main..HEAD` 与 `HEAD..origin/main` 均为空 |
 | Argus 参考版本 | HEAD `0d297bd0`；gpui-kit `=0.12.0`；vendor `gpui-pre 0.3.15` |
 
@@ -220,9 +220,9 @@
 
 | # | 项 | 当前状态 | 完成判据 |
 | --- | --- | --- | --- |
-| R1 | 行为测试到 Tauri 同档 | 已建 `tests/ui_behavior.rs` 无头骨架（按钮 Enter/Space 1 例）+ 85 pure_logic；列表/看板/表格/日历/详情/设置/同步/撤销的交互链尚未逐条覆盖 | 八条链各有可回归用例，CI 三平台跑通 |
+| R1 | 行为测试到 Tauri 同档 | 🟡 `pure_logic` 89 例（含光标/撤销/快捷键）+ `ui_behavior` 无头 1 例（`--features ui-test`，本机）；列表/看板/表格/日历/详情/设置/同步/撤销八条链未逐条覆盖 | 八条链各有可回归用例，CI 三平台跑通；无头套件在 CI 可控成本内 |
 | R2 | N2 行模型增量 patch | 未做；乐观写仍靠 `snapshot_rev` 触发 rows/table 全量重建 | 字段写行级 patch，排序键不变跳过 sort；20k/50k 同数据集 A/B 不退化 |
 | R3 | 20k/50k 性能复采 | 未做；需 release exe + `perf-20k`/`perf-50k` 种子 | release 首帧中位/WS/p95 达 18x 阈值 |
 | R4 | macOS/Linux 真机与发布链 | 代码接入；Linux `cargo check --all-targets` 经 WSL EXIT=0；macOS 待 CI；`gpui-macos`/`gpui-linux` 首次 tag 构建未跑 | `gpui-shell-unix` 双平台绿 + 三平台安装/升级/卸载实跑 |
-| R5 | app.rs 单体拆分 | 🟡 已从 17,318 拆到 **8,987 行（-48%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row 共 11 个模块；跨壳 parity 门禁未建 | 继续拆 menus/kanban/state/write ops 至 <5k；geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
+| R5 | app.rs 单体拆分 | 🟡 已从 17,318 拆到 **8,165 行（-53%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row/kanban_view 共 12 个模块；跨壳 parity 门禁未建 | 继续拆 menus/state/write ops 至 <5k；geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
 | R6 | `latest-gpui.json` 应用内更新实跑 | 安装器路径已实跑；应用内「检查→下载→验签→安装」未在签名 Release 上跑 | 真机完成一次跨版本升级并保留用户数据 |
