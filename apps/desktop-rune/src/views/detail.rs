@@ -27,7 +27,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .filter(|data| data.task_id == id)
         .and_then(|data| data.detail.as_ref());
     let Some(detail) = detail else {
-        return loading_panel(p, s.detail_loading);
+        return loading_panel(s, p, s.detail_loading);
     };
     let task = &detail.task;
     let done = task.done != 0;
@@ -135,22 +135,26 @@ fn empty_panel(p: &Palette) -> El {
         .fill(p.card())
 }
 
-fn loading_panel(p: &Palette, loading: bool) -> El {
-    col()
+fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
+    let mut panel = col()
         .key("detail-loading")
         .w(DETAILS_WIDTH)
         .h_full()
         .fill(p.card())
-        .center()
-        .child(
-            text(if loading {
-                "正在装载详情…"
-            } else {
-                "选择一条任务查看详情"
-            })
-            .font(theme::TEXT_SMALL)
-            .color(p.faint),
-        )
+        .gap(SPACE_MD)
+        .center();
+    if loading {
+        panel = panel
+            .child(widgets::ring_spinner(p, s.anim_t, 22.0))
+            .child(text("正在装载详情…").font(theme::TEXT_SMALL).color(p.faint));
+    } else {
+        panel = panel.child(
+            text("选择一条任务查看详情")
+                .font(theme::TEXT_SMALL)
+                .color(p.faint),
+        );
+    }
+    panel
 }
 
 fn properties(

@@ -754,6 +754,53 @@ mod tests {
         assert!(rt.find("unlock-page").is_some());
     }
 
+    /// `?` 快捷键手册弹层：列表与关闭路径。
+    #[test]
+    fn shortcut_help_modal_renders() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.shortcut_help_open = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in ["shortcut-help", "shortcut-help-list"] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        rt.update(|s, _| s.shortcut_help_open = false);
+        rt.frame(0.0);
+        assert!(rt.find("shortcut-help").is_none());
+    }
+
+    /// Shift 区间多选：从光标锚点按可见行序扩选。
+    #[test]
+    fn shift_range_selects_multiple_rows() {
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![
+                task_item(1, "甲", 0),
+                task_item(2, "乙", 0),
+                task_item(3, "丙", 0),
+            ],
+            all: 3,
+            undone: 3,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| s.move_cursor_shift(0, tx));
+        rt.update(|s, tx| s.move_cursor_shift(1, tx));
+        assert!(rt.state.multi_mode);
+        assert!(
+            rt.state.multi.len() >= 2,
+            "至少两行被选中: {:?}",
+            rt.state.multi
+        );
+    }
+
     /// 视图布局偏好：写 rune_settings.json 后原样读回（R-20）。
     #[test]
     fn layout_prefs_roundtrip() {

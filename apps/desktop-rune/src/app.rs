@@ -84,6 +84,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.csv_import.open {
         root = root.child(views::dialogs::csv_import_modal(s, &p));
     }
+    if s.shortcut_help_open {
+        root = root.child(shortcut_help_modal(&p));
+    }
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }
@@ -1516,6 +1519,66 @@ fn boot_failed_page(p: &Palette, error: &str) -> El {
                     .font(theme::TEXT_CAPTION)
                     .color(p.muted)
                     .wrap(),
+            ),
+    )
+}
+
+/// `?` 快捷键手册：只读列表（30 行走廊），Esc / ? 关闭。
+fn shortcut_help_modal(p: &Palette) -> El {
+    let rows = [
+        ("Ctrl+N", "新建任务"),
+        ("Ctrl+K", "命令面板"),
+        ("Ctrl+P", "命令面板"),
+        ("Ctrl+F", "搜索"),
+        ("Ctrl+Z", "撤销删除"),
+        ("Ctrl+1..8", "快捷视图"),
+        ("Ctrl+Tab", "切换主视图"),
+        ("Ctrl+Shift+M", "多选模式"),
+        ("↑ / ↓ / j / k", "列表光标"),
+        ("Shift+↑/↓", "区间多选"),
+        ("PgUp / PgDn / Home / End", "翻页与首尾"),
+        ("Enter / Space", "打开详情 / 勾选多选"),
+        ("x", "多选选中当前行"),
+        ("Delete", "删除（可撤销）"),
+        ("Esc", "关闭浮层 / 返回"),
+        ("?", "本手册"),
+    ];
+    let mut list = col().key("shortcut-help-list").w_full().gap(0.0);
+    for (keys, label) in rows {
+        list = list.child(
+            row()
+                .w_full()
+                .h(28.0)
+                .gap(SPACE_MD)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(widgets::kbd(p, keys))
+                .child(text(label).font(theme::TEXT_SMALL).color(p.ink).grow(1.0)),
+        );
+    }
+    views::dialogs::modal_root(
+        p,
+        "shortcut-help",
+        |s: &mut State| s.shortcut_help_open = false,
+        col()
+            .w(520.0)
+            .max_h(560.0)
+            .padding(SPACE_XXL)
+            .gap(SPACE_MD)
+            .child(text("快捷键").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+            .child(
+                text("输入框聚焦时文本键优先给输入层；弹层打开时 Esc 先关弹层。")
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted),
+            )
+            .child(
+                col()
+                    .key("shortcut-help-scroll")
+                    .w_full()
+                    .max_h(420.0)
+                    .scroll(rune::ScrollSpec::default())
+                    .scroll_bar_styled(widgets::scroll_style(p))
+                    .child(list),
             ),
     )
 }

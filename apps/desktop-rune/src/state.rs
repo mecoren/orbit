@@ -494,6 +494,10 @@ pub struct State {
     pub search_results: Option<orbit_core::api::business_api::GlobalSearchResult>,
     pub search_selected: usize,
     pub search_generation: u64,
+    /// 搜索防抖（150ms；输入停顿后才发起全量搜索，F15）。
+    pub search_pending: Option<std::time::Instant>,
+    /// 单调动画秒（spinner 等连续动画的相位源；poll 每帧更新）。
+    pub anim_t: f64,
     pub quick_add: TextEdit,
     pub password: TextEdit,
     /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务。
@@ -632,6 +636,8 @@ pub struct State {
     pub table_resizing: Option<(u8, f32)>,
     pub settings_section: u8,
     pub palette_open: bool,
+    /// `?` 快捷键手册弹层。
+    pub shortcut_help_open: bool,
     pub palette_query: TextEdit,
     pub palette_selected: usize,
     /// 应用内浮层菜单请求（`App::in_window_popup_menus` 路由后由根视图渲染）。
@@ -653,6 +659,8 @@ pub struct State {
     pub selected: Option<i64>,
     /// 键盘光标（列表/表格/看板的当前任务，j/k 与方向键移动）。
     pub cursor: Option<i64>,
+    /// Shift 区间选择锚点（普通移动时清空）。
+    pub cursor_anchor: Option<i64>,
     pub detail_open: bool,
     pub error: Option<String>,
     pub busy: bool,
@@ -696,6 +704,8 @@ impl Default for State {
             search_results: None,
             search_selected: 0,
             search_generation: 0,
+            search_pending: None,
+            anim_t: 0.0,
             quick_add: TextEdit::new(""),
             password: TextEdit::new(""),
             create_open: false,
@@ -814,6 +824,7 @@ impl Default for State {
             table_resizing: None,
             settings_section: 0,
             palette_open: false,
+            shortcut_help_open: false,
             palette_query: TextEdit::new(""),
             palette_selected: 0,
             popup: None,
@@ -830,6 +841,7 @@ impl Default for State {
             visible_done: 0,
             selected: None,
             cursor: None,
+            cursor_anchor: None,
             detail_open: false,
             error: None,
             busy: false,
@@ -1027,6 +1039,47 @@ impl State {
             y += ROW_HEIGHT;
         }
         tx.scroll_to_y_f64("list-scroll", (y - 120.0).max(0.0) as f64);
+    }
+
+    /// Shift + 方向键：从锚点按可见行序扩选（多选模式自动开启）。
+    pub fn move_cursor_shift(&mut self, delta: i32, tx: &mut rune::Tx) {
+        if self.cursor_anchor.is_none() {
+            self.cursor_anchor = self.cursor;
+        }
+        let anchor = self.cursor_anchor.or(self.cursor);
+        self.move_cursor(delta, tx);
+        let anchor = anchor.or(self.cursor);
+        self.cursor_anchor = anchor;
+        let Some(anchor) = anchor else {
+            return;
+        };
+        let ids: Vec<i64> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => self.task_refs.get(*index).map(|task| task.id),
+                ListRow::Header { .. } => None,
+            })
+            .collect();
+        let Some(start) = ids.iter().position(|id| *id == anchor) else {
+            return;
+        };
+        let Some(end) = self
+            .cursor
+            .and_then(|id| ids.iter().position(|candidate| *candidate == id))
+        else {
+            return;
+        };
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        self.multi_mode = true;
+        self.multi.clear();
+        for id in &ids[low..=high] {
+            self.multi.insert(*id);
+        }
     }
 
     /// Enter/Space：多选模式切换选中，否则打开详情。
@@ -2609,7 +2662,22 @@ impl State {
     // ── 全局搜索 ────────────────────────────────────────────────────────────
 
     /// 标题栏搜索变化：非空则打开结果面板并发起一次后台搜索。
+    /// 输入变化：150ms 防抖后再发请求（面板立即展开，结果更新延后）。
     pub fn update_search(&mut self) {
+        let keyword = self.search.text.trim().to_string();
+        if keyword.is_empty() {
+            self.close_search();
+            return;
+        }
+        self.search_open = true;
+        self.search_pending = Some(std::time::Instant::now());
+    }
+
+    /// 立即执行挂起的搜索（Enter / 防抖到期）。
+    pub fn flush_search(&mut self) {
+        let Some(_) = self.search_pending.take() else {
+            return;
+        };
         let keyword = self.search.text.trim().to_string();
         if keyword.is_empty() {
             self.close_search();
@@ -2654,6 +2722,7 @@ impl State {
     }
 
     pub fn close_search(&mut self) {
+        self.search_pending = None;
         self.search_open = false;
         self.search_results = None;
         self.search_selected = 0;
@@ -5562,6 +5631,12 @@ impl State {
 /// 键盘快捷键：命令面板 / 快速添加 / 全局搜索 / 视图切换 / Esc。
 pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     use rune::Key;
+    if s.shortcut_help_open {
+        if ev.key == Key::Escape || matches!(&ev.key, Key::Text(text) if text == "?") {
+            s.shortcut_help_open = false;
+        }
+        return true;
+    }
     if s.label_editor.open {
         if ev.key == Key::Escape {
             s.close_label_manager();
@@ -5597,6 +5672,22 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return false;
     }
+    // 全局：`?` 打开快捷键手册；Ctrl+Tab 循环主视图。
+    if let Key::Text(text) = &ev.key
+        && text == "?"
+    {
+        s.shortcut_help_open = true;
+        return true;
+    }
+    if ev.key == Key::Tab && ev.mods.ctrl {
+        let current = ViewMode::ALL
+            .iter()
+            .position(|mode| *mode == s.view_mode)
+            .unwrap_or(0);
+        s.view_mode = ViewMode::ALL[(current + 1) % ViewMode::ALL.len()];
+        s.page = Page::Todo;
+        return true;
+    }
     if s.palette_open {
         match ev.key {
             Key::Escape => {
@@ -5625,6 +5716,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
                 return true;
             }
             Key::Enter => {
+                s.flush_search();
                 s.activate_search();
                 return true;
             }
@@ -5642,37 +5734,48 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     // 列表键盘导航（输入框聚焦时文本键先被输入层消费，不会误触）。
     if s.page == Page::Todo && !s.detail_open {
         let plain = !ev.mods.cmd && !ev.mods.alt && !ev.mods.ctrl;
+        let shift = ev.mods.shift;
+        if !shift {
+            s.cursor_anchor = None;
+        }
+        let move_by = |s: &mut State, delta: i32, tx: &mut rune::Tx| {
+            if shift {
+                s.move_cursor_shift(delta, tx);
+            } else {
+                s.move_cursor(delta, tx);
+            }
+        };
         match &ev.key {
             Key::Down => {
-                s.move_cursor(1, tx);
+                move_by(s, 1, tx);
                 return true;
             }
             Key::Up => {
-                s.move_cursor(-1, tx);
+                move_by(s, -1, tx);
                 return true;
             }
             Key::PageDown => {
-                s.move_cursor(10, tx);
+                move_by(s, 10, tx);
                 return true;
             }
             Key::PageUp => {
-                s.move_cursor(-10, tx);
+                move_by(s, -10, tx);
                 return true;
             }
             Key::Home => {
-                s.move_cursor(-10_000, tx);
+                move_by(s, -10_000, tx);
                 return true;
             }
             Key::End => {
-                s.move_cursor(10_000, tx);
+                move_by(s, 10_000, tx);
                 return true;
             }
             Key::Text(text) if plain && text == "j" => {
-                s.move_cursor(1, tx);
+                move_by(s, 1, tx);
                 return true;
             }
             Key::Text(text) if plain && text == "k" => {
-                s.move_cursor(-1, tx);
+                move_by(s, -1, tx);
                 return true;
             }
             Key::Text(text) if plain && text == "x" => {
@@ -5854,6 +5957,22 @@ pub fn setup(s: &mut State, waker: Waker) {
 /// 每帧消费后台消息；返回 true 时 Rune 会重新提交视图。
 pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
+    s.anim_t = t;
+    // 加载期连续动画（环形 spinner）：每帧重提交。
+    if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {
+        tx.request_poll();
+        changed = true;
+    }
+    // 搜索防抖：输入停顿 150ms 后发起查询。
+    if s.search_pending.is_some() {
+        if s.search_pending
+            .is_some_and(|started| started.elapsed() >= std::time::Duration::from_millis(150))
+        {
+            s.flush_search();
+        } else {
+            tx.request_poll();
+        }
+    }
     if crate::QUICK_ADD_REQUEST.swap(false, Ordering::SeqCst) {
         tx.focus("quick-add-input", false);
         tx.request_poll();

@@ -331,6 +331,28 @@ pub fn meta(p: &Palette, ic: &'static Icon, value: impl Into<String>) -> El {
         )
 }
 
+/// 环形加载指示：12 点圆环，按时间旋转并逐点衰减透明度（F19）。
+///
+/// 调用方传单调秒（`State::anim_t`）；宿主在加载期应 `tx.request_poll()` 驱动。
+pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
+    let dots = 12usize;
+    let radius = size / 2.0 - 1.5;
+    let mut ring = el().size(size, size);
+    let phase = (t * 1.6).rem_euclid(1.0);
+    for index in 0..dots {
+        let angle = index as f64 / dots as f64 * std::f64::consts::TAU;
+        let x = size / 2.0 + (angle.cos() as f32) * radius - 1.5;
+        let y = size / 2.0 + (angle.sin() as f32) * radius - 1.5;
+        let distance = (index as f64 / dots as f64 - phase).rem_euclid(1.0);
+        let alpha = 0.15 + 0.85 * (1.0 - distance) as f32;
+        ring = ring.child(el().absolute(x, y).size(3.0, 3.0).radius(1.5).fill(Color {
+            a: alpha,
+            ..p.accent
+        }));
+    }
+    ring
+}
+
 /// 空态：图标 36 + 标题 13 SEMIBOLD + 说明 12 muted，垂直居中。
 pub fn empty_state(
     p: &Palette,
