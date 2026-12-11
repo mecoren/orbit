@@ -164,6 +164,7 @@
 | `build_gpui.bat check`（本批终态） | 0（5.68s，无 warning；修复 2 处 `'static` 借用后复跑） |
 | `cargo fmt --check` | 0 |
 | `pure_logic` | **85 passed / 0 failed**（3.91s；`cargo test --test pure_logic -j 4`） |
+| `ui_behavior`（无头） | **1 passed / 0 failed**：真实建窗/绘制/聚焦，派发 Enter/Space KeyUp 各触发一次 `on_click`，普通字母不触发 |
 | 仓库同步 | HEAD `335e90f`，`origin/main..HEAD` 与 `HEAD..origin/main` 均为空 |
 | Argus 参考版本 | HEAD `0d297bd0`；gpui-kit `=0.12.0`；vendor `gpui-pre 0.3.15` |
 
