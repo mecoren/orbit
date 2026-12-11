@@ -359,10 +359,22 @@ impl OrbitApp {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let items = this.page_more_items(&p, entity.clone());
                 let host = this.menu_host.clone();
+                // 状态筛选多选：子项 keep_open，点击后按最新 status_filter 重建
+                // 勾选态与父项文案（Tauri `onSelect preventDefault` 同口径）。
+                let rebuild_app = entity.clone();
+                let rebuild = std::rc::Rc::new(
+                    move |_window: &mut Window, cx: &mut App| -> Vec<OrbitMenuItem> {
+                        let Some(app) = rebuild_app.upgrade() else {
+                            return Vec::new();
+                        };
+                        app.update(cx, |app, _cx| app.page_more_items(&p, rebuild_app.clone()))
+                    },
+                );
                 host.update(cx, |host, cx| {
-                    host.open(
+                    host.open_with_rebuild(
                         crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items,
+                        rebuild,
                         window,
                         cx,
                     )
@@ -517,6 +529,7 @@ impl OrbitApp {
         let mut status_items = vec![
             OrbitMenuItem::new("不限")
                 .checked(status_current == 0)
+                .keep_open()
                 .on_click({
                     let status = entity.clone();
                     move |_window, cx| {
@@ -529,11 +542,12 @@ impl OrbitApp {
                 }),
         ];
         for value in 0..3u8 {
-            let next = status_current ^ status_bit(value);
+            let next = logic::toggle_status_filter(status_current, value);
             let status = entity.clone();
             status_items.push(
                 OrbitMenuItem::new(status_label(value))
                     .checked(status_current & status_bit(value) != 0)
+                    .keep_open()
                     .on_click(move |_window, cx| {
                         let _ = status.update(cx, |this, cx| {
                             this.status_filter = next;

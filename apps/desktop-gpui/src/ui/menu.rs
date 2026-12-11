@@ -101,6 +101,9 @@ pub struct MenuItem {
     children: Vec<MenuItem>,
     icon_row: Vec<MenuIconButton>,
     action: Option<MenuAction>,
+    /// 选中后不收起：动作执行完按 `MenuHost` 的重建回调刷新勾选/父项文案
+    /// （Tauri 多选子菜单 `onSelect preventDefault` 同口径）。
+    keep_open: bool,
 }
 
 impl MenuItem {
@@ -117,6 +120,7 @@ impl MenuItem {
             children: Vec::new(),
             icon_row: Vec::new(),
             action: None,
+            keep_open: false,
         }
     }
 
@@ -133,6 +137,7 @@ impl MenuItem {
             children: Vec::new(),
             icon_row: Vec::new(),
             action: None,
+            keep_open: false,
         }
     }
 
@@ -186,7 +191,16 @@ impl MenuItem {
         self.action = Some(Rc::new(action));
         self
     }
+
+    /// 选中后保持菜单展开；配套 [`MenuHost::open_with_rebuild`] 刷新勾选态。
+    pub fn keep_open(mut self) -> Self {
+        self.keep_open = true;
+        self
+    }
 }
+
+/// 菜单条目重建回调：`keep_open` 动作执行后按最新 App 状态重新生成 items。
+pub type MenuRebuild = Rc<dyn Fn(&mut Window, &mut App) -> Vec<MenuItem>>;
 
 /// 菜单项累积器：让旧 PopupMenu 风格的 `menu = menu.item(..)` 构建代码
 /// 可以原样迁移，最后 `into_vec()` 交给 MenuHost。
@@ -413,6 +427,8 @@ struct MenuState {
     previous_focus: Option<FocusHandle>,
     /// 关闭时回调（打开新菜单时也会先清掉旧菜单的钩子）。
     on_close: Option<MenuClose>,
+    /// `keep_open` 条目的重建回调（无则动作后只保持展开、勾选态不刷新）。
+    rebuild: Option<MenuRebuild>,
 }
 
 /// 全局菜单宿主句柄：视图实体（详情/新建）通过 `open_global` 打开同一个 overlay。
@@ -476,7 +492,7 @@ impl MenuHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_with_close(anchor, items, None, window, cx);
+        self.open_inner(anchor, items, None, None, window, cx);
     }
 
     /// 同 [`Self::open`]，并在菜单关闭（选中/点外/Esc）时回调 `on_close`。
@@ -485,6 +501,31 @@ impl MenuHost {
         anchor: MenuAnchor,
         items: Vec<MenuItem>,
         on_close: Option<MenuClose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_inner(anchor, items, on_close, None, window, cx);
+    }
+
+    /// 同 [`Self::open`]，并为 `keep_open` 条目提供重建回调：动作执行后按最新
+    /// 状态重建条目（勾选/父项文案即时同步）。
+    pub fn open_with_rebuild(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<MenuItem>,
+        rebuild: MenuRebuild,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_inner(anchor, items, None, Some(rebuild), window, cx);
+    }
+
+    fn open_inner(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<MenuItem>,
+        on_close: Option<MenuClose>,
+        rebuild: Option<MenuRebuild>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -564,6 +605,7 @@ impl MenuHost {
             scroll: ScrollHandle::new(),
             previous_focus: window.focused(cx),
             on_close,
+            rebuild,
         });
         self.focus.focus(window, cx);
         cx.notify();
@@ -597,9 +639,17 @@ impl MenuHost {
             return;
         }
         let action = item.action.clone();
-        self.close(window, cx);
-        if let Some(action) = action {
-            action(window, cx);
+        let keep_open = item.keep_open;
+        if keep_open {
+            if let Some(action) = action {
+                action(window, cx);
+            }
+            self.rebuild_items(window, cx);
+        } else {
+            self.close(window, cx);
+            if let Some(action) = action {
+                action(window, cx);
+            }
         }
     }
 
@@ -621,10 +671,72 @@ impl MenuHost {
             return;
         }
         let action = item.action.clone();
-        self.close(window, cx);
-        if let Some(action) = action {
-            action(window, cx);
+        let keep_open = item.keep_open;
+        if keep_open {
+            if let Some(action) = action {
+                action(window, cx);
+            }
+            self.rebuild_items(window, cx);
+        } else {
+            self.close(window, cx);
+            if let Some(action) = action {
+                action(window, cx);
+            }
         }
+    }
+
+    /// `keep_open` 动作执行后按最新 App 状态重建条目：勾选态与父项文案立即同步，
+    /// 主卡重算宽度/落位；已展开的子菜单保持展开并按新父卡位置重落位。
+    fn rebuild_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rebuild) = self.state.as_ref().and_then(|state| state.rebuild.clone()) else {
+            return;
+        };
+        let items = rebuild(window, cx);
+        let viewport = window.viewport_size();
+        let sub_owner = self
+            .state
+            .as_ref()
+            .and_then(|state| state.sub.as_ref().map(|sub| sub.owner));
+        let mut layout = measure(&items, window, cx);
+        let (menu_size, scrollable) = constrain_menu(&mut layout, viewport);
+        let keep_sub = if let Some(state) = &mut self.state {
+            let (open_w, open_h) = opening_size(
+                f32::from(menu_size.width),
+                f32::from(menu_size.height),
+                layout.limited_width,
+                state.enter_scale,
+            );
+            state.origin = menu_origin(state.anchor, size(px(open_w), px(open_h)), viewport);
+            state.items = items;
+            state.layout = layout;
+            state.size = menu_size;
+            state.scrollable = scrollable;
+            let len = state.items.len();
+            if state.active.is_some_and(|index| index >= len) {
+                state.active = None;
+            }
+            if state.hovered.is_some_and(|index| index >= len) {
+                state.hovered = None;
+            }
+            sub_owner.is_some_and(|owner| {
+                state
+                    .items
+                    .get(owner)
+                    .is_some_and(|item| !item.children.is_empty())
+            })
+        } else {
+            return;
+        };
+        if let Some(owner) = sub_owner {
+            if keep_sub {
+                self.open_submenu(owner, false, window, cx);
+            } else if let Some(state) = &mut self.state {
+                state.sub = None;
+                state.sub_active = None;
+                state.sub_hovered = None;
+            }
+        }
+        cx.notify();
     }
 
     fn open_submenu(

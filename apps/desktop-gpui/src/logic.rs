@@ -11,6 +11,13 @@ use crate::state::{Prefs, QuickView, Selection, SortDir, SortKey};
 
 pub const DAY_MS: i64 = 86_400_000;
 
+/// 多选状态筛选：在掩码上翻转一档（0 待处理 / 1 进行中 / 2 已完成）。
+///
+/// 空掩码 = 不限；多档可并存（Tauri `statusFilters` 数组同口径）。
+pub fn toggle_status_filter(mask: u8, value: u8) -> u8 {
+    mask ^ (1 << value)
+}
+
 /// 快捷键帮助唯一口径（Tauri `shortcut-help.ts` 同表）。
 ///
 /// `?` 帮助面板与设置·快捷键卡共用本表，避免两份清单互相矛盾。

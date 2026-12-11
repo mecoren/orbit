@@ -1757,6 +1757,23 @@ fn menu_opening_size_scales_unless_width_is_clamped() {
     assert!(close(w, 220.) && close(h, 300.), "减少动效：{w}x{h}");
 }
 
+/// R1：状态筛选多选——逐档翻转可并存、再点取消；归零回到「不限」。
+#[test]
+fn status_filter_multi_select_toggles_each_bit() {
+    let toggle = logic::toggle_status_filter;
+    let mask = toggle(0, 0); // 待处理
+    assert_eq!(mask, 0b001);
+    let mask = toggle(mask, 1); // + 进行中
+    assert_eq!(mask, 0b011);
+    let mask = toggle(mask, 2); // + 已完成
+    assert_eq!(mask, 0b111);
+    let mask = toggle(mask, 0); // 取消待处理，其余保留
+    assert_eq!(mask, 0b110);
+    let mask = toggle(mask, 1);
+    let mask = toggle(mask, 2);
+    assert_eq!(mask, 0, "全取消 = 不限");
+}
+
 /// 退出前排程：Unix ms → WinRT DateTime（1601 元年 100ns）+ XML 转义。
 #[test]
 fn scheduled_toast_datetime_and_xml() {
