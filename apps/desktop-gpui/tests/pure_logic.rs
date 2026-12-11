@@ -16,6 +16,60 @@ use orbit_gpui::theme;
 use orbit_gpui::ui::tokens;
 use std::collections::HashSet;
 
+// 以下四例原在 logic.rs 的 #[cfg(test)]。CI 不再编译 lib test（gpui 宏展开
+// 在 lib test 上会超栈/病态慢），统一放集成测试随 pure_logic 跑。
+
+#[test]
+fn shortcut_groups_are_well_formed() {
+    assert!(!logic::SHORTCUT_GROUPS.is_empty());
+    for (group, items) in logic::SHORTCUT_GROUPS {
+        assert!(!group.is_empty(), "快捷键分组名不能为空");
+        assert!(!items.is_empty(), "分组 {group} 至少一条");
+        for (keys, description) in *items {
+            assert!(!keys.is_empty(), "分组 {group} 的键位不能为空");
+            assert!(!description.is_empty(), "分组 {group} 的说明不能为空");
+        }
+    }
+}
+
+#[test]
+fn cursor_step_clamps_and_initializes_edges() {
+    assert_eq!(logic::next_cursor_index(None, 0, 1), None);
+    assert_eq!(logic::next_cursor_index(None, 3, 1), Some(0));
+    assert_eq!(logic::next_cursor_index(None, 3, -1), Some(2));
+    assert_eq!(logic::next_cursor_index(Some(0), 3, -1), Some(0));
+    assert_eq!(logic::next_cursor_index(Some(2), 3, 1), Some(2));
+    assert_eq!(logic::next_cursor_index(Some(1), 5, 10), Some(4));
+    assert_eq!(logic::next_cursor_index(Some(4), 5, -10), Some(0));
+}
+
+#[test]
+fn undo_stack_is_lifo_and_bounded() {
+    let mut stack = logic::UndoStack::new(3);
+    assert_eq!(stack.pop(), None);
+    for value in 1..=4 {
+        stack.push(value);
+    }
+    assert_eq!(stack.len(), 3);
+    assert_eq!(stack.pop(), Some(4));
+    assert_eq!(stack.pop(), Some(3));
+    assert_eq!(stack.pop(), Some(2));
+    assert_eq!(stack.pop(), None);
+}
+
+#[test]
+fn undo_stack_supports_lookup_remove_and_retain() {
+    let mut stack = logic::UndoStack::new(10);
+    stack.push(1);
+    stack.push(2);
+    stack.push(3); // 栈顶 3 → 2 → 1
+    assert_eq!(stack.position(|value| *value == 2), Some(1));
+    assert_eq!(stack.remove(1), Some(2));
+    stack.retain(|value| *value != 1);
+    assert_eq!(stack.len(), 1);
+    assert_eq!(stack.pop(), Some(3));
+}
+
 #[test]
 fn date_utils_day_buckets_are_monotonic() {
     // 跨年边界必须单调（365/366 天拼接曾致错位）。

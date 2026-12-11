@@ -176,9 +176,9 @@ jobs:
 
       # 必须走 build_gpui.bat：vcvars（link.exe）+ Strawberry Perl（vendored OpenSSL）
       # + 项目本地 TEMP/OPENSSL_DIR 都是该项目在 Windows 上的既定构建口径。
-      - name: 编译检查（含 bin/example/test target）
+      - name: 编译检查（bins + examples）
         shell: cmd
-        run: build_gpui.bat check --all-targets
+        run: build_gpui.bat check --bins --examples
 
       - name: rustfmt
         run: cargo fmt --check
@@ -187,11 +187,11 @@ jobs:
         shell: cmd
         run: build_gpui.bat clippy --lib -- -D warnings
 
-      # --lib 收 lib 内 #[cfg(test)]（比如此前未进 CI 的 logic.rs 用例）；
-      # --test pure_logic / ui_behavior 收跨模块集成与无头交互用例。
+      # lib test 在 gpui 宏展开上会超栈/病态慢，CI 不编译 --all-targets/--lib；
+      # 纯逻辑与无头交互统一走两个集成测试。
       - name: 纯逻辑 + 无头交互测试
         shell: cmd
-        run: build_gpui.bat test --lib --test pure_logic --test ui_behavior
+        run: build_gpui.bat test --test pure_logic --test ui_behavior
 
   # 非 Windows 运行时（自启/热键/托盘/钥匙串/更新）靠三平台编译与纯逻辑测试兜底；
   # 交互桌面能力（几何/截图）仍只在本机 Windows 验收。
@@ -230,17 +230,15 @@ jobs:
         with:
           workspaces: apps/desktop-gpui
 
-      - name: 编译检查（含 bin/example/test target）
-        run: cargo check --all-targets
+      - name: 编译检查（bins + examples）
+        run: cargo check --bins --examples
 
       - name: rustfmt
         run: cargo fmt --check
 
       - name: 纯逻辑测试（lib + 集成）
-        run: cargo test --lib --test pure_logic
+        run: cargo test --test pure_logic --test ui_behavior
 
-      - name: 无头交互行为测试
-        run: cargo test --test ui_behavior
 
   flutter-mobile:
     runs-on: ubuntu-latest
