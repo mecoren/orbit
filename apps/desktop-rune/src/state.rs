@@ -1314,6 +1314,10 @@ impl State {
             return;
         };
         self.exit_sync = true;
+        // 退出后轮询守护消失：把未来 24h 提醒排进系统 Toast 调度器（失败静默）。
+        if let Some(rt) = &self.rt {
+            crate::scheduled_toast::schedule_all_on_quit(rt.handle(), &pool);
+        }
         let data_dir = self.data_dir.clone();
         self.spawn(async move {
             let result = async {

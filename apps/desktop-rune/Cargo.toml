@@ -32,6 +32,11 @@ serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# 通知身份（AUMID 注册表）与 Windows 计划通知（WinRT ScheduledToastNotification）。
+windows = { version = "0.61", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry"] }
+
 # Rune 官方要求：所有 patch 与本仓 rune 依赖同源同 rev。开发期用本地 checkout
 # 的 path 形态（docs/19 §5）；提交前切回 git rev（R3）。
 [patch.crates-io]

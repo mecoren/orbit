@@ -12,6 +12,8 @@ use rune::{App, ColorScheme, Titlebar, WindowBackdrop, WindowOptions};
 fn main() {
     init_logging();
     rune::set_app_id("cn.wait.orbit");
+    // 通知身份（AUMID + 图标）：通知横幅/任务栏归组用。
+    orbit_rune::aumid::register_identity();
     // 单实例：后启动的进程把链接/激活转交给已运行实例后退出。
     if !rune::single_instance("cn.wait.orbit") {
         return;
@@ -103,6 +105,8 @@ fn main() {
     .ok();
     orbit_rune::TRAY_AVAILABLE.store(tray.is_some(), std::sync::atomic::Ordering::SeqCst);
     let _tray = tray;
+    // 上次退出排过计划提醒时清掉旧计划（运行中由 20s 轮询接管，防双弹）。
+    orbit_rune::scheduled_toast::clear_schedule_on_startup_async();
 
     app.run();
 }

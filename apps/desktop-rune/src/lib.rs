@@ -4,10 +4,12 @@
 //! 无头测试（`rune::Runtime`）直接驱动 `app::view`。
 
 pub mod app;
+pub mod aumid;
 pub mod keystore;
 pub mod logic;
 pub mod lunar;
 pub mod notify;
+pub mod scheduled_toast;
 pub mod service;
 pub mod settings;
 pub mod state;
