@@ -822,3 +822,53 @@ Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口�
 上表为 release + tooling 口径。50k 首轮 819.97ms 出现在 seed 刚结束、页缓存未热时，
 两轮复采 307/310ms；20k 两轮 49/114ms 的差异亦为页缓存冷热差。
 
+---
+
+## 17. R7 增量对齐批（2026-12-12，R6 之后）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、分阶段提交并
+> 交付可投产版本」。R6 收口后重新对照 GPUI 壳与 Tauri 版逐项核查：本批关闭仍真实
+> 存在的可见差距，并纠正 R6 §16.2 两处误判——**AUMID 与 Windows 计划通知在 GPUI
+> 壳已有完整实现**（`apps/desktop-gpui/src/{aumid,scheduled_toast}.rs`），不是 Rune
+> 原生边界，可直接移植。阶段推进条件仍为「验证命令退出码 0 + 独立 commit」。
+
+**Oracle（R7-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
+2. `cargo test --lib` 全绿且用例只增不减（R6 为 52，本批目标 ≥58）；
+3. `cargo build --release --features tooling` 产出 `orbit-rune.exe`，`--snap` 可出帧；
+4. §17.2 每项 ✅ 或按 Rune 原生能力边界写明原因（不允许空壳页/假按钮）；
+5. 20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归；
+6. 每阶段独立 commit，`git status --short` 干净（并发 WIP 除外）。
+
+### 17.1 已核实差距（源码对照，非猜测）
+
+| 编号 | 差距 | 基准落点 | Rune 现状 | 方案 |
+| --- | --- | --- | --- | --- |
+| V1 | 列表无列头（任务名称/截止/优先级/项目），行元信息纵向无基准 | `apps/desktop-gpui/src/app/cards.rs:607`（高度 34 / px 10 / 26·flex·120·92·118·48） | `views/list.rs:150` 直接铺虚拟行 | 列表卡头下补 `column_header`，与行同列宽 |
+| V2 | 逾期分组头无「顺延」处置（今天/明天两档菜单） | `apps/desktop-gpui/src/app/cards.rs:719-780` | `views/list.rs:267` 分组头只有折叠 | 分组头右侧 24 高红字按钮 + 应用内菜单；批量写 due 后单次 reload |
+| V3 | 快速添加无日期/提醒/优先级/项目四工具与解析 chips | `apps/desktop-gpui/src/app/todo_page.rs:438-700`、`app.rs:2968` | `views/list.rs:46` 只有输入框 + Enter | 加 `qa_*` 状态、四个 22×22 工具钮（ACcent 激活态）、提交时 NLP 优先合并；chips 行可逐项取消 |
+| V4 | 详情/新建日期是文本框，无月历+时分选择器 | `apps/desktop-gpui/src/views/date_picker.rs` | `views/detail.rs:278` 文本输入 + 今天/明天/下周 | 移植日期选择弹层（月历 34 格、时分步进、清除/确定），详情截止/开始与新建抽屉共用 |
+| V5 | 详情描述不渲染 Markdown（纯文本） | `apps/desktop-gpui/src/views/markdown.rs`（render_markdown） | `views/detail.rs` 描述为 TextInput 编辑态 | 只读态按 Markdown 渲染（标题/粗斜体/列表/引用/代码/链接/分隔线），编辑态保持文本框 |
+| V6 | 未注册 Windows Toast 通知身份（AUMID） | `apps/desktop-gpui/src/aumid.rs` | 无 `aumid`/注册表写入 | 移植：HKCU `AppUserModelId\cn.wait.orbit` + DisplayName/IconUri（内嵌 ICO 导出到 cache） |
+| V7 | 托盘退出后提醒全静默（R6 误判为边界） | `apps/desktop-gpui/src/scheduled_toast.rs`（24h 窗口、启动清除、marker 懒初始化） | 退出前只做同步，不排程 | 移植 WinRT ScheduledToastNotification：退出排未来 24h 提醒、启动清旧计划（marker 存在才初始化 COM） |
+| V8 | 卡头无完成进度线（2px 主题色，宽度=完成占比） | `apps/desktop-gpui/src/app/todo_page.rs`（done>0 && done<count） | `views/list.rs:74` 卡头只有计数 | 卡头底缘绝对定位 2px 线，四个视图共用卡头时统一挂载 |
+
+### 17.2 三路审计回传（待补）
+
+> 审计范围：① 壳层原语/布局/动效 vs GPUI/Argus；② 功能面 vs Tauri/GPUI；
+> ③ Rune 上游能力核实 + 性能架构。回传后按 P0/P1/P2 定档并追加批次。
+
+### 17.3 批次与提交（回填）
+
+| 批次 | 交付物 | 验证 | 提交 |
+| --- | --- | --- | --- |
+| R7-0 | 本节计划 + README 索引 | 文档核对 | `docs(rune): R7 计划与差距表` |
+| R7-1 | V1/V2/V8：列表列头、逾期顺延、完成进度线 | check/clippy/test + 截图 | `feat(rune): 列表列头与逾期顺延` |
+| R7-2 | V3：快加四工具 + chips + 合并提交 | check/clippy/test + 真实库截图 | `feat(rune): 快速添加工具与解析 chips` |
+| R7-3 | V4：日期选择弹层（详情/新建/快加） | check/clippy/test + 截图 | `feat(rune): 日期时间选择弹层` |
+| R7-4 | V5：详情 Markdown 只读渲染 | check/clippy/test + 截图 | `feat(rune): 详情描述 Markdown 渲染` |
+| R7-5 | V6/V7：AUMID + 退出计划通知/启动清理 | check/clippy/test + 注册表/计划器实测 | `feat(rune): 通知身份与退出计划提醒` |
+| R7-6 | 审计批（按回传定档） | 见批次表 | `feat(rune): R7 审计批` |
+| R7-7 | 终验：release、截图、20k/50k、文档/CHANGELOG | R7-O 全绿 ×2 | `docs(rune): R7 终验证据与收口` |
+
