@@ -151,6 +151,7 @@
 | Y4 | `3544bf81` | N1/N5/P5/P17/P19 + P16/P20 + N6/N7：详情借用与 Rc 选项源、统计 Rc 缓存、表格选中惰性复制、隐藏降频 1s、WinRT 后台清理、周回顾 O(1)、属性菜单懒建；B5/B7/B9 页面入场/搜索提示/选中条随批 |
 | Y4 续 | `6e25120e` / `f390bad9` | N3 谓词下推、N4 侧栏计数预算；CI 纳入 lib 单测；安装包 install/update/uninstall smoke 转硬门禁并本机实跑 |
 | Y4 续 2 | `9e1220eb` / `42ddb99a` / `14d84fe3` / `422ee14e` | macOS/Linux 运行时（自启/钥匙串/热键/托盘/更新）、`gpui-shell-unix` 三平台编译、macOS .app / Linux AppImage 发布链、无头交互测试骨架 |
+| Y4 续 3 | `58b168a9` / `a5041fb8` / `72d07102`…`8b22867f` | 撤销栈/光标/快捷键纯逻辑用例；CI Windows 走 bat 环境、Linux 补 dbus/ssl；app.rs 拆出 11 个模块（17,318 → 8,987） |
 | Y5 | 本批 | `check` 0、`fmt --check` 0、`pure_logic` 85/85、geometry ×2、截图 63/63；性能/安装包按 §6.3/§6.4 原因未复采/未重建 |
 | Y6 | 本批 | 18x §2.3 回填、AGENTS/CHANGELOG 同步、合入 main（未 push origin，留给用户/并发会话统一推送） |
 
@@ -223,5 +224,5 @@
 | R2 | N2 行模型增量 patch | 未做；乐观写仍靠 `snapshot_rev` 触发 rows/table 全量重建 | 字段写行级 patch，排序键不变跳过 sort；20k/50k 同数据集 A/B 不退化 |
 | R3 | 20k/50k 性能复采 | 未做；需 release exe + `perf-20k`/`perf-50k` 种子 | release 首帧中位/WS/p95 达 18x 阈值 |
 | R4 | macOS/Linux 真机与发布链 | 代码接入；Linux `cargo check --all-targets` 经 WSL EXIT=0；macOS 待 CI；`gpui-macos`/`gpui-linux` 首次 tag 构建未跑 | `gpui-shell-unix` 双平台绿 + 三平台安装/升级/卸载实跑 |
-| R5 | app.rs 单体拆分 | 17,304 行未拆；跨壳 parity 门禁未建 | 按页面/壳层拆模块并通过 check/geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
+| R5 | app.rs 单体拆分 | 🟡 已从 17,318 拆到 **8,987 行（-48%）**：sidebar/chrome/cards/calendar_view/matrix_view/trash_view/about_view/overlays/detail_pane/todo_page/task_row 共 11 个模块；跨壳 parity 门禁未建 | 继续拆 menus/kanban/state/write ops 至 <5k；geometry/截图回归；Tauri command↔GPUI 能力白名单门禁入 CI |
 | R6 | `latest-gpui.json` 应用内更新实跑 | 安装器路径已实跑；应用内「检查→下载→验签→安装」未在签名 Release 上跑 | 真机完成一次跨版本升级并保留用户数据 |
