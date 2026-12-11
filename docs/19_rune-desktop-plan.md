@@ -854,10 +854,43 @@ Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口�
 | V7 | 托盘退出后提醒全静默（R6 误判为边界） | `apps/desktop-gpui/src/scheduled_toast.rs`（24h 窗口、启动清除、marker 懒初始化） | 退出前只做同步，不排程 | 移植 WinRT ScheduledToastNotification：退出排未来 24h 提醒、启动清旧计划（marker 存在才初始化 COM） |
 | V8 | 卡头无完成进度线（2px 主题色，宽度=完成占比） | `apps/desktop-gpui/src/app/todo_page.rs`（done>0 && done<count） | `views/list.rs:74` 卡头只有计数 | 卡头底缘绝对定位 2px 线，四个视图共用卡头时统一挂载 |
 
-### 17.2 三路审计回传（待补）
+### 17.2 三路审计回传（2026-12-12）
 
 > 审计范围：① 壳层原语/布局/动效 vs GPUI/Argus；② 功能面 vs Tauri/GPUI；
-> ③ Rune 上游能力核实 + 性能架构。回传后按 P0/P1/P2 定档并追加批次。
+> ③ Rune 上游能力核实 + 性能架构。共回传 25/25/20 项（含逐项 file:line 证据）；
+> 本表按批次归并，P0/P1 必关，P2 逐项登记。
+
+| 来源 | 关键差距（按批归并） | 状态 |
+| --- | --- | --- |
+| 壳层 P0 | 侧栏拖拽只改品牌区、侧栏本体固定 184 | ✅ R7-5 |
+| 壳层 P1 | 标题栏五钮缺 tool_face；主按钮 hover 无反馈；字号/字重档未接线；rail 入口不全；侧栏指示条未统一；版本胶囊死件；Toast 缺标题/动作 | ◐ R7-5 已关 tool_face/hover/版本胶囊；其余排 R7-9/R7-10 |
+| 壳层 P2 | 搜索三态/标题栏底边/品牌位/快捷图标/分组头字号/键帽/分段滑块/页面入场/状态栏语义/环形 spinner/弹层退场/字体 Display+tnum | ✅ R7-5 关 10 项；spinner/弹层退场/字体排 R7-10 |
+| 功能 P0 | 排序方向与状态/优先级/标签快捷筛选缺失；统计年份切换后热力图/近 7 天错位 | 排 R7-7 |
+| 功能 P1 | Markdown 描述；日期选择器；提醒相对档/持续提醒；新建抽屉字段;附件图片；重复高级规则；行内元信息；跨视图批量条；看板卡片拖拽；右键菜单；日历右栏/日期口径 | ✅ R7-4 Markdown、R7-3 日期选择；其余排 R7-8/R7-9 |
+| 功能 P2 | 表格列/设置分区/关于页/回收站/规划今天/命令面板/搜索标签组/键盘导航/布局偏好/快捷键文案/日历长尾/矩阵元信息/详情次要 | 逐项登记，按 R7-9/R7-11 收口 |
+| 上游 A1/A2 | `rune::text::measure` 存在 → 分段滑块全站化可行（rune-kit SegmentedControl 内置滑块）；`Titlebar::controls(false)` 可自绘 46×32 窗控（取舍：失去 Win11 悬停 snap flyout，保留 resize/Aero Snap/Alt+Space） | 排 R7-10 |
+| 上游 A3 | AUMID 可注册（rune-notify 或自写注册表）；计划通知需 app 侧 `AddToSchedule`（GPUI 已有实现）；rune::set_app_id 不是 AUMID | ✅ R7-5（自写注册表 + WinRT 计划通知，同 GPUI） |
+| 上游 A4/A6 | Menu 已支持 icon/danger/shortcut/checked/submenu；退场动画可用 `El::child_exit`；reduced-motion 走 `cx.reduced_motion` | 排 R7-10 |
+| 性能 P0 | ① list/table 缺 `virtual_rows_version`（每次 view 全行 format 重键）；② `visible_task_indices` 每 render 重跑 build_rows+排序；③ 写路径 `last_reload_started` 设得太早 → 每次写双全量 reload；④ TaskRef 克隆 title/status + task() 线性查找 | 排 R7-7 |
+| 性能 P1 | 看板 O(n×P)/O(n×L)；表格排序键小写；日历/时间轴派生缓存；统计兜底全扫 | 排 R7-7/R7-10 |
+| 性能 P2 | kit ScrollBar live 拇指替换自绘；详情关系小写缓存；快照复合索引 | 登记 |
+
+### 17.2.1 R7 实际批次（回填）
+
+| 批次 | 内容 | 状态 |
+| --- | --- | --- |
+| R7-0 | 计划与差距表 `5b1c3035` | ✅ |
+| R7-1 | 列表列头 / 逾期顺延 / 完成进度线 `71452dca` | ✅ |
+| R7-2 | 快加四工具 + 解析 chips `9158ac3d` | ✅ |
+| R7-3 | 日期时间选择弹层 `b2bf1f27` | ✅ |
+| R7-4 | 详情 Markdown 渲染 + 描述装载修复 | ✅ |
+| R7-5 | 壳层 tool_face/状态栏/侧栏宽度 + AUMID/计划通知 | 进行中 |
+| R7-6 | 排序/筛选工具条 + 统计年份热力图 | 待做 |
+| R7-7 | 性能 P0（虚拟行 version/可见索引/双 reload/TaskRef） | 待做 |
+| R7-8 | 跨视图批量条 + 行内元信息 + 右键菜单 | 待做 |
+| R7-9 | 新建抽屉全高形态 + 字号字重 + rail/指示条 + Toast 动作 | 待做 |
+| R7-10 | 原语长尾（分段滑块/窗控/菜单退场/环形 spinner） | 待做 |
+| R7-11 | 终验：release、截图、20k/50k、文档/CHANGELOG | 待做 |
 
 ### 17.3 批次与提交（回填）
 
