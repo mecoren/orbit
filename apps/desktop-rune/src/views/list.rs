@@ -15,6 +15,7 @@ use crate::theme::{self, Palette, over};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
@@ -147,6 +148,7 @@ fn list_body(s: &State, p: &Palette) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .child(rows)
 }
 
@@ -210,7 +212,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
     let id = task.id;
     let done = task.done;
     let today = logic::local_today_zero();
-    let (due_text, overdue) = logic::due_label(task.due, today);
+    let (due_text, overdue) = logic::due_label(task.due, today, logic::now_ms());
     let title_color = if done { p.faint } else { p.ink };
     let selected = s.selected == Some(id);
 

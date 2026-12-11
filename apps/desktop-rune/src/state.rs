@@ -4,10 +4,9 @@
 //! 写路径统一走 `State` 上的命令式方法（与 GPUI `OrbitApp` 同名动作对齐）。
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 
 use chrono::TimeZone;
-use chrono::Timelike;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -81,6 +80,24 @@ pub enum ViewMode {
 }
 
 impl ViewMode {
+    pub const ALL: [ViewMode; 5] = [
+        ViewMode::List,
+        ViewMode::Board,
+        ViewMode::Calendar,
+        ViewMode::Table,
+        ViewMode::Matrix,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ViewMode::List => "list",
+            ViewMode::Board => "board",
+            ViewMode::Calendar => "calendar",
+            ViewMode::Table => "table",
+            ViewMode::Matrix => "matrix",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ViewMode::List => "列表",
@@ -372,6 +389,10 @@ impl Default for TemplateEditor {
 
 /// 自动备份进行中标记（进程级，防重入；调度每 60s 一次）。
 static AUTO_BACKUP_RUNNING: AtomicBool = AtomicBool::new(false);
+/// 后台自动同步：失败退避（60s → 120s → … → 15min）与连续失败计数。
+static AUTO_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
+static NEXT_SYNC_ATTEMPT_MS: AtomicI64 = AtomicI64::new(0);
+static SYNC_FAILURES: AtomicU8 = AtomicU8::new(0);
 
 pub struct State {
     pub theme_mode: ThemeMode,
@@ -466,8 +487,12 @@ pub struct State {
     pub palette_open: bool,
     pub palette_query: TextEdit,
     pub palette_selected: usize,
+    /// 应用内浮层菜单请求（`App::in_window_popup_menus` 路由后由根视图渲染）。
+    pub popup: Option<rune::PopupMenuRequest>,
     pub trash: Vec<orbit_core::models::business::TodoTask>,
     pub trash_confirm: bool,
+    /// 回收站单行彻底删除的行内确认（行 id）。
+    pub purge_confirm: Option<i64>,
     pub last_deleted: Option<(i64, String)>,
     pub collapsed: HashSet<String>,
 
@@ -486,6 +511,15 @@ pub struct State {
     pub rx: Option<Receiver<Msg>>,
     pub waker: Option<Waker>,
     pub pool: Option<SqlitePool>,
+    /// 最近一次全量 reload 的开始时刻（事件泵去重：快照已覆盖的写入不再重拉）。
+    pub last_reload_started: Option<std::time::Instant>,
+    /// db-change 订阅只建一次。
+    pub event_pump_started: bool,
+    /// 启动同步只投递一次。
+    pub startup_sync_started: bool,
+    /// 窗口尺寸落盘节流（3s，与 GPUI 同口径）。
+    pub last_window_save: f64,
+    pub saved_window_size: Option<(f32, f32)>,
 
     kit_light: rune_kit::Kit,
     kit_dark: rune_kit::Kit,
@@ -577,8 +611,10 @@ impl Default for State {
             palette_open: false,
             palette_query: TextEdit::new(""),
             palette_selected: 0,
+            popup: None,
             trash: Vec::new(),
             trash_confirm: false,
+            purge_confirm: None,
             last_deleted: None,
             collapsed: HashSet::new(),
             boot: Boot::Checking,
@@ -595,6 +631,11 @@ impl Default for State {
             rx: None,
             waker: None,
             pool: None,
+            last_reload_started: None,
+            event_pump_started: false,
+            startup_sync_started: false,
+            last_window_save: 0.0,
+            saved_window_size: None,
             kit_light: theme::build_kit(false),
             kit_dark: theme::build_kit(true),
         }
@@ -672,6 +713,7 @@ impl State {
             ListQuery {
                 view: self.quick,
                 today,
+                now: logic::now_ms(),
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
                 project: self.project_filter,
@@ -685,6 +727,32 @@ impl State {
             .iter()
             .filter(|r| matches!(r, ListRow::Task(_)))
             .count()
+    }
+
+    /// 当前快捷视图/项目/关键字/隐藏已完成过滤后的任务索引（不应用分组折叠）。
+    ///
+    /// 看板/日历/四象限/表格共用：它们不消费列表的扁平行序，但必须与列表
+    /// 看到同一份可见任务集（PAR-01/PAR-19）。
+    pub fn visible_task_indices(&self) -> Vec<usize> {
+        let keyword = self.search.text.trim().to_lowercase();
+        let rows = logic::build_rows(
+            &self.task_refs,
+            ListQuery {
+                view: self.quick,
+                today: logic::local_today_zero(),
+                now: logic::now_ms(),
+                hide_completed: self.hide_completed,
+                keyword: &keyword,
+                project: self.project_filter,
+            },
+        );
+        let mut seen = std::collections::HashSet::new();
+        rows.into_iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) if seen.insert(index) => Some(index),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn completed_in_view(&self) -> usize {
@@ -725,6 +793,7 @@ impl State {
                 ListQuery {
                     view: self.quick,
                     today: logic::local_today_zero(),
+                    now: logic::now_ms(),
                     hide_completed: self.hide_completed,
                     keyword: &keyword,
                     project: self.project_filter,
@@ -760,6 +829,7 @@ impl State {
             (self.rt.clone(), self.tx.clone(), self.waker.clone())
         {
             self.busy = true;
+            self.last_reload_started = Some(std::time::Instant::now());
             service::kick(&rt, &tx, &w, async move {
                 match fut.await {
                     Ok(()) => {
@@ -2552,6 +2622,122 @@ impl State {
         self.settings_message = Some((true, format!("已从模板「{}」新建任务", template.name)));
     }
 
+    /// 动作行「模板」：挑一个模板直接新建任务（无模板时给建模板入口）。
+    pub fn open_templates_menu(&mut self, tx: &mut rune::Tx) {
+        let templates = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.templates.clone())
+            .unwrap_or_default();
+        let mut menu = rune::PopupMenu::new();
+        for template in &templates {
+            menu = menu.item(rune::PopupItem::new(
+                format!("tpl:{}", template.id),
+                template.name.clone(),
+            ));
+        }
+        if !templates.is_empty() {
+            menu = menu.separator();
+        }
+        menu = menu.item(rune::PopupItem::new("new", "新建模板…"));
+        if !templates.is_empty() {
+            menu = menu.item(rune::PopupItem::new("manage", "管理模板…"));
+        }
+        tx.popup_menu(menu, "templates", |s: &mut State, picked, _| match picked {
+            Some("new") => {
+                s.page = Page::Settings;
+                s.settings_section = 8;
+                s.open_template_editor(None);
+            }
+            Some("manage") => {
+                s.page = Page::Settings;
+                s.settings_section = 8;
+            }
+            Some(id) => {
+                if let Some(id) = id.strip_prefix("tpl:")
+                    && let Ok(id) = id.parse::<i64>()
+                {
+                    s.apply_template(id);
+                }
+            }
+            None => {}
+        });
+    }
+
+    /// 动作行「更多」：视图/隐藏已完成/多选与页面入口（锚在按钮下方）。
+    pub fn open_page_menu(&mut self, tx: &mut rune::Tx) {
+        let mut views = rune::PopupMenu::new();
+        for mode in ViewMode::ALL {
+            views = views.item(
+                rune::PopupItem::new(format!("view:{}", mode.key()), mode.label())
+                    .checked(self.view_mode == mode),
+            );
+        }
+        let hide_disabled = matches!(self.quick, QuickView::Done | QuickView::Planned);
+        let menu = rune::PopupMenu::new()
+            .item(
+                rune::PopupItem::new("new", "新建任务").key_equivalent(
+                    "ctrl+n"
+                        .parse()
+                        .unwrap_or_else(|_| "ctrl+n".parse().expect("shortcut")),
+                ),
+            )
+            .separator()
+            .submenu("视图", views)
+            .item(
+                rune::PopupItem::new("hide-done", "隐藏已完成")
+                    .checked(self.hide_completed)
+                    .enabled(!hide_disabled),
+            )
+            .item(
+                rune::PopupItem::new("multi", "多选模式")
+                    .checked(self.multi_mode)
+                    .key_equivalent(
+                        "ctrl+shift+m"
+                            .parse()
+                            .unwrap_or_else(|_| "ctrl+shift+m".parse().expect("shortcut")),
+                    ),
+            )
+            .separator()
+            .item(rune::PopupItem::new("stats", "统计"))
+            .item(rune::PopupItem::new("trash", "回收站"))
+            .item(rune::PopupItem::new("refresh", "刷新"))
+            .item(rune::PopupItem::new("settings", "设置"))
+            .item(rune::PopupItem::new("about", "关于"));
+        tx.popup_menu(
+            menu,
+            "page-more",
+            |s: &mut State, picked, tx| match picked {
+                Some("new") => {
+                    tx.focus("quick-add-input", false);
+                    tx.request_poll();
+                }
+                Some("hide-done") => {
+                    s.hide_completed = !s.hide_completed;
+                    s.rebuild_rows();
+                    save_prefs(s);
+                }
+                Some("multi") => {
+                    s.multi_mode = !s.multi_mode;
+                    s.multi.clear();
+                }
+                Some("stats") => s.page = Page::Stats,
+                Some("trash") => s.open_trash(),
+                Some("refresh") => s.reload(),
+                Some("settings") => s.page = Page::Settings,
+                Some("about") => s.page = Page::About,
+                Some(id) => {
+                    if let Some(key) = id.strip_prefix("view:")
+                        && let Some(mode) = ViewMode::ALL.iter().find(|m| m.key() == key)
+                    {
+                        s.view_mode = *mode;
+                    }
+                }
+                None => {}
+            },
+        );
+    }
+
     pub fn open_data_dir(&mut self) {
         let _ = rune::open_path(&self.data_dir);
     }
@@ -2935,6 +3121,42 @@ impl State {
 
     // ── 启动与消息 ──────────────────────────────────────────────────────────
 
+    /// 订阅 core 的 db-change 广播，250ms 合并后重取快照（与 GPUI 事件泵同口径）。
+    ///
+    /// 本壳写路径通常已显式 reload；`Msg::DbChanged` 带事件到达时刻，若已有一次
+    /// 快照重拉在该时刻之后开始，则跳过（避免一次写两次全量构建）。
+    fn start_event_pump(&mut self) {
+        if self.event_pump_started {
+            return;
+        }
+        let (Some(rt), Some(tx), Some(waker)) =
+            (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        self.event_pump_started = true;
+        rt.spawn(async move {
+            let mut rx = orbit_core::eventbus::EVENT_BUS.subscribe();
+            loop {
+                match rx.recv().await {
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        log::warn!("db-change 滞后 {skipped} 条，按全量刷新处理");
+                        let _ = tx.send(Msg::DbChanged(std::time::Instant::now()));
+                        waker();
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+                let received_at = std::time::Instant::now();
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                while rx.try_recv().is_ok() {}
+                let _ = tx.send(Msg::DbChanged(received_at));
+                waker();
+            }
+        });
+    }
+
     /// 自动备份调度（60s tick，与 GPUI `scheduler.rs` 同口径）：
     /// 未解锁同步密钥时只顺延重试、不推进 `next_backup_at`；成功/失败后推进。
     fn tick_auto_backup(&mut self, now_secs: i64) {
@@ -2989,6 +3211,79 @@ impl State {
         });
     }
 
+    /// 后台自动同步 tick：失败按 60s→…→15min 退避，下次成功清零。
+    fn tick_auto_sync(&mut self) {
+        let now = chrono::Local::now().timestamp_millis();
+        if NEXT_SYNC_ATTEMPT_MS.load(Ordering::Relaxed) > now {
+            return;
+        }
+        let (Some(pool), Some(rt)) = (self.pool.clone(), self.rt.clone()) else {
+            return;
+        };
+        if AUTO_SYNC_RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let data_dir = self.data_dir.clone();
+        rt.spawn(async move {
+            match service::auto_sync_once(&pool, &data_dir).await {
+                Ok(()) => {
+                    SYNC_FAILURES.store(0, Ordering::Relaxed);
+                    NEXT_SYNC_ATTEMPT_MS.store(0, Ordering::Relaxed);
+                }
+                Err(error) => {
+                    log::warn!("auto sync failed: {error}");
+                    let failures = SYNC_FAILURES.load(Ordering::Relaxed).saturating_add(1);
+                    SYNC_FAILURES.store(failures, Ordering::Relaxed);
+                    let shift = (failures.saturating_sub(1) as u32).min(4);
+                    let backoff = ((60_000_u64) << shift).min(15 * 60 * 1000) as i64;
+                    NEXT_SYNC_ATTEMPT_MS.store(
+                        chrono::Local::now().timestamp_millis() + backoff,
+                        Ordering::Relaxed,
+                    );
+                }
+            }
+            AUTO_SYNC_RUNNING.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// 60 秒管家：节假日自动更新 / 回收站 TTL / 日志 TTL / 每日摘要。
+    fn tick_housekeeping(&mut self) {
+        let (Some(pool), Some(rt)) = (self.pool.clone(), self.rt.clone()) else {
+            return;
+        };
+        rt.spawn(async move {
+            use orbit_core::api::{
+                activity_log_api, digest_api, holiday_api, notification_log_api, trash_api,
+            };
+            if let Err(error) = holiday_api::auto_update_holidays(&pool).await {
+                log::debug!("holiday auto update failed: {error}");
+            }
+            if let Err(error) = trash_api::maybe_purge_expired(&pool).await {
+                log::warn!("trash TTL purge failed: {error}");
+            }
+            let _ = notification_log_api::prune_old(&pool, 30).await;
+            let _ = activity_log_api::prune_old(&pool, 30).await;
+            let now = chrono::Utc::now().timestamp_millis();
+            if let Ok(Some(summary)) = digest_api::take_due_digest(&pool, now).await {
+                let body = digest_api::summary_body(&summary);
+                crate::notify::notify_digest(&body);
+                let payload = format!(
+                    r#"{{"due_today":{},"overdue":{},"done_today":{}}}"#,
+                    summary.due_today, summary.overdue, summary.done_today
+                );
+                let _ = notification_log_api::log_notification(
+                    &pool,
+                    "digest",
+                    None,
+                    "每日摘要",
+                    None,
+                    &payload,
+                )
+                .await;
+            }
+        });
+    }
+
     pub fn apply(&mut self, msg: Msg) {
         match msg {
             Msg::UnlockRequired => self.boot = Boot::Unlock,
@@ -2999,11 +3294,27 @@ impl State {
                 self.busy = false;
                 self.error = None;
                 self.rebuild_rows();
+                self.start_event_pump();
+                if !self.startup_sync_started
+                    && let (Some(rt), Some(pool)) = (self.rt.clone(), self.pool.clone())
+                {
+                    self.startup_sync_started = true;
+                    service::start_startup_sync(&rt, pool, self.data_dir.clone());
+                }
             }
             Msg::Snapshot(snapshot) => {
                 self.snapshot = Some(*snapshot);
                 self.busy = false;
                 self.rebuild_rows();
+            }
+            Msg::DbChanged(at) => {
+                // 显式重拉已在该事件到达之后开始 → 这次写入已被快照覆盖。
+                if !self
+                    .last_reload_started
+                    .is_some_and(|started| started >= at)
+                {
+                    self.reload();
+                }
             }
             Msg::Failed(error) => {
                 self.boot = Boot::Failed(error.clone());
@@ -3129,21 +3440,6 @@ impl State {
                     ));
                     self.toast_until = self.last_reminder_poll + 8.0;
                 }
-                if let Some(digest) = poll.digest
-                    && digest.enabled
-                {
-                    let now = chrono::Local::now();
-                    let today = logic::local_today_zero();
-                    if now.hour() as i64 == digest.hour
-                        && now.minute() as i64 >= digest.minute
-                        && self.last_digest_day != Some(today)
-                    {
-                        self.last_digest_day = Some(today);
-                        let undone = self.snapshot.as_ref().map(|s| s.undone).unwrap_or(0);
-                        self.toast = Some((format!("今日摘要：还有 {undone} 项未完成"), None));
-                        self.toast_until = self.last_reminder_poll + 10.0;
-                    }
-                }
             }
             Msg::Conflicts(conflicts) => {
                 if let Some(data) = &mut self.settings_data {
@@ -3200,6 +3496,7 @@ impl State {
             return;
         };
         self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
         self.spawn(async move {
             match service::load_snapshot(&pool).await {
                 Ok(snapshot) => Msg::Snapshot(Box::new(snapshot)),
@@ -3433,12 +3730,18 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
     }
     match ev.key {
-        Key::Command('k') => {
+        // 口径对齐 GPUI/Tauri：Ctrl+P 命令面板，Ctrl+K 全局搜索。
+        Key::Command('p') => {
             if s.palette_open {
                 s.close_palette();
             } else {
                 s.open_palette(tx);
             }
+            true
+        }
+        Key::Command('k') => {
+            tx.focus("search-input", false);
+            tx.request_poll();
             true
         }
         Key::Command('n') => {
@@ -3449,6 +3752,18 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         Key::Command('f') => {
             tx.focus("search-input", false);
             tx.request_poll();
+            true
+        }
+        Key::Command('z') => {
+            if s.last_deleted.is_some() {
+                s.undo_delete();
+                true
+            } else {
+                false
+            }
+        }
+        Key::Command(',') => {
+            s.page = Page::Settings;
             true
         }
         Key::Command('r') => {
@@ -3464,8 +3779,19 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             s.close_detail();
             true
         }
+        Key::Escape if s.multi_mode && !s.multi.is_empty() => {
+            s.multi.clear();
+            true
+        }
         _ => false,
     }
+}
+
+/// 应用内菜单：接住 Rune 路由来的 popup 请求，由根视图用 `rune_kit::Menu` 渲染
+/// （Argus 同源卡面/行高/动效，替代 Win32 原生菜单）。
+pub fn receive_popup(s: &mut State, req: rune::PopupMenuRequest, tx: &mut rune::Tx) {
+    s.popup = Some(req);
+    tx.request_poll();
 }
 
 /// 启动装配：解析数据目录、建 runtime、投递 boot 任务。
@@ -3497,14 +3823,35 @@ pub fn setup(s: &mut State, waker: Waker) {
 }
 
 /// 每帧消费后台消息；返回 true 时 Rune 会重新提交视图。
-pub fn poll(s: &mut State, t: f64, _tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
+    if crate::QUICK_ADD_REQUEST.swap(false, Ordering::SeqCst) {
+        tx.focus("quick-add-input", false);
+        tx.request_poll();
+        changed = true;
+    }
     if let Some(rx) = s.rx.take() {
         while let Ok(msg) = rx.try_recv() {
             s.apply(msg);
             changed = true;
         }
         s.rx = Some(rx);
+    }
+    // 窗口尺寸每 3 秒落盘一次（仅在变化时写；位置交给系统恢复）。
+    if t - s.last_window_save >= 3.0 {
+        s.last_window_save = t;
+        if let Some(window) = crate::WINDOW.get()
+            && let Some((raw_w, raw_h)) = window.outer_size()
+        {
+            let size = (raw_w.round(), raw_h.round());
+            if size.0 >= 900.0 && size.1 >= 600.0 && s.saved_window_size != Some(size) {
+                s.saved_window_size = Some(size);
+                let mut prefs = crate::settings::load(&s.data_dir);
+                prefs.window_width = Some(size.0);
+                prefs.window_height = Some(size.1);
+                crate::settings::save(&s.data_dir, &prefs);
+            }
+        }
     }
     // 系统通知正文点击：打开对应任务详情（只在已就绪时生效）。
     if let Some(task_id) = crate::notify::take_open_request()
@@ -3534,6 +3881,8 @@ pub fn poll(s: &mut State, t: f64, _tx: &mut rune::Tx) -> bool {
         s.last_backup_check = t;
         let now_secs = chrono::Local::now().timestamp();
         s.tick_auto_backup(now_secs);
+        s.tick_auto_sync();
+        s.tick_housekeeping();
     }
     changed
 }

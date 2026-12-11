@@ -299,6 +299,11 @@ pub fn local_today_zero() -> i64 {
         .unwrap_or_else(|| now.timestamp_millis() - now.timestamp_millis().rem_euclid(86_400_000))
 }
 
+/// 当前本地时间毫秒戳（与前端 `Date.now()` 同口径）。
+pub fn now_ms() -> i64 {
+    Local::now().timestamp_millis()
+}
+
 /// 本地日界（毫秒 → 当天零点）。
 pub fn day_start(ms: i64) -> i64 {
     let local = Local
@@ -318,6 +323,8 @@ pub fn day_start(ms: i64) -> i64 {
 pub struct ListQuery<'a> {
     pub view: QuickView,
     pub today: i64,
+    /// 当前时刻（毫秒）：逾期按时间戳比较（当天 18:00 过期后即逾期）。
+    pub now: i64,
     pub hide_completed: bool,
     pub keyword: &'a str,
     /// `Some(None)` = 未分组；`Some(Some(id))` = 单项目；`None` = 不限。
@@ -328,6 +335,7 @@ pub struct ListQuery<'a> {
 pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
     let view = q.view;
     let today = q.today;
+    let now = q.now;
     let hide_completed = q.hide_completed;
     let today_end = day_start(today) + 86_400_000;
     let week_end = today_end + 6 * 86_400_000;
@@ -419,10 +427,9 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
     }
 
     // 其他视图：逾期置顶段 + 其余扁平。
-    let today_start = day_start(today);
     let overdue: Vec<usize> = filtered
         .iter()
-        .filter(|t| !t.done && t.due.is_some_and(|d| d < today_start))
+        .filter(|t| !t.done && t.due.is_some_and(|d| d < now))
         .map(|t| t.idx)
         .collect();
     if !overdue.is_empty() {
@@ -435,7 +442,7 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         rows.extend(overdue.into_iter().map(ListRow::Task));
     }
     for task in filtered {
-        if !task.done && task.due.is_some_and(|d| d < today_start) {
+        if !task.done && task.due.is_some_and(|d| d < now) {
             continue;
         }
         rows.push(ListRow::Task(task.idx));
@@ -480,14 +487,15 @@ pub fn done_day_label(day: i64, today: i64) -> String {
 }
 
 /// 截止列文案：今天/明天/周X/M月d日；逾期返回 true 由调用方染色。
-pub fn due_label(due: Option<i64>, today: i64) -> (String, bool) {
+pub fn due_label(due: Option<i64>, today: i64, now: i64) -> (String, bool) {
     let Some(due) = due else {
         return ("—".to_string(), false);
     };
     let today_start = day_start(today);
     let tomorrow = today_start + 86_400_000;
     let due_day = day_start(due);
-    let overdue = due < today_start + 86_400_000 && due_day < today_start;
+    // 当天 18:00 到期、20:00 查看时已逾期：按时间戳而不是日界判断。
+    let overdue = due < now;
     let text = if due_day == today_start {
         "今天".to_string()
     } else if due_day == tomorrow {
@@ -587,6 +595,7 @@ mod tests {
             ListQuery {
                 view: QuickView::Today,
                 today: today(),
+                now: now_ms(),
                 hide_completed: false,
                 keyword: "",
                 project: None,
@@ -616,6 +625,7 @@ mod tests {
             ListQuery {
                 view: QuickView::Planned,
                 today: today(),
+                now: now_ms(),
                 hide_completed: false,
                 keyword: "",
                 project: None,
@@ -646,6 +656,7 @@ mod tests {
             ListQuery {
                 view: QuickView::Done,
                 today: today(),
+                now: now_ms(),
                 hide_completed: false,
                 keyword: "",
                 project: None,
@@ -663,12 +674,20 @@ mod tests {
 
     #[test]
     fn due_label_relative_days() {
-        let (text, overdue) = due_label(Some(today()), today());
+        // 日界零点不是「未到期」：逾期按时间戳比较；零点到期在零点查看仍未逾期。
+        let (text, overdue) = due_label(Some(today()), today(), today());
         assert_eq!(text, "今天");
         assert!(!overdue);
-        let (text, overdue) = due_label(Some(today() - 2 * 86_400_000), today());
+        let (text, overdue) = due_label(Some(today() - 2 * 86_400_000), today(), now_ms());
         assert!(overdue);
         assert!(text.contains('月'));
+        // 当天 18:00 到期、20:00 查看 → 已逾期（PAR-25）。
+        let (_, overdue) = due_label(
+            Some(today() + 18 * 3_600_000),
+            today(),
+            today() + 20 * 3_600_000,
+        );
+        assert!(overdue);
     }
 
     #[test]
@@ -682,6 +701,7 @@ mod tests {
             ListQuery {
                 view: QuickView::Undone,
                 today: today(),
+                now: now_ms(),
                 hide_completed: false,
                 keyword: "",
                 project: None,

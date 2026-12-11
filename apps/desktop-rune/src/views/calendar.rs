@@ -12,6 +12,7 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette) -> El {
     let header = header(s, p);
@@ -192,6 +193,7 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .padding(SPACE_LG)
         .child(weekday_row)
         .child(grid)
@@ -279,6 +281,7 @@ fn week_view(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec::default())
+                        .scroll_bar_styled(widgets::scroll_style(p))
                         .child(chips),
                 ),
         );
@@ -288,6 +291,7 @@ fn week_view(s: &State, p: &Palette) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .padding(SPACE_LG)
         .child(cols)
 }
@@ -339,6 +343,7 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .padding(SPACE_LG)
         .child(rows)
 }
@@ -443,6 +448,7 @@ fn year_view(s: &State, p: &Palette) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .padding(SPACE_LG)
         .child(rows)
 }
@@ -653,8 +659,8 @@ fn weekday_names(week_start: u8) -> [&'static str; 7] {
 
 fn tasks_by_day(s: &State) -> std::collections::HashMap<i64, Vec<usize>> {
     let mut by_day: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
-    for (idx, task) in s.task_refs.iter().enumerate() {
-        let Some(due) = task.due else {
+    for idx in s.visible_task_indices() {
+        let Some(due) = s.task_refs[idx].due else {
             continue;
         };
         by_day.entry(logic::day_start(due)).or_default().push(idx);

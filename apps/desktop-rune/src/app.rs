@@ -14,6 +14,7 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
 use crate::views;
+use rune_kit::ScrollBar as _;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
@@ -23,7 +24,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         rune::HelpLook::system(dark)
             .fill(p.accent)
             .ink(p.on_accent)
-            .radius(RADIUS),
+            .radius(RADIUS_MENU)
+            .padding(SPACE_MD, 2.0)
+            .max_width(None)
+            .fade(0.167, 0.083, 1.0)
+            .side(rune::Side::Top),
     );
     let insets = cx.chrome_insets();
 
@@ -34,7 +39,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Boot::Ready => shell_body(s, &p, dark),
     };
 
-    let shell = col()
+    // 单一稳定根：浮层作为兄弟追加，绝不重新包一层带 key 的父节点——
+    // Rune 身份按 key 路径计算，包一层会让壳/列表/焦点/滚动全部重挂载（F1）。
+    let mut root = col()
         .key("orbit-root")
         .w_full()
         .h_full()
@@ -42,49 +49,49 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(titlebar(s, &p, dark, insets))
         .child(body)
         .child(status_bar(s, &p));
-    let root = if s.palette_open {
-        el().key("orbit-root-overlay")
-            .w_full()
-            .h_full()
-            .child(shell)
-            .child(palette_overlay(s, &p, dark))
+    if s.palette_open {
+        root = root.child(palette_overlay(s, &p, dark));
     } else if s.search_open && s.search_results.is_some() && !s.search.text.trim().is_empty() {
-        el().key("orbit-search-overlay")
-            .w_full()
-            .h_full()
-            .child(shell)
-            .child(search_overlay(s, &p))
-    } else {
-        shell
-    };
-    // 标签管理 / 筛选器编辑是页内瞬态弹层，压在最上层（含命令面板与搜索）。
-    let root = if s.label_editor.open {
-        el().key("orbit-label-overlay")
-            .w_full()
-            .h_full()
-            .child(root)
-            .child(views::dialogs::label_manager(s, &p, dark))
-    } else {
-        root
-    };
-    let root = if s.filter_editor.open {
-        el().key("orbit-filter-overlay")
-            .w_full()
-            .h_full()
-            .child(root)
-            .child(views::dialogs::filter_editor(s, &p, dark))
-    } else {
-        root
-    };
-    if s.toast.is_some() {
-        el().key("orbit-toast-root")
-            .w_full()
-            .h_full()
-            .child(root)
-            .child(toast_overlay(s, &p))
-    } else {
-        root
+        root = root.child(search_overlay(s, &p));
     }
+    // 标签管理 / 筛选器编辑是页内瞬态弹层，压在最上层（含命令面板与搜索）。
+    if s.label_editor.open {
+        root = root.child(views::dialogs::label_manager(s, &p, dark));
+    }
+    if s.filter_editor.open {
+        root = root.child(views::dialogs::filter_editor(s, &p, dark));
+    }
+    if s.toast.is_some() {
+        root = root.child(toast_overlay(s, &p));
+    }
+    for overlay in popup_menu_layers(s, &p, dark) {
+        root = root.child(overlay);
+    }
+    root
+}
+
+/// 应用内浮层菜单层：卡面/行高/阴影与 Argus 菜单同源（`rune_kit::Menu`），
+/// 由 `App::in_window_popup_menus` 把右键与文本菜单统一路由到此。
+fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
+    let Some(req) = s.popup.clone() else {
+        return Vec::new();
+    };
+    let mut layer = Vec::new();
+    rune_kit::Menu::from_popup_menu(
+        "orbit-popup-menu",
+        req,
+        |s: &mut State, picked, tx: &mut rune::Tx| {
+            s.popup = None;
+            tx.resolve_popup_menu(picked);
+        },
+    )
+    .min_width(220.0)
+    .padding(SPACE_XS)
+    .separator_spacing(9.0, 9.0)
+    .inner_border(1.0)
+    .surface_fill(p.flyout)
+    .build_overlay(s.kit(dark), &mut layer);
+    layer
 }
 
 fn toast_overlay(s: &State, p: &Palette) -> El {
@@ -333,6 +340,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                             .w_full()
                             .max_h(390.0)
                             .scroll(rune::ScrollSpec::default())
+                            .scroll_bar_styled(widgets::scroll_style(p))
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
                             .child(rows),
@@ -431,6 +439,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             .w_full()
                             .max_h(360.0)
                             .scroll(rune::ScrollSpec::default())
+                            .scroll_bar_styled(widgets::scroll_style(p))
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
                             .child(list),
@@ -503,7 +512,7 @@ fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> E
                                 .build(s.kit(dark))
                                 .key("search-input"),
                         )
-                        .child(widgets::kbd(p, "Ctrl+F")),
+                        .child(widgets::kbd(p, "Ctrl+K")),
                 ),
         )
         .child(
@@ -640,12 +649,13 @@ fn sidebar(s: &State, p: &Palette) -> El {
     views = views.child(widgets::nav_section::<State>(p, "视图", None));
     for q in QuickView::ALL {
         let active = s.page == Page::Todo && s.project_filter.is_none() && s.quick == q;
+        let count = counts(q);
         views = views.child(widgets::nav_row(
             p,
             format!("quick-{}", q.key()),
             quick_icon(q),
             q.label(),
-            Some(counts(q)),
+            (count > 0).then_some(count),
             active,
             move |s: &mut State| s.set_quick(q),
         ));
@@ -754,6 +764,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(views)
                 .child(projects)
                 .child(filters),
@@ -829,7 +840,7 @@ fn project_row(p: &Palette, id: i64, title: &str, hex: &str, count: i64, active:
         .child(icon(&icons::FOLDER, 15.0).color(color))
         .child(
             text(title.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::TEXT_UI)
                 .color(if active { p.accent } else { p.ink })
                 .grow(1.0)
                 .truncate(),
@@ -865,7 +876,7 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .child(icon(&icons::INBOX, 15.0).color(color))
         .child(
             text(title.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::TEXT_UI)
                 .color(if active { p.accent } else { p.ink })
                 .grow(1.0)
                 .truncate(),
@@ -986,12 +997,12 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
 fn page_action_bar(s: &State, p: &Palette) -> El {
     let mut views = row()
         .key("view-segment")
-        .h(CONTROL_MEDIUM + 4.0)
+        .h(CONTROL_MEDIUM + 2.0)
         .padding(2.0)
         .gap(2.0)
         .radius(RADIUS_MENU)
         .border(1.0, p.stroke)
-        .fill(p.control);
+        .fill(p.layer);
     for (key, ic, mode) in [
         ("view-list", &icons::LIST, ViewMode::List),
         ("view-board", &icons::COLUMNS_3, ViewMode::Board),
@@ -1006,7 +1017,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .label(mode.label())
                 .help(mode.label())
                 .focusable(true)
-                .size(32.0, CONTROL_MEDIUM)
+                .size(32.0, CONTROL_MEDIUM - 2.0)
                 .radius(RADIUS)
                 .center()
                 .fill(if on { p.control_checked } else { NONE })
@@ -1051,7 +1062,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     &icons::LAYERS,
                     "模板",
                     |s: &mut State, tx: &mut rune::Tx| {
-                        s.open_palette(tx);
+                        s.open_templates_menu(tx);
                     },
                 ))
                 .child(views)
@@ -1091,7 +1102,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                         .center()
                         .hover(p.hover)
                         .press(p.press)
-                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_palette(tx))
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_page_menu(tx))
                         .child(icon(&icons::ELLIPSIS, ICON_SM).color(p.muted)),
                 ),
         )
@@ -1109,7 +1120,7 @@ fn primary_button<S: 'static>(
         .role("button")
         .label(name)
         .focusable(true)
-        .h(CONTROL_MEDIUM)
+        .h(CONTROL_HEIGHT)
         .px(SPACE_TEN)
         .gap(SPACE_SM)
         .center_y()
@@ -1137,8 +1148,8 @@ fn ghost_button<S: 'static>(
         .role("button")
         .label(name)
         .focusable(true)
-        .h(CONTROL_MEDIUM)
-        .px(SPACE_MD)
+        .h(CONTROL_HEIGHT)
+        .px(SPACE_LG)
         .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS)
@@ -1146,7 +1157,7 @@ fn ghost_button<S: 'static>(
         .press(p.press)
         .on_press(on_press)
         .child(icon(ic, ICON_SM).color(p.muted))
-        .child(text(name).font(theme::TEXT_SMALL).color(p.muted))
+        .child(text(name).font(theme::TEXT_SMALL).color(p.ink))
 }
 
 fn about_page(p: &Palette) -> El {

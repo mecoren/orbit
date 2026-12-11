@@ -4,6 +4,7 @@
 //! 无头测试（`rune::Runtime`）直接驱动 `app::view`。
 
 pub mod app;
+pub mod keystore;
 pub mod logic;
 pub mod lunar;
 pub mod notify;
@@ -17,6 +18,37 @@ pub mod views;
 use rune::AppSpec;
 
 use crate::state::State;
+
+/// 主窗口句柄（托盘/全局热键/系统通知点击共用；跨线程安全）。
+pub static WINDOW: std::sync::OnceLock<rune::WindowHandle> = std::sync::OnceLock::new();
+/// 托盘是否安装成功：失败时 X 的语义退回「退出」，避免幽灵进程。
+pub static TRAY_AVAILABLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// 真正退出前的放行标记（托盘「退出」/系统会话结束）。
+pub static ALLOW_CLOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 托盘「新建任务」请求（poll 消费后聚焦快速添加输入框）。
+pub static QUICK_ADD_REQUEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 唤起并聚焦主窗口（从后台线程调用时经 Rune 事件代理回 UI 线程）。
+pub fn focus_main_window() {
+    if let Some(window) = WINDOW.get() {
+        window.show();
+        window.focus();
+    }
+}
+
+/// 关闭按钮语义：收进托盘（无托盘/主动退出时真正关闭）。
+pub fn on_close_request(_s: &mut State, _tx: &mut rune::Tx) -> rune::CloseResponse {
+    use std::sync::atomic::Ordering;
+    if !TRAY_AVAILABLE.load(Ordering::Relaxed) || ALLOW_CLOSE.load(Ordering::Relaxed) {
+        return rune::CloseResponse::Close;
+    }
+    if let Some(window) = WINDOW.get() {
+        window.hide();
+    }
+    rune::CloseResponse::Defer
+}
 
 /// 桌面窗口装配（尺寸/最小尺寸/字体族与 GPUI 壳一致）。
 pub fn desktop_spec() -> AppSpec<State> {

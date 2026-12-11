@@ -9,8 +9,6 @@
 use orbit_rune::{desktop_spec, state::State};
 use rune::{App, ColorScheme, Titlebar, WindowBackdrop, WindowOptions};
 
-static WINDOW: std::sync::OnceLock<rune::WindowHandle> = std::sync::OnceLock::new();
-
 fn main() {
     let _ = env_logger::try_init();
     rune::set_app_id("cn.wait.orbit");
@@ -25,8 +23,21 @@ fn main() {
         .color_scheme(ColorScheme::System)
         // 全局热键：Alt+Shift+O 唤起主窗并聚焦快速添加（与 Tauri/GPUI 同档）。
         .global_shortcut("Alt+Shift+O", focus_quick_add)
+        // 右键/下拉菜单走应用内浮层（Argus 同源卡面与行高），不用 Win32 原生菜单。
+        .in_window_popup_menus(true)
+        .on_popup_menu(orbit_rune::state::receive_popup)
+        // 关闭按钮默认收进托盘；托盘不可用或托盘「退出」时才真正关闭。
+        .on_close_request(orbit_rune::on_close_request)
         .on_ready(|handle| {
-            let _ = WINDOW.set(handle.clone());
+            let _ = orbit_rune::WINDOW.set(handle.clone());
+            // 恢复上次窗口尺寸（位置由系统窗口管理器恢复）。
+            let prefs = orbit_rune::settings::load(&orbit_rune::service::resolve_data_dir());
+            if let (Some(w), Some(h)) = (prefs.window_width, prefs.window_height)
+                && w >= 900.0
+                && h >= 600.0
+            {
+                handle.resize_instant((w, h));
+            }
         })
         // 无头截图/脚本：等数据库 boot 出结果（Ready/Unlock/Failed）再落帧。
         .settle_ready(std::time::Duration::from_secs(20), |s: &State| {
@@ -38,8 +49,8 @@ fn main() {
             .window_backdrop(WindowBackdrop::Mica);
     }
 
-    // 托盘：显示主窗 / 退出；图标为品牌强调色圆形（与壳内品牌标记同色）。
-    let _tray = rune::Tray::new(
+    // 托盘：新建任务 / 显示 / 隐藏 / 退出；图标为品牌强调色圆形。
+    let tray = rune::Tray::new(
         rune::TraySpec::new(
             "cn.wait.orbit",
             "循迹",
@@ -47,25 +58,27 @@ fn main() {
         )
         .tooltip("循迹 Orbit")
         .menu(vec![
+            rune::TrayItem::action("new", "新建任务"),
             rune::TrayItem::action("show", "显示循迹"),
+            rune::TrayItem::action("hide", "隐藏主窗口"),
             rune::TrayItem::Separator,
             rune::TrayItem::action("quit", "退出"),
         ]),
         |event| match event {
-            rune::TrayEvent::Activate { .. } => {
-                if let Some(window) = WINDOW.get() {
-                    window.show();
-                    window.focus();
-                }
+            rune::TrayEvent::Activate { .. } => orbit_rune::focus_main_window(),
+            rune::TrayEvent::Menu(ref id) if id == "new" => {
+                orbit_rune::QUICK_ADD_REQUEST.store(true, std::sync::atomic::Ordering::SeqCst);
+                orbit_rune::focus_main_window();
             }
-            rune::TrayEvent::Menu(ref id) if id == "show" => {
-                if let Some(window) = WINDOW.get() {
-                    window.show();
-                    window.focus();
+            rune::TrayEvent::Menu(ref id) if id == "show" => orbit_rune::focus_main_window(),
+            rune::TrayEvent::Menu(ref id) if id == "hide" => {
+                if let Some(window) = orbit_rune::WINDOW.get() {
+                    window.hide();
                 }
             }
             rune::TrayEvent::Menu(ref id) if id == "quit" => {
-                if let Some(window) = WINDOW.get() {
+                orbit_rune::ALLOW_CLOSE.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(window) = orbit_rune::WINDOW.get() {
                     window.close();
                 }
             }
@@ -73,16 +86,15 @@ fn main() {
         },
     )
     .ok();
+    orbit_rune::TRAY_AVAILABLE.store(tray.is_some(), std::sync::atomic::Ordering::SeqCst);
+    let _tray = tray;
 
     app.run();
 }
 
 /// 全局热键处理：唤起主窗并聚焦快速添加输入框。
 fn focus_quick_add(_s: &mut State, tx: &mut rune::Tx) {
-    if let Some(window) = WINDOW.get() {
-        window.show();
-        window.focus();
-    }
+    orbit_rune::focus_main_window();
     tx.focus("quick-add-input", false);
     tx.request_poll();
 }

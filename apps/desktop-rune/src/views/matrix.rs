@@ -7,6 +7,7 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::tokens::*;
 use crate::ui::widgets;
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette) -> El {
     let today_end = logic::day_start(logic::local_today_zero()) + 86_400_000;
@@ -16,6 +17,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         ("紧急不重要", true, false, p.warn),
         ("不紧急不重要", false, false, p.muted),
     ];
+    let visible = s.visible_task_indices();
     let mut grid = col()
         .key("matrix-grid")
         .w_full()
@@ -28,17 +30,16 @@ pub fn render(s: &State, p: &Palette) -> El {
             .gap(SPACE_TEN);
         for &slot in &[pair, pair + 1] {
             let (label, urgent, important, color) = quadrants[slot];
-            let items: Vec<usize> = s
-                .task_refs
+            let items: Vec<usize> = visible
                 .iter()
-                .enumerate()
-                .filter(|(_, t)| !t.done)
-                .filter(|(_, t)| {
-                    let is_urgent = t.due.is_some_and(|d| d < today_end);
-                    let is_important = t.priority >= 3;
+                .copied()
+                .filter(|idx| !s.task_refs[*idx].done)
+                .filter(|idx| {
+                    let task = &s.task_refs[*idx];
+                    let is_urgent = task.due.is_some_and(|d| d < today_end);
+                    let is_important = task.priority >= 3;
                     is_urgent == urgent && is_important == important
                 })
-                .map(|(i, _)| i)
                 .collect();
             let mut rows = col().key("matrix-rows").w_full().gap(2.0);
             for idx in items.iter().take(80) {
@@ -105,6 +106,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .grow(1.0)
                             .min_h(0.0)
                             .scroll(rune::ScrollSpec::default())
+                            .scroll_bar_styled(widgets::scroll_style(p))
                             .child(rows),
                     ),
             );
@@ -134,6 +136,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(grid),
         )
 }

@@ -10,17 +10,12 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
-    let mut indices: Vec<usize> = s
-        .rows
-        .iter()
-        .filter_map(|r| match r {
-            logic::ListRow::Task(i) => Some(*i),
-            _ => None,
-        })
-        .collect();
+    // 表格消费过滤后的可见任务集（不含列表分组折叠，PAR-19）。
+    let mut indices = s.visible_task_indices();
     sort_indices(s, &mut indices);
     let count = indices.len();
     let rows = col()
@@ -138,6 +133,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(rows),
         )
 }
@@ -209,7 +205,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
     let task = &s.task_refs[idx];
     let id = task.id;
     let today = logic::local_today_zero();
-    let (due_text, overdue) = logic::due_label(task.due, today);
+    let (due_text, overdue) = logic::due_label(task.due, today, logic::now_ms());
     let project = task.project.and_then(|pid| {
         s.snapshot
             .as_ref()?

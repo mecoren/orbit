@@ -22,6 +22,8 @@ anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 env_logger = "0.11"
+# 同步密码会话缓存：与 Tauri/GPUI 共用 Windows Credential Manager 同一条目。
+keyring = { version = "3", features = ["windows-native"] }
 log = "0.4"
 # 系统通知：与 Tauri/GPUI 壳同源（notify-rust 4.18，buttons/wait_for_response 跨平台）。
 notify-rust = "4.18"

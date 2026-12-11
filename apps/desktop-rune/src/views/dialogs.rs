@@ -12,7 +12,8 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::NONE;
+use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
 
 /// 与 `color_palette` 前 12 色同源（标签不提供自由取色）。
 pub const SWATCHES: [(&str, &str); 12] = [
@@ -35,6 +36,7 @@ const FILTER_SHEET_WIDTH: f32 = 520.0;
 
 fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
+        .role("dialog")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -46,7 +48,14 @@ fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -
                 .h_full()
                 .items_center()
                 .justify_center()
-                .child(card.on_press(|_: &mut State| {})),
+                .child(
+                    card.radius(RADIUS_CARD)
+                        .border(1.0, p.stroke)
+                        .fill(p.flyout)
+                        .clip_rounded(RADIUS_CARD)
+                        .shadow(16.0, 32.0, p.scrim)
+                        .on_press(|_: &mut State| {}),
+                ),
         )
 }
 
@@ -183,6 +192,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(240.0)
                 .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(list),
         );
     if let Some(message) = &editor.message {
@@ -486,6 +496,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
         .max_h(360.0)
         .gap(SPACE_SM)
         .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .child(text_field(
             p,
             kit,
@@ -623,6 +634,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(160.0)
                 .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(list),
         )
         .child(form)
@@ -666,6 +678,7 @@ fn condition_row(p: &Palette, label: &'static str, control: El) -> El {
                 .min_w(0.0)
                 .gap(SPACE_XS)
                 .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(control),
         )
 }

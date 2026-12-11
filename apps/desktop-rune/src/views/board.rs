@@ -11,6 +11,7 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
 
 const COLUMN_WIDTH: f32 = 248.0;
 const MAX_CARDS: usize = 60;
@@ -94,6 +95,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .min_h(0.0)
                         .gap(SPACE_MD)
                         .scroll(rune::ScrollSpec::default())
+                        .scroll_bar_styled(widgets::scroll_style(p))
                         .child(cards),
                 ),
         );
@@ -152,7 +154,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .projects
                 .iter()
                 .map(|proj| Column {
-                    key: format!("project-{}", proj.id),
+                    key: format!("project:{}", proj.id),
                     title: proj.title.clone(),
                     color: parse_hex(&proj.hex_color, p.accent),
                     items: Vec::new(),
@@ -160,12 +162,13 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .collect();
             let ungrouped = groups.len();
             groups.push(Column {
-                key: "ungrouped".to_string(),
+                key: "project:none".to_string(),
                 title: "未分组".to_string(),
                 color: p.faint,
                 items: Vec::new(),
             });
-            for (idx, task) in s.task_refs.iter().enumerate() {
+            for idx in s.visible_task_indices() {
+                let task = &s.task_refs[idx];
                 if task.done {
                     continue;
                 }
@@ -187,7 +190,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .labels
                 .iter()
                 .map(|label| Column {
-                    key: format!("label-{}", label.id),
+                    key: format!("label:{}", label.id),
                     title: label.title.clone(),
                     color: parse_hex(&label.hex_color, p.accent),
                     items: Vec::new(),
@@ -195,12 +198,13 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .collect();
             let none = groups.len();
             groups.push(Column {
-                key: "no-label".to_string(),
+                key: "label:none".to_string(),
                 title: "无标签".to_string(),
                 color: p.faint,
                 items: Vec::new(),
             });
-            for (idx, task) in s.task_refs.iter().enumerate() {
+            for idx in s.visible_task_indices() {
+                let task = &s.task_refs[idx];
                 if task.done {
                     continue;
                 }
@@ -223,7 +227,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 .iter()
                 .enumerate()
                 .map(|(priority, _)| Column {
-                    key: format!("priority-{priority}"),
+                    key: format!("priority:{priority}"),
                     title: if priority == 0 {
                         "无优先级".to_string()
                     } else {
@@ -233,7 +237,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                     items: Vec::new(),
                 })
                 .collect();
-            for (idx, task) in s.task_refs.iter().enumerate() {
+            for idx in s.visible_task_indices() {
+                let task = &s.task_refs[idx];
                 if task.done {
                     continue;
                 }
@@ -256,7 +261,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
             ]
             .iter()
             .map(|(key, title)| Column {
-                key: (*key).to_string(),
+                key: format!("due:{key}"),
                 title: (*title).to_string(),
                 color: match *key {
                     "overdue" => p.danger,
@@ -266,7 +271,8 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 items: Vec::new(),
             })
             .collect();
-            for (idx, task) in s.task_refs.iter().enumerate() {
+            for idx in s.visible_task_indices() {
+                let task = &s.task_refs[idx];
                 if task.done {
                     continue;
                 }
@@ -285,23 +291,33 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
         BoardGroup::Status => {
             let mut groups = vec![
                 Column {
-                    key: "pending".to_string(),
+                    key: "status:pending".to_string(),
                     title: "未开始".to_string(),
                     color: p.muted,
                     items: Vec::new(),
                 },
                 Column {
-                    key: "doing".to_string(),
+                    key: "status:doing".to_string(),
                     title: "进行中".to_string(),
                     color: p.accent,
                     items: Vec::new(),
                 },
+                Column {
+                    key: "status:done".to_string(),
+                    title: "已完成".to_string(),
+                    color: p.ok,
+                    items: Vec::new(),
+                },
             ];
-            for (idx, task) in s.task_refs.iter().enumerate() {
-                if task.done {
-                    continue;
-                }
-                let slot = if task.status == "doing" { 1 } else { 0 };
+            for idx in s.visible_task_indices() {
+                let task = &s.task_refs[idx];
+                let slot = if task.done {
+                    2
+                } else if task.status == "doing" {
+                    1
+                } else {
+                    0
+                };
                 groups[slot].items.push(idx);
             }
             groups.retain(|group| !group.items.is_empty());
@@ -319,7 +335,8 @@ fn board_card(
     column_index: usize,
 ) -> El {
     let id = task.id;
-    let (due_text, overdue) = logic::due_label(task.due, logic::local_today_zero());
+    let (due_text, overdue) =
+        logic::due_label(task.due, logic::local_today_zero(), logic::now_ms());
     let _ = today_end;
     let labels = s
         .snapshot

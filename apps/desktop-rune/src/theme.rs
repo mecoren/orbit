@@ -349,9 +349,19 @@ pub fn build_kit(dark: bool) -> rune_kit::Kit {
     k.radius = rune_kit::Radius {
         xs: 4.0,
         sm: 4.0,
-        md: 6.0,
+        md: 8.0,
         lg: 8.0,
         xl: 10.0,
     };
+    // 应用内菜单行：Argus `.menu-item` 30 高、4 圆角（库默认 28 / sm）。
+    k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
+        height: 30.0,
+        radius: 4.0,
+    });
+    // 菜单卡面：Argus 是「1px stroke_strong 描边、无投影」，库默认浮层阴影会发灰。
+    k.elevation.floating.clear();
+    k.elevation.overlay.clear();
+    k.elevation.md.clear();
+    k.c.std_border = p.stroke_strong;
     k
 }

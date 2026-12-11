@@ -33,6 +33,11 @@ pub struct Prefs {
     pub calendar_show_weeks: Option<bool>,
     #[serde(default)]
     pub calendar_lunar: Option<bool>,
+    /// 主窗口逻辑尺寸（关闭时最后一次定期落盘；位置由系统恢复）。
+    #[serde(default)]
+    pub window_width: Option<f32>,
+    #[serde(default)]
+    pub window_height: Option<f32>,
 }
 
 pub fn path(data_dir: &Path) -> PathBuf {

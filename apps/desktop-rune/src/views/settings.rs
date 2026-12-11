@@ -14,6 +14,7 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let section = s.settings_section.min(12);
@@ -29,6 +30,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 .min_w(0.0)
                 .h_full()
                 .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
                 .px(40.0)
                 .py(SPACE_XXL)
                 .items_center()
@@ -1916,9 +1918,11 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
 
 fn shortcut_card(p: &Palette) -> El {
     let rows = [
-        ("命令面板", "Ctrl+K"),
+        ("命令面板", "Ctrl+P"),
         ("新建任务", "Ctrl+N"),
-        ("全局搜索", "Ctrl+F"),
+        ("全局搜索", "Ctrl+K"),
+        ("撤销删除", "Ctrl+Z"),
+        ("打开设置", "Ctrl+,"),
         ("刷新", "Ctrl+R"),
         ("全局快速添加", "Alt+Shift+O"),
         ("快捷视图", "Ctrl+1 … Ctrl+8"),
@@ -2302,17 +2306,17 @@ fn toggle(
         .label(label)
         .checked(on)
         .focusable(true)
-        .w(38.0)
-        .h(22.0)
-        .radius(11.0)
+        .w(40.0)
+        .h(20.0)
+        .radius(10.0)
         .fill(if on { p.accent } else { p.control })
-        .motion(rune::Spring::new(0.2, 0.0))
+        .motion(rune::Spring::new(0.167, 0.0))
         .on_press(on_press)
         .child(
-            el().absolute(if on { 18.0 } else { 2.0 }, 2.0)
-                .size(18.0, 18.0)
-                .radius(9.0)
-                .fill(p.control_checked)
+            el().absolute(if on { 24.0 } else { 4.0 }, 4.0)
+                .size(12.0, 12.0)
+                .radius(6.0)
+                .fill(if on { p.on_accent } else { p.muted })
                 .shadow(1.0, 3.0, p.stroke),
         )
 }

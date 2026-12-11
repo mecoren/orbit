@@ -10,8 +10,15 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets;
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette) -> El {
+    let retention = s
+        .settings_data
+        .as_ref()
+        .map(|data| data.trash_retention_days)
+        .unwrap_or(30)
+        .max(1);
     let mut rows = col().key("trash-rows").w_full();
     for (i, task) in s.trash.iter().enumerate() {
         let id = task.id;
@@ -20,6 +27,11 @@ pub fn render(s: &State, p: &Palette) -> El {
             .and_then(|ms| Local.timestamp_millis_opt(ms).single())
             .map(|d| d.format("%m-%d %H:%M").to_string())
             .unwrap_or_else(|| "—".to_string());
+        let purge_label = if s.purge_confirm == Some(id) {
+            "确认彻底删除"
+        } else {
+            "彻底删除"
+        };
         rows = rows.child(
             row()
                 .key(format!("trash-{id}"))
@@ -43,18 +55,34 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .truncate(),
                 )
-                .child(text(deleted).font(theme::TEXT_CAPTION).color(p.faint))
+                .child(
+                    text(format!("{deleted} · {retention} 天后清理"))
+                        .font(theme::TEXT_CAPTION)
+                        .color(p.faint),
+                )
                 .child(action(
                     p,
                     format!("restore-{id}"),
                     "恢复",
-                    move |s: &mut State| s.restore_trash(id),
+                    move |s: &mut State| {
+                        s.purge_confirm = None;
+                        s.restore_trash(id);
+                    },
                 ))
                 .child(action_danger(
                     p,
                     format!("purge-{id}"),
-                    "彻底删除",
-                    move |s: &mut State| s.purge_trash(id),
+                    purge_label,
+                    move |s: &mut State| {
+                        if s.purge_confirm == Some(id) {
+                            s.purge_confirm = None;
+                            s.trash_confirm = false;
+                            s.purge_trash(id);
+                        } else {
+                            s.purge_confirm = Some(id);
+                            s.trash_confirm = false;
+                        }
+                    },
                 )),
         );
     }
@@ -117,6 +145,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec::default())
+                        .scroll_bar_styled(widgets::scroll_style(p))
                         .child(rows)
                 }),
         )

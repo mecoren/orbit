@@ -88,6 +88,8 @@ pub fn notify_due(
         };
         match response {
             notify_rust::NotificationResponse::Default => {
+                // 先唤起主窗再看详情：通知点击时窗口可能已隐藏/最小化。
+                crate::focus_main_window();
                 OPEN_TASK_REQUEST.store(row.task_id, Ordering::SeqCst);
             }
             notify_rust::NotificationResponse::Action(action) => {
@@ -163,4 +165,25 @@ fn fmt_time(ms: i64) -> String {
         .single()
         .map(|dt| dt.format("%H:%M").to_string())
         .unwrap_or_default()
+}
+
+/// 每日摘要系统通知（正文由 core `summary_body` 生成；失败只记日志）。
+pub fn notify_digest(body: &str) {
+    let mut notification = notify_rust::Notification::new();
+    #[cfg(target_os = "windows")]
+    {
+        notification.app_id("cn.wait.orbit");
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        notification.appname("循迹");
+    }
+    if let Err(error) = notification
+        .summary("今日待办摘要")
+        .body(body)
+        .timeout(notify_rust::Timeout::Default)
+        .show()
+    {
+        log::debug!("digest notification failed: {error}");
+    }
 }

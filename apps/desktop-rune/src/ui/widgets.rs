@@ -106,7 +106,7 @@ pub fn nav_row<S: 'static>(
         .child(icon(ic, ICON_MD).color(fg))
         .child(
             text(name)
-                .font(crate::theme::TEXT_SMALL_MEDIUM)
+                .font(crate::theme::TEXT_UI_MEDIUM)
                 .color(fg)
                 .grow(1.0)
                 .truncate(),
@@ -137,7 +137,7 @@ pub fn nav_section<S: 'static>(
         .justify_between()
         .child(
             text(name)
-                .font(crate::theme::TEXT_CAPTION_MEDIUM)
+                .font(crate::theme::TEXT_UI_SEMIBOLD)
                 .color(p.faint),
         );
     if let Some((ic, help, f)) = action {
@@ -172,15 +172,31 @@ pub fn count_pill(p: &Palette, count: impl ToString) -> El {
         )
 }
 
-/// 键帽：18 高、px 5、圆角 3、11px、1px `stroke` 底 `control`。
+/// 滚动条样式：槽透明、拇指 4（hover 6）、圆角见库内；与 Argus 滚动条同口径。
+pub fn scroll_style(p: impl std::borrow::Borrow<Palette>) -> rune_kit::ScrollBarStyle {
+    let p = p.borrow();
+    rune_kit::ScrollBarStyle::native(p.scroll_thumb, p.scroll_thumb_hover)
+        .width(4.0)
+        .hover_width(6.0)
+        .min_thumb(17.0)
+        .always_visible()
+}
+
+/// 键帽：每个键一个 4 圆角帽（上/左/右 1px、下 2px 描边），键间 4。
 pub fn kbd(p: &Palette, keys: &'static str) -> El {
-    el().h(18.0)
-        .px(5.0)
-        .radius(3.0)
-        .center()
-        .border(1.0, p.stroke)
-        .fill(p.control)
-        .child(text(keys).font(crate::theme::TEXT_CAPTION).color(p.faint))
+    let mut caps = row().gap(SPACE_XS).center_y();
+    for part in keys.split('+') {
+        caps = caps.child(
+            el().h(18.0)
+                .px(SPACE_SM)
+                .center()
+                .radius(RADIUS)
+                .border_sides([1.0, 1.0, 2.0, 1.0], p.stroke)
+                .fill(p.control)
+                .child(text(part).font(crate::theme::TEXT_CAPTION).color(p.faint)),
+        );
+    }
+    caps
 }
 
 /// 卡片：圆角 8、1px `stroke`、不透明 `card()` 底。

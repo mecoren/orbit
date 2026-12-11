@@ -127,6 +127,8 @@ pub enum Msg {
     Error(String),
     /// 写路径成功、正在重载（仅用于状态栏/忙碌提示）。
     Reloading,
+    /// db-change 广播（合并窗口后的批次；时刻用于与显式 reload 去重）。
+    DbChanged(std::time::Instant),
     /// 回收站装载完成。
     Trash(Vec<orbit_core::models::business::TodoTask>),
     /// 详情关联数据装载完成。
@@ -240,6 +242,7 @@ pub async fn boot_dir(dir: PathBuf) -> Result<BootOutcome, String> {
     let snapshot = load_snapshot(&pool)
         .await
         .map_err(|e| format!("首屏数据加载失败：{e}"))?;
+    restore_sync_session(&dir);
     Ok(BootOutcome::Ready {
         pool,
         snapshot: Box::new(snapshot),
@@ -262,6 +265,7 @@ pub async fn unlock_dir(dir: PathBuf, password: String) -> Result<(SqlitePool, S
     let snapshot = load_snapshot(&pool)
         .await
         .map_err(|e| format!("首屏数据加载失败：{e}"))?;
+    restore_sync_session(&dir);
     Ok((pool, snapshot))
 }
 
@@ -602,14 +606,16 @@ pub struct NotificationPoll {
 /// 轮询到期提醒（24h 窗口，最多 8 条）并按核心规则续排/清理。
 pub async fn poll_notifications(pool: &SqlitePool) -> Result<NotificationPoll, String> {
     let now = chrono::Local::now().timestamp_millis();
-    let mut reminders = orbit_core::api::todo_api::list_due_reminders(pool, now, 86_400_000, 8)
+    let reminders = orbit_core::api::todo_api::list_due_reminders(pool, now, 86_400_000, 8)
         .await
         .map_err(|e| e.to_string())?;
     // 持续提醒原地顺延、一次性提醒清理/重复续排，全部走 core。
+    // 先续排再返回：每一行都必须通知（截断会让已推进的提醒静默丢失）。
     for row in &reminders {
-        let _ = orbit_core::api::todo_api::advance_fired_reminder(pool, row).await;
+        if let Err(error) = orbit_core::api::todo_api::advance_fired_reminder(pool, row).await {
+            log::warn!("advance reminder {} failed: {error}", row.id);
+        }
     }
-    reminders.truncate(3);
     let digest = orbit_core::api::digest_api::digest_prefs(pool).await.ok();
     Ok(NotificationPoll { reminders, digest })
 }
@@ -714,24 +720,17 @@ pub async fn create_subtask(pool: &SqlitePool, task_id: i64, title: String) -> R
 }
 
 pub async fn toggle_subtask(pool: &SqlitePool, id: i64, done: bool) -> Result<(), String> {
-    business_api::update_todo_subtask(
-        pool,
-        id,
-        &orbit_core::models::business::TodoSubtaskUpdateInput {
-            title: None,
-            done: Some(if done { 1 } else { 0 }),
-            done_at: Some(if done {
-                Some(Local::now().timestamp_millis())
-            } else {
-                None
-            }),
-            position: None,
-            parent_uuid: None,
-        },
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    // core 统一入口：更新子任务并重算父任务 percent_done（壳层不复制该规则）。
+    orbit_core::api::todo_api::toggle_todo_subtask_done(pool, id, done)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn promote_subtask(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    orbit_core::api::todo_api::promote_todo_subtask(pool, id)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub async fn delete_subtask(pool: &SqlitePool, id: i64) -> Result<(), String> {
@@ -1213,7 +1212,9 @@ pub fn sync_crypto_init(data_dir: &Path, password: &str) -> Result<(), String> {
     sync_crypto(data_dir)
         .init(password)
         .map(|_| ())
-        .map_err(|error| format!("[sync_crypto] {error}"))
+        .map_err(|error| format!("[sync_crypto] {error}"))?;
+    crate::keystore::cache_sync_password(password);
+    Ok(())
 }
 
 /// 解锁同步加密（验证密码并把 Data Key 载入内存）。
@@ -1221,7 +1222,27 @@ pub fn sync_crypto_unlock(data_dir: &Path, password: &str) -> Result<(), String>
     sync_crypto(data_dir)
         .unlock(password)
         .map(|_| ())
-        .map_err(|error| format!("[sync_crypto] {error}"))
+        .map_err(|error| format!("[sync_crypto] {error}"))?;
+    crate::keystore::cache_sync_password(password);
+    Ok(())
+}
+
+/// 启动静默恢复同步会话：已设密码但内存未解锁时用钥匙串缓存解锁。
+///
+/// 失败（改密后的旧缓存）清掉缓存并退化为手动输入；自动备份/自动同步
+/// 因此能在重启后按计划继续（与 GPUI `keystore` 同口径）。
+pub fn restore_sync_session(data_dir: &Path) {
+    let svc = sync_crypto(data_dir);
+    if !svc.has_sync_password() || svc.is_unlocked() {
+        return;
+    }
+    let Some(password) = crate::keystore::read_cached_sync_password() else {
+        return;
+    };
+    if let Err(error) = svc.unlock(&password) {
+        log::warn!("[sync_crypto] 缓存密码恢复失败，清除缓存: {error}");
+        crate::keystore::clear_cached_sync_password();
+    }
 }
 
 /// 测试连接（不落盘）：validate → 建适配器 → list 探测。
@@ -1339,6 +1360,72 @@ pub async fn run_sync(
         result.conflicts,
         result.duration_ms
     ))
+}
+
+/// 后台自动同步 tick（60s 调度器调用）：仅在已配置、自动同步开启、
+/// 已过间隔且同步密码已解锁时跑一次「拉取后推送」；失败交调用方退避。
+pub async fn auto_sync_once(pool: &SqlitePool, data_dir: &Path) -> Result<(), String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+    let Some(record) = sync_config_record(pool).await? else {
+        return Ok(());
+    };
+    if record.is_auto_sync == 0 || record.sync_interval <= 0 {
+        return Ok(());
+    }
+    let (has, unlocked) = sync_crypto_status(data_dir);
+    if !has || !unlocked {
+        return Ok(());
+    }
+    let now = chrono::Local::now().timestamp_millis();
+    let last = record.last_synced_at.unwrap_or(0);
+    if last != 0 && now.saturating_sub(last) < record.sync_interval * 60_000 {
+        return Ok(());
+    }
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+    else {
+        return Ok(());
+    };
+    let engine = sync_engine(pool, data_dir)?;
+    if cloud_sync_api::is_running(&engine) {
+        return Ok(());
+    }
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
+    cloud_sync_api::sync_now(
+        &engine,
+        &config,
+        SyncOrigin::Background,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))
+}
+
+/// 启动同步（与 GPUI `startup_sync` 同语义）：配置存在且已解锁时延迟约 1.5s
+/// 先拉后推一次，让多设备启动即看到最新数据；失败静默（调度器退避重试）。
+pub fn start_startup_sync(rt: &Arc<Runtime>, pool: SqlitePool, data_dir: PathBuf) {
+    rt.spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        if let Err(error) = auto_sync_once_force(&pool, &data_dir).await {
+            log::debug!("startup sync skipped/failed: {error}");
+        }
+    });
+}
+
+async fn auto_sync_once_force(pool: &SqlitePool, data_dir: &Path) -> Result<(), String> {
+    let record = sync_config_record(pool).await?;
+    let Some(record) = record else {
+        return Ok(());
+    };
+    let (has, unlocked) = sync_crypto_status(data_dir);
+    if !has || !unlocked {
+        return Ok(());
+    }
+    let engine = sync_engine(pool, data_dir)?;
+    run_sync(&engine, &record, data_dir).await.map(|_| ())
 }
 
 pub async fn sync_history(
@@ -1546,8 +1633,11 @@ pub async fn backup_export_auto(
 ) -> Result<(String, u64), String> {
     use orbit_core::api::full_sync_backup_api::{self, BackupOrigin};
     let svc = sync_crypto(data_dir);
+    // 云端开关打开但尚无有效配置时只做本地备份，不把自动备份整体判失败。
     let cloud_config = if prefs.cloud_backup_enabled {
-        Some(active_cloud_config(pool).await?)
+        full_sync_backup_api::get_active_cloud_config_from_db(pool)
+            .await
+            .unwrap_or(None)
     } else {
         None
     };
@@ -1561,6 +1651,17 @@ pub async fn backup_export_auto(
     )
     .await
     .map_err(|error| format!("[backup] 自动备份失败：{error}"))?;
+    if prefs.local_backup_enabled
+        && let Some(error) = result.local_error.as_deref()
+    {
+        return Err(format!("[backup] 本地备份写入失败：{error}"));
+    }
+    if prefs.cloud_backup_enabled && !result.cloud_uploaded {
+        log::warn!(
+            "auto backup cloud upload failed: {}",
+            result.cloud_error.as_deref().unwrap_or("unknown")
+        );
+    }
     let path = result
         .local_path
         .clone()
@@ -2151,9 +2252,11 @@ mod tests {
         assert_eq!(settings.trash_retention_days, 30);
         assert!(settings.sync_config.is_none());
 
-        sync_crypto_init(&dir, "backup-pass").expect("sync crypto init");
-        let (has, unlocked) = sync_crypto_status(&dir);
-        assert!(has && unlocked);
+        // 进程内单例按目录只缓存一份，测试并行时会被其它目录驱逐；
+        // 这里持有同一实例再断言内存态，避免用例间竞态。
+        let crypto = sync_crypto(&dir);
+        crypto.init("backup-pass").expect("sync crypto init");
+        assert!(crypto.has_sync_password() && crypto.is_unlocked());
         sync_crypto_unlock(&dir, "backup-pass").expect("unlock");
 
         let (path, size) = rt

@@ -14,6 +14,7 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets;
+use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
@@ -100,6 +101,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
         .px(SPACE_XXL)
         .pt(SPACE_LG)
         .pb(SPACE_XXL)
@@ -158,7 +160,7 @@ fn properties(
     today: i64,
     kit: &rune_kit::Kit,
 ) -> El {
-    let (due_text, overdue) = logic::due_label(task.due_date, today);
+    let (due_text, overdue) = logic::due_label(task.due_date, today, logic::now_ms());
     let priority = task.priority.clamp(0, 5);
     let project = task.project_id.and_then(|pid| {
         s.snapshot
