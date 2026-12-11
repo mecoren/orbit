@@ -188,10 +188,11 @@ jobs:
         run: build_gpui.bat clippy --lib -- -D warnings
 
       # lib test 在 gpui 宏展开上会超栈/病态慢，CI 不编译 --all-targets/--lib；
-      # 纯逻辑与无头交互统一走两个集成测试。
+      # ui_behavior 走 `--features ui-test` 的本机无头测试（会重编 test-support），
+      # CI 只跑 pure_logic 集成测试。
       - name: 纯逻辑 + 无头交互测试
         shell: cmd
-        run: build_gpui.bat test --test pure_logic --test ui_behavior
+        run: build_gpui.bat test --test pure_logic
 
   # 非 Windows 运行时（自启/热键/托盘/钥匙串/更新）靠三平台编译与纯逻辑测试兜底；
   # 交互桌面能力（几何/截图）仍只在本机 Windows 验收。
@@ -237,7 +238,7 @@ jobs:
         run: cargo fmt --check
 
       - name: 纯逻辑测试（lib + 集成）
-        run: cargo test --test pure_logic --test ui_behavior
+        run: cargo test --test pure_logic
 
 
   flutter-mobile:

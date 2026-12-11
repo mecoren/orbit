@@ -68,6 +68,15 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 global-hotkey = "0.8"
 
+[features]
+# 无头交互测试单独开：避免 test-support 让所有 test 构建重编整套 gpui。
+ui-test = []
+
+[[test]]
+name = "ui_behavior"
+path = "tests/ui_behavior.rs"
+required-features = ["ui-test"]
+
 [dev-dependencies]
 # 无头 widget 测试：TestAppContext / VisualTestContext（gpui 的 lib target 名为 gpui）。
 # 与 target 依赖同源（都走 [patch.crates-io] 的 vendor 路径），只加 test-support。
