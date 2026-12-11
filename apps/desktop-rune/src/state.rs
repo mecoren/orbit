@@ -497,6 +497,8 @@ pub struct State {
     pub quick: QuickView,
     pub view_mode: ViewMode,
     pub sidebar_collapsed: bool,
+    /// 标题栏置顶（pin）：会话内生效，经 `WindowHandle::set_always_on_top`。
+    pub window_pinned: bool,
     /// 侧栏宽度（拖拽 150–320；持久化到 rune_settings.json）。
     pub sidebar_width: f32,
     pub resize_origin: Option<(u8, f32)>,
@@ -733,6 +735,7 @@ impl Default for State {
             quick: QuickView::Today,
             view_mode: ViewMode::List,
             sidebar_collapsed: false,
+            window_pinned: false,
             sidebar_width: 184.0,
             resize_origin: None,
             detail_width: crate::ui::tokens::DETAILS_WIDTH,
@@ -1605,6 +1608,14 @@ impl State {
             let mut prefs = crate::settings::load(&self.data_dir);
             prefs.sidebar_width = Some(self.sidebar_width);
             crate::settings::save(&self.data_dir, &prefs);
+        }
+    }
+
+    /// 标题栏置顶（pin）：Rune `WindowHandle::set_always_on_top`（会话内，不落盘）。
+    pub fn toggle_window_pinned(&mut self) {
+        self.window_pinned = !self.window_pinned;
+        if let Some(window) = crate::WINDOW.get() {
+            window.set_always_on_top(self.window_pinned);
         }
     }
 

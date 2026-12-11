@@ -976,6 +976,18 @@ fn titlebar(
                 ))
                 .child(widgets::icon_button(
                     p,
+                    "window-pin",
+                    &icons::PIN,
+                    if s.window_pinned {
+                        "取消置顶"
+                    } else {
+                        "置顶窗口"
+                    },
+                    s.window_pinned,
+                    |s: &mut State| s.toggle_window_pinned(),
+                ))
+                .child(widgets::icon_button(
+                    p,
                     "sidebar-toggle",
                     &icons::PANEL_LEFT,
                     if s.sidebar_collapsed {
