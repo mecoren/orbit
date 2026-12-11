@@ -4,15 +4,17 @@
 //! 占位图标；图标源与 Tauri/移动端同一枚（`apps/desktop/src-tauri/icons/icon.ico`）。
 
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
-    let icon = std::path::Path::new("../desktop/src-tauri/icons/icon.ico");
-    println!("cargo:rerun-if-changed={}", icon.display());
-    let icon_path = icon.to_string_lossy().into_owned();
-    let mut resource = winresource::WindowsResource::new();
-    resource.set_icon(&icon_path);
-    if let Err(error) = resource.compile() {
-        panic!("embed Windows icon failed: {error}");
+    // winresource 只在 Windows target 的 build-dependencies 里：用 cfg 隔离，
+    // 否则非 Windows 目标上 build script 会因 unresolved crate 直接失败。
+    #[cfg(target_os = "windows")]
+    {
+        let icon = std::path::Path::new("../desktop/src-tauri/icons/icon.ico");
+        println!("cargo:rerun-if-changed={}", icon.display());
+        let icon_path = icon.to_string_lossy().into_owned();
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon(&icon_path);
+        if let Err(error) = resource.compile() {
+            panic!("embed Windows icon failed: {error}");
+        }
     }
 }
