@@ -79,6 +79,44 @@ pub fn icon_button_small<S: 'static>(
         .child(icon(ic, ICON_SM).color(fg).group_scale(1.12))
 }
 
+/// 标题栏工具钮（Argus `tool_face`）：32×32、1px 描边、`control` 底、底缘 1px
+/// `control_edge`；hover `control_hover`、选中仅图标转强调色。
+pub fn toolbar_icon_button<S: 'static>(
+    p: &Palette,
+    key: impl Into<String> + rune::IntoMemoKey,
+    ic: &'static Icon,
+    name: &'static str,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(name)
+        .help(name)
+        .focusable(true)
+        .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+        .radius(RADIUS)
+        .center()
+        .border(1.0, p.stroke)
+        .fill(if active { p.accent_soft() } else { p.control })
+        .hover(p.control_hover)
+        .press(p.press)
+        .hover_group()
+        .on_press(on_press)
+        .child(
+            icon(ic, ICON_MD)
+                .color(if active { p.accent } else { p.muted })
+                .group_scale(1.12),
+        )
+        .child(
+            el().absolute(0.0, CONTROL_HEIGHT - 1.0)
+                .w_full()
+                .h(1.0)
+                .fill(p.control_edge)
+                .a11y_hidden(),
+        )
+}
+
 /// 侧导航行：36 高、mx 4、px 8、gap 8、圆角 4；选中 `hover_strong` + ink。
 ///
 /// `draw_indicator = false` 用于外部统一绘制跨行滑移的选中指示条（侧栏视图区）。
@@ -168,7 +206,7 @@ pub fn nav_section<S: 'static>(
         .justify_between()
         .child(
             text(name)
-                .font(crate::theme::TEXT_UI_SEMIBOLD)
+                .font(crate::theme::TEXT_CAPTION_MEDIUM)
                 .color(p.faint),
         );
     if let Some((ic, help, f)) = action {
@@ -213,21 +251,32 @@ pub fn scroll_style(p: impl std::borrow::Borrow<Palette>) -> rune_kit::ScrollBar
         .always_visible()
 }
 
-/// 键帽：每个键一个 4 圆角帽（上/左/右 1px、下 2px 描边），键间 4。
+/// 键帽：px 8 / py 2 / 12px / 仅底边 2px；`+` 拆成多枚（键间 4）。
 pub fn kbd(p: &Palette, keys: &'static str) -> El {
     let mut caps = row().gap(SPACE_XS).center_y();
     for part in keys.split('+') {
-        caps = caps.child(
-            el().h(18.0)
-                .px(SPACE_SM)
-                .center()
-                .radius(RADIUS)
-                .border_sides([1.0, 1.0, 2.0, 1.0], p.stroke)
-                .fill(p.control)
-                .child(text(part).font(crate::theme::TEXT_CAPTION).color(p.faint)),
-        );
+        caps = caps.child(keycap(p, part));
     }
     caps
+}
+
+/// 单枚键帽（标题栏搜索提示等不按 `+` 拆分，如 `Ctrl K`）。
+pub fn kbd_single(p: &Palette, label: &'static str) -> El {
+    keycap(p, label)
+}
+
+fn keycap(p: &Palette, label: impl Into<String>) -> El {
+    el().px(SPACE_MD)
+        .py(2.0)
+        .center()
+        .radius(RADIUS)
+        .border_sides([0.0, 0.0, 2.0, 0.0], p.stroke)
+        .fill(p.control)
+        .child(
+            text(label.into())
+                .font(crate::theme::TEXT_XS)
+                .color(p.faint),
+        )
 }
 
 /// 卡片：圆角 8、1px `stroke`、不透明 `card()` 底。

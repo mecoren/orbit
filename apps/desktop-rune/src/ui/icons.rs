@@ -126,6 +126,21 @@ icon!(
     r#"<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4M8 2v4M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>"#
 );
 icon!(
+    CALENDAR_RANGE,
+    "calendar-range",
+    r#"<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M17 14h-6M13 18H7"/>"#
+);
+icon!(
+    SUNRISE,
+    "sunrise",
+    r#"<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>"#
+);
+icon!(
+    CIRCLE_DOT,
+    "circle-dot",
+    r#"<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/>"#
+);
+icon!(
     CALENDAR_DAYS,
     "calendar-days",
     r#"<path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/>"#

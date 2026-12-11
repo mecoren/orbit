@@ -50,7 +50,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(p.background)
         .child(titlebar(s, &p, dark, insets, search_width))
         .child(body)
-        .child(status_bar(s, &p));
+        .child(status_bar(s, &p, dark));
     if s.palette_open {
         root = root.child(palette_overlay(s, &p, dark));
     } else if s.search_open && s.search_results.is_some() && !s.search.text.trim().is_empty() {
@@ -865,7 +865,6 @@ fn titlebar(
         .w_full()
         .h(TITLE_BAR_HEIGHT)
         .fill(p.background)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .center_y()
         .child(brand(s, p))
         .child(
@@ -892,19 +891,28 @@ fn titlebar(
                             if focused {
                                 p.accent
                             } else if filled {
-                                p.stroke_strong
+                                Color {
+                                    a: 0.55,
+                                    ..p.accent
+                                }
                             } else {
                                 p.stroke
                             },
                         )
-                        .fill(if focused || filled {
-                            p.control_checked
+                        .fill(if focused {
+                            p.layer_strong
+                        } else if filled {
+                            theme::mix(p.control, p.accent, 0.09)
                         } else {
                             p.control
                         })
                         .hover(p.control_hover)
                         .focus_within_ring(2.0, -2.0, if focused { p.accent } else { NONE })
-                        .child(icon(&icons::SEARCH, ICON_MD).color(p.muted))
+                        .child(icon(&icons::SEARCH, ICON_MD).color(if focused || filled {
+                            p.accent
+                        } else {
+                            p.muted
+                        }))
                         .child(
                             TextInput::new(&s.search)
                                 .placeholder("搜索任务名称、项目或标签")
@@ -937,7 +945,16 @@ fn titlebar(
                         } else if focused {
                             el()
                         } else {
-                            widgets::kbd(p, "Ctrl+K")
+                            widgets::kbd_single(p, "Ctrl K")
+                        })
+                        .child(if filled && !focused {
+                            el().absolute(0.0, CONTROL_HEIGHT - 1.0)
+                                .w_full()
+                                .h(1.0)
+                                .fill(p.accent)
+                                .a11y_hidden()
+                        } else {
+                            el()
                         })
                 }),
         )
@@ -947,7 +964,7 @@ fn titlebar(
                 .gap(2.0)
                 .pr(insets.trailing.max(SPACE_XS))
                 .center_y()
-                .child(widgets::icon_button(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "sync",
                     &icons::CLOUD,
@@ -958,7 +975,7 @@ fn titlebar(
                         s.settings_section = 2;
                     },
                 ))
-                .child(widgets::icon_button(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "refresh",
                     &icons::REFRESH_CW,
@@ -966,7 +983,7 @@ fn titlebar(
                     false,
                     |s: &mut State| s.reload(),
                 ))
-                .child(widgets::icon_button(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "theme",
                     theme_icon,
@@ -977,7 +994,7 @@ fn titlebar(
                         state::save_prefs(s);
                     },
                 ))
-                .child(widgets::icon_button(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "window-pin",
                     &icons::PIN,
@@ -989,7 +1006,7 @@ fn titlebar(
                     s.window_pinned,
                     |s: &mut State| s.toggle_window_pinned(),
                 ))
-                .child(widgets::icon_button(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "sidebar-toggle",
                     &icons::PANEL_LEFT,
@@ -1023,23 +1040,34 @@ fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
 }
 
 fn brand(s: &State, p: &Palette) -> El {
-    row()
+    let collapsed = s.sidebar_collapsed;
+    let mut brand = row()
         .key("brand")
-        .w(s.sidebar_width)
+        .w(if collapsed {
+            NAV_RAIL_WIDTH
+        } else {
+            s.sidebar_width
+        })
         .h_full()
-        .pl(SPACE_LG)
+        .pl(if collapsed { 0.0 } else { SPACE_LG })
         .gap(SPACE_TEN)
         .center_y()
-        .window_drag()
-        .child(
-            el().key("brand-mark")
-                .size(ICON_BRAND, ICON_BRAND)
-                .radius(ICON_BRAND / 2.0)
-                .border(2.0, p.accent)
-                .center()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent)),
-        )
-        .child(text("循迹").font(theme::TEXT_14_SEMIBOLD).color(p.ink))
+        .window_drag();
+    if collapsed {
+        brand = brand.justify_center();
+    }
+    let mut brand = brand.child(
+        el().key("brand-mark")
+            .size(ICON_BRAND, ICON_BRAND)
+            .radius(ICON_BRAND / 2.0)
+            .border(2.0, p.accent)
+            .center()
+            .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent)),
+    );
+    if !collapsed {
+        brand = brand.child(text("循迹").font(theme::TEXT_14_SEMIBOLD).color(p.ink));
+    }
+    brand
 }
 
 // ── 侧栏 ─────────────────────────────────────────────────────────────────────
@@ -1249,7 +1277,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
 
     col()
         .key("sidebar")
-        .w(NAV_WIDTH)
+        .w(s.sidebar_width)
         .h_full()
         .fill(p.background)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
@@ -1561,14 +1589,16 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
 }
 
 fn quick_icon(q: QuickView) -> &'static rune::Icon {
+    // 与 GPUI `QuickView::icon()` 一一对应（All=list-todo / Undone=circle-dot /
+    // Today=calendar-days / Planned=calendar-clock / Week=calendar-range）。
     match q {
-        QuickView::MyDay => &icons::SUN_MEDIUM,
-        QuickView::All => &icons::INBOX,
-        QuickView::Undone => &icons::LIST_TODO,
+        QuickView::MyDay => &icons::SUNRISE,
+        QuickView::All => &icons::LIST_TODO,
+        QuickView::Undone => &icons::CIRCLE_DOT,
         QuickView::Done => &icons::CIRCLE_CHECK,
-        QuickView::Today => &icons::CALENDAR,
-        QuickView::Planned => &icons::CLOCK,
-        QuickView::Week => &icons::CALENDAR_DAYS,
+        QuickView::Today => &icons::CALENDAR_DAYS,
+        QuickView::Planned => &icons::CALENDAR_CLOCK,
+        QuickView::Week => &icons::CALENDAR_RANGE,
         QuickView::Favorite => &icons::STAR,
     }
 }
@@ -1576,21 +1606,16 @@ fn quick_icon(q: QuickView) -> &'static rune::Icon {
 // ── 页面区 ───────────────────────────────────────────────────────────────────
 
 fn page_area(s: &State, p: &Palette, dark: bool) -> El {
-    // 页面入场：24px 上滑、250ms；退出即时（Argus 口径），按页/快捷视图/筛选键重挂载。
-    let page_key = format!(
-        "page-{:?}-{:?}-{:?}-{:?}",
-        s.page,
-        s.quick,
-        s.project_filter,
-        s.active_filter.as_ref().map(|f| f.0)
-    );
+    // 页面入场：24px 上滑、250ms；退出即时（Argus 口径）。
+    // 只有 Page 切换才重播入场；快捷视图/项目/筛选切换原地更新（GPUI 同口径）。
+    let page_key = format!("page-{:?}", s.page);
     col().key("page-area").grow(1.0).min_w(0.0).h_full().child(
         el().key(page_key)
             .w_full()
             .h_full()
             .transition(rune::Transition::offset(0.0, 24.0))
             .transition_motion(
-                rune::Curve::tween(0.25, rune::Easing::EASE_OUT),
+                rune::Curve::tween(0.25, rune::Easing::cubic(0.33, 1.0, 0.68, 1.0)),
                 rune::Anim::INSTANT,
             )
             .child(match s.page {
@@ -1609,6 +1634,7 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(SPACE_LG)
+        .pt(SPACE_LG)
         .pb(SPACE_LG)
         .gap(SPACE_TEN);
     content = content.child(match s.view_mode {
@@ -1643,15 +1669,19 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .iter()
         .position(|mode| *mode == s.view_mode)
         .unwrap_or(0);
-    views = views.child(
-        el().key("view-segment-pill")
-            .absolute(2.0 + active_index as f32 * 34.0, 2.0)
-            .size(32.0, CONTROL_MEDIUM - 2.0)
-            .radius(RADIUS)
-            .border(1.0, p.stroke)
-            .fill(p.control_checked)
-            .motion(rune::Spring::new(0.25, 0.0)),
-    );
+    // 分段滑块：外扩 1px（外 r6 / 内 r4），亮色带 0 1 2 8% 阴影。
+    let mut pill = el()
+        .key("view-segment-pill")
+        .absolute(1.0 + active_index as f32 * 34.0, 1.0)
+        .size(34.0, CONTROL_MEDIUM)
+        .radius(RADIUS_MENU)
+        .border(1.0, p.stroke)
+        .fill(p.control_checked)
+        .motion(rune::Spring::new(0.25, 0.0));
+    if !p.dark {
+        pill = pill.shadow(2.0, 1.0, Color { a: 0.08, ..p.ink });
+    }
+    views = views.child(pill);
     for (key, ic, mode) in [
         ("view-list", &icons::LIST, ViewMode::List),
         ("view-board", &icons::COLUMNS_3, ViewMode::Board),
@@ -1669,7 +1699,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .size(32.0, CONTROL_MEDIUM - 2.0)
                 .radius(RADIUS)
                 .center()
-                .hover(p.hover)
+                .hover(if on { NONE } else { p.hover })
                 .press(p.press)
                 .on_press(move |s: &mut State| s.view_mode = mode)
                 .child(icon(ic, ICON_MD).color(if on { p.ink } else { p.muted })),
@@ -1757,24 +1787,28 @@ fn primary_button<S: 'static>(
     name: &'static str,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
+    let black = Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
     row()
         .key(key)
         .role("button")
         .label(name)
         .focusable(true)
         .h(CONTROL_HEIGHT)
-        .px(SPACE_TEN)
+        .px(SPACE_LG)
         .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS)
         .fill(p.accent)
-        .hover(Color {
-            a: 0.88,
-            ..p.accent
-        })
-        .press(p.press)
+        // hover 必须换更亮的实色（叠同色等于无反馈）；按下压暗 10%。
+        .hover(theme::mix(p.accent, Color::WHITE, 0.10))
+        .press(theme::mix(p.accent, black, 0.10))
         .on_press(on_press)
-        .child(icon(ic, ICON_SM).color(p.on_accent))
+        .child(icon(ic, ICON_MD).color(p.on_accent))
         .child(text(name).font(theme::TEXT_SMALL_MEDIUM).color(p.on_accent))
 }
 
@@ -1798,7 +1832,7 @@ fn ghost_button<S: 'static>(
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(icon(ic, ICON_SM).color(p.muted))
+        .child(icon(ic, ICON_MD).color(p.muted))
         .child(text(name).font(theme::TEXT_SMALL).color(p.ink))
 }
 
@@ -1991,9 +2025,102 @@ fn unlock_page(s: &State, p: &Palette, dark: bool) -> El {
 
 // ── 状态栏 ───────────────────────────────────────────────────────────────────
 
-fn status_bar(s: &State, p: &Palette) -> El {
+fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
     let snap = s.snapshot.as_ref();
     let figure = |label: &'static str, value: i64| widgets::status_figure(p, label, value);
+    let mut right = row()
+        .key("status-right")
+        .gap(SPACE_XXL)
+        .center_y()
+        .child(
+            text("本地优先 · 无遥测")
+                .font(theme::TEXT_SMALL)
+                .color(p.faint),
+        )
+        .child(
+            text(if dark { "深色" } else { "浅色" })
+                .font(theme::TEXT_SMALL)
+                .color(p.faint),
+        )
+        .child(
+            widgets::status_badge(
+                p,
+                if s.encrypted {
+                    "SQLCipher 加密"
+                } else {
+                    "SQLite 明文"
+                },
+                s.encrypted,
+            )
+            .help(if s.encrypted {
+                "SQLCipher 加密数据库"
+            } else {
+                "SQLite 明文数据库"
+            }),
+        );
+    if let Some((_, title)) = &s.last_deleted {
+        right = row()
+            .key("status-right")
+            .gap(SPACE_MD)
+            .center_y()
+            .child(
+                row()
+                    .key("status-undo")
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
+                    .child(
+                        text(format!("已删除「{}」", title))
+                            .font(theme::TEXT_SMALL)
+                            .color(p.muted)
+                            .max_w(220.0)
+                            .truncate(),
+                    )
+                    .child(
+                        el().key("undo-delete")
+                            .role("button")
+                            .label("撤销")
+                            .h(22.0)
+                            .px(SPACE_MD)
+                            .center()
+                            .radius(RADIUS)
+                            .hover(p.hover)
+                            .press(p.press)
+                            .on_press(|s: &mut State| s.undo_delete())
+                            .child(
+                                text("撤销")
+                                    .font(theme::TEXT_CAPTION_MEDIUM)
+                                    .color(p.accent),
+                            ),
+                    ),
+            )
+            .child(
+                text("本地优先 · 无遥测")
+                    .font(theme::TEXT_SMALL)
+                    .color(p.faint),
+            )
+            .child(
+                text(if dark { "深色" } else { "浅色" })
+                    .font(theme::TEXT_SMALL)
+                    .color(p.faint),
+            )
+            .child(
+                widgets::status_badge(
+                    p,
+                    if s.encrypted {
+                        "SQLCipher 加密"
+                    } else {
+                        "SQLite 明文"
+                    },
+                    s.encrypted,
+                )
+                .help(if s.encrypted {
+                    "SQLCipher 加密数据库"
+                } else {
+                    "SQLite 明文数据库"
+                }),
+            );
+    }
     row()
         .key("statusbar")
         .w_full()
@@ -2007,72 +2134,35 @@ fn status_bar(s: &State, p: &Palette) -> El {
         .fill(p.background)
         .child(
             row()
+                .key("status-left")
                 .gap(SPACE_XXL)
                 .center_y()
-                .child(widgets::status_badge(
-                    p,
-                    format!("v{}", env!("CARGO_PKG_VERSION")),
-                    false,
-                ))
+                .child(
+                    el().key("status-version")
+                        .role("button")
+                        .label(format!("版本 {}", env!("CARGO_PKG_VERSION")))
+                        .help(format!("版本 {} · 查看更新日志", env!("CARGO_PKG_VERSION")))
+                        .h(20.0)
+                        .my(-2.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS_PILL)
+                        .border(1.0, p.stroke)
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.page = Page::About)
+                        .child(
+                            text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                .font(theme::TEXT_SMALL)
+                                .color(p.muted),
+                        ),
+                )
                 .child(figure("任务", snap.map(|x| x.all).unwrap_or(0)))
                 .child(figure("未完成", snap.map(|x| x.undone).unwrap_or(0)))
                 .child(figure("已完成", snap.map(|x| x.done).unwrap_or(0)))
                 .child(figure("今日", snap.map(|x| x.today).unwrap_or(0))),
         )
-        .child(if let Some((_, title)) = &s.last_deleted {
-            row()
-                .key("status-undo")
-                .gap(SPACE_MD)
-                .center_y()
-                .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
-                .child(
-                    text(format!("已删除「{}」", title))
-                        .font(theme::TEXT_SMALL)
-                        .color(p.muted)
-                        .max_w(260.0)
-                        .truncate(),
-                )
-                .child(
-                    el().key("undo-delete")
-                        .role("button")
-                        .label("撤销")
-                        .h(22.0)
-                        .px(SPACE_MD)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State| s.undo_delete())
-                        .child(
-                            text("撤销")
-                                .font(theme::TEXT_CAPTION_MEDIUM)
-                                .color(p.accent),
-                        ),
-                )
-        } else {
-            row()
-                .gap(SPACE_XXL)
-                .center_y()
-                .child(
-                    text("本地优先 · 无遥测")
-                        .font(theme::TEXT_SMALL)
-                        .color(p.faint),
-                )
-                .child(
-                    text(s.theme_mode.label())
-                        .font(theme::TEXT_SMALL)
-                        .color(p.faint),
-                )
-                .child(widgets::status_badge(
-                    p,
-                    if s.encrypted {
-                        "已加密"
-                    } else {
-                        "未加密"
-                    },
-                    s.encrypted,
-                ))
-        })
+        .child(right)
 }
 
 fn parse_hex(raw: &str, fallback: Color) -> Color {
