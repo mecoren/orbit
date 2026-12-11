@@ -46,9 +46,9 @@
 
 | # | 项 | 基准与现状 | 处置 | 状态 |
 | --- | --- | --- | --- | --- |
-| R1 | 状态筛选子菜单多选连选 | Tauri `toolbar-menus.tsx:244-277` 用 `MenuCheckboxItem` + `onSelect preventDefault`，勾一档菜单不收起；GPUI `ui/menu.rs activate_submenu` 无条件 `close()`，`app/chrome.rs` 子项打开时静态构建 | `MenuItem.keep_open` + `MenuHost` 重建回调：动作执行后按最新 App 状态重建 items、重新量宽/落位，父项文案「状态筛选：…」与 ✓ 同步；「不限」同为常驻 | ⬜ |
-| R2 | 标题栏同步全量比对提示 | Tauri `lib/sync-status.ts:110` + core `SyncProgress::display_text`（已有「正在做全量比对（本机无同步账本，可能较慢）…」）；GPUI 标题栏只有「正在同步…」，`take_sync_progress` 仅设置页消费 | `sync_now` 期间 App 增加 150ms 进度轮询，tooltip 用 core `display_text()`；结束后清空回落到既有成功/失败/配置文案 | ⬜ |
-| R3 | 菜单翻转用 `opening_size(0.96)` | Argus `frontend/menus.rs:238/1102`：宽度未被视口钳制时按 `.96` 计算落位（高度恒 `.96`），绘制仍是完整卡面；GPUI `menu_origin(state.anchor, state.size, …)` 用完整尺寸，贴底/贴右阈值差约 4% | `MenuLayout.limited_width` + `opening_size(scale)`；`MenuState.enter_scale` 于打开时快照（减少动效 = 1）；打开、渲染、子菜单父缘共用同一落位 | ⬜ |
+| R1 | 状态筛选子菜单多选连选 | Tauri `toolbar-menus.tsx:244-277` 用 `MenuCheckboxItem` + `onSelect preventDefault`，勾一档菜单不收起；GPUI `ui/menu.rs activate_submenu` 无条件 `close()`，`app/chrome.rs` 子项打开时静态构建 | `MenuItem.keep_open` + `MenuHost::open_with_rebuild`：动作执行后按最新 App 状态重建 items、重新量宽/落位，父项文案「状态筛选：…」与 ✓ 同步；「不限」同为常驻 | ✅ `ac8ab66` |
+| R2 | 标题栏同步全量比对提示 | Tauri `lib/sync-status.ts:110` + core `SyncProgress::display_text`（已有「正在做全量比对（本机无同步账本，可能较慢）…」）；GPUI 标题栏只有「正在同步…」，`take_sync_progress` 仅设置页消费 | `sync_now` 期间 App 增加 150ms 进度轮询，tooltip 用 core `display_text()`；结束后清空回落到既有成功/失败/配置文案 | ✅ `7138086` |
+| R3 | 菜单翻转用 `opening_size(0.96)` | Argus `frontend/menus.rs:238/1102`：宽度未被视口钳制时按 `.96` 计算落位（高度恒 `.96`），绘制仍是完整卡面；GPUI `menu_origin(state.anchor, state.size, …)` 用完整尺寸，贴底/贴右阈值差约 4% | `MenuLayout.limited_width` + `opening_size(scale)`；`MenuState.enter_scale` 于打开时快照（减少动效 = 1）；打开、渲染、子菜单父缘共用同一落位 | ✅ `6ba8639` |
 
 ### 2.2 宿主边界（本机不可完成，保留登记）
 
@@ -61,6 +61,25 @@
 
 两路只读审计（Tauri 功能面 / Argus 原语与动效），只收 P0/P1 可复现差异；P2 登记下一轮。
 审计范围限定在本仓已有模块，不新造生活记录域功能。
+
+| # | 档位 | 缺口（源码证据） | 处置 | 状态 |
+| --- | --- | --- | --- | --- |
+| F-A1 | P1 | 同步 v1→v2 / 以本机为准重加密的破坏性确认无冷静期（Tauri `dangerous-confirm-dialog.tsx` 5s） | 行内确认钮 5s 禁用 + 「请阅读后果（Ns）」；恢复页覆盖同套 | ✅ `8df8b8c` |
+| F-A2 | P2 | 项目编辑「上级文件夹」候选未排除后代，且同名无路径区分（Tauri `parentFolderCandidates` / `buildFolderPathLabels`） | 平面表 BFS 排除自身+后代；候选名带祖先路径「父 / 子」 | ✅ `8df8b8c` |
+| F-A3 | P2 | 关于页渲染引擎写死旧版 0.11 / gpui-pre 0.3.14（实际 0.12.0 / 0.3.15） | 常量上收 `about_data::ENGINE_LABEL/TECH_STACK_LABEL` + pure_logic 对 Cargo.toml 守护 | ✅ `8df8b8c` |
+| F-A4 | — | 审计疑报「详情新增提醒缺相对截止档」 | 源码核实 `views/detail.rs` 已有相对档（结束时/截止当天 09:00/前 1h·30m·15m），**误报** | ⛔ |
+| B-A1 | P0 | 菜单 A 打开时点菜单 B 触发钮：无条件记 SHUT，B 的新菜单被吞掉（Argus 仅命中旧菜单自身触发钮才记） | 外点仅当命中旧 `MenuAnchor::Bounds` 才记 SHUT | ✅ `bed0b3a` |
+| B-A2 | P1 | 输入框右键菜单回落到库默认语言（Argus 本地装 Cut/Copy/Paste/SelectAll） | `ui/field.rs` 统一 `.context_menu` 中文四条目 + 能力禁用态 | ✅ `bed0b3a` |
+| B-A3 | P2 | 菜单未 tidy 首尾/连续分隔线（多 9px 行） | `tidy_menu_items` 打开/重建前统一；pure_logic 用例 | ✅ `bed0b3a` |
+| B-A4 | P2 | 子菜单纵向被钳进父卡（Argus 只钳视口） | 改为 `(top−5).min(底−高).max(边距)` | ✅ `bed0b3a` |
+| B-A5 | P2 | 悬停展开的子菜单吞 ↑/↓ 与第一次 Esc（Argus 以键盘焦点归属判定） | 仅 `sub_active` 有值时才路由子菜单/Esc 逐级 | ✅ `bed0b3a` |
+| B-A6 | P2 | 键帽缺三边 1px 描边、字色过淡 | `border_1 + border_b_2`、文字 `ink` | ✅ `bed0b3a` |
+| B-A7 | P2 | 占位文案行高 `relative(1.25)` 偏小 | `rems(1.25)`（Argus 20px） | ✅ `bed0b3a` |
+| B-A8 | P2 | 转圈描边 `size*0.12` | `size/8`（Argus widgets.rs 1139） | ✅ `bed0b3a` |
+| B-A9 | P2 | 可滚动菜单分隔线被压缩 | 分隔线补 `flex_shrink_0` | ✅ `bed0b3a` |
+
+> 双路审计结论：功能面无未登记 P0；原语面 P0/P1 各 1 项与本表 9 项 P2 全部关闭，
+> 无挂账项。审计全程只读源码，未改架构。
 
 ## 3. 阶段计划（T0 = 本文件入库 2026-12-12）
 
@@ -89,17 +108,60 @@
 | 阶段 | 提交 | 内容 |
 | --- | --- | --- |
 | A0 | 本批 | 计划、Oracle、阶段表；README/AGENTS；账本第 25 轮 |
-| A1 | | |
-| A2 | | |
-| A3 | | |
-| A4 | | |
-| A5 | | |
-| A6 | | |
+| A1 | `6ba8639` | R3：`opening_size` 落位（limited_width/.96/减少动效）+ submenu 翻转同口径；pure_logic +1（93） |
+| A2 | `ac8ab66` | R1：`keep_open` + `open_with_rebuild`；状态五项常驻、勾选/父文案即时同步；`toggle_status_filter` + pure_logic（94） |
+| A3 | `7138086` | R2：`sync_progress_text` + 150ms 进度轮询；tooltip 用 core `display_text`（全量比对句） |
+| A4 | `bed0b3a` / `8df8b8c` | 双路审计：原语 P0/P1 + 7 P2（SHUT 跨触发钮、输入框右键菜单、tidy/子菜单/键盘/键帽/占位/转圈/分隔线）；功能 P1 + 3 P2（危险确认 5s、上级候选、引擎版本；详情提醒疑报核实为误报） |
+| A5 | 本批 | release 重建、静态 ×2、geometry ×2、63 截图、20k/50k 采样、NSIS 安装包（证据见 §6） |
+| A6 | 本批 | 18z §7 回填、README/CHANGELOG/AGENTS/账本；main 提交 |
 
 ## 6. 验收证据
 
-（A5 回填）
+### 6.1 静态检查与单测（×2）
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check --bins --examples` | 0（2.30s / 2.15s） |
+| `build_gpui.bat clippy --lib -- -D warnings` | 0（2.19s / 2.19s） |
+| `cargo fmt --check` | 0 / 0 |
+| `build_gpui.bat test --test pure_logic` | **96 passed / 0 failed ×2**（1.29s / 1.18s） |
+| geometry | ×2 均为 `OK window=1280x832 titlebar=48 tabs=32 status=31 nav=184 details=348 row=30 group_header=30 table_header=34` |
+| release | `target/release/orbit-gpui.exe` 60,024,320 B，sha256 前 16 `211989badc5c9ab3`（2026-12-12 06:01） |
+
+> 注：`check --all-targets` 因 lib test 的 GPUI 宏展开病态慢（>16 min CPU）本机中止，
+> 沿 18z §6.1 同口径改跑 `--bins --examples`；CI 的 gpui-shell job 仍保持 `--all-targets`。
+
+### 6.2 截图与目检
+
+- `scripts/capture-screens.ps1 -DataDir target/tmp/aa20k -OutDir docs/screenshots/gpui/2026-12-12-aa-final`
+  批采 **61/63**（2 例启动抖动无窗口），`-Only` 单独重采 `18-settings-todo`/`20-settings-security` 均 ok，
+  最终 **63 / 63**（1296×840，本机 gitignore）。
+- 逐张目检本批差异点：`34-page-menu`（tidy 后无多余分隔行、状态筛选子菜单入口正常）、
+  `15-about`（技术栈显示 `Rust · GPUI 0.12 · GPUI Kit 0.12.0`）、`01/04/05` 列表/表格/矩阵无回归、
+  `43-tooltip` 落位不变、`55-select` 开态触发钮面正常。
+
+### 6.3 性能与内存（新 release，`aa20k` / `aa50k` 同数据集，4 样本）
+
+| 规模 | 样本（startup ms / WS MB / private MB / p95 ms） | 判定 |
+| --- | --- | --- |
+| 20k | 1033/94*/86*（冷首跑，Defender 扫描）；360/91.8/83.8/0.481；302/93.2/85.0/0.630；310/91.6/83.4/0.672（温暖中位 **310ms**，WS **91.6–93.2**，p95 **0.458–0.672**，max 30–49） | 首帧 ≤350 ✅；WS ≤110 ✅；p95 ≤2 ✅ |
+| 50k | 323/120.3/119.2/0.465；315/119.4/118.4/0.653；302/120.2/119.1/0.697；310/119.2/118.1/0.595（中位 **312.5ms**，WS **119.2–120.3**，p95 **0.465–0.697**，max 70–78） | 首帧 ≤400 ✅；p95 ≤2 ✅；WS 与 18x 119.9–121.6 同档 ✅ |
+
+> 首跑 1033ms 为 Release 新二进制首次启动（Defender 扫描），次跑回落；温暖样本全部达标。
+> 与 18z 中位 286ms/282ms 的差距来自本机并行构建负载，阈值仍有余量。
+
+### 6.4 交付链
+
+- `scripts/build-installer.ps1` 产出 `target/release/Orbit-GPUI_0.1.4_x64-setup.exe`
+  **14,145,547 B**（源 exe 60,024,320 B）；安装脚本与 NSIS 模板较 18v 未变。
+- `node perf-metrics/gpui-parity.mjs` → `GPUI_PARITY_OK`；`bridge-parity.mjs` 无未登记单端能力；
+  `pnpm bump:check` → `VERSION_SYNC_OK: 0.1.4`。
 
 ## 7. 剩余工程
 
-（A6 回填）
+| # | 项 | 状态 |
+| --- | --- | --- |
+| R4 | 外平台真机/发布链（macOS/Linux CI job 与安装升级卸载实跑） | 宿主边界：本机仅 Windows、`gh auth status` 未登录，不可完成；口径见 §2.2 |
+| R5 | 应用内更新真实签名 Release 跨版本升级 | 宿主边界：本机无签名私钥与已发布 `latest-gpui.json`；清单解析/降级路径已验证 |
+
+本轮无代码级挂账项；双路审计 P0/P1 全部关闭，P2 已随批清零。

@@ -25,6 +25,23 @@
 
 ## [Unreleased]
 
+### 修复与交付：GPUI 桌面壳 18aa 残余清零批（apps/desktop-gpui，2026-12-12）
+
+按 [`docs/18aa-gpui-residual-close.md`](docs/18aa-gpui-residual-close.md) 关闭 18z §7 代码残余并复采终验：
+
+- **18z 残余**：状态筛选子菜单改多选连选（`keep_open` + 动作后按最新状态重建勾选/父项文案）；
+  标题栏同步期间显示 core 进度文案（首同步无账本即「正在做全量比对（本机无同步账本，可能较慢）…」，
+  结束丢弃上轮残留事件）；菜单打开/翻转按 Argus `opening_size(0.96)` 落位（宽度钳制不缩、减少动效为 1，
+  打开/渲染/子菜单父缘同一口径）。
+- **双路审计**：菜单跨触发钮 SHUT 误吞（P0，仅命中旧菜单自身触发钮才记）、输入框右键菜单本地化
+  （剪切/复制/粘贴/全选 + 能力禁用态）、菜单 tidy 首尾/连续分隔线、子菜单只钳视口、悬停子菜单
+  不吞 ↑/↓ 与首次 Esc、键帽四边描边/ink 字色、占位行高 20px、转圈描边 size/8、分隔线 flex_shrink_0；
+  同步 v1→v2 / 以本机为准重加密确认 5 秒冷静期（确认钮禁用 + 「请阅读后果（Ns）」）、项目编辑上级候选
+  排除全部后代并带祖先路径、关于页引擎版本改为 0.12/0.3.15 真值并加 Cargo 清单守护。
+- **验收**：check/clippy/fmt ×2 0；pure_logic 96 ×2；geometry ×2 不变；63/63 截图；20k 温暖中位
+  310ms/91.6–93.2MB/p95 ≤0.672、50k 中位 312.5ms/119.2–120.3MB/p95 ≤0.697；release 60,024,320 B；
+  NSIS 安装包 14,145,547 B；`GPUI_PARITY_OK` / `VERSION_SYNC_OK: 0.1.4`。
+
 ### 修复：GPUI 桌面壳 18z 审计与内存归因批（apps/desktop-gpui，2026-12-12）
 
 按 [`docs/18z-gpui-memory-and-final-close.md`](docs/18z-gpui-memory-and-final-close.md) 关闭第 21 轮审计：

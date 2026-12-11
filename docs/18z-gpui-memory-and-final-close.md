@@ -191,4 +191,6 @@
 | R4 | 18y §7 R4 外平台真机/发布链 | `gpui-shell-unix` 已接线；本机无 gh token（`gh auth status` 未登录），无法读 CI 日志 | macos/linux job 绿 + 三平台安装/升级/卸载实跑 |
 | R5 | 18y §7 R6 应用内更新实跑 | 依赖签名 Release 与 `latest-gpui.json`；本机只能验证清单解析/降级 | 真实签名 Release 上完成一次跨版本升级并保留数据 |
 
-（Z5 回填）
+（18aa 回填，2026-12-12：R1 状态筛选多选连选、R2 同步全量比对提示、R3 菜单
+`opening_size(0.96)` 已全部关闭，证据见 [`docs/18aa-gpui-residual-close.md`](18aa-gpui-residual-close.md)；
+R4/R5 仍为宿主边界：本机 `gh auth status` 未登录、无签名私钥。）
