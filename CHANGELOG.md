@@ -25,6 +25,20 @@
 
 ## [Unreleased]
 
+### 修复：GPUI 桌面壳 18y 全面终态批（apps/desktop-gpui，2026-12-11）
+
+按 [`docs/18y-gpui-complete-parity.md`](docs/18y-gpui-complete-parity.md) 关闭第 20 轮审计项：
+
+- **功能面**：四象限排除已完成、行版式对齐 Tauri（元信息/收藏/就地完成/键盘打开）、
+  格头色带与空态、新建抽屉标签草稿、快捷键单一来源、看板分组锚定菜单、详情删除
+  hover 显现、保存筛选器档位菜单。
+- **原语**：Select 遮罩/长列表滚动/press、子菜单卡面 hover、页面入场像素取整、
+  带图标按钮图标前置、搜索框单键帽提示、窗控 active 档、表格选中强调条、菜单
+  `aria_keyshortcuts`、Tooltip 与菜单/Select 互斥。
+- **性能**：详情任务借用 + 选项源 `Rc`、`Rc<StatsData>`、表格选中惰性复制、
+  周回顾剩余计数 O(1)、隐藏窗口轮询降频 1s、启动 WinRT 清理投后台；
+  N2/N3/N4 等 P2 长尾按门槛达标登记下一轮。
+
 ### 新增：Rune 桌面壳可运行版（apps/desktop-rune，2026-12-11）
 
 计划与状态：[`docs/19_rune-desktop-plan.md`](docs/19_rune-desktop-plan.md)。用
