@@ -153,6 +153,9 @@ pub fn button(
 }
 
 /// 带图标的按钮（图标 14px）。
+///
+/// Argus widgets.rs 972-977：任何带 glyph 的按钮 hover 都播一次图标动效
+/// （与 `icon_button`/`toolbar_icon_button` 同口径）。
 pub fn button_with_icon(
     palette: &Palette,
     id: impl Into<ElementId>,
@@ -160,7 +163,17 @@ pub fn button_with_icon(
     icon_path: &'static str,
     kind: ButtonKind,
 ) -> Stateful<Div> {
-    button(palette, id, label, kind).child(glyph(icon_path, ICON_MD))
+    let id: ElementId = id.into();
+    let hover_id = id.clone();
+    button(palette, id.clone(), label, kind)
+        .on_hover(move |hovered, _, _| {
+            if *hovered {
+                super::icon_motion::hover(&hover_id);
+            }
+        })
+        .child(super::icon_motion::moving_icon(
+            id, icon_path, ICON_MD, None,
+        ))
 }
 
 /// 小按钮（Argus `.btn.small`）：24 高、px8、12px、圆角 4。
@@ -367,19 +380,20 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(3.))
+        // Argus widgets.rs 1096-1130：px8 py2 / 底边 2px / r4 / 12px / gap4。
+        .gap(px(4.))
         .children(parts.into_iter().map(|part| {
             div()
                 .flex()
                 .items_center()
-                .h(px(18.))
-                .px(px(5.))
-                .rounded(px(3.))
-                .border_1()
+                .py(px(2.))
+                .px(px(8.))
+                .rounded(px(4.))
+                .border_b_2()
                 .border_color(palette.stroke_strong)
                 .bg(palette.control)
                 .text_color(palette.faint)
-                .text_size(crate::theme::font(FONT_TINY))
+                .text_size(crate::theme::font(12.))
                 .child(part)
         }))
 }

@@ -18,12 +18,13 @@
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
-use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
     FONT_LG, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets;
 use gpui_kit::base::Disableable as _;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -522,7 +523,22 @@ impl CreateDrawer {
             is_favorite: self.is_favorite.then_some(1),
             ..Default::default()
         };
-        let label_ids = self.selected_labels.clone();
+        let selected_labels = self.selected_labels.clone();
+        let label_ids: Vec<i64> = selected_labels
+            .iter()
+            .copied()
+            .filter(|id| *id > 0)
+            .collect();
+        let draft_labels: Vec<(String, String)> = selected_labels
+            .iter()
+            .filter(|id| **id < 0)
+            .filter_map(|id| {
+                self.labels
+                    .iter()
+                    .find(|label| label.id == *id)
+                    .map(|label| (label.title.clone(), label.hex_color.clone()))
+            })
+            .collect();
         let subtasks = self.subtasks.clone();
         let reminder_at = self.reminder_at;
         let reminder_constant = self.reminder_constant;
@@ -539,6 +555,26 @@ impl CreateDrawer {
                     let task = business_api::create_todo_task(&pool, &input)
                         .await
                         .map_err(|error| error.to_string())?;
+                    for (title, hex_color) in draft_labels {
+                        let label = business_api::create_todo_label(
+                            &pool,
+                            &TodoLabelCreateInput {
+                                title,
+                                hex_color: Some(hex_color),
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                        business_api::create_todo_task_label(
+                            &pool,
+                            &TodoTaskLabelCreateInput {
+                                task_id: task.id,
+                                label_id: label.id,
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    }
                     for label_id in label_ids {
                         business_api::create_todo_task_label(
                             &pool,
@@ -701,7 +737,8 @@ impl CreateDrawer {
         cx.notify();
     }
 
-    /// 新建标签：写库成功后追加到本地标签集合并立即选中（提交任务时挂载）。
+    /// 新建标签：只进本地草稿（负 id），提交任务时才写库（Tauri 草稿语义；
+    /// 取消抽屉不会在标签库留下孤儿行）。已存在的同名标签直接选中。
     fn create_label_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.new_label.read(cx).value().trim().to_string();
         if title.is_empty() {
@@ -709,45 +746,35 @@ impl CreateDrawer {
         }
         self.new_label
             .update(cx, |state, cx| state.set_value("", window, cx));
-        let Some(pool) = self.pool.clone() else {
+        if let Some(label) = self
+            .labels
+            .iter()
+            .find(|label| label.title.trim().eq_ignore_ascii_case(&title))
+        {
+            if !self.selected_labels.contains(&label.id) {
+                self.selected_labels.push(label.id);
+            }
+            cx.notify();
             return;
-        };
+        }
         // 与标签管理页同一套预设色板：按已有标签数轮换，避免新标签全是同色。
         const LABEL_COLORS: [&str; 8] = [
             "#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#14B8A6", "#F97316",
         ];
         let color = LABEL_COLORS[self.labels.len() % LABEL_COLORS.len()].to_string();
-        let handle = self.handle.clone();
-        cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move {
-                    business_api::create_todo_label(
-                        &pool,
-                        &TodoLabelCreateInput {
-                            title,
-                            hex_color: Some(color),
-                        },
-                    )
-                    .await
-                    .map_err(|error| error.to_string())
-                })
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(label) => {
-                        this.labels.push(label.clone());
-                        if !this.selected_labels.contains(&label.id) {
-                            this.selected_labels.push(label.id);
-                        }
-                    }
-                    Err(error) => this.error = Some(format!("新建标签失败：{error}")),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        let draft_id = -(self.labels.len() as i64 + 1);
+        self.labels.push(TodoLabel {
+            id: draft_id,
+            uuid: String::new(),
+            title,
+            hex_color: color,
+            is_deleted: 0,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+            version: 0,
+        });
+        self.selected_labels.push(draft_id);
         cx.notify();
     }
 
@@ -808,10 +835,13 @@ impl CreateDrawer {
             button = button.icon(widgets::icon(icon_path, 10., icon_color));
         }
         let items = builder(cx.entity(), MenuItems::default()).into_vec();
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         button
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    MenuAnchor::Point(window.mouse_position()),
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,
@@ -831,6 +861,8 @@ impl CreateDrawer {
     where
         F: Fn(Entity<CreateDrawer>, MenuItems) -> MenuItems + 'static,
     {
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         Button::new(id)
             .ghost()
             .h(px(24.))
@@ -842,11 +874,12 @@ impl CreateDrawer {
             .border_dashed()
             .border_color(p.muted.opacity(0.5))
             .label(label)
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click({
                 let items = builder(cx.entity(), MenuItems::default()).into_vec();
                 cx.listener(move |_this, _: &ClickEvent, window, cx| {
                     orbit_menu::open_global(
-                        MenuAnchor::Point(window.mouse_position()),
+                        orbit_menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,

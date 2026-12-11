@@ -347,19 +347,26 @@ pub fn card(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .line_height(relative(1.5))
                 .when_some(entry.title.clone(), |body, title| {
-                    // Argus：标题 500，正文换 muted + mt3（无标题时正文保持 ink）。
-                    body.child(div().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(
-                            div()
-                                .mt(px(3.))
-                                .text_color(p.muted)
-                                .child(entry.text.clone()),
-                        )
+                    // Argus `toasts.rs` 297-316：标题继承 1.4；正文 mt3 + 1.5。
+                    // 容器不设 gap / line-height（此前 2px + 1.5 两行偏松）。
+                    body.child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(relative(1.4))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .mt(px(3.))
+                            .line_height(relative(1.5))
+                            .text_color(p.muted)
+                            .child(entry.text.clone()),
+                    )
                 })
-                .when(entry.title.is_none(), |body| body.child(entry.text.clone()))
+                .when(entry.title.is_none(), |body| {
+                    body.child(div().line_height(relative(1.4)).child(entry.text.clone()))
+                })
                 .when(!actions.is_empty(), |body| {
                     body.child(
                         div().flex().flex_wrap().gap(px(6.)).mt(px(8.)).children(

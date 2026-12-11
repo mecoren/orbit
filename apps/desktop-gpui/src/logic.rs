@@ -11,6 +11,39 @@ use crate::state::{Prefs, QuickView, Selection, SortDir, SortKey};
 
 pub const DAY_MS: i64 = 86_400_000;
 
+/// 快捷键帮助唯一口径（Tauri `shortcut-help.ts` 同表）。
+///
+/// `?` 帮助面板与设置·快捷键卡共用本表，避免两份清单互相矛盾。
+pub const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "全局",
+        &[
+            ("Ctrl+P", "命令面板（搜索或跳转）"),
+            ("Ctrl+K", "全局搜索（任务 / 项目 / 评论）"),
+            ("Ctrl+Z", "撤销最近的删除 / 清空等操作"),
+            ("?", "打开本帮助面板"),
+        ],
+    ),
+    (
+        "任务列表",
+        &[
+            ("j / ↓", "下移焦点（列表 / 看板 / 表格视图）"),
+            ("k / ↑", "上移焦点（列表 / 看板 / 表格视图）"),
+            ("Enter / Space", "打开焦点任务详情"),
+            ("x", "选中 / 取消选中焦点行或卡片（批量操作）"),
+            ("Esc（多选中）", "退出多选（清空全部选中）"),
+            ("Shift+点击勾选框", "以上一次勾选为锚做区间多选"),
+        ],
+    ),
+    (
+        "任务详情",
+        &[
+            ("Ctrl+Enter", "评论输入框内直接提交"),
+            ("Esc", "关闭详情抽屉 / 弹层"),
+        ],
+    ),
+];
+
 /// 本地时区「今天零点」（毫秒）。
 pub fn today_zero() -> i64 {
     local_today_zero()
@@ -1204,6 +1237,24 @@ pub fn has_time_part(ms: Option<i64>) -> bool {
     dt.hour() != 0 || dt.minute() != 0 || dt.second() != 0 || dt.timestamp_subsec_millis() != 0
 }
 
+/// 四象限归属（0 紧急且重要 / 1 重要不紧急 / 2 紧急不重要 / 3 都不）。
+///
+/// Tauri `groupEisenhower` 同口径：已完成任务不入任何象限（返回 `None`）；
+/// 紧急 = 截止早于今日结束，重要 = 优先级 ≥ 3。
+pub fn matrix_quadrant(task: &TodoTaskListItem, today_end: i64) -> Option<usize> {
+    if task.done != 0 {
+        return None;
+    }
+    let urgent = task.due_date.is_some_and(|due| due < today_end);
+    let important = task.priority >= 3;
+    Some(match (urgent, important) {
+        (true, true) => 0,
+        (false, true) => 1,
+        (true, false) => 2,
+        (false, false) => 3,
+    })
+}
+
 /// 任务 → 时间块：显式 start 带时刻优先；否则带时刻的 due 向截止收拢
 /// （起点 = due − 时长）；两者都无时刻 → None（属月/周日格，不进时间轴）。
 pub fn task_time_block(task: &TodoTaskListItem) -> Option<TaskTimeBlock> {
@@ -1686,4 +1737,28 @@ pub fn text_likely_truncated(text: &str, width: f32, font_size: f32) -> bool {
         })
         .sum();
     estimate > (width - 8.).max(1.)
+}
+
+/// 时分输入清洗：只留数字，最多两位（Tauri `sanitizeTimeDigits` 同口径）。
+pub fn sanitize_time_digits(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| ch.is_ascii_digit())
+        .take(2)
+        .collect()
+}
+
+/// 时分输入提交：空草稿回退 `fallback`；否则钳制到 `[0, max]`。
+///
+/// 与 Tauri `clampTimeUnit` 同口径：非数字串按空草稿处理，越界值钳到端点。
+pub fn parse_time_unit(raw: &str, max: u32, fallback: u32) -> u32 {
+    let digits = sanitize_time_digits(raw);
+    if digits.is_empty() {
+        return fallback.min(max);
+    }
+    digits.parse::<u32>().unwrap_or(0).min(max)
+}
+
+/// 时分展示：两位补零。
+pub fn format_time_unit(value: u32) -> String {
+    format!("{value:02}")
 }

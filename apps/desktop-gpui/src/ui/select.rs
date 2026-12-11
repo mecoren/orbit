@@ -97,8 +97,11 @@ pub fn select_button(
         .rounded(px(RADIUS))
         // Argus 非 compact select：1px stroke + 控件面，13px/ChevronDown 12。
         .border_1()
-        .border_color(p.control_edge)
+        .border_color(p.stroke)
         .bg(p.control)
+        .relative()
+        // 底缘强边与输入框同档（Argus widgets.rs 1393-1407）。
+        .child(crate::ui::field::control_edge(p))
         .text_size(crate::theme::font(FONT_SM))
         .text_color(p.ink)
         .role(Role::ComboBox)
@@ -157,6 +160,15 @@ pub fn select_button(
                 origin: fallback,
                 size: size(px(120.), px(32.)),
             });
+            // Argus widgets.rs 1330-1334：同一触发钮再次点击 → 收起，
+            // 而不是关掉后同帧重新展开。
+            if let Some(handle) = cx.try_global::<SelectHostGlobal>() {
+                let host = handle.0.clone();
+                if host.read(cx).matches_trigger(&anchor) {
+                    host.update(cx, |host, cx| host.close(window, cx));
+                    return;
+                }
+            }
             open_global(
                 anchor,
                 options.clone(),
@@ -197,9 +209,11 @@ struct SelectState {
     active: usize,
     /// 卡面最终位置（full height 时的左上角）。
     origin: Point<Pixels>,
+    /// 触发钮左上角（同一触发钮再次点击要收起）。
+    trigger_origin: Point<Pixels>,
     size: Size<Pixels>,
     up: bool,
-    /// 打开时完整高度与列表内容高度。
+    /// 完整内容高度（可能大于视口；`scrolls` 由它与卡面高度比较得出）。
     full_height: f32,
     opened: Instant,
     scroll: ScrollHandle,
@@ -228,6 +242,13 @@ impl SelectHost {
 
     pub fn is_open(&self) -> bool {
         self.state.is_some()
+    }
+
+    /// 当前 listbox 是否由这条触发钮打开（同一锚点再次点击应收起）。
+    pub fn matches_trigger(&self, anchor: &Bounds<Pixels>) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.trigger_origin == anchor.origin)
     }
 
     fn open(
@@ -282,16 +303,26 @@ impl SelectHost {
             selected,
             active,
             origin: point(px(left), px(top)),
+            trigger_origin: anchor.origin,
             size: size(px(width), px(height)),
             up,
-            full_height: height,
+            full_height: wanted,
             opened: Instant::now(),
             scroll: ScrollHandle::new(),
             on_pick,
             previous_focus: window.focused(cx),
             leaving_at: None,
         });
+        // 菜单/下拉打开期间收起背景提示（Argus 同口径）。
+        if let Some(handle) = cx.try_global::<crate::ui::tooltip::TooltipHostGlobal>() {
+            let host = handle.0.clone();
+            host.update(cx, |host, cx| host.dismiss(cx));
+        }
         self.focus.focus(window, cx);
+        // 打开即把当前项滚进可视区（Argus widgets.rs 1549；60 项分钟列表必需）。
+        if let Some(state) = &self.state {
+            state.scroll.scroll_to_item(active);
+        }
         cx.notify();
     }
 
@@ -373,6 +404,10 @@ impl SelectHost {
             }
             _ => {}
         }
+        // 键盘移动后把高亮行滚进可视区（Argus widgets.rs 60-64）。
+        if let Some(state) = &self.state {
+            state.scroll.scroll_to_item(state.active);
+        }
     }
 }
 
@@ -409,19 +444,19 @@ impl Render for SelectHost {
         if progress < 1. && state.leaving_at.is_none() && motion {
             window.request_animation_frame();
         }
-        let height = state.full_height * progress;
+        let size = state.size;
+        let card_height = (state.full_height * progress).min(f32::from(size.height));
         let card_top = if state.up {
-            state.origin.y + px(state.full_height - height)
+            state.origin.y + px(f32::from(size.height) - card_height)
         } else {
             state.origin.y
         };
         let inner_top = if state.up {
-            height - state.full_height
+            card_height - state.full_height
         } else {
             0.
         };
         let origin = state.origin;
-        let size = state.size;
         let scrolls = state.full_height > f32::from(size.height) + 0.5;
         let selected = state.selected;
         let active = state.active;
@@ -442,6 +477,7 @@ impl Render for SelectHost {
                     .rounded(px(4.))
                     .whitespace_nowrap()
                     .when(index == active, |row| row.bg(p.hover))
+                    .active(move |style| style.bg(p.press))
                     .when(is_selected, move |row| {
                         row.child(
                             div()
@@ -470,30 +506,27 @@ impl Render for SelectHost {
                             cx.notify();
                         }
                     }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            if this
-                                .state
-                                .as_ref()
-                                .is_some_and(|state| state.leaving_at.is_some())
-                            {
-                                return;
-                            }
-                            this.pick(index, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if this
+                            .state
+                            .as_ref()
+                            .is_some_and(|state| state.leaving_at.is_some())
+                        {
+                            return;
+                        }
+                        this.pick(index, window, cx);
+                        cx.stop_propagation();
+                    }))
             })
             .collect::<Vec<_>>();
 
-        let card = div()
+        let mut card = div()
             .id("orbit-select-card")
             .absolute()
             .left(origin.x)
             .top(card_top)
             .w(size.width)
-            .h(px(height.max(1.)))
+            .h(px(card_height.max(1.)))
             .rounded(px(theme::RADIUS_CARD))
             .border_1()
             .border_color(p.stroke_strong)
@@ -518,6 +551,14 @@ impl Render for SelectHost {
                     .on_scroll(|_, _, cx| cx.stop_propagation())
                     .children(rows),
             );
+        // B2：长列表补 Argus 自绘滚动条（10px 槽；行已让出右侧 gutter）。
+        if scrolls {
+            card = card.child(crate::ui::scrollbar::scrollbar(
+                ("orbit-select-scrollbar", self.seq),
+                &state.scroll,
+                p.dark,
+            ));
+        }
 
         let hit_origin = origin;
         let hit_size = size;
@@ -525,8 +566,15 @@ impl Render for SelectHost {
             .id("orbit-select-overlay")
             .absolute()
             .inset_0()
+            // B1：列表外遮罩吞掉点击（否则关掉 listbox 的同一次点击会穿透到背景控件）。
+            .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            // Argus widgets.rs 1755-1768：列表外滚轮收起 listbox 且不滚背后页面。
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, window, cx| {
+                this.close(window, cx);
+                cx.stop_propagation();
+            }))
             .on_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if this

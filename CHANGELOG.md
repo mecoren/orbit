@@ -55,6 +55,29 @@ Rune + Rune Kit（`dev` rev `82bf855`）在独立 workspace 落地的桌面壳�
   release tooling 构建通过。诚实边界：Rune 无系统通知/全局热键公开 API，自动更新
   签名链仍由 Tauri 壳承担；50k 性能与云备份列表/冲突 UI 留后续批。
 
+### 新增：GPUI 18x 终局审计——功能 7 / 原语 19 / 性能 20 项（2026-12-11）
+
+计划、逐项状态与证据：[`docs/18x-gpui-final-audit-close.md`](docs/18x-gpui-final-audit-close.md)。
+新一轮三路只读审计（Tauri 功能面 / Argus 原语 / 性能架构）回传 46 项，按批清零：
+
+- **功能面**：议程任务行补右键菜单与 Tauri 两行版式（标签/项目/提醒/描述/逾期红标，
+  行高 44）、议程空态补「新建任务」；主密码最小长度对齐 Tauri 4 位；同步密码首次设置
+  补 ≥6 位与二次确认、修改同补最低长度；重复任务完成补「已生成下一期：M月d日（周X）」
+  Toast；关联类型标签补 subtask/relates_to/duplicates/duplicated_by。
+- **共享原语**：菜单触发钮改 Bounds 锚点（贴下沿 +4、SHUT_CLICK 二次点击可收起）；
+  菜单 hover 与键盘高亮分离、子菜单收回可取消且悬停不预亮、关闭归还焦点、窗口失活/
+  改尺寸关闭、overlay 吞滚轮、打开时抑制 Tooltip；Select 打开/键盘移动滚到当前项、
+  外部滚轮收起、行 press 态、主边框 + control_edge；输入框清零库内边距、搜索框空闲
+  hover 面与 clearable；表格标题列 hover/press 与 Role/aria；标题栏三键顶对齐 + 16px
+  拖拽带并去底边框；页面入场设备像素取整；确认弹层 body 限高滚动、遮罩线性 + 100ms
+  移除；Spinner 改自绘 22% 轨道 + 90° 弧；键帽几何、Toast 行高、`button_with_icon`
+  图标动效全部对齐 Argus。
+- **性能**：事件泵只对快照覆盖表 reload（活动日志/评论不再触发 50k 全量）；详情纯字段
+  写改本地 patch + 主壳乐观 patch/5s 自写抑制（不再 `fetch_all` 六类查询）；快速添加
+  项目菜单点击时构建；表格 `content_height` 与 id→index 入 `set_data`；标签映射按
+  snapshot_rev 共享；日历右栏缓存键改范围首日（点日不再整月重建）。
+- **文档**：回填 18t §2.2 已由 18u 关闭的 P2 行；AGENTS 状态源指向 18v/18w/18x。
+
 ### 新增：GPUI 18w 残余清零——弹层懒创建/设置数据行/可访问性（2026-12-10）
 
 计划与逐项证据：[`docs/18w-gpui-residual-close.md`](docs/18w-gpui-residual-close.md)。

@@ -20,13 +20,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logic;
 use crate::theme::{self, Palette, PaletteId};
-use crate::ui::menu::{self as orbit_menu, MenuAnchor, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
     FONT_LG, FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
 use crate::views::repeat_editor::{RepeatDraft, RepeatEditor, RepeatEditorEvent};
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::popover::Popover;
@@ -407,8 +408,13 @@ struct DetailBundle {
 /// 关联类型中文标签（与 Tauri 任务详情 RELATION_TYPE 同表）。
 fn relation_type_label(kind: &str) -> &'static str {
     match kind {
+        "subtask" => "子任务",
         "blocks" => "阻塞",
         "blocked_by" => "被阻塞",
+        "duplicates" => "重复于",
+        "duplicated_by" => "重复项",
+        // `related` 是 2026-10 前移动端旧写入值的兼容别名（Tauri 同表）。
+        "relates_to" | "related" => "关联",
         _ => "关联",
     }
 }
@@ -969,6 +975,17 @@ impl DetailDrawer {
         F: FnOnce(SqlitePool) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
     {
+        self.spawn_write_then(cx, work, |_this, _cx| {});
+    }
+
+    /// 同 `spawn_write`，成功时走 `on_ok`；纯字段写用它做详情局部 patch，
+    /// 不再 `fetch_all` 重拉 6 类查询（P2）。
+    fn spawn_write_then<F, Fut, P>(&self, cx: &mut Context<Self>, work: F, on_ok: P)
+    where
+        F: FnOnce(SqlitePool) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
+        P: FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    {
         if self.loading {
             return;
         }
@@ -976,22 +993,24 @@ impl DetailDrawer {
             return;
         };
         let handle = self.handle.clone();
+        let mut on_ok = Some(on_ok);
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move { work(pool).await })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
-            this.update(cx, |this, cx| {
-                if let Err(error) = result {
+            this.update(cx, |this, cx| match result {
+                Err(error) => {
                     this.error = Some(error);
-                } else {
-                    this.error = None;
+                    this.reload_detail(cx);
                 }
-                this.reload_detail(cx);
-                // 主壳不再同步全量 reload：db-change 事件泵会拉一次快照（250ms 合并），
-                // 避免「详情 N+1 拉取 + 50k 全量」双跑。
-                cx.notify();
+                Ok(()) => {
+                    this.error = None;
+                    if let Some(on_ok) = on_ok.take() {
+                        on_ok(this, cx);
+                    }
+                }
             })
             .ok();
         })
@@ -1000,12 +1019,93 @@ impl DetailDrawer {
 
     fn update_task(&mut self, input: TodoTaskUpdateInput, cx: &mut Context<Self>) {
         let task_id = self.task_id;
-        self.spawn_write(cx, move |pool| async move {
-            business_api::update_todo_task(&pool, task_id, &input)
-                .await
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        });
+        // 重复规则/位置变更会派生行或影响排序，必须整包重拉；其余字段走局部 patch。
+        let pure = input.repeat_after.is_none()
+            && input.repeat_mode.is_none()
+            && input.repeat_weekdays.is_none()
+            && input.repeat_end_type.is_none()
+            && input.repeat_end_param.is_none()
+            && input.repeat_from_done.is_none()
+            && input.repeat_month_mode.is_none()
+            && input.repeat_nth_week.is_none()
+            && input.position.is_none();
+        if !pure {
+            let patch = input.clone();
+            self.spawn_write(cx, move |pool| async move {
+                business_api::update_todo_task(&pool, task_id, &patch)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            });
+            return;
+        }
+        let patch = input.clone();
+        let app = self.app.clone();
+        self.spawn_write_then(
+            cx,
+            move |pool| async move {
+                business_api::update_todo_task(&pool, task_id, &input)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            },
+            move |this, cx| {
+                this.apply_detail_patch(&patch, cx);
+                // 主壳收敛：快照乐观 patch + 5s 自写抑制，事件泵不再拉 50k 快照。
+                let _ = app.update(cx, |app, cx| app.apply_detail_write(task_id, &patch, cx));
+            },
+        );
+    }
+
+    /// 详情局部 patch：只把本次写入的字段应用到已载详情，不重拉项目/标签/
+    /// 活动/关联/附件（它们不随字段写变化）。
+    fn apply_detail_patch(&mut self, input: &TodoTaskUpdateInput, cx: &mut Context<Self>) {
+        let Some(current) = &self.detail else {
+            return;
+        };
+        let mut detail = (**current).clone();
+        let task = &mut detail.task;
+        if let Some(title) = &input.title {
+            task.title = title.clone();
+        }
+        if let Some(description) = &input.description {
+            task.description = description.clone();
+        }
+        if let Some(project_id) = input.project_id {
+            task.project_id = project_id;
+        }
+        if let Some(priority) = input.priority {
+            task.priority = priority;
+        }
+        if let Some(status) = &input.status {
+            task.status = status.clone();
+        }
+        if let Some(done) = input.done {
+            task.done = done;
+        }
+        if let Some(done_at) = input.done_at {
+            task.done_at = done_at;
+        }
+        if let Some(due) = input.due_date {
+            task.due_date = due;
+        }
+        if let Some(start) = input.start_date {
+            task.start_date = start;
+        }
+        if let Some(minutes) = input.duration_minutes {
+            task.duration_minutes = minutes;
+        }
+        if let Some(percent) = input.percent_done {
+            task.percent_done = percent;
+        }
+        if let Some(favorite) = input.is_favorite {
+            task.is_favorite = favorite;
+        }
+        if let Some(my_day) = input.my_day_date {
+            task.my_day_date = my_day;
+        }
+        self.detail = Some(std::rc::Rc::new(detail));
+        cx.notify();
     }
 
     fn set_priority(&mut self, priority: i32, cx: &mut Context<Self>) {
@@ -1384,6 +1484,7 @@ impl DetailDrawer {
         kind: DetailDeleteKind,
         prefix: &'static str,
         icon: &'static str,
+        reveal_group: Option<SharedString>,
         delete: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1414,12 +1515,20 @@ impl DetailDrawer {
                 )
                 .into_any_element()
         } else {
-            widgets::icon_button(&p, (prefix, id as usize), icon, 20., false)
+            let button = widgets::icon_button(&p, (prefix, id as usize), icon, 20., false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.delete_confirm = Some(kind);
                     cx.notify();
-                }))
-                .into_any_element()
+                }));
+            match reveal_group {
+                // Tauri 同口径：行内删除只在行 hover/focus 时显现。
+                Some(group) => div()
+                    .opacity(0.)
+                    .group_hover(group, |style| style.opacity(1.))
+                    .child(button)
+                    .into_any_element(),
+                None => button.into_any_element(),
+            }
         }
     }
 
@@ -2619,6 +2728,8 @@ impl DetailDrawer {
     {
         let _ = p;
         let items = builder(cx.entity(), MenuItems::default()).into_vec();
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         Button::new(id)
             .ghost()
             .h(px(26.))
@@ -2628,9 +2739,10 @@ impl DetailDrawer {
             .text_color(text_color)
             .icon(widgets::icon(icon_path, 10., icon_color))
             .label(value)
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    MenuAnchor::Point(window.mouse_position()),
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,
@@ -2645,10 +2757,13 @@ impl DetailDrawer {
         items: Vec<OrbitMenuItem>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let trigger_bounds = orbit_menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         button
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    MenuAnchor::Point(window.mouse_position()),
+                    orbit_menu::trigger_anchor(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,
@@ -3398,6 +3513,7 @@ impl DetailDrawer {
             }
             list = list.child(
                 div()
+                    .group(SharedString::from(format!("sub-row-{subtask_id}")))
                     .flex()
                     .items_center()
                     .gap(px(SPACE_MD))
@@ -3461,6 +3577,7 @@ impl DetailDrawer {
                         DetailDeleteKind::SubTask(subtask_id),
                         "sub-delete",
                         widgets::icons::TRASH,
+                        Some(SharedString::from(format!("sub-row-{subtask_id}"))),
                         move |this, cx| this.delete_subtask(subtask_id, cx),
                         cx,
                     )),
@@ -3826,6 +3943,7 @@ impl DetailDrawer {
             }
             let fired = detail.task.done == 0 && remind_at <= now_ms;
             let mut row = div()
+                .group(SharedString::from(format!("reminder-row-{id}")))
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
@@ -3877,17 +3995,26 @@ impl DetailDrawer {
                 );
             }
             row = row.child(
-                widgets::icon_button(
-                    p,
-                    ("del-reminder", id as usize),
-                    widgets::icons::X,
-                    20.,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.reminder_confirm = Some(id);
-                    cx.notify();
-                })),
+                div()
+                    .opacity(0.)
+                    .group_hover(SharedString::from(format!("reminder-row-{id}")), |style| {
+                        style.opacity(1.)
+                    })
+                    .child(
+                        widgets::icon_button(
+                            p,
+                            ("del-reminder", id as usize),
+                            widgets::icons::TRASH,
+                            20.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.reminder_confirm = Some(id);
+                                cx.notify();
+                            },
+                        )),
+                    ),
             );
             reminders = reminders.child(row);
         }
@@ -4053,6 +4180,7 @@ impl DetailDrawer {
                 .unwrap_or_else(|| format!("#{}", relation.other_task_id));
             relations = relations.child(
                 div()
+                    .group(SharedString::from(format!("relation-row-{id}")))
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
@@ -4086,6 +4214,7 @@ impl DetailDrawer {
                         DetailDeleteKind::Relation(id),
                         "del-relation",
                         widgets::icons::X,
+                        Some(SharedString::from(format!("relation-row-{id}"))),
                         move |this, cx| this.delete_relation(id, cx),
                         cx,
                     )),
@@ -4105,6 +4234,7 @@ impl DetailDrawer {
             let id = comment.id;
             comments = comments.child(
                 div()
+                    .group(SharedString::from(format!("comment-row-{id}")))
                     .flex()
                     .items_start()
                     .gap(px(SPACE_SM))
@@ -4132,7 +4262,8 @@ impl DetailDrawer {
                         p,
                         DetailDeleteKind::Comment(id),
                         "del-comment",
-                        widgets::icons::X,
+                        widgets::icons::TRASH,
+                        Some(SharedString::from(format!("comment-row-{id}"))),
                         move |this, cx| this.delete_comment(id, cx),
                         cx,
                     )),

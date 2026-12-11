@@ -192,6 +192,10 @@ pub struct TableView {
     rows: Rc<Vec<TableRow>>,
     /// 行尺寸与 rows 同生命周期：render 只 clone `Rc`，不在每帧重建 20k `Size`。
     sizes: Rc<Vec<Size<Pixels>>>,
+    /// 内容总高（set_data 一次算好；渲染帧不再 5 万次求和）。
+    content_height: f32,
+    /// id → 行索引（j/k 滚动定位 O(1)；随 set_data 重建）。
+    row_index: HashMap<i64, usize>,
     scroll: VirtualListScrollHandle,
     /// 当前排序（宿主偏好同步过来；表头点列切换）。
     sort_key: SortKey,
@@ -246,6 +250,8 @@ impl TableView {
             palette,
             rows: Rc::new(Vec::new()),
             sizes: Rc::new(Vec::new()),
+            content_height: 0.,
+            row_index: HashMap::new(),
             scroll: VirtualListScrollHandle::new(),
             sort_key: SortKey::Manual,
             sort_dir: SortDir::Asc,
@@ -337,8 +343,8 @@ impl TableView {
     /// 键盘光标滚进视野：表格虚拟列表按行索引（宿主 move_cursor 后调用）。
     /// 表格不接管键事件——宿主根键路由统一处理 ↑↓/Home/End，这里只做滚动定位。
     pub fn scroll_to_task(&self, id: i64) {
-        if let Some(index) = self.rows.iter().position(|row| row.id == id) {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        if let Some(index) = self.row_index.get(&id) {
+            self.scroll.scroll_to_item(*index, ScrollStrategy::Nearest);
         }
     }
 
@@ -374,6 +380,13 @@ impl TableView {
                 .map(|_| size(px(1280.), px(ROW_HEIGHT)))
                 .collect(),
         );
+        self.content_height = self.rows.len() as f32 * ROW_HEIGHT;
+        self.row_index = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id, index))
+            .collect();
         cx.notify();
     }
 
@@ -651,7 +664,12 @@ impl TableView {
     }
 
     /// 列选择器：勾选可见列 + 「调整顺序」子菜单（左移/右移）。
-    fn open_column_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_column_menu(
+        &mut self,
+        anchor: MenuAnchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.entity().downgrade();
         let hidden = self.hidden.clone();
         let order = self.order.clone();
@@ -690,12 +708,7 @@ impl TableView {
             );
         }
         items.push(OrbitMenuItem::new("调整顺序").children(adjust));
-        orbit_menu::open_global(
-            MenuAnchor::Point(window.mouse_position()),
-            items,
-            window,
-            cx,
-        );
+        orbit_menu::open_global(anchor, items, window, cx);
     }
 
     /// 单行：完成/多选勾选框 + 标题（弹性列） + 可选列（宿主顺序） + 星标。
@@ -1187,7 +1200,7 @@ impl Render for TableView {
         let body: AnyElement = if self.rows.is_empty() {
             empty_state(&p)
         } else {
-            let content_height: f32 = self.sizes.iter().map(|size| f32::from(size.height)).sum();
+            let content_height = self.content_height;
             let list = v_virtual_list(
                 cx.entity(),
                 "table-rows",
@@ -1412,13 +1425,20 @@ impl TableView {
                         )
                         .flex_shrink_0(),
                     )
-                    .child(
+                    .child({
+                        let trigger_bounds = orbit_menu::trigger_bounds();
+                        let slot = trigger_bounds.clone();
                         widgets::icon_button(p, "table-columns", "icons/columns-3.svg", 24., false)
                             .flex_shrink_0()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_column_menu(window, cx)
-                            })),
-                    ),
+                            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_column_menu(
+                                    orbit_menu::trigger_anchor(&trigger_bounds, window),
+                                    window,
+                                    cx,
+                                )
+                            }))
+                    }),
             )
             .into_any_element()
     }
@@ -1665,7 +1685,11 @@ impl TableView {
                     .text_color(palette.ink)
                     .font_weight(FontWeight::MEDIUM)
             })
-            .hover(move |style| style.text_color(palette.ink))
+            // Argus tables/delegate.rs 597-616：可排序列 hover/press 都有底面。
+            .hover(move |style| style.text_color(palette.ink).bg(palette.hover))
+            .active(move |style| style.bg(palette.press))
+            .role(Role::Button)
+            .aria_label(SharedString::from(label))
             .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                 let key = key.key();
                 let _ = app.update(cx, |app, cx| app.set_sort_public(key, cx));

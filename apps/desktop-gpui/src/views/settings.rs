@@ -469,6 +469,8 @@ pub struct SettingsPage {
     interval_input: Entity<InputState>,
     /// 同步密码 / 主密码输入。
     sync_password: Entity<InputState>,
+    /// 首次设置同步密码的二次确认（Tauri `sync-section.tsx` 同口径）。
+    sync_confirm_password: Entity<InputState>,
     old_password: Entity<InputState>,
     new_password: Entity<InputState>,
     confirm_password: Entity<InputState>,
@@ -545,7 +547,12 @@ impl SettingsPage {
         });
         let sync_password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("同步密码")
+                .placeholder("同步密码（至少 6 位）")
+                .masked(true)
+        });
+        let sync_confirm_password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("再次输入同步密码")
                 .masked(true)
         });
         let sync_old_password = cx.new(|cx| {
@@ -555,7 +562,7 @@ impl SettingsPage {
         });
         let sync_new_password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("新同步密码")
+                .placeholder("新同步密码（至少 6 位）")
                 .masked(true)
         });
         let old_password = cx.new(|cx| {
@@ -565,7 +572,7 @@ impl SettingsPage {
         });
         let new_password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("新主密码（至少 8 位）")
+                .placeholder("新主密码（至少 4 位）")
                 .masked(true)
         });
         let section_search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置…"));
@@ -668,6 +675,7 @@ impl SettingsPage {
             sync_on_change: false,
             skip_tls_verify: false,
             sync_password,
+            sync_confirm_password,
             old_password,
             new_password,
             confirm_password,
@@ -2297,6 +2305,21 @@ impl SettingsPage {
             return;
         }
         let has_password = crypto.has_sync_password();
+        // Tauri `sync-section.tsx` 同口径：首次设置要求 ≥6 位且两次输入一致；
+        // 已设置后的解锁只校验非空（旧密码可能更短，不能拦门）。
+        if !has_password {
+            if password.chars().count() < 6 {
+                self.sync_message = Some("同步密码至少 6 位".into());
+                cx.notify();
+                return;
+            }
+            let confirm = self.sync_confirm_password.read(cx).value().to_string();
+            if confirm != password {
+                self.sync_message = Some("两次输入的同步密码不一致".into());
+                cx.notify();
+                return;
+            }
+        }
         let engine = self.engine.clone();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -2373,6 +2396,12 @@ impl SettingsPage {
         let new_password = self.sync_new_password.read(cx).value().to_string();
         if old_password.is_empty() || new_password.is_empty() {
             self.sync_message = Some("请填写当前与新同步密码".into());
+            cx.notify();
+            return;
+        }
+        // Tauri `sync-section.tsx:512`：新同步密码至少 6 位（按钮同口径禁用）。
+        if new_password.chars().count() < 6 {
+            self.sync_message = Some("新同步密码至少 6 位".into());
             cx.notify();
             return;
         }
@@ -3183,8 +3212,8 @@ impl SettingsPage {
         let old = self.old_password.read(cx).value().to_string();
         let new = self.new_password.read(cx).value().to_string();
         let confirm = self.confirm_password.read(cx).value().to_string();
-        if new.len() < 8 {
-            self.sync_message = Some("新密码至少 8 位".into());
+        if new.len() < 4 {
+            self.sync_message = Some("新密码至少 4 位".into());
             cx.notify();
             return;
         }
@@ -3220,8 +3249,8 @@ impl SettingsPage {
         };
         let password = self.new_password.read(cx).value().to_string();
         let confirm = self.confirm_password.read(cx).value().to_string();
-        if password.len() < 8 {
-            self.sync_message = Some("主密码至少 8 位".into());
+        if password.len() < 4 {
+            self.sync_message = Some("主密码至少 4 位".into());
             cx.notify();
             return;
         }
@@ -7002,6 +7031,17 @@ impl SettingsPage {
                         }),
                 ),
             )
+            // 首次设置需要二次确认（Tauri 设置同步密码同口径）；解锁路径不显示。
+            .when(!has_password, |card| {
+                card.child(self.input_row(
+                    p,
+                    "确认密码",
+                    &self.sync_confirm_password,
+                    false,
+                    window,
+                    cx,
+                ))
+            })
             .child(
                 row_frame(p, false).child(label_cell(p, "修改同步密码")).child(
                     div()
@@ -9464,47 +9504,16 @@ fn template_summary(payload: &str) -> String {
 }
 
 /// 分区内的小标题（表格/列表前的分组说明）。
-/// 快捷键分区：与 React 版同一张只读清单（全局 / 任务列表 / 任务详情三组）。
+/// 快捷键分区：与 `?` 帮助面板共用 `logic::SHORTCUT_GROUPS`（Tauri 同一张表）。
 fn shortcuts_card(p: &Palette) -> AnyElement {
-    const GLOBAL: [(&str, &str); 9] = [
-        ("Ctrl+P", "命令面板（搜索或跳转）"),
-        ("Ctrl+K", "全局搜索"),
-        ("Ctrl+Z", "撤销最近的删除"),
-        ("Ctrl+F", "聚焦搜索框"),
-        ("Ctrl+N", "新建任务"),
-        ("Ctrl+R", "重新载入数据"),
-        ("Ctrl+,", "打开设置"),
-        ("?", "打开快捷键帮助"),
-        ("Esc", "关闭浮层 / 清空搜索"),
-    ];
-    const LIST: [(&str, &str); 7] = [
-        ("J / ↓", "下一行"),
-        ("K / ↑", "上一行"),
-        ("Enter", "打开详情"),
-        ("Space", "勾选完成"),
-        ("X", "切换勾选"),
-        ("Delete", "删除任务"),
-        ("Shift+Click", "区间多选"),
-    ];
-    const DETAIL: [(&str, &str); 3] = [
-        ("Ctrl+Enter", "保存描述"),
-        ("Esc", "关闭详情面板"),
-        ("Tab", "在字段间移动"),
-    ];
-
     let mut card = widgets::card(p).child(card_header(
         p,
         "快捷键",
         "全局命令与列表导航键位一览；任意页面按 ? 可随时呼出速查面板。",
     ));
-    let groups: [(&str, &[(&str, &str)]); 3] = [
-        ("全局", &GLOBAL),
-        ("任务列表", &LIST),
-        ("任务详情", &DETAIL),
-    ];
-    for (title, items) in groups {
+    for (title, items) in crate::logic::SHORTCUT_GROUPS {
         card = card.child(section_subtitle(p, title));
-        for (key, action) in items {
+        for (key, action) in *items {
             card = card.child(
                 row_frame(p, false)
                     .child(div().w(px(128.)).flex().child(widgets::kbd(p, *key)))
@@ -9520,7 +9529,7 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
     }
     card.child(card_footer(
         p,
-        "键位来源与 18 计划 M7 的快捷键全集一致；改键需先抽成可配置表。",
+        "键位来源与 ? 帮助面板同一张表；改键需先改 logic::SHORTCUT_GROUPS。",
     ))
     .into_any_element()
 }

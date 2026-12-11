@@ -20,7 +20,12 @@ use super::widgets;
 ///
 /// 所有页面用这个入口建 `Input`，不要再裸调 `Input::new`（会漏字号）。
 pub fn input(state: &Entity<InputState>) -> Input {
-    Input::new(state).text_size(crate::theme::font(crate::theme::FONT_BASE))
+    Input::new(state)
+        .text_size(crate::theme::font(crate::theme::FONT_BASE))
+        // 库内边距 10/8 会叠在面层 px10 之上（文字右移 10px）；Argus 输入元素
+        // 显式清零（widgets.rs 869-873），水平留白只由面层给。
+        .px(px(0.))
+        .py(px(0.))
 }
 
 /// 输入框形态。

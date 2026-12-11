@@ -155,6 +155,24 @@ const FAVORITE_COLOR: u32 = 0xFACC15;
 const DONE_COLOR: u32 = 0x22C55E;
 const DAY_MS: i64 = 86_400_000;
 
+/// 快照装载覆盖的表（`service::load_snapshot` 的查询面）。
+///
+/// 事件泵只对这些表的变更做全量 reload；评论 `todo_comments`、活动日志
+/// `todo_activity_log`、同步元数据等不影响快照，写它们不刷新主壳。
+const SNAPSHOT_EVENT_TABLES: &[&str] = &[
+    "todo_tasks",
+    "todo_projects",
+    "todo_labels",
+    "todo_templates",
+    "todo_task_labels",
+    "todo_saved_filters",
+    "todo_reminders",
+    "todo_task_attachments",
+    "todo_subtasks",
+    "todo_task_relations",
+    "holidays",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Todo,
@@ -333,12 +351,11 @@ struct CalendarIndex {
     by_day: HashMap<String, Vec<usize>>,
 }
 
-/// 日历右栏派生缓存：键 = 任务 Rc（持有引用防地址复用）+ 档位 + 月份 + 选中日 + 口径 + 今天。
+/// 日历右栏派生缓存：键 = 任务 Rc（持有引用防地址复用）+ 档位 + 范围首日 + 口径 + 今天。
 struct CalendarPanelCache {
     tasks: std::rc::Rc<Vec<TodoTaskListItem>>,
     sub_mode: CalendarSubMode,
-    month: i64,
-    selected: i64,
+    range_start: i64,
     field: CalendarDateField,
     today: i64,
     rows: std::rc::Rc<Vec<CalendarPanelRow>>,
@@ -632,6 +649,8 @@ pub struct OrbitApp {
     rows_cache: std::cell::RefCell<Option<RowsCache>>,
     /// 项目 id →（标题, 染色）快照映射（按 snapshot_rev 缓存；任务行不再逐行重建）。
     project_map_cache: ProjectMapCache,
+    /// 标签 id →（标题, 染色）快照映射（按 snapshot_rev 缓存；行内 O(1)）。
+    label_map_cache: LabelMapCache,
     /// 命令面板「最近任务」补全池：snapshot_rev → 按 updated_at 前 5（一次线性扫描）。
     recent_pool_cache: RecentPoolCache,
     /// 保存筛选器条件解析缓存（snapshot_rev 键；JSON 只解析一次）。
@@ -640,6 +659,8 @@ pub struct OrbitApp {
     sidebar_tree_cache: SidebarTreeCache,
     /// 项目根 → 自身+全部后代 id（snapshot_rev 键；侧栏每行查 O(1)）。
     project_scope_cache: ProjectScopeCache,
+    /// 时间轴按天分组（可见任务 Rc + 范围键；渲染帧零克隆）。
+    timeline_cache: TimelineCache,
     /// 到期回顾项目 id 集：键 = (snapshot_rev, 今天 day index)。
     review_due_cache: ReviewDueCache,
     /// 快速添加解析用的项目/标签引用（snapshot_rev 键，一次构建）。
@@ -832,7 +853,7 @@ pub struct OrbitApp {
     /// 保存筛选器弹层。
     saved_filter_view: Option<Entity<SavedFilterDialog>>,
     /// 当前生效的保存筛选器（id / 名称 / 解析后的条件；侧栏应用）。
-    active_filter: Option<(i64, String, logic::SavedFilterConditions)>,
+    active_filter: Option<(i64, String, std::rc::Rc<logic::SavedFilterConditions>)>,
     /// 侧栏筛选器行内删除确认（None = 无）。
     filter_delete_confirm: Option<i64>,
     /// 行拖拽悬停位置（目标行 id, 是否落在上半区）；未拖拽 = None。
@@ -896,10 +917,11 @@ pub struct OrbitApp {
     _subs: Vec<Subscription>,
 }
 
-/// 议程（日历密度档）虚拟列表行：日头 30 / 任务行 40。
+/// 议程（日历密度档）虚拟列表行：日头 30 / 任务行 44。
 ///
 /// R15：月议程不再一次构建全量 Element，只渲染可见窗口；行数据在进入
-/// 虚拟列表前扁平化（日期分组、排序仍在构建时完成）。
+/// 虚拟列表前扁平化（日期分组、排序仍在构建时完成）。任务行只存缓存
+/// 下标 + 行尾时刻，元信息（标签/提醒/描述/逾期）在渲染时按快照借用。
 enum AgendaRow {
     Header {
         label: String,
@@ -907,11 +929,8 @@ enum AgendaRow {
         today: bool,
     },
     Task {
-        id: i64,
-        title: String,
-        done: bool,
-        priority: i32,
-        project: String,
+        /// 任务在缓存 `tasks` 中的下标（行渲染借用全量字段，不复制）。
+        task_index: usize,
         time: String,
     },
 }
@@ -930,6 +949,22 @@ struct AgendaCache {
 
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
 type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+/// 时间轴按天分组缓存：键 =（可见任务 Rc 身份, 范围首日, 天数）。
+///
+/// 时间轴档每帧都会重绘；先前实现每帧遍历全部可见任务并 `task.clone()` 入
+/// by_day，再逐日整表 clone（50k 库滚动时 p95 被这条路径抬高）。按引用身份
+/// 缓存后，仅在行模型或范围变化时重建一次。
+type TimelineCache = std::cell::RefCell<
+    Option<(
+        std::rc::Rc<Vec<TodoTaskListItem>>,
+        i64,
+        i64,
+        std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>>,
+    )>,
+>;
+
+/// 标签映射缓存：snapshot_rev + 共享映射（行内标签 O(1)，不再逐行线性扫标签表）。
+type LabelMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
 
 /// 侧栏/快速添加/统计的派生缓存类型（键 + 共享只读数据）。
 type SavedFilterCache = std::cell::RefCell<
@@ -938,7 +973,8 @@ type SavedFilterCache = std::cell::RefCell<
         std::rc::Rc<Vec<(i64, String, Option<logic::SavedFilterConditions>)>>,
     )>,
 >;
-type ProjectScopeCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, HashSet<i64>>>)>>;
+type ProjectScopeCache =
+    std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, std::rc::Rc<HashSet<i64>>>>)>>;
 type ReviewDueCache = std::cell::RefCell<Option<(u64, i64, std::rc::Rc<HashSet<i64>>)>>;
 type QuickRefsCache = std::cell::RefCell<
     Option<(
@@ -998,7 +1034,7 @@ struct RowsCache {
     /// 逾期代次：仅在跨过下一条截止时间时自增（P15；取代每分钟强制重算）。
     overdue_gen: u64,
     /// 当前生效的保存筛选器（id + 条件；None = 无）。
-    active_filter: Option<(i64, logic::SavedFilterConditions)>,
+    active_filter: Option<(i64, std::rc::Rc<logic::SavedFilterConditions>)>,
     status_filter: u8,
     priority_filter: Option<i32>,
     label_filter: Option<i64>,
@@ -1014,6 +1050,35 @@ struct RowsCache {
     done_count: i64,
     /// 导航索引（首次键盘/批量操作时构建，随本缓存换代回收）。
     nav: std::cell::RefCell<Option<std::rc::Rc<NavIndex>>>,
+}
+
+/// 验收/截图环境变量（`ORBIT_START_*` / `ORBIT_GEOMETRY_PROBE`）启动时读一次。
+///
+/// 这些闸门位于 `render` 首帧分支：生产环境变量缺失时闸门恒成立，若每帧直接
+/// `std::env::var` 等于每帧 7–8 次加锁 + 分配（18x P15）。
+struct ProbeEnv {
+    geometry: bool,
+    toast: bool,
+    focus: bool,
+    batch: bool,
+    confirm: bool,
+    task_menu: bool,
+    menu_more: bool,
+    tooltip: bool,
+}
+
+fn probe_env() -> &'static ProbeEnv {
+    static PROBE_ENV: std::sync::OnceLock<ProbeEnv> = std::sync::OnceLock::new();
+    PROBE_ENV.get_or_init(|| ProbeEnv {
+        geometry: std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some(),
+        toast: std::env::var("ORBIT_START_TOAST").is_ok_and(|value| value == "1"),
+        focus: std::env::var("ORBIT_START_FOCUS").is_ok_and(|value| value == "1"),
+        batch: std::env::var("ORBIT_START_BATCH").is_ok_and(|value| value == "1"),
+        confirm: std::env::var("ORBIT_START_CONFIRM").is_ok_and(|value| value == "1"),
+        task_menu: std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1"),
+        menu_more: std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more"),
+        tooltip: std::env::var_os("ORBIT_START_TOOLTIP").is_some(),
+    })
 }
 
 impl OrbitApp {
@@ -1131,7 +1196,7 @@ impl OrbitApp {
 
         let stats_view = cx.new(|cx| StatsPage::new(service.handle(), dark, cx));
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
-        let menu_host = cx.new(MenuHost::new);
+        let menu_host = cx.new(|cx| MenuHost::new(window, cx));
         cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
         let select_host = cx.new(SelectHost::new);
         cx.set_global(crate::ui::select::SelectHostGlobal(select_host.clone()));
@@ -1182,10 +1247,12 @@ impl OrbitApp {
             last_reload_started: None,
             rows_cache: std::cell::RefCell::new(None),
             project_map_cache: std::cell::RefCell::new(None),
+            label_map_cache: std::cell::RefCell::new(None),
             recent_pool_cache: std::cell::RefCell::new(None),
             saved_filter_cache: std::cell::RefCell::new(None),
             sidebar_tree_cache: std::cell::RefCell::new(None),
             project_scope_cache: std::cell::RefCell::new(None),
+            timeline_cache: std::cell::RefCell::new(None),
             review_due_cache: std::cell::RefCell::new(None),
             quick_refs_cache: std::cell::RefCell::new(None),
             quick_parse_cache: std::cell::RefCell::new(None),
@@ -1764,6 +1831,13 @@ impl OrbitApp {
                             now.saturating_duration_since(*at) < std::time::Duration::from_secs(5)
                         });
                         for event in &events {
+                            // 只有快照装载覆盖的表才需要全量 reload（React
+                            // react-query 按表 key 定向失效同口径）；评论与活动
+                            // 日志只影响详情/历史区块，不参与快照，写它们不应
+                            // 触发 50k 快照重拉。
+                            if !SNAPSHOT_EVENT_TABLES.contains(&event.table.as_str()) {
+                                continue;
+                            }
                             if event.table == "todo_tasks"
                                 && event.op == orbit_core::eventbus::events::DbOp::Update
                                 && pending.remove(&event.record_id).is_some()
@@ -2349,7 +2423,7 @@ impl OrbitApp {
         if let Some(pool) = self.db.clone() {
             view.update(cx, |dialog, _cx| dialog.set_pool(pool));
         }
-        let scope: std::collections::HashSet<i64> = (*self.project_scope_ids(project_id)).clone();
+        let scope = self.project_scope_ids(project_id);
         let tasks: Vec<orbit_core::models::business::TodoTaskListItem> = self
             .snapshot
             .as_ref()
@@ -2437,7 +2511,7 @@ impl OrbitApp {
         conditions: logic::SavedFilterConditions,
         cx: &mut Context<Self>,
     ) {
-        self.active_filter = Some((id, name, conditions));
+        self.active_filter = Some((id, name, std::rc::Rc::new(conditions)));
         self.selection = Selection::QuickView(QuickView::All);
         self.page = Page::Todo;
         self.selected_task = None;
@@ -2827,7 +2901,8 @@ impl OrbitApp {
                     } else {
                         service::complete_task(&pool, id)
                             .await
-                            .map(|result| result.next_instance.map(|task| task.id))
+                            // 下一期 id 供撤销删除，due_date 供「已生成下一期」提示。
+                            .map(|result| result.next_instance.map(|task| (task.id, task.due_date)))
                     }
                 })
                 .await
@@ -2851,16 +2926,34 @@ impl OrbitApp {
                         id,
                         prev_done,
                         prev_done_at,
-                        next_instance,
+                        next_instance: next_instance.map(|(next_id, _)| next_id),
                     },
                     cx,
                 );
                 // 重复任务完成会派生下一期，必须 reload 带入新行；普通任务
                 // 已由乐观 patch 收敛，不再全量重载（P1 审计）。
-                if next_instance.is_some() {
-                    this.reload(cx);
-                } else {
-                    cx.notify();
+                match next_instance {
+                    Some((_, due)) => {
+                        this.reload(cx);
+                        // Tauri `task-actions.ts` 同口径：明确告知列表里多出的那条从哪来。
+                        if let Some(due) = due
+                            && let Some(dt) = Local.timestamp_millis_opt(due).single()
+                        {
+                            let weekday = ["一", "二", "三", "四", "五", "六", "日"]
+                                [dt.weekday().num_days_from_monday() as usize];
+                            this.push_toast(
+                                format!(
+                                    "已完成，已生成下一期：{}月{}日（周{}）",
+                                    dt.month(),
+                                    dt.day(),
+                                    weekday
+                                ),
+                                crate::ui::toast::ToastKind::Success,
+                                cx,
+                            );
+                        }
+                    }
+                    None => cx.notify(),
                 }
             })
             .ok();
@@ -4922,7 +5015,7 @@ impl OrbitApp {
 
     /// 右键「设置提醒」：同一选择器换标题，确认后写入一条一次性提醒。
     /// 云同步入口菜单：立即同步 / 取消 / 同步设置（未配置时直接进设置页）。
-    fn open_sync_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_sync_menu(&mut self, anchor: MenuAnchor, window: &mut Window, cx: &mut Context<Self>) {
         if !self.sync_configured {
             self.open_sync_settings(cx);
             return;
@@ -4952,12 +5045,7 @@ impl OrbitApp {
                 let _ = settings_entity.update(cx, |this, cx| this.open_sync_settings(cx));
             }),
         );
-        self.open_menu_at(
-            MenuAnchor::Point(window.mouse_position()),
-            menu.into_vec(),
-            window,
-            cx,
-        );
+        self.open_menu_at(anchor, menu.into_vec(), window, cx);
     }
 
     fn open_sync_settings(&mut self, cx: &mut Context<Self>) {
@@ -5628,6 +5716,38 @@ impl OrbitApp {
         map
     }
 
+    /// 标签 id →（标题, 染色）共享映射（snapshot_rev 键；行渲染 O(1)）。
+    fn label_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+        let cached = self
+            .label_map_cache
+            .borrow()
+            .as_ref()
+            .filter(|(rev, _)| *rev == self.snapshot_rev)
+            .map(|(_, map)| map.clone());
+        if let Some(map) = cached {
+            return map;
+        }
+        let map: std::rc::Rc<HashMap<i64, (String, Hsla)>> = std::rc::Rc::new(
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| {
+                    snapshot
+                        .labels
+                        .iter()
+                        .map(|label| {
+                            (
+                                label.id,
+                                (label.title.clone(), project_color(&label.hex_color)),
+                            )
+                        })
+                        .collect::<HashMap<_, _>>()
+                })
+                .unwrap_or_default(),
+        );
+        *self.label_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
+        map
+    }
+
     fn selection_label(&self) -> String {
         if let Some((_, name, _)) = &self.active_filter {
             return name.clone();
@@ -5712,7 +5832,7 @@ impl OrbitApp {
             && *rev == self.snapshot_rev
             && let Some(scope) = map.get(&root)
         {
-            return std::rc::Rc::new(scope.clone());
+            return scope.clone();
         }
         // 全量作用域一次建好（snapshot_rev 键）：children 邻接表 + 每个根一次 DFS，
         // 取代旧实现「每行各建一次 uuid 映射 + 迭代闭包」的 O(P²)。
@@ -5733,7 +5853,8 @@ impl OrbitApp {
                 children.entry(*parent_id).or_default().push(project.id);
             }
         }
-        let mut map: HashMap<i64, HashSet<i64>> = HashMap::with_capacity(snapshot.projects.len());
+        let mut map: HashMap<i64, std::rc::Rc<HashSet<i64>>> =
+            HashMap::with_capacity(snapshot.projects.len());
         for project in &snapshot.projects {
             let mut ids: HashSet<i64> = HashSet::new();
             let mut stack = vec![project.id];
@@ -5745,13 +5866,51 @@ impl OrbitApp {
                     stack.extend(next.iter().copied());
                 }
             }
-            map.insert(project.id, ids);
+            map.insert(project.id, std::rc::Rc::new(ids));
         }
         let map = std::rc::Rc::new(map);
         *self.project_scope_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
         map.get(&root)
-            .map(|scope| std::rc::Rc::new(scope.clone()))
+            .cloned()
             .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
+    }
+
+    /// 时间轴按天分组（键 = 可见任务 Rc 身份 + 范围首日 + 天数）。
+    ///
+    /// 分组内已按 `block.start_ms` 排序，渲染期逐日直接借用，不再 clone 整表。
+    fn timeline_by_day(
+        &self,
+        tasks: &std::rc::Rc<Vec<TodoTaskListItem>>,
+        range_anchor: i64,
+        day_count: i64,
+    ) -> std::rc::Rc<HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>>> {
+        if let Some((cached_tasks, cached_anchor, cached_days, map)) =
+            self.timeline_cache.borrow().as_ref()
+            && std::rc::Rc::ptr_eq(cached_tasks, tasks)
+            && *cached_anchor == range_anchor
+            && *cached_days == day_count
+        {
+            return map.clone();
+        }
+        let mut map: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> = HashMap::new();
+        for task in tasks.iter() {
+            let Some(block) = logic::task_time_block(task) else {
+                continue;
+            };
+            let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
+                continue;
+            };
+            map.entry(range_anchor + index * DAY_MS)
+                .or_default()
+                .push((task.clone(), block));
+        }
+        for blocks in map.values_mut() {
+            blocks.sort_by_key(|(_, block)| block.start_ms);
+        }
+        let map = std::rc::Rc::new(map);
+        *self.timeline_cache.borrow_mut() =
+            Some((tasks.clone(), range_anchor, day_count, map.clone()));
+        map
     }
 
     /// 行缓存相关偏好子集（见 [`RowsCache::rows_key`]）。
@@ -5791,7 +5950,15 @@ impl OrbitApp {
             && cached.collapsed == self.collapsed
             && cached.today_zero == today_zero
             && cached.overdue_gen == overdue_gen
-            && cached.active_filter == active_key
+            && cached.active_filter.as_ref().map(|(id, _)| *id)
+                == active_key.as_ref().map(|(id, _)| *id)
+            && cached
+                .active_filter
+                .as_ref()
+                .map(|(_, conditions)| std::rc::Rc::as_ptr(conditions))
+                == active_key
+                    .as_ref()
+                    .map(|(_, conditions)| std::rc::Rc::as_ptr(conditions))
             && cached.status_filter == self.status_filter
             && cached.priority_filter == self.priority_filter
             && cached.label_filter == self.label_filter
@@ -5980,6 +6147,13 @@ impl OrbitApp {
             return;
         }
         let now = self.now_ms();
+        // P7：只有改变聚合口径的字段才重算计数/逾期边界；标题、描述、优先级、
+        // 状态、位置等纯字段写在 50k 库上不再各自触发两趟全表扫描。
+        let counts_dirty = input.done.is_some()
+            || input.due_date.is_some()
+            || input.project_id.is_some()
+            || input.is_favorite.is_some();
+        let boundary_dirty = input.done.is_some() || input.due_date.is_some();
         {
             let Some(snapshot) = self.snapshot.as_mut() else {
                 return;
@@ -6043,9 +6217,13 @@ impl OrbitApp {
             if !changed {
                 return;
             }
-            snapshot.recompute_counts();
-            self.next_overdue_ms
-                .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+            if counts_dirty {
+                snapshot.recompute_counts();
+            }
+            if boundary_dirty {
+                self.next_overdue_ms
+                    .set(logic::next_overdue_boundary(&snapshot.tasks, now));
+            }
         }
         self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
         {
@@ -6061,6 +6239,17 @@ impl OrbitApp {
         }
         self.sync_views(cx);
         cx.notify();
+    }
+
+    /// 详情字段写成功后的主壳收敛：乐观 patch 快照并登记自写事件，
+    /// 事件泵随即吞掉同批 `todo_tasks` Update，不再为一次字段写拉 50k 快照。
+    pub fn apply_detail_write(
+        &mut self,
+        id: i64,
+        input: &orbit_core::models::business::TodoTaskUpdateInput,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_task_update_optimistic(id, input, cx);
     }
 
     fn apply_task_update_optimistic(
@@ -6249,6 +6438,10 @@ impl OrbitApp {
             .border_1()
             .border_color(border)
             .bg(bg)
+            // Argus layout.rs 947-978：空闲未过滤时 hover 出 control_hover 面。
+            .when(!self.search_focused && !filled, move |frame| {
+                frame.hover(move |style| style.bg(p.control_hover))
+            })
             .pl(px(10.))
             .pr(px(7.))
             .gap(px(8.))
@@ -6261,7 +6454,8 @@ impl OrbitApp {
                 div().flex_1().min_w_0().ml(px(0.)).child(
                     crate::ui::field::input(&self.search)
                         .appearance(false)
-                        .bordered(false),
+                        .bordered(false) // 清空钮（Argus `.cleanable(true)`）。
+                        .cleanable(true),
                 ),
             );
         if !filled && !self.search_focused {
@@ -6312,10 +6506,14 @@ impl OrbitApp {
             } else {
                 p.muted
             };
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
+            let slot = trigger_bounds.clone();
             let button = widgets::toolbar_icon_button(&p, "tb-sync", glyph)
                 .text_color(color)
+                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(move |_, window, cx: &mut App| {
-                    sync.update(cx, |this, cx| this.open_sync_menu(window, cx));
+                    let anchor = crate::ui::menu::trigger_anchor(&trigger_bounds, window);
+                    sync.update(cx, |this, cx| this.open_sync_menu(anchor, window, cx));
                 });
             // 失败红点在按钮右上角（套一层相对容器，不动按钮内部布局）。
             let button = div().relative().child(button).when(failed, |wrap| {
@@ -6391,9 +6589,8 @@ impl OrbitApp {
             .items_center()
             .h(px(theme::TOOLBAR_HEIGHT))
             .w_full()
+            // Argus layout.rs：标题栏无底部分隔线（内容自身留白分层）。
             .bg(p.background)
-            .border_b_1()
-            .border_color(p.stroke)
             // 拖拽区只标在品牌块与中部空白：整条 toolbar 若也挂 Drag，
             // 其命中框先于子级 caption 按钮注册，右上三键会被抢成拖动。
             .child(
@@ -6442,7 +6639,9 @@ impl OrbitApp {
                     .into_any_element(),
             );
             // 工具栏独立「模板」下拉（Tauri `task-panel.tsx` 同入口）。
-            trailing.push(
+            trailing.push({
+                let trigger_bounds = crate::ui::menu::trigger_bounds();
+                let slot = trigger_bounds.clone();
                 widgets::button_with_icon(
                     &p,
                     "page-templates",
@@ -6450,6 +6649,7 @@ impl OrbitApp {
                     "icons/layers.svg",
                     ButtonKind::Ghost,
                 )
+                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     let icon_color = p.muted;
                     let templates = this
@@ -6475,14 +6675,14 @@ impl OrbitApp {
                         );
                     }
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         menu.into_vec(),
                         window,
                         cx,
                     );
                 }))
-                .into_any_element(),
-            );
+                .into_any_element()
+            });
             // Argus 分段控件：五个视图是同一轨道里的选项，选中胶囊 250ms 滑动。
             let segments: Vec<crate::ui::segmented::SegmentItem> = ViewMode::ALL
                 .into_iter()
@@ -6552,17 +6752,20 @@ impl OrbitApp {
     fn page_overflow_menu(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let entity = cx.entity().downgrade();
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         let button = Button::new("page-more")
             .ghost()
             .compact()
             .rounded(px(theme::RADIUS))
             .icon(widgets::icon(icons::MORE, 16., p.ink))
+            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let items = this.page_more_items(&p, entity.clone());
                 let host = this.menu_host.clone();
                 host.update(cx, |host, cx| {
                     host.open(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items,
                         window,
                         cx,
@@ -7101,10 +7304,10 @@ impl OrbitApp {
 
         // 已归档项目（Tauri `project-sidebar.tsx` 同款）：仅非空时渲染；
         // 默认收起，展开后行可选中读任务，行尾/右键可恢复。
-        let archived: Vec<TodoProject> = self
+        let archived: &[TodoProject] = self
             .snapshot
             .as_ref()
-            .map(|snapshot| snapshot.archived_projects.clone())
+            .map(|snapshot| snapshot.archived_projects.as_slice())
             .unwrap_or_default();
         if !archived.is_empty() {
             let open = self.archived_open;
@@ -7148,7 +7351,7 @@ impl OrbitApp {
                     .into_any_element(),
             );
             if open {
-                for project in &archived {
+                for project in archived {
                     children.push(self.archived_project_row(&p, project, cx));
                 }
             }
@@ -8383,11 +8586,6 @@ impl OrbitApp {
     fn quick_add_tools(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let now = self.now_ms();
-        let projects = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.projects.clone())
-            .unwrap_or_default();
         let mut tools = div().flex().items_center().gap(px(2.));
         let entity = cx.entity().downgrade();
 
@@ -8437,12 +8635,17 @@ impl OrbitApp {
             if self.qa_due.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-due",
                 "截止日期",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -8498,12 +8701,17 @@ impl OrbitApp {
             if self.qa_reminder.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-reminder",
                 "提醒",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -8551,12 +8759,17 @@ impl OrbitApp {
             if self.qa_priority.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-priority",
                 "优先级",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -8566,39 +8779,8 @@ impl OrbitApp {
             ));
         }
 
-        // 项目
+        // 项目：菜单只在点击时构建（避免每帧 2P 个菜单项/闭包与项目表克隆）。
         {
-            let selected = self.qa_project;
-            let mut items = Vec::new();
-            {
-                let entity = entity.clone();
-                items.push(
-                    OrbitMenuItem::new("未分组")
-                        .checked(selected.is_none())
-                        .on_click(move |_window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.qa_project = None;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-            for project in projects.iter() {
-                let entity = entity.clone();
-                let id = project.id;
-                let color = theme::project_color(&project.hex_color);
-                items.push(
-                    OrbitMenuItem::new(project.title.clone())
-                        .icon(icons::FOLDER, color)
-                        .checked(selected == Some(id))
-                        .on_click(move |_window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.qa_project = Some(id);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
             let mut btn = Button::new("qa-project")
                 .ghost()
                 .compact()
@@ -8617,13 +8799,50 @@ impl OrbitApp {
             if self.qa_project.is_some() {
                 btn = btn.bg(p.accent_soft()).text_color(p.accent);
             }
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
             tools = tools.child(crate::ui::tooltip::trigger(
                 "tip-qa-project",
                 "项目",
-                btn.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                btn.on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let entity = cx.entity().downgrade();
+                    let selected = this.qa_project;
+                    let mut items = Vec::new();
+                    items.push({
+                        let entity = entity.clone();
+                        OrbitMenuItem::new("未分组")
+                            .checked(selected.is_none())
+                            .on_click(move |_window, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.qa_project = None;
+                                    cx.notify();
+                                });
+                            })
+                    });
+                    if let Some(snapshot) = &this.snapshot {
+                        for project in &snapshot.projects {
+                            let entity = entity.clone();
+                            let id = project.id;
+                            let color = theme::project_color(&project.hex_color);
+                            items.push(
+                                OrbitMenuItem::new(project.title.clone())
+                                    .icon(icons::FOLDER, color)
+                                    .checked(selected == Some(id))
+                                    .on_click(move |_window, cx| {
+                                        let _ = entity.update(cx, |this, cx| {
+                                            this.qa_project = Some(id);
+                                            cx.notify();
+                                        });
+                                    }),
+                            );
+                        }
+                    }
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
-                        items.clone(),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        items,
                         window,
                         cx,
                     );
@@ -9103,19 +9322,23 @@ impl OrbitApp {
                     })
             })
             .collect();
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(tip_button!(
             "batch-tip-priority",
             "设置优先级",
-            widgets::icon_button(&p, "batch-priority", "icons/flag.svg", 32., false).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+            widgets::icon_button(&p, "batch-priority", "icons/flag.svg", 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         priority_items.clone(),
                         window,
                         cx,
                     );
-                }),
-            ),
+                }),),
         ));
         // 改期：今天 / 明天 / 下周一 / 清除（零点归 18:00，与 React 同口径）。
         let today_zero = date_utils::start_of_day(self.now_ms());
@@ -9155,19 +9378,23 @@ impl OrbitApp {
                     .ok();
             }),
         ];
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(tip_button!(
             "batch-tip-due",
             "批量改期",
-            widgets::icon_button(&p, "batch-due", icons::CALENDAR_CLOCK, 32., false).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+            widgets::icon_button(&p, "batch-due", icons::CALENDAR_CLOCK, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         due_items.clone(),
                         window,
                         cx,
                     );
-                }),
-            ),
+                }),),
         ));
         // 移动到项目（未分组 + 全部活跃项目）。
         let entity = cx.entity().downgrade();
@@ -9191,19 +9418,23 @@ impl OrbitApp {
                 );
             }
         }
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
         bar = bar.child(tip_button!(
             "batch-tip-project",
             "移动到项目",
-            widgets::icon_button(&p, "batch-project", icons::FOLDER, 32., false).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+            widgets::icon_button(&p, "batch-project", icons::FOLDER, 32., false)
+                .on_prepaint({
+                    let slot = trigger_bounds.clone();
+                    move |bounds, _window, _cx| slot.set(Some(bounds))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_menu_at(
-                        MenuAnchor::Point(window.mouse_position()),
+                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         project_items.clone(),
                         window,
                         cx,
                     );
-                }),
-            ),
+                }),),
         ));
         bar = bar
             .child(tip_button!(
@@ -9448,6 +9679,8 @@ impl OrbitApp {
                         .ok();
                 }),
             ];
+            let trigger_bounds = crate::ui::menu::trigger_bounds();
+            let slot = trigger_bounds.clone();
             head = head.child(div().flex_1()).child(
                 div()
                     .id("group-rollover")
@@ -9462,9 +9695,10 @@ impl OrbitApp {
                     .cursor_pointer()
                     .hover(move |style| style.bg(p.danger.opacity(0.1)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_menu_at(
-                            MenuAnchor::Point(window.mouse_position()),
+                            crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                             items.clone(),
                             window,
                             cx,
@@ -10322,6 +10556,7 @@ impl OrbitApp {
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
         // 行内标签 chips：全部标签（最多两枚再「+N」，与表格标签列同口径）。
+        let label_map = self.label_map_shared();
         let all_labels: Vec<(String, Hsla)> = self
             .snapshot
             .as_ref()
@@ -10329,10 +10564,7 @@ impl OrbitApp {
                 let ids = snapshot.task_label_index.get(&id)?;
                 Some(
                     ids.iter()
-                        .filter_map(|label_id| {
-                            snapshot.labels.iter().find(|label| label.id == *label_id)
-                        })
-                        .map(|label| (label.title.clone(), project_color(&label.hex_color)))
+                        .filter_map(|label_id| label_map.get(label_id).cloned())
                         .collect(),
                 )
             })
@@ -11521,11 +11753,30 @@ impl OrbitApp {
                 icons::KANBAN,
                 ButtonKind::Ghost,
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.prefs.kanban_group = this.prefs.kanban_group.next();
-                this.prefs.save();
-                cx.notify();
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let current = this.prefs.kanban_group;
+                    let app = cx.entity().downgrade();
+                    let items: Vec<OrbitMenuItem> = kanban_group::GroupBy::ALL
+                        .into_iter()
+                        .map(|group| {
+                            let app = app.clone();
+                            OrbitMenuItem::new(group.label())
+                                .checked(group == current)
+                                .on_click(move |_window, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        this.prefs.kanban_group = group;
+                                        this.prefs.save();
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .collect();
+                    this.open_menu_at(MenuAnchor::Point(event.position), items, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .into_any_element(),
         ];
 
@@ -12327,21 +12578,9 @@ impl OrbitApp {
         let range_end = range_anchor + (day_count - 1) * DAY_MS;
 
         let tasks = self.visible_tasks_shared();
-        let mut by_day: HashMap<i64, Vec<(TodoTaskListItem, logic::TaskTimeBlock)>> =
-            HashMap::new();
-        for task in tasks.iter() {
-            let Some(block) = logic::task_time_block(task) else {
-                continue;
-            };
-            let Some(index) = logic::block_day_index(&block, range_anchor, day_count) else {
-                continue;
-            };
-            by_day
-                .entry(range_anchor + index * DAY_MS)
-                .or_default()
-                .push((task.clone(), block));
-        }
+        let by_day = self.timeline_by_day(&tasks, range_anchor, day_count);
         let timeline_count: usize = by_day.values().map(Vec::len).sum();
+        let project_map = self.project_map_shared();
 
         let header = self.calendar_nav_header(
             &p,
@@ -12496,8 +12735,8 @@ impl OrbitApp {
                     .child(format!("{} {}日", weekday, dt.day())),
             );
 
-            let mut day_blocks = by_day.get(&day).cloned().unwrap_or_default();
-            day_blocks.sort_by_key(|(_, block)| block.start_ms);
+            let day_blocks: &[(TodoTaskListItem, logic::TaskTimeBlock)] =
+                by_day.get(&day).map(Vec::as_slice).unwrap_or_default();
             let layouts: Vec<(f64, f64)> = day_blocks
                 .iter()
                 .map(|(_, block)| logic::layout_time_block(block, day))
@@ -12560,12 +12799,7 @@ impl OrbitApp {
                 }
                 let color = task
                     .project_id
-                    .and_then(|id| {
-                        self.snapshot.as_ref().and_then(|snapshot| {
-                            snapshot.projects.iter().find(|project| project.id == id)
-                        })
-                    })
-                    .map(|project| project_color(&project.hex_color))
+                    .and_then(|id| project_map.get(&id).map(|(_, color)| *color))
                     .unwrap_or(p.accent);
                 column = column
                     .child(self.timeline_block(task, block, day, *lane, lane_count, color, &p, cx));
@@ -13268,14 +13502,13 @@ impl OrbitApp {
             day_keys.sort_by(|left, right| left.0.cmp(right.0));
             let total: usize = day_keys.iter().map(|(_, items)| items.len()).sum();
             let mut rows: Vec<AgendaRow> = Vec::new();
-            let projects = self.project_map_shared();
             for (_, indices) in day_keys {
-                let mut day_tasks: Vec<&TodoTaskListItem> =
-                    indices.iter().map(|index| &tasks[*index]).collect();
-                day_tasks.sort_by_key(|task| calendar_task_date(task, field).unwrap_or(0));
-                let day = day_tasks
+                let mut day_indices: Vec<usize> = indices.clone();
+                day_indices
+                    .sort_by_key(|index| calendar_task_date(&tasks[*index], field).unwrap_or(0));
+                let day = day_indices
                     .first()
-                    .and_then(|task| calendar_task_date(task, field))
+                    .and_then(|index| calendar_task_date(&tasks[*index], field))
                     .map(date_utils::start_of_day)
                     .unwrap_or(month);
                 let dt = Local
@@ -13286,30 +13519,16 @@ impl OrbitApp {
                 let is_today = day == date_utils::start_of_day(self.now_ms());
                 rows.push(AgendaRow::Header {
                     label: format!("{} 月 {} 日", dt.month(), dt.day()),
-                    count: day_tasks.len(),
+                    count: day_indices.len(),
                     today: is_today,
                 });
-                for task in day_tasks {
-                    let id = task.id;
-                    let done = task.done != 0;
+                for task_index in day_indices {
+                    let task = &tasks[task_index];
                     let time = calendar_task_date(task, field)
                         .and_then(|due| Local.timestamp_millis_opt(due).single())
                         .map(|dt| dt.format("%H:%M").to_string())
                         .unwrap_or_default();
-                    let project = task
-                        .project_id
-                        .and_then(|project_id| {
-                            projects.get(&project_id).map(|(title, _)| title.clone())
-                        })
-                        .unwrap_or_default();
-                    rows.push(AgendaRow::Task {
-                        id,
-                        title: task.title.clone(),
-                        done,
-                        priority: task.priority,
-                        project,
-                        time,
-                    });
+                    rows.push(AgendaRow::Task { task_index, time });
                 }
             }
             let rows = std::rc::Rc::new(rows);
@@ -13318,7 +13537,7 @@ impl OrbitApp {
                     .map(|row| {
                         let height = match row {
                             AgendaRow::Header { .. } => 30.,
-                            AgendaRow::Task { .. } => 40.,
+                            AgendaRow::Task { .. } => 44.,
                         };
                         size(px(1280.), px(height))
                     })
@@ -13359,18 +13578,30 @@ impl OrbitApp {
             cx,
         );
 
-        // 扁平化成虚拟列表行：日头 30 + 任务行 40（只渲染可见窗口）。
+        // 扁平化成虚拟列表行：日头 30 + 任务行 44（只渲染可见窗口）。
         let body: AnyElement = if agenda_cache.rows.is_empty() {
             div()
                 .py(px(48.))
                 .flex()
-                .justify_center()
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .child("本月没有带截止日期的任务")
+                .flex_col()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child("本月没有带截止日期的任务"),
+                )
+                .child(
+                    widgets::button(&p, "agenda-empty-new", "新建任务", ButtonKind::Primary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_create(window, cx)
+                        })),
+                )
                 .into_any_element()
         } else {
             let rows_for_render = agenda_cache.rows.clone();
+            let tasks_for_render = agenda_cache.tasks.clone();
             let sizes = agenda_cache.sizes.clone();
             let content_height = agenda_cache.content_height;
             let list = v_virtual_list(
@@ -13379,7 +13610,9 @@ impl OrbitApp {
                 sizes,
                 move |this, range, _window, cx| {
                     range
-                        .map(|index| this.render_agenda_row(&rows_for_render, index, cx))
+                        .map(|index| {
+                            this.render_agenda_row(&rows_for_render, &tasks_for_render, index, cx)
+                        })
                         .collect::<Vec<_>>()
                 },
             )
@@ -13429,9 +13662,13 @@ impl OrbitApp {
     }
 
     /// 议程虚拟列表单行渲染（日头 / 任务行）。
+    ///
+    /// 任务行按 Tauri `CalendarTaskRow` 版式：两行（标题 + 标签/项目/提醒/
+    /// 描述元信息）、行尾时刻或逾期红标、优先级左缘竖条、整行右键菜单。
     fn render_agenda_row(
         &self,
         rows: &[AgendaRow],
+        tasks: &[TodoTaskListItem],
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -13457,18 +13694,95 @@ impl OrbitApp {
                 )
                 .child(widgets::count_pill(&p, count.to_string()))
                 .into_any_element(),
-            Some(AgendaRow::Task {
-                id,
-                title,
-                done,
-                priority,
-                project,
-                time,
-            }) => {
-                let id = *id;
+            Some(AgendaRow::Task { task_index, time }) => {
+                let task = &tasks[*task_index];
+                let id = task.id;
+                let done = task.done != 0;
+                let today_zero = crate::logic::today_zero();
+                let overdue = !done && task.due_date.is_some_and(|due| due < today_zero);
+                let snapshot = self.snapshot.as_ref();
+                let projects = self.project_map_shared();
+                let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
+                let label_map = self.label_map_shared();
+                let label = snapshot
+                    .and_then(|snapshot| snapshot.task_primary_label.get(&id))
+                    .and_then(|label_id| label_map.get(label_id).cloned());
+                let has_reminder =
+                    snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                let has_description = task
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty());
+                let title = task.title.clone();
+                let time = time.clone();
+                let due_label = task.due_date.and_then(|due| {
+                    Local
+                        .timestamp_millis_opt(due)
+                        .single()
+                        .map(|dt| dt.format("%m-%d").to_string())
+                });
+                let priority = task.priority;
+
+                let mut meta = div().flex().items_center().gap(px(6.));
+                if let Some((name, color)) = label {
+                    meta = meta.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.muted)
+                            .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color))
+                            .child(name),
+                    );
+                }
+                if let Some((name, color)) = project {
+                    meta = meta.child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w(px(110.))
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(color)
+                            .child(name),
+                    );
+                }
+                if has_reminder {
+                    meta = meta.child(widgets::icon("icons/bell.svg", 11., p.faint));
+                }
+                if has_description {
+                    meta = meta.child(widgets::icon(icons::WRAP, 11., p.faint));
+                }
+
+                let trailing = if overdue {
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .rounded(px(RADIUS))
+                        .bg(p.danger.opacity(0.1))
+                        .px(px(4.))
+                        .py(px(1.))
+                        .text_size(crate::theme::font(11.))
+                        .text_color(p.danger)
+                        .child(widgets::icon(icons::CALENDAR_CLOCK, 11., p.danger))
+                        .child(due_label.unwrap_or_default())
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(10.))
+                        .text_color(p.muted)
+                        .child(time)
+                        .into_any_element()
+                };
+
                 div()
                     .id(("agenda-task", id as usize))
-                    .h(px(40.))
+                    .relative()
+                    .h(px(44.))
                     .px(px(12.))
                     .border_b_1()
                     .border_color(p.stroke)
@@ -13479,30 +13793,38 @@ impl OrbitApp {
                     .hover(move |style| style.bg(p.hover))
                     .child(
                         div()
+                            .absolute()
+                            .left(px(3.))
+                            .top(px(8.))
+                            .bottom(px(8.))
                             .w(px(3.))
-                            .h(px(16.))
                             .rounded(px(2.))
-                            .bg(theme::priority_color(*priority)),
+                            .bg(theme::priority_color(priority)),
                     )
                     .child(
                         div()
-                            .text_size(crate::theme::font(13.))
-                            .truncate()
-                            .text_color(if *done { p.faint } else { p.ink })
-                            .child(title.clone()),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(crate::theme::font(13.))
+                                    .text_color(if done { p.faint } else { p.ink })
+                                    .when(done, |style| style.line_through())
+                                    .child(title),
+                            )
+                            .child(meta),
                     )
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(10.))
-                            .text_color(p.muted)
-                            .child(project.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(10.))
-                            .text_color(p.muted)
-                            .child(time.clone()),
+                    .child(trailing)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.open_task_menu(id, event.position, window, cx);
+                            cx.stop_propagation();
+                        }),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.reveal_task(id, window, cx);
@@ -13551,6 +13873,20 @@ impl OrbitApp {
             .map(|dt| dt.timestamp_millis())
             .unwrap_or(month_anchor);
 
+        // 范围键与选中日无关：点任一天只改高亮/定位，不应重建行模型；
+        // Week 用周首、Year 用年初、Month 用月首（P13）。
+        let (range_start, range_end, range_title) = match self.calendar_sub_mode {
+            CalendarSubMode::Week => {
+                let start = date_utils::start_of_week(selected);
+                (start, start + 7 * DAY_MS, "本周任务".to_string())
+            }
+            CalendarSubMode::Year => (year_start, next_year_start, format!("{year} 年的任务")),
+            _ => (
+                month_anchor,
+                shift_month(month_anchor, 1),
+                format!("{} 年 {} 月的任务", anchor_date.year(), anchor_date.month()),
+            ),
+        };
         let cached = self
             .calendar_panel_cache
             .borrow()
@@ -13558,8 +13894,7 @@ impl OrbitApp {
             .and_then(|cache| {
                 (std::rc::Rc::ptr_eq(&cache.tasks, &tasks)
                     && cache.sub_mode == self.calendar_sub_mode
-                    && cache.month == month_anchor
-                    && cache.selected == selected
+                    && cache.range_start == range_start
                     && cache.field == field
                     && cache.today == today)
                     .then(|| {
@@ -13574,18 +13909,7 @@ impl OrbitApp {
         let (rows, sizes, total, title) = if let Some(cached) = cached {
             cached
         } else {
-            let (range_start, range_end, title) = match self.calendar_sub_mode {
-                CalendarSubMode::Week => {
-                    let start = date_utils::start_of_week(selected);
-                    (start, start + 7 * DAY_MS, "本周任务".to_string())
-                }
-                CalendarSubMode::Year => (year_start, next_year_start, format!("{year} 年的任务")),
-                _ => (
-                    month_anchor,
-                    shift_month(month_anchor, 1),
-                    format!("{} 年 {} 月的任务", anchor_date.year(), anchor_date.month()),
-                ),
-            };
+            let title = range_title;
 
             // day start → 任务下标（BTreeMap 保证日序）。
             let mut groups: std::collections::BTreeMap<i64, Vec<usize>> =
@@ -13652,8 +13976,7 @@ impl OrbitApp {
             *self.calendar_panel_cache.borrow_mut() = Some(CalendarPanelCache {
                 tasks: tasks.clone(),
                 sub_mode: self.calendar_sub_mode,
-                month: month_anchor,
-                selected,
+                range_start,
                 field,
                 today,
                 rows: rows.clone(),
@@ -13847,11 +14170,10 @@ impl OrbitApp {
                 let snapshot = self.snapshot.as_ref();
                 let projects = self.project_map_shared();
                 let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
-                let label = snapshot.and_then(|snapshot| {
-                    let label_id = snapshot.task_primary_label.get(&id)?;
-                    let label = snapshot.labels.iter().find(|label| label.id == *label_id)?;
-                    Some((label.title.clone(), project_color(&label.hex_color)))
-                });
+                let label_map = self.label_map_shared();
+                let label = snapshot
+                    .and_then(|snapshot| snapshot.task_primary_label.get(&id))
+                    .and_then(|label_id| label_map.get(label_id).cloned());
                 let has_reminder =
                     snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
                 div()
@@ -13953,13 +14275,8 @@ impl OrbitApp {
             if stale {
                 let mut quadrants: [Vec<usize>; 4] = Default::default();
                 for (task_index, task) in tasks.iter().enumerate() {
-                    let urgent = task.due_date.is_some_and(|due| due < today_end);
-                    let important = task.priority >= 3;
-                    let index = match (urgent, important) {
-                        (true, true) => 0,
-                        (false, true) => 1,
-                        (true, false) => 2,
-                        (false, false) => 3,
+                    let Some(index) = logic::matrix_quadrant(task, today_end) else {
+                        continue;
                     };
                     quadrants[index].push(task_index);
                 }
@@ -13967,7 +14284,7 @@ impl OrbitApp {
                 let sizes = quadrants.each_ref().map(|indices| {
                     std::rc::Rc::new(
                         (0..indices.len())
-                            .map(|_| size(px(1280.), px(28.)))
+                            .map(|_| size(px(1280.), px(50.)))
                             .collect::<Vec<_>>(),
                     )
                 });
@@ -13988,16 +14305,17 @@ impl OrbitApp {
             matrix_cache.quadrants[3].len(),
         ];
         let labels = [
-            ("紧急且重要", 0xef4444),
-            ("重要不紧急", 0x3b82f6),
-            ("紧急不重要", 0xf59e0b),
-            ("不紧急不重要", 0x8e92a0),
+            ("重要且紧急", 0xF44336, "Ⅰ"),
+            ("重要不紧急", 0xF59E0B, "Ⅱ"),
+            ("不重要但紧急", 0x3B82F6, "Ⅲ"),
+            ("不重要不紧急", 0x22C55E, "Ⅳ"),
         ];
         let mut grid: Vec<AnyElement> = Vec::new();
-        for (index, (label, color)) in labels.into_iter().enumerate() {
+        for (index, (label, color, roman)) in labels.into_iter().enumerate() {
             let indices = matrix_cache.quadrants[index].clone();
             let sizes = matrix_cache.sizes[index].clone();
             let tasks_for_list = tasks.clone();
+            let quadrant_color = Hsla::from(rgb(color));
             let list = v_virtual_list(
                 cx.entity(),
                 ("matrix-list", index),
@@ -14014,6 +14332,20 @@ impl OrbitApp {
             .flex_1()
             .min_h_0()
             .w_full();
+            let body: AnyElement = if quadrant_counts[index] == 0 {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .pb(px(16.))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted.opacity(0.7))
+                    .child("暂无任务")
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            };
             grid.push(
                 div()
                     .flex()
@@ -14021,38 +14353,53 @@ impl OrbitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .gap(px(4.))
-                    .p(px(12.))
                     .rounded(px(RADIUS_CARD))
                     .border_1()
                     .border_color(p.stroke)
                     .bg(p.card())
+                    .overflow_hidden()
+                    .child(div().h(px(3.)).w_full().flex_shrink_0().bg(quadrant_color))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(8.))
+                            .px(px(12.))
+                            .pt(px(8.))
+                            .pb(px(4.))
                             .child(
                                 div()
-                                    .size(px(7.))
+                                    .size(px(16.))
+                                    .flex_shrink_0()
                                     .rounded(px(RADIUS_PILL))
-                                    .bg(Hsla::from(rgb(color))),
+                                    .bg(quadrant_color)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(crate::theme::font(9.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(Hsla::from(rgb(0xffffff)))
+                                    .child(roman),
                             )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(quadrant_color)
+                                    .child(label),
+                            )
+                            .child(div().flex_1())
                             .child(
                                 div()
                                     .text_size(crate::theme::font(FONT_XS))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.ink)
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_TINY))
-                                    .text_color(p.faint)
+                                    .text_color(p.muted)
                                     .child(quadrant_counts[index].to_string()),
                             ),
                     )
-                    .child(list)
+                    .child(body)
                     .into_any_element(),
             );
         }
@@ -14084,29 +14431,151 @@ impl OrbitApp {
             .into_any_element()
     }
 
-    /// 四象限虚拟列表单行（28 高，与 Tauri 矩阵格内行同口径）。
+    /// 四象限虚拟列表单行（Tauri `MatrixRow` 同口径：50 高、勾选就地完成、
+    /// 元信息行、收藏 hover 显现、Enter/Space 打开详情）。
     fn matrix_task_row(
         &self,
         p: &Palette,
         task: &TodoTaskListItem,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = *p;
         let id = task.id;
         let done = task.done != 0;
+        let favorite = task.is_favorite != 0;
+        let now = self.now_ms();
+        let overdue = !done && task.due_date.is_some_and(|due| due < now);
+        let project = task
+            .project_id
+            .and_then(|pid| self.project_map_shared().get(&pid).cloned());
+        let label_map = self.label_map_shared();
+        let labels: Vec<(String, Hsla)> = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                let ids = snapshot.task_label_index.get(&id)?;
+                Some(
+                    ids.iter()
+                        .filter_map(|label_id| label_map.get(label_id).cloned())
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        let has_reminder = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+        let due_label = task
+            .due_date
+            .map(|due| date_utils::format_due_label(due, now));
+        let percent = task.percent_done;
+        let has_meta = !labels.is_empty()
+            || project.is_some()
+            || has_reminder
+            || due_label.is_some()
+            || (percent > 0. && percent < 100.);
+        let priority_ring = if task.priority > 0 {
+            theme::priority_color(task.priority)
+        } else {
+            p.muted.opacity(0.4)
+        };
+        let group = SharedString::from(format!("matrix-row-{id}"));
+
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(crate::theme::font(13.))
+                    .when(done, |style| style.line_through().text_color(p.muted))
+                    .child(task.title.clone()),
+            );
+        if has_meta {
+            let mut meta = div()
+                .mt(px(2.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(crate::theme::font(FONT_TINY))
+                .text_color(if overdue { p.danger } else { p.muted });
+            for (label_title, label_color) in labels.iter().take(2) {
+                meta = meta.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(*label_color))
+                        .child(label_title.clone()),
+                );
+            }
+            if labels.len() > 2 {
+                meta = meta.child(format!("+{}", labels.len() - 2));
+            }
+            if let Some((title, color)) = project {
+                meta = meta.child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(110.))
+                        .truncate()
+                        .text_color(color)
+                        .child(title),
+                );
+            }
+            if has_reminder {
+                meta = meta.child(widgets::icon("icons/bell.svg", 11., p.muted));
+            }
+            if let Some(due) = due_label {
+                meta = meta.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(widgets::icon(icons::CLOCK, 10., p.muted))
+                        .child(due),
+                );
+            }
+            if percent > 0. && percent < 100. {
+                meta = meta.child(format!("{percent:.0}%"));
+            }
+            content = content.child(meta);
+        }
+
         div()
             .id(("matrix-task", id as usize))
+            .group(group.clone())
+            .relative()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .h(px(28.))
-            .px(px(6.))
-            .rounded(px(RADIUS))
+            .gap(px(10.))
+            .h(px(50.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.stroke.opacity(0.3))
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!(
+                "{}任务：{}",
+                if done { "已完成" } else { "未完成" },
+                task.title
+            )))
+            .tab_index(0)
+            .focus_visible(move |style| style.bg(p.accent_soft()))
             .hover(move |style| style.bg(p.hover))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.selected_task = Some(id);
                 this.details_open = true;
                 cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    this.select_task(id, window, cx);
+                }
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -14115,14 +14584,46 @@ impl OrbitApp {
                     cx.stop_propagation();
                 }),
             )
-            .child(widgets::checkbox(p, done, p.accent))
             .child(
                 div()
-                    .flex_1()
-                    .truncate()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .when(done, |style| style.line_through().text_color(p.faint))
-                    .child(task.title.clone()),
+                    .id(("matrix-check", id as usize))
+                    .flex_shrink_0()
+                    .flex()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_task(id, done, cx);
+                    }))
+                    .child(widgets::checkbox_sized(&p, done, priority_ring, 18.)),
+            )
+            .child(content)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .opacity(if favorite { 1. } else { 0. })
+                    .group_hover(
+                        group,
+                        move |style| {
+                            if favorite { style } else { style.opacity(1.) }
+                        },
+                    )
+                    .child(
+                        widgets::icon_button(
+                            &p,
+                            ("matrix-fav", id as usize),
+                            icons::STAR,
+                            24.,
+                            favorite,
+                        )
+                        .when(favorite, |style| {
+                            style.text_color(Hsla::from(rgb(FAVORITE_COLOR)))
+                        })
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.set_favorite(id, !favorite, cx);
+                            },
+                        )),
+                    ),
             )
             .into_any_element()
     }
@@ -14163,9 +14664,11 @@ impl OrbitApp {
                     .into_any_element()
             };
         // R2：内容从右侧 24px 滑入并淡入；关闭时随宽度收缩同步退场。
+        // Argus widgets.rs 1812-1828：位移按设备像素取整，避免动画期间正文发虚。
+        let slide = window.pixel_snap_point(point(px(24. * (1. - progress)), px(0.)));
         let inner = div()
             .relative()
-            .left(px(24. * (1. - progress)))
+            .left(slide.x)
             .h_full()
             .w_full()
             .child(inner);
@@ -15345,33 +15848,6 @@ impl OrbitApp {
             return div().into_any_element();
         }
         let p = *p;
-        const GROUPS: &[(&str, &[(&str, &str)])] = &[
-            (
-                "全局",
-                &[
-                    ("Ctrl+P", "命令面板（搜索或跳转）"),
-                    ("Ctrl+K", "全局搜索（任务 / 项目 / 标签）"),
-                    ("Ctrl+Z", "撤销最近的删除"),
-                    ("Ctrl+N", "新建任务"),
-                    ("?", "打开本帮助面板"),
-                ],
-            ),
-            (
-                "任务列表",
-                &[
-                    ("j / ↓", "下移焦点"),
-                    ("k / ↑", "上移焦点"),
-                    ("Enter / Space", "打开焦点任务详情"),
-                    ("x", "完成 / 取消完成焦点任务"),
-                    ("Delete", "删除焦点任务（可撤销）"),
-                    ("Esc", "清空搜索关键词"),
-                ],
-            ),
-            (
-                "任务详情",
-                &[("Enter", "子任务 / 评论输入框内提交"), ("Esc", "关闭弹层")],
-            ),
-        ];
 
         let mut card = div()
             .relative()
@@ -15406,7 +15882,7 @@ impl OrbitApp {
                     ),
                 ),
         );
-        for (title, entries) in GROUPS {
+        for (title, entries) in logic::SHORTCUT_GROUPS {
             let mut group = div().flex().flex_col().gap(px(2.)).child(
                 div()
                     .text_size(crate::theme::font(FONT_TINY))
@@ -15555,7 +16031,8 @@ impl OrbitApp {
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(167))
+                // Argus presence.rs：卡片淡出 100ms 完成即移除（不再多拦 67ms）。
+                .timer(std::time::Duration::from_millis(100))
                 .await;
             this.update(cx, |this, cx| {
                 if this.confirm_leaving {
@@ -15625,10 +16102,12 @@ impl OrbitApp {
         cx.notify();
     }
 
-    fn confirm_overlay(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn confirm_overlay(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(confirm) = &self.confirm else {
             return div().into_any_element();
         };
+        // Argus dialogs/frame.rs 662-707：卡片随视口限高，body 超出滚动。
+        let body_max = (f32::from(window.viewport_size().height) - 180.).max(120.);
         let kind = confirm.kind;
         let title = confirm.title;
         let message = confirm.message.clone();
@@ -15639,15 +16118,16 @@ impl OrbitApp {
         let remaining = (f32::from(hold) - elapsed).ceil().max(0.) as u8;
 
         let scrim = if self.confirm_leaving {
+            // Argus dialogs/scrim.rs：线性 ramp；presence 100ms 后整体移除。
             div().absolute().inset_0().bg(p.scrim).with_animation(
                 "confirm-scrim-exit",
-                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_in()),
+                Animation::new(std::time::Duration::from_millis(100)),
                 |layer, delta| layer.opacity(1. - delta),
             )
         } else {
             div().absolute().inset_0().bg(p.scrim).with_animation(
                 "confirm-scrim-enter",
-                Animation::new(motion::duration(motion::FAST)).with_easing(motion::ease_out()),
+                Animation::new(motion::duration(motion::FAST)),
                 |layer, delta| layer.opacity(delta),
             )
         };
@@ -15705,8 +16185,11 @@ impl OrbitApp {
                     )
                     .child(
                         div()
+                            .id("confirm-body")
                             .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.muted)
+                            .max_h(px(body_max))
+                            .overflow_y_scroll()
                             .child(message),
                     ),
             )
@@ -15933,22 +16416,25 @@ impl OrbitApp {
                     .justify_between()
                     .gap(px(12.))
                     .child(widgets::section_label(p, "上级文件夹"))
-                    .child(
+                    .child({
+                        let trigger_bounds = crate::ui::menu::trigger_bounds();
+                        let slot = trigger_bounds.clone();
                         Button::new("edit-project-parent")
                             .ghost()
                             .compact()
                             .rounded(px(RADIUS))
                             .label(parent_title)
                             .icon(widgets::icon(icons::CHEVRON_DOWN, 12., p.muted))
+                            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_menu_at(
-                                    MenuAnchor::Point(window.mouse_position()),
+                                    crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                                     parent_items.clone(),
                                     window,
                                     cx,
                                 );
-                            })),
-                    ),
+                            }))
+                    }),
             )
             .child(
                 div()
@@ -16067,9 +16553,10 @@ impl Render for OrbitApp {
         // 减少动效：Argus 全局闸门。GPUI 用该开关自动跳过 AnimationExt 动画；
         // 自定义 motion::duration 也读同一开关（系统动画关闭/标记文件）。
         cx.set_reduce_motion(theme::reduced_motion());
+        let probes = probe_env();
         // 几何探针（只读、生产无感）：`ORBIT_GEOMETRY_PROBE=1` 时打印窗口与
         // 关键规格常量，供验收脚本比对 Argus 基线（标题栏 48 / 页签 32 / 行 36）。
-        if !self.geometry_probed && std::env::var_os("ORBIT_GEOMETRY_PROBE").is_some() {
+        if !self.geometry_probed && probes.geometry {
             self.geometry_probed = true;
             let bounds = window.bounds();
             let first_frame_ms = crate::PROCESS_START
@@ -16140,9 +16627,7 @@ impl Render for OrbitApp {
         }
         if self.phase == Phase::Ready {
             // 验收探针：Toast 栈（成功 + 错误两条，亮/暗各采一张）。
-            if !self.toast_probed
-                && std::env::var("ORBIT_START_TOAST").is_ok_and(|value| value == "1")
-            {
+            if !self.toast_probed && probes.toast {
                 self.toast_probed = true;
                 self.push_toast(
                     "已复制任务到「示例项目」",
@@ -16156,9 +16641,7 @@ impl Render for OrbitApp {
                 );
             }
             // 验收探针：下一帧发一次真实 Tab，键盘焦点环才会按输入模态显示。
-            if self.focus_probe == 0
-                && std::env::var("ORBIT_START_FOCUS").is_ok_and(|value| value == "1")
-            {
+            if self.focus_probe == 0 && probes.focus {
                 self.focus_probe = 1;
                 window.on_next_frame(|window, cx| {
                     let keystroke = Keystroke::parse("tab").expect("tab 是合法键位");
@@ -16169,9 +16652,7 @@ impl Render for OrbitApp {
                 cx.notify();
             }
             // 验收探针：批量工具条（选中前 3 条）与 Argus 确认弹层各采一张。
-            if !self.batch_probed
-                && std::env::var("ORBIT_START_BATCH").is_ok_and(|value| value == "1")
-            {
+            if !self.batch_probed && probes.batch {
                 self.batch_probed = true;
                 self.selected_ids = self
                     .visible_tasks()
@@ -16181,9 +16662,7 @@ impl Render for OrbitApp {
                     .collect();
                 cx.notify();
             }
-            if !self.confirm_probed
-                && std::env::var("ORBIT_START_CONFIRM").is_ok_and(|value| value == "1")
-            {
+            if !self.confirm_probed && probes.confirm {
                 self.confirm_probed = true;
                 if let Some(task) = self.visible_tasks().first().cloned() {
                     self.confirm = Some(Confirm {
@@ -16201,20 +16680,14 @@ impl Render for OrbitApp {
                 }
             }
         }
-        if !self.task_menu_probed
-            && self.phase == Phase::Ready
-            && std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1")
-        {
+        if !self.task_menu_probed && self.phase == Phase::Ready && probes.task_menu {
             self.task_menu_probed = true;
             if let Some(task) = self.visible_tasks().first().cloned() {
                 let task_id = task.id;
                 self.open_task_menu(task_id, point(px(420.), px(220.)), window, cx);
             }
         }
-        if !self.menu_probed
-            && self.phase == Phase::Ready
-            && std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more")
-        {
+        if !self.menu_probed && self.phase == Phase::Ready && probes.menu_more {
             self.menu_probed = true;
             let p = Palette::current(cx);
             let items = self.page_more_items(&p, cx.entity().downgrade());
@@ -16225,10 +16698,7 @@ impl Render for OrbitApp {
                 host.open(MenuAnchor::Point(anchor), items, window, cx)
             });
         }
-        if !self.tooltip_probed
-            && self.phase == Phase::Ready
-            && std::env::var_os("ORBIT_START_TOOLTIP").is_some()
-        {
+        if !self.tooltip_probed && self.phase == Phase::Ready && probes.tooltip {
             self.tooltip_probed = true;
             let anchor = Bounds::new(point(px(560.), px(24.)), size(px(120.), px(32.)));
             let host = self.tooltip_host.clone();
@@ -16402,7 +16872,7 @@ impl Render for OrbitApp {
         };
 
         let confirm = if self.phase == Phase::Ready {
-            self.confirm_overlay(&p, cx)
+            self.confirm_overlay(&p, window, cx)
         } else {
             div().into_any_element()
         };

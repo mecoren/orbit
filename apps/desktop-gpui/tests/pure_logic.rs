@@ -1633,3 +1633,72 @@ fn scheduled_toast_datetime_and_xml() {
     assert!(xml.contains("买 &lt;牛奶&gt;"));
     assert!(xml.contains("scenario=\"reminder\""));
 }
+
+/// 时分输入（Tauri `TimeHMSelect` 同口径）：清洗/钳制/补零。
+#[test]
+fn time_unit_parse_and_format() {
+    assert_eq!(logic::sanitize_time_digits("1a2b3"), "12");
+    assert_eq!(logic::sanitize_time_digits(" 07 "), "07");
+    assert_eq!(logic::sanitize_time_digits(""), "");
+    assert_eq!(logic::parse_time_unit("", 23, 18), 18);
+    assert_eq!(logic::parse_time_unit("9", 23, 0), 9);
+    assert_eq!(logic::parse_time_unit("99", 23, 0), 23);
+    assert_eq!(logic::parse_time_unit("60", 59, 0), 59);
+    assert_eq!(logic::parse_time_unit("abc", 23, 5), 5);
+    assert_eq!(logic::format_time_unit(7), "07");
+    assert_eq!(logic::format_time_unit(23), "23");
+}
+
+/// 四象限归属：已完成任务不入桶（Tauri groupEisenhower 同口径）。
+#[test]
+fn matrix_quadrant_skips_done_and_maps_priority_due() {
+    use orbit_core::models::business::TodoTaskListItem;
+    let task = |done: i32, priority: i32, due: Option<i64>| TodoTaskListItem {
+        id: 1,
+        title: "t".into(),
+        description: None,
+        project_id: None,
+        priority,
+        status: "todo".into(),
+        done,
+        done_at: None,
+        due_date: due,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.,
+        position: 0.,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let end = 1_000;
+    assert_eq!(logic::matrix_quadrant(&task(1, 5, Some(999)), end), None);
+    assert_eq!(logic::matrix_quadrant(&task(0, 5, Some(999)), end), Some(0));
+    assert_eq!(logic::matrix_quadrant(&task(0, 3, None), end), Some(1));
+    assert_eq!(logic::matrix_quadrant(&task(0, 2, Some(999)), end), Some(2));
+    assert_eq!(logic::matrix_quadrant(&task(0, 0, None), end), Some(3));
+    // 截止恰在今日结束（>= end）不算紧急。
+    assert_eq!(logic::matrix_quadrant(&task(0, 5, Some(end)), end), Some(1));
+}
+
+/// 快捷键帮助唯一口径（`?` 面板与设置卡共用；Tauri shortcut-help.ts 同表）。
+#[test]
+fn shortcut_groups_match_tauri_table() {
+    let groups = logic::SHORTCUT_GROUPS;
+    assert_eq!(groups.len(), 3, "全局/任务列表/任务详情三组");
+    assert_eq!(groups[0].0, "全局");
+    assert_eq!(groups[0].1.len(), 4);
+    let list = groups[1].1;
+    assert!(
+        list.iter()
+            .any(|(keys, action)| *keys == "x" && action.contains("选中"))
+    );
+    assert!(list.iter().any(|(keys, _)| *keys == "Esc（多选中）"));
+    assert!(list.iter().any(|(keys, _)| *keys == "Shift+点击勾选框"));
+    let detail = groups[2].1;
+    assert!(detail.iter().any(|(keys, _)| *keys == "Ctrl+Enter"));
+    assert!(!detail.iter().any(|(keys, _)| *keys == "Enter"));
+}
