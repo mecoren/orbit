@@ -1738,6 +1738,29 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     },
                 ))
                 .child(views)
+                .child({
+                    let active = s.table_sort != crate::state::TableSort::Manual
+                        || s.status_filter != 0
+                        || s.priority_filter.is_some()
+                        || s.label_filter.is_some();
+                    el().key("sort-filter")
+                        .role("button")
+                        .label("排序与筛选")
+                        .help("排序与筛选")
+                        .focusable(true)
+                        .size(CONTROL_SMALL, CONTROL_SMALL)
+                        .radius(RADIUS)
+                        .center()
+                        .fill(if active { p.accent_soft() } else { NONE })
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_sort_filter_menu(tx))
+                        .child(icon(&icons::ARROW_UP_DOWN, ICON_SM).color(if active {
+                            p.accent
+                        } else {
+                            p.muted
+                        }))
+                })
                 .child(widgets::icon_button_small(
                     p,
                     "multi-toggle",

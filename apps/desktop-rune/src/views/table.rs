@@ -14,8 +14,7 @@ use crate::ui::widgets::{self, NONE};
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
     // 表格消费过滤后的可见任务集（不含列表分组折叠，PAR-19）。
-    let mut indices = s.visible_task_indices();
-    sort_indices(s, &mut indices);
+    let indices = s.visible_task_indices();
     let count = indices.len();
     let rows = col()
         .key("table-rows")
@@ -251,6 +250,7 @@ fn head_button(
                 s.table_sort = target;
                 s.table_sort_desc = target == crate::state::TableSort::Priority;
             }
+            s.rebuild_rows();
         })
         .child(
             text(format!("{label}{suffix}"))
@@ -449,46 +449,4 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         task.favorite,
         move |s: &mut State| s.toggle_favorite(id),
     ))
-}
-
-fn sort_indices(s: &State, indices: &mut [usize]) {
-    use crate::state::TableSort;
-    match s.table_sort {
-        TableSort::Manual => indices.sort_by(|a, b| {
-            s.task_refs[*a]
-                .position
-                .partial_cmp(&s.task_refs[*b].position)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(s.task_refs[*a].id.cmp(&s.task_refs[*b].id))
-        }),
-        TableSort::Due => indices.sort_by(|a, b| {
-            let da = s.task_refs[*a].due;
-            let db = s.task_refs[*b].due;
-            let ord = match (da, db) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            };
-            apply_dir(ord, s.table_sort_desc)
-        }),
-        TableSort::Priority => indices.sort_by(|a, b| {
-            let ord = s.task_refs[*a]
-                .priority
-                .cmp(&s.task_refs[*b].priority)
-                .then(s.task_refs[*a].id.cmp(&s.task_refs[*b].id));
-            apply_dir(ord, s.table_sort_desc)
-        }),
-        TableSort::Title => indices.sort_by(|a, b| {
-            let ord = s.task_refs[*a]
-                .title
-                .to_lowercase()
-                .cmp(&s.task_refs[*b].title.to_lowercase());
-            apply_dir(ord, s.table_sort_desc)
-        }),
-    }
-}
-
-fn apply_dir(ord: std::cmp::Ordering, desc: bool) -> std::cmp::Ordering {
-    if desc { ord.reverse() } else { ord }
 }

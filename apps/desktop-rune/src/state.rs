@@ -141,34 +141,8 @@ impl BoardGroup {
     }
 }
 
-/// 表格排序档。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TableSort {
-    Manual,
-    Due,
-    Priority,
-    Title,
-}
-
-impl TableSort {
-    pub fn next(self) -> Self {
-        match self {
-            TableSort::Manual => TableSort::Due,
-            TableSort::Due => TableSort::Priority,
-            TableSort::Priority => TableSort::Title,
-            TableSort::Title => TableSort::Manual,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            TableSort::Manual => "手动",
-            TableSort::Due => "截止",
-            TableSort::Priority => "优先级",
-            TableSort::Title => "标题",
-        }
-    }
-}
+/// 全局排序档（别名到 logic::SortKey：手动/截止/开始/优先级/标题/创建）。
+pub type TableSort = crate::logic::SortKey;
 
 /// 日历视图档。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -724,6 +698,10 @@ pub struct State {
     pub last_digest_day: Option<i64>,
     pub table_sort: TableSort,
     pub table_sort_desc: bool,
+    /// 快捷筛选：0 全部 / 1 未完成 / 2 已完成；优先级与标签为精确匹配。
+    pub status_filter: u8,
+    pub priority_filter: Option<i32>,
+    pub label_filter: Option<i64>,
     /// 表格列宽：截止 / 优先级 / 项目 / 标签 / 开始 / 时长。
     pub table_widths: [f32; 6],
     /// 表格列显隐：截止 / 优先级 / 项目 / 标签 / 开始 / 时长（true = 隐藏）。
@@ -937,6 +915,9 @@ impl Default for State {
             last_digest_day: None,
             table_sort: TableSort::Manual,
             table_sort_desc: false,
+            status_filter: 0,
+            priority_filter: None,
+            label_filter: None,
             table_widths: [78.0, 92.0, 96.0, 104.0, 78.0, 58.0],
             table_hidden: [false; 6],
             table_resizing: None,
@@ -1056,6 +1037,29 @@ impl State {
                 None => scope.is_empty(),
             });
         }
+        // 工具栏快捷筛选（状态/优先级/标签），与排序同域、不写库。
+        match self.status_filter {
+            1 => refs.retain(|task| !task.done),
+            2 => refs.retain(|task| task.done),
+            _ => {}
+        }
+        if let Some(priority) = self.priority_filter {
+            refs.retain(|task| task.priority == priority);
+        }
+        if let Some(label) = self.label_filter {
+            refs.retain(|task| {
+                snapshot
+                    .task_label_index
+                    .get(&task.id)
+                    .is_some_and(|labels| labels.contains(&label))
+            });
+        }
+        // 预过滤后重建行索引域：`ListRow::Task` 指向 `task_refs` 位置，而 `TaskRef.idx`
+        // 仍保留快照下标（表格/看板取整行数据）。此前两者混用，保存筛选器/项目作用域
+        // 收窄任务集后行会指向错误任务。
+        for (position, task) in refs.iter_mut().enumerate() {
+            task.row_idx = position;
+        }
         self.task_refs = refs;
         let keyword = self.search.text.trim().to_lowercase();
         let rows = logic::build_rows(
@@ -1067,6 +1071,8 @@ impl State {
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
                 project: None,
+                sort: self.table_sort,
+                sort_desc: self.table_sort_desc,
             },
         );
         self.rows = logic::apply_collapsed(&rows, &self.collapsed);
@@ -1109,6 +1115,8 @@ impl State {
                 hide_completed: self.hide_completed,
                 keyword: &keyword,
                 project: None,
+                sort: self.table_sort,
+                sort_desc: self.table_sort_desc,
             },
         );
         let mut seen = std::collections::HashSet::new();
@@ -1289,6 +1297,8 @@ impl State {
                     hide_completed: self.hide_completed,
                     keyword: &keyword,
                     project: None,
+                    sort: self.table_sort,
+                    sort_desc: self.table_sort_desc,
                 },
             );
             self.rows = logic::apply_collapsed(&rows, &self.collapsed);
@@ -2746,6 +2756,78 @@ impl State {
                 s.qa_dismissed.remove(&format!("project:{id}"));
             }
             s.qa_project = value;
+        });
+    }
+
+    /// 工具栏「排序与筛选」菜单：六档排序 + 方向 + 状态/优先级/标签快捷筛选。
+    pub fn open_sort_filter_menu(&mut self, tx: &mut rune::Tx) {
+        let mut sort_menu = rune::PopupMenu::new();
+        for key in TableSort::ALL {
+            sort_menu = sort_menu.item(
+                rune::PopupItem::new(format!("sort:{}", key.label()), key.label())
+                    .checked(self.table_sort == key),
+            );
+        }
+        let dir_menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("dir:asc", "升序").checked(!self.table_sort_desc))
+            .item(rune::PopupItem::new("dir:desc", "降序").checked(self.table_sort_desc));
+        let status_menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("status:0", "全部").checked(self.status_filter == 0))
+            .item(rune::PopupItem::new("status:1", "未完成").checked(self.status_filter == 1))
+            .item(rune::PopupItem::new("status:2", "已完成").checked(self.status_filter == 2));
+        let mut priority_menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("priority:all", "全部").checked(self.priority_filter.is_none()),
+        );
+        for (level, label) in logic::PRIORITY_LABELS.iter().enumerate() {
+            priority_menu = priority_menu.item(
+                rune::PopupItem::new(format!("priority:{level}"), *label)
+                    .checked(self.priority_filter == Some(level as i32)),
+            );
+        }
+        let mut label_menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("label:none", "全部标签").checked(self.label_filter.is_none()),
+        );
+        if let Some(snapshot) = &self.snapshot {
+            for label in &snapshot.labels {
+                label_menu = label_menu.item(
+                    rune::PopupItem::new(format!("label:{}", label.id), label.title.clone())
+                        .checked(self.label_filter == Some(label.id)),
+                );
+            }
+        }
+        let menu = rune::PopupMenu::new()
+            .submenu("排序", sort_menu)
+            .submenu("方向", dir_menu)
+            .separator()
+            .submenu("状态", status_menu)
+            .submenu("优先级", priority_menu)
+            .submenu("标签", label_menu)
+            .separator()
+            .item(rune::PopupItem::new("filters:reset", "清除筛选"));
+        tx.popup_menu(menu, "sort-filter", |s: &mut State, picked, _| {
+            let Some(id) = picked else { return };
+            if let Some(label) = id.strip_prefix("sort:")
+                && let Some(key) = TableSort::ALL.into_iter().find(|key| key.label() == label)
+            {
+                s.table_sort = key;
+            } else if id == "dir:asc" {
+                s.table_sort_desc = false;
+            } else if id == "dir:desc" {
+                s.table_sort_desc = true;
+            } else if let Some(status) = id.strip_prefix("status:") {
+                s.status_filter = status.parse().unwrap_or(0).min(2);
+            } else if let Some(priority) = id.strip_prefix("priority:") {
+                s.priority_filter = priority.parse::<i32>().ok();
+            } else if let Some(label) = id.strip_prefix("label:") {
+                s.label_filter = label.parse::<i64>().ok();
+            } else if id == "filters:reset" {
+                s.table_sort = TableSort::Manual;
+                s.table_sort_desc = false;
+                s.status_filter = 0;
+                s.priority_filter = None;
+                s.label_filter = None;
+            }
+            s.rebuild_rows();
         });
     }
 
@@ -6863,14 +6945,9 @@ pub fn setup(s: &mut State, waker: Waker) {
         s.board_group = group;
     }
     if let Some(label) = prefs.table_sort.as_deref()
-        && let Some(sort) = [
-            TableSort::Manual,
-            TableSort::Due,
-            TableSort::Priority,
-            TableSort::Title,
-        ]
-        .into_iter()
-        .find(|sort| sort.label() == label)
+        && let Some(sort) = TableSort::ALL
+            .into_iter()
+            .find(|sort| sort.label() == label)
     {
         s.table_sort = sort;
     }

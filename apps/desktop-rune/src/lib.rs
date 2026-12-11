@@ -1160,6 +1160,52 @@ mod tests {
         }
     }
 
+    /// 全局排序与快捷筛选：标题升序 + 状态筛选只留对应行。
+    #[test]
+    fn global_sort_and_filters_shape_visible_rows() {
+        let mut snapshot = crate::service::Snapshot {
+            tasks: vec![
+                task_item(1, "B 任务", 0),
+                task_item(2, "A 任务", 0),
+                task_item(3, "C 任务", 1),
+            ],
+            ..crate::service::Snapshot::default()
+        };
+        snapshot.tasks[0].priority = 2;
+        snapshot.tasks[1].priority = 1;
+        let mut state = State::default();
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.table_sort = crate::state::TableSort::Title;
+        state.rebuild_rows();
+        let ids = |state: &State| -> Vec<i64> {
+            state
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    crate::logic::ListRow::Task(index) => Some(state.task_refs[*index].id),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(ids(&state), vec![2, 1, 3], "标题升序");
+        state.status_filter = 1;
+        state.rebuild_rows();
+        assert_eq!(ids(&state), vec![2, 1], "未完成筛选");
+        state.status_filter = 2;
+        state.rebuild_rows();
+        assert_eq!(ids(&state), vec![3], "已完成筛选");
+        state.status_filter = 0;
+        state.priority_filter = Some(2);
+        state.rebuild_rows();
+        assert_eq!(ids(&state), vec![1], "优先级筛选");
+        state.priority_filter = None;
+        state.table_sort = crate::state::TableSort::Manual;
+        state.table_sort_desc = true;
+        state.rebuild_rows();
+        assert_eq!(ids(&state), vec![3, 2, 1], "手动降序");
+    }
+
     /// 快加工具条：解析 chips 合并工具选择；取消 chip 后不再显示且不参与提交。
     #[test]
     fn quick_add_chips_merge_tools_and_dismiss() {

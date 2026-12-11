@@ -136,6 +136,16 @@ icon!(
     r#"<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>"#
 );
 icon!(
+    ARROW_UP_DOWN,
+    "arrow-up-down",
+    r#"<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>"#
+);
+icon!(
+    LIST_FILTER,
+    "list-filter",
+    r#"<path d="M3 6h18M7 12h10M10 18h4"/>"#
+);
+icon!(
     CIRCLE_DOT,
     "circle-dot",
     r#"<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/>"#

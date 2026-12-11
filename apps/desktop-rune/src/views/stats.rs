@@ -115,35 +115,26 @@ pub fn render(s: &State, p: &Palette) -> El {
             p.fav,
         ));
 
-    // 近 7 天完成柱：优先用 core 热力图日计数（本地日期字符串）。
-    let heat_counts: std::collections::HashMap<&str, i64> = stats
-        .map(|data| {
-            data.heatmap
-                .cells
-                .iter()
-                .map(|cell| (cell.date.as_str(), cell.count))
-                .collect()
-        })
-        .unwrap_or_default();
+    // 近 7 天完成柱：固定取「今天往前 7 天」，与年份档解耦（历史年份热力图不含今天）。
+    // 单遍扫 snapshot 的 done_at（50k 下只在统计页每帧一次）。
     let mut days = Vec::new();
     let mut max = 1i64;
-    for offset in (0..7).rev() {
-        let start = logic::day_start(today) - offset * 86_400_000;
-        let date = chrono::Local
-            .timestamp_millis_opt(start)
-            .single()
-            .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
-            .unwrap_or_default();
-        let count = if stats.is_some() {
-            heat_counts.get(date.as_str()).copied().unwrap_or(0) as usize
-        } else {
-            let end = start + 86_400_000;
-            snapshot
-                .tasks
-                .iter()
-                .filter(|t| t.done_at.is_some_and(|at| at >= start && at < end))
-                .count()
+    let week_start = logic::day_start(today) - 6 * 86_400_000;
+    let week_end = logic::day_start(today) + 86_400_000;
+    let mut recent = [0i64; 7];
+    for task in &snapshot.tasks {
+        let Some(done_at) = task.done_at else {
+            continue;
         };
+        if done_at >= week_start && done_at < week_end {
+            let day = logic::day_start(done_at);
+            let index = ((day - week_start) / 86_400_000).clamp(0, 6) as usize;
+            recent[index] += 1;
+        }
+    }
+    for offset in 0..7 {
+        let start = week_start + offset * 86_400_000;
+        let count = recent[offset as usize] as usize;
         max = max.max(count as i64);
         days.push((start, count));
     }
@@ -383,23 +374,75 @@ pub fn render(s: &State, p: &Palette) -> El {
         );
     }
 
-    // 完成热力图：最近 12 周（列 = 周、行 = 周一..周日）；数据取 core 年度 cells。
+    // 完成热力图：按 core 年度窗口（heatmap.start_date..end_date）铺整年周网格
+    // （列 = 周、行 = 周一..周日；历史年 = 1/1..12/31，当前年 = 今天往前 364 天）。
+    // 旧实现固定「今天往前 83 天」，切到历史年份后整年数据会错位/全 0。
+    let parse_day = |raw: &str| {
+        chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+            .ok()
+            .and_then(|date| date.and_hms_opt(0, 0, 0))
+            .and_then(|naive| naive.and_local_timezone(chrono::Local).single())
+            .map(|dt| dt.timestamp_millis())
+    };
     let today_day = logic::day_start(today);
-    let start = today_day - 83 * 86_400_000;
+    let heat_start = stats
+        .and_then(|data| parse_day(&data.heatmap.start_date))
+        .unwrap_or(today_day - 364 * 86_400_000);
+    let heat_end = stats
+        .and_then(|data| parse_day(&data.heatmap.end_date))
+        .unwrap_or(today_day);
+    let heat_counts: std::collections::HashMap<String, i64> = match stats {
+        Some(data) => data
+            .heatmap
+            .cells
+            .iter()
+            .map(|cell| (cell.date.clone(), cell.count))
+            .collect(),
+        None => {
+            // 首帧兜底：用快照 done_at 的本地日计数填同一窗口。
+            let mut counts = std::collections::HashMap::new();
+            for task in &snapshot.tasks {
+                let Some(done_at) = task.done_at else {
+                    continue;
+                };
+                if done_at < heat_start || done_at >= heat_end + 86_400_000 {
+                    continue;
+                }
+                let key = chrono::Local
+                    .timestamp_millis_opt(done_at)
+                    .single()
+                    .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
+                    .unwrap_or_default();
+                *counts.entry(key).or_insert(0) += 1;
+            }
+            counts
+        }
+    };
     let max_count = heat_counts.values().copied().max().unwrap_or(1).max(1);
+    let start_weekday = chrono::Local
+        .timestamp_millis_opt(heat_start)
+        .single()
+        .map(|dt| dt.date_naive().weekday().num_days_from_monday() as i64)
+        .unwrap_or(0);
+    let grid_start = heat_start - start_weekday * 86_400_000;
+    let total_days = ((heat_end - heat_start) / 86_400_000 + 1).max(1);
+    let weeks = ((start_weekday + total_days) as usize).div_ceil(7);
     let mut heat = row().key("stats-heatmap").gap(3.0);
-    for week in 0..12 {
+    for week in 0..weeks {
         let mut col_ = col().key(format!("heat-week-{week}")).gap(3.0);
         for weekday in 0..7 {
-            let day = start + (week * 7 + weekday) as i64 * 86_400_000;
+            let day = grid_start + (week * 7 + weekday) as i64 * 86_400_000;
+            let in_window = day >= heat_start && day <= heat_end;
             let date = chrono::Local
                 .timestamp_millis_opt(day)
                 .single()
                 .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
                 .unwrap_or_default();
-            let count = heat_counts.get(date.as_str()).copied().unwrap_or(0);
+            let count = heat_counts.get(&date).copied().unwrap_or(0);
             let level = count as f32 / max_count as f32;
-            let fill = if count == 0 {
+            let fill = if !in_window {
+                NONE
+            } else if count == 0 {
                 p.stroke
             } else {
                 rune::Color {

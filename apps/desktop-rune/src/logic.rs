@@ -16,12 +16,15 @@ pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "�
 /// 视图侧瘦行（渲染与测试共用；不直接持有 core 类型）。
 #[derive(Clone, Debug)]
 pub struct TaskRef {
-    /// 在 `Snapshot.tasks` 中的下标。
+    /// 在 `Snapshot.tasks` 中的下标（视图取整行数据用）。
     pub idx: usize,
+    /// 在 `State::task_refs`（预过滤后）中的下标（`ListRow::Task` 的索引域）。
+    pub row_idx: usize,
     pub id: i64,
     pub title: String,
     pub done: bool,
     pub due: Option<i64>,
+    pub start: Option<i64>,
     pub done_at: Option<i64>,
     pub my_day: Option<i64>,
     pub project: Option<i64>,
@@ -37,10 +40,12 @@ impl TaskRef {
     pub fn from_item(idx: usize, task: &TodoTaskListItem) -> Self {
         Self {
             idx,
+            row_idx: idx,
             id: task.id,
             title: task.title.clone(),
             done: task.done != 0,
             due: task.due_date,
+            start: task.start_date,
             done_at: task.done_at,
             my_day: task.my_day_date,
             project: task.project_id,
@@ -619,7 +624,100 @@ pub fn timeslot_patch(
     })
 }
 
-/// 列表查询参数（视图 + 关键字 + 项目过滤）。
+/// 全局排序档（Tauri 六档：手动/截止/开始/优先级/标题/创建）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortKey {
+    #[default]
+    Manual,
+    Due,
+    Start,
+    Priority,
+    Title,
+    Created,
+}
+
+impl SortKey {
+    pub const ALL: [SortKey; 6] = [
+        SortKey::Manual,
+        SortKey::Due,
+        SortKey::Start,
+        SortKey::Priority,
+        SortKey::Title,
+        SortKey::Created,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            SortKey::Manual => SortKey::Due,
+            SortKey::Due => SortKey::Start,
+            SortKey::Start => SortKey::Priority,
+            SortKey::Priority => SortKey::Title,
+            SortKey::Title => SortKey::Created,
+            SortKey::Created => SortKey::Manual,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortKey::Manual => "手动",
+            SortKey::Due => "截止",
+            SortKey::Start => "开始",
+            SortKey::Priority => "优先级",
+            SortKey::Title => "标题",
+            SortKey::Created => "创建",
+        }
+    }
+}
+
+fn compare_option(a: Option<i64>, b: Option<i64>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+/// 按全局排序档排序任务引用（id 兜底保证稳定；无值排最后再按方向翻转）。
+///
+/// 泛型收 `TaskRef` 或 `&TaskRef`：列表/表格用引用切片排序，避免克隆。
+pub fn sort_task_refs<T: std::borrow::Borrow<TaskRef>>(tasks: &mut [T], key: SortKey, desc: bool) {
+    let dir = |ord: std::cmp::Ordering| {
+        if desc { ord.reverse() } else { ord }
+    };
+    match key {
+        SortKey::Manual => tasks.sort_by(|a, b| {
+            let (a, b) = (a.borrow(), b.borrow());
+            dir(a
+                .position
+                .partial_cmp(&b.position)
+                .unwrap_or(std::cmp::Ordering::Equal))
+            .then(a.id.cmp(&b.id))
+        }),
+        SortKey::Due => tasks.sort_by(|a, b| {
+            let (a, b) = (a.borrow(), b.borrow());
+            dir(compare_option(a.due, b.due)).then(a.id.cmp(&b.id))
+        }),
+        SortKey::Start => tasks.sort_by(|a, b| {
+            let (a, b) = (a.borrow(), b.borrow());
+            dir(compare_option(a.start, b.start)).then(a.id.cmp(&b.id))
+        }),
+        SortKey::Priority => tasks.sort_by(|a, b| {
+            let (a, b) = (a.borrow(), b.borrow());
+            dir(a.priority.cmp(&b.priority)).then(a.id.cmp(&b.id))
+        }),
+        SortKey::Title => tasks.sort_by(|a, b| {
+            let (a, b) = (a.borrow(), b.borrow());
+            dir(a.title.to_lowercase().cmp(&b.title.to_lowercase())).then(a.id.cmp(&b.id))
+        }),
+        SortKey::Created => tasks.sort_by(|a, b| {
+            let (a, b) = (a.borrow(), b.borrow());
+            dir(a.created_at.cmp(&b.created_at)).then(a.id.cmp(&b.id))
+        }),
+    }
+}
+
+/// 列表查询参数（视图 + 关键字 + 项目过滤 + 排序）。
 #[derive(Clone, Copy, Debug)]
 pub struct ListQuery<'a> {
     pub view: QuickView,
@@ -630,6 +728,8 @@ pub struct ListQuery<'a> {
     pub keyword: &'a str,
     /// `Some(None)` = 未分组；`Some(Some(id))` = 单项目；`None` = 不限。
     pub project: Option<Option<i64>>,
+    pub sort: SortKey,
+    pub sort_desc: bool,
 }
 
 /// 构建某快捷视图的行表。`hide_completed` 只影响「全部/今天/近7天/计划内/收藏/项目」。
@@ -662,13 +762,8 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         })
         .collect();
 
-    // 手动排序：position 升序，id 兜底（GPUI manual 档同口径）。
-    filtered.sort_by(|a, b| {
-        a.position
-            .partial_cmp(&b.position)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.id.cmp(&b.id))
-    });
+    // 全局排序档（默认手动 = position 升序，id 兜底）。
+    sort_task_refs(&mut filtered, q.sort, q.sort_desc);
 
     let mut rows = Vec::new();
     if view == QuickView::Done {
@@ -693,7 +788,7 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
                 flush(&mut rows, current_day, &mut bucket);
                 current_day = day;
             }
-            bucket.push(task.idx);
+            bucket.push(task.row_idx);
         }
         flush(&mut rows, current_day, &mut bucket);
         return rows;
@@ -712,7 +807,7 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
             let ids: Vec<usize> = filtered
                 .iter()
                 .filter(|t| pred(t.due, today_start, today_start + 86_400_000))
-                .map(|t| t.idx)
+                .map(|t| t.row_idx)
                 .collect();
             if !ids.is_empty() {
                 rows.push(ListRow::Header {
@@ -731,7 +826,7 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
     let overdue: Vec<usize> = filtered
         .iter()
         .filter(|t| !t.done && t.due.is_some_and(|d| d < now))
-        .map(|t| t.idx)
+        .map(|t| t.row_idx)
         .collect();
     if !overdue.is_empty() {
         rows.push(ListRow::Header {
@@ -746,7 +841,7 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         if !task.done && task.due.is_some_and(|d| d < now) {
             continue;
         }
-        rows.push(ListRow::Task(task.idx));
+        rows.push(ListRow::Task(task.row_idx));
     }
     rows
 }
@@ -863,10 +958,12 @@ mod tests {
     fn task(id: i64, done: bool, due: Option<i64>, position: f64) -> TaskRef {
         TaskRef {
             idx: (id - 1) as usize,
+            row_idx: (id - 1) as usize,
             id,
             title: format!("t{id}"),
             done,
             due,
+            start: None,
             done_at: None,
             my_day: None,
             project: None,
@@ -900,6 +997,8 @@ mod tests {
                 hide_completed: false,
                 keyword: "",
                 project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
             },
         );
         let ids: Vec<i64> = rows
@@ -911,6 +1010,27 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![1, 2]);
         assert!(matches!(&rows[0], ListRow::Header { title, .. } if title == "已逾期"));
+    }
+
+    #[test]
+    fn sort_task_refs_applies_key_and_direction() {
+        let mut tasks = vec![
+            task(1, false, Some(300), 1.0),
+            task(2, false, None, 2.0),
+            task(3, false, Some(100), 3.0),
+        ];
+        sort_task_refs(&mut tasks, SortKey::Due, false);
+        assert_eq!(
+            tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
+            vec![3, 1, 2],
+            "截止升序，无日期最后"
+        );
+        sort_task_refs(&mut tasks, SortKey::Due, true);
+        assert_eq!(
+            tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
+            vec![2, 1, 3],
+            "降序翻转（无日期最前）"
+        );
     }
 
     #[test]
@@ -968,6 +1088,8 @@ mod tests {
                 hide_completed: false,
                 keyword: "",
                 project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
             },
         );
         assert_eq!(overdue_group_ids(&rows, &tasks), vec![1, 2]);
@@ -990,6 +1112,8 @@ mod tests {
                 hide_completed: false,
                 keyword: "",
                 project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
             },
         );
         let titles: Vec<&str> = rows
@@ -1021,6 +1145,8 @@ mod tests {
                 hide_completed: false,
                 keyword: "",
                 project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
             },
         );
         let headers: Vec<&str> = rows
@@ -1066,6 +1192,8 @@ mod tests {
                 hide_completed: false,
                 keyword: "",
                 project: None,
+                sort: SortKey::Manual,
+                sort_desc: false,
             },
         );
         let mut collapsed = HashSet::new();
