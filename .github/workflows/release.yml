@@ -362,19 +362,26 @@ jobs:
       - name: 构建安装包
         run: powershell -ExecutionPolicy Bypass -File apps/desktop-gpui/scripts/build-installer.ps1 -Exe apps/desktop-gpui/target/release/orbit-gpui.exe -OutDir apps/desktop-gpui/target/release
 
-      # runner 无交互桌面时安装器可能起不来；先留非阻断证据，稳定后再转硬门禁。
-      - name: 安装包静默安装/卸载 smoke（非阻断）
-        continue-on-error: true
+      # 硬门禁：覆盖 install → /UPDATE 覆盖升级 → uninstall 三条路径。
+      # runner 无交互桌面，/UPDATE 由 ORBIT_INSTALL_SMOKE=1 禁止拉起应用。
+      - name: 安装包静默安装/升级/卸载 smoke
         shell: pwsh
         run: |
           $ver = node -p "require('./apps/desktop/package.json').version"
-          $setup = "apps/desktop-gpui/target/release/Orbit-GPUI_${ver}_x64-setup.exe"
+          $setup = (Resolve-Path "apps/desktop-gpui/target/release/Orbit-GPUI_${ver}_x64-setup.exe").Path
           $dir = Join-Path $env:RUNNER_TEMP "orbit-gpui-smoke"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
           $p = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "install exit $($p.ExitCode)" }
-          if (-not (Test-Path (Join-Path $dir "orbit-gpui.exe"))) { throw "orbit-gpui.exe missing" }
-          $u = Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S" -Wait -PassThru
-          if ($u.ExitCode -ne 0) { throw "uninstall exit $($u.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "orbit-gpui.exe"))) { throw "orbit-gpui.exe missing after install" }
+          $env:ORBIT_INSTALL_SMOKE = "1"
+          $u = Start-Process -FilePath $setup -ArgumentList "/S", "/UPDATE", "/D=$dir" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "update exit $($u.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "orbit-gpui.exe"))) { throw "orbit-gpui.exe missing after update" }
+          $r = Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S" -Wait -PassThru
+          if ($r.ExitCode -ne 0) { throw "uninstall exit $($r.ExitCode)" }
+          Start-Sleep -Milliseconds 800
+          if (Test-Path (Join-Path $dir "orbit-gpui.exe")) { throw "orbit-gpui.exe not removed" }
 
       - name: 签名安装包（minisign）
         env:
