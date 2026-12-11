@@ -188,6 +188,9 @@ jobs:
       - name: 纯逻辑测试（lib + 集成）
         run: cargo test --lib --test pure_logic
 
+      - name: 无头交互行为测试
+        run: cargo test --test ui_behavior
+
   # 非 Windows 运行时（自启/热键/托盘/钥匙串/更新）靠三平台编译与纯逻辑测试兜底；
   # 交互桌面能力（几何/截图）仍只在本机 Windows 验收。
   gpui-shell-unix:
@@ -229,6 +232,9 @@ jobs:
 
       - name: 纯逻辑测试（lib + 集成）
         run: cargo test --lib --test pure_logic
+
+      - name: 无头交互行为测试
+        run: cargo test --test ui_behavior
 
   flutter-mobile:
     runs-on: ubuntu-latest
