@@ -193,6 +193,19 @@ fn window_control(
     } else {
         palette.ink
     };
+    // Argus caption.rs 100-118：静止字色 ink（不是 muted）；按下档分别走
+    // 库 secondary_active 与关闭档 danger_active（#c42b1c @ 90%）。
+    let press_bg = if destructive {
+        let close: Hsla = gpui_kit::rgb(0xc42b1c).into();
+        close.opacity(0.9)
+    } else {
+        palette.press
+    };
+    let press_fg = if destructive {
+        gpui_kit::white()
+    } else {
+        palette.ink
+    };
 
     div()
         .id(id)
@@ -202,11 +215,12 @@ fn window_control(
         .w(px(theme::CAPTION_BUTTON_WIDTH))
         .h(px(theme::CAPTION_BUTTON_HEIGHT))
         .cursor_pointer()
-        .text_color(palette.muted)
+        .text_color(palette.ink)
         .role(Role::Button)
         .aria_label(label)
         .window_control_area(area)
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+        .active(move |style| style.bg(press_bg).text_color(press_fg))
         .child(widgets::glyph(icon_path, 16.))
         .into_any_element()
 }

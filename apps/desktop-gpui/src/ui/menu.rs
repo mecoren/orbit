@@ -964,6 +964,8 @@ impl MenuHost {
                 // 无障碍：行是菜单项，选中/勾选态进 aria（Argus 行语义）。
                 .role(Role::MenuItem)
                 .aria_label(item.label.clone())
+                // Argus menus.rs 1182：行尾快捷键提示同时进 aria。
+                .when_some(item.hint.clone(), |row, hint| row.aria_keyshortcuts(hint))
                 .when(!submenu && !item.children.is_empty(), |row| {
                     row.aria_expanded(sub_owner == Some(index))
                 })
@@ -1123,6 +1125,20 @@ impl MenuHost {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        if submenu {
+            // Argus menus.rs 1282-1286：指针进入子菜单卡面（含内边距/滚动槽）
+            // 同样算仍在子菜单，取消离开所属行时排上的 250ms 收起。
+            card = card.on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if *hovered {
+                    this.sub_token += 1;
+                    if let Some(state) = &mut this.state {
+                        state.sub_token = this.sub_token;
+                        state.sub_pending = None;
+                    }
+                    cx.notify();
+                }
+            }));
+        }
         if scrollable {
             card = card.child(
                 div()
