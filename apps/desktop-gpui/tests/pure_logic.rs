@@ -1826,3 +1826,52 @@ fn shortcut_groups_match_tauri_table() {
     assert!(detail.iter().any(|(keys, _)| *keys == "Ctrl+Enter"));
     assert!(!detail.iter().any(|(keys, _)| *keys == "Enter"));
 }
+
+/// 分诊优先级循环与 Tauri `TRIAGE_PRIORITY_CYCLE` 同源（无→高→紧急→无）。
+#[test]
+fn triage_priority_cycle_matches_tauri() {
+    assert_eq!(logic::next_triage_priority(0), 3);
+    assert_eq!(logic::next_triage_priority(3), 4);
+    assert_eq!(logic::next_triage_priority(4), 0);
+    // 低/中/立即不在三档循环内，按「非 0/3」回落无。
+    assert_eq!(logic::next_triage_priority(1), 0);
+    assert_eq!(logic::next_triage_priority(2), 0);
+    assert_eq!(logic::next_triage_priority(5), 0);
+}
+
+/// 分诊队列排序：position↑ → created_at↓ → id↑（Tauri collectTriageQueue 同口径）。
+#[test]
+fn triage_queue_sorts_by_manual_position_then_recency() {
+    use orbit_core::models::business::TodoTaskListItem;
+    let task = |id: i64, position: f64, created_at: i64| TodoTaskListItem {
+        id,
+        title: format!("任务 {id}"),
+        description: None,
+        project_id: None,
+        priority: 0,
+        status: "pending".into(),
+        done: 0,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at,
+        updated_at: created_at,
+    };
+    let mut tasks = vec![
+        task(3, 2.0, 100),
+        task(1, 1.0, 100),
+        task(2, 1.0, 200),
+        task(4, 1.0, 200),
+    ];
+    tasks.sort_by(logic::triage_queue_cmp);
+    let ids: Vec<i64> = tasks.iter().map(|task| task.id).collect();
+    // position 1 组内 created_at 降序（2/4 同刻再按 id 升序），position 2 最后。
+    assert_eq!(ids, vec![2, 4, 1, 3]);
+}

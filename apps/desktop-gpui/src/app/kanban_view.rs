@@ -278,12 +278,21 @@ impl OrbitApp {
                 .flex_1()
                 .min_w_0()
                 .child(self.card_header(&p, cx, Vec::new()))
-                .child(widgets::empty_state(
-                    &p,
-                    icons::KANBAN,
-                    "还没有任务",
-                    "创建任务或调整筛选后，在这里按分组查看",
-                ))
+                .child(
+                    widgets::empty_state(
+                        &p,
+                        icons::KANBAN,
+                        "还没有任务",
+                        "创建任务或调整筛选后，在这里按分组查看",
+                    )
+                    // Tauri `kanban-view.tsx:385-400`：空态给「新建任务」入口。
+                    .child(
+                        widgets::button(&p, "kanban-empty-create", "新建任务", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_create(window, cx);
+                            })),
+                    ),
+                )
                 .into_any_element();
         }
         let group_by = self.prefs.kanban_group;

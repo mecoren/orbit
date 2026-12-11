@@ -2135,6 +2135,8 @@ impl OrbitApp {
         let view = cx.new(|cx| TriageDialog::new(handle, cx));
         let sub = cx.subscribe(&view, |this, _view, event: &TriageEvent, cx| match event {
             TriageEvent::Changed => this.reload(cx),
+            // 分诊删除与列表删除同口径：软删已落库，挂 5 秒撤销条（撤销 = 恢复）。
+            TriageEvent::Deleted { id, title } => this.arm_undo(*id, title.clone(), cx),
             TriageEvent::Closed => cx.notify(),
         });
         self._subs.push(sub);
@@ -2951,6 +2953,23 @@ impl OrbitApp {
     fn push_undo_stack(&mut self, entry: UndoEntry) {
         // bounded: `logic::UndoStack` 固定 30 条，push 时丢最旧。
         self.undo_stack.push(entry);
+    }
+
+    /// 详情单字段编辑只进撤销栈（Ctrl+Z），不弹底部撤销条。
+    ///
+    /// Tauri `task-detail-drawer.tsx` 的 `pushUndo({label:"编辑任务"})` 同口径：
+    /// 字段编辑是高频动作，逐次弹条会盖住列表且 5 秒即过期；撤销历史保留到
+    /// 栈顶被新动作覆盖为止。`before` 只含本次 patch 涉及的字段。
+    pub fn push_field_edit_undo(&mut self, id: i64, before: TodoTaskUpdateInput) {
+        self.undo_seq += 1;
+        let token = self.undo_seq;
+        self.push_undo_stack(UndoEntry {
+            kind: UndoKind::BatchRestoreFields {
+                patches: vec![(id, before)],
+                label: "编辑任务".into(),
+            },
+            token,
+        });
     }
 
     /// 当前视图新建默认值（截止 / 我的一天 / 收藏）；纯逻辑在 `state::quick_view_create_defaults`。

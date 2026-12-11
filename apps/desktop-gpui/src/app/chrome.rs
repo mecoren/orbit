@@ -445,6 +445,16 @@ impl OrbitApp {
                     });
                 }),
         );
+        // Tauri `toolbar-menus.tsx:394-400`：菜单内命令面板入口（键位同 Ctrl+P）。
+        let command = entity.clone();
+        items.push(
+            OrbitMenuItem::new("搜索或跳转")
+                .icon(icons::SEARCH, p.muted)
+                .hint("Ctrl+P")
+                .on_click(move |window, cx| {
+                    let _ = command.update(cx, |this, cx| this.open_command_palette(window, cx));
+                }),
+        );
         for template in &templates {
             let template_entity = entity.clone();
             let template_id = template.id;

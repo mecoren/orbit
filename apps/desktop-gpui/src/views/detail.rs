@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logic;
+use crate::service;
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::tokens::{
@@ -1020,6 +1021,9 @@ impl DetailDrawer {
 
     fn update_task(&mut self, input: TodoTaskUpdateInput, cx: &mut Context<Self>) {
         let task_id = self.task_id;
+        // 单字段编辑进撤销栈（Ctrl+Z）：快照本次 patch 涉及的字段原值
+        // （Tauri `task-detail-drawer.tsx` 的 UNDOABLE_FIELDS 同白名单）。
+        let undo_before = self.undo_before(&input);
         // 重复规则/位置变更会派生行或影响排序，必须整包重拉；其余字段走局部 patch。
         let pure = input.repeat_after.is_none()
             && input.repeat_mode.is_none()
@@ -1053,9 +1057,56 @@ impl DetailDrawer {
             move |this, cx| {
                 this.apply_detail_patch(&patch, cx);
                 // 主壳收敛：快照乐观 patch + 5s 自写抑制，事件泵不再拉 50k 快照。
-                let _ = app.update(cx, |app, cx| app.apply_detail_write(task_id, &patch, cx));
+                let before = undo_before;
+                let _ = app.update(cx, |app, cx| {
+                    app.apply_detail_write(task_id, &patch, cx);
+                    if let Some(before) = before {
+                        app.push_field_edit_undo(task_id, before);
+                    }
+                });
             },
         );
+    }
+
+    /// 快照本次字段写涉及的原值（白名单与 Tauri 同：标题/描述/优先级/
+    /// 截止/开始/项目/我的一天/收藏）。返回 None 表示本次无字段可撤销。
+    fn undo_before(&self, input: &TodoTaskUpdateInput) -> Option<TodoTaskUpdateInput> {
+        let task = &self.detail.as_ref()?.task;
+        let mut before = service::empty_task_update();
+        let mut touched = false;
+        if input.title.is_some() {
+            before.title = Some(task.title.clone());
+            touched = true;
+        }
+        if input.description.is_some() {
+            before.description = Some(task.description.clone());
+            touched = true;
+        }
+        if input.priority.is_some() {
+            before.priority = Some(task.priority);
+            touched = true;
+        }
+        if input.due_date.is_some() {
+            before.due_date = Some(task.due_date);
+            touched = true;
+        }
+        if input.start_date.is_some() {
+            before.start_date = Some(task.start_date);
+            touched = true;
+        }
+        if input.project_id.is_some() {
+            before.project_id = Some(task.project_id);
+            touched = true;
+        }
+        if input.my_day_date.is_some() {
+            before.my_day_date = Some(task.my_day_date);
+            touched = true;
+        }
+        if input.is_favorite.is_some() {
+            before.is_favorite = Some(task.is_favorite);
+            touched = true;
+        }
+        touched.then_some(before)
     }
 
     /// 详情局部 patch：只把本次写入的字段应用到已载详情，不重拉项目/标签/

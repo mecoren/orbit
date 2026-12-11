@@ -59,8 +59,26 @@ pub fn next_cursor_index(current: Option<usize>, len: usize, delta: isize) -> Op
     }
 }
 
+/// 分诊优先级三档循环：无 → 高 → 紧急 → 无（Tauri `TRIAGE_PRIORITY_CYCLE` 同源；
+/// 低/中/立即不在分诊场景的循环内，走表单或详情六档）。
+pub fn next_triage_priority(current: i32) -> i32 {
+    match current {
+        0 => 3,
+        3 => 4,
+        _ => 0,
+    }
+}
+
+/// 分诊队列排序（Tauri `collectTriageQueue`）：manual position 升序 →
+/// created_at 降序 → id 稳定兜底。
+pub fn triage_queue_cmp(a: &TodoTaskListItem, b: &TodoTaskListItem) -> std::cmp::Ordering {
+    a.position
+        .total_cmp(&b.position)
+        .then(b.created_at.cmp(&a.created_at))
+        .then(a.id.cmp(&b.id))
+}
+
 /// 有界 LIFO 撤销栈（Tauri undo-stack 同口径：30 条，超出丢最旧）。
-///
 /// 只做容器语义；撤销条 token/动作执行由调用方处理。
 pub struct UndoStack<T> {
     entries: std::collections::VecDeque<T>,
