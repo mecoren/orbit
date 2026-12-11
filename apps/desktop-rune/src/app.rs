@@ -31,6 +31,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .side(rune::Side::Top),
     );
     let insets = cx.chrome_insets();
+    let (viewport_w, _) = cx.window_size();
+    let search_width = (viewport_w * 0.30).clamp(280.0, 480.0);
 
     let body = match &s.boot {
         Boot::Checking => boot_page(&p, "正在打开本地数据库…"),
@@ -46,7 +48,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.background)
-        .child(titlebar(s, &p, dark, insets))
+        .child(titlebar(s, &p, dark, insets, search_width))
         .child(body)
         .child(status_bar(s, &p));
     if s.palette_open {
@@ -503,13 +505,18 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
 
 // ── 标题栏 ───────────────────────────────────────────────────────────────────
 
-fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> El {
+fn titlebar(
+    s: &State,
+    p: &Palette,
+    dark: bool,
+    insets: rune::ChromeInsets,
+    search_width: f32,
+) -> El {
     let theme_icon = match s.theme_mode {
         ThemeMode::System => &icons::MONITOR,
         ThemeMode::Light => &icons::SUN,
         ThemeMode::Dark => &icons::MOON,
     };
-    let search_width = 384.0_f32;
     row()
         .key("titlebar")
         .w_full()
@@ -517,7 +524,7 @@ fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> E
         .fill(p.background)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .center_y()
-        .child(brand(p))
+        .child(brand(s, p))
         .child(
             row()
                 .key("titlebar-center")
@@ -525,7 +532,9 @@ fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> E
                 .min_w(0.0)
                 .justify_center()
                 .px(SPACE_LG)
-                .child(
+                .child({
+                    let focused = s.search.focused;
+                    let filled = !s.search.text.trim().is_empty();
                     row()
                         .key("global-search")
                         .w(search_width)
@@ -535,8 +544,23 @@ fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> E
                         .gap(SPACE_MD)
                         .center_y()
                         .radius(RADIUS)
-                        .border(1.0, p.stroke)
-                        .fill(p.control)
+                        .border(
+                            1.0,
+                            if focused {
+                                p.accent
+                            } else if filled {
+                                p.stroke_strong
+                            } else {
+                                p.stroke
+                            },
+                        )
+                        .fill(if focused || filled {
+                            p.control_checked
+                        } else {
+                            p.control
+                        })
+                        .hover(p.control_hover)
+                        .focus_within_ring(2.0, -2.0, if focused { p.accent } else { NONE })
                         .child(icon(&icons::SEARCH, ICON_MD).color(p.muted))
                         .child(
                             TextInput::new(&s.search)
@@ -552,8 +576,27 @@ fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> E
                                 .build(s.kit(dark))
                                 .key("search-input"),
                         )
-                        .child(widgets::kbd(p, "Ctrl+K")),
-                ),
+                        .child(if filled {
+                            el().key("search-clear")
+                                .role("button")
+                                .label("清空搜索")
+                                .size(20.0, 20.0)
+                                .center()
+                                .radius(RADIUS)
+                                .hover(p.hover)
+                                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                                    s.search = rune::TextEdit::new("");
+                                    s.rebuild_rows();
+                                    s.update_search();
+                                    tx.focus("search-input", false);
+                                })
+                                .child(icon(&icons::X, ICON_XS).color(p.faint))
+                        } else if focused {
+                            el()
+                        } else {
+                            widgets::kbd(p, "Ctrl+K")
+                        })
+                }),
         )
         .child(
             row()
@@ -609,10 +652,25 @@ fn titlebar(s: &State, p: &Palette, dark: bool, insets: rune::ChromeInsets) -> E
         )
 }
 
-fn brand(p: &Palette) -> El {
+/// 侧栏 5px 拖拽条：150–320 夹取，松手落盘。
+fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
+    el().key("sidebar-resize")
+        .w(5.0)
+        .h_full()
+        .hover(p.hover)
+        .on_drag(
+            |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| match drag.phase {
+                rune::Phase::Down => s.begin_sidebar_resize(),
+                rune::Phase::Up => s.commit_sidebar_resize(),
+                _ => s.apply_sidebar_resize(drag.dx),
+            },
+        )
+}
+
+fn brand(s: &State, p: &Palette) -> El {
     row()
         .key("brand")
-        .w(NAV_WIDTH)
+        .w(s.sidebar_width)
         .h_full()
         .pl(SPACE_LG)
         .gap(SPACE_TEN)
@@ -632,17 +690,21 @@ fn brand(p: &Palette) -> El {
 // ── 侧栏 ─────────────────────────────────────────────────────────────────────
 
 fn shell_body(s: &State, p: &Palette, dark: bool) -> El {
-    let shell = row()
-        .key("shell-body")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(if s.sidebar_collapsed {
-            sidebar_rail(s, p)
-        } else {
-            sidebar(s, p)
-        })
-        .child(page_area(s, p, dark));
+    let mut shell =
+        row()
+            .key("shell-body")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(if s.sidebar_collapsed {
+                sidebar_rail(s, p)
+            } else {
+                sidebar(s, p)
+            });
+    if !s.sidebar_collapsed {
+        shell = shell.child(sidebar_resize_handle(s, p));
+    }
+    let shell = shell.child(page_area(s, p, dark));
     if let Some(error) = &s.error {
         row()
             .key("shell-with-error")

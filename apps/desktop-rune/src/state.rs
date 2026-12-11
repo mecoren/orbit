@@ -419,6 +419,9 @@ pub struct State {
     pub quick: QuickView,
     pub view_mode: ViewMode,
     pub sidebar_collapsed: bool,
+    /// 侧栏宽度（拖拽 150–320；持久化到 rune_settings.json）。
+    pub sidebar_width: f32,
+    pub resize_origin: Option<(u8, f32)>,
     pub encrypted: bool,
 
     /// 标题栏全局搜索 / 卡头快速添加 / 解锁密码 / 详情标题与描述。
@@ -582,6 +585,8 @@ impl Default for State {
             quick: QuickView::Today,
             view_mode: ViewMode::List,
             sidebar_collapsed: false,
+            sidebar_width: 184.0,
+            resize_origin: None,
             encrypted: false,
             search: TextEdit::new(""),
             search_open: false,
@@ -1282,6 +1287,25 @@ impl State {
     pub fn toggle_project_collapse(&mut self, id: i64) {
         if !self.collapsed_projects.remove(&id) {
             self.collapsed_projects.insert(id);
+        }
+    }
+
+    /// 侧栏拖拽：记录起点（0 = 侧栏）。
+    pub fn begin_sidebar_resize(&mut self) {
+        self.resize_origin = Some((0, self.sidebar_width));
+    }
+
+    pub fn apply_sidebar_resize(&mut self, dx: f32) {
+        if let Some((0, origin)) = self.resize_origin {
+            self.sidebar_width = (origin + dx).clamp(150.0, 320.0);
+        }
+    }
+
+    pub fn commit_sidebar_resize(&mut self) {
+        if self.resize_origin.take().is_some() {
+            let mut prefs = crate::settings::load(&self.data_dir);
+            prefs.sidebar_width = Some(self.sidebar_width);
+            crate::settings::save(&self.data_dir, &prefs);
         }
     }
 
@@ -4535,6 +4559,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
     s.hide_completed = prefs.hide_completed.unwrap_or(false);
     s.sidebar_collapsed = prefs.sidebar_collapsed.unwrap_or(false);
+    s.sidebar_width = prefs.sidebar_width.unwrap_or(184.0).clamp(150.0, 320.0);
     s.calendar_week_start = prefs.calendar_week_start.unwrap_or(0);
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
