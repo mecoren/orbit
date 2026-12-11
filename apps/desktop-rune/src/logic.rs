@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{Datelike, Local, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use orbit_core::models::business::TodoTaskListItem;
 
 use crate::state::QuickView;
@@ -922,15 +922,29 @@ pub struct QuickParse {
     pub due: Option<i64>,
     pub priority: i32,
     pub project: Option<String>,
+    /// `@标签`（可出现多个，去重；写路径按标题解析或新建后挂载）。
+    pub labels: Vec<String>,
 }
 
-/// 解析快速添加：`今天/明天/后天/周X`、`!1..5`、`#项目`，其余为标题。
-///
-/// 标签 `@标签` 暂只从标题里剥离（P5 未接标签写入；core 标签挂载是独立 API）。
+/// 解析快速添加（与 GPUI `quick_add.rs` 同语义的常用子集）：
+/// 日期 `今天/明天/后天/大后天/今晚/明晚/周X/下周X/M月D日`、
+/// 时刻 `HH:mm/N点/N点半/下午N点`、时长/重复暂不识别（原样保留）、
+/// 优先级 `!1..5`、项目 `#名称`、标签 `@名称`（多个去重）；其余为标题。
 pub fn parse_quick(raw: &str, today: i64) -> QuickParse {
     let today_start = day_start(today);
+    let now = now_ms();
+    let today_date = Local
+        .timestamp_millis_opt(today_start)
+        .single()
+        .map(|dt| dt.date_naive())
+        .unwrap_or_else(|| Local::now().date_naive());
+    let current_weekday = today_date.weekday().num_days_from_monday() as i64;
+
     let mut out = QuickParse::default();
-    let mut words = Vec::new();
+    let mut day_offset: Option<i64> = None;
+    let mut clock: Option<(u32, u32)> = None;
+    let mut words: Vec<&str> = Vec::new();
+
     for token in raw.split_whitespace() {
         if let Some(level) = token.strip_prefix('!')
             && let Ok(level) = level.parse::<i32>()
@@ -944,37 +958,147 @@ pub fn parse_quick(raw: &str, today: i64) -> QuickParse {
             out.project = Some(project.to_string());
             continue;
         }
-        if token.starts_with('@') && token.len() > 1 {
+        if let Some(label) = token.strip_prefix('@')
+            && !label.is_empty()
+        {
+            if !out.labels.iter().any(|existing| existing == label) {
+                out.labels.push(label.to_string());
+            }
             continue;
         }
-        let day_offset = match token {
-            "今天" | "today" | "Today" => Some(0i64),
-            "明天" | "tomorrow" | "Tomorrow" => Some(1),
-            "后天" => Some(2),
-            _ => None,
-        };
-        if let Some(offset) = day_offset {
-            out.due = Some(today_start + offset * 86_400_000 + 18 * 3_600_000);
-            continue;
+        match token {
+            "今天" | "today" | "Today" => {
+                day_offset = Some(0);
+                continue;
+            }
+            "明天" | "tomorrow" | "Tomorrow" => {
+                day_offset = Some(1);
+                continue;
+            }
+            "后天" => {
+                day_offset = Some(2);
+                continue;
+            }
+            "大后天" => {
+                day_offset = Some(3);
+                continue;
+            }
+            "今晚" => {
+                day_offset = Some(0);
+                clock = Some((18, 0));
+                continue;
+            }
+            "明晚" => {
+                day_offset = Some(1);
+                clock = Some((18, 0));
+                continue;
+            }
+            _ => {}
         }
         if let Some(weekday) = parse_weekday(token) {
-            let local = Local
-                .timestamp_millis_opt(today_start)
-                .single()
-                .unwrap_or_else(Local::now);
-            let current = local.weekday().num_days_from_monday() as i64;
-            let target = weekday as i64;
-            let mut delta = (target - current).rem_euclid(7);
+            let mut delta = (weekday as i64 - current_weekday).rem_euclid(7);
             if delta == 0 {
                 delta = 7;
             }
-            out.due = Some(today_start + delta * 86_400_000 + 18 * 3_600_000);
+            day_offset = Some(delta);
+            continue;
+        }
+        if let Some(weekday) = parse_next_week_weekday(token) {
+            let delta = 7 - current_weekday + weekday as i64;
+            day_offset = Some(delta);
+            continue;
+        }
+        if let Some((month, day)) = parse_month_day(token) {
+            if let Some(date) = NaiveDate::from_ymd_opt(today_date.year(), month, day) {
+                let target = if date < today_date {
+                    NaiveDate::from_ymd_opt(today_date.year() + 1, month, day).unwrap_or(date)
+                } else {
+                    date
+                };
+                day_offset = Some((target - today_date).num_days());
+            }
+            continue;
+        }
+        if let Some((hour, minute)) = parse_clock(token) {
+            clock = Some((hour, minute));
             continue;
         }
         words.push(token);
     }
+
+    let due = if let Some(offset) = day_offset {
+        let (hour, minute) = clock.unwrap_or((18, 0));
+        Some(today_start + offset * 86_400_000 + hour as i64 * 3_600_000 + minute as i64 * 60_000)
+    } else if let Some((hour, minute)) = clock {
+        let candidate = today_start + hour as i64 * 3_600_000 + minute as i64 * 60_000;
+        Some(if candidate <= now {
+            candidate + 86_400_000
+        } else {
+            candidate
+        })
+    } else {
+        None
+    };
+    out.due = due;
     out.title = words.join(" ");
     out
+}
+
+/// `M月D日` / `M月D号`（今年已过则顺延一年）。
+fn parse_month_day(token: &str) -> Option<(u32, u32)> {
+    let body = token
+        .strip_suffix('日')
+        .or_else(|| token.strip_suffix('号'))?;
+    let (month, day) = body.split_once('月')?;
+    Some((month.parse().ok()?, day.parse().ok()?))
+}
+
+/// `下周X` / `下星期X` / `下礼拜X`（下周一为首周的对应日）。
+fn parse_next_week_weekday(token: &str) -> Option<u32> {
+    let body = token
+        .strip_prefix("下周")
+        .or_else(|| token.strip_prefix("下星期"))
+        .or_else(|| token.strip_prefix("下礼拜"))?;
+    parse_weekday(&format!("周{body}"))
+}
+
+/// 时刻 token：`HH:mm`、`N点` / `N点半` / `N点钟`（可带 凌晨/早上/上午/中午/下午/傍晚/晚上
+/// 前缀；午后词把 1..6 点转 13..18）。
+fn parse_clock(token: &str) -> Option<(u32, u32)> {
+    if let Some((hour, minute)) = token.split_once(':').or_else(|| token.split_once('：')) {
+        let hour: u32 = hour.parse().ok()?;
+        let minute: u32 = minute.parse().ok()?;
+        if hour < 24 && minute < 60 {
+            return Some((hour, minute));
+        }
+        return None;
+    }
+    let (prefix_hour, rest) = [
+        "凌晨", "清晨", "早上", "上午", "中午", "下午", "傍晚", "晚上",
+    ]
+    .iter()
+    .find_map(|prefix| token.strip_prefix(prefix).map(|rest| (*prefix, rest)))
+    .unwrap_or(("", token));
+    let (number, suffix) = rest
+        .strip_suffix("点半")
+        .map(|n| (n, 30))
+        .or_else(|| rest.strip_suffix("点钟").map(|n| (n, 0)))
+        .or_else(|| rest.strip_suffix('点').map(|n| (n, 0)))?;
+    let mut hour: u32 = number.parse().ok()?;
+    if hour > 24 {
+        return None;
+    }
+    let pm = matches!(prefix_hour, "下午" | "傍晚" | "晚上");
+    if pm && (1..=11).contains(&hour) {
+        hour += 12;
+    }
+    if prefix_hour == "中午" && (1..=2).contains(&hour) {
+        hour += 12;
+    }
+    if hour >= 24 {
+        return None;
+    }
+    Some((hour, suffix))
 }
 
 fn parse_weekday(token: &str) -> Option<u32> {
@@ -996,6 +1120,7 @@ fn parse_weekday(token: &str) -> Option<u32> {
 #[cfg(test)]
 mod quick_tests {
     use super::*;
+    use chrono::Timelike;
 
     fn today() -> i64 {
         day_start(Local::now().timestamp_millis())
@@ -1017,6 +1142,35 @@ mod quick_tests {
         assert!(p.due.is_some());
         let due = p.due.unwrap();
         assert!(due > day_start(today()));
+    }
+
+    #[test]
+    fn parses_clock_labels_and_project() {
+        let p = parse_quick("开会 明天 14:30 @工作 @工作 #项目 !3", today());
+        assert_eq!(p.title, "开会");
+        assert_eq!(p.priority, 3);
+        assert_eq!(p.project.as_deref(), Some("项目"));
+        assert_eq!(p.labels, vec!["工作".to_string()]);
+        assert_eq!(
+            p.due,
+            Some(day_start(today()) + 86_400_000 + 14 * 3_600_000 + 30 * 60_000)
+        );
+    }
+
+    #[test]
+    fn parses_next_week_evening_and_month_day() {
+        let p = parse_quick("复盘 下周一 晚上8点", today());
+        let due = p.due.expect("due");
+        let dt = Local.timestamp_millis_opt(due).single().expect("local");
+        assert_eq!(dt.weekday(), chrono::Weekday::Mon);
+        assert_eq!(dt.hour(), 20);
+        assert_eq!(dt.minute(), 0);
+
+        let p = parse_quick("生日 12月31日", today());
+        let due = p.due.expect("due");
+        let dt = Local.timestamp_millis_opt(due).single().expect("local");
+        assert_eq!(dt.month(), 12);
+        assert_eq!(dt.day(), 31);
     }
 
     #[test]

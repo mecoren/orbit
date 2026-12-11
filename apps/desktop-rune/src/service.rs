@@ -205,6 +205,8 @@ pub enum Msg {
     SyncRecovered(String),
     /// 「规划今天」排程预览装载完成。
     PlanDay(Box<Result<orbit_core::api::day_planner_api::DayPlan, String>>),
+    /// 统计聚合装载完成。
+    Stats(Box<Result<orbit_core::api::stats_api::StatsAggregate, String>>),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -667,6 +669,27 @@ pub async fn set_due(pool: &SqlitePool, id: i64, due: Option<i64>) -> Result<(),
     .map_err(|e| e.to_string())
 }
 
+/// 按标题取标签 id；不存在则新建（快速添加 `@标签` 用）。
+pub async fn ensure_label(pool: &SqlitePool, title: &str) -> Result<i64, String> {
+    let labels = orbit_core::api::business_api::list_todo_labels(
+        pool,
+        &orbit_core::models::business::ListFilter {
+            page: 1,
+            page_size: 500,
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(label) = labels
+        .iter()
+        .find(|label| label.title.eq_ignore_ascii_case(title.trim()))
+    {
+        return Ok(label.id);
+    }
+    create_label(pool, title.trim().to_string(), None).await
+}
+
 /// 唤醒停滞任务：空 patch 仍会刷新 `updated_at`（周回顾「动一动」）。
 pub async fn touch_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
     business_api::update_todo_task(pool, id, &empty_task_update())
@@ -745,6 +768,16 @@ pub async fn notification_clear(pool: &SqlitePool) -> Result<u64, String> {
     orbit_core::api::notification_log_api::clear_notification_log(pool)
         .await
         .map_err(|e| format!("[notification] 清空通知历史失败：{e}"))
+}
+
+/// 统计仪表盘聚合（core 单次往返；热力图年份 None = 当前年）。
+pub async fn stats_aggregate(
+    pool: &SqlitePool,
+    year: Option<i64>,
+) -> Result<orbit_core::api::stats_api::StatsAggregate, String> {
+    orbit_core::api::stats_api::aggregate(pool, year)
+        .await
+        .map_err(|e| format!("[stats] 统计聚合失败：{e}"))
 }
 
 /// 全局搜索（任务 / 项目 / 评论；FTS + 拼音兜底由 core 负责）。

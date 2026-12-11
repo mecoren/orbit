@@ -266,6 +266,11 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_eq!(rt.state.table_sort, crate::state::TableSort::Due);
+        let (x, y) = rt.find("table-col-toggle-3").expect("label column toggle");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.table_hidden[3], "标签列显隐");
 
         rt.update(|s, _| {
             s.view_mode = crate::state::ViewMode::Calendar;

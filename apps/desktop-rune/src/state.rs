@@ -580,6 +580,10 @@ pub struct State {
     pub cloud_backups_loading: bool,
     /// CSV / ICS 导入弹层（文件内容、预设、预览与忙碌态）。
     pub csv_import: CsvImportState,
+    /// 统计页 core 聚合（只读；年份 None/0 = 当前年）。
+    pub stats_data: Option<orbit_core::api::stats_api::StatsAggregate>,
+    pub stats_loading: bool,
+    pub stats_year: i64,
     /// 周回顾 / 规划今天 / 分诊弹层。
     pub weekly_review: WeeklyReviewState,
     pub plan_day: PlanDayState,
@@ -621,10 +625,10 @@ pub struct State {
     pub last_digest_day: Option<i64>,
     pub table_sort: TableSort,
     pub table_sort_desc: bool,
-    /// 表格列宽：截止 / 优先级 / 项目 / 时长。
-    pub table_widths: [f32; 4],
-    /// 表格列显隐：截止 / 优先级 / 项目 / 时长（true = 隐藏）。
-    pub table_hidden: [bool; 4],
+    /// 表格列宽：截止 / 优先级 / 项目 / 标签 / 开始 / 时长。
+    pub table_widths: [f32; 6],
+    /// 表格列显隐：截止 / 优先级 / 项目 / 标签 / 开始 / 时长（true = 隐藏）。
+    pub table_hidden: [bool; 6],
     pub table_resizing: Option<(u8, f32)>,
     pub settings_section: u8,
     pub palette_open: bool,
@@ -763,6 +767,9 @@ impl Default for State {
             active_filter: None,
             cloud_backups_loading: false,
             csv_import: CsvImportState::default(),
+            stats_data: None,
+            stats_loading: false,
+            stats_year: 0,
             weekly_review: WeeklyReviewState::default(),
             plan_day: PlanDayState::default(),
             triage: TriageState::default(),
@@ -799,8 +806,8 @@ impl Default for State {
             last_digest_day: None,
             table_sort: TableSort::Manual,
             table_sort_desc: false,
-            table_widths: [78.0, 92.0, 96.0, 58.0],
-            table_hidden: [false; 4],
+            table_widths: [78.0, 92.0, 96.0, 104.0, 78.0, 58.0],
+            table_hidden: [false; 6],
             table_resizing: None,
             settings_section: 0,
             palette_open: false,
@@ -1658,6 +1665,34 @@ impl State {
         );
     }
 
+    // ── 统计 ────────────────────────────────────────────────────────────────
+
+    /// 打开统计页并装载 core 聚合（year 0 = 当前年）。
+    pub fn open_stats(&mut self) {
+        self.page = Page::Stats;
+        self.load_stats();
+    }
+
+    pub fn load_stats(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let year = if self.stats_year <= 0 {
+            None
+        } else {
+            Some(self.stats_year)
+        };
+        self.stats_loading = true;
+        self.spawn(
+            async move { Msg::Stats(Box::new(service::stats_aggregate(&pool, year).await)) },
+        );
+    }
+
+    pub fn set_stats_year(&mut self, year: i64) {
+        self.stats_year = year;
+        self.load_stats();
+    }
+
     // ── 周回顾 / 规划今天 / 分诊 ────────────────────────────────────────────
 
     /// 打开周回顾向导：按当前快照归集逾期 / 无日期 / 停滞三组。
@@ -1929,9 +1964,14 @@ impl State {
                     _ => None,
                 },
             };
-            service::create_task_full(&pool, title, parsed.due, parsed.priority, project_id)
-                .await
-                .map(|_| ())
+            let task_id =
+                service::create_task_full(&pool, title, parsed.due, parsed.priority, project_id)
+                    .await?;
+            for label in parsed.labels {
+                let label_id = service::ensure_label(&pool, &label).await?;
+                service::toggle_task_label(&pool, task_id, label_id, false).await?;
+            }
+            Ok(())
         });
     }
 
@@ -4266,7 +4306,7 @@ impl State {
                     s.multi_mode = !s.multi_mode;
                     s.multi.clear();
                 }
-                Some("stats") => s.page = Page::Stats,
+                Some("stats") => s.open_stats(),
                 Some("trash") => s.open_trash(),
                 Some("refresh") => s.reload(),
                 Some("settings") => s.page = Page::Settings,
@@ -4334,6 +4374,95 @@ impl State {
             }
             Ok(())
         });
+    }
+
+    pub fn batch_set_priority(&mut self, priority: i32) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::set_priority(&pool, id, priority).await?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn batch_set_project(&mut self, project_id: Option<i64>) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::set_project(&pool, id, project_id).await?;
+            }
+            Ok(())
+        });
+    }
+
+    /// 批量优先级菜单（多选头栏）。
+    pub fn open_batch_priority_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new();
+        for (value, label) in logic::PRIORITY_LABELS.iter().enumerate() {
+            menu = menu.item(rune::PopupItem::new(
+                format!("batch-priority:{value}"),
+                if *label == "无" {
+                    "无优先级"
+                } else {
+                    label
+                },
+            ));
+        }
+        tx.popup_menu(
+            menu,
+            "batch-priority-btn",
+            move |s: &mut State, picked, _| {
+                if let Some(picked) = picked
+                    && let Some(raw) = picked.strip_prefix("batch-priority:")
+                    && let Ok(priority) = raw.parse::<i32>()
+                {
+                    s.batch_set_priority(priority);
+                }
+            },
+        );
+    }
+
+    /// 批量移动项目菜单（多选头栏）。
+    pub fn open_batch_project_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu =
+            rune::PopupMenu::new().item(rune::PopupItem::new("batch-project:none", "未分组"));
+        if let Some(snapshot) = &self.snapshot {
+            for project in snapshot.projects.iter().take(200) {
+                menu = menu.item(rune::PopupItem::new(
+                    format!("batch-project:{}", project.id),
+                    project.title.clone(),
+                ));
+            }
+        }
+        tx.popup_menu(
+            menu,
+            "batch-priority-btn",
+            move |s: &mut State, picked, _| {
+                if let Some(picked) = picked
+                    && let Some(raw) = picked.strip_prefix("batch-project:")
+                {
+                    let project_id = raw.parse::<i64>().ok();
+                    s.batch_set_project(project_id);
+                }
+            },
+        );
     }
 
     pub fn batch_my_day(&mut self) {
@@ -5066,6 +5195,19 @@ impl State {
                 self.settings_message = Some((true, message));
                 self.busy = false;
             }
+            Msg::Stats(result) => {
+                self.stats_loading = false;
+                match *result {
+                    Ok(data) => {
+                        self.stats_data = Some(data);
+                        self.busy = false;
+                    }
+                    Err(error) => {
+                        self.error = Some(error);
+                        self.busy = false;
+                    }
+                }
+            }
             Msg::PlanDay(result) => {
                 self.plan_day.loading = false;
                 match *result {
@@ -5249,7 +5391,7 @@ impl State {
                 tx.request_poll();
             }
             1..=8 => self.set_quick(QuickView::ALL[idx - 1]),
-            9 => self.page = Page::Stats,
+            9 => self.open_stats(),
             10 => {
                 self.page = Page::Trash;
                 self.open_trash();

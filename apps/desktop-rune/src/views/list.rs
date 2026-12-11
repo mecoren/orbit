@@ -111,6 +111,18 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
                 "我的一天",
                 |s: &mut State| s.batch_my_day(),
             ))
+            .child(batch_button_tx(
+                p,
+                "batch-priority-btn",
+                "优先级",
+                |s: &mut State, tx: &mut rune::Tx| s.open_batch_priority_menu(tx),
+            ))
+            .child(batch_button_tx(
+                p,
+                "batch-project-btn",
+                "移动项目",
+                |s: &mut State, tx: &mut rune::Tx| s.open_batch_project_menu(tx),
+            ))
             .child(batch_button(
                 p,
                 "batch-delete",
@@ -454,6 +466,25 @@ fn parse_hex(raw: &str, fallback: Color) -> Color {
     u32::from_str_radix(raw, 16)
         .map(theme::rgb)
         .unwrap_or(fallback)
+}
+
+fn batch_button_tx(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .h(24.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
 }
 
 fn batch_button(

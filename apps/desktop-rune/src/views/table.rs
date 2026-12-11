@@ -78,11 +78,24 @@ pub fn render(s: &State, p: &Palette) -> El {
     }
     if !s.table_hidden[3] {
         head = head
-            .child(head_cell(p, "时长", s.table_widths[3]))
+            .child(head_cell(p, "标签", s.table_widths[3]))
             .child(col_divider(p, 3));
     }
+    if !s.table_hidden[4] {
+        head = head
+            .child(head_cell(p, "开始", s.table_widths[4]))
+            .child(col_divider(p, 4));
+    }
+    if !s.table_hidden[5] {
+        head = head
+            .child(head_cell(p, "时长", s.table_widths[5]))
+            .child(col_divider(p, 5));
+    }
     head = head.child(el().grow(1.0));
-    for (column, label) in ["截止", "优先级", "项目", "时长"].iter().enumerate() {
+    for (column, label) in ["截止", "优先级", "项目", "标签", "开始", "时长"]
+        .iter()
+        .enumerate()
+    {
         let hidden = s.table_hidden[column];
         head = head.child(
             el().key(format!("table-col-toggle-{column}"))
@@ -301,8 +314,57 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         );
     }
     if !s.table_hidden[3] {
+        let mut chips = row()
+            .w(s.table_widths[3])
+            .px(SPACE_TEN)
+            .gap(SPACE_XS)
+            .center_y();
+        let labels = s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.task_labels.get(&id))
+            .map(|labels| labels.as_slice())
+            .unwrap_or(&[]);
+        for label in labels.iter().take(2) {
+            chips = chips.child(
+                text(label.title.clone())
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.muted)
+                    .fill(p.hover)
+                    .px(SPACE_XS)
+                    .radius(RADIUS)
+                    .truncate(),
+            );
+        }
+        if labels.len() > 2 {
+            chips = chips.child(
+                text(format!("+{}", labels.len() - 2))
+                    .font(theme::TEXT_CAPTION)
+                    .color(p.faint),
+            );
+        }
+        if labels.is_empty() {
+            chips = chips.child(text("—").font(theme::TEXT_XS).color(p.faint));
+        }
+        r = r.child(chips);
+    }
+    if !s.table_hidden[4] {
+        let start = s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.tasks.get(task.idx))
+            .and_then(|task| task.start_date)
+            .map(logic::format_local_datetime)
+            .unwrap_or_else(|| "—".to_string());
         r = r.child(
-            el().w(s.table_widths[3]).px(SPACE_TEN).child(
+            el().w(s.table_widths[4])
+                .px(SPACE_TEN)
+                .child(text(start).font(theme::TEXT_XS).color(p.faint).truncate()),
+        );
+    }
+    if !s.table_hidden[5] {
+        r = r.child(
+            el().w(s.table_widths[5]).px(SPACE_TEN).child(
                 text(logic::duration_label(task.duration_minutes))
                     .font(theme::TEXT_XS)
                     .color(p.faint),
