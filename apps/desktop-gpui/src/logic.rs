@@ -517,6 +517,9 @@ pub fn build_list_projection(
     prefs: &Prefs,
     keyword: &str,
     collapsed: &std::collections::HashSet<String>,
+    // N3：保存筛选/工具栏筛选/项目作用域的谓词由调用方下推，和可见性/关键词
+    // 合成同一趟扫描；不再先收集一份再二次过滤。
+    prefilter: Option<&dyn Fn(&TodoTaskListItem) -> bool>,
 ) -> ListProjection {
     let today_zero = today_zero();
     let now = chrono::Local::now().timestamp_millis();
@@ -525,6 +528,7 @@ pub fn build_list_projection(
     let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());
     let mut visible: Vec<TodoTaskListItem> = tasks
         .iter()
+        .filter(|task| prefilter.is_none_or(|accept| accept(task)))
         .filter(|task| is_visible_prepared(task, selection, prefs, lower.as_deref(), today_zero))
         .cloned()
         .collect();
@@ -680,6 +684,7 @@ mod tests {
             &prefs,
             "",
             &Default::default(),
+            None,
         );
         assert_eq!(projection.rows.len(), 1);
     }
@@ -699,6 +704,7 @@ mod tests {
             &Prefs::default(),
             "",
             &Default::default(),
+            None,
         );
         let rows = &projection.rows;
         assert!(matches!(
@@ -727,6 +733,7 @@ mod tests {
             &Prefs::default(),
             "",
             &Default::default(),
+            None,
         );
         let rows = &projection.rows;
         assert!(matches!(&rows[0], ListRow::DoneDay { label, .. } if label == "今天"));
@@ -758,6 +765,7 @@ mod tests {
             },
             "",
             &Default::default(),
+            None,
         );
         let rows = &projection.rows;
         assert!(matches!(
@@ -792,6 +800,7 @@ mod tests {
             &Prefs::default(),
             "",
             &Default::default(),
+            None,
         );
         let rows = &projection.rows;
         assert!(matches!(
@@ -867,6 +876,7 @@ mod tests {
             &Prefs::default(),
             "",
             &Default::default(),
+            None,
         );
         let rows = &projection.rows;
         let headers: Vec<_> = rows
@@ -877,6 +887,37 @@ mod tests {
             })
             .collect();
         assert_eq!(headers, vec!["先前", "今天", "明天", "稍后"]);
+    }
+
+    /// N3：调用方谓词（保存筛选/项目作用域）与可见性/关键词在同一趟扫描里合取。
+    #[test]
+    fn prefilter_composes_with_visibility_and_keyword() {
+        let first = task(1, 0);
+        let mut second = task(2, 0);
+        second.title = "beta".into();
+        let only_first = |task: &TodoTaskListItem| task.id == 1;
+        let projection = build_list_projection(
+            &[first.clone(), second.clone()],
+            Selection::QuickView(QuickView::All),
+            &Prefs::default(),
+            "",
+            &Default::default(),
+            Some(&only_first),
+        );
+        assert_eq!(projection.tasks.len(), 1);
+        assert_eq!(projection.tasks[0].id, 1);
+
+        let all = |_: &TodoTaskListItem| true;
+        let projection = build_list_projection(
+            &[first, second],
+            Selection::QuickView(QuickView::All),
+            &Prefs::default(),
+            "beta",
+            &Default::default(),
+            Some(&all),
+        );
+        assert_eq!(projection.tasks.len(), 1);
+        assert_eq!(projection.tasks[0].title.as_str(), "beta");
     }
 
     /// 标题排序按拼音全拼（与 Tauri/移动端口径一致）：李四 < 王五 < 张三。

@@ -659,6 +659,8 @@ pub struct OrbitApp {
     sidebar_tree_cache: SidebarTreeCache,
     /// 项目根 → 自身+全部后代 id（snapshot_rev 键；侧栏每行查 O(1)）。
     project_scope_cache: ProjectScopeCache,
+    /// 每个项目「含全部后代」的未完成数（N4：侧栏行 O(1) 查，快照代次失效）。
+    project_undone_totals: std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, i64>>)>>,
     /// 时间轴按天分组（可见任务 Rc + 范围键；渲染帧零克隆）。
     timeline_cache: TimelineCache,
     /// 到期回顾项目 id 集：键 = (snapshot_rev, 今天 day index)。
@@ -1252,6 +1254,7 @@ impl OrbitApp {
             saved_filter_cache: std::cell::RefCell::new(None),
             sidebar_tree_cache: std::cell::RefCell::new(None),
             project_scope_cache: std::cell::RefCell::new(None),
+            project_undone_totals: std::cell::RefCell::new(None),
             timeline_cache: std::cell::RefCell::new(None),
             review_due_cache: std::cell::RefCell::new(None),
             quick_refs_cache: std::cell::RefCell::new(None),
@@ -5893,6 +5896,35 @@ impl OrbitApp {
             .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
     }
 
+    /// 项目行计数：快照期一次算好「根 → 含全部后代 undone」，行内 O(1)。
+    fn project_undone_total(&self, root: i64) -> i64 {
+        let Some(snapshot) = &self.snapshot else {
+            return 0;
+        };
+        let cached = {
+            let cache = self.project_undone_totals.borrow();
+            cache
+                .as_ref()
+                .filter(|(rev, _)| *rev == self.snapshot_rev)
+                .map(|(_, map)| map.clone())
+        };
+        if let Some(map) = cached {
+            return map.get(&root).copied().unwrap_or(0);
+        }
+        let mut totals = HashMap::with_capacity(snapshot.projects.len());
+        for project in &snapshot.projects {
+            let total = self
+                .project_scope_ids(project.id)
+                .iter()
+                .filter_map(|id| snapshot.project_undone.get(id))
+                .sum::<i64>();
+            totals.insert(project.id, total);
+        }
+        let totals = std::rc::Rc::new(totals);
+        *self.project_undone_totals.borrow_mut() = Some((self.snapshot_rev, totals.clone()));
+        totals.get(&root).copied().unwrap_or(0)
+    }
+
     /// 时间轴按天分组（键 = 可见任务 Rc 身份 + 范围首日 + 天数）。
     ///
     /// 分组内已按 `block.start_ms` 排序，渲染期逐日直接借用，不再 clone 整表。
@@ -5993,75 +6025,71 @@ impl OrbitApp {
             _ => None,
         };
         let empty_labels: Vec<i64> = Vec::new();
-        let filtered_tasks: Vec<TodoTaskListItem>;
-        let tasks: &[TodoTaskListItem] =
-            if self.active_filter.is_none() && !has_toolbar_filters && project_scope.is_none() {
-                &snapshot.tasks
-            } else {
-                let conditions = self
-                    .active_filter
-                    .as_ref()
-                    .map(|(_, _, conditions)| conditions);
-                filtered_tasks = snapshot
-                    .tasks
-                    .iter()
-                    .filter(|task| {
-                        if let Some(conditions) = conditions
-                            && !logic::matches_saved_filter(
-                                task,
-                                conditions,
-                                today_zero,
-                                snapshot
-                                    .task_label_index
-                                    .get(&task.id)
-                                    .map(Vec::as_slice)
-                                    .unwrap_or(empty_labels.as_slice()),
-                                snapshot.reminder_task_ids.contains(&task.id),
-                                snapshot.attachment_task_ids.contains(&task.id),
-                                snapshot.open_subtask_task_ids.contains(&task.id),
-                            )
-                        {
-                            return false;
-                        }
-                        if has_toolbar_filters {
-                            let status_ok = self.status_filter == 0
-                                || self.status_filter & status_of(&task.status) != 0;
-                            let priority_ok = self
-                                .priority_filter
-                                .is_none_or(|priority| task.priority == priority);
-                            let label_ok = self.label_filter.is_none_or(|label_id| {
-                                snapshot
-                                    .task_label_index
-                                    .get(&task.id)
-                                    .is_some_and(|ids| ids.contains(&label_id))
-                            });
-                            if !(status_ok && priority_ok && label_ok) {
-                                return false;
-                            }
-                        }
-                        if let Some(scope) = &project_scope
-                            && !task
-                                .project_id
-                                .is_some_and(|project_id| scope.contains(&project_id))
-                        {
-                            return false;
-                        }
-                        true
-                    })
-                    .cloned()
-                    .collect();
-                filtered_tasks.as_slice()
-            };
+        let conditions = self
+            .active_filter
+            .as_ref()
+            .map(|(_, _, conditions)| conditions);
+        let needs_prefilter =
+            conditions.is_some() || has_toolbar_filters || project_scope.is_some();
+        // N3：保存筛选/工具栏筛选/项目作用域谓词下推，和可见性/关键词合成一趟扫描。
+        let prefilter = needs_prefilter.then(|| {
+            |task: &TodoTaskListItem| -> bool {
+                if let Some(conditions) = conditions
+                    && !logic::matches_saved_filter(
+                        task,
+                        conditions,
+                        today_zero,
+                        snapshot
+                            .task_label_index
+                            .get(&task.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(empty_labels.as_slice()),
+                        snapshot.reminder_task_ids.contains(&task.id),
+                        snapshot.attachment_task_ids.contains(&task.id),
+                        snapshot.open_subtask_task_ids.contains(&task.id),
+                    )
+                {
+                    return false;
+                }
+                if has_toolbar_filters {
+                    let status_ok = self.status_filter == 0
+                        || self.status_filter & status_of(&task.status) != 0;
+                    let priority_ok = self
+                        .priority_filter
+                        .is_none_or(|priority| task.priority == priority);
+                    let label_ok = self.label_filter.is_none_or(|label_id| {
+                        snapshot
+                            .task_label_index
+                            .get(&task.id)
+                            .is_some_and(|ids| ids.contains(&label_id))
+                    });
+                    if !(status_ok && priority_ok && label_ok) {
+                        return false;
+                    }
+                }
+                if let Some(scope) = &project_scope
+                    && !task
+                        .project_id
+                        .is_some_and(|project_id| scope.contains(&project_id))
+                {
+                    return false;
+                }
+                true
+            }
+        });
         let rows_selection = match self.selection {
             Selection::Project(_) => Selection::QuickView(QuickView::All),
             selection => selection,
         };
         let projection = logic::build_list_projection(
-            tasks,
+            &snapshot.tasks,
             rows_selection,
             &self.prefs,
             &self.keyword,
             &self.collapsed,
+            prefilter
+                .as_ref()
+                .map(|accept| accept as &dyn Fn(&TodoTaskListItem) -> bool),
         );
         let rows = std::rc::Rc::new(projection.rows);
         // P5：行只存下标，任务数据在本缓存里只出现一次；列表行与
@@ -7495,17 +7523,8 @@ impl OrbitApp {
         let id = project.id;
         let selected = self.selection == Selection::Project(id);
         let color = project_color(&project.hex_color);
-        // 父项目计数含全部后代（与列表聚合同口径）。
-        let count = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                self.project_scope_ids(id)
-                    .iter()
-                    .filter_map(|project_id| snapshot.project_undone.get(project_id))
-                    .sum::<i64>()
-            })
-            .unwrap_or(0);
+        // 父项目计数含全部后代（与列表聚合同口径）；N4 快照期已预算，行内 O(1)。
+        let count = self.project_undone_total(id);
         // 待回顾角标：到期集合按 (snapshot_rev, 今天) 缓存，行内 O(1) 查。
         let review_due = self.review_due_projects().contains(&id);
         let fg = if selected { p.ink } else { p.muted };
