@@ -201,3 +201,7 @@
   `Orbit-GPUI_0.1.4_x64-setup.exe` 14,115,291 B（压缩率 23.5%）的交付链结论。
 - 本轮交付的代码与脚本入口不变（`build_gpui.bat build --release` /
   `scripts/build-installer.ps1`），在热 target 环境可直接复建。
+- **安装器链路已实跑**（2026-12-11）：用 debug exe 打出 0.1.4 NSIS 包，静默
+  install → `/UPDATE` 覆盖升级 → uninstall 三条路径退出码均 0，升级后 exe 在位、
+  卸载后目录移除（`ORBIT_INSTALL_SMOKE=1` 禁止 `/UPDATE` 拉起应用）；release.yml
+  对应 smoke 已从 `continue-on-error` 转为硬门禁。
