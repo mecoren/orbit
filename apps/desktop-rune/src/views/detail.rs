@@ -181,6 +181,8 @@ fn properties(
     kit: &rune_kit::Kit,
 ) -> El {
     let (due_text, overdue) = logic::due_label(task.due_date, today, logic::now_ms());
+    let due_value = task.due_date;
+    let start_value = task.start_date;
     let priority = task.priority.clamp(0, 5);
     let project = task.project_id.and_then(|pid| {
         s.snapshot
@@ -271,7 +273,21 @@ fn properties(
                     "due-clear",
                     "清除",
                     move |s: &mut State| s.set_due(id, None),
-                )),
+                ))
+                .child(
+                    el().key("detail-due-pick")
+                        .role("button")
+                        .label("选择截止日期和时间")
+                        .help("选择日期和时间")
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State| {
+                            s.open_date_picker(crate::state::DateTarget::DetailDue, due_value)
+                        })
+                        .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
+                ),
         )
         .child(
             row()
@@ -319,6 +335,20 @@ fn properties(
                         .on_edit(|s: &mut State| &mut s.start_input)
                         .on_submit(|s: &mut State, _| s.set_start_from_input())
                         .build(kit),
+                )
+                .child(
+                    el().key("detail-start-pick")
+                        .role("button")
+                        .label("选择开始日期和时间")
+                        .help("选择日期和时间")
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State| {
+                            s.open_date_picker(crate::state::DateTarget::DetailStart, start_value)
+                        })
+                        .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
                 ),
         )
         .child(prop_row(

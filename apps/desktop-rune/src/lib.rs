@@ -1125,6 +1125,39 @@ mod tests {
         assert!(state.batch_labels.contains(&12));
     }
 
+    /// 日期选择弹层：月历网格、翻月、时分步进与清除/取消/确定齐备。
+    #[test]
+    fn date_picker_overlay_renders_grid_and_actions() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.open_date_picker(
+            crate::state::DateTarget::DetailDue,
+            Some(crate::logic::due_at_local(0, 18)),
+        );
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "date-picker",
+            "date-picker-card",
+            "picker-day-0",
+            "picker-day-41",
+            "picker-prev",
+            "picker-next",
+            "picker-today",
+            "picker-clear",
+            "picker-cancel",
+            "picker-confirm",
+            "picker-hour-prev",
+            "picker-hour-next",
+            "picker-minute-prev",
+            "picker-minute-next",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+    }
+
     /// 快加工具条：解析 chips 合并工具选择；取消 chip 后不再显示且不参与提交。
     #[test]
     fn quick_add_chips_merge_tools_and_dismiss() {

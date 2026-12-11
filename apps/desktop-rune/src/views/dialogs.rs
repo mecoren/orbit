@@ -1115,14 +1115,36 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             p,
             kit,
             "截止",
-            TextInput::new(&s.create_due)
-                .placeholder("YYYY-MM-DD HH:mm（可空）")
-                .width(None)
-                .height(28.0)
-                .on_edit(|s: &mut State| &mut s.create_due)
-                .build(kit)
+            row()
                 .grow(1.0)
-                .key("create-due"),
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    TextInput::new(&s.create_due)
+                        .placeholder("YYYY-MM-DD HH:mm（可空）")
+                        .width(None)
+                        .height(28.0)
+                        .on_edit(|s: &mut State| &mut s.create_due)
+                        .build(kit)
+                        .grow(1.0)
+                        .key("create-due"),
+                )
+                .child(
+                    el().key("create-due-pick")
+                        .role("button")
+                        .label("选择截止日期和时间")
+                        .help("选择日期和时间")
+                        .size(26.0, 26.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State| {
+                            let initial =
+                                crate::logic::parse_local_datetime(s.create_due.text.trim());
+                            s.open_date_picker(crate::state::DateTarget::CreateDue, initial);
+                        })
+                        .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
+                ),
         ))
         .child(text_field(p, kit, "优先级", priorities))
         .child(text_field(

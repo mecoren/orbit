@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 
-use chrono::TimeZone;
+use chrono::{Local, TimeZone, Timelike};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -476,6 +476,43 @@ struct QaEffective {
     reminder: Option<i64>,
 }
 
+/// 日期选择弹层写回目标（详情截止/开始、新建截止、快速添加）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateTarget {
+    DetailDue,
+    DetailStart,
+    CreateDue,
+    QuickAdd,
+}
+
+/// 日期选择器运行态（月历 6×7 + 时/分；GPUI `views/date_picker.rs` 同口径）。
+#[derive(Clone, Debug)]
+pub struct DatePickerState {
+    pub open: bool,
+    pub target: DateTarget,
+    /// 当前显示月（本地月首零点毫秒）。
+    pub month: i64,
+    /// 选中日（本地零点毫秒）。
+    pub day: i64,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+impl Default for DatePickerState {
+    fn default() -> Self {
+        let now = logic::now_ms();
+        let day = logic::day_start(now);
+        Self {
+            open: false,
+            target: DateTarget::DetailDue,
+            month: logic::month_start_ms(day),
+            day,
+            hour: 18,
+            minute: 0,
+        }
+    }
+}
+
 /// 轻提示条目（Argus 右下角 380 宽、最多 4 条、悬停暂停）。
 #[derive(Clone, Debug)]
 pub struct ToastEntry {
@@ -580,6 +617,8 @@ pub struct State {
     pub due_input: TextEdit,
     pub start_input: TextEdit,
     pub duration_input: TextEdit,
+    /// 日期选择弹层（详情截止/开始、新建截止、快速添加共用）。
+    pub date_picker: DatePickerState,
     pub detail_data: Option<service::DetailData>,
     pub detail_loading: bool,
     pub detail_project_open: bool,
@@ -806,6 +845,7 @@ impl Default for State {
             due_input: TextEdit::new(""),
             start_input: TextEdit::new(""),
             duration_input: TextEdit::new(""),
+            date_picker: DatePickerState::default(),
             detail_data: None,
             detail_loading: false,
             detail_project_open: false,
@@ -1505,6 +1545,98 @@ impl State {
             }
             Ok(())
         });
+    }
+
+    /// 打开日期选择器；`initial` 为空时默认今天 18:00（GPUI `DatePicker::open`）。
+    pub fn open_date_picker(&mut self, target: DateTarget, initial: Option<i64>) {
+        let now = logic::now_ms();
+        let day = initial
+            .map(logic::day_start)
+            .unwrap_or_else(|| logic::day_start(now));
+        let (hour, minute) = initial
+            .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+            .map(|dt| (dt.hour(), dt.minute()))
+            .unwrap_or((18, 0));
+        self.date_picker = DatePickerState {
+            open: true,
+            target,
+            month: logic::month_start_ms(day),
+            day,
+            hour,
+            minute,
+        };
+    }
+
+    pub fn date_picker_close(&mut self) {
+        self.date_picker.open = false;
+    }
+
+    pub fn date_picker_shift_month(&mut self, delta: i32) {
+        self.date_picker.month = logic::shift_month_ms(self.date_picker.month, delta);
+    }
+
+    pub fn date_picker_select(&mut self, day: i64) {
+        self.date_picker.day = logic::day_start(day);
+    }
+
+    pub fn date_picker_today(&mut self) {
+        let today = logic::day_start(logic::now_ms());
+        self.date_picker.day = today;
+        self.date_picker.month = logic::month_start_ms(today);
+    }
+
+    pub fn date_picker_hour(&mut self, delta: i32) {
+        self.date_picker.hour = (self.date_picker.hour as i32 + delta).rem_euclid(24) as u32;
+    }
+
+    /// 分钟步进 15 分钟（GPUI 同档）。
+    pub fn date_picker_minute(&mut self, delta: i32) {
+        self.date_picker.minute = (self.date_picker.minute as i32 + delta).rem_euclid(60) as u32;
+    }
+
+    pub fn date_picker_confirm(&mut self) {
+        let picker = self.date_picker.clone();
+        let Some(value) = logic::picker_value(picker.day, picker.hour, picker.minute) else {
+            self.date_picker.open = false;
+            return;
+        };
+        self.date_picker.open = false;
+        match picker.target {
+            DateTarget::DetailDue => {
+                if let Some(id) = self.selected {
+                    self.set_due(id, Some(value));
+                }
+            }
+            DateTarget::DetailStart => {
+                self.start_input = TextEdit::new(logic::format_local_datetime(value));
+                self.set_start_from_input();
+            }
+            DateTarget::CreateDue => {
+                self.create_due = TextEdit::new(logic::format_local_datetime(value));
+            }
+            DateTarget::QuickAdd => {
+                self.qa_due = Some(value);
+                self.qa_dismissed.remove(&format!("due:{value}"));
+            }
+        }
+    }
+
+    pub fn date_picker_clear(&mut self) {
+        let target = self.date_picker.target;
+        self.date_picker.open = false;
+        match target {
+            DateTarget::DetailDue => {
+                if let Some(id) = self.selected {
+                    self.set_due(id, None);
+                }
+            }
+            DateTarget::DetailStart => {
+                self.start_input = TextEdit::new("");
+                self.set_start_from_input();
+            }
+            DateTarget::CreateDue => self.create_due = TextEdit::new(""),
+            DateTarget::QuickAdd => self.qa_due = None,
+        }
     }
 
     /// 完整新建抽屉：所有视图共用（Ctrl+N / 动作行「新建」）。
@@ -2499,8 +2631,14 @@ impl State {
             )
             .item(rune::PopupItem::new("qa-due:week", "下周").checked(current == Some(next_week)))
             .separator()
+            .item(rune::PopupItem::new("qa-due:pick", "选择日期和时间…"))
             .item(rune::PopupItem::new("qa-due:clear", "清除日期").checked(current.is_none()));
         tx.popup_menu(menu, "qa-due", |s: &mut State, picked, _| {
+            if picked == Some("qa-due:pick") {
+                let initial = s.qa_due;
+                s.open_date_picker(DateTarget::QuickAdd, initial);
+                return;
+            }
             let value = match picked {
                 Some("qa-due:today") => Some(logic::due_at_local(0, 18)),
                 Some("qa-due:tomorrow") => Some(logic::due_at_local(1, 18)),

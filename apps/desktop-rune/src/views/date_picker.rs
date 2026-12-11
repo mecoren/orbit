@@ -1,0 +1,293 @@
+//! 日期 + 时间选择弹层（详情截止/开始、新建截止、快速添加共用）。
+//!
+//! 版式照 GPUI `views/date_picker.rs`：300 宽卡、月历 6×7（格 34、周一起始）、
+//! 时分步进（时 ±1、分 ±15）、今天/清除/取消/确定；点日期只改日、确定才写回。
+
+use chrono::{Datelike, Local, TimeZone};
+use rune::{El, col, el, icon, row, text};
+
+use crate::logic;
+use crate::state::{DateTarget, State};
+use crate::theme::{self, Palette};
+use crate::ui::icons;
+use crate::ui::tokens::*;
+use crate::ui::widgets::{self, NONE};
+use crate::views::dialogs;
+
+const CELL: f32 = 34.0;
+
+fn target_title(target: DateTarget) -> &'static str {
+    match target {
+        DateTarget::DetailDue => "截止日期",
+        DateTarget::DetailStart => "开始日期",
+        DateTarget::CreateDue => "新建截止",
+        DateTarget::QuickAdd => "快速添加截止",
+    }
+}
+
+/// 日期格：选中实底 + on_accent；今天 accent_soft + accent；本月 ink、余月 faint。
+fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> El {
+    let picker = &s.date_picker;
+    let selected = picker.day == day;
+    let today = day == logic::day_start(logic::now_ms());
+    let label = Local
+        .timestamp_millis_opt(day)
+        .single()
+        .map(|dt| dt.day().to_string())
+        .unwrap_or_default();
+    el().key(format!("picker-day-{index}"))
+        .role("button")
+        .label(label.clone())
+        .h(CELL)
+        .w(CELL)
+        .center()
+        .radius(RADIUS)
+        .fill(if selected {
+            p.accent
+        } else if today {
+            p.accent_soft()
+        } else {
+            NONE
+        })
+        .hover(if selected { NONE } else { p.hover })
+        .on_press(move |s: &mut State| s.date_picker_select(day))
+        .child(text(label).font(theme::TEXT_XS).color(if selected {
+            p.on_accent
+        } else if today {
+            p.accent
+        } else if in_month {
+            p.ink
+        } else {
+            p.faint
+        }))
+}
+
+fn text_button(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h(26.0)
+        .px(SPACE_MD)
+        .center()
+        .radius(RADIUS)
+        .fill(if primary { p.accent } else { p.control })
+        .border(if primary { 0.0 } else { 1.0 }, p.stroke)
+        .hover(if primary {
+            rune::Color {
+                a: 0.88,
+                ..p.accent
+            }
+        } else {
+            p.control_hover
+        })
+        .press(p.press)
+        .on_press(on_press)
+        .child(
+            text(label)
+                .font(theme::TEXT_XS)
+                .color(if primary { p.on_accent } else { p.ink }),
+        )
+}
+
+fn time_step(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    ic: &'static rune::Icon,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .size(CONTROL_SMALL, CONTROL_SMALL)
+        .center()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(icon(ic, ICON_SM).color(p.muted))
+}
+
+pub fn overlay(s: &State, p: &Palette) -> El {
+    let picker = &s.date_picker;
+    let month = Local
+        .timestamp_millis_opt(picker.month)
+        .single()
+        .unwrap_or_else(Local::now);
+    let month_label = format!(
+        "{} 年 {} 月 · {}",
+        month.year(),
+        month.month(),
+        target_title(picker.target)
+    );
+    let grid_start = logic::picker_grid_start(picker.month);
+
+    let mut weekday = row().gap(SPACE_XXS);
+    for label in ["一", "二", "三", "四", "五", "六", "日"] {
+        weekday = weekday.child(
+            el().w(CELL)
+                .center()
+                .child(text(label).font(theme::TEXT_MICRO).color(p.faint)),
+        );
+    }
+    let mut grid = col().gap(SPACE_XXS);
+    for row_index in 0..6 {
+        let mut line = row().gap(SPACE_XXS);
+        for column in 0..7 {
+            let index = row_index * 7 + column;
+            let day = grid_start + index as i64 * 86_400_000;
+            let dt = Local
+                .timestamp_millis_opt(day)
+                .single()
+                .unwrap_or_else(Local::now);
+            let in_month = dt.month() == month.month() && dt.year() == month.year();
+            line = line.child(day_cell(s, p, index, day, in_month));
+        }
+        grid = grid.child(line);
+    }
+
+    let time_row = row()
+        .gap(SPACE_XS)
+        .center_y()
+        .child(time_step(
+            p,
+            "picker-hour-prev",
+            "减 1 小时",
+            &icons::MINUS,
+            |s: &mut State| s.date_picker_hour(-1),
+        ))
+        .child(
+            el().w(52.0).center().child(
+                text(format!("{:02} 时", picker.hour))
+                    .font(theme::TEXT_XS)
+                    .color(p.ink),
+            ),
+        )
+        .child(time_step(
+            p,
+            "picker-hour-next",
+            "加 1 小时",
+            &icons::PLUS,
+            |s: &mut State| s.date_picker_hour(1),
+        ))
+        .child(
+            el().w(52.0).center().child(
+                text(format!("{:02} 分", picker.minute))
+                    .font(theme::TEXT_XS)
+                    .color(p.ink),
+            ),
+        )
+        .child(time_step(
+            p,
+            "picker-minute-prev",
+            "减 15 分钟",
+            &icons::MINUS,
+            |s: &mut State| s.date_picker_minute(-15),
+        ))
+        .child(time_step(
+            p,
+            "picker-minute-next",
+            "加 15 分钟",
+            &icons::PLUS,
+            |s: &mut State| s.date_picker_minute(15),
+        ));
+
+    let card = col()
+        .key("date-picker-card")
+        .w(300.0)
+        .padding(SPACE_LG)
+        .gap(SPACE_SM)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(widgets::icon_button_small(
+                    p,
+                    "picker-prev",
+                    &icons::CHEVRON_LEFT,
+                    "上个月",
+                    false,
+                    |s: &mut State| s.date_picker_shift_month(-1),
+                ))
+                .child(
+                    text(month_label)
+                        .font(theme::TEXT_UI_SEMIBOLD)
+                        .color(p.ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(widgets::icon_button_small(
+                    p,
+                    "picker-next",
+                    &icons::CHEVRON_RIGHT,
+                    "下个月",
+                    false,
+                    |s: &mut State| s.date_picker_shift_month(1),
+                )),
+        )
+        .child(weekday)
+        .child(grid)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .gap(SPACE_MD)
+                .child(text_button(
+                    p,
+                    "picker-today",
+                    "今天",
+                    false,
+                    |s: &mut State| s.date_picker_today(),
+                ))
+                .child(time_row),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(text_button(
+                    p,
+                    "picker-clear",
+                    "清除",
+                    false,
+                    |s: &mut State| s.date_picker_clear(),
+                ))
+                .child(
+                    row()
+                        .gap(SPACE_SM)
+                        .center_y()
+                        .child(text_button(
+                            p,
+                            "picker-cancel",
+                            "取消",
+                            false,
+                            |s: &mut State| s.date_picker_close(),
+                        ))
+                        .child(text_button(
+                            p,
+                            "picker-confirm",
+                            "确定",
+                            true,
+                            |s: &mut State| s.date_picker_confirm(),
+                        )),
+                ),
+        );
+
+    dialogs::modal_root(
+        p,
+        "date-picker",
+        |s: &mut State| s.date_picker_close(),
+        card,
+    )
+}

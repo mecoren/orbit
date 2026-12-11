@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod calendar;
+pub mod date_picker;
 pub mod detail;
 pub mod dialogs;
 pub mod list;

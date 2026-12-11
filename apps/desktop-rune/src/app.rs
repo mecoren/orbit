@@ -90,6 +90,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.shortcut_help_open {
         root = root.child(shortcut_help_modal(&p));
     }
+    if s.date_picker.open {
+        root = root.child(views::date_picker::overlay(s, &p));
+    }
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }

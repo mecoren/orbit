@@ -381,6 +381,57 @@ pub fn now_ms() -> i64 {
     Local::now().timestamp_millis()
 }
 
+/// 日期选择器：本地月首零点（翻月基准）。
+pub fn month_start_ms(ms: i64) -> i64 {
+    let local = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_else(Local::now);
+    let first = local.date_naive().with_day(1).unwrap_or(local.date_naive());
+    first
+        .and_hms_opt(0, 0, 0)
+        .and_then(|naive| naive.and_local_timezone(Local).single())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or_else(|| day_start(ms))
+}
+
+/// 月首平移（负 delta 用 `div_euclid`，避免跨年借位错月）。
+pub fn shift_month_ms(ms: i64, delta: i32) -> i64 {
+    let local = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_else(Local::now);
+    let total = local.year() * 12 + local.month0() as i32 + delta;
+    let year = total.div_euclid(12);
+    let month = total.rem_euclid(12) as u32 + 1;
+    NaiveDate::from_ymd_opt(year, month, 1)
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .and_then(|naive| naive.and_local_timezone(Local).single())
+        .map(|dt| dt.timestamp_millis())
+        .unwrap_or(ms)
+}
+
+/// 选择器 6×7 网格起点：月首往前推「月首星期几」天（周一为一周起点）。
+pub fn picker_grid_start(month_ms: i64) -> i64 {
+    let month = Local
+        .timestamp_millis_opt(month_ms)
+        .single()
+        .unwrap_or_else(Local::now);
+    let offset = month.date_naive().weekday().num_days_from_monday() as i64;
+    day_start(month_ms) - offset * 86_400_000
+}
+
+/// 选择器结果：选中日零点 + 时/分 → 本地毫秒（DST 不存在的时刻返回 None）。
+pub fn picker_value(day_ms: i64, hour: u32, minute: u32) -> Option<i64> {
+    let date = Local
+        .timestamp_millis_opt(day_start(day_ms))
+        .single()?
+        .date_naive();
+    date.and_hms_opt(hour.min(23), minute.min(59), 0)
+        .and_then(|naive| naive.and_local_timezone(Local).single())
+        .map(|dt| dt.timestamp_millis())
+}
+
 /// 本地日界（毫秒 → 当天零点）。
 pub fn day_start(ms: i64) -> i64 {
     let local = Local
@@ -860,6 +911,43 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![1, 2]);
         assert!(matches!(&rows[0], ListRow::Header { title, .. } if title == "已逾期"));
+    }
+
+    #[test]
+    fn date_picker_month_helpers_are_calendar_stable() {
+        let dec = Local
+            .with_ymd_and_hms(2026, 12, 15, 12, 0, 0)
+            .single()
+            .expect("local dec")
+            .timestamp_millis();
+        let month = month_start_ms(dec);
+        let month_dt = Local.timestamp_millis_opt(month).single().expect("month");
+        assert_eq!(
+            (month_dt.year(), month_dt.month(), month_dt.day()),
+            (2026, 12, 1)
+        );
+        let next = Local
+            .timestamp_millis_opt(shift_month_ms(month, 1))
+            .single()
+            .expect("next");
+        assert_eq!((next.year(), next.month(), next.day()), (2027, 1, 1));
+        let prev = Local
+            .timestamp_millis_opt(shift_month_ms(month, -1))
+            .single()
+            .expect("prev");
+        assert_eq!((prev.year(), prev.month()), (2026, 11));
+        let grid = Local
+            .timestamp_millis_opt(picker_grid_start(month))
+            .single()
+            .expect("grid");
+        assert_eq!(grid.weekday().num_days_from_monday(), 0, "网格从周一起");
+        let value = picker_value(day_start(dec), 18, 30).expect("value");
+        let value_dt = Local
+            .timestamp_millis_opt(value)
+            .single()
+            .expect("value dt");
+        assert_eq!((value_dt.hour(), value_dt.minute()), (18, 30));
+        assert_eq!(day_start(value), day_start(dec));
     }
 
     #[test]
