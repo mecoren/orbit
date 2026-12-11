@@ -124,6 +124,26 @@ pub fn clear_schedule_on_startup() {
     }
 }
 
+/// 启动清理的后台入口：WinRT（COM + ToastNotificationManager）初始化会阻塞
+/// 首帧，投独立线程并在该线程显式初始化 MTA；无标记时线程内立即返回。
+pub fn clear_schedule_on_startup_async() {
+    #[cfg(target_os = "windows")]
+    {
+        std::thread::spawn(|| {
+            // SAFETY: 新线程首次初始化 COM；S_FALSE（已初始化）同样可继续。
+            unsafe {
+                windows_sys::Win32::System::Com::CoInitializeEx(
+                    std::ptr::null(),
+                    windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
+                );
+            }
+            clear_schedule_on_startup();
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    clear_schedule_on_startup();
+}
+
 #[cfg(target_os = "windows")]
 fn clear_scheduled_toasts() -> windows::core::Result<()> {
     use windows::UI::Notifications::ToastNotificationManager;

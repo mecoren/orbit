@@ -149,6 +149,8 @@ pub struct WeeklyReviewDialog {
     buckets: Option<logic::WeeklyReviewBuckets>,
     /// 当前步骤可见列表缓存：键 = (步骤序号, 已处置数)。
     current_cache: Option<(usize, usize, std::rc::Rc<Vec<TodoTaskListItem>>)>,
+    /// 剩余条数：只在打开/处置时重算，render 不再每帧扫三桶（N6）。
+    remaining_cache: usize,
     /// 已处置（处理或跳过）的任务 id。
     handled: HashSet<i64>,
     busy: bool,
@@ -167,6 +169,7 @@ impl WeeklyReviewDialog {
             step: Step::Overdue,
             buckets: None,
             current_cache: None,
+            remaining_cache: 0,
             handled: HashSet::new(),
             busy: false,
             message: None,
@@ -200,6 +203,8 @@ impl WeeklyReviewDialog {
 
     fn open_inner(&mut self, buckets: logic::WeeklyReviewBuckets, cx: &mut Context<Self>) {
         // P11：调用方按快照直接归集三组子集，弹层不再持有整份任务副本。
+        self.remaining_cache =
+            buckets.overdue.len() + buckets.undated.len() + buckets.stalled.len();
         self.buckets = Some(buckets);
         self.current_cache = None;
         self.handled.clear();
@@ -216,15 +221,12 @@ impl WeeklyReviewDialog {
             // P11：关闭即释放桶/可见列表，不在后台占用任务副本。
             self.buckets = None;
             self.current_cache = None;
+            self.remaining_cache = 0;
             self.handled.clear();
             self.pool = None;
             cx.emit(WeeklyReviewEvent::Closed);
             cx.notify();
         }
-    }
-
-    fn buckets(&self) -> &logic::WeeklyReviewBuckets {
-        self.buckets.as_ref().expect("周回顾桶在打开时建立")
     }
 
     /// 当前步骤可见列表（按 (步骤, 已处置数) 缓存，虚拟列表只读共享引用）。
@@ -251,12 +253,20 @@ impl WeeklyReviewDialog {
     }
 
     fn remaining(&self) -> usize {
-        let buckets = self.buckets();
-        [&buckets.overdue, &buckets.undated, &buckets.stalled]
-            .into_iter()
-            .flatten()
-            .filter(|task| !self.handled.contains(&task.id))
-            .count()
+        self.remaining_cache
+    }
+
+    /// 处置后重算剩余条数（每次动作一次，不在 render 每帧扫桶）。
+    fn refresh_remaining(&mut self) {
+        // 弹层已关闭时异步回调仍可能落这里：没有桶就归零，不 panic。
+        let remaining = self.buckets.as_ref().map_or(0, |buckets| {
+            [&buckets.overdue, &buckets.undated, &buckets.stalled]
+                .into_iter()
+                .flatten()
+                .filter(|task| !self.handled.contains(&task.id))
+                .count()
+        });
+        self.remaining_cache = remaining;
     }
 
     /// 本地「今天 + 18:00」等排期目标（与 Tauri `presetDueMs` 同口径）。
@@ -283,6 +293,7 @@ impl WeeklyReviewDialog {
         }
         if !ids.is_empty() {
             self.message = Some(format!("{label} {}", ids.len()).into());
+            self.refresh_remaining();
         }
         cx.emit(WeeklyReviewEvent::Changed);
         cx.notify();

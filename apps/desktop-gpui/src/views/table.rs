@@ -329,12 +329,13 @@ impl TableView {
     /// 宿主同步多选态与光标（表格行高亮；批量条动作集在宿主侧）。
     pub fn set_selection(
         &mut self,
-        selected: HashSet<i64>,
+        selected: &HashSet<i64>,
         cursor: Option<i64>,
         cx: &mut Context<Self>,
     ) {
-        if self.selected != selected || self.cursor != cursor {
-            self.selected = selected;
+        if self.selected != *selected || self.cursor != cursor {
+            // P19：每帧同步时不再无条件克隆整个选中集合，只在实际变化时复制。
+            self.selected = selected.clone();
             self.cursor = cursor;
             cx.notify();
         }
@@ -1056,6 +1057,19 @@ impl TableView {
             .px(px(4.))
             .cursor_pointer()
             .when(selected, move |style| style.bg(p.accent_soft()))
+            // Argus delegate.rs 812-822：选中行的左缘 3px 强调条（上下各让 8px）。
+            .when(selected, move |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(8.))
+                        .bottom(px(8.))
+                        .w(px(3.))
+                        .rounded(px(2.))
+                        .bg(p.accent),
+                )
+            })
             // Argus：选中行 hover 保持选中底（不叠中性 hover，否则选中态被盖掉）。
             .hover(move |style| if selected { style } else { style.bg(p.hover) })
             .children(cells)
