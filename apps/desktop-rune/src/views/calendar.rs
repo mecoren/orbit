@@ -4,10 +4,10 @@
 //! 周起始与周数/节假日显示取 `rune_settings.json`；节假日名称来自 core 快照。
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
-use rune::{El, col, el, row, text};
+use rune::{El, GrowthSpec, col, el, row, text};
 
 use crate::logic;
-use crate::state::{CalendarMode, State};
+use crate::state::{AgendaEntry, CalendarMode, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
@@ -699,134 +699,160 @@ fn timeline_view(s: &State, p: &Palette) -> El {
 // ── 议程 ────────────────────────────────────────────────────────────────────
 
 fn agenda_view(s: &State, p: &Palette) -> El {
+    let p = *p;
     let today = Local::now().date_naive();
-    let first = add_months(month_first(today.year(), today.month()), s.calendar_month);
-    let start = local_day_ms(first);
-    let end = local_day_ms(add_months(first, 1));
-    let mut rows = col().key("cal-agenda").w_full().gap(2.0);
-    let mut current_day: Option<i64> = None;
-    let mut bucket: Vec<usize> = Vec::new();
-    let mut ordered: Vec<usize> = s
-        .task_refs
-        .iter()
-        .enumerate()
-        .filter(|(_, task)| task.due.is_some_and(|due| due >= start && due < end))
-        .map(|(idx, _)| idx)
-        .collect();
-    ordered.sort_by_key(|idx| s.task_refs[*idx].due.unwrap_or(0));
-    for idx in ordered {
-        let task = &s.task_refs[idx];
-        let day = task.due.map(logic::day_start).unwrap_or(0);
-        if current_day != Some(day) {
-            if let Some(day) = current_day {
-                rows = rows.child(agenda_day(s, p, day, &bucket, today));
-            }
-            current_day = Some(day);
-            bucket.clear();
-        }
-        bucket.push(idx);
-    }
-    if let Some(day) = current_day {
-        rows = rows.child(agenda_day(s, p, day, &bucket, today));
-    }
-    if rows_is_empty(s, start, end) {
-        rows = rows.child(
+    ensure_agenda(s);
+    let count = s.agenda_cache.borrow().2.len();
+    let rows = col()
+        .key("cal-agenda-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(count, 32.0, agenda_key, move |s: &State, i| {
+            agenda_row(s, &p, i, today)
+        })
+        .virtual_rows_version(agenda_version(s));
+    let mut scroll = col()
+        .key("cal-agenda-scroll")
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
+        .padding(SPACE_LG);
+    if count == 0 {
+        scroll = scroll.child(
             col().w_full().py(48.0).center().child(
                 text("本月没有排期任务")
                     .font(theme::style(theme::TEXT_SMALL))
                     .color(p.muted),
             ),
         );
+    } else {
+        scroll = scroll.child(rows);
     }
-    col()
-        .key("cal-agenda-scroll")
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
-        .padding(SPACE_LG)
-        .child(rows)
+    scroll
 }
 
-fn rows_is_empty(s: &State, start: i64, end: i64) -> bool {
-    !s.task_refs
+fn agenda_version(s: &State) -> u64 {
+    s.rows_gen
+        .wrapping_add((s.calendar_month as i64 as u64) << 32)
+}
+
+/// 按行表代际/月份缓存拍平议程（行索引仍落在 `task_refs`）。
+fn ensure_agenda(s: &State) {
+    let version = agenda_version(s);
+    {
+        let cache = s.agenda_cache.borrow();
+        if cache.0 == version && cache.1 == s.calendar_month {
+            return;
+        }
+    }
+    let today = Local::now().date_naive();
+    let first = add_months(month_first(today.year(), today.month()), s.calendar_month);
+    let start = local_day_ms(first);
+    let end = local_day_ms(add_months(first, 1));
+    let mut ordered: Vec<usize> = s
+        .visible_task_indices()
         .iter()
-        .any(|task| task.due.is_some_and(|due| due >= start && due < end))
+        .copied()
+        .filter(|idx| {
+            s.task_refs[*idx]
+                .due
+                .is_some_and(|due| due >= start && due < end)
+        })
+        .collect();
+    ordered.sort_by_key(|idx| s.task_refs[*idx].due.unwrap_or(0));
+    let mut entries = Vec::with_capacity(ordered.len() + 31);
+    let mut current_day: Option<i64> = None;
+    for idx in ordered {
+        let day = s.task_refs[idx].due.map(logic::day_start).unwrap_or(0);
+        if current_day != Some(day) {
+            entries.push(AgendaEntry::Day(day));
+            current_day = Some(day);
+        }
+        entries.push(AgendaEntry::Task(idx));
+    }
+    *s.agenda_cache.borrow_mut() = (version, s.calendar_month, entries);
 }
 
-fn agenda_day(s: &State, p: &Palette, day: i64, tasks: &[usize], today: NaiveDate) -> El {
+fn agenda_key(s: &State, i: usize) -> std::borrow::Cow<'_, str> {
+    match s.agenda_cache.borrow().2.get(i).copied() {
+        Some(AgendaEntry::Day(day)) => format!("agenda-day-{day}").into(),
+        Some(AgendaEntry::Task(idx)) => {
+            let id = s.task_refs.get(idx).map(|task| task.id).unwrap_or(0);
+            format!("agenda-task-{id}").into()
+        }
+        None => "agenda-row".into(),
+    }
+}
+
+fn agenda_row(s: &State, p: &Palette, i: usize, today: NaiveDate) -> El {
+    match s.agenda_cache.borrow().2.get(i).copied() {
+        Some(AgendaEntry::Day(day)) => agenda_day_header(p, day, today),
+        Some(AgendaEntry::Task(idx)) => agenda_task_row(s, p, idx),
+        None => el(),
+    }
+}
+
+fn agenda_day_header(p: &Palette, day: i64, today: NaiveDate) -> El {
     let date = Local
         .timestamp_millis_opt(day)
         .single()
         .map(|d| d.date_naive())
         .unwrap_or_else(|| Local::now().date_naive());
-    let mut list = col().gap(2.0);
-    for idx in tasks {
-        let task = &s.task_refs[*idx];
-        let id = task.id;
-        list = list.child(
-            row()
-                .key(format!("agenda-{}-{id}", date.num_days_from_ce()))
-                .w_full()
-                .h(30.0)
-                .px(SPACE_SM)
-                .gap(SPACE_MD)
-                .center_y()
-                .radius(RADIUS)
-                .hover(p.hover)
-                .on_press(move |s: &mut State| s.open_detail(id))
-                .child(widgets::checkbox(
-                    p,
-                    format!("agenda-check-{id}"),
-                    task.done,
-                    format!("完成 {}", &*task.title),
-                    None,
-                    move |s: &mut State| s.toggle_complete(id),
-                ))
-                .child(
-                    text(&*task.title)
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(if task.done { p.faint } else { p.ink })
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(
-                    text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.priority(task.priority)),
-                ),
-        );
-    }
-    col()
+    row()
         .key(format!("agenda-day-{}", date.num_days_from_ce()))
         .w_full()
-        .gap(SPACE_XS)
-        .pb(SPACE_MD)
+        .h(32.0)
+        .px(SPACE_SM)
+        .gap(SPACE_MD)
+        .center_y()
         .child(
-            row()
-                .gap(SPACE_MD)
-                .center_y()
-                .child(
-                    text(format!("{} 月 {} 日", date.month(), date.day()))
-                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                        .color(if date == today { p.accent } else { p.ink }),
-                )
-                .child(
-                    text(if date == today { "今天" } else { "" })
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.accent),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    text(tasks.len().to_string())
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                ),
+            text(format!("{} 月 {} 日", date.month(), date.day()))
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(if date == today { p.accent } else { p.ink }),
         )
-        .child(list)
+        .child(
+            text(if date == today { "今天" } else { "" })
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.accent),
+        )
+        .child(el().grow(1.0))
 }
 
-// ── 年 ──────────────────────────────────────────────────────────────────────
+fn agenda_task_row(s: &State, p: &Palette, idx: usize) -> El {
+    let task = &s.task_refs[idx];
+    let id = task.id;
+    row()
+        .key(format!("agenda-task-{id}"))
+        .w_full()
+        .h(30.0)
+        .px(SPACE_SM)
+        .gap(SPACE_MD)
+        .center_y()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .on_press(move |s: &mut State| s.open_detail(id))
+        .child(widgets::checkbox(
+            p,
+            format!("agenda-check-{id}"),
+            task.done,
+            format!("完成 {}", &*task.title),
+            None,
+            move |s: &mut State| s.toggle_complete(id),
+        ))
+        .child(
+            text(&*task.title)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(if task.done { p.faint } else { p.ink })
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.priority(task.priority)),
+        )
+}
 
 fn year_view(s: &State, p: &Palette) -> El {
     let year = Local::now().year() + s.calendar_year;

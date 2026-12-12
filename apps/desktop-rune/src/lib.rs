@@ -1551,4 +1551,76 @@ mod tests {
         state.search_edited();
         assert_eq!(state.rows.len(), 2, "清空搜索立即恢复全量");
     }
+    /// R10-2b：议程走可见过滤并缓存拍平条目（日头 + 任务），月份外任务不出现。
+    #[test]
+    fn agenda_entries_respect_visible_filter() {
+        use chrono::Datelike;
+        use orbit_core::models::business::TodoTaskListItem;
+        let now = chrono::Local::now();
+        let first = now
+            .with_day(1)
+            .unwrap()
+            .date_naive()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let task = |id: i64, title: &str, due: i64| TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 3,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: Some(due),
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.quick = crate::state::QuickView::All;
+        state.view_mode = crate::state::ViewMode::Calendar;
+        state.calendar_mode = crate::state::CalendarMode::Agenda;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![
+                task(1, "本月三号", first + 2 * 86_400_000),
+                task(2, "下月任务", first + 40 * 86_400_000),
+            ],
+            all: 2,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, _| {
+            let cache = s.agenda_cache.borrow();
+            let entries = &cache.2;
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| matches!(e, crate::state::AgendaEntry::Day(_))),
+                "应含日头"
+            );
+            let ids: Vec<i64> = entries
+                .iter()
+                .filter_map(|e| match e {
+                    crate::state::AgendaEntry::Task(idx) => Some(s.task_refs[*idx].id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ids, vec![1], "只含本月任务");
+        });
+    }
 }

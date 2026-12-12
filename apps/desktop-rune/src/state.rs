@@ -538,6 +538,13 @@ pub struct TimelineDrag {
     pub resize: bool,
 }
 
+/// 议程拍平条目：日头或任务行（虚拟行索引域）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgendaEntry {
+    Day(i64),
+    Task(usize),
+}
+
 pub struct State {
     pub theme_mode: ThemeMode,
     /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
@@ -575,6 +582,8 @@ pub struct State {
     pub timeline_scroll: f32,
     /// 时间轴块拖拽（None = 未拖）。
     pub timeline_drag: Option<TimelineDrag>,
+    /// 议程拍平缓存（日头 + 任务；按行表代际/日历月份失效）。
+    pub agenda_cache: std::cell::RefCell<(u64, i32, Vec<AgendaEntry>)>,
     /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格）：自绘滚动拇指的几何来源。
     pub list_visible: (usize, usize),
     pub table_visible: (usize, usize),
@@ -868,6 +877,7 @@ impl Default for State {
             viewport_h: 832.0,
             timeline_scroll: 0.0,
             timeline_drag: None,
+            agenda_cache: std::cell::RefCell::new((u64::MAX, i32::MIN, Vec::new())),
             list_visible: (0, 0),
             table_visible: (0, 0),
             virtual_thumb_drag: None,
