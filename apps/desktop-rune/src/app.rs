@@ -93,12 +93,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.date_picker.open {
         root = root.child(views::date_picker::overlay(s, &p));
     }
+    if s.attachment_preview.is_some() {
+        root = root.child(attachment_preview_overlay(s, &p));
+    }
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }
-    for overlay in popup_menu_layers(s, &p, dark) {
-        root = root.child(overlay);
-    }
+    // 菜单宿主常驻：关闭时子节点被移除，由 `child_exit` 播 167ms 逆进场
+    // （scale .96 + 淡出）；宿主无填充/无命中层，未开菜单时点击穿透。
+    root = root.child(
+        el().key("popup-menu-host")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .child_exit(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
+            .child_exit_motion(rune::Curve::tween(0.167, rune::Easing::EASE_IN))
+            .children(popup_menu_layers(s, &p, dark)),
+    );
     if s.exit_sync {
         root = root.child(exit_sync_overlay(s, &p));
     }
@@ -141,12 +152,12 @@ fn exit_sync_overlay(s: &State, p: &Palette) -> El {
                         .child(widgets::ring_spinner(p, s.anim_t, 24.0))
                         .child(
                             text("正在同步云端…")
-                                .font(theme::TEXT_14_SEMIBOLD)
+                                .font(theme::style(theme::TEXT_14_SEMIBOLD))
                                 .color(p.ink),
                         )
                         .child(
                             text("完成后将自动退出（最多等待 15 秒）")
-                                .font(theme::TEXT_SMALL)
+                                .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.muted),
                         ),
                 ),
@@ -489,14 +500,74 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                         }
                     }
                 })
-                .child(icon(kind_icon, ICON_MD).color(kind_color))
                 .child(
-                    text(toast.message.clone())
-                        .font(theme::TEXT_SMALL)
-                        .color(p.ink)
-                        .grow(1.0)
-                        .truncate(),
+                    el().mt(2.0)
+                        .child(icon(kind_icon, ICON_MD).color(kind_color)),
                 )
+                .child({
+                    // 标题（提醒条 = 任务名）+ 正文 + 动作行；无标题时正文占满（Argus 口径）。
+                    let mut body = col().grow(1.0).min_w(0.0);
+                    if let Some(title) = &toast.title {
+                        body = body.child(
+                            text(title.clone())
+                                .font(theme::style(theme::TEXT_UI_MEDIUM))
+                                .color(p.ink)
+                                .truncate(),
+                        );
+                        body = body.child(
+                            text(toast.message.clone())
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.muted)
+                                .mt(3.0)
+                                .truncate(),
+                        );
+                    } else {
+                        body = body.child(
+                            text(toast.message.clone())
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.ink)
+                                .truncate(),
+                        );
+                    }
+                    if !toast.actions.is_empty() {
+                        let mut actions = row().gap(SPACE_SM).mt(SPACE_MD);
+                        for (index, (label, action)) in toast.actions.iter().enumerate() {
+                            let action = action.clone();
+                            actions = actions.child(
+                                el().key(format!("toast-action-{id}-{index}"))
+                                    .role("button")
+                                    .label(label.clone())
+                                    .h(22.0)
+                                    .px(SPACE_MD)
+                                    .center()
+                                    .radius(RADIUS)
+                                    .border(1.0, p.stroke)
+                                    .fill(p.control)
+                                    .hover(p.control_hover)
+                                    .press(p.press)
+                                    .on_press(move |s: &mut State| {
+                                        s.remove_toast(id);
+                                        match action.clone() {
+                                            crate::state::ToastAction::OpenTask(task_id) => {
+                                                s.open_detail(task_id);
+                                            }
+                                            crate::state::ToastAction::SnoozeReminder {
+                                                reminder,
+                                                minutes,
+                                            } => s.snooze_due_reminder(reminder, minutes),
+                                        }
+                                    })
+                                    .child(
+                                        text(label.clone())
+                                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                            .color(p.ink),
+                                    ),
+                            );
+                        }
+                        body = body.child(actions);
+                    }
+                    body
+                })
                 .child(
                     el().key(format!("toast-close-{id}"))
                         .role("button")
@@ -526,6 +597,84 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
         )
 }
 
+/// 附件图片 lightbox：scrim 点击关闭；卡面 820×600、顶栏名称 + 关闭，图片 Fit 居中。
+fn attachment_preview_overlay(s: &State, p: &Palette) -> El {
+    let Some((hash, name)) = &s.attachment_preview else {
+        return el();
+    };
+    let body = match s.attachment_thumbs.get(hash) {
+        Some(image) => el()
+            .key("attachment-preview-image")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+        None => el()
+            .w_full()
+            .grow(1.0)
+            .center()
+            .child(widgets::ring_spinner(p, s.anim_t, 28.0)),
+    };
+    el().key("attachment-preview")
+        .role("dialog")
+        .label(name.clone())
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .on_press(|s: &mut State| s.close_attachment_preview())
+        .child(
+            el().w_full().h_full().center().child(
+                col()
+                    .key("attachment-preview-card")
+                    .w(820.0)
+                    .h(600.0)
+                    .max_w(820.0)
+                    .radius(RADIUS_CARD)
+                    .border(1.0, p.stroke_strong)
+                    .fill(p.flyout)
+                    .clip_rounded(RADIUS_CARD)
+                    // 卡面吞掉点击，避免点图关掉 lightbox。
+                    .on_press(|_: &mut State| {})
+                    .child(
+                        row()
+                            .w_full()
+                            .h(40.0)
+                            .px(SPACE_LG)
+                            .gap(SPACE_SM)
+                            .center_y()
+                            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                            .child(
+                                text(name.clone())
+                                    .font(theme::style(theme::TEXT_UI_MEDIUM))
+                                    .color(p.ink)
+                                    .grow(1.0)
+                                    .truncate(),
+                            )
+                            .child(
+                                el().key("attachment-preview-close")
+                                    .role("button")
+                                    .label("关闭预览")
+                                    .size(24.0, 24.0)
+                                    .center()
+                                    .radius(RADIUS)
+                                    .hover(p.hover)
+                                    .on_press(|s: &mut State| s.close_attachment_preview())
+                                    .child(icon(&icons::X, ICON_SM).color(p.muted)),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .w_full()
+                            .grow(1.0)
+                            .min_h(0.0)
+                            .padding(SPACE_MD)
+                            .child(body),
+                    ),
+            ),
+        )
+}
+
 fn search_overlay(s: &State, p: &Palette) -> El {
     let Some(result) = &s.search_results else {
         return el()
@@ -544,7 +693,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
         }
         rows.child(
             text(format!("{title} · {count}"))
-                .font(theme::TEXT_CAPTION_MEDIUM)
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                 .color(p.faint)
                 .px(SPACE_LG)
                 .pt(SPACE_MD)
@@ -577,7 +726,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                     .child(icon(&icons::LIST_TODO, ICON_SM).color(p.muted))
                     .child(
                         text(task.title.clone())
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(if on { p.accent } else { p.ink })
                             .grow(1.0)
                             .truncate(),
@@ -588,7 +737,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                         } else {
                             "任务"
                         })
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                     ),
             );
@@ -620,12 +769,16 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                     .child(icon(&icons::FOLDER, ICON_SM).color(p.muted))
                     .child(
                         text(project.title.clone())
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(if on { p.accent } else { p.ink })
                             .grow(1.0)
                             .truncate(),
                     )
-                    .child(text("项目").font(theme::TEXT_CAPTION).color(p.faint)),
+                    .child(
+                        text("项目")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
             );
         }
     }
@@ -659,18 +812,22 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                             .min_w(0.0)
                             .child(
                                 text(comment.task_title.clone())
-                                    .font(theme::TEXT_SMALL)
+                                    .font(theme::style(theme::TEXT_SMALL))
                                     .color(if on { p.accent } else { p.ink })
                                     .truncate(),
                             )
                             .child(
                                 text(comment.content.clone())
-                                    .font(theme::TEXT_CAPTION)
+                                    .font(theme::style(theme::TEXT_CAPTION))
                                     .color(p.faint)
                                     .truncate(),
                             ),
                     )
-                    .child(text("评论").font(theme::TEXT_CAPTION).color(p.faint)),
+                    .child(
+                        text("评论")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
             );
         }
     }
@@ -678,7 +835,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
         rows = rows.child(
             col().w_full().py(SPACE_XXL).center().child(
                 text("没有匹配的任务、项目或评论")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.muted),
             ),
         );
@@ -713,7 +870,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                             .child(icon(&icons::SEARCH, ICON_SM).color(p.faint))
                             .child(
                                 text(format!("搜索结果 · {}", hits.len()))
-                                    .font(theme::TEXT_CAPTION_MEDIUM)
+                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                                     .color(p.muted),
                             )
                             .child(el().grow(1.0))
@@ -756,7 +913,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                 })
                 .child(
                     text(label)
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(if selected { p.accent } else { p.ink })
                         .grow(1.0),
                 )
@@ -771,7 +928,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
         list = list.child(
             col().w_full().py(SPACE_XXL).center().child(
                 text("没有匹配的命令")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.muted),
             ),
         );
@@ -838,9 +995,21 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             .gap(SPACE_LG)
                             .center_y()
                             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-                            .child(text("↑↓ 选择").font(theme::TEXT_CAPTION).color(p.faint))
-                            .child(text("Enter 执行").font(theme::TEXT_CAPTION).color(p.faint))
-                            .child(text("Esc 关闭").font(theme::TEXT_CAPTION).color(p.faint)),
+                            .child(
+                                text("↑↓ 选择")
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint),
+                            )
+                            .child(
+                                text("Enter 执行")
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint),
+                            )
+                            .child(
+                                text("Esc 关闭")
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint),
+                            ),
                     ),
             ),
         )
@@ -1141,7 +1310,11 @@ fn brand(s: &State, p: &Palette) -> El {
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent)),
     );
     if !collapsed {
-        brand = brand.child(text("循迹").font(theme::TEXT_14_SEMIBOLD).color(p.ink));
+        brand = brand.child(
+            text("循迹")
+                .font(theme::style(theme::TEXT_14_SEMIBOLD))
+                .color(p.ink),
+        );
     }
     brand
 }
@@ -1272,7 +1445,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
         if !archived.is_empty() {
             projects = projects.child(
                 text("已归档")
-                    .font(theme::TEXT_CAPTION_MEDIUM)
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                     .color(p.faint)
                     .px(SPACE_LG)
                     .pt(SPACE_MD)
@@ -1351,7 +1524,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     } else {
                         title
                     })
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(if active { p.accent } else { p.ink })
                     .grow(1.0)
                     .truncate(),
@@ -1568,7 +1741,7 @@ fn project_row(p: &Palette, project: &SidebarProject, active: bool) -> El {
     line.child(icon(&icons::FOLDER, 15.0).color(if project.archived { p.faint } else { color }))
         .child(
             text(title)
-                .font(theme::TEXT_UI)
+                .font(theme::style(theme::TEXT_UI))
                 .color(if active {
                     p.accent
                 } else if project.archived {
@@ -1581,7 +1754,7 @@ fn project_row(p: &Palette, project: &SidebarProject, active: bool) -> El {
         )
         .child(
             text(project.count.to_string())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(if active { p.accent } else { p.faint }),
         )
 }
@@ -1610,14 +1783,14 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .child(icon(&icons::INBOX, 15.0).color(color))
         .child(
             text(title.to_string())
-                .font(theme::TEXT_UI)
+                .font(theme::style(theme::TEXT_UI))
                 .color(if active { p.accent } else { p.ink })
                 .grow(1.0)
                 .truncate(),
         )
         .child(
             text(count.to_string())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(if active { p.accent } else { p.faint }),
         )
 }
@@ -1948,7 +2121,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
 
 fn primary_button<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static rune::Icon,
     name: &'static str,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
@@ -1975,12 +2148,16 @@ fn primary_button<S: 'static>(
         .press(theme::mix(p.accent, black, 0.10))
         .on_press(on_press)
         .child(icon(ic, ICON_MD).color(p.on_accent))
-        .child(text(name).font(theme::TEXT_SMALL_MEDIUM).color(p.on_accent))
+        .child(
+            text(name)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.on_accent),
+        )
 }
 
 fn ghost_button<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static rune::Icon,
     name: &'static str,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
@@ -1999,7 +2176,11 @@ fn ghost_button<S: 'static>(
         .press(p.press)
         .on_press(on_press)
         .child(icon(ic, ICON_MD).color(p.muted))
-        .child(text(name).font(theme::TEXT_SMALL).color(p.ink))
+        .child(
+            text(name)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.ink),
+        )
 }
 
 fn about_page(p: &Palette) -> El {
@@ -2018,17 +2199,17 @@ fn about_page(p: &Palette) -> El {
             )
             .child(
                 text("循迹 Orbit")
-                    .font(theme::TEXT_20_SEMIBOLD)
+                    .font(theme::style(theme::TEXT_20_SEMIBOLD))
                     .color(p.ink),
             )
             .child(
                 text(format!("版本 {}", env!("CARGO_PKG_VERSION")))
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.muted),
             )
             .child(
                 text("本地优先的跨平台任务管理应用：无账号、无遥测、端到端加密。")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.faint)
                     .wrap(),
             ),
@@ -2048,7 +2229,7 @@ fn error_banner(p: &Palette, error: &str) -> El {
         })
         .child(
             text(error.to_string())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.danger),
         )
 }
@@ -2063,7 +2244,11 @@ fn boot_page(p: &Palette, message: &'static str) -> El {
             .gap(SPACE_MD)
             .items_center()
             .child(el().size(28.0, 28.0).radius(14.0).fill(p.accent_soft()))
-            .child(text(message).font(theme::TEXT_SMALL_MEDIUM).color(p.ink)),
+            .child(
+                text(message)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                    .color(p.ink),
+            ),
     )
 }
 
@@ -2076,12 +2261,12 @@ fn boot_failed_page(p: &Palette, error: &str) -> El {
             .child(icon(&icons::TRIANGLE_ALERT, 24.0).color(p.danger))
             .child(
                 text("打开本地数据库失败")
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.ink),
             )
             .child(
                 text(error.to_string())
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted)
                     .wrap(),
             ),
@@ -2118,7 +2303,12 @@ fn shortcut_help_modal(p: &Palette) -> El {
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(widgets::kbd(p, keys))
-                .child(text(label).font(theme::TEXT_SMALL).color(p.ink).grow(1.0)),
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink)
+                        .grow(1.0),
+                ),
         );
     }
     views::dialogs::modal_root(
@@ -2130,10 +2320,14 @@ fn shortcut_help_modal(p: &Palette) -> El {
             .max_h(560.0)
             .padding(SPACE_XXL)
             .gap(SPACE_MD)
-            .child(text("快捷键").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+            .child(
+                text("快捷键")
+                    .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                    .color(p.ink),
+            )
             .child(
                 text("输入框聚焦时文本键优先给输入层；弹层打开时 Esc 先关弹层。")
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted),
             )
             .child(
@@ -2162,10 +2356,14 @@ fn unlock_page(s: &State, p: &Palette, dark: bool) -> El {
                     .center()
                     .child(icon(&icons::LOCK, 20.0).color(p.accent)),
             )
-            .child(text("解锁循迹").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+            .child(
+                text("解锁循迹")
+                    .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                    .color(p.ink),
+            )
             .child(
                 text("输入主密码以打开本地加密数据库。")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.muted),
             )
             .child(
@@ -2200,12 +2398,12 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
         .center_y()
         .child(
             text("本地优先 · 无遥测")
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.faint),
         )
         .child(
             text(if dark { "深色" } else { "浅色" })
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.faint),
         )
         .child(
@@ -2237,7 +2435,7 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
                     .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
                     .child(
                         text(format!("已删除「{}」", title))
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(p.muted)
                             .max_w(220.0)
                             .truncate(),
@@ -2255,19 +2453,19 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
                             .on_press(|s: &mut State| s.undo_delete())
                             .child(
                                 text("撤销")
-                                    .font(theme::TEXT_CAPTION_MEDIUM)
+                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                                     .color(p.accent),
                             ),
                     ),
             )
             .child(
                 text("本地优先 · 无遥测")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.faint),
             )
             .child(
                 text(if dark { "深色" } else { "浅色" })
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.faint),
             )
             .child(
@@ -2319,7 +2517,7 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
                         .on_press(|s: &mut State| s.page = Page::About)
                         .child(
                             text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .font(theme::TEXT_SMALL)
+                                .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.muted),
                         ),
                 )

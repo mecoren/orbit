@@ -72,7 +72,11 @@ fn quick_add_chips(s: &State, p: &Palette) -> Option<El> {
                 .fill(p.accent_soft())
                 .hover(p.accent_on_control())
                 .on_press(move |s: &mut State| s.dismiss_qa_chip(pressed.clone()))
-                .child(text(label).font(theme::TEXT_CAPTION).color(p.accent))
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.accent),
+                )
                 .child(icon(&icons::X, 10.0).color(p.accent)),
         );
     }
@@ -179,13 +183,13 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
         .child(
             text(s.view_title())
-                .font(theme::TEXT_UI_SEMIBOLD)
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
                 .color(p.ink),
         )
         .child(widgets::count_pill(p, count))
         .child(
             text(format!("已完成 {completed}"))
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
         .child(el().grow(1.0));
@@ -221,7 +225,7 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
         .fill(p.card())
         .child(
             text(format!("已选 {}", s.multi.len()))
-                .font(theme::TEXT_SMALL_MEDIUM)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                 .color(p.accent),
         )
         .child(batch_button(
@@ -273,8 +277,12 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
 /// 行尾 48），高 34、px 10、底边 1px，与 GPUI `cards.rs::column_header` 同版式。
 fn column_header(p: &Palette) -> El {
     let cell = |label: &'static str, width: f32| {
-        el().w(width)
-            .child(text(label).font(theme::TEXT_XS).color(p.muted).truncate())
+        el().w(width).child(
+            text(label)
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.muted)
+                .truncate(),
+        )
     };
     row()
         .key("list-column-header")
@@ -288,7 +296,7 @@ fn column_header(p: &Palette) -> El {
         .child(
             el().grow(1.0).min_w(0.0).child(
                 text("任务名称")
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(p.muted)
                     .truncate(),
             ),
@@ -443,12 +451,12 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
         )
         .child(
             text(title.to_string())
-                .font(theme::TEXT_SMALL_MEDIUM)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                 .color(if danger { p.danger } else { p.accent }),
         )
         .child(
             text(count.to_string())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
         .child(el().grow(1.0));
@@ -470,7 +478,11 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
                 })
                 .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_rollover_menu(tx))
                 .child(icon(&icons::CALENDAR_CLOCK, 12.0).color(p.danger))
-                .child(text("顺延").font(theme::TEXT_CAPTION).color(p.danger)),
+                .child(
+                    text("顺延")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.danger),
+                ),
         );
     }
     head
@@ -493,7 +505,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         .center_y()
         .pr(SPACE_MD);
     let mut title_text = text(task.title.clone())
-        .font(theme::TEXT_SMALL)
+        .font(theme::style(theme::TEXT_SMALL))
         .color(title_color)
         .grow(1.0)
         .truncate();
@@ -510,7 +522,11 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
                     a: 0.10,
                     ..p.danger
                 })
-                .child(text("已逾期").font(theme::TEXT_CAPTION).color(p.danger)),
+                .child(
+                    text("已逾期")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.danger),
+                ),
         );
     }
     if let Some(labels) = s
@@ -535,7 +551,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
                     )
                     .child(
                         text(label.title.clone())
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.muted),
                     ),
             );
@@ -543,7 +559,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         if labels.len() > 2 {
             title_cell = title_cell.child(
                 text(format!("+{}", labels.len() - 2))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint),
             );
         }
@@ -568,14 +584,14 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
     if task.percent_done > 0.0 && task.percent_done < 100.0 {
         title_cell = title_cell.child(
             text(format!("{:.0}%", task.percent_done))
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         );
     }
     if task.duration_minutes.is_some() {
         title_cell = title_cell.child(
             text(logic::duration_label(task.duration_minutes))
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         );
     }
@@ -647,13 +663,17 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
             .w(120.0)
             .gap(SPACE_XS)
             .center_y()
-            .child(text(due_text).font(theme::TEXT_XS).color(if done {
-                p.faint
-            } else if overdue {
-                p.danger
-            } else {
-                p.muted
-            })),
+            .child(
+                text(due_text)
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(if done {
+                        p.faint
+                    } else if overdue {
+                        p.danger
+                    } else {
+                        p.muted
+                    }),
+            ),
     );
     let priority = task.priority.clamp(0, 5) as usize;
     r = r.child(
@@ -669,7 +689,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
             )
             .child(
                 text(logic::PRIORITY_LABELS[priority])
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(p.muted),
             ),
     );
@@ -690,7 +710,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
             })
             .child(
                 text(project_name)
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(if project.is_some() { p.muted } else { p.faint })
                     .truncate(),
             ),
@@ -774,7 +794,11 @@ fn batch_button_tx(
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted),
+        )
 }
 
 fn batch_button(
@@ -793,5 +817,9 @@ fn batch_button(
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted),
+        )
 }

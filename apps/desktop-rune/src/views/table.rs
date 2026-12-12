@@ -53,7 +53,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(
             text("表格")
-                .font(theme::TEXT_UI_SEMIBOLD)
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
                 .color(p.ink)
                 .w(320.0),
         );
@@ -120,11 +120,11 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .fill(if hidden { NONE } else { p.control })
                 .hover(p.hover)
                 .on_press(move |s: &mut State| s.toggle_table_column(column))
-                .child(text(*label).font(theme::TEXT_CAPTION).color(if hidden {
-                    p.faint
-                } else {
-                    p.muted
-                })),
+                .child(
+                    text(*label)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(if hidden { p.faint } else { p.muted }),
+                ),
         );
     }
     head = head.child(
@@ -139,7 +139,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 " ↑"
             }
         ))
-        .font(theme::TEXT_CAPTION)
+        .font(theme::style(theme::TEXT_CAPTION))
         .color(p.faint)
         .pl(SPACE_MD),
     );
@@ -255,7 +255,7 @@ fn head_button(
         })
         .child(
             text(format!("{label}{suffix}"))
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(if active { p.accent } else { p.muted }),
         )
 }
@@ -278,9 +278,11 @@ fn col_divider(p: &Palette, column: u8) -> El {
 }
 
 fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
-    el().w(width)
-        .px(SPACE_TEN)
-        .child(text(label).font(theme::TEXT_XS).color(p.muted))
+    el().w(width).px(SPACE_TEN).child(
+        text(label)
+            .font(theme::style(theme::TEXT_XS))
+            .color(p.muted),
+    )
 }
 
 fn table_row(s: &State, idx: usize, p: &Palette) -> El {
@@ -336,7 +338,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                 ))
                 .child(
                     text(task.title.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(if done { p.faint } else { p.ink })
                         .grow(1.0)
                         .truncate(),
@@ -346,7 +348,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         r = r.child(
             el().w(s.table_widths[0]).px(SPACE_TEN).child(
                 text(due_text)
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(if overdue { p.danger } else { p.muted }),
             ),
         );
@@ -365,7 +367,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                 )
                 .child(
                     text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                        .font(theme::TEXT_XS)
+                        .font(theme::style(theme::TEXT_XS))
                         .color(p.muted),
                 ),
         );
@@ -378,7 +380,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
                         .map(|p| p.title.clone())
                         .unwrap_or_else(|| "—".to_string()),
                 )
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.muted)
                 .truncate(),
             ),
@@ -399,7 +401,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         for label in labels.iter().take(2) {
             chips = chips.child(
                 text(label.title.clone())
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted)
                     .fill(p.hover)
                     .px(SPACE_XS)
@@ -410,12 +412,12 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
         if labels.len() > 2 {
             chips = chips.child(
                 text(format!("+{}", labels.len() - 2))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint),
             );
         }
         if labels.is_empty() {
-            chips = chips.child(text("—").font(theme::TEXT_XS).color(p.faint));
+            chips = chips.child(text("—").font(theme::style(theme::TEXT_XS)).color(p.faint));
         }
         r = r.child(chips);
     }
@@ -428,16 +430,19 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
             .map(logic::format_local_datetime)
             .unwrap_or_else(|| "—".to_string());
         r = r.child(
-            el().w(s.table_widths[4])
-                .px(SPACE_TEN)
-                .child(text(start).font(theme::TEXT_XS).color(p.faint).truncate()),
+            el().w(s.table_widths[4]).px(SPACE_TEN).child(
+                text(start)
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.faint)
+                    .truncate(),
+            ),
         );
     }
     if !s.table_hidden[5] {
         r = r.child(
             el().w(s.table_widths[5]).px(SPACE_TEN).child(
                 text(logic::duration_label(task.duration_minutes))
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(p.faint),
             ),
         );

@@ -33,43 +33,26 @@ pub fn render(s: &State, p: &Palette) -> El {
 }
 
 fn header(s: &State, p: &Palette) -> El {
-    let mut modes = row()
-        .key("cal-mode-segment")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for mode in CalendarMode::ALL {
-        let on = s.calendar_mode == mode;
-        modes = modes.child(
-            el().key(format!("cal-mode-{}", mode.label()))
-                .role("button")
-                .label(mode.label())
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .fill(if on { p.control_checked } else { NONE })
-                .border(if on { 1.0 } else { 0.0 }, if on { p.stroke } else { NONE })
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| {
-                    s.calendar_mode = mode;
-                    if mode == CalendarMode::Timeline && s.timeline_scroll <= 0.0 {
-                        s.timeline_scroll = 7.0 * 48.0; // 默认从 07:00 起看
-                    }
-                })
-                .child(text(mode.label()).font(theme::TEXT_SMALL).color(if on {
-                    p.ink
-                } else {
-                    p.muted
-                })),
-        );
-    }
+    let labels: Vec<&str> = CalendarMode::ALL.iter().map(|mode| mode.label()).collect();
+    let mode_index = CalendarMode::ALL
+        .iter()
+        .position(|mode| *mode == s.calendar_mode)
+        .unwrap_or(0);
+    let modes = widgets::segmented(
+        p,
+        "cal-mode-segment",
+        &labels,
+        mode_index,
+        |s: &mut State, index| {
+            let mode = CalendarMode::ALL[index];
+            s.calendar_mode = mode;
+            if mode == CalendarMode::Timeline && s.timeline_scroll <= 0.0 {
+                s.timeline_scroll = 7.0 * 48.0; // 默认从 07:00 起看
+            }
+        },
+    );
     let label = calendar_label(s);
-    row()
+    let mut bar = row()
         .key("calendar-header")
         .w_full()
         .h(40.0)
@@ -78,53 +61,72 @@ fn header(s: &State, p: &Palette) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
-        .child(text(label).font(theme::TEXT_UI_SEMIBOLD).color(p.ink))
-        .child(el().grow(1.0))
-        .child(modes)
-        .child(widgets::icon_button_small(
-            p,
-            "cal-prev",
-            &icons::CHEVRON_LEFT,
-            "上一段",
-            false,
-            |s: &mut State| match s.calendar_mode {
-                CalendarMode::Month => s.calendar_month -= 1,
-                CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset -= 1,
-                CalendarMode::Agenda => s.calendar_month -= 1,
-                CalendarMode::Year => s.calendar_year -= 1,
-            },
-        ))
         .child(
-            el().key("cal-today")
-                .role("button")
-                .label("今天")
-                .h(28.0)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(|s: &mut State| {
-                    s.calendar_month = 0;
-                    s.calendar_week_offset = 0;
-                    s.calendar_year = 0;
-                    s.timeline_scroll = 7.0 * 48.0;
-                })
-                .child(text("今天").font(theme::TEXT_XS).color(p.muted)),
+            text(label)
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .color(p.ink),
         )
-        .child(widgets::icon_button_small(
+        .child(el().grow(1.0))
+        .child(modes);
+    // 月/周提供日期口径切换（时间轴按块起点语义，年/议程不提供；GPUI A24 同口径）。
+    if matches!(s.calendar_mode, CalendarMode::Month | CalendarMode::Week) {
+        bar = bar.child(widgets::segmented(
             p,
-            "cal-next",
-            &icons::CHEVRON_RIGHT,
-            "下一段",
-            false,
-            |s: &mut State| match s.calendar_mode {
-                CalendarMode::Month => s.calendar_month += 1,
-                CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset += 1,
-                CalendarMode::Agenda => s.calendar_month += 1,
-                CalendarMode::Year => s.calendar_year += 1,
-            },
-        ))
+            "cal-date-field",
+            &["按截止", "按开始"],
+            usize::from(s.calendar_date_field.min(1)),
+            |s: &mut State, index| s.set_calendar_date_field(index as u8),
+        ));
+    }
+    bar.child(widgets::icon_button_small(
+        p,
+        "cal-prev",
+        &icons::CHEVRON_LEFT,
+        "上一段",
+        false,
+        |s: &mut State| match s.calendar_mode {
+            CalendarMode::Month => s.calendar_month -= 1,
+            CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset -= 1,
+            CalendarMode::Agenda => s.calendar_month -= 1,
+            CalendarMode::Year => s.calendar_year -= 1,
+        },
+    ))
+    .child(
+        el().key("cal-today")
+            .role("button")
+            .label("今天")
+            .h(28.0)
+            .px(SPACE_MD)
+            .center()
+            .radius(RADIUS)
+            .hover(p.hover)
+            .press(p.press)
+            .on_press(|s: &mut State| {
+                s.calendar_month = 0;
+                s.calendar_week_offset = 0;
+                s.calendar_year = 0;
+                s.timeline_scroll = 7.0 * 48.0;
+                s.calendar_selected_day = Some(logic::day_start(logic::now_ms()));
+            })
+            .child(
+                text("今天")
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.muted),
+            ),
+    )
+    .child(widgets::icon_button_small(
+        p,
+        "cal-next",
+        &icons::CHEVRON_RIGHT,
+        "下一段",
+        false,
+        |s: &mut State| match s.calendar_mode {
+            CalendarMode::Month => s.calendar_month += 1,
+            CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset += 1,
+            CalendarMode::Agenda => s.calendar_month += 1,
+            CalendarMode::Year => s.calendar_year += 1,
+        },
+    ))
 }
 
 fn calendar_label(s: &State) -> String {
@@ -184,7 +186,7 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
             let week_no = (grid_start + Duration::days(week * 7)).iso_week().week();
             week_row = week_row.child(
                 text(format!("W{week_no:02}"))
-                    .font(theme::TEXT_MICRO)
+                    .font(theme::style(theme::TEXT_MICRO))
                     .color(p.faint)
                     .w(24.0),
             );
@@ -208,15 +210,25 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
         }
         grid = grid.child(week_row);
     }
-    col()
-        .key("cal-scroll")
+    row()
+        .key("cal-month-body")
+        .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
-        .padding(SPACE_LG)
-        .child(weekday_row)
-        .child(grid)
+        .child(
+            col()
+                .key("cal-scroll")
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .padding(SPACE_LG)
+                .child(weekday_row)
+                .child(grid),
+        )
+        .child(day_panel(s, p))
 }
 
 // ── 周 ──────────────────────────────────────────────────────────────────────
@@ -247,7 +259,7 @@ fn week_view(s: &State, p: &Palette) -> El {
             chips = chips.child(
                 text(format!("· {}", task.title))
                     .key(format!("cal-chip-{id}"))
-                    .font(theme::TEXT_MICRO)
+                    .font(theme::style(theme::TEXT_MICRO))
                     .color(if task.done { p.faint } else { p.ink })
                     .truncate()
                     .on_press(move |s: &mut State| s.open_detail(id)),
@@ -271,7 +283,7 @@ fn week_view(s: &State, p: &Palette) -> El {
                         .child(
                             col().gap(0.0).child(
                                 text(format!("{} {}", weekday, date.day()))
-                                    .font(theme::TEXT_CAPTION_MEDIUM)
+                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                                     .color(if date == today { p.accent } else { p.ink }),
                             ),
                         )
@@ -281,7 +293,7 @@ fn week_view(s: &State, p: &Palette) -> El {
                             } else {
                                 tasks.len().to_string()
                             })
-                            .font(theme::TEXT_MICRO)
+                            .font(theme::style(theme::TEXT_MICRO))
                             .color(p.faint),
                         ),
                 )
@@ -292,7 +304,7 @@ fn week_view(s: &State, p: &Palette) -> El {
                             .map(|(_, name)| name.clone())
                             .unwrap_or_default(),
                     )
-                    .font(theme::TEXT_MICRO)
+                    .font(theme::style(theme::TEXT_MICRO))
                     .color(p.warn),
                 )
                 .child(
@@ -306,14 +318,144 @@ fn week_view(s: &State, p: &Palette) -> El {
                 ),
         );
     }
-    col()
-        .key("cal-week-scroll")
+    row()
+        .key("cal-week-body")
+        .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
-        .padding(SPACE_LG)
-        .child(cols)
+        .child(
+            col()
+                .key("cal-week-scroll")
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .padding(SPACE_LG)
+                .child(cols),
+        )
+        .child(day_panel(s, p))
+}
+
+/// 日历右栏：选中日（未选中 = 今天）的任务清单；点击行打开详情、底部新建任务。
+///
+/// 与月历同一份 `tasks_by_day` 派生（日期口径跟随「按截止 / 按开始」），
+/// 与 GPUI `calendar_range_panel` 的「选中日」语义对齐；不另开浮层。
+fn day_panel(s: &State, p: &Palette) -> El {
+    let today_ms = logic::day_start(logic::now_ms());
+    let selected = s.calendar_selected_day.unwrap_or(today_ms);
+    let date = Local
+        .timestamp_millis_opt(selected)
+        .single()
+        .map(|dt| dt.date_naive())
+        .unwrap_or_else(|| Local::now().date_naive());
+    let by_day = tasks_by_day(s);
+    let tasks = by_day.get(&selected).map(|v| v.as_slice()).unwrap_or(&[]);
+    let weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        [date.weekday().num_days_from_monday() as usize];
+    let mut content = col().key("cal-day-panel-list").w_full().gap(2.0);
+    if tasks.is_empty() {
+        content = content.child(
+            text("这一天没有任务")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.faint)
+                .py(SPACE_MD),
+        );
+    }
+    for &idx in tasks.iter().take(200) {
+        let task = &s.task_refs[idx];
+        let id = task.id;
+        let done = task.done;
+        content = content.child(
+            row()
+                .key(format!("cal-day-task-{id}"))
+                .w_full()
+                .min_h(28.0)
+                .px(SPACE_XS)
+                .gap(SPACE_SM)
+                .center_y()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.open_detail(id))
+                .child(el().size(6.0, 6.0).radius(3.0).fill(if done {
+                    p.faint
+                } else {
+                    p.priority(task.priority)
+                }))
+                .child(
+                    text(task.title.clone())
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(if done { p.faint } else { p.ink })
+                        .grow(1.0)
+                        .truncate(),
+                ),
+        );
+    }
+    col()
+        .key("cal-day-panel")
+        .w(260.0)
+        .h_full()
+        .min_h(0.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            row()
+                .key("cal-day-panel-header")
+                .w_full()
+                .h(40.0)
+                .px(SPACE_LG)
+                .gap(SPACE_SM)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(
+                    text(format!(
+                        "{} 月 {} 日 · {}",
+                        date.month(),
+                        date.day(),
+                        weekday
+                    ))
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                    .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(widgets::count_pill(p, tasks.len())),
+        )
+        .child(
+            col()
+                .key("cal-day-panel-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(widgets::scroll_style(p))
+                .padding(SPACE_MD)
+                .child(content),
+        )
+        .child(
+            row()
+                .w_full()
+                .padding(SPACE_MD)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+                .child(
+                    el().key("cal-day-create")
+                        .role("button")
+                        .label("新建任务")
+                        .h(28.0)
+                        .grow(1.0)
+                        .center()
+                        .radius(RADIUS)
+                        .border(1.0, p.stroke)
+                        .fill(p.control)
+                        .hover(p.control_hover)
+                        .press(p.press)
+                        .on_press(move |s: &mut State| s.open_create_on_day(selected))
+                        .child(
+                            text("新建任务")
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.muted),
+                        ),
+                ),
+        )
 }
 
 // ── 时间轴 ──────────────────────────────────────────────────────────────────
@@ -349,11 +491,11 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                 .hover(p.hover)
                 .press(p.press)
                 .on_press(move |s: &mut State| s.set_calendar_span(span))
-                .child(text(label).font(theme::TEXT_MICRO).color(if active {
-                    p.on_accent
-                } else {
-                    p.muted
-                })),
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(if active { p.on_accent } else { p.muted }),
+                ),
         );
     }
     let span_row = row()
@@ -364,12 +506,16 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         .gap(SPACE_SM)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-        .child(text("跨度").font(theme::TEXT_MICRO).color(p.faint))
+        .child(
+            text("跨度")
+                .font(theme::style(theme::TEXT_MICRO))
+                .color(p.faint),
+        )
         .child(span_bar)
         .child(el().grow(1.0))
         .child(
             text("点击块打开详情 · 拖拽块体改期 · 拖底边改时长")
-                .font(theme::TEXT_MICRO)
+                .font(theme::style(theme::TEXT_MICRO))
                 .color(p.faint),
         );
 
@@ -402,7 +548,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
     for hour in 0..24 {
         time_col = time_col.child(
             text(format!("{hour:02}:00"))
-                .font(theme::TEXT_MICRO)
+                .font(theme::style(theme::TEXT_MICRO))
                 .color(p.faint)
                 .absolute(0.0, hour as f32 * HOUR_PX - 7.0),
         );
@@ -433,7 +579,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         column = column.child(
             col().absolute(0.0, 0.0).w_full().h(24.0).center().child(
                 text(format!("{} {}", weekday, date.day()))
-                    .font(theme::TEXT_MICRO)
+                    .font(theme::style(theme::TEXT_MICRO))
                     .color(if date == today { p.accent } else { p.muted }),
             ),
         );
@@ -483,7 +629,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     )
                     .child(
                         text(title.clone())
-                            .font(theme::TEXT_MICRO)
+                            .font(theme::style(theme::TEXT_MICRO))
                             .color(p.ink)
                             .truncate(),
                     )
@@ -587,7 +733,7 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         rows = rows.child(
             col().w_full().py(48.0).center().child(
                 text("本月没有排期任务")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.muted),
             ),
         );
@@ -639,14 +785,14 @@ fn agenda_day(s: &State, p: &Palette, day: i64, tasks: &[usize], today: NaiveDat
                 ))
                 .child(
                     text(task.title.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(if task.done { p.faint } else { p.ink })
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
                     text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.priority(task.priority)),
                 ),
         );
@@ -662,18 +808,18 @@ fn agenda_day(s: &State, p: &Palette, day: i64, tasks: &[usize], today: NaiveDat
                 .center_y()
                 .child(
                     text(format!("{} 月 {} 日", date.month(), date.day()))
-                        .font(theme::TEXT_SMALL_MEDIUM)
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                         .color(if date == today { p.accent } else { p.ink }),
                 )
                 .child(
                     text(if date == today { "今天" } else { "" })
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.accent),
                 )
                 .child(el().grow(1.0))
                 .child(
                     text(tasks.len().to_string())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         )
@@ -744,15 +890,17 @@ fn mini_month(
                     } else {
                         NONE
                     })
-                    .child(text(date.day().to_string()).font(theme::TEXT_MICRO).color(
-                        if date == today {
-                            p.on_accent
-                        } else if in_month {
-                            p.muted
-                        } else {
-                            p.faint
-                        },
-                    )),
+                    .child(
+                        text(date.day().to_string())
+                            .font(theme::style(theme::TEXT_MICRO))
+                            .color(if date == today {
+                                p.on_accent
+                            } else if in_month {
+                                p.muted
+                            } else {
+                                p.faint
+                            }),
+                    ),
             );
         }
         grid = grid.child(row_);
@@ -775,7 +923,7 @@ fn mini_month(
                 .center_y()
                 .child(
                     text(format!("{month} 月"))
-                        .font(theme::TEXT_CAPTION_MEDIUM)
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                         .color(p.ink),
                 )
                 .child(el().grow(1.0)),
@@ -804,7 +952,7 @@ fn day_cell(
         chips = chips.child(
             text(format!("· {}", task.title))
                 .key(format!("cal-chip-{id}"))
-                .font(theme::TEXT_MICRO)
+                .font(theme::style(theme::TEXT_MICRO))
                 .color(if task.done { p.faint } else { p.ink })
                 .truncate()
                 .on_press(move |s: &mut State| s.open_detail(id))
@@ -817,7 +965,7 @@ fn day_cell(
                         let cell_h = s.calendar_cell_h.max(1.0);
                         let days = (drag.dx / cell_w).round() as i64
                             + (drag.dy / cell_h).round() as i64 * 7;
-                        s.reschedule_task(id, days);
+                        s.reschedule_task_in_field(id, days);
                     },
                 ),
         );
@@ -825,7 +973,7 @@ fn day_cell(
     if tasks.len() > max_chips {
         chips = chips.child(
             text(format!("+{} 条", tasks.len() - max_chips))
-                .font(theme::TEXT_MICRO)
+                .font(theme::style(theme::TEXT_MICRO))
                 .color(p.faint),
         );
     }
@@ -833,6 +981,9 @@ fn day_cell(
         Some((is_holiday, name)) => (*is_holiday, name.as_str()),
         None => (false, ""),
     };
+    let day_ms = local_day_ms(date);
+    let today_ms = logic::day_start(logic::now_ms());
+    let selected = s.calendar_selected_day.unwrap_or(today_ms) == day_ms;
     col()
         .key(format!("cal-day-{}", date.num_days_from_ce()))
         .grow(1.0)
@@ -840,8 +991,24 @@ fn day_cell(
         .padding(SPACE_SM)
         .gap(2.0)
         .radius(RADIUS)
-        .border(1.0, if is_today { p.accent } else { p.stroke })
-        .fill(if is_today { p.accent_soft() } else { NONE })
+        .border(
+            1.0,
+            if selected {
+                p.stroke_strong
+            } else if is_today {
+                p.accent
+            } else {
+                p.stroke
+            },
+        )
+        .fill(if is_today {
+            p.accent_soft()
+        } else if selected {
+            p.hover
+        } else {
+            NONE
+        })
+        .on_press(move |s: &mut State| s.select_calendar_day(day_ms))
         .on_layout_tx(|s: &mut State, rect: [f32; 4], _: &mut rune::Tx| {
             s.calendar_cell_w = rect[2];
             s.calendar_cell_h = rect[3];
@@ -857,9 +1024,9 @@ fn day_cell(
                         .child(
                             text(date.day().to_string())
                                 .font(if is_today {
-                                    theme::TEXT_CAPTION_MEDIUM
+                                    theme::style(theme::TEXT_CAPTION_MEDIUM)
                                 } else {
-                                    theme::TEXT_CAPTION
+                                    theme::style(theme::TEXT_CAPTION)
                                 })
                                 .color(if is_today {
                                     p.accent
@@ -871,7 +1038,7 @@ fn day_cell(
                         )
                         .child(if s.calendar_lunar {
                             text(crate::lunar::day_sub_label(date).unwrap_or_default())
-                                .font(theme::TEXT_MICRO)
+                                .font(theme::style(theme::TEXT_MICRO))
                                 .color(if is_today { p.accent } else { p.faint })
                         } else {
                             el()
@@ -879,11 +1046,9 @@ fn day_cell(
                         .child(if holiday_name.is_empty() {
                             el()
                         } else {
-                            text(holiday_name).font(theme::TEXT_MICRO).color(if rest {
-                                p.warn
-                            } else {
-                                p.muted
-                            })
+                            text(holiday_name)
+                                .font(theme::style(theme::TEXT_MICRO))
+                                .color(if rest { p.warn } else { p.muted })
                         }),
                 )
                 .child(
@@ -892,7 +1057,7 @@ fn day_cell(
                     } else {
                         tasks.len().to_string()
                     })
-                    .font(theme::TEXT_MICRO)
+                    .font(theme::style(theme::TEXT_MICRO))
                     .color(p.faint),
                 ),
         )
@@ -910,10 +1075,11 @@ fn weekday_row(p: &Palette, week_start: u8, show_weeks: bool) -> El {
     }
     for name in weekday_names(week_start) {
         row_ = row_.child(
-            col()
-                .grow(1.0)
-                .center()
-                .child(text(name).font(theme::TEXT_CAPTION).color(p.faint)),
+            col().grow(1.0).center().child(
+                text(name)
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            ),
         );
     }
     row_
@@ -929,11 +1095,17 @@ fn weekday_names(week_start: u8) -> [&'static str; 7] {
 
 fn tasks_by_day(s: &State) -> std::collections::HashMap<i64, Vec<usize>> {
     let mut by_day: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
+    let field = s.calendar_date_field;
     for &idx in s.visible_task_indices() {
-        let Some(due) = s.task_refs[idx].due else {
+        let day = if field == 1 {
+            s.task_refs[idx].start
+        } else {
+            s.task_refs[idx].due
+        };
+        let Some(day) = day else {
             continue;
         };
-        by_day.entry(logic::day_start(due)).or_default().push(idx);
+        by_day.entry(logic::day_start(day)).or_default().push(idx);
     }
     by_day
 }

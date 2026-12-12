@@ -33,6 +33,9 @@ pub struct Prefs {
     pub calendar_show_weeks: Option<bool>,
     #[serde(default)]
     pub calendar_lunar: Option<bool>,
+    /// 日历日期口径：0 = 按截止 / 1 = 按开始（R8-4）。
+    #[serde(default)]
+    pub calendar_date_field: Option<u8>,
     /// 主窗口逻辑尺寸（关闭时最后一次定期落盘；位置由系统恢复）。
     #[serde(default)]
     pub window_width: Option<f32>,

@@ -331,7 +331,7 @@ mod tests {
             s.calendar_mode = crate::state::CalendarMode::Month;
         });
         rt.frame(0.0);
-        let (x, y) = rt.find("cal-mode-周").expect("week mode");
+        let (x, y) = rt.find("cal-mode-segment-opt-1").expect("week mode");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);
@@ -746,10 +746,10 @@ mod tests {
         rt.frame(0.0);
         for key in [
             "csv-import-modal",
-            "csv-preset-orbit",
-            "csv-preset-todoist",
-            "csv-preset-ticktick",
-            "csv-preset-ics",
+            "csv-preset-opt-0",
+            "csv-preset-opt-1",
+            "csv-preset-opt-2",
+            "csv-preset-opt-3",
             "csv-preview-stats",
             "csv-confirm",
             "csv-cancel",
@@ -1360,5 +1360,97 @@ mod tests {
         );
         assert!(crate::settings::load_placement(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 字号/字重五档：字号与行高同步缩放；仅常规字重跟随全局字重档，
+    /// 显式 MEDIUM/SEMIBOLD 保持绝对权重（与 CSS 显式 font-weight 覆盖根值同语义）。
+    #[test]
+    fn font_scale_and_weight_levels() {
+        let base = crate::theme::TEXT_UI; // 13 / 400 / lh 18.2
+        let large = crate::theme::scaled(base, 1.25, 400.0);
+        assert!((large.size - 16.25).abs() < 0.01);
+        assert!((large.line_height - 22.75).abs() < 0.01);
+        assert!((large.weight - 400.0).abs() < 0.01);
+
+        let thin = crate::theme::scaled(base, 1.0, 300.0);
+        assert!((thin.weight - 300.0).abs() < 0.01);
+
+        let semibold = crate::theme::scaled(crate::theme::TEXT_UI_SEMIBOLD, 1.0, 700.0);
+        assert!((semibold.weight - 600.0).abs() < 0.01);
+
+        assert_eq!(crate::theme::FONT_SIZE_SCALES[1], 1.0);
+        assert_eq!(crate::theme::FONT_WEIGHT_VALUES[1], 400.0);
+        assert_eq!(crate::theme::FONT_SIZE_LABELS.len(), 5);
+        assert_eq!(crate::theme::FONT_WEIGHT_LABELS.len(), 5);
+    }
+
+    /// 分段控件几何（Argus 口径）：选项宽 = 量宽 + 20 且下限 32；
+    /// 胶囊 x = 2 + 前缀宽 + 间距 - 1、宽 = 选项宽 + 2。
+    #[test]
+    fn segment_geometry_matches_argus() {
+        use crate::ui::widgets::{segment_option_width, segment_pill_rect};
+        assert!((segment_option_width(0.0) - 32.0).abs() < 0.01);
+        assert!((segment_option_width(46.0) - 66.0).abs() < 0.01);
+        let (x, w) = segment_pill_rect(&[66.0, 50.0, 80.0], 1);
+        assert!((x - 69.0).abs() < 0.01); // 2 + 66 + 2 - 1
+        assert!((w - 52.0).abs() < 0.01);
+        let (x0, _) = segment_pill_rect(&[66.0, 50.0], 0);
+        assert!((x0 - 1.0).abs() < 0.01); // 2 - 1
+    }
+
+    /// 提醒相对档：结束时优先、同刻去重；截止当天 09:00 与前三档按时间排序。
+    #[test]
+    fn reminder_presets_order_and_dedupe() {
+        use chrono::TimeZone as _;
+        let due = chrono::Local
+            .with_ymd_and_hms(2026, 12, 31, 15, 0, 0)
+            .single()
+            .expect("local due")
+            .timestamp_millis();
+        let presets = crate::logic::reminder_presets(Some(due), None, None);
+        assert_eq!(presets[0].0, "结束时");
+        assert!(
+            presets
+                .iter()
+                .any(|(label, _, _)| label == "截止当天 09:00")
+        );
+        assert!(
+            presets
+                .iter()
+                .any(|(label, _, at)| label == "截止前 1 小时" && *at == due - 3_600_000)
+        );
+
+        let nine = chrono::Local
+            .with_ymd_and_hms(2026, 12, 31, 9, 0, 0)
+            .single()
+            .expect("local nine")
+            .timestamp_millis();
+        let dedup = crate::logic::reminder_presets(Some(nine), None, None);
+        assert_eq!(dedup.iter().filter(|(_, _, at)| *at == nine).count(), 1);
+    }
+
+    /// 提醒条正文：普通/持续两档文案与持续间隔格式。
+    #[test]
+    fn due_toast_text_variants() {
+        let row = orbit_core::api::todo_api::DueReminderRow {
+            id: 1,
+            task_id: 2,
+            title: "写周报".to_string(),
+            remind_at: 0,
+            is_constant: 0,
+            constant_interval_ms: 300_000,
+        };
+        assert!(crate::logic::due_toast_text(&row).starts_with("待办提醒 · "));
+        let constant = orbit_core::api::todo_api::DueReminderRow {
+            is_constant: 1,
+            constant_interval_ms: 600_000,
+            ..row
+        };
+        let text = crate::logic::due_toast_text(&constant);
+        assert!(text.contains("持续提醒 · 每 10 分钟 · 完成后停止"));
+        assert_eq!(
+            crate::logic::format_constant_interval(3_600_000),
+            "每 1 小时"
+        );
     }
 }

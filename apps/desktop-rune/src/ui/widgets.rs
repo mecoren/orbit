@@ -22,7 +22,7 @@ pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
 /// 工具栏图标钮：32×32、圆角 4、图标 16；hover/press 走 `control_hover`/`press`。
 pub fn icon_button<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static Icon,
     name: &'static str,
     active: bool,
@@ -56,7 +56,7 @@ pub fn icon_button<S: 'static>(
 /// 标题栏 / 分段里的小图标钮：24×24。
 pub fn icon_button_small<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static Icon,
     name: &'static str,
     active: bool,
@@ -83,7 +83,7 @@ pub fn icon_button_small<S: 'static>(
 /// `control_edge`；hover `control_hover`、选中仅图标转强调色。
 pub fn toolbar_icon_button<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static Icon,
     name: &'static str,
     active: bool,
@@ -123,7 +123,7 @@ pub fn toolbar_icon_button<S: 'static>(
 #[allow(clippy::too_many_arguments)] // 原语：key/图标/文案/计数/选中/指示条/动作。
 pub fn nav_row_ex<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static Icon,
     name: impl Into<String>,
     count: Option<i64>,
@@ -162,7 +162,7 @@ pub fn nav_row_ex<S: 'static>(
     }
     r = r.child(icon(ic, ICON_MD).color(fg).group_scale(1.1)).child(
         text(name)
-            .font(crate::theme::TEXT_UI_MEDIUM)
+            .font(crate::theme::style(crate::theme::TEXT_UI_MEDIUM))
             .color(fg)
             .grow(1.0)
             .truncate(),
@@ -170,7 +170,7 @@ pub fn nav_row_ex<S: 'static>(
     if let Some(count) = count {
         r = r.child(
             text(count.to_string())
-                .font(crate::theme::TEXT_CAPTION)
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION))
                 .color(if active { p.accent } else { p.faint }),
         );
     }
@@ -180,7 +180,7 @@ pub fn nav_row_ex<S: 'static>(
 /// 兼容入口：默认在行内绘制指示条。
 pub fn nav_row<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     ic: &'static Icon,
     name: impl Into<String>,
     count: Option<i64>,
@@ -206,7 +206,7 @@ pub fn nav_section<S: 'static>(
         .justify_between()
         .child(
             text(name)
-                .font(crate::theme::TEXT_CAPTION_MEDIUM)
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
                 .color(p.faint),
         );
     if let Some((ic, help, f)) = action {
@@ -236,7 +236,7 @@ pub fn count_pill(p: &Palette, count: impl ToString) -> El {
         .fill(p.hover)
         .child(
             text(count.to_string())
-                .font(crate::theme::TEXT_CAPTION_MEDIUM)
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
                 .color(p.muted),
         )
 }
@@ -274,7 +274,7 @@ fn keycap(p: &Palette, label: impl Into<String>) -> El {
         .fill(p.control)
         .child(
             text(label.into())
-                .font(crate::theme::TEXT_XS)
+                .font(crate::theme::style(crate::theme::TEXT_XS))
                 .color(p.faint),
         )
 }
@@ -302,7 +302,7 @@ pub fn tag_chip(p: &Palette, name: impl Into<String>, dot: Option<Color>) -> El 
     }
     r.child(
         text(name.into())
-            .font(crate::theme::TEXT_CAPTION)
+            .font(crate::theme::style(crate::theme::TEXT_CAPTION))
             .color(p.muted),
     )
 }
@@ -314,12 +314,12 @@ pub fn status_figure(p: &Palette, name: impl Into<String>, value: impl ToString)
         .center_y()
         .child(
             text(name.into())
-                .font(crate::theme::TEXT_SMALL)
+                .font(crate::theme::style(crate::theme::TEXT_SMALL))
                 .color(p.faint),
         )
         .child(
             text(value.to_string())
-                .font(crate::theme::TEXT_SMALL)
+                .font(crate::theme::style(crate::theme::TEXT_SMALL))
                 .color(p.muted),
         )
 }
@@ -348,7 +348,7 @@ pub fn status_badge(p: &Palette, name: impl Into<String>, active: bool) -> El {
         .center()
         .child(
             text(name.into())
-                .font(crate::theme::TEXT_SMALL)
+                .font(crate::theme::style(crate::theme::TEXT_SMALL))
                 .color(if active { p.accent } else { p.muted }),
         )
 }
@@ -363,7 +363,7 @@ pub fn v_divider(p: &Palette) -> El {
 /// `ring` 默认取 `accent`，逾期行传 `danger`。
 pub fn checkbox<S: 'static>(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     checked: bool,
     name: impl Into<String>,
     ring: Option<Color>,
@@ -398,26 +398,129 @@ pub fn meta(p: &Palette, ic: &'static Icon, value: impl Into<String>) -> El {
         .child(icon(ic, 11.0).color(p.faint))
         .child(
             text(value.into())
-                .font(crate::theme::TEXT_CAPTION)
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION))
                 .color(p.faint),
         )
 }
 
-/// 环形加载指示：12 点圆环，按时间旋转并逐点衰减透明度（F19）。
+/// 分段控件（Argus `.segmented` 口径）：轨道 `layer` 底 + 1px `stroke`、6 圆角、
+/// 2 内边距 / 2 间距；选项高 26、圆角 4、13px，宽度 = 量宽 + 20（最小 32）；
+/// 选中是 `control_checked` 浮起胶囊（1px `stroke`），切换只动胶囊位置/宽度
+/// （250ms 弹簧，减少动效由 Rune 全局门控）。
+pub fn segmented<S: 'static>(
+    p: &Palette,
+    key: impl Into<String>,
+    labels: &[&str],
+    current: usize,
+    on_pick: impl Fn(&mut S, usize) + 'static,
+) -> El {
+    let key: String = key.into();
+    let on_pick = std::rc::Rc::new(on_pick);
+    let text_style = crate::theme::style(crate::theme::TEXT_UI);
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|label| {
+            let (measured, _) = rune::text::measure(label, &[], text_style, None);
+            segment_option_width(measured)
+        })
+        .collect();
+    let current = current.min(labels.len().saturating_sub(1));
+    let (pill_x, pill_w) = segment_pill_rect(&widths, current);
+    let mut track = row()
+        .key(key.clone())
+        .h(SEGMENT_HEIGHT)
+        .padding(SEGMENT_PAD)
+        .gap(SEGMENT_GAP)
+        .radius(RADIUS_MENU)
+        .border(1.0, p.stroke)
+        .fill(p.layer)
+        .child(
+            el().key(format!("{key}-pill"))
+                .absolute(pill_x, 1.0)
+                .size(pill_w, SEGMENT_HEIGHT - 2.0)
+                .radius(5.0)
+                .border(1.0, p.stroke)
+                .fill(p.control_checked)
+                .motion(rune::Spring::new(0.25, 0.0))
+                .a11y_hidden(),
+        );
+    for (index, label) in labels.iter().enumerate() {
+        let active = index == current;
+        let pick = on_pick.clone();
+        track = track.child(
+            el().key(format!("{key}-opt-{index}"))
+                .role("tab")
+                .label(*label)
+                .checked(active)
+                .focusable(true)
+                .h(SEGMENT_OPTION_HEIGHT)
+                .w(widths[index])
+                .center()
+                .radius(RADIUS)
+                .hover(if active { NONE } else { p.hover })
+                .press(p.press)
+                .on_press(move |s: &mut S| pick(s, index))
+                .child(
+                    text(*label)
+                        .font(text_style)
+                        .color(if active { p.ink } else { p.muted }),
+                ),
+        );
+    }
+    track
+}
+
+/// 分段控件几何：轨道高 / 选项高 / 内边距 / 间距（Argus 30/26/2/2）。
+pub const SEGMENT_HEIGHT: f32 = 30.0;
+pub const SEGMENT_OPTION_HEIGHT: f32 = 26.0;
+pub const SEGMENT_PAD: f32 = 2.0;
+pub const SEGMENT_GAP: f32 = 2.0;
+
+/// 选项宽 = 文本量宽 + 20（左右各 10），纯图标下限 32（GPUI `SegmentItem::width`）。
+pub fn segment_option_width(measured: f32) -> f32 {
+    (measured + SPACE_XXL).max(32.0)
+}
+
+/// 选中胶囊相对轨道左上角的 `(x, 宽)`：`pad + 前缀宽 + 间距 - 1`、
+/// 宽 = 选项宽 + 2（左右各外扩 1，Argus 浮起胶囊口径）。
+pub fn segment_pill_rect(widths: &[f32], selected: usize) -> (f32, f32) {
+    if widths.is_empty() {
+        return (SEGMENT_PAD - 1.0, 32.0);
+    }
+    let selected = selected.min(widths.len() - 1);
+    let prefix: f32 = widths[..selected].iter().sum::<f32>() + selected as f32 * SEGMENT_GAP;
+    let width = widths[selected] + 2.0;
+    (SEGMENT_PAD + prefix - 1.0, width)
+}
+
+/// 环形加载指示（Argus 口径）：36 点低透明轨道 + 90° 亮弧（12 点渐变），
+/// 整环按时间旋转（R8-7：替代旧的全环衰减点）。
 ///
 /// 调用方传单调秒（`State::anim_t`）；宿主在加载期应 `tx.request_poll()` 驱动。
 pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
-    let dots = 12usize;
-    let radius = size / 2.0 - 1.5;
     let mut ring = el().size(size, size);
-    let phase = (t * 1.6).rem_euclid(1.0);
-    for index in 0..dots {
-        let angle = index as f64 / dots as f64 * std::f64::consts::TAU;
-        let x = size / 2.0 + (angle.cos() as f32) * radius - 1.5;
-        let y = size / 2.0 + (angle.sin() as f32) * radius - 1.5;
-        let distance = (index as f64 / dots as f64 - phase).rem_euclid(1.0);
-        let alpha = 0.15 + 0.85 * (1.0 - distance) as f32;
-        ring = ring.child(el().absolute(x, y).size(3.0, 3.0).radius(1.5).fill(Color {
+    let radius = size / 2.0 - 1.25;
+    let center = size / 2.0;
+    let track_dots = 36usize;
+    for index in 0..track_dots {
+        let angle = index as f64 / track_dots as f64 * std::f64::consts::TAU;
+        let x = center + (angle.cos() as f32) * radius - 1.0;
+        let y = center + (angle.sin() as f32) * radius - 1.0;
+        ring = ring.child(el().absolute(x, y).size(2.0, 2.0).radius(1.0).fill(Color {
+            a: 0.12,
+            ..p.accent
+        }));
+    }
+    // 90° 弧 = 圆周的 1/4：12 个更密的点，头亮尾淡。
+    let phase = (t * 1.2).rem_euclid(1.0);
+    let arc_dots = 12usize;
+    for index in 0..arc_dots {
+        let arc = index as f64 / (arc_dots as f64 * 4.0);
+        let angle = (phase + arc) * std::f64::consts::TAU;
+        let x = center + (angle.cos() as f32) * radius - 1.25;
+        let y = center + (angle.sin() as f32) * radius - 1.25;
+        let alpha = 0.18 + 0.82 * (index as f32 / (arc_dots as f32 - 1.0));
+        ring = ring.child(el().absolute(x, y).size(2.5, 2.5).radius(1.25).fill(Color {
             a: alpha,
             ..p.accent
         }));
@@ -440,12 +543,12 @@ pub fn empty_state(
         .child(icon(ic, 36.0).color(p.faint))
         .child(
             text(title.into())
-                .font(crate::theme::TEXT_UI_SEMIBOLD)
+                .font(crate::theme::style(crate::theme::TEXT_UI_SEMIBOLD))
                 .color(p.ink),
         )
         .child(
             text(hint.into())
-                .font(crate::theme::TEXT_SMALL)
+                .font(crate::theme::style(crate::theme::TEXT_SMALL))
                 .color(p.muted)
                 .max_w(320.0)
                 .wrap(),

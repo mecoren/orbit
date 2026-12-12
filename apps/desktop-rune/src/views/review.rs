@@ -24,20 +24,20 @@ fn card_shell(width: f32) -> El {
 
 fn title(p: &Palette, label: impl Into<String>) -> El {
     text(label.into())
-        .font(theme::TEXT_20_SEMIBOLD)
+        .font(theme::style(theme::TEXT_20_SEMIBOLD))
         .color(p.ink)
 }
 
 fn hint(p: &Palette, label: impl Into<String>) -> El {
     text(label.into())
-        .font(theme::TEXT_SMALL)
+        .font(theme::style(theme::TEXT_SMALL))
         .color(p.muted)
         .wrap()
 }
 
 fn action(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     label: &'static str,
     primary: bool,
     f: impl Fn(&mut State) + 'static,
@@ -65,7 +65,7 @@ fn action(
         .on_press(f)
         .child(
             text(label)
-                .font(theme::TEXT_SMALL_MEDIUM)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                 .color(if primary { p.on_accent } else { p.muted }),
         )
 }
@@ -107,7 +107,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             } else {
                 "这一组已经处理完了。"
             })
-            .font(theme::TEXT_SMALL)
+            .font(theme::style(theme::TEXT_SMALL))
             .color(p.faint)
             .py(SPACE_LG),
         );
@@ -123,7 +123,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
             .child(
                 text(title_text.clone())
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.ink)
                     .grow(1.0)
                     .truncate(),
@@ -212,7 +212,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
                 .child(el().grow(1.0))
                 .child(
                     text(format!("{} / 3", step + 1))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         )
@@ -232,7 +232,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
     let card = if let Some(message) = &review.message {
         card.child(
             text(message.clone())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.muted),
         )
     } else {
@@ -262,7 +262,7 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
     if state.loading {
         body = body.child(
             text("正在生成今日排程…")
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.faint)
                 .py(SPACE_LG),
         );
@@ -270,7 +270,7 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
     if let Some(message) = &state.message {
         body = body.child(
             text(message.clone())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.danger)
                 .wrap(),
         );
@@ -286,12 +286,12 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
                         "可排 {} 分钟 · 候选 {} 分钟",
                         plan.capacity_minutes, plan.load_minutes
                     ))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted),
                 )
                 .child(if plan.overloaded {
                     text("候选超出剩余容量")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.warn)
                 } else {
                     el()
@@ -332,20 +332,20 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
                             clock_label(slot.start_ms),
                             clock_label(slot.end_ms)
                         ))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .w(90.0),
                     )
                     .child(
                         text(slot.title.clone())
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(p.ink)
                             .grow(1.0)
                             .truncate(),
                     )
                     .child(
                         text(slot.reason.clone())
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.muted)
                             .max_w(150.0)
                             .truncate(),
@@ -355,7 +355,7 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
         if plan.slots.is_empty() {
             slots = slots.child(
                 text("今天没有可排程的任务：先给任务加时长或截止日期。")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.faint)
                     .py(SPACE_MD),
             );
@@ -380,14 +380,14 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
                         .center_y()
                         .child(
                             text(row_data.title.clone())
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.muted)
                                 .grow(1.0)
                                 .truncate(),
                         )
                         .child(
                             text(row_data.reason.clone())
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 );
@@ -397,7 +397,11 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
                     .key("plan-unscheduled-card")
                     .w_full()
                     .gap(SPACE_XS)
-                    .child(text("未排入").font(theme::TEXT_CAPTION).color(p.faint))
+                    .child(
+                        text("未排入")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    )
                     .child(unscheduled),
             );
         }
@@ -411,7 +415,7 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
                 .child(el().grow(1.0))
                 .child(
                     text("应用会写入「我的一天」与开始时间")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         )
@@ -454,7 +458,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
             state.handled,
             state.skipped
         ))
-        .font(theme::TEXT_CAPTION)
+        .font(theme::style(theme::TEXT_CAPTION))
         .color(p.faint),
     );
     match current {
@@ -462,7 +466,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
             body = body
                 .child(
                     text(task.title.clone())
-                        .font(theme::TEXT_DETAIL_TITLE)
+                        .font(theme::style(theme::TEXT_DETAIL_TITLE))
                         .color(p.ink)
                         .wrap(),
                 )
@@ -471,7 +475,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
                         Some(due) => format!("截止 {}", logic::format_local_datetime(due)),
                         None => "未设置截止日期".to_string(),
                     })
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted),
                 );
             if state.picking_project {
@@ -501,7 +505,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
                                 )
                                 .child(
                                     text(project.title.clone())
-                                        .font(theme::TEXT_SMALL)
+                                        .font(theme::style(theme::TEXT_SMALL))
                                         .color(p.ink)
                                         .grow(1.0)
                                         .truncate(),
@@ -547,7 +551,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
         None => {
             body = body.child(
                 text("收件箱已清空：没有未分组的未完成任务。")
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.faint)
                     .py(SPACE_LG),
             );
@@ -556,7 +560,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
     if let Some(message) = &state.message {
         body = body.child(
             text(message.clone())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.danger),
         );
     }

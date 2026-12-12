@@ -360,8 +360,11 @@ pub fn render(input: &str, p: &Palette, base_size: f32) -> El {
                     line = line.child(md_checkbox(p, done));
                 } else {
                     line = line.child(
-                        el().w(16.0)
-                            .child(text(marker).font(theme::TEXT_XS).color(p.muted)),
+                        el().w(16.0).child(
+                            text(marker)
+                                .font(theme::style(theme::TEXT_XS))
+                                .color(p.muted),
+                        ),
                     );
                 }
                 line.child(el().grow(1.0).min_w(0.0).child(styled_line(

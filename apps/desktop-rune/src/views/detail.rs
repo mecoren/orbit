@@ -57,7 +57,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 .plain()
                 .width(Some(160.0))
                 .height(32.0)
-                .text_style(theme::TEXT_DETAIL_TITLE)
+                .text_style(theme::style(theme::TEXT_DETAIL_TITLE))
                 .on_edit(|s: &mut State| &mut s.detail_title)
                 .on_submit(|s: &mut State, _| s.save_detail())
                 .on_blur(|s: &mut State, _| s.save_detail())
@@ -112,7 +112,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(relations_section(s, p, kit))
         .child(subtasks_section(s, p, detail, kit))
         .child(reminders_section(s, p, detail, kit))
-        .child(attachments_section(p, s.detail_data.as_ref()))
+        .child(attachments_section(s, p))
         .child(comments_section(s, p, detail, kit))
         .child(activity_section(s, p, s.detail_data.as_ref()));
 
@@ -159,13 +159,15 @@ fn loading_panel(s: &State, p: &Palette, loading: bool) -> El {
         .gap(SPACE_MD)
         .center();
     if loading {
-        panel = panel
-            .child(widgets::ring_spinner(p, s.anim_t, 22.0))
-            .child(text("正在装载详情…").font(theme::TEXT_SMALL).color(p.faint));
+        panel = panel.child(widgets::ring_spinner(p, s.anim_t, 22.0)).child(
+            text("正在装载详情…")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.faint),
+        );
     } else {
         panel = panel.child(
             text("选择一条任务查看详情")
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.faint),
         );
     }
@@ -423,13 +425,13 @@ fn properties(
         box_ = box_.child(list);
     }
     if s.detail_repeat_open {
-        box_ = box_.child(repeat_editor(s, p));
+        box_ = box_.child(repeat_editor(s, p, kit));
     }
     box_
 }
 
 /// 结构化重复编辑器：6 档模式 + 间隔 + 每周星期选择。
-fn repeat_editor(s: &State, p: &Palette) -> El {
+fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
     let mode = s.repeat_draft_mode.clamp(0, 5);
     let modes = ["无", "每天", "每周", "工作日", "每月", "每年"];
     let mut segment = row().key("repeat-mode").w_full().gap(2.0);
@@ -450,7 +452,7 @@ fn repeat_editor(s: &State, p: &Palette) -> El {
                 .on_press(move |s: &mut State| s.set_repeat_draft_mode(value))
                 .child(
                     text(label.to_string())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(if active { p.on_accent } else { p.muted }),
                 ),
         );
@@ -461,7 +463,7 @@ fn repeat_editor(s: &State, p: &Palette) -> El {
         .gap(SPACE_SM)
         .pt(SPACE_SM)
         .child(segment);
-    if mode == 2 || mode == 3 {
+    if mode == 2 || mode == 3 || (mode == 4 && s.repeat_draft_month_mode == 1) {
         let mut weekdays = row().key("repeat-weekdays").w_full().gap(2.0);
         for (bit, label) in ["一", "二", "三", "四", "五", "六", "日"]
             .iter()
@@ -481,12 +483,48 @@ fn repeat_editor(s: &State, p: &Palette) -> El {
                     .on_press(move |s: &mut State| s.toggle_repeat_weekday(bit as i32))
                     .child(
                         text(label.to_string())
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(if active { p.accent } else { p.muted }),
                     ),
             );
         }
         editor = editor.child(weekdays);
+    }
+    if mode == 4 {
+        editor = editor.child(
+            row()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("每月")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted),
+                )
+                .child(widgets::segmented(
+                    p,
+                    "repeat-month-mode",
+                    &["按日号", "按第 N 个周X"],
+                    s.repeat_draft_month_mode as usize,
+                    |s: &mut State, index| s.set_repeat_month_mode(index as i32),
+                )),
+        );
+        if s.repeat_draft_month_mode == 1 {
+            let nth_index = (s.repeat_draft_nth_week.clamp(1, 6) - 1) as usize;
+            editor = editor.child(widgets::segmented(
+                p,
+                "repeat-nth",
+                &[
+                    "第 1 个",
+                    "第 2 个",
+                    "第 3 个",
+                    "第 4 个",
+                    "第 5 个",
+                    "最后一个",
+                ],
+                nth_index,
+                |s: &mut State, index| s.set_repeat_nth_week(index as i32 + 1),
+            ));
+        }
     }
     if mode != 0 {
         editor = editor
@@ -494,13 +532,17 @@ fn repeat_editor(s: &State, p: &Palette) -> El {
                 row()
                     .gap(SPACE_SM)
                     .center_y()
-                    .child(text("每").font(theme::TEXT_CAPTION).color(p.muted))
+                    .child(
+                        text("每")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    )
                     .child(small_action(p, "repeat-minus", "−", |s: &mut State| {
                         s.adjust_repeat_after(-1)
                     }))
                     .child(
                         text(s.repeat_draft_after.to_string())
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(p.ink)
                             .w(28.0),
                     )
@@ -514,25 +556,111 @@ fn repeat_editor(s: &State, p: &Palette) -> El {
                             4 => "个月",
                             _ => "年",
                         })
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.muted),
                     ),
             )
+            // 按完成日推进（when done）：未完成时从完成当天起算下一次。
+            .child({
+                let active = s.repeat_draft_from_done;
+                row().gap(SPACE_SM).center_y().child(
+                    el().key("repeat-from-done")
+                        .role("button")
+                        .label("按完成日推进")
+                        .checked(active)
+                        .h(22.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .border(1.0, if active { p.accent } else { p.stroke })
+                        .fill(if active { p.accent_soft() } else { p.control })
+                        .hover(p.hover)
+                        .press(p.press)
+                        .on_press(|s: &mut State| s.toggle_repeat_from_done())
+                        .child(
+                            text("按完成日推进")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(if active { p.accent } else { p.muted }),
+                        ),
+                )
+            })
             .child(
                 row()
+                    .key("repeat-end")
                     .gap(SPACE_SM)
-                    .justify_end()
-                    .child(small_action(p, "repeat-off", "清除", |s: &mut State| {
-                        s.set_repeat_draft_mode(0);
-                        s.save_repeat_draft();
-                    }))
-                    .child(small_action(
+                    .center_y()
+                    .child(
+                        text("结束")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    )
+                    .child(widgets::segmented(
                         p,
-                        "repeat-save",
-                        "保存重复",
-                        |s: &mut State| s.save_repeat_draft(),
+                        "repeat-end-type",
+                        &["永不", "按日期", "按次数"],
+                        s.repeat_draft_end_type.clamp(0, 2) as usize,
+                        |s: &mut State, index| s.set_repeat_end_type(index as i32),
                     )),
             );
+        match s.repeat_draft_end_type {
+            1 => {
+                editor = editor.child(
+                    TextInput::new(&s.repeat_end_input)
+                        .placeholder("结束日期，如 2027-01-31")
+                        .plain()
+                        .width(None)
+                        .height(24.0)
+                        .on_edit(|s: &mut State| &mut s.repeat_end_input)
+                        .on_submit(|s: &mut State, _| s.save_repeat_draft())
+                        .build(kit),
+                );
+            }
+            2 => {
+                editor = editor.child(
+                    row()
+                        .gap(SPACE_SM)
+                        .center_y()
+                        .child(
+                            text("再重复")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.muted),
+                        )
+                        .child(small_action(p, "repeat-end-minus", "−", |s| {
+                            s.adjust_repeat_end_param(-1)
+                        }))
+                        .child(
+                            text(s.repeat_draft_end_param.max(1).to_string())
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.ink)
+                                .w(28.0),
+                        )
+                        .child(small_action(p, "repeat-end-plus", "＋", |s| {
+                            s.adjust_repeat_end_param(1)
+                        }))
+                        .child(
+                            text("次")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.muted),
+                        ),
+                );
+            }
+            _ => {}
+        }
+        editor = editor.child(
+            row()
+                .gap(SPACE_SM)
+                .justify_end()
+                .child(small_action(p, "repeat-off", "清除", |s: &mut State| {
+                    s.set_repeat_draft_mode(0);
+                    s.save_repeat_draft();
+                }))
+                .child(small_action(
+                    p,
+                    "repeat-save",
+                    "保存重复",
+                    |s: &mut State| s.save_repeat_draft(),
+                )),
+        );
     } else {
         editor = editor.child(row().justify_end().child(small_action(
             p,
@@ -575,7 +703,7 @@ fn project_pick_row(
         })
         .child(
             text(title.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(if active { p.accent } else { p.muted })
                 .grow(1.0)
                 .truncate(),
@@ -637,7 +765,11 @@ fn labels_section(
 ) -> El {
     let mut attached = row().w_full().gap(SPACE_XS);
     if detail.labels.is_empty() {
-        attached = attached.child(text("暂无标签").font(theme::TEXT_XS).color(p.faint));
+        attached = attached.child(
+            text("暂无标签")
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.faint),
+        );
     }
     for item in &detail.labels {
         let label_id = item.label.id;
@@ -655,7 +787,7 @@ fn labels_section(
                 .child(el().size(6.0, 6.0).radius(3.0).fill(color))
                 .child(
                     text(item.label.title.clone())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.muted),
                 )
                 .child(icon(&icons::X, 10.0).color(p.faint)),
@@ -739,7 +871,7 @@ fn labels_section(
                     )
                     .child(
                         text(label.title.clone())
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(if on { p.accent } else { p.muted })
                             .grow(1.0),
                     ),
@@ -760,7 +892,7 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
     if data.relations.is_empty() {
         rows = rows.child(
             text("无关联任务")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .pl(SPACE_XS),
         );
@@ -793,7 +925,12 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                         .h(22.0)
                         .center_y()
                         .on_press(move |s: &mut State| s.open_detail(open_id))
-                        .child(text(title).font(theme::TEXT_SMALL).color(p.ink).truncate()),
+                        .child(
+                            text(title)
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.ink)
+                                .truncate(),
+                        ),
                 )
                 .child(widgets::icon_button_small(
                     p,
@@ -838,7 +975,7 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                     .on_press(move |s: &mut State| s.add_relation(id))
                     .child(
                         text(title)
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(p.muted)
                             .truncate(),
                     ),
@@ -877,7 +1014,7 @@ fn subtasks_section(
                 ))
                 .child(
                     text(item.title.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(if is_done { p.faint } else { p.ink })
                         .grow(1.0)
                         .truncate(),
@@ -895,7 +1032,7 @@ fn subtasks_section(
     if detail.subtasks.is_empty() {
         list = list.child(
             text("暂无子任务")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .pl(SPACE_XS),
         );
@@ -907,7 +1044,7 @@ fn subtasks_section(
         .child(section_title(p, &icons::LIST_TODO, "子任务", None))
         .child(
             text(format!("{done}/{}", detail.subtasks.len()))
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
         .child(list)
@@ -933,6 +1070,7 @@ fn reminders_section(
     let mut list = col().key("detail-reminders").w_full().gap(2.0);
     for item in &detail.reminders {
         let id = item.id;
+        let constant = item.is_constant != 0;
         list = list.child(
             row()
                 .key(format!("detail-reminder-{id}"))
@@ -944,15 +1082,33 @@ fn reminders_section(
                 .child(icon(&icons::BELL, ICON_XS).color(p.warn))
                 .child(
                     text(logic::format_relative(item.remind_at, now))
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.ink),
                 )
                 .child(
-                    text(logic::format_local_datetime(item.remind_at))
-                        .font(theme::TEXT_CAPTION)
-                        .color(p.faint)
-                        .grow(1.0),
+                    text(if constant {
+                        format!(
+                            "{} · {}",
+                            logic::format_local_datetime(item.remind_at),
+                            logic::format_constant_interval(item.constant_interval_ms)
+                        )
+                    } else {
+                        logic::format_local_datetime(item.remind_at)
+                    })
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(if constant { p.accent } else { p.faint })
+                    .grow(1.0),
                 )
+                .child(widgets::icon_button_small(
+                    p,
+                    format!("reminder-edit-{id}"),
+                    &icons::SQUARE_PEN,
+                    "编辑提醒",
+                    s.reminder_edit_id == Some(id),
+                    move |s: &mut State| {
+                        s.open_reminder_editor(id, item_remind_at(s, id), constant, interval(s, id))
+                    },
+                ))
                 .child(widgets::icon_button_small(
                     p,
                     format!("reminder-del-{id}"),
@@ -962,16 +1118,56 @@ fn reminders_section(
                     move |s: &mut State| s.delete_reminder(id),
                 )),
         );
+        if s.reminder_edit_id == Some(id) {
+            list = list.child(reminder_inline_editor(s, p, kit));
+        }
     }
     if detail.reminders.is_empty() {
         list = list.child(
             text("无提醒")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .pl(SPACE_XS),
         );
     }
-    col()
+    // 相对截止档：结束时 / 截止当天 09:00 / 截止前 1h·30m·15m（同刻去重，Argus 口径）。
+    let presets = logic::reminder_presets(
+        detail.task.due_date,
+        detail.task.start_date,
+        detail.task.duration_minutes,
+    );
+    let mut relative = col().key("detail-reminder-relative").w_full().gap(SPACE_XS);
+    for chunk in presets.chunks(2) {
+        let mut line = row().w_full().gap(SPACE_XS);
+        for (index, (label, time, at)) in chunk.iter().enumerate() {
+            let label = match time {
+                Some(hm) => format!("{label} {hm}"),
+                None => label.clone(),
+            };
+            let at = *at;
+            line = line.child(
+                el().key(format!("remind-rel-{index}-{at}"))
+                    .role("button")
+                    .label(label.clone())
+                    .h(22.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .border(1.0, p.stroke)
+                    .fill(p.control)
+                    .hover(p.control_hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| s.add_reminder_at(at))
+                    .child(
+                        text(label)
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    ),
+            );
+        }
+        relative = relative.child(line);
+    }
+    let mut section = col()
         .key("detail-reminders-section")
         .w_full()
         .gap(SPACE_SM)
@@ -1004,16 +1200,142 @@ fn reminders_section(
                 .child(small_action(p, "remind-3d", "3 天后", |s| {
                     s.add_reminder_preset(3)
                 })),
-        )
+        );
+    if !presets.is_empty() {
+        section = section.child(relative);
+    }
+    section
 }
 
-fn attachments_section(p: &Palette, data: Option<&DetailData>) -> El {
+/// 提醒行内编辑：时间草稿 + 持续提醒开关 + 间隔档（1/5/10/15/30/60 分钟）。
+fn reminder_inline_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
+    const INTERVAL_MINUTES: [i64; 6] = [1, 5, 10, 15, 30, 60];
+    let mut editor = col()
+        .key("reminder-editor")
+        .w_full()
+        .gap(SPACE_XS)
+        .pl(SPACE_LG)
+        .child(
+            TextInput::new(&s.reminder_edit_input)
+                .placeholder("提醒时间 YYYY-MM-DD HH:mm")
+                .plain()
+                .width(None)
+                .height(24.0)
+                .on_edit(|s: &mut State| &mut s.reminder_edit_input)
+                .on_submit(|s: &mut State, _| s.save_reminder_editor())
+                .build(kit),
+        )
+        .child({
+            let active = s.reminder_constant;
+            row().gap(SPACE_SM).center_y().child(
+                el().key("reminder-constant")
+                    .role("button")
+                    .label("持续提醒")
+                    .checked(active)
+                    .h(22.0)
+                    .px(SPACE_MD)
+                    .center()
+                    .radius(RADIUS)
+                    .border(1.0, if active { p.accent } else { p.stroke })
+                    .fill(if active { p.accent_soft() } else { p.control })
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| s.set_reminder_constant(!active))
+                    .child(
+                        text("持续提醒")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(if active { p.accent } else { p.muted }),
+                    ),
+            )
+        });
+    if s.reminder_constant {
+        let current = s.reminder_interval_min;
+        let index = INTERVAL_MINUTES
+            .iter()
+            .position(|minutes| *minutes == current)
+            .unwrap_or(1);
+        editor = editor.child(
+            row()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(widgets::segmented(
+                    p,
+                    "reminder-interval",
+                    &["1", "5", "10", "15", "30", "60"],
+                    index,
+                    |s: &mut State, index| s.set_reminder_interval(INTERVAL_MINUTES[index]),
+                ))
+                .child(
+                    text("分钟")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted),
+                ),
+        );
+    }
+    editor.child(
+        row()
+            .justify_end()
+            .gap(SPACE_SM)
+            .child(small_action(
+                p,
+                "reminder-cancel",
+                "取消",
+                |s: &mut State| s.cancel_reminder_editor(),
+            ))
+            .child(small_action(
+                p,
+                "reminder-save",
+                "保存",
+                |s: &mut State| s.save_reminder_editor(),
+            )),
+    )
+}
+
+/// 行内编辑打开时取该提醒的当前时刻（避免闭包借用已借出的 list 数据）。
+fn item_remind_at(s: &State, id: i64) -> i64 {
+    s.detail_data
+        .as_ref()
+        .and_then(|d| d.detail.as_ref())
+        .and_then(|d| d.reminders.iter().find(|row| row.id == id))
+        .map(|row| row.remind_at)
+        .unwrap_or_else(logic::now_ms)
+}
+
+/// 行内编辑打开时取该提醒的持续间隔（分钟）。
+fn interval(s: &State, id: i64) -> i64 {
+    s.detail_data
+        .as_ref()
+        .and_then(|d| d.detail.as_ref())
+        .and_then(|d| d.reminders.iter().find(|row| row.id == id))
+        .map(|row| (row.constant_interval_ms / 60_000).clamp(1, 60))
+        .unwrap_or(5)
+}
+
+fn attachments_section(s: &State, p: &Palette) -> El {
     let mut list = col().key("detail-attachments").w_full().gap(2.0);
-    let attachments = data.map(|d| d.attachments.as_slice()).unwrap_or(&[]);
+    let attachments = s
+        .detail_data
+        .as_ref()
+        .map(|d| d.attachments.as_slice())
+        .unwrap_or(&[]);
     for item in attachments {
         let link_id = item.link_id;
         let hash = item.hash.clone();
         let name = item.original_name.clone();
+        let is_image = item.mime_type.starts_with("image/");
+        let preview_hash = hash.clone();
+        let preview_name = name.clone();
+        // 图片附件：本地已解码时画 22×22 缩略图，点开 lightbox；否则沿用文件行。
+        let leading = s
+            .attachment_thumbs
+            .get(&hash)
+            .filter(|_| is_image && item.is_local_cached != 0)
+            .map(|image| {
+                el().size(22.0, 22.0)
+                    .radius(RADIUS)
+                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
+            })
+            .unwrap_or_else(|| icon(&icons::PAPERCLIP, ICON_XS).color(p.muted));
         list = list.child(
             row()
                 .key(format!("detail-attachment-{link_id}"))
@@ -1024,18 +1346,24 @@ fn attachments_section(p: &Palette, data: Option<&DetailData>) -> El {
                 .center_y()
                 .radius(RADIUS)
                 .hover(p.hover)
-                .on_press(move |s: &mut State| s.open_attachment(hash.clone(), name.clone()))
-                .child(icon(&icons::PAPERCLIP, ICON_XS).color(p.muted))
+                .on_press(move |s: &mut State| {
+                    if is_image && s.attachment_thumbs.contains_key(&hash) {
+                        s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
+                    } else {
+                        s.open_attachment(hash.clone(), name.clone());
+                    }
+                })
+                .child(leading)
                 .child(
                     text(item.original_name.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.ink)
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
                     text(format_bytes(item.size_bytes))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 )
                 .child(widgets::icon_button_small(
@@ -1051,7 +1379,7 @@ fn attachments_section(p: &Palette, data: Option<&DetailData>) -> El {
     if attachments.is_empty() {
         list = list.child(
             text("把文件拖到详情面板即可添加附件")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .pl(SPACE_XS),
         );
@@ -1088,7 +1416,11 @@ fn attachments_section(p: &Palette, data: Option<&DetailData>) -> El {
                             },
                         );
                     })
-                    .child(text("添加附件").font(theme::TEXT_CAPTION).color(p.muted)),
+                    .child(
+                        text("添加附件")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    ),
             ),
         )
 }
@@ -1116,13 +1448,13 @@ fn comments_section(
                         .gap(2.0)
                         .child(
                             text(item.content.clone())
-                                .font(theme::TEXT_SMALL)
+                                .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.ink)
                                 .wrap(),
                         )
                         .child(
                             text(logic::format_relative(item.created_at, now))
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 )
@@ -1139,7 +1471,7 @@ fn comments_section(
     if detail.comments.is_empty() {
         list = list.child(
             text("暂无评论")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .pl(SPACE_XS),
         );
@@ -1176,20 +1508,24 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
                 .center_y()
                 .child(
                     text(activity_label(&item.action))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.muted)
                         .w(72.0),
                 )
                 .child(
                     text(logic::format_relative(item.created_at, now))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .grow(1.0),
                 ),
         );
     }
     if rows.is_empty() {
-        list = list.child(text("暂无活动记录").font(theme::TEXT_XS).color(p.faint));
+        list = list.child(
+            text("暂无活动记录")
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.faint),
+        );
     }
     let has_more = rows.len() as i64 >= s.detail_activity_limit;
     let mut section = col()
@@ -1209,7 +1545,7 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
                 .on_press(|s: &mut State| s.load_more_activity())
                 .child(
                     text("加载更多活动")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.accent),
                 ),
         );
@@ -1250,7 +1586,12 @@ fn prop_row(
         .gap(SPACE_SM)
         .center_y()
         .child(icon(ic, ICON_XS).color(p.muted))
-        .child(text(label).font(theme::TEXT_XS).color(p.muted).w(40.0))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.muted)
+                .w(40.0),
+        )
         .child(
             el().key(format!("prop-value-{label}"))
                 .h(26.0)
@@ -1261,7 +1602,7 @@ fn prop_row(
                 .on_press(on_press)
                 .child(
                     text(value.to_string())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(value_color)
                         .truncate(),
                 ),
@@ -1284,7 +1625,11 @@ fn small_action(
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted),
+        )
 }
 
 #[allow(clippy::type_complexity)] // 原语签名：标题按钮（key/文案/动作）
@@ -1300,7 +1645,11 @@ fn section_title(
         .gap(SPACE_SM)
         .center_y()
         .child(icon(ic, ICON_SM).color(p.muted))
-        .child(text(label).font(theme::TEXT_SMALL_MEDIUM).color(p.muted))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.muted),
+        )
         .child(el().grow(1.0));
     if let Some((key, text_label, f)) = action {
         r = r.child(
@@ -1313,7 +1662,11 @@ fn section_title(
                 .radius(RADIUS)
                 .hover(p.hover)
                 .on_press(f)
-                .child(text(text_label).font(theme::TEXT_CAPTION).color(p.faint)),
+                .child(
+                    text(text_label)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                ),
         );
     }
     r

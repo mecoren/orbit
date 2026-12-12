@@ -69,6 +69,79 @@ pub const FAMILY_UI: &str = "Segoe UI Variable Text, Microsoft YaHei UI, Segoe U
 /// 等宽字体族（编号/时间/指标）。
 pub const FAMILY_MONO: &str = "Cascadia Mono, Consolas, Microsoft YaHei UI";
 
+// ── 字号 / 字重档（设置页「外观」；与 Tauri `lib/theme.ts` 同口径）──────────────
+
+/// 字号五档缩放（0=小 … 4=超大；默认 1=标准）。
+pub const FONT_SIZE_SCALES: [f32; 5] = [0.875, 1.0, 1.125, 1.25, 1.375];
+/// 字号档位文案（设置页与测试共用）。
+pub const FONT_SIZE_LABELS: [&str; 5] = ["小", "标准", "大", "特大", "超大"];
+/// 字重五档（0=细 … 4=粗体；默认 1=常规）。
+pub const FONT_WEIGHT_VALUES: [f32; 5] = [300.0, 400.0, 500.0, 600.0, 700.0];
+/// 字重档位文案。
+pub const FONT_WEIGHT_LABELS: [&str; 5] = ["细", "常规", "中等", "半粗", "粗体"];
+
+static FONT_SCALE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0f32
+static FONT_WEIGHT_LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn set_font_scale(scale: f32) {
+    let scale = if scale.is_finite() {
+        scale.clamp(FONT_SIZE_SCALES[0], FONT_SIZE_SCALES[4])
+    } else {
+        1.0
+    };
+    FONT_SCALE_BITS.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn font_scale() -> f32 {
+    f32::from_bits(FONT_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// 字重档位（0..=4）；越界夹到 0..=4。
+pub fn set_font_weight_level(level: u32) {
+    FONT_WEIGHT_LEVEL.store(level.min(4), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn font_weight_level() -> u32 {
+    FONT_WEIGHT_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 当前档位对应的裸文字字重（与 Tauri `<html>` 内联 font-weight 同语义）。
+pub fn body_weight() -> f32 {
+    FONT_WEIGHT_VALUES[font_weight_level() as usize]
+}
+
+/// 按当前全局档位缩放文本样式（字号/行高乘倍率；**仅常规字重**跟随字重档，
+/// MEDIUM/SEMIBOLD 等显式字重保持绝对值，与 CSS 显式 `font-weight` 覆盖根值一致）。
+pub fn style(base: TextStyle) -> TextStyle {
+    scaled(base, font_scale(), body_weight())
+}
+
+/// `style` 的纯函数内核（测试注入固定档位，不碰全局原子量）。
+pub fn scaled(base: TextStyle, scale: f32, level_weight: f32) -> TextStyle {
+    let scale = if scale.is_finite() {
+        scale.max(0.1)
+    } else {
+        1.0
+    };
+    let is_default_weight = (base.weight - WEIGHT_NORMAL).abs() < 0.5;
+    TextStyle {
+        size: base.size * scale,
+        weight: if is_default_weight {
+            level_weight
+        } else {
+            base.weight
+        },
+        line_height: if base.line_height > 0.0 {
+            base.line_height * scale
+        } else {
+            0.0
+        },
+        tracking: base.tracking * scale,
+        ..base
+    }
+}
+
 // 字号档（与 ui/tokens 同值，独立成常量便于 TextStyle 组合）。
 pub const FONT_CAPTION: f32 = 10.0;
 pub const FONT_TINY: f32 = 11.0;

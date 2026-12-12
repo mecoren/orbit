@@ -1666,6 +1666,118 @@ pub fn format_local_datetime(ms: i64) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
+/// 本地日期串（`YYYY-MM-DD`；重复结束日期草稿用）。
+pub fn format_local_date(ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "—".to_string())
+}
+
+/// 解析 `YYYY-MM-DD`（本地零点毫秒）；供重复结束日期等纯日期输入。
+pub fn parse_local_date(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let date = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+    let dt = date.and_hms_opt(0, 0, 0)?;
+    Local
+        .from_local_datetime(&dt)
+        .single()
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// 时:分（提醒条正文；与 GPUI `fmt_time` 同口径）。
+pub fn format_hm(ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|dt| dt.format("%H:%M").to_string())
+        .unwrap_or_else(|| "—".to_string())
+}
+
+/// 提醒条正文：普通提醒「待办提醒 · HH:MM」；持续提醒附间隔与完成停止语义。
+pub fn due_toast_text(row: &orbit_core::api::todo_api::DueReminderRow) -> String {
+    let time = format_hm(row.remind_at);
+    if row.is_constant != 0 {
+        let minutes = (row.constant_interval_ms.max(60_000) / 60_000).max(1);
+        format!("持续提醒 · 每 {minutes} 分钟 · 完成后停止 · {time}")
+    } else {
+        format!("待办提醒 · {time}")
+    }
+}
+
+/// 持续提醒间隔文案（「每 N 分钟 / 每 N 小时」）。
+pub fn format_constant_interval(ms: i64) -> String {
+    let minutes = (ms / 60_000).max(1);
+    if minutes % 60 == 0 {
+        format!("每 {} 小时", minutes / 60)
+    } else {
+        format!("每 {} 分钟", minutes)
+    }
+}
+
+/// 提醒相对档（详情与右键菜单同口径，与 GPUI `reminder_presets` 逐字同源）：
+/// 结束时 / 截止当天 09:00 / 截止前 1h·30m·15m；同刻去重、按「结束时优先」排序。
+pub fn reminder_presets(
+    due: Option<i64>,
+    start: Option<i64>,
+    duration: Option<i64>,
+) -> Vec<(String, Option<String>, i64)> {
+    let hm = |ms: i64| Some(format_hm(ms));
+    let hm_on = |ms: i64, hour: u32, minute: u32| {
+        Local
+            .timestamp_millis_opt(ms)
+            .single()
+            .and_then(|dt| {
+                dt.date_naive()
+                    .and_hms_opt(hour, minute, 0)
+                    .and_then(|naive| Local.from_local_datetime(&naive).single())
+            })
+            .map(|at| at.timestamp_millis())
+            .unwrap_or(ms)
+    };
+    let mut relative: Vec<(String, Option<String>, i64)> = Vec::new();
+    if let Some(due) = due {
+        let day9 = hm_on(due, 9, 0);
+        relative.push(("截止当天 09:00".to_string(), hm(day9), day9));
+        for (label, minutes) in [
+            ("截止前 1 小时", 60i64),
+            ("截止前 30 分钟", 30),
+            ("截止前 15 分钟", 15),
+        ] {
+            let at = due - minutes * 60_000;
+            relative.push((label.to_string(), hm(at), at));
+        }
+    }
+    let end = if let Some(start) = start
+        && has_time_part(Some(start))
+        && let Some(minutes) = duration
+        && minutes > 0
+    {
+        Some(start + minutes * 60_000)
+    } else {
+        due.filter(|due| has_time_part(Some(*due)))
+    };
+    if let Some(end) = end {
+        relative.insert(0, ("结束时".to_string(), hm(end), end));
+    }
+    let mut seen: Vec<i64> = Vec::new();
+    relative
+        .into_iter()
+        .filter(|(_, _, at)| {
+            if seen.contains(at) {
+                false
+            } else {
+                seen.push(*at);
+                true
+            }
+        })
+        .collect()
+}
+
 /// 相对时间：刚刚 / N 分钟前 / N 小时前 / M月d日。
 pub fn format_relative(ms: i64, now: i64) -> String {
     let delta = now.saturating_sub(ms);

@@ -167,6 +167,15 @@ pub enum Msg {
         ok: bool,
         message: String,
     },
+    /// 轻提示（异步动作的即时反馈，如提醒推迟结果）。
+    Toast(String, crate::state::ToastKind),
+    /// 附件图片解码句柄（缩略图 / lightbox；解码在 ImageCache worker 上完成）。
+    AttachmentImage {
+        hash: String,
+        image: rune::Image,
+    },
+    /// 附件图片读取失败（云端未落地 / 非图片）：记入失败集，避免重试风暴。
+    AttachmentImageFailed(String),
     /// 编辑器写路径结果（标签 / 保存筛选器 / 模板）；成功时带重载后的快照。
     EditorDone {
         /// 1 标签 / 2 筛选器 / 3 模板
@@ -691,6 +700,20 @@ pub async fn set_due(pool: &SqlitePool, id: i64, due: Option<i64>) -> Result<(),
     .map_err(|e| e.to_string())
 }
 
+pub async fn set_start(pool: &SqlitePool, id: i64, start: Option<i64>) -> Result<(), String> {
+    business_api::update_todo_task(
+        pool,
+        id,
+        &TodoTaskUpdateInput {
+            start_date: Some(start),
+            ..empty_task_update()
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 /// 按标题取标签 id；不存在则新建（快速添加 `@标签` 用）。
 pub async fn ensure_label(pool: &SqlitePool, title: &str) -> Result<i64, String> {
     let labels = orbit_core::api::business_api::list_todo_labels(
@@ -776,6 +799,21 @@ pub async fn poll_notifications(pool: &SqlitePool) -> Result<NotificationPoll, S
     Ok(NotificationPoll { reminders, digest })
 }
 
+/// 站内提醒「推迟」：删旧建新，沿用原持续提醒属性（与 GPUI 同口径）。
+pub async fn snooze_reminder(
+    pool: &SqlitePool,
+    id: i64,
+    input: orbit_core::models::business::TodoReminderCreateInput,
+) -> Result<i64, String> {
+    orbit_core::api::business_api::delete_todo_reminder(pool, id)
+        .await
+        .map_err(|e| e.to_string())?;
+    orbit_core::api::business_api::create_todo_reminder(pool, &input)
+        .await
+        .map(|row| row.id)
+        .map_err(|e| e.to_string())
+}
+
 /// 通知历史（最近 50 条；设置「通知」分区与 GPUI 同口径）。
 pub async fn notification_list(
     pool: &SqlitePool,
@@ -812,12 +850,18 @@ pub async fn search_all(
         .await
         .map_err(|e| e.to_string())
 }
+#[allow(clippy::too_many_arguments)] // 壳层原语：重复规则八字段一次落库。
 pub async fn set_repeat(
     pool: &SqlitePool,
     id: i64,
     mode: i32,
     after: i64,
     weekdays: i32,
+    end_type: i32,
+    end_param: i64,
+    from_done: i32,
+    month_mode: i32,
+    nth_week: i32,
 ) -> Result<(), String> {
     business_api::update_todo_task(
         pool,
@@ -826,6 +870,11 @@ pub async fn set_repeat(
             repeat_mode: Some(mode),
             repeat_after: Some(after.max(1)),
             repeat_weekdays: Some(weekdays),
+            repeat_end_type: Some(end_type),
+            repeat_end_param: Some(end_param),
+            repeat_from_done: Some(from_done),
+            repeat_month_mode: Some(month_mode),
+            repeat_nth_week: Some(nth_week),
             ..empty_task_update()
         },
     )

@@ -158,7 +158,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .items_center()
                 .child(
                     text(count.to_string())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 )
                 .child(
@@ -168,7 +168,11 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .radius(4.0)
                         .fill(if count == 0 { p.stroke } else { p.accent }),
                 )
-                .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted),
+                )
         }));
 
     // 项目分布：core by_project（uuid 口径）；兜底按快照 project_id 聚合。
@@ -210,13 +214,13 @@ pub fn render(s: &State, p: &Palette) -> El {
                                         .clone()
                                         .unwrap_or_else(|| "未分组".to_string()),
                                 )
-                                .font(theme::TEXT_XS)
+                                .font(theme::style(theme::TEXT_XS))
                                 .color(p.ink)
                                 .truncate(),
                             )
                             .child(
                                 text(format!("{}/{}", entry.done_count, project_total))
-                                    .font(theme::TEXT_CAPTION)
+                                    .font(theme::style(theme::TEXT_CAPTION))
                                     .color(p.muted),
                             ),
                     )
@@ -279,13 +283,13 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .justify_between()
                             .child(
                                 text(proj.title.clone())
-                                    .font(theme::TEXT_XS)
+                                    .font(theme::style(theme::TEXT_XS))
                                     .color(p.ink)
                                     .truncate(),
                             )
                             .child(
                                 text(format!("{done}/{total}"))
-                                    .font(theme::TEXT_CAPTION)
+                                    .font(theme::style(theme::TEXT_CAPTION))
                                     .color(p.muted),
                             ),
                     )
@@ -352,7 +356,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .child(el().size(6.0, 6.0).radius(3.0).fill(color))
                         .child(
                             text(logic::PRIORITY_LABELS[prio as usize])
-                                .font(theme::TEXT_XS)
+                                .font(theme::style(theme::TEXT_XS))
                                 .color(p.muted),
                         ),
                 )
@@ -367,7 +371,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 )
                 .child(
                     text(count.to_string())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .w(34.0),
                 ),
@@ -484,7 +488,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .on_press(move |s: &mut State| s.set_stats_year(year))
                 .child(
                     text(format!("{year}"))
-                        .font(theme::TEXT_MICRO)
+                        .font(theme::style(theme::TEXT_MICRO))
                         .color(if active { p.on_accent } else { p.muted }),
                 ),
         );
@@ -492,7 +496,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     if stats.is_some() {
         year_row = year_row.child(
             text(if s.stats_loading { "更新中…" } else { "" })
-                .font(theme::TEXT_MICRO)
+                .font(theme::style(theme::TEXT_MICRO))
                 .color(p.faint),
         );
     }
@@ -529,10 +533,14 @@ fn page(p: &Palette, content: El) -> El {
                 .pb(SPACE_XL)
                 .gap(SPACE_XS)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                .child(text("统计").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+                .child(
+                    text("统计")
+                        .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                        .color(p.ink),
+                )
                 .child(
                     text("完成趋势与分布（core 聚合，本地优先）")
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.muted),
                 ),
         )
@@ -567,17 +575,22 @@ fn metric_card(
                 .gap(SPACE_SM)
                 .center_y()
                 .child(el().size(6.0, 6.0).radius(3.0).fill(color))
-                .child(text(label).font(theme::TEXT_SMALL_MEDIUM).color(p.muted)),
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.muted),
+                ),
         )
         .child(
-            row()
-                .gap(SPACE_XS)
-                .items_end()
-                .child(text(value).font(theme::TEXT_METRIC).color(color)),
+            row().gap(SPACE_XS).items_end().child(
+                text(value)
+                    .font(theme::style(theme::TEXT_METRIC))
+                    .color(color),
+            ),
         )
         .child(
             text(hint.to_string())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
 }
@@ -588,7 +601,11 @@ fn section_card(p: &Palette, title: &'static str, body: El) -> El {
         .w_full()
         .padding(SPACE_XL)
         .gap(SPACE_LG)
-        .child(text(title).font(theme::TEXT_MD_SEMIBOLD).color(p.ink))
+        .child(
+            text(title)
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
         .child(body)
 }
 

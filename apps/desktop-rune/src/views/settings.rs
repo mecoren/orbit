@@ -57,7 +57,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                             9 => conflicts_card(s, p),
                             10 => notification_card(s, p),
                             11 => diagnostics_card(s, p),
-                            12 => about_card(p),
+                            12 => about_card(s, p),
                             _ => appearance_card(s, p),
                         }),
                 ),
@@ -84,7 +84,7 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             .child(icon(ic, ICON_MD).color(if on { p.accent } else { p.muted }))
             .child(
                 text(name)
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(if on { p.accent } else { p.ink }),
             )
     };
@@ -99,7 +99,7 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
         .child(
             text("设置")
-                .font(theme::TEXT_14_SEMIBOLD)
+                .font(theme::style(theme::TEXT_14_SEMIBOLD))
                 .color(p.ink)
                 .px(SPACE_LG)
                 .pt(SPACE_MD)
@@ -121,7 +121,7 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
         .child(el().grow(1.0))
         .child(
             text("改动自动保存 · 本地优先")
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint)
                 .px(SPACE_LG)
                 .py(SPACE_MD),
@@ -152,7 +152,7 @@ fn message_banner(p: &Palette, ok: bool, message: &str) -> El {
         )
         .child(
             text(message.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(color)
                 .grow(1.0)
                 .wrap(),
@@ -162,49 +162,54 @@ fn message_banner(p: &Palette, ok: bool, message: &str) -> El {
 // ── 外观 ────────────────────────────────────────────────────────────────────
 
 fn appearance_card(s: &State, p: &Palette) -> El {
-    let mut segment = row()
-        .key("theme-segment")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
-        let active = s.theme_mode == mode;
-        segment = segment.child(
-            el().key(format!("theme-{}", mode.pref()))
-                .role("button")
-                .label(mode.label())
-                .focusable(true)
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_LG)
-                .center()
-                .radius(RADIUS)
-                .fill(if active { p.control_checked } else { NONE })
-                .border(
-                    if active { 1.0 } else { 0.0 },
-                    if active { p.stroke } else { NONE },
-                )
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| {
-                    s.theme_mode = mode;
-                    state::save_prefs(s);
-                })
-                .child(text(mode.label()).font(theme::TEXT_SMALL).color(if active {
-                    p.ink
-                } else {
-                    p.muted
-                })),
-        );
-    }
+    const THEME_LABELS: [&str; 3] = ["跟随系统", "浅色", "深色"];
+    let theme_index = match s.theme_mode {
+        ThemeMode::System => 0,
+        ThemeMode::Light => 1,
+        ThemeMode::Dark => 2,
+    };
+    let segment = widgets::segmented(
+        p,
+        "theme-segment",
+        &THEME_LABELS,
+        theme_index,
+        |s: &mut State, index| {
+            s.theme_mode = match index {
+                1 => ThemeMode::Light,
+                2 => ThemeMode::Dark,
+                _ => ThemeMode::System,
+            };
+            state::save_prefs(s);
+        },
+    );
     settings_card(
         p,
         "外观",
         "主题与界面密度",
         vec![
             setting_row(p, "主题", Some(segment)),
+            setting_row(
+                p,
+                "字号",
+                Some(widgets::segmented(
+                    p,
+                    "font-size-segment",
+                    &theme::FONT_SIZE_LABELS,
+                    s.font_scale_level as usize,
+                    |s: &mut State, index| s.set_font_scale_level(index),
+                )),
+            ),
+            setting_row(
+                p,
+                "字重",
+                Some(widgets::segmented(
+                    p,
+                    "font-weight-segment",
+                    &theme::FONT_WEIGHT_LABELS,
+                    s.font_weight_level as usize,
+                    |s: &mut State, index| s.set_font_weight_level(index),
+                )),
+            ),
             setting_row(
                 p,
                 "侧栏折叠",
@@ -242,7 +247,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 "本地优先",
                 Some(
                     text("无账号 · 无遥测 · 端到端加密")
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.faint),
                 ),
             ),
@@ -258,47 +263,19 @@ fn todo_card(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|d| d.trash_retention_days)
         .unwrap_or(30);
-    let mut segment = row()
-        .key("retention-segment")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for days in [0i64, 7, 30, 90] {
-        let active = retention == days;
-        segment = segment.child(
-            el().key(format!("retention-{days}"))
-                .role("button")
-                .label(if days == 0 {
-                    "永久".to_string()
-                } else {
-                    format!("{days} 天")
-                })
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .fill(if active { p.control_checked } else { NONE })
-                .border(
-                    if active { 1.0 } else { 0.0 },
-                    if active { p.stroke } else { NONE },
-                )
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| s.set_trash_retention(days))
-                .child(
-                    text(if days == 0 {
-                        "永久".to_string()
-                    } else {
-                        format!("{days} 天")
-                    })
-                    .font(theme::TEXT_SMALL)
-                    .color(if active { p.ink } else { p.muted }),
-                ),
-        );
-    }
+    const RETENTION_DAYS: [i64; 4] = [0, 7, 30, 90];
+    const RETENTION_LABELS: [&str; 4] = ["永久", "7 天", "30 天", "90 天"];
+    let retention_index = RETENTION_DAYS
+        .iter()
+        .position(|days| *days == retention)
+        .unwrap_or(2);
+    let segment = widgets::segmented(
+        p,
+        "retention-segment",
+        &RETENTION_LABELS,
+        retention_index,
+        |s: &mut State, index| s.set_trash_retention(RETENTION_DAYS[index]),
+    );
     settings_card(
         p,
         "待办",
@@ -325,7 +302,7 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 "完成规则",
                 Some(
                     text("重复任务完成后的下一次实例由 Rust 核心生成")
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.faint),
                 ),
             ),
@@ -336,42 +313,16 @@ fn todo_card(s: &State, p: &Palette) -> El {
 // ── 日历 ────────────────────────────────────────────────────────────────────
 
 fn calendar_card(s: &State, p: &Palette) -> El {
-    let mut week = row()
-        .key("week-start-segment")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for (idx, label) in [(0u8, "周一"), (1, "周日")] {
-        let active = s.calendar_week_start == idx;
-        week = week.child(
-            el().key(format!("week-start-{idx}"))
-                .role("button")
-                .label(label)
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .fill(if active { p.control_checked } else { NONE })
-                .border(
-                    if active { 1.0 } else { 0.0 },
-                    if active { p.stroke } else { NONE },
-                )
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| {
-                    s.calendar_week_start = idx;
-                    s.set_calendar_prefs();
-                })
-                .child(text(label).font(theme::TEXT_SMALL).color(if active {
-                    p.ink
-                } else {
-                    p.muted
-                })),
-        );
-    }
+    let week = widgets::segmented(
+        p,
+        "week-start-segment",
+        &["周一", "周日"],
+        usize::from(s.calendar_week_start.min(1)),
+        |s: &mut State, index| {
+            s.calendar_week_start = index as u8;
+            s.set_calendar_prefs();
+        },
+    );
     let holiday_auto = s
         .settings_data
         .as_ref()
@@ -457,44 +408,24 @@ fn notification_card(s: &State, p: &Palette) -> El {
     let data = s.settings_data.as_ref();
     let enabled = data.map(|d| d.digest_enabled).unwrap_or(false);
     let hour = data.map(|d| d.digest_hour).unwrap_or(9);
-    let mut hours = row()
-        .key("digest-hour-segment")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for h in [8i64, 9, 10, 18, 20] {
-        let active = hour == h;
-        hours = hours.child(
-            el().key(format!("digest-hour-{h}"))
-                .role("button")
-                .label(format!("{h}:00"))
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .fill(if active { p.control_checked } else { NONE })
-                .border(
-                    if active { 1.0 } else { 0.0 },
-                    if active { p.stroke } else { NONE },
-                )
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| s.set_digest_prefs(enabled, h))
-                .child(
-                    text(format!("{h}:00"))
-                        .font(theme::TEXT_SMALL)
-                        .color(if active { p.ink } else { p.muted }),
-                ),
-        );
-    }
+    const DIGEST_HOURS: [i64; 5] = [8, 9, 10, 18, 20];
+    const DIGEST_LABELS: [&str; 5] = ["8:00", "9:00", "10:00", "18:00", "20:00"];
+    let hour_index = DIGEST_HOURS
+        .iter()
+        .position(|value| *value == hour)
+        .unwrap_or(1);
+    let hours = widgets::segmented(
+        p,
+        "digest-hour-segment",
+        &DIGEST_LABELS,
+        hour_index,
+        move |s: &mut State, index| s.set_digest_prefs(enabled, DIGEST_HOURS[index]),
+    );
     let mut history = col().key("notification-history").w_full();
     if s.notifications.is_empty() {
         history = history.child(
             text("还没有通知记录。提醒到期后会在此留下一条。")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
@@ -510,7 +441,7 @@ fn notification_card(s: &State, p: &Palette) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(
                     text(format!("最近 {} 条", s.notifications.len()))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         );
@@ -526,20 +457,20 @@ fn notification_card(s: &State, p: &Palette) -> El {
                     .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                     .child(
                         text(notification_kind_label(&row_data.kind))
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint)
                             .w(76.0),
                     )
                     .child(
                         text(row_data.task_title.clone())
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(p.ink)
                             .grow(1.0)
                             .truncate(),
                     )
                     .child(
                         text(logic::format_local_datetime(row_data.created_at))
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint),
                     ),
             );
@@ -559,7 +490,7 @@ fn notification_card(s: &State, p: &Palette) -> El {
                 } else {
                     "通知轨迹只留在本机，不上报。"
                 })
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(if s.notification_clear_confirm {
                     p.danger
                 } else {
@@ -622,7 +553,7 @@ fn notification_card(s: &State, p: &Palette) -> El {
                     "提醒",
                     Some(
                         text("提醒时间由任务详情维护；到期项在应用内提示")
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(p.faint),
                     ),
                 ),
@@ -645,39 +576,13 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let data = s.settings_data.as_ref();
     let config = data.and_then(|d| d.sync_config.as_ref());
-    let mut proto = row()
-        .key("sync-proto-segment")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for (idx, label) in [(0u8, "WebDAV"), (1, "S3 / OSS")] {
-        let active = s.sync_protocol == idx;
-        proto = proto.child(
-            el().key(format!("sync-proto-{idx}"))
-                .role("button")
-                .label(label)
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .fill(if active { p.control_checked } else { NONE })
-                .border(
-                    if active { 1.0 } else { 0.0 },
-                    if active { p.stroke } else { NONE },
-                )
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| s.sync_protocol = idx)
-                .child(text(label).font(theme::TEXT_SMALL).color(if active {
-                    p.ink
-                } else {
-                    p.muted
-                })),
-        );
-    }
+    let proto = widgets::segmented(
+        p,
+        "sync-proto-segment",
+        &["WebDAV", "S3 / OSS"],
+        usize::from(s.sync_protocol.min(1)),
+        |s: &mut State, index| s.sync_protocol = index as u8,
+    );
     let status = config
         .map(|c| {
             format!(
@@ -704,13 +609,13 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(
                     text(row_.sync_type.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.muted)
                         .w(80.0),
                 )
                 .child(
                     text(logic::format_local_datetime(row_.started_at))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .w(130.0),
                 )
@@ -719,23 +624,25 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         "{} 推 / {} 拉",
                         row_.pushed_count, row_.pulled_count
                     ))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint)
                     .grow(1.0),
                 )
-                .child(text(row_.status.clone()).font(theme::TEXT_CAPTION).color(
-                    if row_.status == "success" {
-                        p.ok
-                    } else {
-                        p.danger
-                    },
-                )),
+                .child(
+                    text(row_.status.clone())
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(if row_.status == "success" {
+                            p.ok
+                        } else {
+                            p.danger
+                        }),
+                ),
         );
     }
     if history.is_empty() {
         history_rows = history_rows.child(
             text("暂无同步历史")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
@@ -963,7 +870,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
             .child(
                 text(status)
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(if config.is_some() { p.ink } else { p.faint })
                     .wrap(),
             )
@@ -1012,21 +919,21 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
             .child(
                 text("云端密钥与本机不一致（KeyMismatch）")
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.danger),
             )
             .child(
                 text(
                     "重输密码不会解决：本机 Data Key 与云端密文不匹配。请导入原设备的密钥包，                     或以本机为准全量重加密云端（云端独有数据会被丢弃）。",
                 )
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.muted)
                 .wrap(),
             );
         if let Some(message) = &s.sync_recovery_message {
             recovery = recovery.child(
                 text(message.clone())
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(if message.contains("[local_meta_exists]") {
                         p.warn
                     } else {
@@ -1038,7 +945,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         if let Some((name, _)) = &s.sync_bundle_pending {
             recovery = recovery.child(
                 text(format!("已选择：{name}"))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted),
             );
         }
@@ -1089,7 +996,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                     )
                     .child(
                         text("导入后本机 Data Key 切换为密钥包中的密钥")
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint),
                     ),
             );
@@ -1101,7 +1008,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 } else {
                     "或者：以本机为准，全量重加密云端"
                 })
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(if s.sync_rekey_confirm {
                     p.danger
                 } else {
@@ -1147,7 +1054,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
                 .child(
                     text("升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.danger),
                 )
                 .child(
@@ -1178,7 +1085,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
                 .child(
                     text("将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.danger),
                 )
                 .child(
@@ -1209,7 +1116,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
             .child(
                 text("同步历史")
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.muted)
                     .px(SPACE_XL)
                     .py(SPACE_MD),
@@ -1240,19 +1147,19 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 .child(icon(&icons::HARD_DRIVE, ICON_XS).color(p.muted))
                 .child(
                     text(item.filename.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.ink)
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
                     text(format_size(item.file_size as i64))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 )
                 .child(
                     text(logic::format_local_datetime(item.modified_at * 1000))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 )
                 .child(widgets::icon_button_small(
@@ -1268,7 +1175,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
     if backups.is_empty() {
         list = list.child(
             text("暂无本地备份")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
@@ -1372,7 +1279,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
             .child(
                 text("本地备份")
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.muted)
                     .px(SPACE_XL)
                     .py(SPACE_MD),
@@ -1420,11 +1327,11 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 .hover(p.hover)
                 .press(p.press)
                 .on_press(move |s: &mut State| s.set_backup_schedule(kind))
-                .child(text(label).font(theme::TEXT_SMALL_MEDIUM).color(if on {
-                    p.accent
-                } else {
-                    p.muted
-                })),
+                .child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(if on { p.accent } else { p.muted }),
+                ),
         );
     }
     let next_text = if prefs.next_backup_at > 0 {
@@ -1465,7 +1372,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                         .gap(1.0)
                         .child(
                             text(item.filename.clone())
-                                .font(theme::TEXT_SMALL)
+                                .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.ink)
                                 .truncate(),
                         )
@@ -1475,7 +1382,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                                 format_size(item.file_size as i64),
                                 logic::format_local_datetime(item.modified_at * 1000)
                             ))
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint),
                         ),
                 )
@@ -1504,7 +1411,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
     if local_list_placeholder(data) {
         local_list = local_list.child(
             text("还没有本地备份")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
@@ -1606,7 +1513,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
             .child(
                 text("本地备份")
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.muted)
                     .px(SPACE_XL)
                     .py(SPACE_MD),
@@ -1620,7 +1527,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
         if s.cloud_backups_loading {
             cloud_list = cloud_list.child(
                 text("加载中…")
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(p.faint)
                     .px(SPACE_XL)
                     .py(SPACE_MD),
@@ -1646,7 +1553,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                                 .gap(1.0)
                                 .child(
                                     text(entry.name.clone())
-                                        .font(theme::TEXT_SMALL)
+                                        .font(theme::style(theme::TEXT_SMALL))
                                         .color(p.ink)
                                         .truncate(),
                                 )
@@ -1656,7 +1563,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                                         format_size(entry.size_bytes as i64),
                                         logic::format_local_datetime(entry.modified_at)
                                     ))
-                                    .font(theme::TEXT_CAPTION)
+                                    .font(theme::style(theme::TEXT_CAPTION))
                                     .color(p.faint),
                                 ),
                         )
@@ -1672,7 +1579,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
             if data.map(|d| d.cloud_backups.is_empty()).unwrap_or(true) {
                 cloud_list = cloud_list.child(
                     text("云端暂无备份")
-                        .font(theme::TEXT_XS)
+                        .font(theme::style(theme::TEXT_XS))
                         .color(p.faint)
                         .px(SPACE_XL)
                         .py(SPACE_MD),
@@ -1692,7 +1599,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                         .center_y()
                         .child(
                             text("云端备份")
-                                .font(theme::TEXT_SMALL_MEDIUM)
+                                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                                 .color(p.muted)
                                 .grow(1.0),
                         )
@@ -1726,7 +1633,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                         "确认用「{}」覆盖当前数据？此操作不可撤销。",
                         pending.label
                     ))
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.danger),
                 )
                 .child(
@@ -1740,7 +1647,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                         pending.preview.task_stats.deleted,
                         mismatch
                     ))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint),
                 )
                 .child(
@@ -1792,7 +1699,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
     if rows.is_empty() {
         list = list.child(
             text("没有冲突记录")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
@@ -1831,7 +1738,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
                             conflict_table_label(&conflict.table_name),
                             conflict.record_title
                         ))
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.ink)
                         .truncate(),
                     )
@@ -1841,7 +1748,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
                             status,
                             logic::format_local_datetime(conflict.created_at)
                         ))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                     ),
             );
@@ -1910,16 +1817,24 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
                     .fill(p.hover)
                     .child(
                         text("本机被覆盖的版本")
-                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(p.muted),
                     )
-                    .child(text(loser).font(theme::TEXT_CAPTION).color(p.faint))
+                    .child(
+                        text(loser)
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    )
                     .child(
                         text("云端胜出版本")
-                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(p.muted),
                     )
-                    .child(text(winner).font(theme::TEXT_CAPTION).color(p.faint)),
+                    .child(
+                        text(winner)
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
             );
         }
     }
@@ -1951,7 +1866,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
                         ))
                         .child(
                             text(format!("待处理 {pending} / 全部 {}", all.len()))
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 ),
@@ -1970,7 +1885,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
                 .child(
                     text("只删除本地留档，不影响业务数据")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .grow(1.0),
                 )
@@ -2062,10 +1977,15 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(1.0)
-                    .child(text(name).font(theme::TEXT_SMALL).color(p.ink).truncate())
+                    .child(
+                        text(name)
+                            .font(theme::style(theme::TEXT_SMALL))
+                            .color(p.ink)
+                            .truncate(),
+                    )
                     .child(
                         text(summary)
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint)
                             .truncate(),
                     ),
@@ -2074,7 +1994,7 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
             row_ = row_
                 .child(
                     text("删除后不可恢复")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.danger),
                 )
                 .child(action_button(
@@ -2123,7 +2043,7 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
     if templates.is_empty() {
         list = list.child(
             text("还没有任务模板。新建一个，把常用任务骨架存下来。")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_XL)
                 .py(SPACE_MD),
@@ -2215,7 +2135,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                 .on_press(move |s: &mut State| s.template_editor.priority = priority)
                 .child(
                     text(crate::logic::PRIORITY_LABELS[priority as usize])
-                        .font(theme::TEXT_CAPTION_MEDIUM)
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                         .color(if on { p.accent } else { p.muted }),
                 ),
         );
@@ -2237,19 +2157,19 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                     } else {
                         "新建模板"
                     })
-                    .font(theme::TEXT_SMALL_MEDIUM)
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                     .color(p.ink),
                 )
                 .child(
                     text("只保存有值字段；空字符串不会写进 payload。")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         );
     if let Some(message) = &editor.message {
         column = column.child(
             text(message.clone())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.danger),
         );
     }
@@ -2293,7 +2213,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                 .center_y()
                 .child(
                     text("优先级")
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.muted)
                         .w(180.0),
                 )
@@ -2582,46 +2502,188 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 
 // ── 关于 ────────────────────────────────────────────────────────────────────
 
-fn about_card(p: &Palette) -> El {
-    let versions = orbit_core::models::changelog::all();
-    let mut rows = vec![
-        setting_row(
-            p,
-            "版本",
-            Some(info_text(p, env!("CARGO_PKG_VERSION").to_string())),
-        ),
-        setting_row(
-            p,
-            "本地优先",
-            Some(info_text(p, "无账号 · 无遥测 · 端到端加密".to_string())),
-        ),
-        setting_row(
-            p,
-            "数据目录",
-            Some(info_text(p, "与 Tauri / GPUI 壳共用".to_string())),
-        ),
-    ];
-    rows.push(action_row_tx(
+/// 直接依赖清单（「开源许可 / 开源组件」两页数据源；与 Cargo.toml 同口径）。
+/// 只登记本壳真实直接依赖，移动端专属库不在此列（Tauri 关于页同判据）。
+const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "rune",
+        "dev 82bf855",
+        "Apache-2.0",
+        "github.com/anomalyco/rune",
+    ),
+    (
+        "rune-kit",
+        "dev 82bf855",
+        "Apache-2.0",
+        "github.com/anomalyco/rune",
+    ),
+    ("tokio", "1.x", "MIT", "github.com/tokio-rs/tokio"),
+    (
+        "sqlx",
+        "0.8",
+        "MIT / Apache-2.0",
+        "github.com/launchbadge/sqlx",
+    ),
+    (
+        "chrono",
+        "0.4",
+        "MIT / Apache-2.0",
+        "github.com/chronotope/chrono",
+    ),
+    (
+        "serde",
+        "1.x",
+        "MIT / Apache-2.0",
+        "github.com/serde-rs/serde",
+    ),
+    (
+        "serde_json",
+        "1.x",
+        "MIT / Apache-2.0",
+        "github.com/serde-rs/json",
+    ),
+    (
+        "notify-rust",
+        "4.18",
+        "MIT / Apache-2.0",
+        "github.com/hoodie/notify-rust",
+    ),
+    (
+        "keyring",
+        "3.x",
+        "MIT / Apache-2.0",
+        "github.com/open-source-cooperative/keyring-rs",
+    ),
+    (
+        "windows",
+        "0.61",
+        "MIT / Apache-2.0",
+        "github.com/microsoft/windows-rs",
+    ),
+    (
+        "windows-sys",
+        "0.61",
+        "MIT / Apache-2.0",
+        "github.com/microsoft/windows-rs",
+    ),
+    (
+        "anyhow",
+        "1.x",
+        "MIT / Apache-2.0",
+        "github.com/dtolnay/anyhow",
+    ),
+    ("log", "0.4", "MIT / Apache-2.0", "github.com/rust-lang/log"),
+    (
+        "env_logger",
+        "0.11",
+        "MIT / Apache-2.0",
+        "github.com/rust-cli/env_logger",
+    ),
+    (
+        "dirs",
+        "6.x",
+        "MIT / Apache-2.0",
+        "github.com/dirs-dev/dirs-rs",
+    ),
+    (
+        "orbit-core",
+        env!("CARGO_PKG_VERSION"),
+        "MIT",
+        "github.com/mecoren/orbit",
+    ),
+];
+
+fn about_card(s: &State, p: &Palette) -> El {
+    const TABS: [&str; 4] = ["应用信息", "更新日志", "开源许可", "开源组件"];
+    let tab = s.about_tab.min(3);
+    let mut rows = vec![setting_row(
         p,
-        "检查更新",
-        "打开发布页（应用内签名更新链仍由 Tauri 壳承担）",
-        "打开",
-        |_s: &mut State, tx: &mut rune::Tx| {
-            let _ = tx.open_url_redacted("https://github.com/mecoren/orbit/releases");
-        },
-    ));
-    for version in versions.iter().take(6) {
-        rows.push(setting_row(
+        "分区",
+        Some(widgets::segmented(
             p,
-            &format!("{} · {}", version.version, version.date),
-            Some(
-                text(version.summary.clone())
-                    .font(theme::TEXT_CAPTION)
-                    .color(p.faint)
-                    .max_w(420.0)
-                    .truncate(),
-            ),
-        ));
+            "about-tabs",
+            &TABS,
+            tab as usize,
+            |s: &mut State, index| s.about_tab = index as u8,
+        )),
+    )];
+    let versions = orbit_core::models::changelog::all();
+    match tab {
+        0 => {
+            rows.push(setting_row(
+                p,
+                "版本",
+                Some(info_text(p, env!("CARGO_PKG_VERSION").to_string())),
+            ));
+            rows.push(setting_row(
+                p,
+                "本地优先",
+                Some(info_text(p, "无账号 · 无遥测 · 端到端加密".to_string())),
+            ));
+            rows.push(setting_row(
+                p,
+                "数据目录",
+                Some(info_text(p, "与 Tauri / GPUI 壳共用".to_string())),
+            ));
+            rows.push(action_row_tx(
+                p,
+                "检查更新",
+                "打开发布页（应用内签名更新链仍由 Tauri 壳承担）",
+                "打开",
+                |_s: &mut State, tx: &mut rune::Tx| {
+                    let _ = tx.open_url("https://github.com/mecoren/orbit/releases");
+                },
+            ));
+        }
+        1 => {
+            for version in versions.iter().take(8) {
+                let summary = format!("{} · {} 项变更", version.summary, version.changes.len());
+                rows.push(setting_row(
+                    p,
+                    &format!("{} · {}", version.version, version.date),
+                    Some(
+                        text(summary)
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint)
+                            .max_w(420.0)
+                            .truncate(),
+                    ),
+                ));
+            }
+        }
+        2 => {
+            for (name, _, license, homepage) in OSS_COMPONENTS {
+                rows.push(setting_row(
+                    p,
+                    name,
+                    Some(
+                        text(format!("{license} · {homepage}"))
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint)
+                            .max_w(440.0)
+                            .truncate(),
+                    ),
+                ));
+            }
+        }
+        _ => {
+            rows.push(setting_row(
+                p,
+                "来源",
+                Some(info_text(p, "Rust 直接依赖（桌面壳）".to_string())),
+            ));
+            for (name, version, license, _) in OSS_COMPONENTS {
+                rows.push(setting_row(
+                    p,
+                    name,
+                    Some(
+                        text(format!("{version} · {license}"))
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
+                ));
+            }
+        }
     }
     settings_card(p, "关于", "循迹 Orbit", rows)
 }
@@ -2650,8 +2712,16 @@ fn settings_card(p: &Palette, title: &'static str, desc: &'static str, rows: Vec
                     .pt(SPACE_XL)
                     .pb(SPACE_LG)
                     .gap(SPACE_XS)
-                    .child(text(title).font(theme::TEXT_20_SEMIBOLD).color(p.ink))
-                    .child(text(desc).font(theme::TEXT_SMALL).color(p.muted)),
+                    .child(
+                        text(title)
+                            .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                            .color(p.ink),
+                    )
+                    .child(
+                        text(desc)
+                            .font(theme::style(theme::TEXT_SMALL))
+                            .color(p.muted),
+                    ),
             )
             .child(body),
     )
@@ -2667,7 +2737,7 @@ fn setting_row(p: &Palette, label: &str, control: Option<El>) -> El {
         .center_y()
         .child(
             text(label.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
                 .w(180.0),
         )
@@ -2688,7 +2758,7 @@ fn text_field_row(p: &Palette, label: &str, input: El) -> El {
         .center_y()
         .child(
             text(label.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
                 .w(180.0),
         )
@@ -2721,13 +2791,13 @@ fn action_row(
         .center_y()
         .child(
             text(label.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
                 .w(180.0),
         )
         .child(
             text(desc.into())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint)
                 .grow(1.0)
                 .truncate(),
@@ -2765,7 +2835,7 @@ fn action_button(
         .on_press(on_press)
         .child(
             text(label)
-                .font(theme::TEXT_SMALL_MEDIUM)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                 .color(if primary { p.on_accent } else { p.muted }),
         )
 }
@@ -2786,13 +2856,13 @@ fn action_row_tx(
         .center_y()
         .child(
             text(label.to_string())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
                 .w(180.0),
         )
         .child(
             text(desc.into())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint)
                 .grow(1.0)
                 .truncate(),
@@ -2830,13 +2900,15 @@ fn action_button_tx(
         .on_press(on_press)
         .child(
             text(label)
-                .font(theme::TEXT_SMALL_MEDIUM)
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                 .color(if primary { p.on_accent } else { p.muted }),
         )
 }
 
 fn info_text(p: &Palette, value: String) -> El {
-    text(value).font(theme::TEXT_SMALL).color(p.muted)
+    text(value)
+        .font(theme::style(theme::TEXT_SMALL))
+        .color(p.muted)
 }
 
 fn toggle(

@@ -134,7 +134,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
             .child(el().size(10.0, 10.0).radius(5.0).fill(color))
             .child(
                 text(title)
-                    .font(theme::TEXT_SMALL)
+                    .font(theme::style(theme::TEXT_SMALL))
                     .color(p.ink)
                     .grow(1.0)
                     .truncate(),
@@ -143,7 +143,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
             line = line
                 .child(
                     text("删除后任务上的该标签一并移除")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.danger),
                 )
                 .child(action_button(
@@ -178,7 +178,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
     if labels.is_empty() {
         list = list.child(
             text("还没有标签")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_MD)
                 .py(SPACE_MD),
@@ -221,10 +221,14 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                     col()
                         .grow(1.0)
                         .gap(2.0)
-                        .child(text("标签管理").font(theme::TEXT_14_SEMIBOLD).color(p.ink))
+                        .child(
+                            text("标签管理")
+                                .font(theme::style(theme::TEXT_14_SEMIBOLD))
+                                .color(p.ink),
+                        )
                         .child(
                             text("标签用于跨项目的横向归类；删除后任务上的该标签一并移除。")
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 )
@@ -244,7 +248,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
     if let Some(message) = &editor.message {
         card = card.child(
             text(message.clone())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.danger),
         );
     }
@@ -283,7 +287,7 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
             } else {
                 "选择颜色后输入名称，回车或点「添加」创建。"
             })
-            .font(theme::TEXT_CAPTION)
+            .font(theme::style(theme::TEXT_CAPTION))
             .color(p.faint),
         );
 
@@ -327,13 +331,13 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                     .gap(1.0)
                     .child(
                         text(name)
-                            .font(theme::TEXT_SMALL)
+                            .font(theme::style(theme::TEXT_SMALL))
                             .color(if editing { p.accent } else { p.ink })
                             .truncate(),
                     )
                     .child(
                         text(summary)
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint)
                             .truncate(),
                     ),
@@ -367,14 +371,18 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             ));
         }
         if editing {
-            line = line.child(text("正在编辑").font(theme::TEXT_CAPTION).color(p.accent));
+            line = line.child(
+                text("正在编辑")
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.accent),
+            );
         }
         list = list.child(line);
     }
     if filters.is_empty() {
         list = list.child(
             text("还没有保存的筛选器")
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.faint)
                 .px(SPACE_MD)
                 .py(SPACE_MD),
@@ -405,7 +413,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                     })
                     .child(
                         text(label)
-                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(if selected { p.accent } else { p.muted }),
                     ),
             );
@@ -467,7 +475,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                     })
                     .child(
                         text(project.title.clone())
-                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(if on { p.accent } else { p.muted }),
                     ),
             );
@@ -497,7 +505,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                     })
                     .child(
                         text(label.title.clone())
-                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(if on { p.accent } else { p.muted }),
                     ),
             );
@@ -528,7 +536,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                     })
                     .child(
                         text(text_label)
-                            .font(theme::TEXT_CAPTION_MEDIUM)
+                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                             .color(if on { p.accent } else { p.muted }),
                     ),
             );
@@ -661,12 +669,12 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                         .gap(2.0)
                         .child(
                             text("保存筛选器")
-                                .font(theme::TEXT_14_SEMIBOLD)
+                                .font(theme::style(theme::TEXT_14_SEMIBOLD))
                                 .color(p.ink),
                         )
                         .child(
                             text("把常用条件存成侧栏可一键切回的筛选器。")
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 )
@@ -684,11 +692,15 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .child(list),
         )
         .child(form)
-        .child(text(summary).font(theme::TEXT_CAPTION).color(p.faint));
+        .child(
+            text(summary)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        );
     if let Some(message) = &editor.message {
         card = card.child(
             text(message.clone())
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.danger),
         );
     }
@@ -717,7 +729,12 @@ fn condition_row(p: &Palette, label: &'static str, control: El) -> El {
         .min_h(30.0)
         .gap(SPACE_MD)
         .center_y()
-        .child(text(label).font(theme::TEXT_SMALL).color(p.muted).w(88.0))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted)
+                .w(88.0),
+        )
         .child(
             row()
                 .grow(1.0)
@@ -735,7 +752,12 @@ fn text_field(p: &Palette, _kit: &rune_kit::Kit, label: &'static str, input: El)
         .min_h(30.0)
         .gap(SPACE_MD)
         .center_y()
-        .child(text(label).font(theme::TEXT_SMALL).color(p.muted).w(88.0))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted)
+                .w(88.0),
+        )
         .child(input)
 }
 
@@ -769,7 +791,7 @@ fn action_button(
         .on_press(on_press)
         .child(
             text(label)
-                .font(theme::TEXT_CAPTION_MEDIUM)
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
                 .color(if primary { p.on_accent } else { p.muted }),
         )
 }
@@ -812,7 +834,7 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                         .gap(2.0)
                         .child(
                             text(title)
-                                .font(theme::TEXT_UI_MEDIUM)
+                                .font(theme::style(theme::TEXT_UI_MEDIUM))
                                 .color(p.ink)
                                 .truncate(),
                         )
@@ -821,7 +843,7 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                                 "逾期 {} 天 · 还有 {} 件待处理 · 周期 {}",
                                 entry.overdue_days, entry.open_task_count, interval_label
                             ))
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint),
                         ),
                 )
@@ -856,12 +878,12 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                 .center()
                 .child(
                     text("没有到期的项目回顾")
-                        .font(theme::TEXT_UI_MEDIUM)
+                        .font(theme::style(theme::TEXT_UI_MEDIUM))
                         .color(p.muted),
                 )
                 .child(
                     text("在项目编辑器里开启回顾周期后，会在这里按到期顺序列出。")
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         );
@@ -876,7 +898,11 @@ pub fn review_center(s: &State, p: &Palette) -> El {
             row()
                 .gap(SPACE_MD)
                 .center_y()
-                .child(text("项目回顾").font(theme::TEXT_MD_SEMIBOLD).color(p.ink))
+                .child(
+                    text("项目回顾")
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                )
                 .child(widgets::count_pill(p, rows.len()))
                 .child(el().grow(1.0))
                 .child(
@@ -889,7 +915,11 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                         .radius(RADIUS)
                         .hover(p.hover)
                         .on_press(|s: &mut State| s.close_review())
-                        .child(text("关闭").font(theme::TEXT_CAPTION).color(p.muted)),
+                        .child(
+                            text("关闭")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.muted),
+                        ),
                 ),
         )
         .child(
@@ -952,7 +982,7 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
                     } else {
                         "新建项目"
                     })
-                    .font(theme::TEXT_MD_SEMIBOLD)
+                    .font(theme::style(theme::TEXT_MD_SEMIBOLD))
                     .color(p.ink),
                 )
                 .child(el().grow(1.0))
@@ -968,7 +998,11 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit)
                 .key("project-name"),
         )
-        .child(text("颜色").font(theme::TEXT_CAPTION).color(p.faint))
+        .child(
+            text("颜色")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        )
         .child(swatches)
         .child(text_field(
             p,
@@ -987,7 +1021,7 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .child(icon(&icons::FOLDER, ICON_XS).color(p.muted))
                 .child(
                     text(parent_label)
-                        .font(theme::TEXT_XS)
+                        .font(theme::style(theme::TEXT_XS))
                         .color(p.ink)
                         .grow(1.0),
                 )
@@ -1056,7 +1090,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .on_press(move |s: &mut State| s.create_priority = value)
                 .child(
                     text(logic::PRIORITY_LABELS[value as usize])
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(if on {
                             p.accent
                         } else if value == 0 {
@@ -1096,7 +1130,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 )
                 .child(
                     text(label.title.clone())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(if on { p.accent } else { p.muted }),
                 ),
         );
@@ -1104,7 +1138,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
     if all_labels.is_empty() {
         labels = labels.child(
             text("暂无标签 · 可稍后在详情里添加")
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         );
     }
@@ -1119,7 +1153,11 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             row()
                 .gap(SPACE_MD)
                 .center_y()
-                .child(text("新建任务").font(theme::TEXT_MD_SEMIBOLD).color(p.ink))
+                .child(
+                    text("新建任务")
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                )
                 .child(el().grow(1.0))
                 .child(widgets::kbd(p, "Esc")),
         )
@@ -1195,7 +1233,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .child(icon(&icons::FOLDER, ICON_XS).color(p.muted))
                 .child(
                     text(project_label)
-                        .font(theme::TEXT_XS)
+                        .font(theme::style(theme::TEXT_XS))
                         .color(p.ink)
                         .grow(1.0),
                 )
@@ -1216,7 +1254,11 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .fill(p.control)
                 .hover(p.hover)
                 .on_press(|s: &mut State| s.create_repeat = (s.create_repeat + 1) % 6)
-                .child(text(repeat_label).font(theme::TEXT_XS).color(p.ink)),
+                .child(
+                    text(repeat_label)
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.ink),
+                ),
         ))
         .child(text_field(p, kit, "标签", labels))
         .child(
@@ -1249,51 +1291,25 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
 /// 切换预设即按当前文件内容重解析（不写库），确认后才执行导入。
 pub fn csv_import_modal(s: &State, p: &Palette) -> El {
     let state = &s.csv_import;
-    let mut segment = row()
-        .key("csv-preset")
-        .h(CONTROL_MEDIUM + 4.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(RADIUS_MENU)
-        .border(1.0, p.stroke)
-        .fill(p.layer);
-    for (key, label) in [
-        ("orbit", "循迹 CSV"),
-        ("todoist", "Todoist"),
-        ("ticktick", "滴答清单"),
-        ("ics", "ICS 日历"),
-    ] {
-        let active = state.preset == key;
-        segment = segment.child(
-            el().key(format!("csv-preset-{key}"))
-                .role("button")
-                .label(label)
-                .checked(active)
-                .h(CONTROL_MEDIUM)
-                .px(SPACE_MD)
-                .center()
-                .radius(RADIUS)
-                .fill(if active { p.control_checked } else { NONE })
-                .border(
-                    if active { 1.0 } else { 0.0 },
-                    if active { p.stroke } else { NONE },
-                )
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| s.set_csv_preset(key))
-                .child(text(label).font(theme::TEXT_SMALL).color(if active {
-                    p.ink
-                } else {
-                    p.muted
-                })),
-        );
-    }
+    const CSV_PRESETS: [&str; 4] = ["orbit", "todoist", "ticktick", "ics"];
+    const CSV_LABELS: [&str; 4] = ["循迹 CSV", "Todoist", "滴答清单", "ICS 日历"];
+    let preset_index = CSV_PRESETS
+        .iter()
+        .position(|key| *key == state.preset)
+        .unwrap_or(0);
+    let segment = widgets::segmented(
+        p,
+        "csv-preset",
+        &CSV_LABELS,
+        preset_index,
+        |s: &mut State, index| s.set_csv_preset(CSV_PRESETS[index]),
+    );
 
     let mut body = col().key("csv-preview").w_full().gap(0.0);
     if state.busy && state.preview.is_none() {
         body = body.child(
             text("正在解析预览…")
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.faint)
                 .py(SPACE_LG),
         );
@@ -1301,7 +1317,7 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
     if let Some(error) = &state.error {
         body = body.child(
             text(error.clone())
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.danger)
                 .py(SPACE_MD)
                 .wrap(),
@@ -1319,12 +1335,12 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                         "可导入 {} · 跳过 {} · 失败 {}",
                         preview.stats.success, preview.stats.skipped, preview.stats.failed
                     ))
-                    .font(theme::TEXT_CAPTION)
+                    .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.muted),
                 )
                 .child(
                     text(format!("预览前 {} 行", preview.rows.len()))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         );
@@ -1345,13 +1361,13 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(
                     text(format!("{}", entry.source_line))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .w(36.0),
                 )
                 .child(
                     text(title)
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(if entry.skip_reason.is_some() {
                             p.faint
                         } else {
@@ -1363,7 +1379,7 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
             if let Some(reason) = &entry.skip_reason {
                 line = line.child(
                     text(reason.clone())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint)
                         .max_w(220.0)
                         .truncate(),
@@ -1371,7 +1387,7 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
             } else if let Some(project) = &entry.project_title {
                 line = line.child(
                     text(project.clone())
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.muted)
                         .max_w(140.0)
                         .truncate(),
@@ -1388,10 +1404,14 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
         .max_h(620.0)
         .padding(SPACE_XXL)
         .gap(SPACE_MD)
-        .child(text("导入预览").font(theme::TEXT_20_SEMIBOLD).color(p.ink))
+        .child(
+            text("导入预览")
+                .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                .color(p.ink),
+        )
         .child(
             text(state.file_name.clone())
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(p.muted),
         )
         .child(segment)
@@ -1449,7 +1469,7 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
     if labels.is_empty() {
         list = list.child(
             text("还没有标签")
-                .font(theme::TEXT_SMALL)
+                .font(theme::style(theme::TEXT_SMALL))
                 .color(p.faint)
                 .py(SPACE_XXL)
                 .w_full()
@@ -1491,7 +1511,7 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
                 .child(el().size(10.0, 10.0).radius(5.0).fill(color))
                 .child(
                     text(title)
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.ink)
                         .grow(1.0)
                         .truncate(),
@@ -1508,7 +1528,11 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(text("批量标签").font(theme::TEXT_14_SEMIBOLD).color(p.ink))
+                .child(
+                    text("批量标签")
+                        .font(theme::style(theme::TEXT_14_SEMIBOLD))
+                        .color(p.ink),
+                )
                 .child(
                     el().key("batch-labels-close")
                         .role("button")
@@ -1523,7 +1547,7 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
         )
         .child(
             text("勾选要保留/添加的标签；未勾选的将从所选任务移除。")
-                .font(theme::TEXT_CAPTION)
+                .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
         .child(list)

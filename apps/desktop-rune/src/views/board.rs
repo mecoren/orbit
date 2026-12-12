@@ -60,7 +60,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                     "还有 {} 条 · 在列表查看",
                     group.items.len() - MAX_CARDS
                 ))
-                .font(theme::TEXT_MICRO)
+                .font(theme::style(theme::TEXT_MICRO))
                 .color(p.accent),
             );
         }
@@ -77,14 +77,14 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
                         .child(
                             text(group.title)
-                                .font(theme::TEXT_SMALL_MEDIUM)
+                                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                                 .color(p.ink)
                                 .grow(1.0)
                                 .truncate(),
                         )
                         .child(
                             text(group.items.len().to_string())
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.faint),
                         ),
                 )
@@ -115,7 +115,11 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
                 .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
-                .child(text("看板").font(theme::TEXT_UI_SEMIBOLD).color(p.ink))
+                .child(
+                    text("看板")
+                        .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                        .color(p.ink),
+                )
                 .child(
                     el().key("board-group")
                         .role("button")
@@ -131,7 +135,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .on_press(|s: &mut State| s.board_group = s.board_group.next())
                         .child(
                             text(s.board_group.label())
-                                .font(theme::TEXT_CAPTION)
+                                .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.muted),
                         ),
                 )
@@ -357,7 +361,7 @@ fn board_card(
                     )
                     .child(
                         text(label.title.clone())
-                            .font(theme::TEXT_CAPTION)
+                            .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.muted),
                     ),
             );
@@ -375,11 +379,11 @@ fn board_card(
             } else {
                 NONE
             })
-            .child(text(due_text).font(theme::TEXT_CAPTION).color(if overdue {
-                p.danger
-            } else {
-                p.muted
-            })),
+            .child(
+                text(due_text)
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(if overdue { p.danger } else { p.muted }),
+            ),
     );
     col()
         .key(format!("board-card-{id}"))
@@ -434,7 +438,7 @@ fn board_card(
                 ))
                 .child(
                     text(task.title.clone())
-                        .font(theme::TEXT_XS)
+                        .font(theme::style(theme::TEXT_XS))
                         .color(if task.done { p.faint } else { p.ink })
                         .grow(1.0)
                         .truncate(),
@@ -456,7 +460,7 @@ fn board_card(
                 )
                 .child(
                     text(logic::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize])
-                        .font(theme::TEXT_MICRO)
+                        .font(theme::style(theme::TEXT_MICRO))
                         .color(p.priority(task.priority)),
                 ),
         )

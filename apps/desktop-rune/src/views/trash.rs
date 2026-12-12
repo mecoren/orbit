@@ -50,14 +50,14 @@ pub fn render(s: &State, p: &Palette) -> El {
                 )
                 .child(
                     text(task.title.clone())
-                        .font(theme::TEXT_SMALL)
+                        .font(theme::style(theme::TEXT_SMALL))
                         .color(p.ink)
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
                     text(format!("{deleted} · {retention} 天后清理"))
-                        .font(theme::TEXT_CAPTION)
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 )
                 .child(action(
@@ -96,7 +96,11 @@ pub fn render(s: &State, p: &Palette) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(el().size(8.0, 8.0).radius(4.0).fill(p.danger))
-        .child(text("回收站").font(theme::TEXT_UI_SEMIBOLD).color(p.ink))
+        .child(
+            text("回收站")
+                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .color(p.ink),
+        )
         .child(widgets::count_pill(p, s.trash.len()))
         .child(el().grow(1.0))
         .child(action_danger(
@@ -153,7 +157,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 
 fn action(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     label: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
@@ -167,12 +171,16 @@ fn action(
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(text(label).font(theme::TEXT_CAPTION).color(p.muted))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted),
+        )
 }
 
 fn action_danger(
     p: &Palette,
-    key: impl Into<String> + rune::IntoMemoKey,
+    key: impl Into<String>,
     label: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
@@ -193,5 +201,9 @@ fn action_danger(
         })
         .press(p.press)
         .on_press(on_press)
-        .child(text(label).font(theme::TEXT_CAPTION).color(p.danger))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.danger),
+        )
 }

@@ -440,6 +440,18 @@ pub enum ToastKind {
     Error,
 }
 
+/// 轻提示动作（R8-3）：提醒条可为「查看任务 / 推迟」提供就地处置。
+#[derive(Clone, Debug)]
+pub enum ToastAction {
+    /// 打开任务详情。
+    OpenTask(i64),
+    /// 推迟提醒：删旧建新（沿用持续提醒属性），`minutes` 为推迟分钟数。
+    SnoozeReminder {
+        reminder: orbit_core::api::todo_api::DueReminderRow,
+        minutes: i64,
+    },
+}
+
 /// 快速添加合并结果（`qa_effective`）：NLP 显式 token 优先，chip 取消项已剔除。
 struct QaEffective {
     due: Option<i64>,
@@ -491,9 +503,13 @@ impl Default for DatePickerState {
 #[derive(Clone, Debug)]
 pub struct ToastEntry {
     pub id: u64,
+    /// 可选标题（提醒条 = 任务标题；普通提示为空）。
+    pub title: Option<String>,
     pub message: String,
     pub task_id: Option<i64>,
     pub kind: ToastKind,
+    /// 动作按钮（文案, 动作）；提醒条 = 查看任务 + 三档推迟。
+    pub actions: Vec<(String, ToastAction)>,
     pub until: f64,
     pub hovered: bool,
 }
@@ -514,6 +530,9 @@ pub struct TimelineDrag {
 
 pub struct State {
     pub theme_mode: ThemeMode,
+    /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
+    pub font_scale_level: u8,
+    pub font_weight_level: u8,
     pub page: Page,
     pub quick: QuickView,
     pub view_mode: ViewMode,
@@ -590,6 +609,11 @@ pub struct State {
     pub comment_input: TextEdit,
     pub label_input: TextEdit,
     pub reminder_input: TextEdit,
+    /// 提醒行内编辑（R8-6）：编辑中的提醒 id、时间草稿、持续提醒开关与间隔档。
+    pub reminder_edit_id: Option<i64>,
+    pub reminder_edit_input: TextEdit,
+    pub reminder_constant: bool,
+    pub reminder_interval_min: i64,
     pub due_input: TextEdit,
     pub start_input: TextEdit,
     pub duration_input: TextEdit,
@@ -604,6 +628,16 @@ pub struct State {
     pub repeat_draft_mode: i32,
     pub repeat_draft_after: i64,
     pub repeat_draft_weekdays: i32,
+    /// 重复结束条件（0 永不 / 1 按日期 / 2 按次数）、参数（日期 ms / 次数）。
+    pub repeat_draft_end_type: i32,
+    pub repeat_draft_end_param: i64,
+    /// 按完成日推进（when done 语义）。
+    pub repeat_draft_from_done: bool,
+    /// 月重复模式（0 按日号 / 1 按第 N 个周X）与第 N（1-5 / 6=末）。
+    pub repeat_draft_month_mode: i32,
+    pub repeat_draft_nth_week: i32,
+    /// 结束日期草稿（`YYYY-MM-DD`，end_type=1 时生效）。
+    pub repeat_end_input: TextEdit,
     pub relation_input: TextEdit,
     /// 活动流当前条数上限（「加载更多」每次 +30）。
     pub detail_activity_limit: i64,
@@ -670,6 +704,15 @@ pub struct State {
     pub calendar_week_start: u8,
     pub calendar_show_weeks: bool,
     pub calendar_lunar: bool,
+    /// 日历日期口径（0 按截止 / 1 按开始）与右栏选中日（本地日首毫秒；None = 今天）。
+    pub calendar_date_field: u8,
+    pub calendar_selected_day: Option<i64>,
+    /// 附件图片：解码缓存（内容哈希 → Image 句柄）、缩略图表、lightbox 预览。
+    pub images: Option<std::sync::Arc<rune::ImageCache>>,
+    pub attachment_thumbs: std::collections::HashMap<String, rune::Image>,
+    pub attachment_preview: Option<(String, String)>,
+    /// 读取失败的图片附件（云端未落地/解码失败；不重试）。
+    pub attachment_failed: std::collections::HashSet<String>,
 
     pub project_filter: Option<Option<i64>>,
     pub hide_completed: bool,
@@ -708,6 +751,8 @@ pub struct State {
     pub table_hidden: [bool; 6],
     pub table_resizing: Option<(u8, f32)>,
     pub settings_section: u8,
+    /// 关于页四页签：0 应用信息 / 1 更新日志 / 2 开源许可 / 3 开源组件。
+    pub about_tab: u8,
     pub palette_open: bool,
     /// `?` 快捷键手册弹层。
     pub shortcut_help_open: bool,
@@ -771,6 +816,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
+            font_scale_level: 1,
+            font_weight_level: 1,
             page: Page::Todo,
             quick: QuickView::Today,
             view_mode: ViewMode::List,
@@ -827,6 +874,10 @@ impl Default for State {
             comment_input: TextEdit::new(""),
             label_input: TextEdit::new(""),
             reminder_input: TextEdit::new(""),
+            reminder_edit_id: None,
+            reminder_edit_input: TextEdit::new(""),
+            reminder_constant: false,
+            reminder_interval_min: 5,
             due_input: TextEdit::new(""),
             start_input: TextEdit::new(""),
             duration_input: TextEdit::new(""),
@@ -839,6 +890,12 @@ impl Default for State {
             repeat_draft_mode: 0,
             repeat_draft_after: 1,
             repeat_draft_weekdays: 0,
+            repeat_draft_end_type: 0,
+            repeat_draft_end_param: 0,
+            repeat_draft_from_done: false,
+            repeat_draft_month_mode: 0,
+            repeat_draft_nth_week: 0,
+            repeat_end_input: TextEdit::new(""),
             relation_input: TextEdit::new(""),
             detail_activity_limit: 30,
             settings_data: None,
@@ -895,6 +952,12 @@ impl Default for State {
             calendar_week_start: 0,
             calendar_show_weeks: false,
             calendar_lunar: true,
+            calendar_date_field: 0,
+            calendar_selected_day: None,
+            images: None,
+            attachment_thumbs: std::collections::HashMap::new(),
+            attachment_preview: None,
+            attachment_failed: std::collections::HashSet::new(),
             project_filter: None,
             hide_completed: false,
             calendar_cell_w: 96.0,
@@ -926,6 +989,7 @@ impl Default for State {
             table_hidden: [false; 6],
             table_resizing: None,
             settings_section: 0,
+            about_tab: 0,
             palette_open: false,
             shortcut_help_open: false,
             palette_query: TextEdit::new(""),
@@ -1516,6 +1580,18 @@ impl State {
         self.spawn_write(async move { service::set_due(&pool, id, due).await });
     }
 
+    /// 设开始日期（日历「按开始」口径的拖拽/新建走此入口）。
+    pub fn set_start(&mut self, id: i64, start: Option<i64>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let Some(task) = self.task_mut(id) {
+            task.start_date = start;
+        }
+        self.rebuild_rows();
+        self.spawn_write(async move { service::set_start(&pool, id, start).await });
+    }
+
     /// 逾期分组「顺延」菜单：今天 / 明天两档（GPUI `group_rollover` 同口径）。
     pub fn open_rollover_menu(&mut self, tx: &mut rune::Tx) {
         let menu = rune::PopupMenu::new()
@@ -2009,6 +2085,25 @@ impl State {
         self.set_due(id, next);
     }
 
+    /// 日历拖拽改期（按当前日期口径）：按截止写 due，按开始写 start。
+    pub fn reschedule_task_in_field(&mut self, id: i64, days: i64) {
+        if self.calendar_date_field == 0 {
+            self.reschedule_task(id, days);
+            return;
+        }
+        if days == 0 {
+            return;
+        }
+        let start = self.task(id).and_then(|task| task.start_date);
+        let next = match start {
+            Some(value) => Some(value + days * 86_400_000),
+            None => Some(
+                logic::day_start(logic::local_today_zero() + days * 86_400_000) + 9 * 3_600_000,
+            ),
+        };
+        self.set_start(id, next);
+    }
+
     /// 时间轴块按下：记录原始时段（15 分钟吸附的预览由 Move 更新）。
     pub fn begin_timeline_drag(&mut self, task_id: i64, resize: bool) {
         let Some(block) = self.task(task_id).and_then(logic::task_time_block) else {
@@ -2190,13 +2285,29 @@ impl State {
         kind: ToastKind,
         seconds: f64,
     ) {
+        self.push_toast_full(message, task_id, kind, seconds, None, Vec::new());
+    }
+
+    /// 带标题/动作的轻提示（提醒条）：标题在上、正文在下，动作按钮在正文行尾。
+    #[allow(clippy::too_many_arguments)] // 原语：正文/任务/类型/停留/标题/动作。
+    pub fn push_toast_full(
+        &mut self,
+        message: impl Into<String>,
+        task_id: Option<i64>,
+        kind: ToastKind,
+        seconds: f64,
+        title: Option<String>,
+        actions: Vec<(String, ToastAction)>,
+    ) {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         self.toasts.push(ToastEntry {
             id,
+            title,
             message: message.into(),
             task_id,
             kind,
+            actions,
             until: now_seconds() + seconds.max(0.1),
             hovered: false,
         });
@@ -2207,6 +2318,30 @@ impl State {
 
     pub fn remove_toast(&mut self, id: u64) {
         self.toasts.retain(|toast| toast.id != id);
+    }
+
+    /// 提醒条「推迟」：删旧建新（沿用持续提醒属性），成功后回一条普通提示。
+    pub fn snooze_due_reminder(
+        &mut self,
+        reminder: orbit_core::api::todo_api::DueReminderRow,
+        minutes: i64,
+    ) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let input = orbit_core::models::business::TodoReminderCreateInput {
+            task_id: reminder.task_id,
+            remind_at: reminder.remind_at + minutes * 60_000,
+            is_constant: reminder.is_constant,
+            constant_interval_ms: reminder.constant_interval_ms,
+        };
+        let title = reminder.title.clone();
+        self.spawn(async move {
+            match service::snooze_reminder(&pool, reminder.id, input).await {
+                Ok(_) => Msg::Toast(format!("已推迟：{title}"), ToastKind::Success),
+                Err(_) => Msg::Toast("推迟失败，请稍后重试".to_string(), ToastKind::Error),
+            }
+        });
     }
 
     /// 回顾中心：打开/关闭与三个处置动作（全部走 core 语义化入口）。
@@ -2959,7 +3094,50 @@ impl State {
                 self.detail_desc = TextEdit::new(description);
             }
         }
+        // 图片附件：进入详情时按需解码缩略图（内容寻址，跨任务复用）。
+        let pending: Vec<String> = data
+            .attachments
+            .iter()
+            .filter(|item| item.is_local_cached != 0 && item.mime_type.starts_with("image/"))
+            .map(|item| item.hash.clone())
+            .filter(|hash| {
+                !self.attachment_thumbs.contains_key(hash) && !self.attachment_failed.contains(hash)
+            })
+            .collect();
         self.detail_data = Some(data);
+        for hash in pending {
+            self.load_attachment_thumb(hash);
+        }
+    }
+
+    /// 读取并解一张附件缩略图（worker 解码完成经 waker 唤醒重绘）。
+    fn load_attachment_thumb(&mut self, hash: String) {
+        let (Some(cache), Some(pool)) = (self.images.clone(), self.pool.clone()) else {
+            return;
+        };
+        let dir = self
+            .data_dir
+            .join("attachments")
+            .to_string_lossy()
+            .into_owned();
+        self.spawn(async move {
+            match orbit_core::api::asset_api::read_task_attachment(&pool, &dir, &hash).await {
+                Ok(bytes) => Msg::AttachmentImage {
+                    hash,
+                    image: cache.load(bytes),
+                },
+                Err(_) => Msg::AttachmentImageFailed(hash),
+            }
+        });
+    }
+
+    /// 打开附件 lightbox（仅图片；名称用于顶栏标题）。
+    pub fn open_attachment_preview(&mut self, hash: String, name: String) {
+        self.attachment_preview = Some((hash, name));
+    }
+
+    pub fn close_attachment_preview(&mut self) {
+        self.attachment_preview = None;
     }
 
     /// 装载当前详情（切换任务时丢弃旧结果由 apply 校验 task_id）。
@@ -3172,7 +3350,7 @@ impl State {
             return;
         };
         self.spawn_detail_write(async move {
-            service::set_repeat(&pool, id, mode, after, weekdays).await
+            service::set_repeat(&pool, id, mode, after, weekdays, 0, 0, 0, 0, 0).await
         });
     }
 
@@ -3200,6 +3378,82 @@ impl State {
         });
     }
 
+    /// 按绝对时刻创建提醒（相对截止档：结束时/09:00/前 1h·30m·15m）。
+    pub fn add_reminder_at(&mut self, remind_at: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        if remind_at <= logic::now_ms() {
+            self.push_toast("提醒时间已过，请选更晚的档位", None, ToastKind::Error, 3.0);
+            return;
+        }
+        self.spawn_detail_write(async move {
+            service::create_reminder(&pool, task_id, remind_at).await
+        });
+    }
+
+    /// 打开提醒行内编辑：时间草稿 + 持续提醒开关/间隔（todo_reminders 行级字段）。
+    pub fn open_reminder_editor(
+        &mut self,
+        id: i64,
+        remind_at: i64,
+        is_constant: bool,
+        interval_min: i64,
+    ) {
+        self.reminder_edit_id = Some(id);
+        self.reminder_edit_input = TextEdit::new(logic::format_local_datetime(remind_at));
+        self.reminder_constant = is_constant;
+        self.reminder_interval_min = interval_min.clamp(1, 60);
+    }
+
+    pub fn cancel_reminder_editor(&mut self) {
+        self.reminder_edit_id = None;
+    }
+
+    pub fn set_reminder_constant(&mut self, value: bool) {
+        self.reminder_constant = value;
+    }
+
+    pub fn set_reminder_interval(&mut self, minutes: i64) {
+        self.reminder_interval_min = minutes.clamp(1, 60);
+    }
+
+    /// 保存提醒编辑：删旧建新（沿用/更新持续提醒属性）。
+    pub fn save_reminder_editor(&mut self) {
+        let Some(id) = self.reminder_edit_id else {
+            return;
+        };
+        let (Some(pool), Some(task_id)) = (self.pool.clone(), self.selected) else {
+            return;
+        };
+        let raw = self.reminder_edit_input.text.trim().to_string();
+        let Some(remind_at) = logic::parse_local_datetime(&raw) else {
+            self.push_toast(
+                "提醒时间格式不正确（YYYY-MM-DD HH:mm）",
+                None,
+                ToastKind::Error,
+                3.0,
+            );
+            return;
+        };
+        let is_constant = self.reminder_constant;
+        let input = orbit_core::models::business::TodoReminderCreateInput {
+            task_id,
+            remind_at,
+            is_constant: i32::from(is_constant),
+            constant_interval_ms: orbit_core::models::business::clamp_constant_interval_ms(
+                self.reminder_interval_min * 60_000,
+            ),
+        };
+        self.reminder_edit_id = None;
+        self.spawn_detail_write(async move {
+            service::snooze_reminder(&pool, id, input).await.map(|_| ())
+        });
+    }
+
     // ── 重复规则结构化编辑 ──────────────────────────────────────────────────
 
     /// 点击「重复」属性：把当前规则装入草稿并就地展开编辑器。
@@ -3213,17 +3467,40 @@ impl State {
                     d.task.repeat_mode,
                     d.task.repeat_after,
                     d.task.repeat_weekdays,
+                    d.task.repeat_end_type,
+                    d.task.repeat_end_param,
+                    d.task.repeat_from_done != 0,
+                    d.task.repeat_month_mode,
+                    d.task.repeat_nth_week,
                 )
             })
-            .unwrap_or((0, 1, 0));
+            .unwrap_or((0, 1, 0, 0, 0, false, 0, 0));
         self.repeat_draft_mode = current.0;
         self.repeat_draft_after = current.1.max(1);
         self.repeat_draft_weekdays = current.2;
+        self.repeat_draft_end_type = current.3.clamp(0, 2);
+        self.repeat_draft_end_param = current.4.max(0);
+        self.repeat_draft_from_done = current.5;
+        self.repeat_draft_month_mode = current.6.clamp(0, 1);
+        self.repeat_draft_nth_week = current.7.clamp(0, 6);
+        self.repeat_end_input = TextEdit::new(
+            if self.repeat_draft_end_type == 1 && self.repeat_draft_end_param > 0 {
+                logic::format_local_date(self.repeat_draft_end_param)
+            } else {
+                String::new()
+            },
+        );
         self.detail_repeat_open = !self.detail_repeat_open;
     }
 
     pub fn set_repeat_draft_mode(&mut self, mode: i32) {
         self.repeat_draft_mode = mode;
+        if mode != 4 {
+            self.repeat_draft_month_mode = 0;
+        }
+        if mode != 2 && mode != 3 {
+            // 每周掩码只在「每周/工作日」生效；月第 N 个周X 复用单 bit，保存时再收窄。
+        }
     }
 
     pub fn adjust_repeat_after(&mut self, delta: i64) {
@@ -3231,7 +3508,46 @@ impl State {
     }
 
     pub fn toggle_repeat_weekday(&mut self, weekday: i32) {
-        self.repeat_draft_weekdays ^= 1 << weekday;
+        if self.repeat_draft_mode == 4 && self.repeat_draft_month_mode == 1 {
+            // 「每月第 N 个周X」只能选一个星期：点选即单选取代。
+            self.repeat_draft_weekdays = 1 << weekday;
+        } else {
+            self.repeat_draft_weekdays ^= 1 << weekday;
+        }
+    }
+
+    /// 结束条件档：0 永不 / 1 按日期 / 2 按次数（切档时补默认参数）。
+    pub fn set_repeat_end_type(&mut self, end_type: i32) {
+        self.repeat_draft_end_type = end_type.clamp(0, 2);
+        match self.repeat_draft_end_type {
+            1 if self.repeat_draft_end_param <= 0 => {
+                let today = logic::day_start(logic::now_ms());
+                self.repeat_draft_end_param = today + 30 * 86_400_000;
+                self.repeat_end_input =
+                    TextEdit::new(logic::format_local_date(self.repeat_draft_end_param));
+            }
+            2 if self.repeat_draft_end_param <= 0 => self.repeat_draft_end_param = 3,
+            _ => {}
+        }
+    }
+
+    pub fn adjust_repeat_end_param(&mut self, delta: i64) {
+        self.repeat_draft_end_param = (self.repeat_draft_end_param + delta).clamp(1, 999);
+    }
+
+    pub fn toggle_repeat_from_done(&mut self) {
+        self.repeat_draft_from_done = !self.repeat_draft_from_done;
+    }
+
+    pub fn set_repeat_month_mode(&mut self, mode: i32) {
+        self.repeat_draft_month_mode = mode.clamp(0, 1);
+        if self.repeat_draft_month_mode == 1 && self.repeat_draft_weekdays == 0 {
+            self.repeat_draft_weekdays = 1; // 默认周一
+        }
+    }
+
+    pub fn set_repeat_nth_week(&mut self, nth: i32) {
+        self.repeat_draft_nth_week = nth.clamp(1, 6);
     }
 
     /// 保存重复草稿：无档位时 mode=0；每周至少选一天。
@@ -3250,9 +3566,42 @@ impl State {
         } else if mode == 3 && weekdays == 0 {
             weekdays = 0b0011111; // 无选择时默认工作日（周一至周五）。
         }
+        // 结束条件：日期型把输入框解析到当天结束（本地 23:59:59.999），解析失败回落永不。
+        let mut end_type = self.repeat_draft_end_type;
+        let mut end_param = 0;
+        if mode != 0 {
+            match end_type {
+                1 => {
+                    let raw = self.repeat_end_input.text.trim();
+                    match logic::parse_local_date(raw) {
+                        Some(day) => end_param = day + 86_400_000 - 1,
+                        None => end_type = 0,
+                    }
+                }
+                2 => end_param = self.repeat_draft_end_param.max(1),
+                _ => end_type = 0,
+            }
+        } else {
+            end_type = 0;
+        }
+        // 月重复：按第 N 个周X 时只保留掩码最低位；按日号时掩码与第 N 归零。
+        let (month_mode, nth, weekdays) = if mode == 4 {
+            if self.repeat_draft_month_mode == 1 && weekdays != 0 {
+                let single = weekdays.isolate_lowest_one();
+                (1, self.repeat_draft_nth_week.clamp(1, 6), single)
+            } else {
+                (0, 0, 0)
+            }
+        } else {
+            (0, 0, weekdays)
+        };
+        let from_done = i32::from(self.repeat_draft_from_done);
         self.detail_repeat_open = false;
         self.spawn_detail_write(async move {
-            service::set_repeat(&pool, id, mode, after, weekdays).await
+            service::set_repeat(
+                &pool, id, mode, after, weekdays, end_type, end_param, from_done, month_mode, nth,
+            )
+            .await
         });
     }
 
@@ -6000,10 +6349,55 @@ impl State {
                 calendar_week_start: Some(self.calendar_week_start),
                 calendar_show_weeks: Some(self.calendar_show_weeks),
                 calendar_lunar: Some(self.calendar_lunar),
+                calendar_date_field: Some(self.calendar_date_field),
                 ..crate::settings::load(&self.data_dir)
             },
         );
         self.settings_message = Some((true, "日历偏好已保存".to_string()));
+    }
+
+    /// 日历「按截止 / 按开始」切换（0/1）并落盘。
+    pub fn set_calendar_date_field(&mut self, field: u8) {
+        self.calendar_date_field = field.min(1);
+        self.set_calendar_prefs();
+    }
+
+    /// 字号档（0–4）：更新全局缩放并让虚拟行缓存失效（行内文本样式重建）。
+    pub fn set_font_scale_level(&mut self, level: usize) {
+        self.font_scale_level = level.min(4) as u8;
+        crate::theme::set_font_scale(
+            crate::theme::FONT_SIZE_SCALES[self.font_scale_level as usize],
+        );
+        self.rows_gen = self.rows_gen.wrapping_add(1);
+        save_prefs(self);
+    }
+
+    /// 字重档（0–4）：更新全局裸文字字重并让虚拟行缓存失效。
+    pub fn set_font_weight_level(&mut self, level: usize) {
+        self.font_weight_level = level.min(4) as u8;
+        crate::theme::set_font_weight_level(u32::from(self.font_weight_level));
+        self.rows_gen = self.rows_gen.wrapping_add(1);
+        save_prefs(self);
+    }
+
+    /// 选中日历某天（右栏据此列任务；本地日首毫秒）。
+    pub fn select_calendar_day(&mut self, day_ms: i64) {
+        self.calendar_selected_day = Some(logic::day_start(day_ms));
+    }
+
+    /// 右栏「新建任务」：打开新建抽屉并把日期预填到选中日 18:00。
+    pub fn open_create_on_day(&mut self, day_ms: i64) {
+        self.create_title = TextEdit::new("");
+        self.create_desc = TextEdit::new("");
+        self.create_due = TextEdit::new(logic::format_local_datetime(
+            logic::day_start(day_ms) + 18 * 3_600_000,
+        ));
+        self.create_priority = 0;
+        self.create_project = self.project_filter.flatten();
+        self.create_labels.clear();
+        self.create_repeat = 0;
+        self.create_subtasks = TextEdit::new("");
+        self.create_open = true;
     }
 
     // ── 启动与消息 ──────────────────────────────────────────────────────────
@@ -6280,6 +6674,15 @@ impl State {
                 self.settings_message = Some((ok, message));
                 self.busy = false;
             }
+            Msg::Toast(message, kind) => {
+                self.push_toast(message, None, kind, 3.0);
+            }
+            Msg::AttachmentImage { hash, image } => {
+                self.attachment_thumbs.insert(hash, image);
+            }
+            Msg::AttachmentImageFailed(hash) => {
+                self.attachment_failed.insert(hash);
+            }
             Msg::CloudOrphans(result) => {
                 self.cloud_orphans_busy = false;
                 match *result {
@@ -6352,15 +6755,38 @@ impl State {
                     }
                 }
                 if let Some(first) = poll.reminders.first() {
-                    self.push_toast(
-                        format!(
-                            "提醒：{}（{}）",
-                            first.title,
-                            logic::format_local_datetime(first.remind_at)
+                    // R8-3 提醒条：标题 = 任务名，正文 = 时间/持续语义，动作 = 查看 + 三档推迟。
+                    let actions = vec![
+                        ("查看任务".to_string(), ToastAction::OpenTask(first.task_id)),
+                        (
+                            "推迟 10 分钟".to_string(),
+                            ToastAction::SnoozeReminder {
+                                reminder: first.clone(),
+                                minutes: 10,
+                            },
                         ),
+                        (
+                            "推迟 30 分钟".to_string(),
+                            ToastAction::SnoozeReminder {
+                                reminder: first.clone(),
+                                minutes: 30,
+                            },
+                        ),
+                        (
+                            "推迟 1 小时".to_string(),
+                            ToastAction::SnoozeReminder {
+                                reminder: first.clone(),
+                                minutes: 60,
+                            },
+                        ),
+                    ];
+                    self.push_toast_full(
+                        logic::due_toast_text(first),
                         Some(first.task_id),
                         ToastKind::Info,
-                        8.0,
+                        10.0,
+                        Some(first.title.clone()),
+                        actions,
                     );
                 }
             }
@@ -6932,6 +7358,10 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             s.set_quick(QuickView::ALL[idx.min(7)]);
             true
         }
+        Key::Escape if s.attachment_preview.is_some() => {
+            s.close_attachment_preview();
+            true
+        }
         Key::Escape if s.detail_open => {
             s.close_detail();
             true
@@ -6957,6 +7387,10 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.data_dir = dir.clone();
     let prefs = crate::settings::load(&dir);
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
+    s.font_scale_level = prefs.font_scale_level.unwrap_or(1).min(4);
+    s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
+    crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
+    crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
     s.hide_completed = prefs.hide_completed.unwrap_or(false);
     s.sidebar_collapsed = prefs.sidebar_collapsed.unwrap_or(false);
     s.sidebar_width = prefs.sidebar_width.unwrap_or(184.0).clamp(150.0, 320.0);
@@ -6967,6 +7401,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.calendar_week_start = prefs.calendar_week_start.unwrap_or(0);
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
+    s.calendar_date_field = prefs.calendar_date_field.unwrap_or(0).min(1);
     if let Some(key) = prefs.view_mode.as_deref()
         && let Some(mode) = ViewMode::ALL.iter().find(|mode| mode.key() == key)
     {
@@ -7029,6 +7464,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.rx = Some(rx);
     s.waker = Some(waker.clone());
     s.rt = Some(rt.clone());
+    // 附件图片解码缓存：worker 解码完成用同一 waker 唤醒 UI 重绘。
+    s.images = Some(std::sync::Arc::new(rune::ImageCache::new(waker.clone())));
     service::kick(&rt, &tx, &waker, async move {
         match service::boot_dir(dir).await {
             Ok(BootOutcome::UnlockRequired) => Msg::UnlockRequired,
@@ -7318,6 +7755,8 @@ pub fn save_prefs(s: &State) {
     }
     let mut prefs = crate::settings::load(&s.data_dir);
     prefs.theme_mode = Some(s.theme_mode.pref().to_string());
+    prefs.font_scale_level = Some(s.font_scale_level);
+    prefs.font_weight_level = Some(s.font_weight_level);
     prefs.hide_completed = Some(s.hide_completed);
     prefs.sidebar_collapsed = Some(s.sidebar_collapsed);
     crate::settings::save(&s.data_dir, &prefs);

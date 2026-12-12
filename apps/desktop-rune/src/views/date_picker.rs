@@ -51,15 +51,19 @@ fn day_cell(s: &State, p: &Palette, index: usize, day: i64, in_month: bool) -> E
         })
         .hover(if selected { NONE } else { p.hover })
         .on_press(move |s: &mut State| s.date_picker_select(day))
-        .child(text(label).font(theme::TEXT_XS).color(if selected {
-            p.on_accent
-        } else if today {
-            p.accent
-        } else if in_month {
-            p.ink
-        } else {
-            p.faint
-        }))
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_XS))
+                .color(if selected {
+                    p.on_accent
+                } else if today {
+                    p.accent
+                } else if in_month {
+                    p.ink
+                } else {
+                    p.faint
+                }),
+        )
 }
 
 fn text_button(
@@ -91,7 +95,7 @@ fn text_button(
         .on_press(on_press)
         .child(
             text(label)
-                .font(theme::TEXT_XS)
+                .font(theme::style(theme::TEXT_XS))
                 .color(if primary { p.on_accent } else { p.ink }),
         )
 }
@@ -133,9 +137,11 @@ pub fn overlay(s: &State, p: &Palette) -> El {
     let mut weekday = row().gap(SPACE_XXS);
     for label in ["一", "二", "三", "四", "五", "六", "日"] {
         weekday = weekday.child(
-            el().w(CELL)
-                .center()
-                .child(text(label).font(theme::TEXT_MICRO).color(p.faint)),
+            el().w(CELL).center().child(
+                text(label)
+                    .font(theme::style(theme::TEXT_MICRO))
+                    .color(p.faint),
+            ),
         );
     }
     let mut grid = col().gap(SPACE_XXS);
@@ -167,7 +173,7 @@ pub fn overlay(s: &State, p: &Palette) -> El {
         .child(
             el().w(52.0).center().child(
                 text(format!("{:02} 时", picker.hour))
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(p.ink),
             ),
         )
@@ -181,7 +187,7 @@ pub fn overlay(s: &State, p: &Palette) -> El {
         .child(
             el().w(52.0).center().child(
                 text(format!("{:02} 分", picker.minute))
-                    .font(theme::TEXT_XS)
+                    .font(theme::style(theme::TEXT_XS))
                     .color(p.ink),
             ),
         )
@@ -220,7 +226,7 @@ pub fn overlay(s: &State, p: &Palette) -> El {
                 ))
                 .child(
                     text(month_label)
-                        .font(theme::TEXT_UI_SEMIBOLD)
+                        .font(theme::style(theme::TEXT_UI_SEMIBOLD))
                         .color(p.ink)
                         .grow(1.0)
                         .truncate(),
