@@ -272,7 +272,7 @@ powershell -File scripts/ab-probe.ps1 -Exe <repo>/apps/desktop/src-tauri/target/
 | P2-A IME 守卫 | 9 处 `PressEnter` 提交点（容量/快速添加/主密码/详情标题/新建项目/抽屉标题/子任务/新标签/全局搜索）以 `InputState::is_composing()` 拦截；组合输入期间回车只提交候选 | `check` 0、`clippy --lib -D warnings` 0、`pure_logic` 97 passed |
 | P2-B 文本可选 | 详情 Markdown 无链接行改 `gpui_base::SelectableText`（复用根 `TextSelectionLayer` 做拖选/双击/Ctrl+C）；链接行保留 `InteractiveText` 可点击 | 编译通过；根层选择器为 gpui_base `Root` 既有能力 |
 | P2-C 高对比度 | Windows `SPI_GETHIGHCONTRAST` 检测；`Palette::high_contrast_palette` 纯黑白文字/描边 + 不透明表面；主窗高对比时退 Opaque（不开 Mica）；系统档位变化时调色板即时跟随 | `pure_logic` 断言正文/次级/弱化文字对背景 ≥7:1、基准白/黑 21:1；真机开高对比度模式需交互桌面复验 |
-| P2-D 焦点陷阱 | 确认/日期既有之外，补评论、项目编辑、新建抽屉、标签管理、保存筛选、周回顾、规划今天 7 处 `focus_trap` | `check`/`clippy` 0；Tab 真机行为待交互桌面复验 |
+| P2-D 焦点陷阱 | 确认/日期既有之外，补评论、项目编辑、新建抽屉、标签管理、保存筛选、周回顾、规划今天 7 处 `focus_trap` | `check`/`clippy` 0；geometry ×2 OK；Tab 真机行为待交互桌面复验 |
 | 仍缺 | NVDA/VoiceOver/Orca 实机、高对比度模式真机切换、macOS/Linux 焦点行为、死代码清理（仅登记） | — |
 
 ### 12.3 明确不在本机闭环（不宣称完成）
