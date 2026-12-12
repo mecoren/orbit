@@ -92,6 +92,7 @@ export function NewTaskDialog() {
       <View class="flex-col gap-[8px]">
         <TextField
           label="标题"
+          testID="new-task-title"
           accessibilityLabel="任务标题"
           value={title()}
           onChange={(e) => title.set(e.value)}

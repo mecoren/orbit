@@ -158,6 +158,19 @@ pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 - **口径**：信息架构与功能面取 Tauri 桌面版；组件几何/材质/动效/性能以 GPUI 壳（Argus 基线）为 1:1 参照；业务直连 `orbit-core`，不做 Tauri command 兼容层。
 - 当前状态源与逐项差距：`docs/19_rune-desktop-plan.md`（R2/R3/R4 交付记录与 §14.3 未做登记）；改 UI 后必须跑 check/clippy/fmt + 无头用例，视觉变更用 `--snap` 留证（`docs/screenshots/rune/` 本机留存、gitignore）。
 
+## NSH 桌面壳（apps/desktop-nsh）
+
+- **独立 nsh 应用目录**（不是 Cargo workspace）：Native Shell `nsh` 0.9 + `nsh-miuix` 0.1.5，
+  TSX 应用 + `ext/orbit-native`（nshm）；壳层只做 JSON 路由转发，业务全部在 `orbit-core`。
+- 构建/验收：`nsh check apps/desktop-nsh`、`node apps/desktop-nsh/scripts/test.mjs`（临时库无头）、
+  `nsh run apps/desktop-nsh --target windows`、`nsh package apps/desktop-nsh --target windows`。
+  宿主程序 `nsh-windows-host.exe` / `nsh-windows-app.exe` 需与 `nsh.exe` 同目录
+  （本机用 `cargo install nsh-windows-host / nsh-windows-app --version 0.9.0` 自建）。
+- **口径**：信息架构与功能面取 Tauri 桌面版；布局几何取 GPUI 壳（Argus 基线）；
+  视觉表面按 nsh-miuix（HyperOS 4）设计语言；数据目录/主密码/设备标识与其它壳共用。
+- 当前状态源：`docs/21_nsh-desktop-plan.md`（§8 验证记录、§9 功能/流程对标与缺口）。
+  版本真值仍只取 `apps/desktop/package.json`，用 `node apps/desktop-nsh/scripts/sync-version.mjs` 同步。
+
 ## 版本发布与更新流程（改版本号时自动执行）
 
 用户说「改版本号 / 升版本 / bump 到 X.Y.Z / 发版」时，按下列顺序**完整执行**，不是只改数字。流程权威文档 `docs/08_发布与更新流程.md`（优化蓝本 = qraft 的发布流程），签名矩阵见 `docs/adr/0004-release-engineering.md`。

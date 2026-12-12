@@ -11,8 +11,9 @@ const repoRoot = resolve(appDir, "..", "..");
 const dataDir = mkdtempSync(join(tmpdir(), "orbit-nsh-test-"));
 
 const nsh = process.platform === "win32" ? "nsh.exe" : "nsh";
-const result = spawnSync(nsh, ["test", appDir], {
-  cwd: repoRoot,
+// cwd 必须是应用目录：目录级 rust-toolchain.toml（1.99.1）由此生效。
+const result = spawnSync(nsh, ["test", "."], {
+  cwd: appDir,
   stdio: "inherit",
   env: { ...process.env, ORBIT_DATA_DIR: dataDir },
 });

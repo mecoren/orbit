@@ -23,6 +23,9 @@
 | N-O7 | 可打包 | `nsh package apps/desktop-nsh --target windows` 产出 `.nsh/out/Orbit/` 与 zip；release 产物能启动 |
 | N-O8 | 发版流程对齐 | 版本号取 `apps/desktop/package.json` 单一真值（脚本同步）；版本一致性测试存在；`CHANGELOG`/本文档/对齐报告同批更新 |
 
+> **环境注记（2026-12-13）**：本轮宿主处于锁屏会话，真窗口截图不可采；N-O3/N-O6 的
+> 视觉证据以 `nsh test` 首屏/布局断言 + 打包进程冒烟替代，解锁后补采并回写 §8。
+
 **诚实边界**：nsh 为 0.9.0 首年框架，个别系统集成（托盘/全局热键/系统通知/自动更新/
 单实例）按 nsh 0.9 原生能力逐项接线，缺项在 §6 登记；不以「壳层自造业务层」绕过
 orbit-core 边界。视觉表面按 nsh-miuix 设计语言（用户口径），因此色板/控件外观与
@@ -61,10 +64,10 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 | 阶段 | 交付 | 验证 | 预估 |
 | --- | --- | --- | --- |
 | P0 可行性 | nsh CLI + `nsh-windows-host.exe` 就位；hello-world `nsh run` 出窗 | `nsh test hello` + `nsh run hello` 截图 | 已完成 |
-| P1 骨架与数据桥 | ✅ 完成：mixed 骨架；`OrbitCore.request` 23 条路由（boot/unlock/快照/任务/子任务/评论/项目/标签/回收站/搜索/统计）；标题栏+侧栏+列表+详情 | `nsh check` 0；`nsh test` 首屏+CRUD 通过 | 完成（2026-12-13） |
-| P2 核心交互 | ✅ 完成：列表分组/勾选完成/新建/详情编辑（项目/截止/优先级/标签/描述/子任务/评论）/删除撤销/搜索/快速添加/我的一天/收藏/项目与标签筛选/侧栏折叠/响应式详情 | `nsh test` 4 用例全绿（boot / create / quick-add / layout） | 完成（2026-12-13） |
+| P1 骨架与数据桥 | ✅ 完成：mixed 骨架；`OrbitCore.request` 35 条路由（boot/unlock/快照/任务/子任务/评论/项目/标签/回收站/搜索/统计）；标题栏+侧栏+列表+详情 | `nsh check` 0；`nsh test` 首屏+CRUD 通过 | 完成（2026-12-13） |
+| P2 核心交互 | ✅ 完成：列表分组/勾选完成/新建/详情编辑（项目/截止/优先级/标签/描述/子任务/评论）/删除撤销/搜索/快速添加/我的一天/收藏/项目与标签筛选/侧栏折叠/响应式详情 | `nsh test` 6 用例全绿（boot / create / quick-add / layout / project / 改标题） | 完成（2026-12-13） |
 | P3 视图面 | ✅ 本批：表格/看板/日历/四象限/统计/回收站/设置页；同步/备份/提醒调度未接 | `nsh test` 视图切换冒烟；`nsh check` 0 | 完成（2026-12-13） |
-| P4 打包与流程 | 进行中：版本同步脚本、测试脚本；package/对齐报告/CHANGELOG 待收口 | `nsh package` 产物启动；脚本幂等 | 本批 |
+| P4 打包与流程 | ✅ 完成：`sync-version --check`、`package-windows`、`smoke-packaged`；Windows 产物 `Orbit.exe` + `Orbit.zip` + `.iss`（未装 Inno Setup） | 产物启动冒烟 `ORBIT_NSH_SMOKE_OK`；版本一致性 `NSH_VERSION_OK 0.1.4` | 完成（2026-12-13） |
 
 > 说明：本文件是唯一状态源；每阶段完成后回写「已完成 + 验证命令输出摘要」，未完成项
 > 明列在 §6，不以「大致完成」代替证据。
@@ -78,9 +81,9 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 | 标题栏 48 + 窗口按钮 46×32 | `TitleBar`（hidden 系统栏，`controlsOffset`）| 左侧品牌名 + 右侧系统 caption |
 | 侧栏 184 / 折叠 48 | `NavigationRail`（`width` / `collapsedWidth` / `collapsed`）| 智能视图 + 项目树 + 底部设置入口 |
 | 主区动作行 32 | `TopAppBar`（56 高，`glass`）| 视图标题 + 搜索 + 新建 + 更多 |
-| 任务行 30 / 字号 13 | 自绘行（miuix `Checkbox` + `MiuixText` + `Badge`）| 行高 30 不随 miuix 默认 56 偏好行 |
+| 任务行 30 / 字号 13 | 自绘行（miuix `Checkbox` + `MiuixText` + `Badge`）| 实际两行 40（标题 + 元信息），字号 13；不随 miuix 56 偏好行 |
 | 详情面板 348 / min 300 / max 560 | 右侧 `Card` + `ScrollArea` | 390 断点以下折叠为页内详情 |
-| 状态栏 31 | 底部轻量行（`MiuixText` footnote）| 计数/同步状态 |
+| 状态栏 31 | ⛔ 本批未接 | 计数在侧栏角标；同步状态待同步域接线 |
 | 卡片圆角 8 | miuix `Card`（`radius-lg` = 16）| **有意差异**：miuix 体系圆角更大 |
 | 强调色 #0067c0 / #4cc2ff | miuix `primary`（默认 #3482ff）| **有意差异**：按 miuix 主题 token |
 
@@ -88,36 +91,31 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 
 ## 4. 数据桥路由（P1 落地清单）
 
-`POST`（JSON-in/JSON-out）路由，全部转发 `orbit-core`：
+`POST`（JSON-in/JSON-out）路由，全部转发 `orbit-core`（35 条）：
 
-- `boot` → 主密码是否存在；`unlock {password}` → 解锁并返回快照
-- `snapshot` → 任务全量（上限 100k）/项目/标签/模板/筛选器/计数
-- `task.create` / `task.update` / `task.toggle` / `task.delete` / `task.trash` / `trash.restore`
+- `boot` / `unlock` / `snapshot` / `app.info`
+- `task.create` / `task.update` / `task.complete` / `task.uncomplete` / `task.delete` /
+  `task.get` / `task.detail` / `task.duplicate` / `task.position` / `task.list`
+- `subtask.create` / `subtask.update` / `subtask.toggle` / `subtask.delete` / `subtask.promote`
+- `comment.create` / `comment.delete`
 - `project.create` / `project.update` / `project.delete`
 - `label.create` / `label.update` / `label.delete` / `task.label.add` / `task.label.remove`
-- `subtask.*` / `comment.*`（P2）
-- `search`（标题/描述内存搜索；P1 先在壳内过滤）
-- `settings.get` / `settings.set`（本地 JSON，壳层自管，不涉及 core）
+- `trash.list` / `trash.restore` / `trash.purge` / `trash.empty`
+- `search` / `stats.aggregate`
 
 ---
 
-## 5. 与 Tauri 功能面对照（状态随阶段回写）
+## 5. 与 Tauri 功能面对照
 
-| 域 | Tauri 能力 | NSH 状态 |
-| --- | --- | --- |
-| 壳层 | 自定义标题栏/侧栏/状态栏/快捷键 | P1 布局；快捷键 P3 |
-| 待办 | 项目/任务/子任务/标签/提醒/评论 CRUD | P1 项目/任务/标签；P2 子任务/评论；提醒 P3 |
-| 视图 | 列表/表格/看板/日历/矩阵/统计/回收站/搜索 | P1 列表；P3 其余 |
-| 快速添加 | NLP 解析 + 六面板 | P2 |
-| 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | P4 评估（core 已有 API） |
-| 设置 | 外观/行为/数据/同步/关于 | P3 |
-| 系统集成 | 托盘/通知/全局热键/单实例/自启动 | P4 按 nsh 0.9 原生能力接线，缺项登记 §6 |
+逐项状态与证据见 §9.1（本表不再维护第二份，避免两处漂移）。一句话：
+任务/子任务/评论/标签/项目的读写与列表/表格/看板/日历/四象限/统计/回收站/设置
+已接；提醒（编辑与调度）、附件、导入导出、同步/备份、系统集成、更新链未接。
 
 ---
 
 ## 6. 差异与缺口登记（诚实清单）
 
-- nsh-miuix 为移动优先设计语言：桌面信息密度按「行高 30 / 字号 13」自绘行承载，
+- nsh-miuix 为移动优先设计语言：桌面信息密度按「两行 40 / 字号 13」自绘行承载，
   偏好类组件（56 高）仅用于设置页，二者不混排。
 - 系统标题栏隐藏后，窗口菜单（Alt+Space）由 nsh 原生提供；托盘/全局热键/通知按
   `nsh/desktop` 与 `nsh-extra` 能力逐项评估，未接项在此登记。
@@ -138,8 +136,9 @@ nsh run apps/desktop-nsh --target windows
 nsh test apps/desktop-nsh
 nsh check apps/desktop-nsh
 
-# 打包（产物：apps/desktop-nsh/.nsh/out/Orbit/）
+# 打包（产物：apps/desktop-nsh/.nsh/out/Orbit/；装 Inno Setup 6 时另出 -setup.exe）
 nsh package apps/desktop-nsh --target windows
+node apps/desktop-nsh/scripts/package-windows.mjs   # 先校验版本再打包
 
 # 版本同步（单一真源 → nsh.json）
 node scripts/nsh-sync-version.mjs
@@ -152,10 +151,14 @@ node scripts/nsh-sync-version.mjs
 | 项 | 证据 |
 | --- | --- |
 | 类型检查 | `nsh check apps/desktop-nsh` → `✓ checked orbit-native`、`✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0 |
-| 无头用例 | `nsh test apps/desktop-nsh`（临时 `ORBIT_DATA_DIR`）→ `4 tests: 4 passed, 0 failed (32.0s)`：boot / 新建任务（core 落库 + 详情 + 全部任务列表可见）/ 快速添加（今天视图自动带截止）/ 布局切换（看板→列表） |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（临时 `ORBIT_DATA_DIR`）→ `6 tests: 6 passed, 0 failed (15.5s)`：boot / 新建任务（core 落库 + 详情 + 全部任务列表可见）/ 快速添加（今天视图自动带截止）/ 布局切换（看板→列表）/ 侧栏新建项目 / 详情改标题 |
 | 数据库 | 首屏真实读取 `orbit.db`（迁移种子「收件箱」），侧栏角标 1/1 与 core 写入一致 |
 | 响应式 | <760pt 时详情整屏替换列表（移动/窄窗）；≥760pt 右侧 348 详情面板 |
-| 说明 | 本轮宿主为锁屏会话，无法做真窗口截图；视觉验收改用无头首屏文本/布局断言，真机截图待解锁后补采 |
+| 打包 | `nsh package apps/desktop-nsh --target windows` → `✓ built the release runner for Windows (25m 42s)` / `✓ packaged .nsh\out\Orbit and .nsh\out\Orbit.zip`；产物含 `Orbit.exe`、`nsh/bundle.nshc`、`nsh/app.json`、`nsh/icon.ico`、`Orbit.iss` |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK pid=35652`（临时数据目录启动 8s 存活） |
+| 重打包 | `node apps/desktop-nsh/scripts/package-windows.mjs`（TSX 改动后）→ runner 缓存命中 `3.3s`、`✓ packaged`；版本门禁先跑 `NSH_VERSION_OK 0.1.4` |
+| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK 0.1.4` |
+| 说明 | 本轮宿主为锁屏会话，无法做真窗口截图；视觉验收改用无头首屏文本/布局断言 + 打包进程冒烟，真机截图待解锁后补采 |
 
 
 ---
@@ -163,7 +166,7 @@ node scripts/nsh-sync-version.mjs
 ## 9. 功能与流程对标检查报告（2026-12-13 首采）
 
 状态口径：✅ 已接并有无头/类型证据 ｜ ◐ 部分（读或写一侧、或缺调度/系统接线） ｜ ⛔ 本批未接。
-Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（47 个命令文件）与 `AGENTS.md` 功能面。
+Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令文件）与 `AGENTS.md` 功能面。
 
 ### 9.1 功能面对照
 

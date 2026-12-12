@@ -517,6 +517,9 @@ export async function archiveProject(project: Project) {
     id: project.id,
     input: { is_archived: project.is_archived === 1 ? 0 : 1 },
   });
+  if (project.is_archived !== 1 && activeProjectId() === project.id) {
+    selectView("today");
+  }
   await refresh();
 }
 

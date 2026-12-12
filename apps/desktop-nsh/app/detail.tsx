@@ -182,6 +182,7 @@ export function DetailPanel() {
                 <View class="flex-1 min-w-0 flex-col gap-[4px]">
                   <TextField
                     label="标题"
+                    testID="detail-title"
                     accessibilityLabel="任务标题"
                     value={titleDraft()}
                     onChange={(e) => titleDraft.set(e.value)}
