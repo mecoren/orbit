@@ -215,6 +215,15 @@ pub async fn list_todo_tasks(
     generic_repo::list(pool, "todo_tasks", filter).await
 }
 
+/// 首屏全量快照专用：与 [list_todo_tasks] 同口径，但无 keyword 也返回
+/// `description` 真值（GPUI/Rune 在内存里做标题 + 描述搜索）。
+pub async fn list_todo_tasks_with_description(
+    pool: &SqlitePool,
+    filter: &ListFilter,
+) -> CoreResult<Vec<TodoTaskListItem>> {
+    generic_repo::list_with_description(pool, "todo_tasks", filter, true).await
+}
+
 /// 任务键集分页（P1 50k 规模档）：列表窗口化/增量加载的唯一读通道。
 ///
 /// - `filter.sort_key` 只接受 manual/due/start/priority/created/done_at（title 走旧通道）；

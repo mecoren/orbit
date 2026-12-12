@@ -68,12 +68,13 @@ impl OrbitApp {
             .px(px(12.))
             .pt(px(12.))
             .pb(px(12.));
-        // 50k 装载上限命中：明确告知只显示前 50000 条（不静默截断）。
+        // 装载上限命中：明确告知只显示前 N 条（不静默截断）。
         if self
             .snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.tasks_truncated)
         {
+            let limit = crate::service::SNAPSHOT_TASK_LIMIT;
             page = page.child(
                 div()
                     .flex()
@@ -93,7 +94,9 @@ impl OrbitApp {
                             .truncate()
                             .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.ink)
-                            .child("任务超过 50000 条：当前视图只加载前 50000 条，请归档或清理已完成任务"),
+                            .child(format!(
+                                "任务超过 {limit} 条：当前视图只加载前 {limit} 条，请归档或清理已完成任务"
+                            )),
                     ),
             );
         }

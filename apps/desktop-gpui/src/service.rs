@@ -134,6 +134,10 @@ pub enum BootOutcome {
     },
 }
 
+/// 首屏快照的任务装载上限：100k 档实测可全量渲染且内存有界
+/// （列表虚拟化只画视口行，全量数据用于搜索/筛选/统计的 O(n) 单遍计算）。
+pub const SNAPSHOT_TASK_LIMIT: usize = 100_000;
+
 /// 首屏快照：侧栏角标 + 当前快捷视图的任务行。
 #[derive(Default, Clone)]
 pub struct Snapshot {
@@ -155,11 +159,11 @@ pub struct Snapshot {
     /// 未分组（project_id 为空）的未完成计数。
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
-    /// 任务 id → 快照下标（后台装载时建好，UI 线程不再扫 50k）。
+    /// 任务 id → 快照下标（后台装载时建好，UI 线程不再扫全量）。
     pub task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
     /// 下一条未完成任务的截止时刻（逾期强制重算边界，后台一并算出）。
     pub next_overdue_ms: Option<i64>,
-    /// 任务数超过 50000 装载上限（列表/统计只覆盖前 50000 条，UI 出提示条）。
+    /// 任务数超过 [`SNAPSHOT_TASK_LIMIT`]（列表/统计只覆盖前 N 条，UI 出提示条）。
     pub tasks_truncated: bool,
     /// 任务 id → 主标签 id（多标签取最小 id，与 React `kanban-group.ts`
     /// 的 label 档单归属同口径；无标签任务不出现）。
@@ -335,22 +339,22 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
 
     // M2：一次装载全部任务（当前真实库 1200 行量级），由 UI 侧按选中态/
     // 关键词/隐藏已完成过滤并排序（React 的谓词下推在 M3 虚拟滚动窗口化时再切）。
-    let mut tasks = business_api::list_todo_tasks(
+    let mut tasks = business_api::list_todo_tasks_with_description(
         pool,
         &ListFilter {
             page: 1,
-            // 50k 与 perf 文档的压测档一致：桌面端全量装载的内存上界
-            // （50k × ~250B ≈ 12MB）。取 50001 条只为判定「是否被截断」，
-            // 截断后 UI 明确提示（不再静默丢数据）。
-            page_size: 50_001,
+            // 100k 与 perf 文档的终态压测档一致：桌面端全量装载的内存上界。
+            // 取上限 +1 条只为判定「是否被截断」，截断后 UI 明确提示
+            //（不再静默丢数据）。
+            page_size: SNAPSHOT_TASK_LIMIT as u32 + 1,
             ..Default::default()
         },
     )
     .await
     .map_err(|e| e.to_string())?;
-    let tasks_truncated = tasks.len() > 50_000;
+    let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
     if tasks_truncated {
-        tasks.truncate(50_000);
+        tasks.truncate(SNAPSHOT_TASK_LIMIT);
     }
 
     // 侧栏计数与 vitals 总数：从已装载任务单遍聚合，替代旧版 5 路

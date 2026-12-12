@@ -14,13 +14,17 @@ fn main() {
         eprintln!("用法：cargo run --example seed -- <数据目录> [任务数]");
         std::process::exit(2);
     };
-    // 上限放到 50k：18o 的 P7 压测档与 `service.rs` 的装载上限同口径。
+    // 上限放到 100k：终态压测档与 `service.rs` 的装载上限同口径。
     let tasks = args
         .next()
         .and_then(|value| value.parse::<i64>().ok())
         .unwrap_or(20_000)
-        .clamp(1, 50_000);
+        .clamp(1, 100_000);
     let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|error| {
+        eprintln!("创建数据目录失败：{error}");
+        std::process::exit(1);
+    });
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

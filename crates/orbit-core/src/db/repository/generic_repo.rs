@@ -98,6 +98,21 @@ pub async fn list<T>(pool: &SqlitePool, table: &str, filter: &ListFilter) -> Cor
 where
     T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> + Send + Unpin,
 {
+    list_with_description(pool, table, filter, false).await
+}
+
+/// 与 [list] 同口径；`include_description = true` 时即使无 keyword 也回
+/// description 真值。GPUI/Rune 首屏全量快照要在内存里做「标题 + 描述」搜索，
+/// 走 keyword 通道会改变过滤语义，故单独开放这个开关。
+pub async fn list_with_description<T>(
+    pool: &SqlitePool,
+    table: &str,
+    filter: &ListFilter,
+    include_description: bool,
+) -> CoreResult<Vec<T>>
+where
+    T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> + Send + Unpin,
+{
     let page_size = if filter.page_size == 0 {
         20
     } else {
@@ -122,10 +137,11 @@ where
             ""
         };
     // 列裁剪（批2 + A2）：todo_tasks 列表通道只过瘦行列；description 仅在
-    // keyword 通道回真值（桌面搜索的本地收敛分支要读原文）
+    // keyword 通道或显式 `include_description` 时回真值
     let pruned_columns;
     let select_expr = if table == "todo_tasks" {
-        pruned_columns = task_list_columns(!keyword_clause.clause.is_empty());
+        pruned_columns =
+            task_list_columns(include_description || !keyword_clause.clause.is_empty());
         pruned_columns.as_str()
     } else {
         "*"
@@ -2837,6 +2853,33 @@ mod column_prune_tests {
         // keyword 命中 description → 行返回且描述原文过桥（桌面本地收敛分支要读）
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].description.as_deref(), Some("描述含关键词采购"));
+    }
+
+    #[tokio::test]
+    async fn list_with_description_keeps_description_without_keyword() {
+        let pool = setup_db().await;
+        create_todo_task(
+            &pool,
+            &TodoTaskCreateInput {
+                title: "快照任务".into(),
+                description: Some("快照要搜的描述".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let f = all_tasks();
+        // 默认列表通道仍裁剪 description（IPC 体积优化不变）。
+        let plain: Vec<TodoTaskListItem> = list(&pool, "todo_tasks", &f).await.unwrap();
+        assert_eq!(plain[0].description, None);
+
+        // 首屏快照通道无 keyword 也回真值（GPUI/Rune 内存搜索）。
+        let full: Vec<TodoTaskListItem> =
+            list_with_description(&pool, "todo_tasks", &f, true)
+                .await
+                .unwrap();
+        assert_eq!(full[0].description.as_deref(), Some("快照要搜的描述"));
     }
 
     #[tokio::test]
