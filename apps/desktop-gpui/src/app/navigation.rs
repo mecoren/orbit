@@ -2,6 +2,8 @@
 //!
 //! 拆自 `app.rs`（R5）：仅移动实现，不改逻辑。
 
+use gpui_kit::WindowBackgroundAppearance;
+
 use super::*;
 
 impl OrbitApp {
@@ -334,6 +336,15 @@ impl OrbitApp {
         self.dark = dark;
         settings::save_theme_mode(mode);
         theme::apply(dark, Some(window), cx);
+        // Tauri `use-mica-effect` 同口径：暗色关闭 Mica（发灰会压低对比度）、
+        // 亮色恢复；高对比度与验收用 Opaque 模式不参与切换。
+        if !theme::high_contrast() && std::env::var_os("ORBIT_OPAQUE_WINDOW").is_none() {
+            window.set_background_appearance(if dark {
+                WindowBackgroundAppearance::Opaque
+            } else {
+                WindowBackgroundAppearance::MicaBackdrop
+            });
+        }
         self.stats_view.update(cx, |page, cx| {
             page.set_palette(dark);
             cx.notify();

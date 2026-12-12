@@ -1795,6 +1795,26 @@ impl OrbitApp {
                     engine: self.service.sync_engine().ok(),
                 };
                 crate::scheduler::start(self.service.handle(), deps.clone());
+                // 启动 15s 后的空闲维护（Tauri `spawn_idle_maintenance` 同口径）：
+                // WAL checkpoint / 附件 GC / 日志 TTL，不跑 VACUUM；失败只告警。
+                {
+                    let handle = self.service.handle();
+                    let maintenance_pool = pool.clone();
+                    let maintenance_dir = self.service.data_dir.clone();
+                    handle.spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                        match service::db_maintenance_routine(&maintenance_pool, &maintenance_dir)
+                            .await
+                        {
+                            Ok(result) => log::info!(
+                                "[maintenance] idle: attachments_cleaned={} log_rows_pruned={}",
+                                result.attachments_cleaned,
+                                result.log_rows_pruned
+                            ),
+                            Err(error) => log::warn!("[maintenance] idle failed: {error}"),
+                        }
+                    });
+                }
                 // 启动静默恢复会话：用钥匙串缓存的同步密码解锁后，再跑启动同步，
                 // 否则 startup_sync 会因未解锁直接跳过（Tauri sync_crypto_restore_session 同口径）。
                 {

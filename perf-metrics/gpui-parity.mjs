@@ -109,7 +109,6 @@ const TAURI_ONLY = new Map([
   ["todo_api::update_todo_project_sort_order", "GPUI drop_project 逐项走 update_todo_project(sort_order)"],
   ["trash_api::trash_meta", "GPUI 只读保留档位（get_trash_retention_days）"],
   ["sync_conflict_api::count_conflicts", "GPUI 冲突页按列表本地计数（settings SyncConflicts）"],
-  ["db_maintenance_api::db_maintenance_routine", "GPUI 设置页维护走 db_maintenance（含附件/日志/WAL）"],
   ["full_sync_backup_api::save_backup_prefs", "GPUI 走 core::full_sync_backup::save_prefs（service 封装）"],
   ["holiday_api::is_holiday_on", "GPUI 日历一次取全年 holiday_map，按日查表"],
   ["holiday_api::subscribe_holiday_progress", "Tauri 事件流专用；GPUI 取数在 service 内 await"],

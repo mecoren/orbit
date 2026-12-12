@@ -1679,6 +1679,21 @@ pub async fn db_maintenance(
         .map_err(|error| format!("[maintenance] {error}"))
 }
 
+/// 常规维护（WAL checkpoint + 附件 GC + 日志 TTL + 按门槛 ANALYZE，不 VACUUM）。
+///
+/// 启动空闲维护专用：与 Tauri `spawn_idle_maintenance` 同口径。VACUUM 整库重写
+/// 只留给设置页「立即维护」，启动路径跑它会在 100k 库上卡住 IO 数十秒。
+pub async fn db_maintenance_routine(
+    pool: &SqlitePool,
+    data_dir: &Path,
+) -> Result<orbit_core::api::db_maintenance_api::DbMaintenanceResult, String> {
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    orbit_core::api::db_maintenance_api::db_maintenance_routine(pool, &attachments)
+        .await
+        .map_err(|error| format!("[maintenance] {error}"))
+}
+
 /// 扫描云端未被任何任务引用的附件（需同步密码已解锁）。
 pub async fn cloud_unused_scan(
     engine: &orbit_core::cloud_sync::engine::SyncEngine,
