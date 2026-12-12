@@ -1138,3 +1138,78 @@ Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d
 **收口结论**：R9-O 全绿，§18.4 的「附件粘贴」「侧栏指示条（分区级）」已交付，
 「跨 section 连续滑移」「TaskRef 去克隆」按上表登记；用户新增的发版流程与对标机制两项
 硬要求均落地并有可复算证据。
+
+---
+
+## 20. R10 增量对齐批（2026-12-13，R9 之后）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、使用当前最新版本技术栈、以 Argus 为唯一
+> 1:1 基准、功能与发版流程全面看齐 Tauri、建立对齐度校验机制、分阶段提交并交付可投产
+> 版本」。R9 收口后，本轮先完成上游版本升级，再按新一轮三路只读审计（壳层/功能/性能）
+> 定档关闭真实差距；Rune 原生能力边界内的项继续写明原因（不允许静默、不允许假按钮）。
+
+**Oracle（R10-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
+2. `cargo test --lib` 全绿且用例只增不减（R9 为 78）；
+3. Rune/Rune Kit pin = 上游最新可达 rev（已升级 `ea50a8f`，见 §20.1）；`Cargo.lock`
+   记录 git source，`pnpm bump:check` 覆盖 Rune 15 行全 ok；
+4. 三路审计 P0 全部关闭，P1 逐项 ✅ 或按边界登记；
+5. release `orbit-rune.exe` 可出帧；20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归
+   （性能数据必须产生于新 pin，见 §20.1 注记）；
+6. `node perf-metrics/rune-parity.mjs` 退出码 0 且输出功能/流程两段报告，CI 接入不变；
+7. 每阶段独立 commit，文档/CHANGELOG/README/账本回填。
+
+### 20.1 上游版本升级（R10-1，已完成）
+
+| 项 | 结果 |
+| --- | --- |
+| 已提交基线 pin | `82bf8554`（2026-12-10T14:41:50Z） |
+| 新 pin | `ea50a8f3`（2026-12-12T19:41:55Z），与升级时上游 `dev` HEAD 同点 |
+| 上游差异 | 794 commits（渲染/虚拟行/通知/文本等；API 漂移仅 3 类） |
+| API 适配 | `El::key` 改 `IntoMemoKey`（`key.into()`）；`text` 改 `IntoTextStr`；`PopupRowMetrics` 补 `selected_fill: None` |
+| 验证 | `cargo check --all-targets` 0；`cargo clippy --all-targets -- -D warnings` 0；`cargo fmt --check` 0；`cargo test --lib` **78 passed** |
+| 拉取方式 | 本机 GitHub git 协议不稳：用 `git fetch --depth 1` 拉取该 rev 到仓库外镜像，再以 git `url.insteadOf` 指向镜像解析 lock；提交清单仍是官方 https rev |
+| 上游后续 | 审计时 `dev` 已推进 1 commit（`3b47d28`，仅 rune-kit Toolbar 居中槽/a11y，本壳未使用该组件）；如需追新按同流程单独批次 |
+
+**注记**：R9 的 20k/50k 性能样本产生于旧 rev/本地镜像（12-09），不能作为新 pin 的验收
+证据；本轮终验必须重跑 `--snap` 与滚动样本。
+
+### 20.2 性能审计定档（2026-12-13，20 项）
+
+> 审计口径：GPUI/Argus 的虚拟化、派生缓存、写路径合并与滚动门禁。P0 必关；
+> P1/P2 逐项登记。完整证据见本轮对话审计（file:line），下表为归并。
+
+| 档 | 项 | 计划 |
+| --- | --- | --- |
+| P0-1 | 搜索每次按键同步全量 `rebuild_rows`（150ms 防抖只防 DB 查询） | R10-2 |
+| P0-2 | 看板每帧全量分组 + 项目/标签逐任务线性查找 | R10-2 |
+| P0-3 | 议程每帧全扫 `task_refs`、无窗口、绕过可见过滤 | R10-2 |
+| P0-4 | 写路径无单飞/尾随合并；旧快照响应可覆盖新状态 | R10-2 |
+| P1-5 | `rebuild_rows` 无 snapshot 版本缓存（TaskRef 全量 clone 根因） | R10-3 |
+| P1-6 | 日历 `tasks_by_day` 每帧重建（月视图两次） | R10-3 |
+| P1-7 | 统计近 7 天每帧全扫 + fallback 再扫 | R10-3 |
+| P1-8 | 回收站全量建行，无虚拟化/上限 | R10-3 |
+| P1-9 | 首帧四段（SQL/转换/rebuild/首帧）无埋点，证据不可拆分 | R10-4 |
+| P1-10 | 无统一派生版本键（看板/日历/统计/回收站各自重算） | R10-3 |
+| P1-11..20 | 表格可见索引双拷贝、矩阵 4 次过滤、完成路径双 reload、1s 墙钟去重、键盘导航 O(n)、折叠重跑、滚动条口径、at-rest 指标口径、TaskRef 字符串、周回顾 clone | R10-3/R10-4，逐项登记 |
+
+### 20.3 阶段拆分（交付物 / 验收 / 预算）
+
+| 阶段 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R10-0 计划与基线 | 本节计划；三路审计定档 | 本文档 + 命令 0 | 0.5h |
+| R10-1 版本升级 | pin `ea50a8f` + API 适配 + lock | check/clippy/fmt 0；78 tests；已提交 `e1c8aaf` | 1h |
+| R10-2 性能 P0 | 搜索/筛选重建防抖 + `TaskRef` 基础缓存；看板索引缓存；议程虚拟化 + 可见过滤；写路径单飞 + 快照 revision | 纯函数/渲染用例；50k 帧样本不回归 | 3h |
+| R10-3 性能 P1 | 日历 `by_day` 缓存、统计缓存、回收站虚拟化、矩阵单遍、表格索引借用、完成路径单 reload、折叠切片、周回顾轻量化 | 定向用例 + 20k/50k 复测 | 3h |
+| R10-4 壳层/功能审计批 | 按壳层/功能审计回传的 P0/P1 逐批落地（明细回填 §20.4） | 每批 check/clippy/fmt + 定向截图 | 3h |
+| R10-5 R9.5 长尾 | 侧栏跨 section 连续滑移（`on_layout` 采集）；`TaskRef` 标题去克隆（若 R10-2 未覆盖） | 几何/弹簧用例 + 截图；20k 不回归 | 1.5h |
+| R10-6 发版/对标补强 | 对标报告落盘产物（CI summary/报告文件）+ 回滚口径核对 + 新 pin 的发版一致性 | `rune-parity` 0；`pnpm bump:check` 15 行；release 作业仍齐备 | 1h |
+| R10-7 终验 | check/clippy/fmt/test ×2、release、20k/50k、截图集、文档/CHANGELOG/账本 | R10-O 全绿 | 2h |
+
+> 预算为执行顺序与相对工作量，不是对外承诺；每阶段以「验证命令退出码 0 + 独立
+> commit」为推进条件，未过不进入下一阶段。业务仍只进 `orbit-core`；壳层不复制引擎规则。
+
+### 20.4 壳层/功能审计回填
+
+（审计回传后补充；P0/P1 必关，P2 逐项登记。）
