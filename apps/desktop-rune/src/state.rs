@@ -5645,7 +5645,26 @@ impl State {
         let due = rune::PopupMenu::new()
             .item(rune::PopupItem::new("due:today", "今天"))
             .item(rune::PopupItem::new("due:tomorrow", "明天"))
+            .item(rune::PopupItem::new("due:pick", "选择日期和时间…"))
+            .separator()
             .item(rune::PopupItem::new("due:clear", "清除日期"));
+        let mut labels = rune::PopupMenu::new();
+        if let Some(snapshot) = &self.snapshot {
+            let attached: Vec<i64> = snapshot
+                .task_label_index
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            if snapshot.labels.is_empty() {
+                labels = labels.item(rune::PopupItem::new("label:none", "暂无标签").enabled(false));
+            }
+            for label in &snapshot.labels {
+                labels = labels.item(
+                    rune::PopupItem::new(format!("label:{}", label.id), label.title.clone())
+                        .checked(attached.contains(&label.id)),
+                );
+            }
+        }
         let mut projects =
             rune::PopupMenu::new().item(rune::PopupItem::new("project:none", "未分组"));
         if let Some(snapshot) = &self.snapshot {
@@ -5657,6 +5676,8 @@ impl State {
             }
         }
         let menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("open", "打开详情"))
+            .separator()
             .item(rune::PopupItem::new(
                 "toggle",
                 if done { "取消完成" } else { "完成" },
@@ -5677,7 +5698,9 @@ impl State {
             .submenu("优先级", priority)
             .submenu("截止日期", due)
             .submenu("移动到项目", projects)
+            .submenu("标签", labels)
             .separator()
+            .item(rune::PopupItem::new("multi", "多选"))
             .item(rune::PopupItem::new("duplicate", "复制任务"))
             .item(rune::PopupItem::new("delete", "删除任务"));
         tx.popup_menu(menu, press, move |s: &mut State, picked, _| {
@@ -5689,7 +5712,26 @@ impl State {
         let Some(picked) = picked else {
             return;
         };
-        if picked == "toggle" {
+        if picked == "open" {
+            self.open_detail(id);
+        } else if picked == "multi" {
+            self.multi_mode = true;
+            self.multi.insert(id);
+        } else if let Some(label) = picked.strip_prefix("label:") {
+            if let (Ok(label_id), Some(pool)) = (label.parse::<i64>(), self.pool.clone()) {
+                let linked = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.task_label_index.get(&id))
+                    .is_some_and(|labels| labels.contains(&label_id));
+                self.spawn_write(async move {
+                    service::toggle_task_label(&pool, id, label_id, linked).await
+                });
+            }
+        } else if picked == "due:pick" {
+            let initial = self.task(id).and_then(|task| task.due_date);
+            self.open_date_picker(DateTarget::DetailDue, initial);
+        } else if picked == "toggle" {
             self.toggle_complete(id);
         } else if picked == "fav" {
             self.toggle_favorite(id);

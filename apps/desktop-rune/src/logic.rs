@@ -34,6 +34,10 @@ pub struct TaskRef {
     pub duration_minutes: Option<i64>,
     pub status: String,
     pub created_at: i64,
+    pub percent_done: f64,
+    pub repeat_mode: i32,
+    /// 是否有描述（避免为行内图标克隆整段文本）。
+    pub has_description: bool,
 }
 
 impl TaskRef {
@@ -55,6 +59,12 @@ impl TaskRef {
             duration_minutes: task.duration_minutes,
             status: task.status.clone(),
             created_at: task.created_at,
+            percent_done: task.percent_done,
+            repeat_mode: task.repeat_mode,
+            has_description: task
+                .description
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty()),
         }
     }
 }
@@ -973,6 +983,9 @@ mod tests {
             duration_minutes: None,
             status: "pending".to_string(),
             created_at: 0,
+            percent_done: 0.0,
+            repeat_mode: 0,
+            has_description: false,
         }
     }
 

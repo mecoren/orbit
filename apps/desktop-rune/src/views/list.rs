@@ -189,58 +189,7 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
                 .color(p.faint),
         )
         .child(el().grow(1.0));
-    if s.multi_mode {
-        header = header
-            .child(
-                text(format!("已选 {}", s.multi.len()))
-                    .font(theme::TEXT_SMALL_MEDIUM)
-                    .color(p.accent),
-            )
-            .child(batch_button(
-                p,
-                "batch-complete",
-                "完成",
-                |s: &mut State| s.batch_complete(),
-            ))
-            .child(batch_button(
-                p,
-                "batch-myday",
-                "我的一天",
-                |s: &mut State| s.batch_my_day(),
-            ))
-            .child(batch_button_tx(
-                p,
-                "batch-priority-btn",
-                "优先级",
-                |s: &mut State, tx: &mut rune::Tx| s.open_batch_priority_menu(tx),
-            ))
-            .child(batch_button_tx(
-                p,
-                "batch-project-btn",
-                "移动项目",
-                |s: &mut State, tx: &mut rune::Tx| s.open_batch_project_menu(tx),
-            ))
-            .child(batch_button(
-                p,
-                "batch-labels",
-                "标签",
-                |s: &mut State| s.open_batch_labels(),
-            ))
-            .child(batch_button(
-                p,
-                "batch-delete",
-                "删除",
-                |s: &mut State| s.batch_delete(),
-            ))
-            .child(batch_button(
-                p,
-                "batch-cancel",
-                "取消",
-                |s: &mut State| s.clear_multi(),
-            ));
-    } else {
-        header = header.child(tail);
-    }
+    header = header.child(tail);
     // 完成进度线（Tauri 工具栏底缘同款）：既有未完成又有已完成时出现，2px 主题色
     // 贴卡头底缘、宽度 = 完成占比；全完成/全未完成不画。
     if completed > 0 && completed < count {
@@ -253,6 +202,71 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
         );
     }
     header
+}
+
+/// 跨视图批量操作条（列表/表格/看板/矩阵共用；多选态显示）。
+pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
+    if !s.multi_mode {
+        return None;
+    }
+    let bar = row()
+        .key("batch-bar")
+        .w_full()
+        .h(PAGE_ACTION_HEIGHT)
+        .px(SPACE_LG)
+        .gap(SPACE_MD)
+        .center_y()
+        .radius(RADIUS)
+        .border(1.0, p.stroke)
+        .fill(p.card())
+        .child(
+            text(format!("已选 {}", s.multi.len()))
+                .font(theme::TEXT_SMALL_MEDIUM)
+                .color(p.accent),
+        )
+        .child(batch_button(
+            p,
+            "batch-complete",
+            "完成",
+            |s: &mut State| s.batch_complete(),
+        ))
+        .child(batch_button(
+            p,
+            "batch-myday",
+            "我的一天",
+            |s: &mut State| s.batch_my_day(),
+        ))
+        .child(batch_button_tx(
+            p,
+            "batch-priority-btn",
+            "优先级",
+            |s: &mut State, tx: &mut rune::Tx| s.open_batch_priority_menu(tx),
+        ))
+        .child(batch_button_tx(
+            p,
+            "batch-project-btn",
+            "移动项目",
+            |s: &mut State, tx: &mut rune::Tx| s.open_batch_project_menu(tx),
+        ))
+        .child(batch_button(
+            p,
+            "batch-labels",
+            "标签",
+            |s: &mut State| s.open_batch_labels(),
+        ))
+        .child(batch_button(
+            p,
+            "batch-delete",
+            "删除",
+            |s: &mut State| s.batch_delete(),
+        ))
+        .child(batch_button(
+            p,
+            "batch-cancel",
+            "取消",
+            |s: &mut State| s.clear_multi(),
+        ));
+    Some(bar)
 }
 
 /// 列头：与行同列宽（勾选 26 / 标题 flex / 截止 120 / 优先级 92 / 项目 118 /
@@ -477,14 +491,16 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         .min_w(0.0)
         .gap(SPACE_MD)
         .center_y()
-        .pr(SPACE_MD)
-        .child(
-            text(task.title.clone())
-                .font(theme::TEXT_SMALL)
-                .color(title_color)
-                .grow(1.0)
-                .truncate(),
-        );
+        .pr(SPACE_MD);
+    let mut title_text = text(task.title.clone())
+        .font(theme::TEXT_SMALL)
+        .color(title_color)
+        .grow(1.0)
+        .truncate();
+    if done {
+        title_text = title_text.strike(0, task.title.len(), None);
+    }
+    title_cell = title_cell.child(title_text);
     if overdue && !done {
         title_cell = title_cell.child(
             el().px(SPACE_XS)
@@ -531,6 +547,37 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
                     .color(p.faint),
             );
         }
+    }
+
+    // 行内元信息（GPUI task_row 同序）：描述/重复/提醒/关联/进度/时长。
+    let meta_icon = |ic: &'static rune::Icon| icon(ic, 11.0).color(p.faint);
+    if task.has_description {
+        title_cell = title_cell.child(meta_icon(&icons::ALIGN_LEFT));
+    }
+    if task.repeat_mode != 0 {
+        title_cell = title_cell.child(meta_icon(&icons::REFRESH_CW));
+    }
+    if let Some(snap) = &s.snapshot {
+        if snap.reminder_task_ids.contains(&id) {
+            title_cell = title_cell.child(meta_icon(&icons::BELL));
+        }
+        if snap.relation_task_ids.contains(&id) {
+            title_cell = title_cell.child(meta_icon(&icons::LINK));
+        }
+    }
+    if task.percent_done > 0.0 && task.percent_done < 100.0 {
+        title_cell = title_cell.child(
+            text(format!("{:.0}%", task.percent_done))
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        );
+    }
+    if task.duration_minutes.is_some() {
+        title_cell = title_cell.child(
+            text(logic::duration_label(task.duration_minutes))
+                .font(theme::TEXT_CAPTION)
+                .color(p.faint),
+        );
     }
 
     let project = task.project.and_then(|pid| {

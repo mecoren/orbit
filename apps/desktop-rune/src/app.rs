@@ -1647,12 +1647,21 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
     if s.detail_open && s.selected.is_some() {
         content = content.child(views::detail::render(s, p, dark));
     }
-    col()
+    let mut page = col()
         .key("todo-page")
         .w_full()
         .h_full()
-        .child(page_action_bar(s, p))
-        .child(content)
+        .child(page_action_bar(s, p));
+    if let Some(bar) = views::list::batch_bar(s, p) {
+        page = page.child(
+            el().key("batch-bar-wrap")
+                .w_full()
+                .px(SPACE_LG)
+                .pb(SPACE_SM)
+                .child(bar),
+        );
+    }
+    page.child(content)
 }
 
 fn page_action_bar(s: &State, p: &Palette) -> El {

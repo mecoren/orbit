@@ -141,6 +141,11 @@ icon!(
     r#"<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>"#
 );
 icon!(
+    ALIGN_LEFT,
+    "align-left",
+    r#"<path d="M21 6H3M15 12H3M17 18H3"/>"#
+);
+icon!(
     LIST_FILTER,
     "list-filter",
     r#"<path d="M3 6h18M7 12h10M10 18h4"/>"#

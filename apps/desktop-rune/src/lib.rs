@@ -1160,6 +1160,28 @@ mod tests {
         }
     }
 
+    /// 批量条跨视图共享：看板多选态也能看到同一操作条。
+    #[test]
+    fn batch_bar_renders_across_views() {
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![task_item(1, "A", 0), task_item(2, "B", 0)],
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(snapshot);
+        state.quick = crate::state::QuickView::All;
+        state.view_mode = crate::state::ViewMode::Board;
+        state.multi_mode = true;
+        state.multi.insert(1);
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("batch-bar").is_some(), "看板多选态缺少批量条");
+        assert!(rt.find("batch-complete").is_some());
+        assert!(rt.find("batch-cancel").is_some());
+    }
+
     /// 可见索引缓存随筛选更新，行表代次只增（虚拟行 version 的失效依据）。
     #[test]
     fn visible_indices_cache_tracks_filters_and_generation() {
