@@ -114,11 +114,16 @@ impl OrbitApp {
             .child({
                 let multi = !self.selected_ids.is_empty();
                 let marked = self.selected_ids.contains(&id);
+                let checked_state = if multi { marked } else { done };
                 div()
                     .id(("check-cell", id as usize))
                     .w(px(26.))
                     .flex_shrink_0()
                     .flex()
+                    // 读屏语义：勾选框的选中态直接进 AccessKit 树（NVDA/UIA 可读）。
+                    .role(Role::CheckBox)
+                    .aria_toggled(checked_state.into())
+                    .aria_label(SharedString::from(task.title.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         if this.selected_ids.is_empty() {
                             this.toggle_task(id, done, cx);
@@ -128,7 +133,7 @@ impl OrbitApp {
                     }))
                     .child(widgets::checkbox(
                         &p,
-                        if multi { marked } else { done },
+                        checked_state,
                         if overdue { p.danger } else { p.accent },
                     ))
             })

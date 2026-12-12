@@ -783,6 +783,8 @@ impl TableView {
         // 多选态：完成钮就地变多选框（Tauri `task-table-view.tsx` 2026-10-29 口径）。
         let multi = !self.selected.is_empty();
         let checked = self.selected.contains(&task_id);
+        let check_state = if multi { checked } else { done };
+        let check_label = title.clone();
         // C6：右键菜单打开期间该行画 1px `selection` 描边（菜单关闭由宿主清除）。
         let context = self
             .app
@@ -819,6 +821,9 @@ impl TableView {
                     p.muted.opacity(0.35)
                 })
                 .cursor_pointer()
+                .role(Role::CheckBox)
+                .aria_toggled(check_state.into())
+                .aria_label(check_label.clone())
                 .when(checked, |style| {
                     style
                         .bg(p.accent)
@@ -841,6 +846,9 @@ impl TableView {
                 .border_2()
                 .border_color(checkbox_border)
                 .cursor_pointer()
+                .role(Role::CheckBox)
+                .aria_toggled(check_state.into())
+                .aria_label(check_label)
                 .when(done, |style| {
                     style
                         .bg(p.muted)
