@@ -25,6 +25,25 @@
 
 ## [Unreleased]
 
+### 交付：GPUI 8 条全面替代判据落地（apps/desktop-gpui + orbit-core，2026-12-12）
+
+按 [`docs/18ab-gpui-total-replacement-audit.md`](docs/18ab-gpui-total-replacement-audit.md) 盘点并执行用户给出的 8 条「真正对齐」判据：
+
+- **100k 无截断**：解除首屏 50k 硬截断（`SNAPSHOT_TASK_LIMIT=100_000`，core 种子上限同步 100k）；
+  新增 `verify_snapshot` 探针验证 100k 装载 98,001 条存活行、搜索/完成态筛选/六档排序/core 统计一致。
+- **描述搜索修复**：首屏快照改走 `list_todo_tasks_with_description`，不再把 `description` 裁成 NULL；
+  此前 GPUI 内存搜索只能搜标题（`logic.rs` 谓词支持描述但快照拿不到原文）。
+- **可访问性**：列表/表格勾选框补 `Role::CheckBox` + `aria_toggled` + 任务名；Windows UIA 实测读到
+  20 个复选框（11 Off / 9 On），即 NVDA 同源读数。
+- **隐藏驻留**：新增 `hidden-probe.ps1`；20k 数据隐藏 5 分钟 WS 92.2→91.8MB 持平、CPU 0.328s，
+  scheduler tick 6 次 / reminder poll 16 次，唤起可见中位 46ms。
+- **Windows IME**：新增 `ime-probe.ps1`，中文输入法下 `nihao` + 空格提交为「你好」。
+- **A/B 与维护策略**：新增 `ab-probe.ps1` 做 Tauri/GPUI 同数据同口径进程树 WS/首帧对比；
+  新增 [`docs/20_gpui上游维护与升级策略.md`](docs/20_gpui上游维护与升级策略.md)。
+- **构建**：`build_gpui.bat` 兼容新版 cargo 的 `openssl-sys/<hash>` 构建目录，release 复用 debug OpenSSL。
+- **边界**：CI 当前仍红（`gpui-shell-unix` 纯逻辑测试 exit 101，日志需登录；本机 WSL 同代码 96/96 绿）；
+  macOS/Linux 安装/IME/读屏、真实签名 Release 升级、本机 NSIS 静默安装（宿主拦截）不可完成，逐项登记。
+
 ### 修复与交付：GPUI 桌面壳 18aa 残余清零批（apps/desktop-gpui，2026-12-12）
 
 按 [`docs/18aa-gpui-residual-close.md`](docs/18aa-gpui-residual-close.md) 关闭 18z §7 代码残余并复采终验：

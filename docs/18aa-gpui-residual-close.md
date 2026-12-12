@@ -129,7 +129,7 @@
 | release | `target/release/orbit-gpui.exe` 60,024,320 B，sha256 前 16 `211989badc5c9ab3`（2026-12-12 06:01） |
 
 > 注：`check --all-targets` 因 lib test 的 GPUI 宏展开病态慢（>16 min CPU）本机中止，
-> 沿 18z §6.1 同口径改跑 `--bins --examples`；CI 的 gpui-shell job 仍保持 `--all-targets`。
+> 沿 18z §6.1 同口径改跑 `--bins --examples`；CI 的 gpui-shell job 亦为 `--bins --examples`（`ci.yml`）。
 
 ### 6.2 截图与目检
 
@@ -165,3 +165,8 @@
 | R5 | 应用内更新真实签名 Release 跨版本升级 | 宿主边界：本机无签名私钥与已发布 `latest-gpui.json`；清单解析/降级路径已验证 |
 
 本轮无代码级挂账项；双路审计 P0/P1 全部关闭，P2 已随批清零。
+
+> 2026-12-12 续：用户 8 条「真正对齐」判据的逐条盘点见
+> [`18ab-gpui-total-replacement-audit.md`](18ab-gpui-total-replacement-audit.md)。
+> R4/R5 仍为宿主边界；该轮另发现公开 CI 的 `gpui-shell-unix (ubuntu-22.04)`
+> 纯逻辑测试 exit 101（日志需登录，本机 WSL 同代码 96/96 绿），#1 不能宣布完成。
