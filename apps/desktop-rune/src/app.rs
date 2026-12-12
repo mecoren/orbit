@@ -79,7 +79,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(views::review::weekly_review_modal(s, &p));
     }
     if s.plan_day.open {
-        root = root.child(views::review::plan_day_modal(s, &p));
+        root = root.child(views::review::plan_day_modal(s, &p, dark));
     }
     if s.triage.open {
         root = root.child(views::review::triage_modal(s, &p));
@@ -1429,9 +1429,31 @@ fn sidebar(s: &State, p: &Palette) -> El {
     let mut projects = col().key("sidebar-projects").w_full().gap(2.0).pt(SPACE_MD);
     projects = projects.child(widgets::nav_section::<State>(p, "项目", None));
     if let Some(snap) = &s.snapshot {
-        for row in project_tree(snap, &s.collapsed_projects, false) {
+        let rows = project_tree(snap, &s.collapsed_projects, false);
+        let drag_ids: std::rc::Rc<Vec<i64>> = std::rc::Rc::new(rows.iter().map(|r| r.id).collect());
+        // 选中条统一绘制在项目区（与视图区同款 3×16 弹簧条）；归档行仍行内画。
+        let active_project_index = rows
+            .iter()
+            .position(|row| s.project_filter == Some(Some(row.id)))
+            .or_else(|| (s.project_filter == Some(None)).then_some(rows.len()));
+        if let Some(index) = active_project_index {
+            let y = SPACE_MD
+                + NAV_SECTION_HEIGHT
+                + SPACE_XXS
+                + index as f32 * (PROJECT_ROW_HEIGHT + SPACE_XXS)
+                + (PROJECT_ROW_HEIGHT - 16.0) / 2.0;
+            projects = projects.child(
+                el().key("sidebar-project-indicator")
+                    .absolute(NAV_INSET, y)
+                    .size(3.0, 16.0)
+                    .radius(1.5)
+                    .fill(p.accent)
+                    .motion(rune::Spring::new(0.25, 0.0)),
+            );
+        }
+        for (index, row) in rows.iter().enumerate() {
             let active = s.project_filter == Some(Some(row.id));
-            projects = projects.child(project_row(p, &row, active));
+            projects = projects.child(project_row(p, row, active, index, drag_ids.clone()));
         }
         let active = s.project_filter == Some(None);
         projects = projects.child(project_row_plain(
@@ -1451,9 +1473,11 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     .pt(SPACE_MD)
                     .pb(SPACE_XS),
             );
-            for row in archived {
+            let drag_ids: std::rc::Rc<Vec<i64>> =
+                std::rc::Rc::new(archived.iter().map(|r| r.id).collect());
+            for (index, row) in archived.iter().enumerate() {
                 let active = s.project_filter == Some(Some(row.id));
-                projects = projects.child(project_row(p, &row, active));
+                projects = projects.child(project_row(p, row, active, index, drag_ids.clone()));
             }
         }
     }
@@ -1471,6 +1495,26 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|snap| snap.saved_filters.clone())
         .unwrap_or_default();
+    // 筛选器区同样用一条绝对弹簧条（不再逐行画）。
+    let active_filter_index = s
+        .active_filter
+        .as_ref()
+        .and_then(|(fid, _, _)| saved_filters.iter().position(|filter| filter.id == *fid));
+    if let Some(index) = active_filter_index {
+        let y = SPACE_MD
+            + NAV_SECTION_HEIGHT
+            + SPACE_XXS
+            + index as f32 * (NAV_ROW_HEIGHT + SPACE_XXS)
+            + (NAV_ROW_HEIGHT - 16.0) / 2.0;
+        filters = filters.child(
+            el().key("sidebar-filter-indicator")
+                .absolute(NAV_INSET, y)
+                .size(3.0, 16.0)
+                .radius(1.5)
+                .fill(p.accent)
+                .motion(rune::Spring::new(0.25, 0.0)),
+        );
+    }
     for filter in &saved_filters {
         let id = filter.id;
         let title = filter.name.clone();
@@ -1508,14 +1552,6 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .on_press(move |s: &mut State| s.apply_saved_filter(id))
                 .on_secondary_press(move |s: &mut State, press, tx| {
                     s.open_filter_menu(id, press, tx)
-                })
-                .child(if active {
-                    el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
-                        .size(3.0, 16.0)
-                        .radius(1.5)
-                        .fill(p.accent)
-                } else {
-                    el()
                 })
                 .child(icon(&icons::FILTER, ICON_MD).color(if active { p.accent } else { p.muted }))
                 .child(
@@ -1686,11 +1722,18 @@ fn project_tree(
     out
 }
 
-fn project_row(p: &Palette, project: &SidebarProject, active: bool) -> El {
+fn project_row(
+    p: &Palette,
+    project: &SidebarProject,
+    active: bool,
+    index: usize,
+    drag_ids: std::rc::Rc<Vec<i64>>,
+) -> El {
     let id = project.id;
     let color = parse_hex(&project.hex, p.accent);
     let collapsed = project.collapsed;
     let title = project.title.clone();
+    let row_count = drag_ids.len();
     let mut line = row()
         .key(format!("project-{id}"))
         .role("button")
@@ -1711,8 +1754,31 @@ fn project_row(p: &Palette, project: &SidebarProject, active: bool) -> El {
             p.hover
         })
         .on_press(move |s: &mut State| s.set_project(Some(id)))
-        .on_secondary_press(move |s: &mut State, press, tx| s.open_project_menu(id, press, tx));
-    if active {
+        .on_secondary_press(move |s: &mut State, press, tx| s.open_project_menu(id, press, tx))
+        .on_drag(
+            move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                let step = PROJECT_ROW_HEIGHT + 2.0;
+                if drag.phase == rune::Phase::Up {
+                    if drag.cancelled() {
+                        s.drag_project = None;
+                        s.drag_project_steps = 0;
+                        return;
+                    }
+                    let steps = (drag.dy / step).round() as i32;
+                    let target = (index as i32 + steps).clamp(0, row_count.saturating_sub(1) as i32)
+                        as usize;
+                    if drag_ids.get(target).copied() == Some(id) {
+                        s.drag_project = None;
+                        s.drag_project_steps = 0;
+                    } else if let Some(over_id) = drag_ids.get(target).copied() {
+                        s.commit_project_drag(id, over_id, drag.dx);
+                    }
+                } else {
+                    s.drag_project_by(id, drag.dy);
+                }
+            },
+        );
+    if active && project.archived {
         line = line.child(
             el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
                 .size(3.0, 16.0)

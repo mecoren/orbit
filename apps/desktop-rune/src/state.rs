@@ -371,7 +371,7 @@ pub struct WeeklyReviewState {
     pub message: Option<String>,
 }
 
-/// 「规划今天」预览：core 排程结果 + 勾选应用。
+/// 「规划今天」预览：core 排程结果 + 勾选应用 + 排程偏好编辑。
 #[derive(Default)]
 pub struct PlanDayState {
     pub open: bool,
@@ -380,6 +380,16 @@ pub struct PlanDayState {
     /// 勾选要应用的槽位（task_id）。
     pub selected: HashSet<i64>,
     pub message: Option<String>,
+    /// 排程偏好（工作时段/午休/粒度/默认时长/含逾期）；保存后重排。
+    pub prefs: Option<orbit_core::api::day_planner_api::DayPlanPrefs>,
+    pub work_start: TextEdit,
+    pub work_end: TextEdit,
+    pub lunch_start: TextEdit,
+    pub lunch_end: TextEdit,
+    /// 粒度档（15/30/60 分钟）与默认时长档（15/30/45/60 分钟）。
+    pub granularity: u8,
+    pub default_minutes: u8,
+    pub include_overdue: bool,
 }
 
 /// 分诊：未分组任务逐条处置（指派项目 / 今天到期 / 跳过 / 删除）。
@@ -606,6 +616,9 @@ pub struct State {
     pub detail_desc_editing: bool,
     /// 详情面板的关联输入与按需装载结果。
     pub subtask_input: TextEdit,
+    /// 子任务行内重命名：编辑中的 id 与草稿（Enter 提交 / Esc 取消）。
+    pub subtask_edit_id: Option<i64>,
+    pub subtask_edit_input: TextEdit,
     pub comment_input: TextEdit,
     pub label_input: TextEdit,
     pub reminder_input: TextEdit,
@@ -733,6 +746,9 @@ pub struct State {
     pub batch_labels_base: HashSet<i64>,
     pub drag_task: Option<i64>,
     pub drag_steps: i32,
+    /// 侧栏项目拖拽（纵向重排 + 横向嵌套/提升）。
+    pub drag_project: Option<i64>,
+    pub drag_project_steps: i32,
     /// 右下角轻提示栈（最多 4 条；悬停暂停计时）。
     pub toasts: Vec<ToastEntry>,
     pub next_toast_id: u64,
@@ -875,6 +891,8 @@ impl Default for State {
             detail_desc: TextEdit::new(""),
             detail_desc_editing: false,
             subtask_input: TextEdit::new(""),
+            subtask_edit_id: None,
+            subtask_edit_input: TextEdit::new(""),
             comment_input: TextEdit::new(""),
             label_input: TextEdit::new(""),
             reminder_input: TextEdit::new(""),
@@ -979,6 +997,8 @@ impl Default for State {
             batch_labels_base: HashSet::new(),
             drag_task: None,
             drag_steps: 0,
+            drag_project: None,
+            drag_project_steps: 0,
             toasts: Vec::new(),
             next_toast_id: 1,
             last_reminder_poll: 0.0,
@@ -2534,10 +2554,82 @@ impl State {
             return;
         };
         let now = logic::now_ms();
+        // 偏好初值与排程预览并行装载；偏好先到也不影响预览。
+        let prefs_pool = pool.clone();
+        self.spawn(async move {
+            match service::day_plan_prefs(&prefs_pool).await {
+                Ok(prefs) => Msg::PlanPrefs(Box::new(prefs)),
+                Err(error) => Msg::Error(error),
+            }
+        });
         self.spawn(async move {
             let result = async {
                 let prefs = service::day_plan_prefs(&pool).await?;
                 service::plan_day(&pool, &prefs, now).await
+            }
+            .await;
+            Msg::PlanDay(Box::new(result))
+        });
+    }
+
+    /// 偏好装载完成：填四个时间输入与三档选择（当前值不在档位内时取最近档）。
+    fn apply_plan_prefs(&mut self, prefs: orbit_core::api::day_planner_api::DayPlanPrefs) {
+        const GRANULARITY: [i64; 3] = [15, 30, 60];
+        const DEFAULT_MINUTES: [i64; 4] = [15, 30, 45, 60];
+        let nearest = |values: &[i64], value: i64| -> u8 {
+            values
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, candidate)| (**candidate - value).abs())
+                .map(|(index, _)| index as u8)
+                .unwrap_or(1)
+        };
+        self.plan_day.work_start = TextEdit::new(logic::format_hhmm(prefs.work_start_minute));
+        self.plan_day.work_end = TextEdit::new(logic::format_hhmm(prefs.work_end_minute));
+        self.plan_day.lunch_start = TextEdit::new(logic::format_hhmm(prefs.lunch_start_minute));
+        self.plan_day.lunch_end = TextEdit::new(logic::format_hhmm(prefs.lunch_end_minute));
+        self.plan_day.granularity = nearest(&GRANULARITY, prefs.granularity_minutes);
+        self.plan_day.default_minutes = nearest(&DEFAULT_MINUTES, prefs.default_task_minutes);
+        self.plan_day.include_overdue = prefs.include_overdue;
+        self.plan_day.prefs = Some(prefs);
+    }
+
+    /// 保存排程偏好并按新偏好重排：时间格式非法时就地提示，不落库。
+    pub fn save_plan_prefs(&mut self) {
+        const GRANULARITY: [i64; 3] = [15, 30, 60];
+        const DEFAULT_MINUTES: [i64; 4] = [15, 30, 45, 60];
+        let parse = |input: &TextEdit, label: &str| -> Result<i64, String> {
+            logic::parse_hhmm(&input.text).ok_or_else(|| format!("{label}应为 HH:MM（如 09:00）"))
+        };
+        let parsed = (|| {
+            Ok::<_, String>(orbit_core::api::day_planner_api::DayPlanPrefs {
+                work_start_minute: parse(&self.plan_day.work_start, "工作开始")?,
+                work_end_minute: parse(&self.plan_day.work_end, "工作结束")?,
+                lunch_start_minute: parse(&self.plan_day.lunch_start, "午休开始")?,
+                lunch_end_minute: parse(&self.plan_day.lunch_end, "午休结束")?,
+                granularity_minutes: GRANULARITY[self.plan_day.granularity.min(2) as usize],
+                default_task_minutes: DEFAULT_MINUTES
+                    [self.plan_day.default_minutes.min(3) as usize],
+                include_overdue: self.plan_day.include_overdue,
+            })
+        })();
+        let prefs = match parsed {
+            Ok(prefs) => prefs,
+            Err(message) => {
+                self.plan_day.message = Some(message);
+                return;
+            }
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.plan_day.loading = true;
+        self.plan_day.message = None;
+        let now = logic::now_ms();
+        self.spawn(async move {
+            let result = async {
+                let saved = service::set_day_plan_prefs(&pool, &prefs).await?;
+                service::plan_day(&pool, &saved, now).await
             }
             .await;
             Msg::PlanDay(Box::new(result))
@@ -3276,6 +3368,35 @@ impl State {
         self.spawn_detail_write(async move { service::delete_subtask(&pool, id).await });
     }
 
+    /// 子任务行内重命名：进入编辑态（草稿预填当前标题）。
+    pub fn begin_subtask_edit(&mut self, id: i64, title: &str) {
+        self.subtask_edit_id = Some(id);
+        self.subtask_edit_input = TextEdit::new(title);
+    }
+
+    pub fn cancel_subtask_edit(&mut self) {
+        self.subtask_edit_id = None;
+        self.subtask_edit_input = TextEdit::new("");
+    }
+
+    /// 提交重命名：空标题视为取消；成功后关编辑态并重载详情。
+    pub fn commit_subtask_edit(&mut self) {
+        let Some(id) = self.subtask_edit_id else {
+            return;
+        };
+        let title = self.subtask_edit_input.text.trim().to_string();
+        if title.is_empty() {
+            self.cancel_subtask_edit();
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.subtask_edit_id = None;
+        self.subtask_edit_input = TextEdit::new("");
+        self.spawn_detail_write(async move { service::update_subtask(&pool, id, title).await });
+    }
+
     pub fn add_comment(&mut self) {
         let content = self.comment_input.text.trim().to_string();
         if content.is_empty() {
@@ -3779,6 +3900,24 @@ impl State {
                 service::add_attachment_from_path(&pool, &data_dir, task_id, name, path).await?;
             }
             Ok(())
+        });
+    }
+
+    /// 剪贴板图片粘贴：PNG 字节入库（文件名按毫秒命名，内容寻址幂等）。
+    pub fn paste_attachment_png(&mut self, png: Vec<u8>) {
+        if png.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(task_id) = self.selected else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let name = format!("pasted-{}.png", logic::now_ms());
+        self.spawn_detail_write(async move {
+            service::add_attachment_bytes(&pool, &data_dir, task_id, name, png).await
         });
     }
 
@@ -4821,6 +4960,17 @@ impl State {
             return;
         };
         self.spawn_operation(async move { service::update_holidays(&pool).await });
+    }
+
+    /// 预取今年起三年节假日（「更新三年」；与 GPUI 日历同口径）。
+    pub fn refresh_holidays_three_years(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let start = chrono::Datelike::year(&chrono::Local::now());
+        self.spawn_operation(
+            async move { service::fetch_holiday_range(&pool, start, start + 2).await },
+        );
     }
 
     // ── 通知历史 ────────────────────────────────────────────────────────────
@@ -6220,6 +6370,49 @@ impl State {
         );
     }
 
+    /// 侧栏项目拖拽：记录被拖 id 与纵向行数（行高 30 + gap 2）。
+    pub fn drag_project_by(&mut self, id: i64, dy: f32) {
+        self.drag_project = Some(id);
+        self.drag_project_steps =
+            (dy / (crate::ui::tokens::PROJECT_ROW_HEIGHT + 2.0)).round() as i32;
+    }
+
+    /// 项目拖拽落位：`plan_project_drop` 求全量 DFS 序与新父，再逐项写 sort_order。
+    /// 横向位移 ≥ 48px = 嵌套、≤ -48px = 提升；失败也 reload 收敛真值。
+    pub fn commit_project_drag(&mut self, id: i64, over_id: i64, delta_x: f32) {
+        self.drag_project = None;
+        self.drag_project_steps = 0;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(projects) = self.snapshot.as_ref().map(|snap| snap.projects.clone()) else {
+            return;
+        };
+        let Some(plan) = logic::plan_project_drop(&projects, id, over_id, delta_x) else {
+            return;
+        };
+        let nested = plan.kind != logic::ProjectDropKind::Reorder;
+        let parent_uuid = plan.parent_uuid.clone();
+        let order = plan.order.clone();
+        self.spawn_write(async move {
+            for (index, project_id) in order.iter().enumerate() {
+                let parent = if nested && *project_id == id {
+                    Some(parent_uuid.clone())
+                } else {
+                    None
+                };
+                service::update_project_layout(
+                    &pool,
+                    *project_id,
+                    Some((index + 1) as f64),
+                    parent,
+                )
+                .await?;
+            }
+            Ok(())
+        });
+    }
+
     /// 看板跨列拖拽：把任务移入目标分组（按当前分组维度写回业务字段）。
     pub fn move_board_task(&mut self, id: i64, group: BoardGroup, target: &str) {
         let Some(pool) = self.pool.clone() else {
@@ -6975,6 +7168,11 @@ impl State {
                     Err(error) => self.plan_day.message = Some(error),
                 }
                 self.busy = false;
+            }
+            Msg::PlanPrefs(prefs) => {
+                if self.plan_day.open {
+                    self.apply_plan_prefs(*prefs);
+                }
             }
             Msg::Reboot(outcome) => {
                 // 主密码启用/清除会迁移库并关闭旧池：整进程内重新走 boot_dir。

@@ -218,6 +218,8 @@ pub enum Msg {
     SyncRecovered(String),
     /// 「规划今天」排程预览装载完成。
     PlanDay(Box<Result<orbit_core::api::day_planner_api::DayPlan, String>>),
+    /// 排程偏好装载完成（规划今天弹层的偏好编辑初值）。
+    PlanPrefs(Box<orbit_core::api::day_planner_api::DayPlanPrefs>),
     /// 统计聚合装载完成。
     Stats(Box<Result<orbit_core::api::stats_api::StatsAggregate, String>>),
     /// 完成任务（重复任务带下一期截止时间）。
@@ -778,6 +780,16 @@ pub async fn day_plan_prefs(
         .map_err(|e| format!("[plan] 读取排程偏好失败：{e}"))
 }
 
+/// 写入排程偏好（core 侧做工作窗校验与回落）。
+pub async fn set_day_plan_prefs(
+    pool: &SqlitePool,
+    input: &orbit_core::api::day_planner_api::DayPlanPrefs,
+) -> Result<orbit_core::api::day_planner_api::DayPlanPrefs, String> {
+    orbit_core::api::day_planner_api::set_day_plan_prefs(pool, input)
+        .await
+        .map_err(|e| format!("[plan] 保存排程偏好失败：{e}"))
+}
+
 /// 重复规则预设写入（无/每天/每周/工作日/每月/每年）。
 /// 20 秒轮询载荷：到期提醒 + 每日摘要偏好。
 #[derive(Default)]
@@ -1177,6 +1189,52 @@ pub async fn delete_project(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 项目拖拽落位：写 sort_order，`parent_uuid` 三态（None 不动 / Some(None) 顶层 /
+/// Some(Some(uuid)) 挂父下）。与 GPUI `update_project_layout` 同口径。
+pub async fn update_project_layout(
+    pool: &SqlitePool,
+    id: i64,
+    sort_order: Option<f64>,
+    parent_uuid: Option<Option<String>>,
+) -> Result<(), String> {
+    business_api::update_todo_project(
+        pool,
+        id,
+        &orbit_core::models::business::TodoProjectUpdateInput {
+            title: None,
+            description: None,
+            hex_color: None,
+            sort_order,
+            is_archived: None,
+            parent_uuid,
+            review_interval_days: None,
+            review_last_at: None,
+            review_snooze_until: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 子任务改名（详情行内编辑）。
+pub async fn update_subtask(pool: &SqlitePool, id: i64, title: String) -> Result<(), String> {
+    business_api::update_todo_subtask(
+        pool,
+        id,
+        &orbit_core::models::business::TodoSubtaskUpdateInput {
+            title: Some(title),
+            done: None,
+            done_at: None,
+            position: None,
+            parent_uuid: None,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 /// 回顾中心：标记已回顾。
 pub async fn mark_project_reviewed(pool: &SqlitePool, id: i64) -> Result<(), String> {
     orbit_core::api::project_review_api::mark_project_reviewed(pool, id)
@@ -1343,6 +1401,22 @@ pub async fn add_attachment_from_path(
 pub async fn remove_attachment(pool: &SqlitePool, link_id: i64) -> Result<(), String> {
     orbit_core::api::asset_api::remove_task_attachment(pool, link_id)
         .await
+        .map_err(|e| e.to_string())
+}
+
+/// 剪贴板图片粘贴：字节直接走 core（内容寻址落盘 + 账本行）。
+pub async fn add_attachment_bytes(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    task_id: i64,
+    file_name: String,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    let dir = data_dir.join("attachments").to_string_lossy().into_owned();
+    let mime = mime_for_name(&file_name);
+    orbit_core::api::asset_api::add_task_attachment(pool, &dir, task_id, &file_name, mime, &data)
+        .await
+        .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
@@ -2341,6 +2415,15 @@ pub async fn digest_prefs(
         .map_err(|error| error.to_string())
 }
 
+/// 今日摘要预览（设置「通知」分区；与定时通知同一份 `summary_body`）。
+pub async fn digest_preview(pool: &SqlitePool) -> Result<String, String> {
+    let now = crate::logic::now_ms();
+    let summary = orbit_core::api::digest_api::digest_summary(pool, now)
+        .await
+        .map_err(|error| format!("[digest] 生成摘要失败：{error}"))?;
+    Ok(orbit_core::api::digest_api::summary_body(&summary))
+}
+
 pub async fn set_digest_prefs(
     pool: &SqlitePool,
     enabled: bool,
@@ -2367,6 +2450,28 @@ pub async fn update_holidays(pool: &SqlitePool) -> Result<String, String> {
         "节假日已更新：上次成功 {}，失败 {} 次",
         logic_date(meta.last_update_ms),
         meta.failure_count
+    ))
+}
+
+/// 预取指定年份区间的节假日（「更新三年」；与 GPUI 同口径）。
+pub async fn fetch_holiday_range(
+    pool: &SqlitePool,
+    start: i32,
+    end: i32,
+) -> Result<String, String> {
+    let summary = orbit_core::api::holiday_api::fetch_holiday_range(pool, start, end)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "节假日已更新（{start}–{end} 年）：成功 {} 年，空数据 {} 年，失败 {} 年{}",
+        summary.ok,
+        summary.empty,
+        summary.failed,
+        if summary.cancelled {
+            "，已取消"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -2477,6 +2582,8 @@ pub struct SettingsData {
     pub sync_history: Vec<orbit_core::models::business::SyncHistory>,
     pub conflicts: Vec<orbit_core::api::sync_conflict_api::SyncConflict>,
     pub cloud_backups: Vec<CloudBackupEntry>,
+    /// 今日摘要预览（`summary_body` 纯文本；生成失败为 None）。
+    pub digest_preview: Option<String>,
 }
 
 impl Default for SettingsData {
@@ -2495,6 +2602,7 @@ impl Default for SettingsData {
             sync_history: Vec::new(),
             conflicts: Vec::new(),
             cloud_backups: Vec::new(),
+            digest_preview: None,
         }
     }
 }
@@ -2510,6 +2618,7 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         sync_config,
         history,
         conflicts,
+        digest_text,
     ) = tokio::join!(
         trash_retention_days(pool),
         digest_prefs(pool),
@@ -2520,6 +2629,7 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         sync_config_record(pool),
         sync_history(pool, "all", 20),
         conflict_list(pool, false),
+        digest_preview(pool),
     );
     let digest = digest.ok();
     let holiday = holiday.ok();
@@ -2538,6 +2648,7 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         sync_history: history.unwrap_or_default(),
         conflicts: conflicts.unwrap_or_default(),
         cloud_backups: Vec::new(),
+        digest_preview: digest_text.ok(),
     };
     data.backups.truncate(50);
     Ok(data)

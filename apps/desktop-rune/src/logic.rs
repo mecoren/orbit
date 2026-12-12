@@ -1829,3 +1829,269 @@ pub fn repeat_label(mode: i32, weekdays: i32) -> &'static str {
         _ => "不重复",
     }
 }
+
+/// 排程偏好的分钟数 → `HH:MM`（规划今天弹层初值）。
+pub fn format_hhmm(minute: i64) -> String {
+    let minute = minute.clamp(0, 24 * 60);
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+/// 解析 `HH:MM`（也接受 `H:MM`）；范围 00:00–24:00，失败返回 None。
+pub fn parse_hhmm(text: &str) -> Option<i64> {
+    let (hour, minute) = text.trim().split_once(':')?;
+    let hour: i64 = hour.trim().parse().ok()?;
+    let minute: i64 = minute.trim().parse().ok()?;
+    if !(0..=24).contains(&hour) || minute >= 60 || (hour == 24 && minute != 0) {
+        return None;
+    }
+    Some(hour * 60 + minute)
+}
+
+// ── 项目拖拽落点（侧栏项目树；与 GPUI `project_tree::plan_project_drop` 同口径） ──
+
+/// 右移 ≥ 阈值 = 嵌套为落点子项；左移 ≥ 阈值 = 提升一级；否则同级重排。
+pub const DRAG_REPARENT_PX: f32 = 48.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectDropKind {
+    Reorder,
+    Nest,
+    Outdent,
+}
+
+/// 拖拽落点计划：全量 DFS 序号（本地 id）+ 拖拽项应挂的父 uuid。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectDropPlan {
+    pub kind: ProjectDropKind,
+    /// `Reorder` 时原样返回归一化值、不落库；Nest/Outdent 为新的父 uuid。
+    pub parent_uuid: Option<String>,
+    pub order: Vec<i64>,
+}
+
+/// 项目拖拽落点纯函数。
+///
+/// 数据前提：`projects` 已按 sort_order 排好且 parent_uuid 指向活跃项目（core 写路径
+/// 保证无环、无自引用；损坏数据退化为顶层，不递归）。返回的 order 是**未折叠**
+/// 全量 DFS 序——折叠只是浏览态，不参与落库。
+pub fn plan_project_drop(
+    projects: &[orbit_core::models::business::TodoProject],
+    active_id: i64,
+    over_id: i64,
+    delta_x: f32,
+) -> Option<ProjectDropPlan> {
+    if active_id == over_id {
+        return None;
+    }
+    let normalize = |raw: Option<&str>| -> Option<String> {
+        raw.map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let index_by_uuid: std::collections::HashMap<&str, usize> = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| (project.uuid.as_str(), index))
+        .collect();
+    let parents: Vec<Option<usize>> = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| {
+            project
+                .parent_uuid
+                .as_deref()
+                .and_then(|uuid| index_by_uuid.get(uuid.trim()).copied())
+                .filter(|parent| *parent != index)
+        })
+        .collect();
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); projects.len()];
+    let mut roots: Vec<usize> = Vec::new();
+    for (index, parent) in parents.iter().enumerate() {
+        match parent {
+            Some(parent) => children[*parent].push(index),
+            None => roots.push(index),
+        }
+    }
+    let id_index: std::collections::HashMap<i64, usize> = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| (project.id, index))
+        .collect();
+    let active_idx = *id_index.get(&active_id)?;
+    let over_idx = *id_index.get(&over_id)?;
+
+    fn walk(list: &[usize], children: &[Vec<usize>], depth: usize, out: &mut Vec<(usize, usize)>) {
+        for index in list {
+            out.push((*index, depth));
+            walk(&children[*index], children, depth + 1, out);
+        }
+    }
+    let mut full: Vec<(usize, usize)> = Vec::new();
+    walk(&roots, &children, 0, &mut full);
+    let dfs_index: std::collections::HashMap<usize, usize> = full
+        .iter()
+        .enumerate()
+        .map(|(pos, (index, _))| (*index, pos))
+        .collect();
+    let active_pos = *dfs_index.get(&active_idx)?;
+    let over_pos = *dfs_index.get(&over_idx)?;
+    let active_depth = full[active_pos].1;
+    let mut subtree_end = active_pos;
+    while subtree_end + 1 < full.len() && full[subtree_end + 1].1 > active_depth {
+        subtree_end += 1;
+    }
+    let over_in_active_subtree = over_pos >= active_pos && over_pos <= subtree_end;
+
+    let active_parent = parents[active_idx];
+    let mut old_siblings: Vec<usize> = match active_parent {
+        Some(parent) => children[parent].clone(),
+        None => roots.clone(),
+    };
+    old_siblings.retain(|index| *index != active_idx);
+    if let Some(parent) = active_parent {
+        children[parent] = old_siblings.clone();
+    } else {
+        roots = old_siblings.clone();
+    }
+
+    let over_uuid = normalize(Some(projects[over_idx].uuid.as_str()));
+    let mut kind = ProjectDropKind::Reorder;
+    let mut parent_uuid = normalize(projects[active_idx].parent_uuid.as_deref());
+
+    if delta_x >= DRAG_REPARENT_PX && over_uuid.is_some() && !over_in_active_subtree {
+        kind = ProjectDropKind::Nest;
+        parent_uuid = over_uuid;
+        // 落到落点子树的末尾（与 GPUI 相同：push 即最后）。
+        children[over_idx].push(active_idx);
+    } else if delta_x <= -DRAG_REPARENT_PX
+        && let Some(parent_idx) = active_parent
+    {
+        kind = ProjectDropKind::Outdent;
+        let grand = parents[parent_idx];
+        parent_uuid = grand.and_then(|index| normalize(Some(projects[index].uuid.as_str())));
+        let target: &mut Vec<usize> = match grand {
+            Some(index) => &mut children[index],
+            None => &mut roots,
+        };
+        let insert_at = target
+            .iter()
+            .position(|index| *index == parent_idx)
+            .map(|pos| pos + 1)
+            .unwrap_or(target.len());
+        target.insert(insert_at, active_idx);
+    } else {
+        let mut next = old_siblings;
+        let insert_at = if active_pos < over_pos {
+            let mut anchor: Option<usize> = None;
+            for (pos, sibling) in next.iter().enumerate() {
+                if dfs_index.get(sibling).copied().unwrap_or(0) <= over_pos {
+                    anchor = Some(pos);
+                }
+            }
+            anchor.map(|pos| pos + 1).unwrap_or(0)
+        } else {
+            next.iter()
+                .position(|sibling| {
+                    dfs_index.get(sibling).copied().unwrap_or(usize::MAX) >= over_pos
+                })
+                .unwrap_or(next.len())
+        };
+        next.insert(insert_at, active_idx);
+        let target: &mut Vec<usize> = match active_parent {
+            Some(index) => &mut children[index],
+            None => &mut roots,
+        };
+        *target = next;
+    }
+
+    let mut ordered: Vec<(usize, usize)> = Vec::new();
+    walk(&roots, &children, 0, &mut ordered);
+    Some(ProjectDropPlan {
+        kind,
+        parent_uuid,
+        order: ordered
+            .into_iter()
+            .map(|(index, _)| projects[index].id)
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod r9_logic_tests {
+    use super::*;
+    use orbit_core::models::business::TodoProject;
+
+    fn project(id: i64, parent: Option<i64>, sort: f64) -> TodoProject {
+        TodoProject {
+            id,
+            uuid: format!("u{id}"),
+            title: format!("项目{id}"),
+            description: None,
+            hex_color: "#4E8CFF".to_string(),
+            sort_order: sort,
+            parent_uuid: parent.map(|parent| format!("u{parent}")),
+            review_interval_days: None,
+            review_last_at: None,
+            review_snooze_until: None,
+            is_archived: 0,
+            is_deleted: 0,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+            version: 1,
+        }
+    }
+
+    #[test]
+    fn project_drop_reorders_within_siblings() {
+        let projects = vec![
+            project(1, None, 1.0),
+            project(2, None, 2.0),
+            project(3, None, 3.0),
+        ];
+        let plan = plan_project_drop(&projects, 1, 3, 0.0).unwrap();
+        assert_eq!(plan.kind, ProjectDropKind::Reorder);
+        assert_eq!(plan.order, vec![2, 3, 1]);
+        assert_eq!(plan.parent_uuid, None);
+    }
+
+    #[test]
+    fn project_drop_nests_under_target() {
+        let projects = vec![project(1, None, 1.0), project(2, None, 2.0)];
+        let plan = plan_project_drop(&projects, 2, 1, DRAG_REPARENT_PX).unwrap();
+        assert_eq!(plan.kind, ProjectDropKind::Nest);
+        assert_eq!(plan.parent_uuid.as_deref(), Some("u1"));
+        assert_eq!(plan.order, vec![1, 2]);
+    }
+
+    #[test]
+    fn project_drop_rejects_nesting_into_own_subtree() {
+        let projects = vec![project(1, None, 1.0), project(2, Some(1), 2.0)];
+        // 把 1 拖到自己的子项 2 上：嵌套被拒，退化为同级重排（顺序不变）。
+        let plan = plan_project_drop(&projects, 1, 2, DRAG_REPARENT_PX).unwrap();
+        assert_eq!(plan.kind, ProjectDropKind::Reorder);
+        assert_eq!(plan.order, vec![1, 2]);
+    }
+
+    #[test]
+    fn project_drop_outdents_to_grandparent() {
+        let projects = vec![
+            project(1, None, 1.0),
+            project(2, None, 2.0),
+            project(3, Some(2), 3.0),
+        ];
+        let plan = plan_project_drop(&projects, 3, 2, -DRAG_REPARENT_PX).unwrap();
+        assert_eq!(plan.kind, ProjectDropKind::Outdent);
+        assert_eq!(plan.parent_uuid, None);
+        assert_eq!(plan.order, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn hhmm_round_trips_and_rejects_invalid() {
+        assert_eq!(parse_hhmm("09:05"), Some(545));
+        assert_eq!(format_hhmm(545), "09:05");
+        assert_eq!(parse_hhmm("24:00"), Some(1440));
+        assert_eq!(parse_hhmm("24:01"), None);
+        assert_eq!(parse_hhmm("9:60"), None);
+        assert_eq!(parse_hhmm("noon"), None);
+    }
+}

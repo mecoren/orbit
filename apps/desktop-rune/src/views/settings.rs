@@ -387,6 +387,13 @@ fn calendar_card(s: &State, p: &Palette) -> El {
                 "立即刷新",
                 |s: &mut State| s.refresh_holidays(),
             ),
+            action_row(
+                p,
+                "预取节假日",
+                "今年起三年（比按年补更稳；与 GPUI 日历同口径）",
+                "更新三年",
+                |s: &mut State| s.refresh_holidays_three_years(),
+            ),
         ],
     )
 }
@@ -548,6 +555,22 @@ fn notification_card(s: &State, p: &Palette) -> El {
                     )),
                 ),
                 setting_row(p, "摘要时间", Some(hours)),
+                setting_row(
+                    p,
+                    "今日摘要预览",
+                    Some(
+                        text(
+                            s.settings_data
+                                .as_ref()
+                                .and_then(|data| data.digest_preview.clone())
+                                .unwrap_or_else(|| "暂无（启用每日摘要后生成）".to_string()),
+                        )
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .max_w(440.0)
+                        .truncate(),
+                    ),
+                ),
                 setting_row(
                     p,
                     "提醒",

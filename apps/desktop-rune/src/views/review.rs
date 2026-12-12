@@ -7,6 +7,7 @@
 //! - 分诊一次只展示一条未分组任务：指派项目 / 今天到期 / 跳过 / 删除。
 
 use rune::{El, col, el, icon, row, text};
+use rune_kit::{ScrollBar as _, TextInput};
 
 use crate::logic;
 use crate::state::State;
@@ -14,7 +15,6 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
-use rune_kit::ScrollBar as _;
 
 use super::dialogs::modal_root;
 
@@ -256,7 +256,7 @@ fn clock_label(ms: i64) -> String {
     .to_string()
 }
 
-pub fn plan_day_modal(s: &State, p: &Palette) -> El {
+pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
     let state = &s.plan_day;
     let mut body = col().key("plan-day-body").w_full().gap(SPACE_MD);
     if state.loading {
@@ -424,6 +424,7 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
             "按优先级、截止与时长生成时段；勾选要应用的条目，可先预览再决定。",
         ))
         .child(body)
+        .child(plan_prefs_section(s, p, dark))
         .child(
             row()
                 .w_full()
@@ -437,6 +438,113 @@ pub fn plan_day_modal(s: &State, p: &Palette) -> El {
                 })),
         );
     modal_root(p, "plan-day", State::close_plan_day, card)
+}
+
+/// 排程偏好（工作/午休时段 + 粒度 + 默认时长 + 含逾期），保存后立即重排。
+fn plan_prefs_section(s: &State, p: &Palette, dark: bool) -> El {
+    let state = &s.plan_day;
+    let kit = s.kit(dark);
+    col()
+        .key("plan-prefs")
+        .w_full()
+        .gap(SPACE_SM)
+        .child(
+            text("排程偏好")
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("工作")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(time_input(&state.work_start, "plan-work-start", kit))
+                .child(
+                    text("–")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(time_input(&state.work_end, "plan-work-end", kit))
+                .child(
+                    text("午休")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .pl(SPACE_SM),
+                )
+                .child(time_input(&state.lunch_start, "plan-lunch-start", kit))
+                .child(
+                    text("–")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(time_input(&state.lunch_end, "plan-lunch-end", kit)),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("粒度")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
+                .child(widgets::segmented::<State>(
+                    p,
+                    "plan-granularity",
+                    &["15 分", "30 分", "60 分"],
+                    state.granularity as usize,
+                    |s: &mut State, index| s.plan_day.granularity = index as u8,
+                ))
+                .child(
+                    text("默认时长")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .pl(SPACE_SM),
+                )
+                .child(widgets::segmented::<State>(
+                    p,
+                    "plan-default",
+                    &["15", "30", "45", "60"],
+                    state.default_minutes as usize,
+                    |s: &mut State, index| s.plan_day.default_minutes = index as u8,
+                ))
+                .child(widgets::segmented::<State>(
+                    p,
+                    "plan-overdue",
+                    &["含逾期", "不含"],
+                    if state.include_overdue { 0 } else { 1 },
+                    |s: &mut State, index| s.plan_day.include_overdue = index == 0,
+                ))
+                .child(el().grow(1.0))
+                .child(action(
+                    p,
+                    "plan-prefs-save",
+                    "保存偏好并重排",
+                    false,
+                    |s| s.save_plan_prefs(),
+                )),
+        )
+}
+
+fn time_input(input: &rune::TextEdit, key: &'static str, kit: &rune_kit::Kit) -> El {
+    TextInput::new(input)
+        .placeholder("HH:MM")
+        .plain()
+        .width(Some(64.0))
+        .height(26.0)
+        .on_edit(move |s: &mut State| match key {
+            "plan-work-start" => &mut s.plan_day.work_start,
+            "plan-work-end" => &mut s.plan_day.work_end,
+            "plan-lunch-start" => &mut s.plan_day.lunch_start,
+            _ => &mut s.plan_day.lunch_end,
+        })
+        .build(kit)
 }
 
 // ── 分诊 ───────────────────────────────────────────────────────────────────

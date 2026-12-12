@@ -140,6 +140,12 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(header)
         .child(body)
         .on_drop_files(|s: &mut State, files, _| s.add_attachments(files))
+        // 剪贴板图片粘贴（Ctrl+V）：只在详情打开时生效；文本粘贴由输入框自己消费。
+        .on_paste_content(|s: &mut State, content, _| {
+            if let Some(image) = content.image() {
+                s.paste_attachment_png(image.png().to_vec());
+            }
+        })
 }
 
 fn empty_panel(s: &State, p: &Palette) -> El {
@@ -1003,37 +1009,51 @@ fn subtasks_section(
     for item in &detail.subtasks {
         let id = item.id;
         let is_done = item.done != 0;
-        list = list.child(
-            row()
-                .key(format!("detail-subtask-{id}"))
-                .w_full()
-                .h(28.0)
-                .gap(SPACE_SM)
-                .center_y()
-                .child(widgets::checkbox(
-                    p,
-                    format!("subtask-check-{id}"),
-                    is_done,
-                    format!("完成 {}", item.title),
-                    None,
-                    move |s: &mut State| s.toggle_subtask(id, !is_done),
-                ))
-                .child(
-                    text(item.title.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(if is_done { p.faint } else { p.ink })
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(widgets::icon_button_small(
-                    p,
-                    format!("subtask-del-{id}"),
-                    &icons::X,
-                    "删除子任务",
-                    false,
-                    move |s: &mut State| s.delete_subtask(id),
-                )),
-        );
+        let editing = s.subtask_edit_id == Some(id);
+        let mut line = row()
+            .key(format!("detail-subtask-{id}"))
+            .w_full()
+            .h(28.0)
+            .gap(SPACE_SM)
+            .center_y()
+            .child(widgets::checkbox(
+                p,
+                format!("subtask-check-{id}"),
+                is_done,
+                format!("完成 {}", item.title),
+                None,
+                move |s: &mut State| s.toggle_subtask(id, !is_done),
+            ));
+        if editing {
+            line = line.child(
+                TextInput::new(&s.subtask_edit_input)
+                    .placeholder("子任务标题，回车保存")
+                    .plain()
+                    .width(None)
+                    .height(26.0)
+                    .on_edit(|s: &mut State| &mut s.subtask_edit_input)
+                    .on_submit(|s: &mut State, _| s.commit_subtask_edit())
+                    .build(kit),
+            );
+        } else {
+            let title = item.title.clone();
+            line = line.child(
+                text(item.title.clone())
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(if is_done { p.faint } else { p.ink })
+                    .grow(1.0)
+                    .truncate()
+                    .on_press(move |s: &mut State| s.begin_subtask_edit(id, &title)),
+            );
+        }
+        list = list.child(line.child(widgets::icon_button_small(
+            p,
+            format!("subtask-del-{id}"),
+            &icons::X,
+            "删除子任务",
+            false,
+            move |s: &mut State| s.delete_subtask(id),
+        )));
     }
     if detail.subtasks.is_empty() {
         list = list.child(
