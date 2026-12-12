@@ -132,6 +132,27 @@ check("docs", "文档链：状态源可索引、上游策略在位", () => {
   return "18ac 已索引；docs/20 与 AGENTS 门禁登记在位";
 });
 
+check("updater-keys", "更新清单平台键与 updater.rs 的查找键一致", () => {
+  // 清单键写错不会让任何构建变红，只会让对应平台的更新检查报
+  // 「清单缺少当前平台产物」——发布后才发现，故在 CI 静态对齐。
+  const updater = read("apps/desktop-gpui/src/updater.rs");
+  const release = read(".github/workflows/release.yml");
+  const known = new Set(
+    [...updater.matchAll(/&\[([^\]]+)\]/g)].flatMap((match) =>
+      [...match[1].matchAll(/"([a-z0-9-]+)"/g)].map((key) => key[1]),
+    ),
+  );
+  const shipped = new Set(
+    [...release.matchAll(/^\s+"([a-z0-9-]+)": \{ signature: \$/gm)].map((match) => match[1]),
+  );
+  assert(known.size > 0, "无法解析 updater.rs platform_keys");
+  assert(shipped.size > 0, "无法解析 release.yml latest-gpui.json 平台键");
+  for (const key of shipped) {
+    assert(known.has(key), `清单键 ${key} 不在 updater.rs platform_keys 中`);
+  }
+  return `清单 ${[...shipped].join(" / ")} 全部可被 updater.rs 命中`;
+});
+
 check("cross-shell", "跨壳能力一致性（复用 gpui-parity.mjs）", () => {
   const out = execFileSync(process.execPath, ["perf-metrics/gpui-parity.mjs"], {
     cwd: ROOT,
