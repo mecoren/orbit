@@ -105,6 +105,8 @@ pub fn start(handle: tokio::runtime::Handle, pool: SqlitePool) {
 }
 
 async fn poll_once(pool: &SqlitePool, handle: &tokio::runtime::Handle) {
+    // 隐藏期探针/排障用：提醒轮询与窗口可见性无关，隐藏 5 分钟应持续出心跳。
+    log::debug!("[reminder] poll");
     let now = chrono::Utc::now().timestamp_millis();
     let rows = orbit_core::api::todo_api::list_due_reminders(pool, now, DAY_MS, BATCH_LIMIT).await;
     let Ok(rows) = rows else {

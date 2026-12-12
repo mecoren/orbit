@@ -63,6 +63,8 @@ pub fn start(handle: tokio::runtime::Handle, deps: Deps) {
 }
 
 async fn tick(deps: &Deps) {
+    // 隐藏期探针/排障用：每 60s 一条，确认调度器在窗口不可见时仍持续运行。
+    log::debug!("[scheduler] tick");
     if let Err(error) = holiday_api::auto_update_holidays(&deps.pool).await {
         // 网络失败只记账，下轮重试；不打扰用户。
         log::debug!("[scheduler] holiday auto update failed: {error}");
