@@ -2616,6 +2616,26 @@ const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// 独立「关于」页（侧栏/标题栏入口）：与设置第 12 分区同一张卡，含更新检查。
+pub fn about_page(s: &State, p: &Palette) -> El {
+    col()
+        .key("about-page")
+        .w_full()
+        .h_full()
+        .scroll(rune::ScrollSpec::default())
+        .scroll_bar_styled(widgets::scroll_style(p))
+        .px(40.0)
+        .py(SPACE_XXL)
+        .items_center()
+        .child(
+            col()
+                .key("about-column")
+                .w_full()
+                .max_w(720.0)
+                .child(about_card(s, p)),
+        )
+}
+
 fn about_card(s: &State, p: &Palette) -> El {
     const TABS: [&str; 4] = ["应用信息", "更新日志", "开源许可", "开源组件"];
     let tab = s.about_tab.min(3);

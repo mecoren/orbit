@@ -297,7 +297,11 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
                     el()
                 }),
         );
-        let mut slots = col().key("plan-slots").w_full();
+        let mut slots = col()
+            .key("plan-slots")
+            .w_full()
+            .max_h(240.0)
+            .scroll(rune::ScrollSpec::default());
         for slot in &plan.slots {
             let task_id = slot.task_id;
             let checked = state.selected.contains(&task_id);
@@ -423,8 +427,8 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
             p,
             "按优先级、截止与时长生成时段；勾选要应用的条目，可先预览再决定。",
         ))
-        .child(body)
         .child(plan_prefs_section(s, p, dark))
+        .child(body)
         .child(
             row()
                 .w_full()
@@ -513,11 +517,22 @@ fn plan_prefs_section(s: &State, p: &Palette, dark: bool) -> El {
                     &["15", "30", "45", "60"],
                     state.default_minutes as usize,
                     |s: &mut State, index| s.plan_day.default_minutes = index as u8,
-                ))
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("逾期任务")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                )
                 .child(widgets::segmented::<State>(
                     p,
                     "plan-overdue",
-                    &["含逾期", "不含"],
+                    &["纳入排程", "不纳入"],
                     if state.include_overdue { 0 } else { 1 },
                     |s: &mut State, index| s.plan_day.include_overdue = index == 0,
                 ))

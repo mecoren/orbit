@@ -644,7 +644,7 @@ jobs:
         run: choco install nsis -y --no-progress
 
       - name: 构建安装包
-        run: powershell -ExecutionPolicy Bypass -File apps/desktop-rune/scripts/build-installer.ps1 -Exe apps/desktop-rune/target/release/orbit-rune.exe -OutDir apps/desktop-rune/target/release
+        run: powershell -ExecutionPolicy Bypass -File apps/desktop-rune/scripts/build-installer.ps1 -Exe "${{ github.workspace }}\apps\desktop-rune\target\release\orbit-rune.exe" -OutDir "${{ github.workspace }}\apps\desktop-rune\target\release"
 
       # 硬门禁：覆盖 install → /UPDATE 覆盖升级 → uninstall 三条路径。
       # runner 无交互桌面，/UPDATE 由 ORBIT_INSTALL_SMOKE=1 禁止拉起应用。

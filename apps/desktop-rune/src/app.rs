@@ -1996,7 +1996,7 @@ fn page_area(s: &State, p: &Palette, dark: bool) -> El {
                 Page::Stats => views::stats::render(s, p),
                 Page::Trash => views::trash::render(s, p),
                 Page::Settings => views::settings::render(s, p, dark),
-                Page::About => about_page(p),
+                Page::About => views::settings::about_page(s, p),
             }),
     )
 }
@@ -2247,39 +2247,6 @@ fn ghost_button<S: 'static>(
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink),
         )
-}
-
-fn about_page(p: &Palette) -> El {
-    col().key("about-page").w_full().h_full().center().child(
-        widgets::card(p)
-            .w(420.0)
-            .padding(SPACE_XXXL)
-            .gap(SPACE_MD)
-            .items_center()
-            .child(
-                el().size(48.0, 48.0)
-                    .radius(24.0)
-                    .border(3.0, p.accent)
-                    .center()
-                    .child(el().size(10.0, 10.0).radius(5.0).fill(p.accent)),
-            )
-            .child(
-                text("循迹 Orbit")
-                    .font(theme::style(theme::TEXT_20_SEMIBOLD))
-                    .color(p.ink),
-            )
-            .child(
-                text(format!("版本 {}", env!("CARGO_PKG_VERSION")))
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.muted),
-            )
-            .child(
-                text("本地优先的跨平台任务管理应用：无账号、无遥测、端到端加密。")
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.faint)
-                    .wrap(),
-            ),
-    )
 }
 
 fn error_banner(p: &Palette, error: &str) -> El {

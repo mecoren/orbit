@@ -24,14 +24,28 @@ if (-not $Version) {
     $Pkg = Get-Content (Join-Path $Root "../../apps/desktop/package.json") -Raw | ConvertFrom-Json
     $Version = $Pkg.version
 }
-# -Exe 支持相对 apps/desktop-rune 的路径或绝对路径（CI/跨 worktree 验收用）。
-$ExeFull = if ([System.IO.Path]::IsPathRooted($Exe)) { $Exe } else { Join-Path $Root $Exe }
+# -Exe 支持绝对路径、仓库根相对路径（CI）或 apps/desktop-rune 相对路径（本地）。
+$ExeFull = if ([System.IO.Path]::IsPathRooted($Exe)) {
+    $Exe
+} elseif (Test-Path $Exe) {
+    (Get-Item $Exe).FullName
+} else {
+    Join-Path $Root $Exe
+}
 if (-not (Test-Path $ExeFull)) {
     throw "缺少 Rune release 产物：$ExeFull（先跑 cargo build --release --features tooling）"
 }
 
 $ExePath = (Resolve-Path $ExeFull).Path
-$OutDirPath = Join-Path $Root $OutDir
+# -OutDir 同理：绝对路径 / 当前目录相对（CI） / apps/desktop-rune 相对（本地默认）。
+$OutDirFull = if ([System.IO.Path]::IsPathRooted($OutDir)) {
+    $OutDir
+} elseif (Test-Path (Split-Path -Parent $OutDir)) {
+    Join-Path (Get-Location) $OutDir
+} else {
+    Join-Path $Root $OutDir
+}
+$OutDirPath = [System.IO.Path]::GetFullPath($OutDirFull)
 New-Item -ItemType Directory -Force -Path $OutDirPath | Out-Null
 $OutName = if ($Replace) {
     "Orbit_${Version}_x64-setup.exe"
