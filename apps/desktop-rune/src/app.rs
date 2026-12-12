@@ -48,7 +48,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.background)
-        .child(titlebar(s, &p, dark, insets, search_width))
+        .child(titlebar(s, cx, &p, dark, insets, search_width))
         .child(body)
         .child(status_bar(s, &p, dark));
     if s.palette_open {
@@ -850,6 +850,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
 
 fn titlebar(
     s: &State,
+    cx: &mut Cx<State>,
     p: &Palette,
     dark: bool,
     insets: rune::ChromeInsets,
@@ -1020,6 +1021,39 @@ fn titlebar(
                         s.sidebar_collapsed = !s.sidebar_collapsed;
                         state::save_prefs(s);
                     },
+                ))
+                // Argus 自绘窗控：46×32，居中于 48 标题带；拖拽区仍由标题栏其余部分承担。
+                .child(caption_button(
+                    p,
+                    "caption-min",
+                    &icons::MINUS,
+                    "最小化",
+                    false,
+                    |_: &mut State, tx: &mut rune::Tx| tx.minimize(),
+                ))
+                .child(caption_button(
+                    p,
+                    "caption-max",
+                    if cx.is_maximized() {
+                        &icons::COPY
+                    } else {
+                        &icons::SQUARE
+                    },
+                    if cx.is_maximized() {
+                        "还原"
+                    } else {
+                        "最大化"
+                    },
+                    false,
+                    |_: &mut State, tx: &mut rune::Tx| tx.toggle_maximized(),
+                ))
+                .child(caption_button(
+                    p,
+                    "caption-close",
+                    &icons::X,
+                    "关闭",
+                    true,
+                    |_: &mut State, tx: &mut rune::Tx| tx.close_window(),
                 )),
         )
 }
@@ -1037,6 +1071,42 @@ fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
                 _ => s.apply_sidebar_resize(drag.dx),
             },
         )
+}
+
+/// 自绘窗控按钮：46×32、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
+fn caption_button(
+    p: &Palette,
+    key: &'static str,
+    ic: &'static rune::Icon,
+    name: &'static str,
+    close: bool,
+    on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
+) -> El {
+    let mut button = el()
+        .key(key)
+        .role("button")
+        .label(name)
+        .help(name)
+        .focusable(false)
+        .size(CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT)
+        .center()
+        .fill(NONE)
+        .no_window_drag()
+        .on_press(on_press);
+    button = if close {
+        button
+            .hover(Color {
+                a: 0.90,
+                ..p.danger
+            })
+            .press(Color {
+                a: 0.75,
+                ..p.danger
+            })
+    } else {
+        button.hover(p.hover).press(p.press)
+    };
+    button.child(icon(ic, ICON_MD).color(if close { p.on_danger } else { p.muted }))
 }
 
 fn brand(s: &State, p: &Palette) -> El {

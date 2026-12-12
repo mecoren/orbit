@@ -24,7 +24,7 @@ fn main() {
     let data_dir = orbit_rune::service::resolve_data_dir();
     let saved_placement = orbit_rune::settings::load_placement(&data_dir);
     let mut app = App::new(desktop_spec())
-        .titlebar(Titlebar::new(48.0))
+        .titlebar(Titlebar::new(48.0).controls(false))
         .color_scheme(ColorScheme::System)
         // 全局热键：Alt+Shift+O 唤起主窗并聚焦快速添加（与 Tauri/GPUI 同档）。
         .global_shortcut("Alt+Shift+O", focus_quick_add)
