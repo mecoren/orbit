@@ -178,6 +178,31 @@ const BACKUP_SCHEDULES: [(&str, &str); 6] = [
     ("monthly", "每月"),
     ("yearly", "每年"),
 ];
+/// 周几（core `schedule_weekday`：0=周日）。
+const BACKUP_WEEKDAYS: [(usize, &str); 7] = [
+    (0, "日"),
+    (1, "一"),
+    (2, "二"),
+    (3, "三"),
+    (4, "四"),
+    (5, "五"),
+    (6, "六"),
+];
+/// 月份（core `schedule_month`：1-12）。
+const BACKUP_MONTHS: [(usize, &str); 12] = [
+    (1, "1月"),
+    (2, "2月"),
+    (3, "3月"),
+    (4, "4月"),
+    (5, "5月"),
+    (6, "6月"),
+    (7, "7月"),
+    (8, "8月"),
+    (9, "9月"),
+    (10, "10月"),
+    (11, "11月"),
+    (12, "12月"),
+];
 
 /// 设置页左侧分区（顺序即导航顺序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -401,6 +426,13 @@ pub struct SettingsPage {
     backup_prefs: Option<orbit_core::full_sync_backup::backup_prefs::BackupPrefs>,
     backup_time: Entity<InputState>,
     backup_time_prefill: Option<String>,
+    /// 自动备份的周/月/年粒度与每小时分钟（core `schedule_*` 字段）。
+    backup_weekday: u32,
+    backup_month: u32,
+    backup_day: Entity<InputState>,
+    backup_day_prefill: Option<String>,
+    backup_minute: Entity<InputState>,
+    backup_minute_prefill: Option<String>,
     /// 子实体订阅（输入框变化 → 重绘导航过滤）。
     subscriptions: Vec<Subscription>,
     /// 宿主注入的库统计。
@@ -463,6 +495,13 @@ pub struct SettingsPage {
     pending_restore: Option<PendingRestore>,
     /// 恢复写入进行中（时停：禁止重入，确认卡保留到完成）。
     restoring: bool,
+    /// 恢复两段确认：第一段点「确认恢复」后进入 5 秒冷静期，第二段才写库。
+    restore_armed: bool,
+    restore_hold_started: Option<std::time::Instant>,
+    /// schema 不一致时必须单独勾选「已知晓」才允许进入第二段。
+    restore_schema_ack: bool,
+    /// 待确认的明文导出（true = CSV，false = JSON）；确认前不写盘。
+    pending_plaintext_export: Option<bool>,
     /// 同步配置表单（空白 = 沿用已存值；密码不回显）。
     engine_choice: String,
     endpoint_input: Entity<InputState>,
@@ -603,6 +642,8 @@ impl SettingsPage {
         });
         let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let backup_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
+        let backup_day = cx.new(|cx| InputState::new(window, cx).placeholder("1-28"));
+        let backup_minute = cx.new(|cx| InputState::new(window, cx).placeholder("0-59"));
         let template_name = cx.new(|cx| InputState::new(window, cx).placeholder("模板名称"));
         let template_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题"));
         let template_notes =
@@ -667,6 +708,10 @@ impl SettingsPage {
             cloud_backups_loaded: false,
             pending_restore: None,
             restoring: false,
+            restore_armed: false,
+            restore_hold_started: None,
+            restore_schema_ack: false,
+            pending_plaintext_export: None,
             engine_choice: "webdav".to_string(),
             endpoint_input,
             bucket_input,
@@ -755,6 +800,12 @@ impl SettingsPage {
             backup_prefs: None,
             backup_time,
             backup_time_prefill: None,
+            backup_weekday: 0,
+            backup_month: 1,
+            backup_day,
+            backup_day_prefill: None,
+            backup_minute,
+            backup_minute_prefill: None,
             conflicts: Vec::new(),
             conflicts_loaded: false,
             confirm_conflict: None,
@@ -2965,6 +3016,10 @@ impl SettingsPage {
                 this.cloud_backups_loaded = true;
                 if let Ok(prefs) = prefs {
                     this.backup_time_prefill = Some(prefs.schedule_time.clone());
+                    this.backup_weekday = prefs.schedule_weekday;
+                    this.backup_month = prefs.schedule_month;
+                    this.backup_day_prefill = Some(prefs.schedule_day_of_month.to_string());
+                    this.backup_minute_prefill = Some(prefs.schedule_minute.to_string());
                     this.backup_prefs = Some(prefs);
                 }
                 cx.notify();
@@ -2993,7 +3048,22 @@ impl SettingsPage {
         let Some(mut prefs) = self.backup_prefs.clone() else {
             return;
         };
-        if prefs.schedule_type != ScheduleType::Off && prefs.schedule_type != ScheduleType::Hourly {
+        if prefs.schedule_type == ScheduleType::Hourly {
+            let Some(minute) = self
+                .backup_minute
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|minute| *minute < 60)
+            else {
+                self.sync_message = Some("每小时分钟应为 0-59".into());
+                cx.notify();
+                return;
+            };
+            prefs.schedule_minute = minute;
+        } else if prefs.schedule_type != ScheduleType::Off {
             let raw = self.backup_time.read(cx).value().to_string();
             let Some((hour, minute)) = orbit_core::api::digest_api::parse_hhmm(&raw) else {
                 self.sync_message = Some("自动备份时刻格式应为 HH:mm".into());
@@ -3001,6 +3071,31 @@ impl SettingsPage {
                 return;
             };
             prefs.schedule_time = orbit_core::api::digest_api::format_hhmm(hour, minute);
+        }
+        if prefs.schedule_type == ScheduleType::Weekly {
+            prefs.schedule_weekday = self.backup_weekday.min(6);
+        }
+        if matches!(
+            prefs.schedule_type,
+            ScheduleType::Monthly | ScheduleType::Yearly
+        ) {
+            let Some(day) = self
+                .backup_day
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|day| (1..=28).contains(day))
+            else {
+                self.sync_message = Some("每月日期应为 1-28（避免月末歧义）".into());
+                cx.notify();
+                return;
+            };
+            prefs.schedule_day_of_month = day;
+        }
+        if prefs.schedule_type == ScheduleType::Yearly {
+            prefs.schedule_month = self.backup_month.clamp(1, 12);
         }
         let now = chrono::Utc::now().timestamp();
         prefs.next_backup_at =
@@ -3096,6 +3191,9 @@ impl SettingsPage {
                         preview,
                         label,
                     });
+                    this.restore_armed = false;
+                    this.restore_hold_started = None;
+                    this.restore_schema_ack = false;
                 }
                 Err(error) => this.sync_message = Some(error),
             })
@@ -3133,6 +3231,9 @@ impl SettingsPage {
                         preview,
                         label,
                     });
+                    this.restore_armed = false;
+                    this.restore_hold_started = None;
+                    this.restore_schema_ack = false;
                 }
                 Err(error) => this.sync_message = Some(error),
             })
@@ -3171,10 +3272,33 @@ impl SettingsPage {
             cx.notify();
             return;
         }
+        // schema 不一致必须单独勾选确认，不能一次点击就强制导入。
+        if pending.preview.schema_mismatch && !self.restore_schema_ack {
+            self.sync_message = Some("schema 不一致：请先勾选「我已知晓并强制导入」".into());
+            cx.notify();
+            return;
+        }
+        // 两段确认：第一段只进入 5 秒冷静期，第二段才真正写库。
+        if !self.restore_armed {
+            self.arm_restore_hold(cx);
+            self.sync_message = Some(format!("再次点击确认恢复（冷静期 {CONFIRM_HOLD_SECS} 秒）"));
+            cx.notify();
+            return;
+        }
+        if self.restore_hold_remaining() > 0 {
+            self.sync_message = Some(format!(
+                "请等待冷静期结束（剩余 {} 秒）",
+                self.restore_hold_remaining()
+            ));
+            cx.notify();
+            return;
+        }
         let ignore_schema_mismatch = pending.preview.schema_mismatch;
         let source = pending.source.clone();
         let handle = self.service.clone();
         self.restoring = true;
+        self.restore_armed = false;
+        self.restore_hold_started = None;
         self.sync_message = Some("恢复中…".into());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -4056,6 +4180,61 @@ impl SettingsPage {
                 );
                 card = card.child(row);
                 if self.conflict_expanded == Some(id) {
+                    let diff =
+                        conflict_field_diff(&conflict.loser_payload, &conflict.winner_payload);
+                    if !diff.is_empty() {
+                        let mut diff_block = div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .px(px(SPACE_LG))
+                            .py(px(SPACE_MD))
+                            .border_b_1()
+                            .border_color(p.stroke)
+                            .bg(p.background)
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(SPACE_LG))
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.faint)
+                                    .child(div().w(px(112.)).child("字段"))
+                                    .child(div().flex_1().child("本机被覆盖"))
+                                    .child(div().flex_1().child("云端胜出")),
+                            );
+                        for (field, loser_text, winner_text) in diff {
+                            diff_block = diff_block.child(
+                                div()
+                                    .flex()
+                                    .gap(px(SPACE_LG))
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .child(
+                                        div()
+                                            .w(px(112.))
+                                            .flex_shrink_0()
+                                            .text_color(p.muted)
+                                            .child(field),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(p.muted)
+                                            .child(loser_text),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(p.ink)
+                                            .child(winner_text),
+                                    ),
+                            );
+                        }
+                        card = card.child(diff_block);
+                    }
                     let pretty = |raw: &str| {
                         serde_json::from_str::<serde_json::Value>(raw)
                             .map(|value| value.to_string())
@@ -4711,7 +4890,8 @@ impl SettingsPage {
         let mut card = widgets::card(p).child(card_header(
             p,
             "通知",
-            "提醒到期 / 贪睡 / 完成与启动跳过的轨迹记录在本地通知日志里，只留在本机，不上报。",
+            "提醒到期 / 贪睡 / 完成与启动跳过的轨迹记录在本地通知日志里，只留在本机，不上报。\
+             Windows 关机后仍由系统计划通知提醒；macOS/Linux 仅在应用运行时提醒。",
         ));
         if self.notifications.is_empty() {
             card = card.child(empty_row(
@@ -5010,6 +5190,31 @@ impl SettingsPage {
                     card = card.child(empty_row(p, "尚未配置云同步（WebDAV / S3）"));
                 }
 
+                // 环境信息（与 Tauri 诊断页对齐）：版本/设备 ID/平台，只读。
+                card = card.child(section_subtitle(p, "环境"));
+                card = card
+                    .child(info_row(
+                        p,
+                        "应用版本",
+                        SharedString::from(format!("v{}", crate::updater::CURRENT_VERSION)),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "设备 ID",
+                        SharedString::from(service::backup_device_id()),
+                        false,
+                    ))
+                    .child(info_row(
+                        p,
+                        "系统",
+                        SharedString::from(format!(
+                            "{} · {}",
+                            std::env::consts::OS,
+                            std::env::consts::ARCH
+                        )),
+                        false,
+                    ));
                 card = card.child(section_subtitle(p, "Mica 材质读数"));
                 if let Some(mica) = self.mica.clone() {
                     card = card
@@ -5974,6 +6179,25 @@ impl SettingsPage {
                         }),
                 ),
             )
+            // 平台能力透明化：非 Windows 的单实例/托盘/关机提醒/热键/强调色
+            // 存在能力差异，不能静默降级（P0-3 验收项）。
+            .child(
+                row_frame(p, false).child(label_cell(p, "平台能力")).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child("单实例：三平台（Windows 命名互斥量 / Linux·macOS Unix socket）")
+                        .child("关闭到托盘：Windows 为真隐藏；macOS/Linux 退化为最小化（Dock/任务栏仍保留）")
+                        .child("关机提醒：Windows 走系统计划通知；macOS/Linux 仅在应用运行时提醒")
+                        .child(crate::hotkey::platform_support_note())
+                        .child("跟随系统强调色：仅 Windows（WinRT UISettings）"),
+                ),
+            )
             .child(
                 row_frame(p, false).child(label_cell(p, "附件缓存")).child(
                     div()
@@ -6116,7 +6340,8 @@ impl SettingsPage {
                             )
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, _window, cx| {
-                                    this.export_plaintext(false, cx)
+                                    this.pending_plaintext_export = Some(false);
+                                    cx.notify();
                                 },
                             )),
                         )
@@ -6128,7 +6353,10 @@ impl SettingsPage {
                                 ButtonKind::Secondary,
                             )
                             .on_click(cx.listener(
-                                |this, _: &ClickEvent, _window, cx| this.export_plaintext(true, cx),
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.pending_plaintext_export = Some(true);
+                                    cx.notify();
+                                },
                             )),
                         )
                         .child(
@@ -6157,6 +6385,54 @@ impl SettingsPage {
                         }),
                 ),
             )
+            .when_some(self.pending_plaintext_export, |card, csv| {
+                card.child(
+                    row_frame(p, false).child(label_cell(p, "明文风险")).child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.danger)
+                                    .child(if csv {
+                                        "CSV 为未加密明文，包含全部任务内容"
+                                    } else {
+                                        "JSON 为未加密明文，包含全部任务内容"
+                                    }),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "plaintext-export-cancel",
+                                    "取消",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.pending_plaintext_export = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "plaintext-export-confirm",
+                                    "确认导出",
+                                    ButtonKind::Danger,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.pending_plaintext_export = None;
+                                    this.export_plaintext(csv, cx);
+                                })),
+                            ),
+                    ),
+                )
+            })
             .child(
                 row_frame(p, false).child(label_cell(p, "日历导出")).child(
                     div()
@@ -6858,6 +7134,36 @@ impl SettingsPage {
                     .update(cx, |this, cx| {
                         cx.notify();
                         this.confirm_hold_started
+                            .is_some_and(|started| started.elapsed().as_secs() < CONFIRM_HOLD_SECS)
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn restore_hold_remaining(&self) -> u64 {
+        self.restore_hold_started
+            .map(|started| CONFIRM_HOLD_SECS.saturating_sub(started.elapsed().as_secs()))
+            .unwrap_or(0)
+    }
+
+    /// 恢复两段确认的第一段：进入 5 秒冷静期并驱动每秒重绘。
+    fn arm_restore_hold(&mut self, cx: &mut Context<Self>) {
+        self.restore_armed = true;
+        self.restore_hold_started = Some(std::time::Instant::now());
+        cx.spawn(async move |this, cx| {
+            for _ in 0..(CONFIRM_HOLD_SECS * 4) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        this.restore_hold_started
                             .is_some_and(|started| started.elapsed().as_secs() < CONFIRM_HOLD_SECS)
                     })
                     .unwrap_or(false);
@@ -7773,6 +8079,140 @@ impl SettingsPage {
                     ),
             ),
         );
+        // 调度粒度：hourly 分钟 / weekly 星期 / monthly·yearly 日 / yearly 月。
+        // 此前只写 schedule_type+schedule_time，其余字段永远是 core 默认值。
+        if let Some(prefs) = &self.backup_prefs {
+            use orbit_core::full_sync_backup::backup_prefs::ScheduleType;
+            if prefs.schedule_type == ScheduleType::Hourly {
+                card = card.child(
+                    row_frame(p, false)
+                        .child(label_cell(p, "每小时分钟"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    div()
+                                        .w(px(96.))
+                                        .h(px(32.))
+                                        .px(px(SPACE_SM))
+                                        .rounded(px(theme::RADIUS_SM))
+                                        .border_1()
+                                        .border_color(p.stroke)
+                                        .bg(p.control)
+                                        .child(
+                                            div().flex().items_center().h_full().child(
+                                                crate::ui::field::input(&self.backup_minute)
+                                                    .appearance(false)
+                                                    .bordered(false),
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    widgets::button(
+                                        p,
+                                        "backup-minute-save",
+                                        "保存",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _window, cx| {
+                                            this.save_backup_prefs(cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                );
+            }
+            if prefs.schedule_type == ScheduleType::Weekly {
+                card = card.child(segmented_row(
+                    p,
+                    "星期几",
+                    "backup-weekday",
+                    &BACKUP_WEEKDAYS,
+                    self.backup_weekday as usize,
+                    |value, _, cx| {
+                        Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.backup_weekday = value as u32;
+                            this.save_backup_prefs(cx);
+                        }))
+                    },
+                    false,
+                    window,
+                    cx,
+                ));
+            }
+            if matches!(
+                prefs.schedule_type,
+                ScheduleType::Monthly | ScheduleType::Yearly
+            ) {
+                card = card.child(
+                    row_frame(p, false).child(label_cell(p, "每月日期")).child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child("1-28"),
+                            )
+                            .child(
+                                div()
+                                    .w(px(96.))
+                                    .h(px(32.))
+                                    .px(px(SPACE_SM))
+                                    .rounded(px(theme::RADIUS_SM))
+                                    .border_1()
+                                    .border_color(p.stroke)
+                                    .bg(p.control)
+                                    .child(
+                                        div().flex().items_center().h_full().child(
+                                            crate::ui::field::input(&self.backup_day)
+                                                .appearance(false)
+                                                .bordered(false),
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "backup-day-save",
+                                    "保存",
+                                    ButtonKind::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| this.save_backup_prefs(cx),
+                                )),
+                            ),
+                    ),
+                );
+            }
+            if prefs.schedule_type == ScheduleType::Yearly {
+                card = card.child(segmented_row(
+                    p,
+                    "月份",
+                    "backup-month",
+                    &BACKUP_MONTHS,
+                    self.backup_month as usize,
+                    |value, _, cx| {
+                        Box::new(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.backup_month = value as u32;
+                            this.save_backup_prefs(cx);
+                        }))
+                    },
+                    false,
+                    window,
+                    cx,
+                ));
+            }
+        }
         card = card.child(
             row_frame(p, false).child(label_cell(p, "保留策略")).child(
                 div()
@@ -8050,73 +8490,172 @@ impl SettingsPage {
         if let Some(pending) = self.pending_restore.as_ref() {
             let label = pending.label.clone();
             let manifest = &pending.preview.manifest;
-            let tasks = manifest
+            let samples = &pending.preview.sample_tasks;
+            let stats = &pending.preview.task_stats;
+            let schema_mismatch = pending.preview.schema_mismatch;
+            // 全表计数（此前只显示任务/项目两项）：按名称排序压成一行，
+            // 让用户知道这次恢复会覆盖哪些表。
+            let mut counts: Vec<(String, usize)> = manifest
                 .table_counts
-                .get("todo_tasks")
-                .copied()
-                .unwrap_or(0);
-            let projects = manifest
-                .table_counts
-                .get("todo_projects")
-                .copied()
-                .unwrap_or(0);
-            let schema_note = if pending.preview.schema_mismatch {
+                .iter()
+                .filter(|(_, count)| **count > 0)
+                .map(|(table, count)| (table.clone(), *count))
+                .collect();
+            counts.sort_by(|a, b| a.0.cmp(&b.0));
+            let count_line = counts
+                .iter()
+                .map(|(table, count)| {
+                    let label = match table.as_str() {
+                        "todo_tasks" => "任务",
+                        "todo_projects" => "项目",
+                        "todo_labels" => "标签",
+                        "todo_subtasks" => "子任务",
+                        "todo_reminders" => "提醒",
+                        "todo_comments" => "评论",
+                        "todo_task_labels" => "任务标签",
+                        "todo_task_relations" => "任务关联",
+                        "todo_templates" => "模板",
+                        "todo_saved_filters" => "筛选器",
+                        other => other,
+                    };
+                    format!("{label} {count}")
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let schema_note = if schema_mismatch {
                 format!(
-                    " · schema 不一致（备份 {} / 当前 {}），确认后强制导入",
+                    "schema 不一致（备份 {} / 当前 {}）：默认阻止导入，需单独确认。",
                     manifest.schema_version, pending.preview.current_schema_version
                 )
             } else {
                 String::new()
             };
-            card = card.child(
-                row_frame(p, true)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_SM))
-                                    .text_color(p.danger)
-                                    .child(format!(
-                                        "确认用「{label}」覆盖当前数据？此操作不可撤销。"
-                                    )),
-                            )
-                            .child(div().text_size(crate::theme::font(FONT_TINY)).text_color(p.muted).child(
-                                format!(
-                                    "备份 v{} · {} · 任务 {tasks} · 项目 {projects}{schema_note}",
-                                    manifest.app_version, manifest.created_at
-                                ),
-                            )),
+            let mut preview_body = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(p.danger)
+                        .child(format!("确认用「{label}」覆盖当前数据？此操作不可撤销。")),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(format!(
+                            "备份 v{} · {} · 任务 {}（存活 {} / 完成 {} / 回收站 {}）",
+                            manifest.app_version,
+                            manifest.created_at,
+                            stats.total,
+                            stats.alive,
+                            stats.done,
+                            stats.deleted
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(if count_line.is_empty() {
+                            "备份内没有可恢复的数据表".to_string()
+                        } else {
+                            count_line
+                        }),
+                );
+            if !samples.is_empty() {
+                let titles = samples
+                    .iter()
+                    .take(5)
+                    .map(|task| {
+                        let mark = if task.done { "[x]" } else { "[ ]" };
+                        match task.project.as_deref() {
+                            Some(project) if !project.is_empty() => {
+                                format!("{mark} {}（{project}）", task.title)
+                            }
+                            _ => format!("{mark} {}", task.title),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                preview_body = preview_body.child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.ink)
+                        .child(format!("前 5 条任务：\n{titles}")),
+                );
+            }
+            if !schema_note.is_empty() {
+                preview_body = preview_body.child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.danger)
+                        .child(schema_note),
+                );
+            }
+            let mut confirm_col = div().flex().flex_col().items_end().gap(px(SPACE_SM));
+            if schema_mismatch {
+                let ack = self.restore_schema_ack;
+                confirm_col = confirm_col.child(
+                    widgets::button(
+                        p,
+                        "backup-schema-ack",
+                        if ack {
+                            "✓ 我已知晓强制导入"
+                        } else {
+                            "我已知晓并强制导入"
+                        },
+                        if ack {
+                            ButtonKind::Secondary
+                        } else {
+                            ButtonKind::Ghost
+                        },
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(SPACE_MD))
-                            .child(
-                                widgets::button(p, "backup-cancel", "取消", ButtonKind::Secondary)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.pending_restore = None;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                widgets::button(
-                                    p,
-                                    "backup-confirm",
-                                    if self.restoring { "恢复中…" } else { "确认恢复" },
-                                    ButtonKind::Danger,
-                                )
-                                .when(self.restoring, |button| button.opacity(0.45))
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _window, cx| this.restore_pending(cx),
-                                )),
-                            ),
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            this.restore_schema_ack = !this.restore_schema_ack;
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+            let armed = self.restore_armed;
+            let remaining = self.restore_hold_remaining();
+            let ready = armed && remaining == 0;
+            let confirm_label = if self.restoring {
+                "恢复中…".to_string()
+            } else if !armed {
+                "确认恢复".to_string()
+            } else if remaining > 0 {
+                format!("再次确认（{remaining}s）")
+            } else {
+                "再次确认覆盖".to_string()
+            };
+            let disabled = self.restoring || (armed && remaining > 0);
+            confirm_col = confirm_col
+                .child(
+                    widgets::button(p, "backup-cancel", "取消", ButtonKind::Secondary).on_click(
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.pending_restore = None;
+                            this.restore_armed = false;
+                            this.restore_hold_started = None;
+                            this.restore_schema_ack = false;
+                            cx.notify();
+                        }),
                     ),
-            );
+                )
+                .child(
+                    widgets::button(p, "backup-confirm", confirm_label, ButtonKind::Danger)
+                        .when(disabled, |button| button.opacity(0.45))
+                        .when(ready, |button| button.border_2().border_color(p.danger))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.restore_pending(cx)
+                        })),
+                );
+            card = card.child(row_frame(p, true).child(preview_body).child(confirm_col));
         }
         if let Some(message) = &self.sync_message {
             card = card.child(message_line(p, message));
@@ -9051,6 +9590,14 @@ impl Render for SettingsPage {
             self.backup_time
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
+        if let Some(text) = self.backup_day_prefill.take() {
+            self.backup_day
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
+        if let Some(text) = self.backup_minute_prefill.take() {
+            self.backup_minute
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
         let palette = Palette::current(cx);
         let section_content = self.render_section(&palette, window, cx);
         let error_banner = self
@@ -9384,6 +9931,88 @@ fn conflict_payload_column(p: &Palette, title: &'static str, payload: &str) -> A
         .into_any_element()
 }
 
+/// 冲突载荷字段级 diff：只比较两侧都存在的业务字段，跳过同步元数据。
+///
+/// 与 React `sync-conflict-section.tsx::diffFields` 同口径；GPUI 之前直接并排
+/// 两列原始 JSON，用户无法一眼看出哪一列改了什么。
+fn conflict_field_diff(loser: &str, winner: &str) -> Vec<(String, String, String)> {
+    let (Ok(serde_json::Value::Object(loser)), Ok(serde_json::Value::Object(winner))) = (
+        serde_json::from_str::<serde_json::Value>(loser),
+        serde_json::from_str::<serde_json::Value>(winner),
+    ) else {
+        return Vec::new();
+    };
+    const SKIP: [&str; 9] = [
+        "id",
+        "uuid",
+        "_table",
+        "is_deleted",
+        "deleted_at",
+        "created_at",
+        "updated_at",
+        "version",
+        "device_id",
+    ];
+    let mut rows = Vec::new();
+    for (key, winner_value) in &winner {
+        if SKIP.contains(&key.as_str()) {
+            continue;
+        }
+        let Some(loser_value) = loser.get(key) else {
+            continue;
+        };
+        if loser_value == winner_value {
+            continue;
+        }
+        rows.push((
+            conflict_field_label(key).to_string(),
+            conflict_value_text(loser_value),
+            conflict_value_text(winner_value),
+        ));
+    }
+    rows
+}
+
+fn conflict_field_label(key: &str) -> &str {
+    match key {
+        "title" => "标题",
+        "description" => "描述",
+        "project_id" => "项目",
+        "priority" => "优先级",
+        "status" => "状态",
+        "done" => "完成",
+        "done_at" => "完成时间",
+        "due_date" => "截止",
+        "start_date" => "开始",
+        "repeat_mode" => "重复模式",
+        "repeat_interval" => "重复间隔",
+        "percent_done" => "完成度",
+        "is_favorite" => "收藏",
+        "my_day_date" => "我的一天",
+        "duration_minutes" => "时长",
+        "position" => "排序位置",
+        "name" => "名称",
+        "color" => "颜色",
+        "parent_id" => "父级",
+        other => other,
+    }
+}
+
+/// 字段值 → 单行预览（长文本截断，避免撑爆弹层）。
+fn conflict_value_text(value: &serde_json::Value) -> String {
+    let text = match value {
+        serde_json::Value::Null => "∅".to_string(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if text.chars().count() > 80 {
+        let head: String = text.chars().take(80).collect();
+        format!("{head}…")
+    } else {
+        text
+    }
+}
+
 /// 字节数 → 人类可读（备份列表用）。
 fn format_bytes(bytes: i64) -> String {
     const KB: f64 = 1024.;
@@ -9602,7 +10231,10 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
     }
     card.child(card_footer(
         p,
-        "键位来源与 ? 帮助面板同一张表；改键需先改 logic::SHORTCUT_GROUPS。",
+        format!(
+            "键位来源与 ? 帮助面板同一张表；改键需先改 logic::SHORTCUT_GROUPS。\n{}",
+            crate::hotkey::platform_support_note()
+        ),
     ))
     .into_any_element()
 }

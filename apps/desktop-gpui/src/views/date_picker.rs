@@ -9,12 +9,14 @@
 //! 今日高亮、选中主题色实心。
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
+use gpui_kit::base::FocusTrapElement as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::date_utils;
 use crate::theme::{self, Palette};
-use crate::ui::tokens::{FONT_SM, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
+use crate::ui::tokens::{FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::ui::widgets::{self, ButtonKind};
 
 const DAY_MS: i64 = 86_400_000;
@@ -40,8 +42,18 @@ pub struct DatePicker {
     day: i64,
     hour: u32,
     minute: u32,
+    /// 时分直接键入（± 按钮之外的输入通道）。
+    hour_input: Entity<InputState>,
+    minute_input: Entity<InputState>,
+    /// 打开时回填；InputState 写入需要 Window，统一在 render 帧消费。
+    hour_prefill: Option<String>,
+    minute_prefill: Option<String>,
     /// 标题（「截止日期」/「开始日期」）。
     title: String,
+    /// 焦点陷阱容器与关闭后归还目标。
+    focus: FocusHandle,
+    previous_focus: Option<FocusHandle>,
+    was_open: bool,
 }
 
 fn local_date(ms: i64) -> chrono::NaiveDate {
@@ -77,15 +89,23 @@ fn shift_month(ms: i64, delta: i32) -> i64 {
 }
 
 impl DatePicker {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let _ = cx;
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hour_input = cx.new(|cx| InputState::new(window, cx).placeholder("HH"));
+        let minute_input = cx.new(|cx| InputState::new(window, cx).placeholder("MM"));
         Self {
             open: false,
             month: month_start(date_utils::start_of_day(now_ms())),
             day: date_utils::start_of_day(now_ms()),
             hour: 18,
             minute: 0,
+            hour_input,
+            minute_input,
+            hour_prefill: None,
+            minute_prefill: None,
             title: "选择日期".to_string(),
+            focus: cx.focus_handle(),
+            previous_focus: None,
+            was_open: false,
         }
     }
 
@@ -103,6 +123,8 @@ impl DatePicker {
         self.hour = hour;
         // 保留原分钟（不静默取整）；步进按钮按 15 分钟走。
         self.minute = minute;
+        self.hour_prefill = Some(format!("{hour:02}"));
+        self.minute_prefill = Some(format!("{minute:02}"));
         self.title = title.to_string();
         cx.notify();
     }
@@ -113,7 +135,33 @@ impl DatePicker {
         cx.notify();
     }
 
+    /// 根层 Esc 兜底：焦点不在弹层内时也能关闭（与遮罩点击同语义）。
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     fn confirm(&mut self, cx: &mut Context<Self>) {
+        // 键入优先，越界钳制到合法时分（空/非数字回落步进值）。
+        self.hour = self
+            .hour_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u32>()
+            .map(|hour| hour.min(23))
+            .unwrap_or(self.hour);
+        self.minute = self
+            .minute_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u32>()
+            .map(|minute| minute.min(59))
+            .unwrap_or(self.minute);
         let date = local_date(self.day);
         let value = date
             .and_hms_opt(self.hour, self.minute, 0)
@@ -207,8 +255,6 @@ impl DatePicker {
             );
         }
 
-        let hour = self.hour;
-        let minute = self.minute;
         let time_row = div()
             .flex()
             .items_center()
@@ -223,12 +269,26 @@ impl DatePicker {
             )
             .child(
                 div()
-                    .w(px(52.))
-                    .flex()
-                    .justify_center()
+                    .w(px(44.))
+                    .h(px(30.))
+                    .px(px(6.))
+                    .rounded(px(theme::RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .child(
+                        div().flex().items_center().h_full().child(
+                            crate::ui::field::input(&self.hour_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                    ),
+            )
+            .child(
+                div()
                     .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.ink)
-                    .child(format!("{hour:02} 时")),
+                    .text_color(p.muted)
+                    .child("时"),
             )
             .child(
                 widgets::icon_button(p, "picker-hour-next", "icons/plus.svg", 14., false).on_click(
@@ -240,12 +300,26 @@ impl DatePicker {
             )
             .child(
                 div()
-                    .w(px(52.))
-                    .flex()
-                    .justify_center()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.ink)
-                    .child(format!("{minute:02} 分")),
+                    .w(px(44.))
+                    .h(px(30.))
+                    .px(px(6.))
+                    .rounded(px(theme::RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .child(
+                        div().flex().items_center().h_full().child(
+                            crate::ui::field::input(&self.minute_input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.muted)
+                    .child("分"),
             )
             .child(
                 widgets::icon_button(p, "picker-minute-prev", "icons/minus.svg", 14., false)
@@ -386,7 +460,19 @@ impl DatePicker {
             )
             .child(
                 div()
-                    .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                    .id("date-picker-card")
+                    .focus_trap("date-picker-card-trap", &self.focus)
+                    .role(Role::Dialog)
+                    .aria_label(self.title.clone())
+                    // 卡片内按下/按键不再冒泡到遮罩（此前空 listener 不是吞事件）。
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.close(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(card),
             )
             .into_any_element()
@@ -394,9 +480,31 @@ impl DatePicker {
 }
 
 impl Render for DatePicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            if self.was_open {
+                self.was_open = false;
+                if let Some(previous) = self.previous_focus.take() {
+                    previous.focus(window, cx);
+                }
+            }
             return div().into_any_element();
+        }
+        if !self.was_open {
+            self.was_open = true;
+            self.previous_focus = window.focused(cx);
+        }
+        if !self.focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+        // 打开时回填时分输入（InputState 写入需要 Window，放渲染帧做一次）。
+        if let Some(text) = self.hour_prefill.take() {
+            self.hour_input
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
+        if let Some(text) = self.minute_prefill.take() {
+            self.minute_input
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
         }
         let p = Palette::current(cx);
         self.render_overlay(&p, cx)

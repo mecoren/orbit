@@ -448,6 +448,20 @@ impl OrbitApp {
                         .border_color(if selected { p.accent } else { p.stroke })
                         .bg(if selected { p.accent_soft() } else { p.card() })
                         .cursor_pointer()
+                        // 看板卡语义 + Tab 焦点：Enter 打开、Space 切换完成。
+                        .role(Role::ListItem)
+                        .aria_label(SharedString::from(format!("任务：{}", task.title)))
+                        .aria_selected(selected)
+                        .tab_index(0)
+                        .focus_visible(move |style| style.bg(p.accent_soft()))
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                            match event.keystroke.key.as_str() {
+                                "enter" => this.select_task(id, window, cx),
+                                "space" => this.toggle_task(id, done, cx),
+                                _ => {}
+                            }
+                            cx.notify();
+                        }))
                         .hover(move |style| {
                             style.border_color(if selected { p.accent } else { p.stroke_strong })
                         })
@@ -668,7 +682,7 @@ impl OrbitApp {
                 })
                 .collect();
 
-            let header = div()
+            let mut header = div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -695,6 +709,21 @@ impl OrbitApp {
                             items.len().to_string()
                         }),
                 );
+            // 列内超过上限（shown < total）时给出出口：切回列表看全量。
+            if shown < items.len() {
+                header = header.child(div().flex_1()).child(
+                    widgets::link_button(
+                        &p,
+                        format!("kanban-view-all-{}", def.key),
+                        "在列表中查看",
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.set_view_mode(ViewMode::List, cx);
+                        },
+                    )),
+                );
+            }
 
             columns.push(
                 div()

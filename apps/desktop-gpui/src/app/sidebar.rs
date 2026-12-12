@@ -225,9 +225,15 @@ impl OrbitApp {
                     .bg(p.control)
                     .flex()
                     .items_center()
+                    // Esc = 取消（清空草稿并收起行），与 Tauri `project-sidebar.tsx`
+                    // 一致；此前误接成提交，按 Esc 会直接建项目。
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         if event.keystroke.key.as_str() == "escape" {
-                            this.create_project(window, cx);
+                            this.new_project
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.show_new_project = false;
+                            cx.notify();
+                            cx.stop_propagation();
                         }
                     }))
                     .child(
@@ -772,7 +778,45 @@ impl OrbitApp {
                     .text_color(if selected { p.accent } else { p.muted })
                     .child(title.clone()),
             )
-            .child(
+            .child(if self.pending_restore_project == Some(id) {
+                // 取消归档是改变项目可见性的操作：与 Tauri ConfirmPopover 同语义，
+                // 先出「确认恢复 / 取消」，不一点就恢复。
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        widgets::button_small(
+                            p,
+                            ("archived-confirm", id as usize),
+                            "确认恢复",
+                            ButtonKind::Primary,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.pending_restore_project = None;
+                                this.archive_project(id, false, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        widgets::button_small(
+                            p,
+                            ("archived-cancel", id as usize),
+                            "取消",
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.pending_restore_project = None;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .into_any_element()
+            } else {
                 widgets::icon_button(
                     p,
                     ("archived-restore", id as usize),
@@ -782,9 +826,11 @@ impl OrbitApp {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     cx.stop_propagation();
-                    this.archive_project(id, false, cx);
-                })),
-            )
+                    this.pending_restore_project = Some(id);
+                    cx.notify();
+                }))
+                .into_any_element()
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {

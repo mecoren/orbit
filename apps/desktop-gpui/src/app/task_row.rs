@@ -15,6 +15,7 @@ impl OrbitApp {
         let p = *p;
         let id = task.id;
         let drag_entity = cx.entity();
+        let a11y_entity = cx.entity();
         let done = task.done != 0;
         let favorite = task.is_favorite != 0;
         let now = self.now_ms();
@@ -82,6 +83,16 @@ impl OrbitApp {
             .w_full()
             .role(Role::Button)
             .aria_label(SharedString::from(task.title.clone()))
+            // 键盘可达：Tab 聚焦行，Enter 打开详情，Space 切换完成。
+            .tab_index(0)
+            .focus_visible(move |style| style.bg(p.accent_soft()))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" => this.select_task(id, window, cx),
+                    "space" => this.toggle_task(id, done, cx),
+                    _ => {}
+                }
+            }))
             .h(px(ROW_HEIGHT))
             .px(px(10.))
             .bg(if selected || self.selected_ids.contains(&id) {
@@ -124,6 +135,30 @@ impl OrbitApp {
                     .role(Role::CheckBox)
                     .aria_toggled(checked_state.into())
                     .aria_label(SharedString::from(task.title.clone()))
+                    // 无障碍可操作：UIA TogglePattern 走显式 Click 动作，
+                    // 不依赖「在节点中心合成鼠标事件」的兜底路径；Tab 可聚焦、
+                    // Space/Enter 与点击同语义。
+                    .tab_index(0)
+                    .focus_visible(move |style| style.bg(p.accent_soft()))
+                    .on_a11y_action(AccessibleAction::Click, move |_, _window, cx| {
+                        let _ = a11y_entity.update(cx, |this, cx| {
+                            if this.selected_ids.is_empty() {
+                                this.toggle_task(id, done, cx);
+                            } else {
+                                this.toggle_selected(id, cx);
+                            }
+                        });
+                    })
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                            cx.stop_propagation();
+                            if this.selected_ids.is_empty() {
+                                this.toggle_task(id, done, cx);
+                            } else {
+                                this.toggle_selected(id, cx);
+                            }
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         if this.selected_ids.is_empty() {
                             this.toggle_task(id, done, cx);

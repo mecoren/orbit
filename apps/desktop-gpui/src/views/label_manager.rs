@@ -10,8 +10,8 @@
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, Hsla, SharedString, Window,
-    div, px,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, Hsla, KeyDownEvent, Role,
+    SharedString, Window, div, px,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::{TodoLabel, TodoLabelCreateInput, TodoLabelUpdateInput};
@@ -111,6 +111,10 @@ impl LabelManager {
             cx.emit(LabelManagerEvent::Closed);
             cx.notify();
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     /// 载入标签列表。
@@ -370,9 +374,17 @@ impl Render for LabelManager {
             .justify_center()
             .bg(p.scrim)
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .id("label-manager-card")
+                    .role(Role::Dialog)
+                    .aria_label("标签管理")
                     .w(px(SHEET_WIDTH))
                     .flex()
                     .flex_col()

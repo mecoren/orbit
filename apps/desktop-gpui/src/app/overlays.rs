@@ -294,7 +294,16 @@ impl OrbitApp {
                     .border_1()
                     .border_color(p.stroke_strong)
                     .bg(p.flyout)
-                    .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+                    .role(Role::Dialog)
+                    .aria_label("添加评论")
+                    // 卡片内点击/按键不再冒泡到遮罩：否则点正文或按 Esc 都会误关。
+                    .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.close_comment(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(
                         div()
                             .text_size(crate::theme::font(FONT_SM))
@@ -711,7 +720,16 @@ impl OrbitApp {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .role(Role::Dialog)
+            .aria_label("编辑项目")
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.edit_project = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_MD))

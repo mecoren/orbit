@@ -317,7 +317,56 @@ impl Render for RepeatEditor {
                             .text_color(p.muted)
                             .child("每"),
                     )
+                    // 数字步进：重复间隔除键入外可 ±（等价 NumberInput 的步进钮）。
+                    .child(
+                        crate::ui::widgets::icon_button(
+                            &p,
+                            "repeat-interval-minus",
+                            crate::ui::widgets::icons::MINUS,
+                            22.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| {
+                                let current = this
+                                    .interval
+                                    .read(cx)
+                                    .value()
+                                    .trim()
+                                    .parse::<i64>()
+                                    .unwrap_or(1);
+                                let next = (current - 1).max(1);
+                                this.interval.update(cx, |state, cx| {
+                                    state.set_value(next.to_string(), window, cx)
+                                });
+                            },
+                        )),
+                    )
                     .child(div().w(px(56.)).child(field::input(&self.interval)))
+                    .child(
+                        crate::ui::widgets::icon_button(
+                            &p,
+                            "repeat-interval-plus",
+                            crate::ui::widgets::icons::PLUS,
+                            22.,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, window, cx| {
+                                let current = this
+                                    .interval
+                                    .read(cx)
+                                    .value()
+                                    .trim()
+                                    .parse::<i64>()
+                                    .unwrap_or(1);
+                                let next = current.saturating_add(1).min(999);
+                                this.interval.update(cx, |state, cx| {
+                                    state.set_value(next.to_string(), window, cx)
+                                });
+                            },
+                        )),
+                    )
                     .child(
                         div()
                             .text_size(crate::theme::font(FONT_TINY))

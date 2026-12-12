@@ -193,12 +193,38 @@ jobs:
         shell: cmd
         run: build_gpui.bat clippy --lib -- -D warnings
 
-      # lib test 在 gpui 宏展开上会超栈/病态慢，CI 不编译 --all-targets/--lib；
-      # ui_behavior 走 `--features ui-test` 的本机无头测试（会重编 test-support），
-      # CI 只跑 pure_logic 集成测试。
-      - name: 纯逻辑 + 无头交互测试
-        shell: cmd
-        run: build_gpui.bat test --test pure_logic
+      # lib test 在 gpui 宏展开上会超栈/病态慢，CI 不编译 --all-targets/--lib。
+      # pure_logic 与 ui_behavior（--features ui-test 的无头交互测试）分开跑。
+      - name: 纯逻辑测试
+        shell: pwsh
+        run: |
+          build_gpui.bat test --test pure_logic 2>&1 | Tee-Object -FilePath pure-logic.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # 失败时把完整测试输出带走：未登录看不到 job 日志，无 artifact 时
+      # 只能靠猜（2026-12 Linux 红因此长期无法定位用例）。
+      - name: 上传测试日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-pure-logic-${{ runner.os }}
+          path: apps/desktop-gpui/pure-logic.log
+          if-no-files-found: ignore
+
+      # 无头交互测试：Enter/Space 激活、菜单键盘导航、Esc 关闭。
+      - name: 无头交互测试
+        shell: pwsh
+        run: |
+          build_gpui.bat test --features ui-test --test ui_behavior 2>&1 | Tee-Object -FilePath ui-behavior.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传交互测试日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-ui-behavior-${{ runner.os }}
+          path: apps/desktop-gpui/ui-behavior.log
+          if-no-files-found: ignore
 
   # 非 Windows 运行时（自启/热键/托盘/钥匙串/更新）靠三平台编译与纯逻辑测试兜底；
   # 交互桌面能力（几何/截图）仍只在本机 Windows 验收。
@@ -212,6 +238,7 @@ jobs:
     # 与 build_gpui.bat 同口径：lib test 的 gpui_pre_macros 展开会超默认栈。
     env:
       RUST_MIN_STACK: "268435456"
+      RUST_BACKTRACE: "1"
     defaults:
       run:
         working-directory: apps/desktop-gpui
@@ -244,7 +271,34 @@ jobs:
         run: cargo fmt --check
 
       - name: 纯逻辑测试（lib + 集成）
-        run: cargo test --test pure_logic
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --test pure_logic -- --nocapture 2>&1 | tee pure-logic.log
+
+      # 与 Windows job 同口径：失败必须能拿到用例名与 panic 栈。
+      - name: 上传测试日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-pure-logic-${{ runner.os }}
+          path: apps/desktop-gpui/pure-logic.log
+          if-no-files-found: ignore
+
+      # 无头交互测试：TestPlatform 不依赖显示服务器（但仍链接 X11/GTK 栈）。
+      - name: 无头交互测试
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --features ui-test --test ui_behavior -- --nocapture 2>&1 | tee ui-behavior.log
+
+      - name: 上传交互测试日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-ui-behavior-${{ runner.os }}
+          path: apps/desktop-gpui/ui-behavior.log
+          if-no-files-found: ignore
 
 
   flutter-mobile:

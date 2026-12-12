@@ -23,6 +23,7 @@ use crate::ui::tokens::{
     FONT_LG, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, SPACE_XXL,
 };
 use crate::ui::widgets;
+use gpui_kit::Role;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -217,7 +218,7 @@ impl CreateDrawer {
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));
         let new_label = cx.new(|cx| InputState::new(window, cx).placeholder("新建标签，回车添加"));
-        let date_picker = cx.new(DatePicker::new);
+        let date_picker = cx.new(|cx| DatePicker::new(window, cx));
         let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
 
         let mut this = Self {
@@ -431,7 +432,7 @@ impl CreateDrawer {
     }
 
     /// 尝试关闭：脏草稿先转内联确认（规格「放弃这份草稿？」），否则直接关。
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.submitting {
             return;
         }
@@ -1726,6 +1727,7 @@ impl Render for CreateDrawer {
         let footer = self.render_footer(&p, cx);
 
         let panel = div()
+            .id("create-panel")
             .relative()
             .h_full()
             .w(px(DRAWER_WIDTH))
@@ -1734,7 +1736,12 @@ impl Render for CreateDrawer {
             .bg(p.card())
             .text_color(p.ink)
             .border_l_1()
-            .border_color(p.stroke);
+            .border_color(p.stroke)
+            .role(Role::Dialog)
+            .aria_label("新建任务")
+            // 抽屉内部点击不得冒泡到遮罩（此前点面板空白会直接丢草稿关窗）。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()));
         let panel = panel.child(header);
         let panel = match error {
             Some(error) => panel.child(error),
@@ -1761,6 +1768,7 @@ impl Render for CreateDrawer {
                     } else {
                         this.request_close(window, cx);
                     }
+                    cx.stop_propagation();
                 }
             }));
         root.into_any_element()

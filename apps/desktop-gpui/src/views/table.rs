@@ -792,10 +792,15 @@ impl TableView {
             .is_some_and(|app| app.read(cx).context_row == Some(task_id));
 
         let app_toggle = self.app.clone();
+        let app_toggle_key = self.app.clone();
+        let app_toggle_a11y = self.app.clone();
         let app_my_day = self.app.clone();
         let app_select = self.app.clone();
+        let app_select_key = self.app.clone();
+        let app_select_a11y = self.app.clone();
         let app_star = self.app.clone();
         let app_click = self.app.clone();
+        let app_key = self.app.clone();
         let app_menu = self.app.clone();
 
         let checkbox_border = if done {
@@ -824,6 +829,21 @@ impl TableView {
                 .role(Role::CheckBox)
                 .aria_toggled(check_state.into())
                 .aria_label(check_label.clone())
+                .tab_index(0)
+                .focus_visible(move |style| style.bg(p.accent_soft()))
+                .on_a11y_action(AccessibleAction::Click, move |_, _window, cx| {
+                    let _ = app_select_a11y
+                        .update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
+                })
+                .on_key_down(
+                    cx.listener(move |_this, event: &KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                            cx.stop_propagation();
+                            let _ = app_select_key
+                                .update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
+                        }
+                    }),
+                )
                 .when(checked, |style| {
                     style
                         .bg(p.accent)
@@ -849,6 +869,21 @@ impl TableView {
                 .role(Role::CheckBox)
                 .aria_toggled(check_state.into())
                 .aria_label(check_label)
+                .tab_index(0)
+                .focus_visible(move |style| style.bg(p.accent_soft()))
+                .on_a11y_action(AccessibleAction::Click, move |_, _window, cx| {
+                    let _ = app_toggle_a11y
+                        .update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                })
+                .on_key_down(
+                    cx.listener(move |_this, event: &KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                            cx.stop_propagation();
+                            let _ = app_toggle_key
+                                .update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                        }
+                    }),
+                )
                 .when(done, |style| {
                     style
                         .bg(p.muted)
@@ -1109,6 +1144,26 @@ impl TableView {
             .w_full()
             .px(px(4.))
             .cursor_pointer()
+            // 表格行语义 + Tab 焦点：读屏可定位，Enter 打开、Space 切换完成。
+            .role(Role::Row)
+            .aria_label(SharedString::from(format!("任务：{title}")))
+            .aria_selected(selected)
+            .tab_index(0)
+            .focus_visible(move |style| style.bg(p.accent_soft()))
+            .on_key_down(cx.listener(move |_this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" => {
+                        let _ = app_key.update(cx, |app, cx| {
+                            app.row_click(task_id, false, false, window, cx)
+                        });
+                    }
+                    "space" => {
+                        let _ =
+                            app_key.update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                    }
+                    _ => {}
+                }
+            }))
             .when(selected, move |style| style.bg(p.accent_soft()))
             // Argus delegate.rs 812-822：选中行的左缘 3px 强调条（上下各让 8px）。
             .when(selected, move |row| {

@@ -316,10 +316,18 @@ pub fn card(
         .iter()
         .map(|item| (item.label.clone(), item.danger, item.action.clone()))
         .collect();
+    // 读屏播报：Toast 是即时状态，Role::Alert 在 Windows 上映射为 live region；
+    // 名称把标题与正文合并，避免焦点不在卡面上时只念「提示」。
+    let announce = match entry.title.as_ref() {
+        Some(title) => SharedString::from(format!("{title}：{}", entry.text)),
+        None => entry.text.clone(),
+    };
     let card = div()
         .id(("toast", id))
         .relative()
         .occlude()
+        .role(Role::Alert)
+        .aria_label(announce)
         .flex()
         .items_start()
         .gap(px(SPACE_TEN))

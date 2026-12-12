@@ -14,8 +14,8 @@ use std::collections::HashSet;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, SharedString, Window, div,
-    px,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, KeyDownEvent, Role,
+    SharedString, Window, div, px,
 };
 use orbit_core::api::day_planner_api;
 use orbit_core::api::day_planner_api::{
@@ -196,6 +196,10 @@ impl PlanDayDialog {
             cx.emit(PlanDayEvent::Closed);
             cx.notify();
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     /// 拉取预览：先读 core 排程偏好，再用弹层里当前的工作窗覆盖。
@@ -715,7 +719,15 @@ impl Render for PlanDayDialog {
                     .border_color(p.stroke)
                     .bg(p.flyout)
                     .p(px(SPACE_XXL))
+                    .role(Role::Dialog)
+                    .aria_label("规划今天")
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.close(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(
                         div()
                             .text_size(crate::theme::font(FONT_LG))

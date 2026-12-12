@@ -333,14 +333,27 @@ fn repeat_summary(task: &TodoTask) -> Option<String> {
     }))
 }
 
-/// 快捷日期档（「自定义…」打开完整日期时间选择器）：今天/明天/下周 18:00 + 清除。
+/// 快捷日期档（「自定义…」打开完整日期时间选择器）。
+///
+/// 与 Tauri `quick-dates` 同源：今天/明天/下周 18:00，另补「今晚」与
+/// 「一小时后」两档相对时刻；今晚已过 20:00 时不再提供（避免设成过去）。
 fn quick_dates() -> Vec<(String, Option<i64>)> {
-    vec![
+    use chrono::Timelike as _;
+    let now = chrono::Local::now();
+    let mut items = vec![
         ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
         ("明天 18:00".to_string(), Some(time_at(1, 18, 0))),
         ("下周 18:00".to_string(), Some(time_at(7, 18, 0))),
-        ("清除".to_string(), None),
-    ]
+    ];
+    if now.hour() < 20 {
+        items.push(("今晚 20:00".to_string(), Some(time_at(0, 20, 0))));
+    }
+    items.push((
+        "一小时后".to_string(),
+        Some(now.timestamp_millis() + 3_600_000),
+    ));
+    items.push(("清除".to_string(), None));
+    items
 }
 
 /// 本地日期 + 时刻 -> 毫秒时间戳（越界回落 today_zero 偏移）。
@@ -614,7 +627,7 @@ impl DetailDrawer {
             cx.new(|cx| TextareaState::new(window, cx).placeholder("写评论，Ctrl+Enter 提交"));
         let relation_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务标题…"));
         let new_label = cx.new(|cx| InputState::new(window, cx).placeholder("新建标签，回车添加"));
-        let date_picker = cx.new(DatePicker::new);
+        let date_picker = cx.new(|cx| DatePicker::new(window, cx));
         let repeat_editor = cx.new(|cx| RepeatEditor::new(window, cx));
         let mut this = Self {
             handle,
@@ -3437,11 +3450,20 @@ impl DetailDrawer {
             return div().into_any_element();
         };
         let description = detail.task.description.clone().unwrap_or_default();
+        // 纯展示的 StyledText 不可选中；提供一键复制原文作为兜底（P2 打磨项）。
+        let copy_trailing = (!description.trim().is_empty() && !self.desc_editing).then(|| {
+            let text = description.clone();
+            widgets::icon_button(p, "detail-desc-copy", widgets::icons::COPY, 24., false)
+                .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                }))
+                .into_any_element()
+        });
         let mut section = div().flex().flex_col().child(Self::section_header(
             p,
             "icons/square-pen.svg",
             "描述",
-            None,
+            copy_trailing,
         ));
 
         if self.desc_editing {

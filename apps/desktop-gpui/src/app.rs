@@ -745,6 +745,8 @@ pub struct OrbitApp {
     archived_open: bool,
     /// 项目编辑弹层（None = 关闭）。
     edit_project: Option<EditProjectState>,
+    /// 待确认的「取消归档」（Tauri ConfirmPopover 同语义）；None = 无。
+    pending_restore_project: Option<i64>,
     /// 工具栏筛选（与 Tauri `task-panel.tsx` 的 status/priority 筛选同语义）：
     /// 状态位掩码：bit0 待处理 / bit1 进行中 / bit2 已完成；0 = 不限（可多选）。
     status_filter: u8,
@@ -1201,7 +1203,7 @@ impl OrbitApp {
         let edit_project_title = cx.new(|cx| InputState::new(window, cx).placeholder("项目名称…"));
         let detail_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题…"));
         let detail_desc = cx.new(|cx| TextareaState::new(window, cx).placeholder("补充描述…"));
-        let date_picker = cx.new(DatePicker::new);
+        let date_picker = cx.new(|cx| DatePicker::new(window, cx));
         let timeline_scroll = ScrollHandle::new();
         // A16：时间轴首屏滚到「含今天 → 当前时刻前 1.5h；否则第 7 小时」。
         let startup_hour = {
@@ -1322,6 +1324,7 @@ impl OrbitApp {
             collapsed_projects: settings.collapsed_projects.iter().copied().collect(),
             archived_open,
             edit_project: None,
+            pending_restore_project: None,
             status_filter: 0,
             priority_filter: None,
             label_filter: None,
@@ -1574,6 +1577,15 @@ impl OrbitApp {
                     this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
                         .ok();
                 }
+                // 非 Windows 的第二个实例经 Unix socket 置位；Windows 侧
+                // 由第二进程直接 SetForegroundWindow，这里恒为 false。
+                if crate::single_instance::take_activate_request() {
+                    this.update_in(cx, |_this, window, cx| {
+                        window.activate_window();
+                        cx.notify();
+                    })
+                    .ok();
+                }
                 if crate::tray::take_quick_create_request() {
                     this.update_in(cx, |this, window, cx| this.open_create(window, cx))
                         .ok();
@@ -1674,6 +1686,30 @@ impl OrbitApp {
                 }
             },
         ));
+
+        // 系统主题实时跟随：仅在「跟随系统」档生效，显式亮/暗不被系统切换覆盖。
+        // 以往只在启动与手动切换时读 window.appearance()，系统切换后必须重启
+        // 才生效（P2 打磨项）。
+        this._subs
+            .push(cx.observe_window_appearance(window, |this, window, cx| {
+                if this.theme_mode != "system" {
+                    return;
+                }
+                let dark = matches!(
+                    window.appearance(),
+                    WindowAppearance::Dark | WindowAppearance::VibrantDark
+                );
+                if dark == this.dark {
+                    return;
+                }
+                this.dark = dark;
+                theme::apply(dark, Some(window), cx);
+                this.stats_view.update(cx, |page, cx| {
+                    page.set_palette(dark);
+                    cx.notify();
+                });
+                cx.notify();
+            }));
 
         this
     }
@@ -4330,14 +4366,45 @@ impl Render for OrbitApp {
                     cx.notify();
                     cx.stop_propagation();
                 } else if key == "escape" {
+                    // 页内瞬态弹层统一由根层兜底：焦点不在弹层内（如刚点开
+                    // 日期选择器）时，卡片的 on_key_down 收不到 Esc。
+                    let weekly = this.weekly_review_view.clone();
+                    let plan_day = this.plan_day_view.clone();
+                    let labels = this.label_manager_view.clone();
+                    let filters = this.saved_filter_view.clone();
+                    let create = this.create_view.clone();
                     if this.confirm.is_some() {
                         this.close_confirm(cx);
+                    } else if this.picker_target.is_some() {
+                        this.picker_target = None;
+                        this.date_picker.update(cx, |picker, cx| picker.cancel(cx));
+                    } else if this.comment_target.is_some() {
+                        this.close_comment(cx);
+                    } else if this.edit_project.is_some() {
+                        this.edit_project = None;
+                        cx.notify();
+                    } else if weekly.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        weekly.unwrap().update(cx, |view, cx| view.close(cx));
+                    } else if plan_day
+                        .as_ref()
+                        .is_some_and(|view| view.read(cx).is_open())
+                    {
+                        plan_day.unwrap().update(cx, |view, cx| view.close(cx));
+                    } else if labels.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        labels.unwrap().update(cx, |view, cx| view.close(cx));
+                    } else if filters.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        filters.unwrap().update(cx, |view, cx| view.close(cx));
+                    } else if create.as_ref().is_some_and(|view| view.read(cx).is_open()) {
+                        create
+                            .unwrap()
+                            .update(cx, |view, cx| view.request_close(window, cx));
                     } else if !this.keyword.is_empty() {
                         this.keyword.clear();
                         this.search
                             .update(cx, |state, cx| state.set_value("", window, cx));
                         cx.notify();
                     }
+                    cx.stop_propagation();
                 }
             }))
             .children(root_children);

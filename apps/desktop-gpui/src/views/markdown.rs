@@ -4,14 +4,14 @@
 //! - 块级：标题（#–######）、段落、无序/有序列表（含 `[ ]`/`[x]` 任务清单）、
 //!   引用（>）、围栏代码（```）、分隔线（--- / *** / ___）。
 //! - 行内：`**粗体**`、`*斜体*`/`_斜体_`、`` `代码` ``、`~~删除线~~`、
-//!   `[文字](链接)`（仅着色+下划线，不注册点击——本地描述里的链接不主动拉起浏览器）。
+//!   `[文字](链接)`（着色+下划线；点击经系统默认浏览器打开，见 [`styled_line`]）。
 //! - 解析是纯函数 [`parse_markdown`]（`tests/pure_logic.rs` 覆盖），渲染只做
 //!   样式映射，不在这里写业务规则。
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, FontStyle, FontWeight, HighlightStyle, Hsla, StyledText, TextStyle, UnderlineStyle,
-    div, px,
+    AnyElement, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText,
+    StyledText, TextStyle, UnderlineStyle, div, px,
 };
 
 use crate::theme::{self, Palette};
@@ -26,7 +26,7 @@ pub struct Span {
     pub italic: bool,
     pub code: bool,
     pub strike: bool,
-    /// `Some(url)` = 链接（目前只做样式，不注册点击）。
+    /// `Some(url)` = 链接（渲染为可点击文本，点击交给系统浏览器）。
     pub link: Option<String>,
 }
 
@@ -342,7 +342,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
         return div().into_any_element();
     }
     let mut column = div().flex().flex_col().gap(px(SPACE_XS)).w_full();
-    for block in blocks {
+    for (block_index, block) in blocks.into_iter().enumerate() {
         let element: AnyElement = match block {
             Block::Heading(level, spans) => {
                 let size = match level {
@@ -354,12 +354,24 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                 };
                 div()
                     .w_full()
-                    .child(styled_line(&spans, &p, size, FontWeight::SEMIBOLD, p.ink))
+                    .child(styled_line(
+                        &spans,
+                        &p,
+                        size,
+                        FontWeight::SEMIBOLD,
+                        p.ink,
+                        block_index as u64,
+                    ))
                     .into_any_element()
             }
-            Block::Paragraph(spans) => {
-                styled_line(&spans, &p, base_size, crate::theme::body_weight(), p.ink)
-            }
+            Block::Paragraph(spans) => styled_line(
+                &spans,
+                &p,
+                base_size,
+                crate::theme::body_weight(),
+                p.ink,
+                block_index as u64,
+            ),
             Block::ListItem {
                 ordered,
                 checked,
@@ -396,6 +408,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     base_size,
                     crate::theme::body_weight(),
                     p.ink,
+                    block_index as u64,
                 )))
                 .into_any_element()
             }
@@ -412,6 +425,7 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
                     base_size,
                     crate::theme::body_weight(),
                     p.muted,
+                    block_index as u64,
                 ))
                 .into_any_element(),
             Block::Code(code) => div()
@@ -434,15 +448,21 @@ pub fn render_markdown(text: &str, p: &Palette, base_size: f32) -> AnyElement {
 }
 
 /// 一段行内文本 → StyledText（粗体/斜体/代码/删除线/链接按 run 着色）。
+///
+/// 含链接时改用 `InteractiveText`：其 `on_click` 按字符区间定位，可把
+/// 点击交还系统浏览器（`cx.open_url`），同时保留整段文本的自动换行。
+/// `id_seed` 由块序号传入，保证同一描述里多个链接文本的 ElementId 唯一。
 fn styled_line(
     spans: &[Span],
     p: &Palette,
     size: f32,
     weight: FontWeight,
     color: Hsla,
+    id_seed: u64,
 ) -> AnyElement {
     let mut plain = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    let mut links: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     for span in spans {
         let start = plain.len();
         plain.push_str(&span.text);
@@ -466,7 +486,7 @@ fn styled_line(
             style.strikethrough = Some(gpui_kit::StrikethroughStyle::default());
             touched = true;
         }
-        if span.link.is_some() {
+        if let Some(url) = span.link.as_deref().filter(|url| !url.is_empty()) {
             style.color = Some(p.accent);
             style.underline = Some(UnderlineStyle {
                 thickness: px(1.),
@@ -474,6 +494,9 @@ fn styled_line(
                 wavy: false,
             });
             touched = true;
+            if start < end {
+                links.push((start..end, url.to_string()));
+            }
         }
         if touched && start < end {
             highlights.push((start..end, style));
@@ -493,9 +516,25 @@ fn styled_line(
         font_style: font.style,
         ..Default::default()
     };
+    let text = StyledText::new(plain).with_default_highlights(&text_style, highlights);
+    if links.is_empty() {
+        return div().w_full().child(text).into_any_element();
+    }
+    let ranges = links.iter().map(|(range, _)| range.clone()).collect();
+    let urls = links.into_iter().map(|(_, url)| url).collect::<Vec<_>>();
     div()
         .w_full()
-        .child(StyledText::new(plain).with_default_highlights(&text_style, highlights))
+        .child(
+            InteractiveText::new(
+                ElementId::NamedInteger("markdown-link".into(), id_seed),
+                text,
+            )
+            .on_click(ranges, move |index, _window, cx| {
+                if let Some(url) = urls.get(index) {
+                    cx.open_url(url);
+                }
+            }),
+        )
         .into_any_element()
 }
 

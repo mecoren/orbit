@@ -99,5 +99,22 @@
       "chromium.procs": 4
     },
     "measuredAt": "2026-10-23"
+  },
+  "gpui": {
+    "$comment": "GPUI 壳（apps/desktop-gpui）真机探针口径；由 scripts/perf-probe.ps1 -JsonOut 产出，本地 --record 回写 measured。不进 growth-curve CI（Windows 交互桌面依赖）。",
+    "thresholds": {
+      "startupMs_20k": 1200,
+      "startupMs_50k": 1500,
+      "idleCpuPct": 1.0,
+      "rssMB_hidden": 140,
+      "renderUs_p95": 16.0
+    },
+    "targets": {
+      "startupMs_20k_warm": 600,
+      "rssMB_hidden": 100,
+      "wakeMs": 100
+    },
+    "measured": {},
+    "measuredAt": null
   }
 }

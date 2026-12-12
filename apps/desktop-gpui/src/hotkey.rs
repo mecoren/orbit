@@ -3,8 +3,11 @@
 //!
 //! 实现：Windows `RegisterHotKey` 挂在独立线程的消息队列上（hwnd = null，
 //! 线程级热键），收到 `WM_HOTKEY` 后置位请求标记并激活主窗；GPUI 侧
-//! 200ms 轮询标记、聚焦快速添加输入框。热键随进程存活，无需注销。
-//! 非 Windows 平台为 no-op（返回 false，不影响启动）。
+//! 在窗口活动时 200ms、后台时 1s 轮询标记，聚焦快速添加输入框。
+//! 热键随进程存活，无需注销。
+//!
+//! macOS / Linux(X11) 走 `global-hotkey` 的后台实现；Linux Wayland 会话
+//! 没有全局热键协议，注册会失败——只记告警，不影响启动。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -82,6 +85,18 @@ pub fn register() -> bool {
             const { std::cell::RefCell::new(None) };
     }
 
+    // Wayland 没有全局热键协议：X11 后端即使注册「成功」也收不到键。
+    // 明确告警，避免设置页看起来已启用但实际无效。
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE")
+            .is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
+    {
+        log::warn!(
+            "hotkey: 检测到 Wayland 会话；全局热键仅支持 X11，注册可能无效（设置页会标注平台限制）"
+        );
+    }
+
     let hotkey = HotKey::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyO);
     let id = hotkey.id();
     let manager = match GlobalHotKeyManager::new() {
@@ -109,4 +124,24 @@ pub fn register() -> bool {
         })
         .ok();
     true
+}
+
+/// 设置页「快捷键」卡片的平台支持说明（静态文案，不依赖注册结果）。
+pub fn platform_support_note() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "全局热键 Alt+Shift+O：Windows 原生注册（应用在后台也可用）"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "全局热键 Alt+Shift+O：macOS 经 global-hotkey 注册；若无效请在系统设置中授予辅助功能权限"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "全局热键 Alt+Shift+O：仅 X11 会话可用；Wayland 会话没有全局热键协议，注册会失败"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        "当前平台不支持全局热键"
+    }
 }

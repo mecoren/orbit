@@ -15,8 +15,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, SharedString,
-    Stateful, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent,
+    Role, SharedString, Stateful, Window, div, px,
 };
 use orbit_core::api::{business_api, saved_filter_api};
 use orbit_core::models::business::{
@@ -339,6 +339,10 @@ impl SavedFilterDialog {
             cx.emit(SavedFilterEvent::Closed);
             cx.notify();
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     /// 载入筛选器列表。
@@ -1222,7 +1226,15 @@ impl Render for SavedFilterDialog {
                     .border_color(p.stroke)
                     .bg(p.flyout)
                     .p(px(SPACE_XXL))
+                    .role(Role::Dialog)
+                    .aria_label("保存筛选器")
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.close(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(
                         div()
                             .flex()

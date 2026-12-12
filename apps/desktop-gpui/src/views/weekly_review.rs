@@ -15,7 +15,8 @@ use chrono::{Datelike, Local, Weekday};
 use gpui_kit::base::v_virtual_list;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, SharedString, Window, div, px, size,
+    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, KeyDownEvent, Role, SharedString,
+    Window, div, px, size,
 };
 use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
 use sqlx::SqlitePool;
@@ -227,6 +228,10 @@ impl WeeklyReviewDialog {
             cx.emit(WeeklyReviewEvent::Closed);
             cx.notify();
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     /// 当前步骤可见列表（按 (步骤, 已处置数) 缓存，虚拟列表只读共享引用）。
@@ -532,7 +537,16 @@ impl Render for WeeklyReviewDialog {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
-            .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
+            .role(Role::Dialog)
+            .aria_label(format!("{} · {}", self.title, self.step.title()))
+            // 卡片内点击/按键不得冒泡到遮罩：否则点正文空白或按 Esc 会关闭回顾。
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .flex()
