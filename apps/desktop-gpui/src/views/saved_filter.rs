@@ -12,11 +12,12 @@
 use serde_json::json;
 
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent,
-    Role, SharedString, Stateful, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
+    KeyDownEvent, Role, SharedString, Stateful, Window, div, px,
 };
 use orbit_core::api::{business_api, saved_filter_api};
 use orbit_core::models::business::{
@@ -255,6 +256,8 @@ pub struct SavedFilterDialog {
     conditions_broken: bool,
     /// 待删除筛选器的行内二次确认（None = 无）。
     confirm_delete: Option<i64>,
+    /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
+    focus: FocusHandle,
 }
 
 impl SavedFilterDialog {
@@ -285,6 +288,7 @@ impl SavedFilterDialog {
             renaming: None,
             conditions_broken: false,
             confirm_delete: None,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -1217,6 +1221,7 @@ impl Render for SavedFilterDialog {
             .child(
                 div()
                     .id("saved-filter-card")
+                    .focus_trap("saved-filter-dialog", &self.focus)
                     .w(px(SHEET_WIDTH))
                     .flex()
                     .flex_col()

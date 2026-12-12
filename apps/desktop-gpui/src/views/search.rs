@@ -171,10 +171,12 @@ impl SearchOverlay {
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this, _input, event: &InputEvent, _window, cx| match event {
+            |this, input, event: &InputEvent, _window, cx| match event {
                 InputEvent::Change => this.schedule_search(cx),
-                InputEvent::PressEnter { .. } => this.activate_selected(cx),
-                InputEvent::Focus | InputEvent::Blur => {}
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                    this.activate_selected(cx)
+                }
+                InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
             },
         );
 

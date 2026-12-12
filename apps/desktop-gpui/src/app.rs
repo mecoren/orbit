@@ -764,6 +764,8 @@ pub struct OrbitApp {
     confirm_leaving: bool,
     /// 确认弹层焦点：打开时移到卡片，Enter 确认 / Esc 取消（键盘可用）。
     confirm_focus: FocusHandle,
+    /// 评论/项目编辑等页内弹层的焦点陷阱容器（同一时刻只开一个）。
+    overlay_focus: FocusHandle,
     confirm_was_open: bool,
     /// 确认弹层打开时刻（危险操作冷静期倒计时起点）。
     confirm_started: std::time::Instant,
@@ -1183,6 +1185,7 @@ impl OrbitApp {
         let archived_open = std::env::var_os("ORBIT_START_ARCHIVED_OPEN").is_some();
         let focus = cx.focus_handle();
         let confirm_focus = cx.focus_handle();
+        let overlay_focus = cx.focus_handle();
         let details_resize_focus = cx.focus_handle();
         let sidebar_resize_focus = cx.focus_handle();
         let sidebar_width = prefs
@@ -1335,6 +1338,7 @@ impl OrbitApp {
             confirm: None,
             confirm_leaving: false,
             confirm_focus,
+            overlay_focus,
             confirm_was_open: false,
             confirm_started: std::time::Instant::now(),
             help_open: false,
@@ -1444,7 +1448,11 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.capacity_input,
             window,
-            |this, _, event: &InputEvent, window, cx| {
+            |this, input, event: &InputEvent, window, cx| {
+                // IME 组合期间的回车属于候选提交，不能当成本地提交动作。
+                if matches!(event, InputEvent::PressEnter { .. }) && input.read(cx).is_composing() {
+                    return;
+                }
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.commit_capacity(window, cx);
                 }
@@ -1494,9 +1502,11 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.quick_add,
             window,
-            |this, _, event: &InputEvent, window, cx| {
+            |this, input, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = event {
-                    this.submit_quick_add(window, cx);
+                    if !input.read(cx).is_composing() {
+                        this.submit_quick_add(window, cx);
+                    }
                 } else if let InputEvent::Change = event {
                     this.qa_dismissed.clear();
                     cx.notify();
@@ -1507,8 +1517,10 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.password,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { shift: false, .. })
+                    && !input.read(cx).is_composing()
+                {
                     this.attempt_unlock(window, cx);
                 }
             },
@@ -1517,8 +1529,10 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.detail_title,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { shift: false, .. })
+                    && !input.read(cx).is_composing()
+                {
                     this.save_detail(window, cx);
                 }
             },
@@ -1527,9 +1541,13 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.new_project,
             window,
-            |this, _, event: &InputEvent, window, cx| match event {
+            |this, input, event: &InputEvent, window, cx| match event {
                 // Enter / 失焦都提交（Tauri 新建项目同口径；空标题直接忽略）。
-                InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
+                // 组合输入期间的回车只提交候选，不建项目。
+                InputEvent::PressEnter { shift: false, .. } if !input.read(cx).is_composing() => {
+                    this.create_project(window, cx);
+                }
+                InputEvent::Blur => {
                     this.create_project(window, cx);
                 }
                 _ => {}
@@ -1692,6 +1710,19 @@ impl OrbitApp {
         // 才生效（P2 打磨项）。
         this._subs
             .push(cx.observe_window_appearance(window, |this, window, cx| {
+                // 高对比度档位随系统设置变化时即时换调色板；窗口背景（Opaque/Mica）
+                // 在创建时固定，需重启才切换。
+                let high_contrast = theme::system_high_contrast();
+                if high_contrast != theme::high_contrast() {
+                    theme::set_high_contrast(high_contrast);
+                    let dark = this.dark;
+                    theme::apply(dark, Some(window), cx);
+                    this.stats_view.update(cx, |page, cx| {
+                        page.set_palette(dark);
+                        cx.notify();
+                    });
+                    cx.notify();
+                }
                 if this.theme_mode != "system" {
                     return;
                 }

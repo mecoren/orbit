@@ -141,7 +141,7 @@ impl OrbitApp {
                     .tab_index(0)
                     .focus_visible(move |style| style.bg(p.accent_soft()))
                     .on_a11y_action(AccessibleAction::Click, move |_, _window, cx| {
-                        let _ = a11y_entity.update(cx, |this, cx| {
+                        a11y_entity.update(cx, |this, cx| {
                             if this.selected_ids.is_empty() {
                                 this.toggle_task(id, done, cx);
                             } else {

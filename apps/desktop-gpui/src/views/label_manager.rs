@@ -7,11 +7,12 @@
 //!    （自由取色只在「外观 → 自定义主题」出现）。
 //! 3. **不做批量操作**：标签量级小，逐行编辑即可。
 
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, Hsla, KeyDownEvent, Role,
-    SharedString, Window, div, px,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
+    KeyDownEvent, Role, SharedString, Window, div, px,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::{TodoLabel, TodoLabelCreateInput, TodoLabelUpdateInput};
@@ -69,6 +70,8 @@ pub struct LabelManager {
     editing: Option<i64>,
     /// 行内二次确认删除的标签 id。
     confirm_delete: Option<i64>,
+    /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
+    focus: FocusHandle,
 }
 
 impl LabelManager {
@@ -85,6 +88,7 @@ impl LabelManager {
             selected_color: SWATCHES[0].1,
             editing: None,
             confirm_delete: None,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -383,6 +387,7 @@ impl Render for LabelManager {
             .child(
                 div()
                     .id("label-manager-card")
+                    .focus_trap("label-manager-dialog", &self.focus)
                     .role(Role::Dialog)
                     .aria_label("标签管理")
                     .w(px(SHEET_WIDTH))

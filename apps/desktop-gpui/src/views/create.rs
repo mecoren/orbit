@@ -26,6 +26,7 @@ use crate::ui::widgets;
 use gpui_kit::Role;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -201,6 +202,8 @@ pub struct CreateDrawer {
     submitting: bool,
     error: Option<String>,
     confirm_discard: bool,
+    /// 抽屉卡面焦点陷阱（Tab 循环不逃出抽屉）。
+    focus: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
 
@@ -260,13 +263,15 @@ impl CreateDrawer {
             submitting: false,
             error: None,
             confirm_discard: false,
+            focus: cx.focus_handle(),
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
             &this.title,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
+                {
                     this.submit(window, cx);
                 }
             },
@@ -275,8 +280,9 @@ impl CreateDrawer {
         let sub_sub = cx.subscribe_in(
             &this.subtask_input,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
+                {
                     this.submit_subtask(window, cx);
                 }
             },
@@ -285,8 +291,9 @@ impl CreateDrawer {
         let label_sub = cx.subscribe_in(
             &this.new_label,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
+                {
                     this.create_label_from_input(window, cx);
                 }
             },
@@ -1728,6 +1735,7 @@ impl Render for CreateDrawer {
 
         let panel = div()
             .id("create-panel")
+            .focus_trap("create-drawer", &self.focus)
             .relative()
             .h_full()
             .w(px(DRAWER_WIDTH))

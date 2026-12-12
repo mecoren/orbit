@@ -294,6 +294,7 @@ impl OrbitApp {
                     .border_1()
                     .border_color(p.stroke_strong)
                     .bg(p.flyout)
+                    .focus_trap("comment-dialog", &self.overlay_focus)
                     .role(Role::Dialog)
                     .aria_label("添加评论")
                     // 卡片内点击/按键不再冒泡到遮罩：否则点正文或按 Esc 都会误关。
@@ -720,6 +721,7 @@ impl OrbitApp {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
+            .focus_trap("project-edit-dialog", &self.overlay_focus)
             .role(Role::Dialog)
             .aria_label("编辑项目")
             .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))

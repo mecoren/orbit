@@ -50,6 +50,47 @@ pub fn font_weight_level() -> u32 {
     FONT_WEIGHT_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// 系统高对比度（Windows「高对比度模式」）。
+///
+/// 开启时 [`Palette`] 切最大对比档（纯黑白文字/描边、不透明表面），主窗在
+/// 创建时改用 Opaque 背景（Mica 透壁纸会破坏对比度）。系统档位热切换需重启；
+/// 窗口背景在 `open_window` 时固定。非 Windows 恒 false。
+static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_high_contrast(on: bool) {
+    HIGH_CONTRAST.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn high_contrast() -> bool {
+    HIGH_CONTRAST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 读取 Windows `SPI_GETHIGHCONTRAST`（其他平台恒 false）。
+#[cfg(target_os = "windows")]
+pub fn system_high_contrast() -> bool {
+    use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+
+    let mut hc = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.cbSize,
+            &mut hc as *mut _ as *mut std::ffi::c_void,
+            0,
+        )
+    };
+    ok != 0 && hc.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn system_high_contrast() -> bool {
+    false
+}
+
 /// 裸文字的全局基字重（根 `Font` 与 `text_width` 测量同源）。
 pub fn body_weight() -> FontWeight {
     FontWeight(match font_weight_level() {
@@ -407,7 +448,8 @@ impl Palette {
                 0x8000_0000
             } else {
                 0
-            };
+            }
+            ^ if high_contrast() { 0x4000_0000 } else { 0 };
         let cell = if dark { &DARK } else { &LIGHT };
         cell.with(|slot| {
             let mut slot = slot.borrow_mut();
@@ -419,7 +461,11 @@ impl Palette {
     }
 
     fn build(dark: bool) -> Self {
-        let mut palette = Self::build_base(dark);
+        let mut palette = if high_contrast() {
+            Self::high_contrast_palette(dark)
+        } else {
+            Self::build_base(dark)
+        };
         // 用户自选强调色 > 自定义主题已写 override > 系统强调色 > Argus 默认蓝。
         let accent = accent_override().or_else(|| {
             if follow_system_accent() {
@@ -505,6 +551,62 @@ impl Palette {
                 tip: rgba(0xfcfcfd, 0.96),
                 dark,
             }
+        }
+    }
+
+    /// 高对比度调色板（纯函数，便于单测对比度）。
+    ///
+    /// 只覆盖「文字/表面/描边/控件」等会直接承载可读性的令牌；语义色
+    /// （accent/danger/ok/warn）保持原值，避免高对比模式下丢失危险/成功语义。
+    pub fn high_contrast_palette(dark: bool) -> Self {
+        let mut palette = Self::build_base(dark);
+        palette.apply_high_contrast(dark);
+        palette
+    }
+
+    fn apply_high_contrast(&mut self, dark: bool) {
+        if dark {
+            self.background = rgb(0x000000).into();
+            self.flyout = rgb(0x000000).into();
+            self.ink = rgb(0xffffff).into();
+            self.muted = rgb(0xe8e8e8).into();
+            self.faint = rgb(0xcfcfcf).into();
+            self.layer = rgb(0x0a0a0a).into();
+            self.layer_strong = rgb(0x141414).into();
+            self.stroke = rgba(0xffffff, 0.55);
+            self.stroke_strong = rgba(0xffffff, 0.85);
+            self.control_edge = rgba(0xffffff, 0.55);
+            self.control = rgba(0xffffff, 0.14);
+            self.control_hover = rgba(0xffffff, 0.22);
+            self.control_checked = rgba(0xffffff, 0.30);
+            self.hover = rgba(0xffffff, 0.18);
+            self.hover_strong = rgba(0xffffff, 0.26);
+            self.press = rgba(0xffffff, 0.10);
+            self.scrim = rgba(0x000000, 0.75);
+            self.scroll_thumb = rgba(0xffffff, 0.55);
+            self.scroll_thumb_hover = rgba(0xffffff, 0.80);
+            self.tip = rgb(0x000000).into();
+        } else {
+            self.background = rgb(0xffffff).into();
+            self.flyout = rgb(0xffffff).into();
+            self.ink = rgb(0x000000).into();
+            self.muted = rgb(0x1a1a1a).into();
+            self.faint = rgb(0x333333).into();
+            self.layer = rgb(0xf5f5f5).into();
+            self.layer_strong = rgb(0xececec).into();
+            self.stroke = rgba(0x000000, 0.55);
+            self.stroke_strong = rgba(0x000000, 0.85);
+            self.control_edge = rgba(0x000000, 0.55);
+            self.control = rgb(0xf2f2f2).into();
+            self.control_hover = rgb(0xe6e6e6).into();
+            self.control_checked = rgb(0xdcdcdc).into();
+            self.hover = rgba(0x000000, 0.08);
+            self.hover_strong = rgba(0x000000, 0.14);
+            self.press = rgba(0x000000, 0.12);
+            self.scrim = rgba(0x000000, 0.45);
+            self.scroll_thumb = rgba(0x000000, 0.55);
+            self.scroll_thumb_hover = rgba(0x000000, 0.75);
+            self.tip = rgb(0xf2f2f2).into();
         }
     }
 
@@ -646,6 +748,51 @@ pub fn blend(base: Rgba, over: Rgba, t: f32) -> Hsla {
 
 fn rgba(hex: u32, alpha: f32) -> Hsla {
     Hsla::from(rgb(hex)).opacity(alpha)
+}
+
+/// WCAG 2.x 对比度（1–21）。用于高对比度调色板的单测断言。
+pub fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
+    let (l1, l2) = (hsl_luminance(a), hsl_luminance(b));
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn hsl_luminance(color: Hsla) -> f32 {
+    let (r, g, b) = hsl_to_rgb(color);
+    let linear = |value: f32| {
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// HSL → sRGB（GPUI 的 h 是 0..1 一周；与 CSS hsl() 同算法）。
+fn hsl_to_rgb(color: Hsla) -> (f32, f32, f32) {
+    if color.s <= 0. {
+        return (color.l, color.l, color.l);
+    }
+    let q = if color.l < 0.5 {
+        color.l * (1. + color.s)
+    } else {
+        color.l + color.s - color.l * color.s
+    };
+    let p = 2. * color.l - q;
+    let hue = |t: f32| {
+        let t = t.rem_euclid(1.);
+        if t < 1. / 6. {
+            p + (q - p) * 6. * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2. / 3. {
+            p + (q - p) * (2. / 3. - t) * 6.
+        } else {
+            p
+        }
+    };
+    (hue(color.h + 1. / 3.), hue(color.h), hue(color.h - 1. / 3.))
 }
 
 /// 详情面板宽度吸附：Argus 300–560，且不超过视口 45%；非有限值回落 348。

@@ -12,11 +12,12 @@
 use std::collections::HashSet;
 
 use chrono::{Datelike, Local, Weekday};
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::base::v_virtual_list;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, EventEmitter, FontWeight, KeyDownEvent, Role, SharedString,
-    Window, div, px, size,
+    AnyElement, ClickEvent, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Role,
+    SharedString, Window, div, px, size,
 };
 use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
 use sqlx::SqlitePool;
@@ -156,11 +157,12 @@ pub struct WeeklyReviewDialog {
     handled: HashSet<i64>,
     busy: bool,
     message: Option<SharedString>,
+    /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
+    focus: FocusHandle,
 }
 
 impl WeeklyReviewDialog {
     pub fn new(service: Handle, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let _ = cx;
         Self {
             service,
             pool: None,
@@ -174,6 +176,7 @@ impl WeeklyReviewDialog {
             handled: HashSet::new(),
             busy: false,
             message: None,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -527,6 +530,7 @@ impl Render for WeeklyReviewDialog {
 
         let mut card = div()
             .id("weekly-review-card")
+            .focus_trap("weekly-review-dialog", &self.focus)
             .w(px(CARD_WIDTH))
             .max_h(px(620.))
             .p(px(20.))

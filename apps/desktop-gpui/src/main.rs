@@ -39,6 +39,13 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
 
+            // 高对比度：调色板切最大对比档，窗口退 Mica（透壁纸会破坏对比度）。
+            let high_contrast = theme::system_high_contrast();
+            theme::set_high_contrast(high_contrast);
+            if high_contrast {
+                log::info!("orbit-gpui: high contrast mode on");
+            }
+
             // 恢复上次窗口位置/尺寸；没有存档或存档损坏时居中打开。
             // 存档可能来自更高分辨率的屏幕（或本机 175% DPI 下按物理像素存下的
             // 过高高度），必须先按当前主显示器的可见区钳一遍，否则窗口会顶到屏外。
@@ -73,7 +80,9 @@ fn main() {
                 focus: !launched_hidden,
                 // Mica 走 DirectComposition；验收截图/Automation 需要不透明窗口时
                 // 用 `ORBIT_OPAQUE_WINDOW=1` 强制 Opaque（与 omnipass 同口径）。
-                window_background: if std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some() {
+                window_background: if high_contrast
+                    || std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some()
+                {
                     WindowBackgroundAppearance::Opaque
                 } else {
                     WindowBackgroundAppearance::MicaBackdrop

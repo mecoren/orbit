@@ -8,10 +8,11 @@
 //! - 解析是纯函数 [`parse_markdown`]（`tests/pure_logic.rs` 覆盖），渲染只做
 //!   样式映射，不在这里写业务规则。
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText,
-    StyledText, TextStyle, UnderlineStyle, div, px,
+    StyledText, TextStyle, TextStyleRefinement, UnderlineStyle, div, px,
 };
 
 use crate::theme::{self, Palette};
@@ -516,10 +517,31 @@ fn styled_line(
         font_style: font.style,
         ..Default::default()
     };
-    let text = StyledText::new(plain).with_default_highlights(&text_style, highlights);
     if links.is_empty() {
-        return div().w_full().child(text).into_any_element();
+        // 纯文本行走窗口级可选文本：拖选/双击选词/Ctrl+C 复制由根
+        // `TextSelectionLayer` 承担；含链接的行仍走 InteractiveText（点击打开）。
+        return div()
+            .w_full()
+            .child(
+                SelectableText::new(
+                    ElementId::NamedInteger("markdown-selectable".into(), id_seed),
+                    plain,
+                )
+                .text_style(TextStyleRefinement {
+                    color: Some(text_style.color),
+                    font_family: Some(text_style.font_family.clone()),
+                    font_features: Some(text_style.font_features.clone()),
+                    font_fallbacks: text_style.font_fallbacks.clone(),
+                    font_size: Some(text_style.font_size),
+                    font_weight: Some(text_style.font_weight),
+                    font_style: Some(text_style.font_style),
+                    ..Default::default()
+                })
+                .highlights(highlights),
+            )
+            .into_any_element();
     }
+    let text = StyledText::new(plain).with_default_highlights(&text_style, highlights);
     let ranges = links.iter().map(|(range, _)| range.clone()).collect();
     let urls = links.into_iter().map(|(_, url)| url).collect::<Vec<_>>();
     div()

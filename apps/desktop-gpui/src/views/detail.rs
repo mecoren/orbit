@@ -686,8 +686,9 @@ impl DetailDrawer {
         let subscription = cx.subscribe_in(
             &this.subtask_input,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
+                {
                     this.submit_subtask(window, cx);
                 }
             },
@@ -696,8 +697,9 @@ impl DetailDrawer {
         let label_sub = cx.subscribe_in(
             &this.new_label,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
+                {
                     this.create_label_and_attach(window, cx);
                 }
             },
@@ -1360,7 +1362,10 @@ impl DetailDrawer {
         let subscription = cx.subscribe_in(
             &state,
             window,
-            |this, _, event: &InputEvent, _window, cx| {
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && input.read(cx).is_composing() {
+                    return;
+                }
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.commit_title(cx);
                 }
@@ -1415,9 +1420,9 @@ impl DetailDrawer {
         let subscription = cx.subscribe_in(
             &state,
             window,
-            |this, _, event: &InputEvent, window, cx| match event {
+            |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { secondary, .. } => {
-                    if *secondary {
+                    if *secondary && !input.read(cx).is_composing() {
                         this.commit_description(window, cx);
                     }
                 }

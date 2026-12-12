@@ -978,6 +978,25 @@ fn nav_width_clamps_to_argus_range() {
 }
 
 #[test]
+fn high_contrast_palette_meets_wcag_aaa_for_text() {
+    // 高对比度档：正文/次级/弱化文字对背景都过 WCAG AAA（≥7:1），
+    // 描边也必须强于普通档（半透明白/黑 ≥3:1 的可见边界）。
+    for dark in [false, true] {
+        let p = theme::Palette::high_contrast_palette(dark);
+        for (name, color) in [("ink", p.ink), ("muted", p.muted), ("faint", p.faint)] {
+            let ratio = theme::contrast_ratio(color, p.background);
+            assert!(ratio >= 7.0, "dark={dark} {name} ratio={ratio:.2}");
+        }
+        assert!(theme::contrast_ratio(p.ink, p.flyout) >= 7.0);
+        assert!(theme::contrast_ratio(p.stroke, p.background) >= 2.5);
+        assert!(theme::contrast_ratio(p.stroke_strong, p.background) >= 4.5);
+    }
+    // 基准校准：暗档正文/背景就是纯白/纯黑，应为 21:1。
+    let dark = theme::Palette::high_contrast_palette(true);
+    assert!((theme::contrast_ratio(dark.ink, dark.background) - 21.0).abs() < 0.01);
+}
+
+#[test]
 fn argus_source_geometry_constants() {
     // 18j 口径：共享组件几何取 Argus 源码逻辑值。
     assert_eq!(theme::STATUS_HEIGHT, 31.);

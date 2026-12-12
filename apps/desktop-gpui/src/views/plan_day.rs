@@ -11,11 +11,12 @@
 
 use std::collections::HashSet;
 
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, KeyDownEvent, Role,
-    SharedString, Window, div, px,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
+    Role, SharedString, Window, div, px,
 };
 use orbit_core::api::day_planner_api;
 use orbit_core::api::day_planner_api::{
@@ -73,6 +74,8 @@ pub struct PlanDayDialog {
     prefs_loaded: bool,
     /// 今日零点（毫秒）。
     day_start_ms: i64,
+    /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
+    focus: FocusHandle,
 }
 
 /// 排程粒度可选档（与 Tauri 同组）。
@@ -104,6 +107,7 @@ impl PlanDayDialog {
             include_overdue: true,
             prefs_loaded: false,
             day_start_ms: 0,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -707,6 +711,7 @@ impl Render for PlanDayDialog {
             .child(
                 div()
                     .id("plan-day-card")
+                    .focus_trap("plan-day-dialog", &self.focus)
                     .w(px(SHEET_WIDTH))
                     .max_h(px(
                         window.viewport_size().height.as_f32() * SHEET_MAX_HEIGHT_RATIO,
