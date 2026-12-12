@@ -43,7 +43,7 @@
 | C4 | GPUI 更新器读 Tauri 的 `latest.json`，会装回 Tauri 包 | 独立 `latest-gpui.json` + `publish-gpui-manifest`；updater 默认 GPUI 通道 | ✅ `5bcd402`（待实跑） |
 | C5 | 核心控件 Role/aria 覆盖薄 | 菜单项由 18u 接入；窗口三键已补 Role/aria；列表/复选/图标钮/设置行待补 | 🟡 部分（`96f2375`） |
 | C6 | macOS/Linux 自启/热键/托盘/钥匙串/更新仍是 stub | 2026-12-11 续批接入：LaunchAgent/XDG、apple-native/secret-service、global-hotkey、AppImage/.app 更新；三平台 CI 与发布 job 已接线 | 🟡 代码完成，待 CI/真机验证 |
-| C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 先非阻断留证 | 🟡 待 CI/真机复验 |
+| C7 | 安装包运行时 smoke 在本机被宿主拦截 | 最小 NSIS 安装器同样 exit 2，判定为宿主限制而非脚本错误；CI smoke 已转硬门禁（`release.yml` 无 `continue-on-error`），本机结论仅作宿主限制记录 | 🟡 CI 复验 |
 | C8 | 开源组件清单未覆盖 GPUI 依赖，关于页会静默缺项 | `oss-parity` 增加 GPUI Cargo.toml；补 9 个直接依赖条目 | ✅ `fe4c775` |
 | C9 | Tauri 清单收尾会删全部 `*.sig`，与 GPUI 清单 job 竞态 | 清理循环显式保留 `Orbit-GPUI_*.sig` | ✅ `2817c91` |
 
@@ -52,8 +52,10 @@
 ### 3.1 CI `gpui-shell`
 
 - Windows runner、Rust 1.100、`Swatinem/rust-cache`（`workspaces: apps/desktop-gpui`）。
-- 步骤：`cargo check --all-targets` → `cargo fmt --check` → `cargo clippy --lib -- -D warnings`
-  → `cargo test --test pure_logic`。
+- 步骤：`build_gpui.bat check --bins --examples` → `cargo fmt --check`
+  → `build_gpui.bat clippy --lib -- -D warnings` → `test --test pure_logic`
+  → `test --features ui-test --test ui_behavior`（无头交互）。失败时上传
+  `pure-logic.log` / `ui-behavior.log` artifact（未登录也能拿到失败用例）。
 - 几何/截图依赖交互桌面，留在本机脚本，不进 CI。
 
 ### 3.2 版本同步
@@ -80,7 +82,7 @@
 - `updater.rs`：`latest-gpui.json` 默认入口；`ORBIT_GPUI_UPDATE_MANIFEST=latest.json`
   可构建期回退到 Tauri 通道。
 - `release.yml` 新增：
-  - `gpui-windows`：release exe → NSIS → 非阻断安装 smoke → minisign → 上传
+  - `gpui-windows`：release exe → NSIS → **硬门禁**安装 smoke → minisign → 上传
     `Orbit-GPUI_<ver>_x64-setup.exe` + `.sig`；
   - `publish-gpui-manifest`：合成 `latest-gpui.json`（`windows-x86_64` /
     `windows-x86_64-nsis` 两键），不触碰 Tauri 的 `latest.json`。
@@ -123,15 +125,17 @@
 | `node perf-metrics/oss-parity.mjs --gate` | **通过**：128 条清单 / 129 条直接依赖（GPUI 9 个新增已登记） |
 | `node perf-metrics/audit-unbounded.mjs --gate` | **0 处 / 0 组**（无未登记的无界累加容器） |
 | CI 等价检查（本地） | `cargo check --all-targets` / `fmt --check` / `clippy --lib -D warnings` / `test --test pure_logic` 全 0；GitHub `gpui-shell` job 待首次 runner 验证 |
-| 安装器运行 smoke | 本机宿主 exit 2；最小 NSIS 安装器同样 exit 2，判定宿主限制；CI step 先 `continue-on-error` |
+| 安装器运行 smoke | 本机宿主 exit 2；最小 NSIS 安装器同样 exit 2，判定宿主限制；CI step 为硬门禁（无 `continue-on-error`） |
 
 ## 6. 边界与待办
 
-- **跨平台状态（2026-12-11 续批）**：macOS/Linux 的 autostart/keychain/hotkey/tray/updater
-  已接真实后端，`gpui-shell-unix`（ubuntu-22.04 + macos-latest）跑 `--all-targets` 与
-  纯逻辑/无头测试；release 增 `gpui-macos`/`gpui-linux` 打包 job。
-  **Linux 已在 WSL（Ubuntu 24.04 / Rust 1.100）实跑 `cargo check --all-targets` EXIT=0**；
-  macOS 待 GitHub `gpui-shell-unix (macos-latest)` 结果。
+- **跨平台状态（2026-12-12 校正）**：macOS/Linux 的 autostart/keychain/hotkey/tray/updater
+  已接真实后端；`gpui-shell-unix`（ubuntu-22.04 + macos-latest）实际步骤为
+  `cargo check --bins --examples` → `fmt --check` → `cargo test --test pure_logic`
+  → `cargo test --features ui-test --test ui_behavior`（**不是** `--all-targets`）；
+  release 增 `gpui-macos`/`gpui-linux` 打包 job。
+  **Linux 已在 WSL（Ubuntu 24.04 / Rust 1.100）实跑 `cargo test --test pure_logic`：96/96 通过**；
+  GitHub ubuntu-22.04 的 CI 红尚未定位（已加失败日志 artifact），macOS 待结果。
 - **安装器实跑**：Windows install → `/UPDATE` → uninstall 已在 0.1.4 包上本机实跑通过；
   其余平台等 `gpui-macos`/`gpui-linux` 的首次 tag 构建。
 - **发布链实跑**：`gpui-windows` / `publish-gpui-manifest` 需打 tag 且 secrets 就绪；首次建议

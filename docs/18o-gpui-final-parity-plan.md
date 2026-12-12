@@ -76,7 +76,7 @@
 | 侧栏固定 224/48 | 184 默认、拖拽 150–320、折叠 48 | Argus `NAV_WIDTH/MIN/MAX/RAIL`（18n A8） |
 | 任务面板单工具栏（标题+搜索+菜单+新建） | 页面动作行 32 + 卡头 40（标题/计数/快捷添加） | 18j P3 几何基线；快捷添加在卡头属本壳既定版式 |
 | QuickAddBar 底部常驻 | 卡头内嵌 400×32 + NLP chips 行 | 同上（card_header 统一列表/表格/看板/矩阵） |
-| 详情覆盖式 Sheet 576 | 内嵌详情栏 348（可拖 248–520） | Argus `detailsWidth=348`（18l L2） |
+| 详情覆盖式 Sheet 576 | 内嵌详情栏 348（可拖 **300–560**） | Argus `detailsWidth=348`（18l L2）；2026-12-12 按 `theme.rs` 常量校正 |
 | 无底部状态栏 | 31px 状态栏（版本/计数/本地优先/加密态） | Argus status bar（18d/18j） |
 | Toast 右上 | 右下（right 20 / bottom 40） | Argus `dialogs/toasts.rs` |
 | 设置 12 分区 | 13 分区（同步/备份拆分 + 数据分区） | 功能更全且对应 core 能力；分区名随手风 |

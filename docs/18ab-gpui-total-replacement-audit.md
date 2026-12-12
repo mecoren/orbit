@@ -230,3 +230,44 @@ powershell -File scripts/ab-probe.ps1 -Exe target/release/orbit-gpui.exe -DataDi
 powershell -File scripts/ab-probe.ps1 -Exe <repo>/apps/desktop/src-tauri/target/release/orbit.exe `
   -DataDir target/tmp/gpui20k -ClassPrefix "Tauri Window" -UseDataDirOverride
 ```
+
+## 11. 2026-12-12 续批：P0/P1/P2 整改状态
+
+用户按三平台替代审计给出 P0/P1/P2 清单并要求全部落地。本批只改代码与验收设施，
+**不宣称 CI/发布/跨平台运行时已闭环**（仍缺宿主证据）：
+
+| 项 | 本批落地 | 仍缺 |
+| --- | --- | --- |
+| P0-1 Linux CI | 两个 GPUI job 测试输出 `tee` 到日志、失败上传 artifact、`RUST_BACKTRACE=1`/`--nocapture`；`ui_behavior` 进 CI | ubuntu-22.04 失败用例（下次 run 的 artifact）；WSL 24.04 同代码 `pure_logic` 96/96 通过，未复现 |
+| P0-2 签名发布 | release job 与 `latest-gpui.json` 合成脚本已就位；文档明确首个 tag 前先 `workflow_dispatch dry_run` | v0.1.0–0.1.4 无 GPUI 资产；真实签名 vN-1→vN 升级需私钥与 tag |
+| P0-3 平台能力 | Linux/macOS 单实例改 Unix socket + 原子唤起；设置页新增「平台能力」行明示托盘/关机提醒/热键/Wayland/强调色差异；Wayland 热键显式告警 | 托盘真隐藏、关机计划通知、系统读屏与跨平台运行时需真机复验 |
+| P0-4 无障碍 | 行/卡 `tab_index` + 焦点环 + Enter/Space；勾选框显式 `AccessibleAction::Click`（UIA TogglePattern 不再依赖合成鼠标）；Toast `Role::Alert` | NVDA/VoiceOver/Orca 实机、焦点归还（仅确认框有 focus trap；其余弹层补 Esc/卡面吞事件，未逐个加 trap） |
+| P1 UI | 项目编辑/评论/周回顾/日期/新建抽屉卡面真正 `stop_propagation`；Esc 根层兜底；新建项目 Esc 改取消；Markdown 链接可点 | 完整焦点陷阱/关闭归还焦点仍只在确认弹层 |
+| P1 数据安全 | 备份调度补 minute/weekday/day/month 选择器；恢复预览补全表计数、统计、前 5 条样例；两段确认 + 5 秒冷静期；schema 不一致需单独勾选 | 无 |
+| P1 工程 | `ui_behavior` 独立进 CI；`baselines.json` 新增 `gpui` 段；安装 smoke 文档统一为硬门禁 | GPUI 探针 JSON 需本机交互桌面回写；macOS/Linux 安装 smoke |
+| P2 | 冲突字段级 diff、明文导出确认、诊断环境信息、系统主题实时跟随、日期快捷档、重复间隔 ±、看板出口、取消归档确认、描述一键复制、日期时分手输 | IME composition 守卫、高对比度、文本原生可选、死代码清理（`views/matrix.rs` 等，按项目规则仅登记不删除） |
+
+## 12. 第 27 轮：残余 P2 清零（2026-12-12）
+
+用户再次给出「全程 gpui + gpui-kit、以 Argus 为唯一 1:1 基准、分阶段提交并交付可投产版本」。
+§11 的 P0/P1 与本批代码已在工作区完成、待收口；本轮继续清 §11 P2 行可本机闭环的三项，
+宿主边界项只登记、不伪造证据。
+
+### 12.1 阶段与交付标准
+
+| 阶段 | 内容 | 交付标准 / 验收 | 预估 |
+| --- | --- | --- | --- |
+| P1 收口 | 18ab §11 整改批次入库 | `check` 0、`clippy --lib -D warnings` 0、`cargo fmt --check` 0、`pure_logic` 全绿；按功能拆独立 commit | 0.5h |
+| P2-A IME 守卫 | `InputState::is_composing()` 介入全部 `PressEnter` 提交点（快速添加/搜索/新建/详情/评论/密码） | 组合输入期间 Enter 不提交、不触发即时动作；`pure_logic` 与 `ui_behavior` 不回归 | 0.5h |
+| P2-B 文本可选 | 详情 Markdown 预览改 `gpui_base::SelectableText`（无链接行），复用根 `TextSelectionLayer` | 鼠标拖选/双击选词/Ctrl+C 复制；链接行仍走 `InteractiveText` 可点击 | 0.5h |
+| P2-C 高对比度 | Windows `SPI_GETHIGHCONTRAST` 检测 → 主题高对比调色板 + 窗口退 Opaque（不透明 Mica 关闭） | 检测函数与调色板为纯逻辑可测（对比度断言 ≥7:1）；非 Windows 恒 false | 0.5h |
+| P2-D 焦点陷阱 | 评论/项目编辑/标签管理/保存筛选/周回顾/规划今天/新建抽屉卡面 `focus_trap` | Tab 不逃出弹层；Esc 根层兜底保持；`ui_behavior`/定向用例全绿 | 0.5h |
+| P3 终验 | 全量复验 + 文档 | `check`/`clippy`/`fmt` 0、`pure_logic`/`ui_behavior` ×2、geometry ×2、176 截图脚本可复跑；CHANGELOG/README/AGENTS/账本/18ab 回填 | 1h |
+| P4 交付 | 独立 commit 推 main | `git log origin/main..HEAD` 仅本轮提交；`git status` 只剩并发 WIP | 0.25h |
+
+### 12.2 明确不在本机闭环（不宣称完成）
+
+- `gpui-shell-unix` 的 ubuntu-22.04 失败用例：需下一次 CI artifact；WSL 24.04 同代码已绿。
+- 真实签名 Release vN-1→vN：需 updater 私钥与已发布 `latest-gpui.json`。
+- macOS/Linux 安装/IME/读屏/托盘/前台归属：无宿主，按 §8 复验清单执行。
+- `views/matrix.rs` 等死代码：按项目规则只登记，不删除。

@@ -25,6 +25,38 @@
 
 ## [Unreleased]
 
+### 修复与交付：GPUI P0/P1/P2 审计整改（apps/desktop-gpui，2026-12-12）
+
+按用户给出的三平台替代审计逐项落地（P0-1 CI / P0-2 发布链 / P0-3 平台能力 / P0-4 无障碍 /
+P1 数据安全与 UI / P2 打磨）：
+
+- **CI（P0-1）**：`gpui-shell` 与 `gpui-shell-unix` 的测试输出改为 `tee` 到
+  `pure-logic.log` / `ui-behavior.log`，失败时上传 artifact（未登录也能拿到失败用例与 panic）；
+  unix job 加 `RUST_BACKTRACE=1` 与 `--nocapture`；`ui_behavior`（`--features ui-test`）正式进 CI。
+  Linux 失败根因仍未定位：WSL Ubuntu 24.04 同代码 `pure_logic` **96/96 通过**，需下一次 CI artifact。
+- **单实例（P0-3）**：Linux/macOS 从 no-op 改为 `$XDG_RUNTIME_DIR`（或临时目录）Unix domain socket：
+  首个实例监听并经原子标记唤起主窗，第二实例发 `activate` 后退出；崩溃遗留 socket 自动回收。
+- **平台能力透明化（P0-3）**：设置-数据新增「平台能力」行，明确关闭到托盘（macOS/Linux 退化为
+  最小化）、关机提醒（仅 Windows 系统计划通知）、全局热键（Wayland 不可用）、系统强调色（仅 Windows）；
+  通知/快捷键卡同步加注。热键 Wayland 会话改为显式告警，模块注释漂移修正。
+- **无障碍（P0-4）**：列表行/表格行/看板卡补 `Role` + `aria_selected` + `tab_index(0)` + 焦点环 +
+  Enter/Space；勾选框补显式 `AccessibleAction::Click`（UIA TogglePattern 不再依赖合成鼠标事件）、
+  Tab 可聚焦、Space/Enter 切换；Toast 补 `Role::Alert` + 合并标题/正文的 aria_label（live region）。
+- **弹层（P1）**：项目编辑 / 评论 / 周回顾 / 日期选择 / 新建抽屉的卡面点击改为真正
+  `stop_propagation`（此前空 listener 不是吞事件，点卡片空白会误关）；卡片补 `Role::Dialog` 与 Esc；
+  根层 Esc 兜底按「确认 → 日期 → 评论 → 项目编辑 → 周回顾 → 规划 → 标签 → 筛选 → 新建」顺序关闭；
+  新建项目 Esc 从「提交」改为「取消并清空」。
+- **数据安全（P1）**：自动备份补齐 `schedule_minute` / `schedule_weekday` / `schedule_day_of_month` /
+  `schedule_month`（小时/周/月/年选择器，保存时按 core 校验并重算下次运行）；恢复预览补全表计数、
+  任务存活/完成/回收站统计与前 5 条样例；恢复改为「两段确认 + 5 秒冷静期」，schema 不一致必须
+  单独勾选「已知晓并强制导入」，不再自动强制。
+- **P2 打磨**：Markdown 链接可点击（`InteractiveText` + 系统浏览器）；系统主题实时跟随；
+  冲突详情补字段级 diff（字段/本机被覆盖/云端胜出）；明文导出加「未加密」二次确认；诊断页补
+  版本/设备 ID/系统；看板列截断时给「在列表中查看」出口；取消归档加确认；重复间隔补 ± 步进；
+  详情描述补一键复制；日期快捷档补「今晚 / 一小时后」；详情栏宽度文档校正为 300–560。
+- **性能基线**：`perf-metrics/baselines.json` 新增 `gpui` 段（20k/50k 首帧、空闲 CPU、隐藏驻留、
+  render p95 阈值），由 `scripts/perf-probe.ps1` 本机回写 `measured`；growth-curve CI 不消费。
+
 ### 交付：GPUI 8 条全面替代判据落地（apps/desktop-gpui + orbit-core，2026-12-12）
 
 按 [`docs/18ab-gpui-total-replacement-audit.md`](docs/18ab-gpui-total-replacement-audit.md) 盘点并执行用户给出的 8 条「真正对齐」判据：

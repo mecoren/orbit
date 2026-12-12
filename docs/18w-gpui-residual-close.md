@@ -182,7 +182,8 @@
   `clippy --lib -D warnings` 0（6.28s）/ `pure_logic` **82 passed ×2**（2.18s / 2.33s）。
   附加的 `cargo check --all-targets` 在本机对 `orbit_gpui --test` 单目标类型检查超过
   50 分钟未结束（同一 rustc 进程持续占用 CPU、无报错），本轮人工终止并登记为宿主
-  性能边界；CI `gpui-shell` 仍以该命令覆盖，首次 runner 结果待外部环境。
+  性能边界。**2026-12-12 校正**：CI 实际口径是 `check --bins --examples`（不是
+  `--all-targets`），两个 GPUI job 均按此执行。
 - **Git**：W0–W4 提交在 `main`；W5 收口提交后 `git status --short` 干净、
   `git log origin/main..HEAD` 为空。
 
