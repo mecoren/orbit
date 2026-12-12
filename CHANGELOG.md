@@ -25,6 +25,22 @@
 
 ## [Unreleased]
 
+### 修复与交付：GPUI P2 残余清零（apps/desktop-gpui，2026-12-13）
+
+- **IME 组合守卫**：9 处 `PressEnter` 提交点（每日容量/快速添加/主密码/详情标题/新建项目/
+  抽屉标题/子任务/新标签/全局搜索）以 `InputState::is_composing()` 拦截，中文候选提交
+  不再误触发本地提交动作。
+- **文本原生可选**：详情 Markdown 预览的无链接行改 `gpui_base::SelectableText`，复用根
+  `TextSelectionLayer` 支持拖选、双击选词与 Ctrl+C 复制；含链接行仍走可点击的
+  `InteractiveText`。
+- **高对比度**：Windows `SPI_GETHIGHCONTRAST` 检测后切 `Palette::high_contrast_palette`
+  （纯黑白文字/描边、不透明表面），主窗同时退 `Opaque` 背景（不叠 Mica）；系统档位变化
+  时调色板即时跟随，窗口背景待重启切换。单测断言正文/次级/弱化文字对背景 ≥7:1。
+- **焦点陷阱**：确认/日期之外，评论、项目编辑、新建抽屉、标签管理、保存筛选、周回顾、
+  规划今天 7 处卡面补 `focus_trap`，Tab 不再逃出弹层。
+- **验证**：`cargo check` 0、`clippy --lib -D warnings` 0、`cargo fmt --check` 0、
+  `pure_logic` 97 passed（新增高对比度对比度用例）。
+
 ### 修复与交付：GPUI P0/P1/P2 审计整改（apps/desktop-gpui，2026-12-12）
 
 按用户给出的三平台替代审计逐项落地（P0-1 CI / P0-2 发布链 / P0-3 平台能力 / P0-4 无障碍 /

@@ -245,7 +245,7 @@ powershell -File scripts/ab-probe.ps1 -Exe <repo>/apps/desktop/src-tauri/target/
 | P1 UI | 项目编辑/评论/周回顾/日期/新建抽屉卡面真正 `stop_propagation`；Esc 根层兜底；新建项目 Esc 改取消；Markdown 链接可点 | 完整焦点陷阱/关闭归还焦点仍只在确认弹层 |
 | P1 数据安全 | 备份调度补 minute/weekday/day/month 选择器；恢复预览补全表计数、统计、前 5 条样例；两段确认 + 5 秒冷静期；schema 不一致需单独勾选 | 无 |
 | P1 工程 | `ui_behavior` 独立进 CI；`baselines.json` 新增 `gpui` 段；安装 smoke 文档统一为硬门禁 | GPUI 探针 JSON 需本机交互桌面回写；macOS/Linux 安装 smoke |
-| P2 | 冲突字段级 diff、明文导出确认、诊断环境信息、系统主题实时跟随、日期快捷档、重复间隔 ±、看板出口、取消归档确认、描述一键复制、日期时分手输 | IME composition 守卫、高对比度、文本原生可选、死代码清理（`views/matrix.rs` 等，按项目规则仅登记不删除） |
+| P2 | 冲突字段级 diff、明文导出确认、诊断环境信息、系统主题实时跟随、日期快捷档、重复间隔 ±、看板出口、取消归档确认、描述一键复制、日期时分手输 | 死代码清理（`views/matrix.rs` 等，按项目规则仅登记不删除） |
 
 ## 12. 第 27 轮：残余 P2 清零（2026-12-12）
 
@@ -265,7 +265,17 @@ powershell -File scripts/ab-probe.ps1 -Exe <repo>/apps/desktop/src-tauri/target/
 | P3 终验 | 全量复验 + 文档 | `check`/`clippy`/`fmt` 0、`pure_logic`/`ui_behavior` ×2、geometry ×2、176 截图脚本可复跑；CHANGELOG/README/AGENTS/账本/18ab 回填 | 1h |
 | P4 交付 | 独立 commit 推 main | `git log origin/main..HEAD` 仅本轮提交；`git status` 只剩并发 WIP | 0.25h |
 
-### 12.2 明确不在本机闭环（不宣称完成）
+### 12.2 落地结果（2026-12-13）
+
+| 项 | 落地内容 | 验证 |
+| --- | --- | --- |
+| P2-A IME 守卫 | 9 处 `PressEnter` 提交点（容量/快速添加/主密码/详情标题/新建项目/抽屉标题/子任务/新标签/全局搜索）以 `InputState::is_composing()` 拦截；组合输入期间回车只提交候选 | `check` 0、`clippy --lib -D warnings` 0、`pure_logic` 97 passed |
+| P2-B 文本可选 | 详情 Markdown 无链接行改 `gpui_base::SelectableText`（复用根 `TextSelectionLayer` 做拖选/双击/Ctrl+C）；链接行保留 `InteractiveText` 可点击 | 编译通过；根层选择器为 gpui_base `Root` 既有能力 |
+| P2-C 高对比度 | Windows `SPI_GETHIGHCONTRAST` 检测；`Palette::high_contrast_palette` 纯黑白文字/描边 + 不透明表面；主窗高对比时退 Opaque（不开 Mica）；系统档位变化时调色板即时跟随 | `pure_logic` 断言正文/次级/弱化文字对背景 ≥7:1、基准白/黑 21:1；真机开高对比度模式需交互桌面复验 |
+| P2-D 焦点陷阱 | 确认/日期既有之外，补评论、项目编辑、新建抽屉、标签管理、保存筛选、周回顾、规划今天 7 处 `focus_trap` | `check`/`clippy` 0；Tab 真机行为待交互桌面复验 |
+| 仍缺 | NVDA/VoiceOver/Orca 实机、高对比度模式真机切换、macOS/Linux 焦点行为、死代码清理（仅登记） | — |
+
+### 12.3 明确不在本机闭环（不宣称完成）
 
 - `gpui-shell-unix` 的 ubuntu-22.04 失败用例：需下一次 CI artifact；WSL 24.04 同代码已绿。
 - 真实签名 Release vN-1→vN：需 updater 私钥与已发布 `latest-gpui.json`。
