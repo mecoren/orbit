@@ -582,6 +582,9 @@ pub struct State {
     pub timeline_scroll: f32,
     /// 时间轴块拖拽（None = 未拖）。
     pub timeline_drag: Option<TimelineDrag>,
+    /// 侧栏根与活动行的布局矩形（窗口坐标）：跨 section 单条指示条滑移用。
+    pub sidebar_root_rect: std::cell::Cell<[f32; 4]>,
+    pub sidebar_active_rect: std::cell::Cell<Option<[f32; 4]>>,
     /// 议程拍平缓存（日头 + 任务；按行表代际/日历月份失效）。
     pub agenda_cache: std::cell::RefCell<(u64, i32, Vec<AgendaEntry>)>,
     /// 日历按日分桶缓存（月/周/年/右栏共用；按行表代际 + 日期口径失效）。
@@ -889,6 +892,8 @@ impl Default for State {
             viewport_h: 832.0,
             timeline_scroll: 0.0,
             timeline_drag: None,
+            sidebar_root_rect: std::cell::Cell::new([0.0; 4]),
+            sidebar_active_rect: std::cell::Cell::new(None),
             agenda_cache: std::cell::RefCell::new((u64::MAX, i32::MIN, Vec::new())),
             by_day_cache: std::cell::RefCell::new((
                 u64::MAX,

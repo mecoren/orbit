@@ -2887,32 +2887,7 @@ fn action_button(
     primary: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
-        .role("button")
-        .label(label)
-        .help(label)
-        .focusable(true)
-        .h(28.0)
-        .px(SPACE_LG)
-        .center()
-        .radius(RADIUS)
-        .fill(if primary { p.accent } else { p.control })
-        .border(if primary { 0.0 } else { 1.0 }, p.stroke)
-        .hover(if primary {
-            Color {
-                a: 0.88,
-                ..p.accent
-            }
-        } else {
-            p.control_hover
-        })
-        .press(p.press)
-        .on_press(on_press)
-        .child(
-            text(label)
-                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                .color(if primary { p.on_accent } else { p.muted }),
-        )
+    widgets::action_button(p, key, label, primary, on_press)
 }
 
 fn action_row_tx(
@@ -3001,7 +2976,8 @@ fn toggle(
         .w(40.0)
         .h(20.0)
         .radius(10.0)
-        .fill(if on { p.accent } else { p.control })
+        .fill(if on { p.accent } else { NONE })
+        .border(1.0, if on { p.accent } else { p.muted })
         .motion(rune::Spring::new(0.167, 0.0))
         .on_press(on_press)
         .child(

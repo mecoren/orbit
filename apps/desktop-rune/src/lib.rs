@@ -1623,4 +1623,78 @@ mod tests {
             assert_eq!(ids, vec![1], "只含本月任务");
         });
     }
+    /// R10-5：侧栏指示条跨 section 由单一弹簧条承接（项目行 → 快捷视图行换位）。
+    #[test]
+    fn sidebar_indicator_spans_sections() {
+        use orbit_core::models::business::{TodoProject, TodoTaskListItem};
+        let task = |id: i64, title: &str| TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: Some(7),
+            priority: 3,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let project = TodoProject {
+            id: 7,
+            uuid: "p7".to_string(),
+            title: "项目七".to_string(),
+            description: None,
+            hex_color: "#3b82f6".to_string(),
+            sort_order: 1.0,
+            parent_uuid: None,
+            review_interval_days: None,
+            review_last_at: None,
+            review_snooze_until: None,
+            is_archived: 0,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: None,
+            version: 1,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.quick = crate::state::QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task(1, "任务一")],
+            projects: vec![project],
+            all: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        state.project_filter = Some(Some(7));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        for step in 0..4 {
+            rt.frame(step as f64 * 0.3);
+        }
+        let (x, project_y) = rt.find("sidebar-active-indicator").expect("项目行指示条");
+        assert!(x < 64.0, "指示条贴侧栏左缘");
+
+        rt.update(|s, _| {
+            s.project_filter = None;
+            s.quick = crate::state::QuickView::Today;
+        });
+        for step in 0..4 {
+            rt.frame(1.2 + step as f64 * 0.3);
+        }
+        let (_, quick_y) = rt.find("sidebar-active-indicator").expect("视图行指示条");
+        assert!(
+            (project_y - quick_y).abs() > 4.0,
+            "跨 section 应换位：project_y={project_y} quick_y={quick_y}"
+        );
+    }
 }

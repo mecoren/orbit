@@ -380,14 +380,60 @@ pub fn checkbox<S: 'static>(
         .radius(RADIUS)
         .center()
         .border(2.0, if checked { p.muted } else { ring })
-        .press_scale(0.92)
         .on_press(on_press);
     if checked {
         r = r
             .fill(p.muted)
             .child(icon(&icons::CHECK, 12.0).color(p.card()));
+    } else {
+        // Argus：未勾选是 card 面 + 优先级描边，悬停描边转强调色（无点击缩放）。
+        r = r.fill(p.card()).hover_border(p.accent);
     }
     r
+}
+
+/// 标准动作钮（Argus `.btn`）：32 高 / px12 / 13px；主钮强调色底白字，
+/// 次钮 control 底 + 1px stroke + 底缘 control_edge。设置/弹层共用同一档。
+pub fn action_button<S: 'static>(
+    p: &Palette,
+    key: impl Into<String>,
+    label: &'static str,
+    primary: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let (bg, fg, hover, press) = if primary {
+        (
+            p.accent,
+            p.on_accent,
+            mix(p.accent, Color::WHITE, 0.08),
+            Color { a: 0.9, ..p.accent },
+        )
+    } else {
+        (p.control, p.ink, p.control_hover, p.press)
+    };
+    let mut button = el()
+        .key(key.into())
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .h(CONTROL_HEIGHT)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(bg)
+        .border(1.0, if primary { NONE } else { p.stroke })
+        .hover(hover)
+        .press(press)
+        .on_press(on_press);
+    if !primary {
+        button = button.border_sides([0.0, 0.0, 1.0, 0.0], p.control_edge);
+    }
+    button.child(
+        text(label)
+            .font(crate::theme::style(crate::theme::TEXT_UI))
+            .color(fg),
+    )
 }
 
 /// 行内元信息图标 + 文本（11px faint，gap 2）。

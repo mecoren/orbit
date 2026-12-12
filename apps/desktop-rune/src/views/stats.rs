@@ -437,8 +437,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .unwrap_or_default();
                     *counts.entry(key).or_insert(0) += 1;
                 }
-                *s.stats_heat_cache.borrow_mut() =
-                    (s.rows_gen, heat_start, heat_end, counts);
+                *s.stats_heat_cache.borrow_mut() = (s.rows_gen, heat_start, heat_end, counts);
             }
             s.stats_heat_cache.borrow().3.clone()
         }

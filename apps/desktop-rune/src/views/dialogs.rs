@@ -768,32 +768,7 @@ fn action_button(
     primary: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
-        .role("button")
-        .label(label)
-        .help(label)
-        .focusable(true)
-        .h(26.0)
-        .px(SPACE_MD)
-        .center()
-        .radius(RADIUS)
-        .fill(if primary { p.accent } else { p.control })
-        .border(if primary { 0.0 } else { 1.0 }, p.stroke)
-        .hover(if primary {
-            Color {
-                a: 0.88,
-                ..p.accent
-            }
-        } else {
-            p.control_hover
-        })
-        .press(p.press)
-        .on_press(on_press)
-        .child(
-            text(label)
-                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                .color(if primary { p.on_accent } else { p.muted }),
-        )
+    widgets::action_button(p, key, label, primary, on_press)
 }
 
 /// 项目回顾中心：待回顾项目 + 已回顾/暂缓/周期三动作（不做批量）。

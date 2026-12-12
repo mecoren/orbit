@@ -461,7 +461,7 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
         let id = toast.id;
         let task_id = toast.task_id;
         let (kind_icon, kind_color) = match toast.kind {
-            crate::state::ToastKind::Success => (&icons::CIRCLE_CHECK, p.ok),
+            crate::state::ToastKind::Success => (&icons::CIRCLE_CHECK, p.accent),
             crate::state::ToastKind::Error => (&icons::TRIANGLE_ALERT, p.danger),
             crate::state::ToastKind::Info => (&icons::INFO, p.accent),
         };
@@ -1025,6 +1025,11 @@ fn titlebar(
     insets: rune::ChromeInsets,
     search_width: f32,
 ) -> El {
+    let (viewport_w, _) = cx.window_size();
+    let sync_configured = s
+        .settings_data
+        .as_ref()
+        .is_some_and(|data| data.sync_config.is_some());
     let theme_icon = match s.theme_mode {
         ThemeMode::System => &icons::MONITOR,
         ThemeMode::Light => &icons::SUN,
@@ -1129,17 +1134,29 @@ fn titlebar(
             row()
                 .key("titlebar-actions")
                 .gap(2.0)
-                .pr(insets.trailing.max(SPACE_XS))
+                .pr(insets.trailing.max(SPACE_XS) + 3.0 * CAPTION_BUTTON_WIDTH)
                 .center_y()
                 .child(widgets::toolbar_icon_button(
                     p,
                     "sync",
                     &icons::CLOUD,
-                    "同步",
-                    false,
+                    if sync_configured {
+                        "立即同步"
+                    } else {
+                        "配置同步"
+                    },
+                    sync_configured,
                     |s: &mut State| {
-                        s.page = Page::Settings;
-                        s.settings_section = 2;
+                        if s.settings_data
+                            .as_ref()
+                            .and_then(|data| data.sync_config.as_ref())
+                            .is_some()
+                        {
+                            s.run_sync_now();
+                        } else {
+                            s.page = Page::Settings;
+                            s.settings_section = 5;
+                        }
                     },
                 ))
                 .child(widgets::toolbar_icon_button(
@@ -1187,8 +1204,18 @@ fn titlebar(
                         s.sidebar_collapsed = !s.sidebar_collapsed;
                         state::save_prefs(s);
                     },
-                ))
-                // Argus 自绘窗控：46×32，居中于 48 标题带；拖拽区仍由标题栏其余部分承担。
+                )),
+        )
+        // 窗控组：贴右上角、顶对齐 32 高，下方 16px 保留拖拽带。
+        .child(
+            row()
+                .key("caption-group")
+                .no_window_drag()
+                .absolute(
+                    viewport_w - 3.0 * CAPTION_BUTTON_WIDTH - insets.trailing,
+                    0.0,
+                )
+                .h(CAPTION_BUTTON_HEIGHT)
                 .child(caption_button(
                     p,
                     "caption-min",
@@ -1239,6 +1266,14 @@ fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
         )
 }
 
+/// Windows 标准关闭钮红（Argus/GPUI caption 固定值，不随主题 danger 变）。
+const CAPTION_CLOSE_RED: Color = Color {
+    r: 196.0 / 255.0,
+    g: 43.0 / 255.0,
+    b: 28.0 / 255.0,
+    a: 1.0,
+};
+
 /// 自绘窗控按钮：46×32、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
 fn caption_button(
     p: &Palette,
@@ -1263,15 +1298,12 @@ fn caption_button(
         // 常驻 ink（暗色白/亮色黑）；悬停红底时组色转 on_danger（白/深棕）。
         button = button
             .hover_group()
-            .hover(Color {
-                a: 0.90,
-                ..p.danger
-            })
+            .hover(CAPTION_CLOSE_RED)
             .press(Color {
-                a: 0.75,
-                ..p.danger
+                a: 0.90,
+                ..CAPTION_CLOSE_RED
             })
-            .child(icon(ic, ICON_MD).color(p.ink).group_color(p.on_danger));
+            .child(icon(ic, ICON_MD).color(p.ink).group_color(Color::WHITE));
     } else {
         button = button
             .hover(p.hover)
@@ -1345,6 +1377,18 @@ fn shell_body(s: &State, p: &Palette, dark: bool) -> El {
     }
 }
 
+/// 活动行布局观察：跨 section 指示条按窗口 y 弹簧移动（只挂当前活动行）。
+fn observe_sidebar_active(mut e: El, active: bool) -> El {
+    if active {
+        e = e.on_layout(|s: &mut State, rect: [f32; 4]| {
+            if s.sidebar_active_rect.get() != Some(rect) {
+                s.sidebar_active_rect.set(Some(rect));
+            }
+        });
+    }
+    e
+}
+
 fn sidebar(s: &State, p: &Palette) -> El {
     let counts = |q: QuickView| -> i64 {
         let Some(snap) = &s.snapshot else {
@@ -1369,41 +1413,28 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .pt(SPACE_MD)
         .pb(SPACE_MD);
     views = views.child(widgets::nav_section::<State>(p, "视图", None));
-    // Argus 选中指示条跨行滑移：视图区行几何固定（分组头 28 + 行 36 + gap 2），
-    // 由单一绝对条按活动行 y 弹簧移动（250ms）；行内不再各画一条。
+    // 跨 section 单条指示条在侧栏根统一绘制（见 sidebar 末尾）；这里只记录几何。
     let quick_active = if s.page == Page::Todo && s.project_filter.is_none() {
         QuickView::ALL.iter().position(|q| *q == s.quick)
     } else {
         None
     };
     let review_active = quick_active.is_none() && s.review_open;
-    if let Some(index) = quick_active.or(review_active.then_some(QuickView::ALL.len())) {
-        let y = SPACE_MD
-            + NAV_SECTION_HEIGHT
-            + SPACE_XXS
-            + index as f32 * (NAV_ROW_HEIGHT + SPACE_XXS)
-            + (NAV_ROW_HEIGHT - 16.0) / 2.0;
-        views = views.child(
-            el().key("sidebar-active-indicator")
-                .absolute(NAV_INSET, y)
-                .size(3.0, 16.0)
-                .radius(1.5)
-                .fill(p.accent)
-                .motion(rune::Spring::new(0.25, 0.0)),
-        );
-    }
     for q in QuickView::ALL {
         let active = quick_active.is_some_and(|index| QuickView::ALL[index] == q);
         let count = counts(q);
-        views = views.child(widgets::nav_row_ex(
-            p,
-            format!("quick-{}", q.key()),
-            quick_icon(q),
-            q.label(),
-            (count > 0).then_some(count),
+        views = views.child(observe_sidebar_active(
+            widgets::nav_row_ex(
+                p,
+                format!("quick-{}", q.key()),
+                quick_icon(q),
+                q.label(),
+                (count > 0).then_some(count),
+                active,
+                false,
+                move |s: &mut State| s.set_quick(q),
+            ),
             active,
-            false,
-            move |s: &mut State| s.set_quick(q),
         ));
     }
     // 项目回顾入口：待回顾项目数即徽标（与 GPUI 侧栏同口径）。
@@ -1412,15 +1443,18 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .as_ref()
         .map(|snap| snap.review_due.len())
         .unwrap_or(0);
-    views = views.child(widgets::nav_row_ex(
-        p,
-        "nav-review",
-        &icons::CLOCK,
-        "回顾",
-        (review_due > 0).then_some(review_due as i64),
+    views = views.child(observe_sidebar_active(
+        widgets::nav_row_ex(
+            p,
+            "nav-review",
+            &icons::CLOCK,
+            "回顾",
+            (review_due > 0).then_some(review_due as i64),
+            review_active,
+            false,
+            |s: &mut State| s.show_review(),
+        ),
         review_active,
-        false,
-        |s: &mut State| s.show_review(),
     ));
 
     let mut projects = col().key("sidebar-projects").w_full().gap(2.0).pt(SPACE_MD);
@@ -1433,31 +1467,17 @@ fn sidebar(s: &State, p: &Palette) -> El {
             .iter()
             .position(|row| s.project_filter == Some(Some(row.id)))
             .or_else(|| (s.project_filter == Some(None)).then_some(rows.len()));
-        if let Some(index) = active_project_index {
-            let y = SPACE_MD
-                + NAV_SECTION_HEIGHT
-                + SPACE_XXS
-                + index as f32 * (PROJECT_ROW_HEIGHT + SPACE_XXS)
-                + (PROJECT_ROW_HEIGHT - 16.0) / 2.0;
-            projects = projects.child(
-                el().key("sidebar-project-indicator")
-                    .absolute(NAV_INSET, y)
-                    .size(3.0, 16.0)
-                    .radius(1.5)
-                    .fill(p.accent)
-                    .motion(rune::Spring::new(0.25, 0.0)),
-            );
-        }
+        let _ = active_project_index;
         for (index, row) in rows.iter().enumerate() {
             let active = s.project_filter == Some(Some(row.id));
-            projects = projects.child(project_row(p, row, active, index, drag_ids.clone()));
+            projects = projects.child(observe_sidebar_active(
+                project_row(p, row, active, index, drag_ids.clone()),
+                active,
+            ));
         }
         let active = s.project_filter == Some(None);
-        projects = projects.child(project_row_plain(
-            p,
-            "未分组",
-            p.faint,
-            snap.ungrouped_undone,
+        projects = projects.child(observe_sidebar_active(
+            project_row_plain(p, "未分组", p.faint, snap.ungrouped_undone, active),
             active,
         ));
         let archived = project_tree(snap, &s.collapsed_projects, true);
@@ -1497,21 +1517,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
         .active_filter
         .as_ref()
         .and_then(|(fid, _, _)| saved_filters.iter().position(|filter| filter.id == *fid));
-    if let Some(index) = active_filter_index {
-        let y = SPACE_MD
-            + NAV_SECTION_HEIGHT
-            + SPACE_XXS
-            + index as f32 * (NAV_ROW_HEIGHT + SPACE_XXS)
-            + (NAV_ROW_HEIGHT - 16.0) / 2.0;
-        filters = filters.child(
-            el().key("sidebar-filter-indicator")
-                .absolute(NAV_INSET, y)
-                .size(3.0, 16.0)
-                .radius(1.5)
-                .fill(p.accent)
-                .motion(rune::Spring::new(0.25, 0.0)),
-        );
-    }
+    let _ = active_filter_index;
     for filter in &saved_filters {
         let id = filter.id;
         let title = filter.name.clone();
@@ -1521,7 +1527,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
             .active_filter
             .as_ref()
             .is_some_and(|(fid, _, _)| *fid == id);
-        filters = filters.child(
+        let filter_row = observe_sidebar_active(
             row()
                 .key(format!("filter-{id}"))
                 .role("button")
@@ -1562,15 +1568,22 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     .grow(1.0)
                     .truncate(),
                 ),
+            active,
         );
+        filters = filters.child(filter_row);
     }
 
-    col()
+    let mut root = col()
         .key("sidebar")
         .w(s.sidebar_width)
         .h_full()
         .fill(p.background)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
+        .on_layout(|s: &mut State, rect: [f32; 4]| {
+            if s.sidebar_root_rect.get() != rect {
+                s.sidebar_root_rect.set(rect);
+            }
+        })
         .child(
             col()
                 .key("sidebar-scroll")
@@ -1626,7 +1639,24 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     s.page == Page::About,
                     |s: &mut State| s.page = Page::About,
                 )),
-        )
+        );
+    // 跨 section 单条选中指示条：视图/项目/筛选器的活动行共用一条，
+    // 换区时按活动行绝对 y 弹簧滑移（250ms），不再「一区消失、另一区出现」。
+    if let Some(rect) = s.sidebar_active_rect.get() {
+        let root_rect = s.sidebar_root_rect.get();
+        let y = (rect[1] - root_rect[1] + (rect[3] - 16.0) / 2.0)
+            .clamp(0.0, (root_rect[3] - 16.0).max(0.0));
+        root = root.child(
+            el().key("sidebar-active-indicator")
+                .absolute(NAV_INSET, y)
+                .size(3.0, 16.0)
+                .radius(1.5)
+                .fill(p.accent)
+                .a11y_hidden()
+                .motion(rune::Spring::new(0.25, 0.0)),
+        );
+    }
+    root
 }
 
 struct SidebarProject {
@@ -2189,12 +2219,6 @@ fn primary_button<S: 'static>(
     name: &'static str,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let black = Color {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 1.0,
-    };
     row()
         .key(key.into())
         .role("button")
@@ -2207,13 +2231,13 @@ fn primary_button<S: 'static>(
         .radius(RADIUS)
         .fill(p.accent)
         // hover 必须换更亮的实色（叠同色等于无反馈）；按下压暗 10%。
-        .hover(theme::mix(p.accent, Color::WHITE, 0.10))
-        .press(theme::mix(p.accent, black, 0.10))
+        .hover(theme::mix(p.accent, Color::WHITE, 0.08))
+        .press(Color { a: 0.9, ..p.accent })
         .on_press(on_press)
         .child(icon(ic, ICON_MD).color(p.on_accent))
         .child(
             text(name)
-                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .font(theme::style(theme::TEXT_UI))
                 .color(p.on_accent),
         )
 }
@@ -2238,12 +2262,8 @@ fn ghost_button<S: 'static>(
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(icon(ic, ICON_MD).color(p.muted))
-        .child(
-            text(name)
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.ink),
-        )
+        .child(icon(ic, ICON_MD).color(p.ink))
+        .child(text(name).font(theme::style(theme::TEXT_UI)).color(p.ink))
 }
 
 fn error_banner(p: &Palette, error: &str) -> El {
