@@ -1260,6 +1260,14 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .on_secondary_press(move |s: &mut State, press, tx| {
                     s.open_filter_menu(id, press, tx)
                 })
+                .child(if active {
+                    el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
+                        .size(3.0, 16.0)
+                        .radius(1.5)
+                        .fill(p.accent)
+                } else {
+                    el()
+                })
                 .child(icon(&icons::FILTER, ICON_MD).color(if active { p.accent } else { p.muted }))
                 .child(
                     text(if broken {
@@ -1569,7 +1577,57 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             ),
         ));
     }
+    rail = rail.child(el().key("rail-sep").w(24.0).h(1.0).my(4.0).fill(p.stroke));
+    rail = rail
+        .child(widgets::icon_button(
+            p,
+            "rail-ungrouped",
+            &icons::INBOX,
+            "未分组",
+            s.page == Page::Todo && s.project_filter == Some(None),
+            |s: &mut State| s.set_project(None),
+        ))
+        .child(widgets::icon_button(
+            p,
+            "rail-review",
+            &icons::FOLDER_SYNC,
+            "回顾",
+            s.review_open,
+            |s: &mut State| s.show_review(),
+        ));
+    if let Some(snapshot) = &s.snapshot {
+        for project in snapshot.projects.iter().take(4) {
+            let id = project.id;
+            let title = project.title.clone();
+            let color = parse_hex(&project.hex_color, p.accent);
+            let active = s.page == Page::Todo && s.project_filter == Some(Some(id));
+            let key = format!("rail-project-{id}");
+            rail = rail.child(
+                el().key(key)
+                    .role("button")
+                    .label(title.clone())
+                    .help(title)
+                    .focusable(true)
+                    .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if active { p.accent_soft() } else { NONE })
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| s.set_project(Some(id)))
+                    .child(icon(&icons::FOLDER, ICON_MD).color(color)),
+            );
+        }
+    }
     rail.child(el().grow(1.0))
+        .child(widgets::icon_button(
+            p,
+            "rail-trash",
+            &icons::TRASH_2,
+            "回收站",
+            s.page == Page::Trash,
+            |s: &mut State| s.open_trash(),
+        ))
         .child(widgets::icon_button(
             p,
             "rail-stats",

@@ -74,6 +74,37 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
         )
 }
 
+/// 右侧全高抽屉根（GPUI `views/create.rs`：560 宽、无边距/无圆角/左侧 1px 描边）。
+pub(crate) fn drawer_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
+    el().key(key)
+        .role("dialog")
+        .modal_trap()
+        .on_escape(move |s: &mut State, _| close(s))
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        )
+        .on_press(close)
+        // 抽屉从标题栏下沿开始：原生 caption 在标题带右侧，全高覆盖会把窗控
+        // 压在抽屉头下面（点不到关闭/最大化）。
+        .child(
+            col().w_full().h_full().pt(TITLE_BAR_HEIGHT).child(
+                row().w_full().grow(1.0).min_h(0.0).justify_end().child(
+                    card.h_full()
+                        .w(560.0)
+                        .border_sides([0.0, 0.0, 0.0, 1.0], p.stroke)
+                        .fill(p.flyout)
+                        .on_press(|_: &mut State| {}),
+                ),
+            ),
+        )
+}
+
 // ── 标签管理 ────────────────────────────────────────────────────────────────
 
 pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
@@ -1080,8 +1111,8 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
 
     let card = col()
         .key("create-drawer-card")
-        .w(620.0)
-        .max_h(700.0)
+        .w(560.0)
+        .h_full()
         .padding(SPACE_XXL)
         .gap(SPACE_LG)
         .child(
@@ -1209,7 +1240,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                     s.submit_create()
                 })),
         );
-    modal_root(p, "create-drawer", State::close_create, card)
+    drawer_root(p, "create-drawer", State::close_create, card)
 }
 
 // ── CSV / ICS 导入 ─────────────────────────────────────────────────────────
