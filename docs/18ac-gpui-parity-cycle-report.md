@@ -40,7 +40,8 @@
 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组 |
 | `node perf-metrics/gpui-parity.mjs` | 两侧共 125 项；Tauri 独有 34（白名单 34）；GPUI 独有 14（白名单 14）；`GPUI_PARITY_OK` |
 | `node scripts/check-geometry.mjs`（release exe 2026-12-12 构建） | OK：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34，退出码 0 |
-| `build_gpui.bat test --test pure_logic` | 97 passed / 0 failed（2.47s） |
+| `build_gpui.bat test --test pure_logic` | 97 passed / 0 failed（2.47s）；本批新增用例后 99 |
+| `node apps/desktop-gpui/scripts/parity-report.mjs` | `PARITY_REPORT_OK（8/8）` |
 
 ## 2. 三路只读审计（2026-12-13）
 
@@ -48,7 +49,64 @@
 > vs 本壳；③ 发版/CI/安装/更新链 vs Tauri 流程与 `docs/18v`。结论在施工前定档，
 > P0/P1 本批闭环，P2 与宿主边界逐项登记。
 
-（审计回传后回填）
+### 2.1 发版/CI/安装/更新链（审计结论 + 复核）
+
+| # | 审计发现 | 复核 | 处置 |
+| --- | --- | --- | --- |
+| R-P0-1 | `release.yml` 以仓库根为 cwd 调 `build-installer.ps1` 并传仓库根相对路径，脚本再相对 `apps/desktop-gpui` 拼接 → 必然找不到 exe | ✅ 复现路径双重前缀 | 已修：job 改 `working-directory: apps/desktop-gpui` 传 `target/...`；脚本兼容绝对 `-OutDir` |
+| R-P0-2 | CI `gpui-shell-unix` 未绿，Release 的 `needs: [audit, ci]` 会挡死构建 | ✅ 18ab §1 已登记 | 宿主边界：需下一次 CI run 的 artifact，本机 WSL 未复现；不伪造通过 |
+| R-P1-3 | `dry_run` 完全跳过 GPUI，文档承诺的预演无法执行 | ✅ | 已修：三平台构建+安装冒烟照跑，仅上传/清单收紧为非 dry_run，产物留 artifact |
+| R-P1-4 | `gpui-macos/linux` 只等 `[audit, ci]`，直接 `gh release upload` 会命中尚未创建的 Release（404） | ✅ | 已修：改 `needs: [audit, ci, desktop]`；护栏测试同步为 2 个 `[audit,ci]` + 3 个 `[audit,ci,desktop]` |
+| R-P1-5 | 「检查更新」读 Tauri `latest.json`，安装读 `latest-gpui.json`，提示与结果会打架 | ✅ | 已修：统一 `updater::check_available`；`Ok(None)` 显示已是最新；gpui-parity 白名单同步移除 |
+| R-P1-6 | Windows 发版构建直接 `cargo build`，绕过 `build_gpui.bat` 的 vcvars/Perl/TEMP/OpenSSL 口径 | ✅ | 已修：改 `build_gpui.bat build --release --locked` |
+| R-P1-7 | NSIS 缺运行中进程检测；覆盖安装会在 File 步骤失败 | ✅ | 已修：安装/卸载前等待旧进程（静默 10s 后 taskkill，交互重试/取消）；AUMID 快捷方式与 `/DELETEAPPDATA` 不引入（见 §4 边界） |
+| R-P1-8 | 更新安装失败只写日志；macOS 先删备份再启动、Linux 无回滚 | ✅ | 已修：失败回传 UI；macOS `open` 失败删除新包并还原备份；Linux 移出旧包→落位→拉起，任一步失败回滚 |
+| R-P2-9 | 18v/08/README 的 job 数、清单键数、版本清单与代码漂移 | ✅ | 已修：七 job、三平台六键、三处 Cargo.toml/三个 lock、GPUI 构建命令 |
+| R-P2-10 | `SHA256SUMS` 可能漏 GPUI 资产；公钥无交叉断言 | ✅ | sums 已改为等 `publish-gpui-manifest`；公钥同值由 `parity-report.mjs` 每 CI 断言 |
+
+### 2.2 Argus 原语/布局/交互差距
+
+| # | 档 | 差距（审计结论） | 处置 |
+| --- | --- | --- | --- |
+| A-P1-1 | P1 | 命令面板/全局搜索 ↑↓ 高亮不滚入可视区（列表无 ScrollHandle） | 已修：`ScrollHandle` + 分组头索引折算（`a2e07738`） |
+| A-P1-2 | P1 | 命令面板/搜索/快捷键帮助无焦点圈定与 Dialog 语义；根层 Esc 不含命令面板 | 已修：`Role::Dialog` + `focus_trap`；帮助打开即转移焦点（`a2e07738`） |
+| A-P1-3 | P1 | 日期选择器日历仅鼠标可点 | 已修：方向键/Home/End/Enter + 跨月翻月（`a2e07738`） |
+| A-P1-4 | P1 | 表头提示"双击自动调整"实际重置默认宽 | 已修：按内容测量 fit（前 200 行，夹 min/max）（`a2e07738`） |
+| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | 登记：89 处 `row_frame` 调用点，整页视觉重构另立批次 |
+| A-P2-6 | P2 | 快捷键帮助卡 `max_h(560)` 无滚动，内容多/大字号溢出 | 已修：正文 body 限高滚动（`a2e07738`） |
+| A-P2-7 | P2 | 帮助/评论/项目编辑弹层存在感动效不完整 | 登记：与确认弹层动效统一时整批处理 |
+| A-P2-8 | P2 | 标题栏缺 Argus 第 4 个「窗口置顶」钮 | 登记：gpui-pre 无 keep-on-top 公开 API，不能只画钮不实现 |
+| A-P2-9 | P2 | 分段控件纯图标项无 tooltip；缺换页 epoch 复位 | 登记 |
+| A-P2-10 | P2 | Toggle 未吞事件冒泡、开/关文案硬编码 | 登记：调用方自行挂 `on_click` 的 API 形态需先重构，避免吞掉开关自身动作 |
+| A-P2-11 | P2 | 占位文案未走 faint 自绘占位；聚焦底线位置偏移 | 登记：61 处 `InputState::new().placeholder` 调用点 |
+| A-P2-12 | P2 | 通用勾选框视觉与 Argus（18×18 accent 实底白勾）不符 | 登记：需先与 Tauri 列表勾选框规格共识，改动跨全部截图场景 |
+| A-P2-13 | P2 | 缺不定量（扫掠）进度条 | 登记：当前无消费方 |
+| A-P2-14 | P2 | 表格列只有菜单，缺 Argus 列对话框（分组/拖拽/草稿） | 登记：信息架构取 Tauri，Tauri 亦无该对话框 |
+| A-P2-15 | P2 | Select 缺 compact/superseded/relisted/again 变体 | 登记：现调用点无需求 |
+
+审计另列但**不入本轮清单**（Tauri 亦无，或属独立特性域）：快捷键录制器、列表键入即搜索/
+Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
+
+### 2.3 Tauri 功能面差距
+
+> 命令面口径：Tauri `invoke_handler` 186 条（32 模块），GPUI 主路径均有等价入口；
+> **P0 = 0**。以下只列审计确认的 P1/P2 残余。
+
+| # | 档 | 差距（审计结论） | 处置 |
+| --- | --- | --- | --- |
+| F-P1-1 | P1 | GPUI 无文件日志/panic hook/crash.log，打包后诊断日志卡永远空目录 | 已修：`logging.rs`（app_log.log 4MB×5 + crash.log 1MB×2）（`c0127314`） |
+| F-P1-2 | P1 | 冲突载荷损坏时仍允许「恢复」，可把无法校验版本写回 | 已修：`conflict_payload_broken` 禁展开/恢复，仅可忽略 + 用例（`c0127314`） |
+| F-P2-3 | P2 | 启动无空闲自动维护（WAL/附件/日志长期累积） | 已修：启动 15s 后 `db_maintenance_routine`（不 VACUUM）（`186b101e`） |
+| F-P2-4 | P2 | 快速添加/新建抽屉提醒缺「截止时/提前 1h·30m·15m」相对档 | 登记：详情已有同档，快加入口另批对齐 |
+| F-P2-5 | P2 | 「未分组」虚拟项不可拖拽排序/不持久化 | 登记：侧栏拖拽体系扩展 |
+| F-P2-6 | P2 | 日志清单按文件名排序、无上限、无修改时间 | 已修：mtime 倒序 + 20 条上限 + 时间列（`c0127314`） |
+| F-P2-7 | P2 | CSV/ICS 先整份读入内存再校验上限 | 已修：stat 预检（`c0127314`） |
+| F-P2-8 | P2 | settings.json 单文件损坏会重置 device_id（云同步身份） | 已修：坏档抢救 32 位 hex device_id + `.json.corrupt` 留档 + 用例（`c0127314`） |
+| F-P2-9 | P2 | 单实例无首实例卡死看门狗/心跳留痕 | 登记：依赖跨进程探针，另行设计 |
+| F-P2-10 | P2 | 恢复预览不显示备份来源设备 | 已修：来源设备（device_name + id 前缀）（`c0127314`） |
+| F-P2-11 | P2 | 标题栏同步悬浮无上次/下次时间 | 登记：需把同步账本时间戳接入壳层状态 |
+| F-P2-12 | P2 | DEV 测试数据播种 UI 缺失 | 登记：DEV-only，release 无影响 |
+| F-P2-13 | P2 | 暗色模式未关闭 Mica（Tauri 亮开暗关） | 已修：主题切换同步窗口背景（`186b101e`） |
 
 ## 3. 阶段计划
 
@@ -63,11 +121,46 @@
 
 ## 4. 落地记录
 
-（施工中回填）
+| 批次 | 提交 | 内容 | 验证 |
+| --- | --- | --- | --- |
+| C0 | `fb028934` | 本文件 §0–§3、基线、文档索引 | check 0 / pure_logic 97 / geometry 0 |
+| C3 | `34f2a233` | `parity-report.mjs`（7 项）+ CI perf-gate 接线 | 本机 `PARITY_REPORT_OK（7/7）` |
+| C4 发布链 | `0eee0e29` | 发版 P0/P1 修复（§2.1） | check 0 / clippy 0 / fmt 0 / NSIS 复编 14,169,605 B / release-workflow 4 passed / parity OK |
+| C4 文档 | `bfd1b03c` | 18v/08/README 漂移修正（§2.1 R-P2-9） | 文档核对 |
+| C5 数据安全 | `c0127314` | 文件日志/崩溃留痕、冲突损坏保护、CSV 预检、设置容错、备份来源设备（§2.3 F-P1/P2） | check 0 / clippy 0 / fmt 0 / pure_logic 99 |
+| C5 交互 | `a2e07738` | 列表键盘滚动、弹层 Dialog/焦点、日期键盘、表头 fit（§2.2 A-P1） | check 0 / clippy 0 / fmt 0 |
+| C5 维护 | `186b101e` | 启动空闲维护、暗色关 Mica、parity 白名单（§2.3 F-P2-3/13） | check 0 / fmt 0 / parity 126 项 OK |
+| C5 修正 | `5f5390af` | 日志轮转先释放句柄（Windows 不允许 rename 打开中的文件） | check 0 / clippy 0 / fmt 0 |
+
+边界（本轮刻意不做）：
+- NSIS 快捷方式 AUMID：需 Tauri 的 WinShell/COM 插件，Standalone NSIS 无可移植原语；
+  运行期 `aumid.rs` 已设置进程 AUMID，任务栏分组与通知不受影响。
+- 卸载 `/DELETEAPPDATA`：GPUI 与 Tauri 共用 `%APPDATA%\cn.wait.orbit` 用户数据；
+  给静默卸载器增加递归删除开关的风险高于收益，维持「卸载只删 `$INSTDIR`」。
 
 ## 5. 终验证据
 
-（终验后回填）
+终验 HEAD `5f5390af`（release 构建于 06:04；`cargo fmt --check` 覆盖最终源码）。
+
+| 项 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0 |
+| `clippy --lib -D warnings` | 退出码 0 |
+| `cargo fmt --check` | 退出码 0 |
+| `pure_logic` ×2 | **99 passed / 0 failed**（1.13s / 1.08s；新增冲突载荷与设备标识抢救用例） |
+| `gpui-parity` | 两侧共 126 项；Tauri 独有 33（白名单 33）；GPUI 独有 13（白名单 13） |
+| `parity-report` | `PARITY_REPORT_OK（8/8）` |
+| `audit-unbounded --gate` | 命中 0 处 / 0 组 |
+| release | `target/release/orbit-gpui.exe` **60,747,776 B**（sha256 前 16 `27a02d4638ed033f`），`build_gpui.bat build --release --locked` exit 0 |
+| geometry ×2 | OK：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34 |
+| 截图 | **63/63 ok** → `docs/screenshots/gpui/2026-12-13-final`（2264×1468，150% DPI） |
+| 20k 性能 ×3 | 首帧 275 / 266 / 304 ms（中位 **275**）；稳态 WS 103.1 / 92.8 / 95.2 MB；render p95 0.49 / 0.53 / 0.45 ms；空闲 CPU 0.156 / 0.016 / 0 s per 5s |
+| 100k 性能 ×2 | 首帧 250 / 242 ms；WS 155.0 / 154.7 MB；private 173.9 / 173.2 MB；render p95 0.40 / 0.39 ms |
+| 安装包 | `Orbit-GPUI_0.1.4_x64-setup.exe` **14,258,965 B**（INSTALLER_OK） |
+
+口径说明：50k 数据集本轮未重建（seed 单次约 20–40 分钟），以 20k（275ms/≤103MB）与
+100k（242ms/155MB）两端夹逼；100k 首帧与 18ab 温暖档 372ms 同档偏好，内存与 18ab
+155.0–161.7MB 持平略低。
 
 ## 6. 宿主边界（不宣称完成）
 

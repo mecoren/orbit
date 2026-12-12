@@ -25,6 +25,29 @@
 
 ## [Unreleased]
 
+### 修复与交付：GPUI 对标检查与第 28 轮收口（apps/desktop-gpui，2026-12-13）
+
+- **发版链（P0/P1）**：修复 Windows 安装包构建命令的相对路径被二次拼接（GPUI 发版必然
+  失败）；`dry_run` 不再跳过 GPUI，三平台照常构建+安装冒烟、仅上传/清单收紧；macOS/Linux
+  发布作业改等 `desktop` 先建 Release（消除上传 404 竞态）；Windows 发版构建回走
+  `build_gpui.bat`；`SHA256SUMS` 收尾等待 GPUI 清单。
+- **应用内更新**：检查与安装统一读 `latest-gpui.json`（此前检查读 Tauri `latest.json`，
+  会「提示有新版本、点安装却说已最新」）；安装启动失败回传 UI；macOS/Linux 替换失败
+  自动回滚旧版本；NSIS 安装/卸载前等待（静默 10s 后结束）运行中的旧进程。
+- **诊断与崩溃留痕**：启动即写 `logs/app_log.log`（4MB×5 轮转）并安装 panic hook 写
+  `logs/crash.log`（1MB×2），与 Tauri 壳同口径；设置页日志清单按修改时间倒序、上限 20 条。
+- **数据安全**：同步冲突载荷损坏时禁止展开/恢复（仅可忽略）；设置 JSON 损坏时抢救
+  device_id 并留档 `.json.corrupt`（云同步身份不再被静默重置）；CSV/ICS 导入先按 stat
+  体积预检；恢复预览显示备份来源设备。
+- **交互对齐 Argus**：命令面板/全局搜索 ↑↓ 高亮自动滚入可视区；命令面板/搜索/快捷键
+  帮助补 Dialog 语义与焦点陷阱，帮助正文限高滚动；日期选择器支持方向键/Home/End/Enter；
+  表头双击按内容自适应列宽（兑现「自动调整」提示）。
+- **维护与动效**：启动 15s 后投后台常规维护（WAL/附件 GC/日志 TTL，不 VACUUM）；
+  主题切暗色时关闭 Mica（Tauri `use-mica-effect` 同口径）。
+- **对齐度校验机制**：新增 `apps/desktop-gpui/scripts/parity-report.mjs`（版本单一源 /
+  CI 双平台 job / 三平台发布与安装冒烟 / NSIS 卸载保留数据 / 更新清单与公钥同源 /
+  清单平台键与 updater 查找键 / 跨壳能力），接入 CI perf-gate，8 项全绿。
+
 ### 修复与交付：GPUI P2 残余清零（apps/desktop-gpui，2026-12-13）
 
 - **IME 组合守卫**：9 处 `PressEnter` 提交点（每日容量/快速添加/主密码/详情标题/新建项目/
