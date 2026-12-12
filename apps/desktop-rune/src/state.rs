@@ -753,6 +753,10 @@ pub struct State {
     pub settings_section: u8,
     /// 关于页四页签：0 应用信息 / 1 更新日志 / 2 开源许可 / 3 开源组件。
     pub about_tab: u8,
+    /// 更新检查/下载状态（关于页「检查更新」；清单 `latest-rune.json`）。
+    pub update_checking: bool,
+    pub update_downloading: bool,
+    pub update_available: Option<crate::updater::DesktopUpdate>,
     pub palette_open: bool,
     /// `?` 快捷键手册弹层。
     pub shortcut_help_open: bool,
@@ -990,6 +994,9 @@ impl Default for State {
             table_resizing: None,
             settings_section: 0,
             about_tab: 0,
+            update_checking: false,
+            update_downloading: false,
+            update_available: None,
             palette_open: false,
             shortcut_help_open: false,
             palette_query: TextEdit::new(""),
@@ -3997,6 +4004,42 @@ impl State {
         });
     }
 
+    // ── 关于页：更新检查 / 下载安装（Rune 独立清单 latest-rune.json） ────────
+
+    /// 「检查更新」：只在用户点按时发一次请求（不轮询）。
+    pub fn check_update(&mut self) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_available = None;
+        self.settings_message = Some((true, "正在检查更新…".to_string()));
+        self.spawn(
+            async move { Msg::UpdateChecked(Box::new(crate::updater::check_available().await)) },
+        );
+    }
+
+    /// 「下载并安装」：下载 → 验签 → 写临时包 → 启动 `/UPDATE` → 退出本进程。
+    pub fn install_update(&mut self) {
+        if self.update_downloading {
+            return;
+        }
+        let Some(update) = self.update_available.clone() else {
+            // 未先检查：按「检查 → 下载」一把跑（按钮仍只在有更新时出现）。
+            self.check_update();
+            return;
+        };
+        self.update_downloading = true;
+        self.settings_message = Some((true, format!("正在下载 v{} 更新包…", update.version)));
+        self.spawn(async move {
+            let result = crate::updater::download_and_verify(&update).await;
+            Msg::UpdateDownloaded(Box::new(match result {
+                Ok(bytes) => Ok((bytes, update.version)),
+                Err(error) => Err(error),
+            }))
+        });
+    }
+
     // ── 数据分区：云备份 / 自动备份调度 ─────────────────────────────────────
 
     pub fn refresh_cloud_backups(&mut self) {
@@ -6676,6 +6719,48 @@ impl State {
             }
             Msg::Toast(message, kind) => {
                 self.push_toast(message, None, kind, 3.0);
+            }
+            Msg::UpdateChecked(result) => {
+                self.update_checking = false;
+                match *result {
+                    Ok(Some(update)) => {
+                        let version = update.version.clone();
+                        self.update_available = Some(update);
+                        self.settings_message =
+                            Some((true, format!("发现新版本 v{version}，可下载并安装")));
+                    }
+                    Ok(None) => {
+                        self.update_available = None;
+                        self.settings_message = Some((
+                            true,
+                            format!("已是最新版本（v{}）", crate::updater::CURRENT_VERSION),
+                        ));
+                    }
+                    Err(error) => {
+                        self.update_available = None;
+                        self.settings_message = Some((false, format!("检查更新失败：{error}")));
+                    }
+                }
+            }
+            Msg::UpdateDownloaded(result) => {
+                self.update_downloading = false;
+                match *result {
+                    Ok((bytes, version)) => {
+                        self.settings_message =
+                            Some((true, format!("下载完成（v{version}），正在启动安装程序…")));
+                        // 先让 UI 画出提示帧，再写临时包 + 启动 `/UPDATE` 并退出。
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(800));
+                            match crate::updater::install_and_exit(&bytes, &version) {
+                                Ok(()) => std::process::exit(0),
+                                Err(error) => log::error!("install update failed: {error}"),
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        self.settings_message = Some((false, format!("更新失败：{error}")));
+                    }
+                }
             }
             Msg::AttachmentImage { hash, image } => {
                 self.attachment_thumbs.insert(hash, image);

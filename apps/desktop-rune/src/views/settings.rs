@@ -2625,10 +2625,42 @@ fn about_card(s: &State, p: &Palette) -> El {
                 "数据目录",
                 Some(info_text(p, "与 Tauri / GPUI 壳共用".to_string())),
             ));
+            // 应用内更新：清单 latest-rune.json → 下载 → minisign 验签 → `/UPDATE` → 退出。
+            if let Some(update) = &s.update_available {
+                let desc = match &update.notes {
+                    Some(notes) if !notes.trim().is_empty() => {
+                        format!("v{} · {}", update.version, notes.trim())
+                    }
+                    _ => format!("v{} · 下载后自动校验签名并安装", update.version),
+                };
+                rows.push(action_row(
+                    p,
+                    "发现新版本",
+                    desc,
+                    if s.update_downloading {
+                        "下载中…"
+                    } else {
+                        "下载并安装"
+                    },
+                    |s: &mut State| s.install_update(),
+                ));
+            } else {
+                rows.push(action_row(
+                    p,
+                    "检查更新",
+                    if s.update_checking {
+                        "正在检查…".to_string()
+                    } else {
+                        format!("应用内检查最新版本（当前 v{}）", env!("CARGO_PKG_VERSION"))
+                    },
+                    "检查",
+                    |s: &mut State| s.check_update(),
+                ));
+            }
             rows.push(action_row_tx(
                 p,
-                "检查更新",
-                "打开发布页（应用内签名更新链仍由 Tauri 壳承担）",
+                "发布页",
+                "GitHub Releases（手动下载 / 查看全部版本）",
                 "打开",
                 |_s: &mut State, tx: &mut rune::Tx| {
                     let _ = tx.open_url("https://github.com/mecoren/orbit/releases");

@@ -184,6 +184,10 @@ pub enum Msg {
         message: String,
         snapshot: Option<Box<Snapshot>>,
     },
+    /// 更新检查完成（`Ok(None)` = 已是最新版本）。
+    UpdateChecked(Box<Result<Option<crate::updater::DesktopUpdate>, String>>),
+    /// 更新包下载 + 验签完成（字节 + 版本；安装由状态层拉起）。
+    UpdateDownloaded(Box<Result<(Vec<u8>, String), String>>),
     /// 全局搜索结果（带查询代次，丢弃过期响应）。
     Search {
         generation: u64,
