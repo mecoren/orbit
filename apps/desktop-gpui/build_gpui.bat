@@ -16,6 +16,14 @@ for /d %%d in ("%~dp0target\debug\build\openssl-sys-*") do (
     set "OPENSSL_DIR=%%~d\out\openssl-build\install"
   )
 )
+rem 新版 cargo 把 openssl-sys 构建目录改成 `openssl-sys\<hash>`（无连字符）；
+rem 不扫这一层的话 debug 已编好的 OpenSSL 不会被 release 复用，白等约 20 分钟。
+for /d %%d in ("%~dp0target\debug\build\openssl-sys\*") do (
+  if exist "%%~d\out\openssl-build\install\lib\libssl.lib" (
+    set "OPENSSL_NO_VENDOR=1"
+    set "OPENSSL_DIR=%%~d\out\openssl-build\install"
+  )
+)
 rem Project-local target dir: the machine-wide CARGO_TARGET_DIR (C:\wt) is shared
 rem with other checkouts and serializes builds behind their directory lock.
 set "CARGO_TARGET_DIR=%~dp0target"
