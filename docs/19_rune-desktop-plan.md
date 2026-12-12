@@ -1283,10 +1283,10 @@ P2 17）、性能 20 项（P0 4 / P1 6 / P2 10）。本轮关闭如下；未关�
 | `pnpm bump:check` / release-consistency | 15 行 `VERSION_SYNC_OK: 0.1.4`；vitest `release-consistency` 10 passed |
 | `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（功能 112 项、白名单 47+9；流程 17 项全 ok）；故意移除 Rune 签名保留 → 退出码 1（负例实测） |
 | 内存门禁 | `node perf-metrics/audit-unbounded.mjs --gate` 命中 0 / 拦停 0 |
-| release 构建 | `cargo build --release --features tooling --offline` 0；`orbit-rune.exe` **78,809,088 B**（2026-12-13 06:40） |
-| 20k 首帧 | **62.73 / 71.82 / 71.99 / 92.41 / 130.80 ms**（中位 **71.82 ms**，≤400ms）；870–889 instances / 1466–1470 layout nodes |
-| 50k 首帧 | **263.32 / 288.70 / 305.75 ms**（暖机中位 **288.70 ms**，≤400ms）；895 instances。冷 I/O 首跑 838.66 / 932.33 ms 单列（页缓存冷，与历史同口径） |
-| 20k 滚动 | 240 帧（150 次滚轮/3s）；p50 **0.594 ms**、p95 **0.846 ms**、p99 12.29 ms；at-rest forced cpu p50 0.593 / p95 **0.837 ms**；超预算 1/239 |
+| release 构建 | `cargo build --release --features tooling --offline` 0；`orbit-rune.exe` **78,809,088 B**（2026-12-13 07:23，rebase `origin/main` 后重跑，整合 GPUI 18ac 对 core 的改动） |
+| 20k 首帧 | **58.97 / 147.20 ms**（中位 **103.09 ms**，≤400ms）；870 instances / 1466 layout nodes。早前同 pin 样本 62.73–130.80ms 同档 |
+| 50k 首帧 | **311.27 ms** 暖机（≤400ms）；876 instances。冷 I/O 首跑 670.56 ms 单列（页缓存冷，与历史同口径） |
+| 20k 滚动 | 240 帧（150 次滚轮/3s）；p50 **0.322 ms**、p95 **0.495 ms**、p99 10.87 ms；at-rest forced cpu p50 0.319 / p95 **0.494 ms**；超预算 **0/239** |
 | 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r10-list.png`（窗控/侧栏指示条）、`r10-settings.png`（统一动作钮/开关）、`r10-board.png`（列顶对齐）、`r10-agenda.png`（虚拟议程顶对齐）、`r10-20k-*.png`、`r10-20k-scroll.png`、`r10-50k-*.png` |
 
 #### 20.5.3 口径说明
@@ -1296,8 +1296,12 @@ P2 17）、性能 20 项（P0 4 / P1 6 / P2 10）。本轮关闭如下；未关�
   §20.1 同流程单独立项。
 - **本地镜像**：`.cargo/local.toml` 已指到 `ea50a8f` checkout，后续本机编译与 lock
   同源；CI/干净机器按 `Cargo.toml` git rev 解析。
-- **性能样本**：R9 的 20k/50k 数字产生于旧 rev/本地镜像，已作废；本节数字必须在
-  新 pin 的 release 产物上复采。
+- **性能样本**：R9 的 20k/50k 数字产生于旧 rev/本地镜像，已作废；本节数字必须
+  在新 pin 的 release 产物上复采。终验在 `git rebase origin/main`（整合 GPUI 18ac
+  对 `orbit-core` 的改动）后从 HEAD 重建并复采，静态/测试/性能全量重跑。
+- **本机构建口径**：release 复用 debug 预编译的 OpenSSL（`OPENSSL_NO_VENDOR=1` +
+  `OPENSSL_DIR`，仓库既有口径，避免本机 vendored 重建），链接的 OpenSSL 与 vendored
+  同源同版本；CI 与 release.yml 按 vendored 构建，不走该环境变量。
 
 ### 20.6 R10 登记未做（不静默，排下一批）
 
