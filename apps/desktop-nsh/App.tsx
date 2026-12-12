@@ -1,0 +1,114 @@
+// Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全量走 nsh-miuix。
+import { mount, Text, View, windowSize } from "nsh";
+import { Window } from "nsh/desktop";
+import { ProgressIndicator, Scaffold, ThemeScope } from "nsh-miuix";
+import { NewProjectDialog, NewTaskDialog } from "./app/dialogs";
+import { DetailPanel } from "./app/detail";
+import {
+  ensureBoot,
+  layout,
+  phase,
+  selectedTaskId,
+  view,
+} from "./app/store";
+import {
+  NewTaskFab,
+  Sidebar,
+  TaskList,
+  Titlebar,
+  ToastHost,
+  ViewHeader,
+} from "./app/ui";
+import {
+  BoardView,
+  CalendarView,
+  MatrixView,
+  TableView,
+} from "./app/more_views";
+import { BootErrorScreen, SettingsView, StatsView, TrashView, UnlockScreen } from "./app/views";
+
+function Content() {
+  const narrowDetail = () => windowSize().width < 760 && selectedTaskId() != null;
+  return (
+    <View class="flex-1 min-h-0 flex-row">
+      <If when={!narrowDetail()}>
+      <View class="flex-1 min-h-0 flex-col">
+        <ViewHeader />
+        <If when={view() === "settings"}>
+          <SettingsView />
+        </If>
+        <If when={view() === "stats"}>
+          <StatsView />
+        </If>
+        <If when={view() === "trash"}>
+          <TrashView />
+        </If>
+        <If when={view() !== "settings" && view() !== "stats" && view() !== "trash"}>
+          <If when={layout() === "list"}>
+            <TaskList />
+          </If>
+          <If when={layout() === "table"}>
+            <TableView />
+          </If>
+          <If when={layout() === "board"}>
+            <BoardView />
+          </If>
+          <If when={layout() === "calendar"}>
+            <CalendarView />
+          </If>
+          <If when={layout() === "matrix"}>
+            <MatrixView />
+          </If>
+        </If>
+      </View>
+      </If>
+      <If when={selectedTaskId() != null}>
+        <DetailPanel />
+      </If>
+    </View>
+  );
+}
+
+function App() {
+  ensureBoot();
+  return (
+    <ThemeScope class="w-full h-full flex-1 min-h-0 flex-col bg-background" surface>
+      <Titlebar />
+
+      <If when={phase() === "booting"}>
+        <View class="flex-1 items-center justify-center gap-[10px]">
+          <ProgressIndicator variant="infinite" />
+          <Text class="text-[12px] text-muted-foreground">正在打开 Orbit 数据库…</Text>
+        </View>
+      </If>
+
+      <If when={phase() === "unlock"}>
+        <UnlockScreen />
+      </If>
+
+      <If when={phase() === "error"}>
+        <BootErrorScreen />
+      </If>
+
+      <If when={phase() === "ready"}>
+        <Scaffold
+          showNavigationRail
+          navigationRail={<Sidebar />}
+          floatingActionButton={<NewTaskFab />}
+          snackbar={<ToastHost />}
+        >
+          <Content />
+        </Scaffold>
+      </If>
+
+      <NewTaskDialog />
+      <NewProjectDialog />
+    </ThemeScope>
+  );
+}
+
+mount(() => (
+  <Window id="main">
+    <App />
+  </Window>
+));

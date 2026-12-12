@@ -1,0 +1,36 @@
+{
+  "name": "Orbit",
+  "id": "cn.wait.orbit.nsh",
+  "version": "0.1.4",
+  "build": 1,
+  "dependencies": {
+    "orbit-native": {
+      "path": "ext/orbit-native"
+    },
+    "nsh-miuix": "^0.1.5"
+  },
+  "entry": "App.tsx",
+  "icon": "assets/icon.png",
+  "theme": "./themes/miuix.json",
+  "nsh": ">=0.9",
+  "appearance": "system",
+  "window": {
+    "title": "Orbit",
+    "defaultSize": {
+      "width": 1280,
+      "height": 832
+    },
+    "minSize": {
+      "width": 900,
+      "height": 600
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 48,
+      "controlsOffset": {
+        "x": 0,
+        "y": 8
+      }
+    }
+  }
+}
