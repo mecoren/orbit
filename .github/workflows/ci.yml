@@ -116,7 +116,14 @@ jobs:
       # 功能段与 gpui-parity 同判据；流程段检查版本清单 / release 作业 / 安装包 /
       # 文档登记四条链是否齐备。见 docs/19 §19。
       - name: 跨壳能力与流程对标审计（Tauri ↔ Rune）
-        run: node perf-metrics/rune-parity.mjs
+        run: node perf-metrics/rune-parity.mjs --report rune-parity-report.md
+
+      - name: 上传对标报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rune-parity-report
+          path: rune-parity-report.md
 
       # 开源组件归属：core 的 data.rs 是桌面/移动「关于 → 开源组件」页的唯一数据源。
       # 新增依赖忘登记不会让任何测试变红，只会让许可证归属静默缺项（2026-11-25 盘查：
@@ -312,6 +319,39 @@ jobs:
           path: apps/desktop-gpui/ui-behavior.log
           if-no-files-found: ignore
 
+
+  # Rune 壳是独立 workspace（包 orbit-rune，不进根 workspace）：单独编译/静态检查/
+  # 单元测试。目录级 rust-toolchain.toml 锁 1.99.1；vendored OpenSSL 在
+  # windows-latest 用 runner 自带 Strawberry Perl 构建。发版另有 release.yml
+  # 的三平台作业，本 job 只守日常回归（见 docs/19 §19/§20）。
+  rune-shell:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/desktop-rune
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-rune
+
+      - name: 编译检查（bins + examples + tests）
+        run: cargo check --all-targets
+
+      - name: rustfmt
+        run: cargo fmt --check
+
+      - name: clippy（-D warnings）
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: 单元测试
+        run: cargo test --lib
 
   flutter-mobile:
     runs-on: ubuntu-latest

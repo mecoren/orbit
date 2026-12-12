@@ -997,6 +997,11 @@ jobs:
                 # Tauri latest.json 的收尾清理一起删（两个 job 可能并发）。
                 echo "保留 GPUI 签名资产 ${aname}（供 latest-gpui.json 使用）"
                 ;;
+              Orbit-Rune_*.sig)
+                # Rune 独立清单由 publish-rune-manifest 读取该签名；同理保留，
+                # 否则并发/重跑时清单合成会因签名资产缺失而 404。
+                echo "保留 Rune 签名资产 ${aname}（供 latest-rune.json 使用）"
+                ;;
               *.sig)
                 if gh api -X DELETE "${API}/releases/assets/${ASSET_ID[$aname]}" >/dev/null; then
                   echo "已清理签名资产 ${aname}"

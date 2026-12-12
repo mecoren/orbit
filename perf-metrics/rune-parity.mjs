@@ -20,7 +20,15 @@
  * 退出码：0 = 无白名单外的单侧能力且流程齐备；1 = 发现差异/白名单过时/流程缺项；
  * 2 = 源文件缺失。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -182,7 +190,12 @@ for (const key of RUNE_ONLY.keys()) {
 }
 
 const shared = [...tauri.keys()].filter((key) => rune.has(key)).length;
-console.log(
+const reportLines = [];
+const out = (line) => {
+  console.log(line);
+  reportLines.push(line);
+};
+out(
   `功能对标：两侧共 ${shared} 项；Tauri 独有 ${tauriOnly.length}（白名单 ${TAURI_ONLY.size}）` +
     `；Rune 独有 ${runeOnly.length}（白名单 ${RUNE_ONLY.size}）`,
 );
@@ -255,13 +268,43 @@ const flowChecks = [
     file: "apps/desktop-rune/src/updater.rs",
     needle: 'DEFAULT_MANIFEST: &str = "latest-rune.json"',
   },
+  {
+    label: "release.yml 清理保留 Rune 签名资产",
+    file: ".github/workflows/release.yml",
+    needle: "Orbit-Rune_*.sig",
+  },
+  {
+    label: "latest-rune 含 NSIS 平台键",
+    file: ".github/workflows/release.yml",
+    needle: '"windows-x86_64-nsis"',
+  },
+  {
+    label: "latest-rune 含 macOS 平台键",
+    file: ".github/workflows/release.yml",
+    needle: '"darwin-aarch64-app"',
+  },
+  {
+    label: "latest-rune 含 AppImage 平台键",
+    file: ".github/workflows/release.yml",
+    needle: '"linux-x86_64-appimage"',
+  },
+  {
+    label: "updater 平台键覆盖 NSIS",
+    file: "apps/desktop-rune/src/updater.rs",
+    needle: '"windows-x86_64-nsis"',
+  },
+  {
+    label: "CI 含 Rune 编译/测试作业",
+    file: ".github/workflows/ci.yml",
+    needle: "rune-shell:",
+  },
 ];
 
-console.log("流程对标：");
+out("流程对标：");
 for (const check of flowChecks) {
   const text = readIfExists(check.file);
   const ok = text !== null && (check.needle === undefined || text.includes(check.needle));
-  console.log(`  ${ok ? "ok  " : "FAIL"} ${check.label}（${check.file}）`);
+  out(`  ${ok ? "ok  " : "FAIL"} ${check.label}（${check.file}）`);
   if (!ok) problems.push(`流程缺项：${check.label}（${check.file}）`);
 }
 
@@ -272,4 +315,31 @@ if (problems.length > 0) {
   );
   process.exit(1);
 }
-console.log("RUNE_PARITY_OK");
+out("RUNE_PARITY_OK");
+
+// 对标报告落盘：`--report <path>` 写 Markdown；CI 自动进 Job Summary 并存 artifact。
+const stamp = new Date().toISOString();
+const markdown = [
+  "# Rune 对标检查报告",
+  "",
+  `- 生成时间：${stamp}`,
+  "- 入口：`node perf-metrics/rune-parity.mjs`（CI perf-gate 同一入口）",
+  "",
+  "```text",
+  ...reportLines,
+  "```",
+  "",
+].join(String.fromCharCode(10));
+const reportIndex = process.argv.indexOf("--report");
+if (reportIndex >= 0 && process.argv[reportIndex + 1]) {
+  const target = path.resolve(ROOT, process.argv[reportIndex + 1]);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, markdown);
+  console.log(`报告已写入 ${target}`);
+}
+if (process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(
+    process.env.GITHUB_STEP_SUMMARY,
+    markdown + String.fromCharCode(10),
+  );
+}
