@@ -131,6 +131,7 @@ node perf-metrics/memory3.mjs --record         # 回写 baselines.json#desktopEx
 node perf-metrics/mobile-bridge-audit.mjs      # 禁止新增「整文件 List<int> 跨桥」的桥接口
 node perf-metrics/bridge-parity.mjs            # 桌面 Tauri 命令 vs 移动 FRB 函数：禁止单端能力未登记
 node perf-metrics/gpui-parity.mjs              # Tauri 桌面壳 vs GPUI 桌面壳的 core API 差集：禁止单壳能力未登记
+node perf-metrics/rune-parity.mjs              # Tauri vs Rune：core API 差集 + 发版链路（版本清单/三平台作业/安装包/文档）齐备
 node perf-metrics/oss-parity.mjs --gate        # 开源组件清单 vs 真实直接依赖：新增依赖忘登记即拦停
 
 # 发版（详见 docs/08_发布与更新流程.md）
@@ -138,7 +139,7 @@ pnpm bump 0.2.0           # 升版：写源 + 同步七处清单 + 四个 Cargo.
 pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 ```
 
-- CI（`.github/workflows/ci.yml`）六 job：web（typecheck+vitest+build+e2e）/ rust-core（`cargo check --workspace --all-targets` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace --tests`）/ desktop-shell（嵌套 workspace 的 `cargo check --all-targets`，不含 fmt/clippy）/ gpui-shell（Windows：`cargo check --all-targets` + fmt + `clippy --lib -- -D warnings` + `test --test pure_logic`）/ flutter-mobile（FRB codegen 一致性 + analyze + test）/ perf-gate（无界审计 + 内存增长曲线 + 桥接口整包审计 + 双端桥一致性 + 开源组件清单 + 有设备时的帧耗时）。提交前本地跑通同等检查：`pnpm lint:rust` 对齐 rust-core 口径（只含 clippy，**不含 fmt**），`pnpm lint:rust:all` 才是「两 workspace fmt+clippy」全量口径（桌面壳既有 rustfmt/clippy 漂移，见下；GPUI 独立 workspace 走 `apps/desktop-gpui/build_gpui.bat`）。
+- CI（`.github/workflows/ci.yml`）六 job：web（typecheck+vitest+build+e2e）/ rust-core（`cargo check --workspace --all-targets` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace --tests`）/ desktop-shell（嵌套 workspace 的 `cargo check --all-targets`，不含 fmt/clippy）/ gpui-shell（Windows：`cargo check --all-targets` + fmt + `clippy --lib -- -D warnings` + `test --test pure_logic`）/ flutter-mobile（FRB codegen 一致性 + analyze + test）/ perf-gate（无界审计 + 内存增长曲线 + 桥接口整包审计 + 双端桥一致性 + 跨壳一致性 Tauri↔GPUI/Rune + 开源组件清单 + 有设备时的帧耗时）。提交前本地跑通同等检查：`pnpm lint:rust` 对齐 rust-core 口径（只含 clippy，**不含 fmt**），`pnpm lint:rust:all` 才是「两 workspace fmt+clippy」全量口径（桌面壳既有 rustfmt/clippy 漂移，见下；GPUI 独立 workspace 走 `apps/desktop-gpui/build_gpui.bat`）。
 - rust-core 用 `--tests` 而非 `--lib` 的原因：`--lib` 口径下整份 `tests/` 都不执行，12 个集成测试文件（迁移链、备份流式、GC、取消、拼音索引台账守卫 `search_index_guard` 等）长期不在 CI，守卫翻红无人发现。`--tests` 同时覆盖库内单测与全部集成用例；`sync_fault_matrix` 自带零依赖假服务（`tests/common`，std `TcpListener` 内存假 WebDAV/S3），干净机器必全绿，是 F22 条件头上线、F23 分片协议的**唯一网络级证据**，已包含在该步骤内（含 9MiB 分片用例约 4.5 分钟），不再单独点名重复执行。「要真 WebDAV 的 m4_sync_e2e」带 `#[ignore]` 自动跳过，仍是本机口径的已知非回归失败；桌面壳（嵌套 workspace）不属根 workspace 且 clippy 有 21 处既有 `doc_lazy_continuation`，暂不入 CI。夹具的请求行解析必须容忍 origin-form 与 absolute-form 两种形态（本机常驻 `HTTP_PROXY` 时 reqwest 发后者）。
 - e2e/Playwright 专用端口 **5273**（非 vite 默认 5173，防撞其他项目 dev server）；strictPort 双保险。内存门禁端口 **5275**（`growth-curve` 自起 dist 静态服务）。
 

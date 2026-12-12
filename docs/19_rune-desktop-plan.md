@@ -1083,3 +1083,29 @@ Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d
 - **对标报告口径**：脚本一次输出两段——① 功能：Tauri 命令体调到的 core API vs Rune
   源码里的同域调用差集（白名单逐条写「为什么单侧」）；② 流程：版本清单/发布作业/
   安装包脚本/文档登记是否存在。CI 与本地同一入口，报告即检查输出。
+
+### 19.3 R9-4 对标校验机制（2026-12-13）
+
+`perf-metrics/rune-parity.mjs` 单入口输出两段报告，已接入 CI `perf-gate`：
+
+- **功能对标**：Tauri 命令体调到的 `xxx_api::fn` vs Rune 源码同域调用，取差集；
+  47 项 Tauri 独有（全量快照/详情包/事件流/同步装配差异）与 9 项 Rune 独有
+  （备份预览/连接测试 noop 等）逐条写明白名单理由；
+- **流程对标**：bump 清单、发版护栏测试、release 三平台作业、latest-rune 合成、
+  audit lock 覆盖、安装包脚本、docs/08 登记、壳层默认清单 8 类 14 项全部 `ok`。
+
+验证：`node perf-metrics/rune-parity.mjs` → `RUNE_PARITY_OK`（退出码 0）；
+白名单为空时同一脚本对 52/9 项差异全部报红（退出码 1），拦停能力已实测。
+
+### 19.4 R9-3 功能长尾交付（2026-12-13）
+
+- 项目侧栏拖拽：`logic::plan_project_drop`（同级重排/横向嵌套/提升、拒绝拖入自身
+  子树）+ 逐项 `sort_order` 落库；4 条纯逻辑用例；
+- 子任务行内重命名（Enter 提交 / Esc 取消，`update_todo_subtask`）；
+- 规划今天排程偏好（工作/午休 HH:MM、粒度 15/30/60、默认时长 15/30/45/60、含逾期），
+  保存后立即按新偏好重排；
+- 通知分区「今日摘要预览」（`digest_summary` + `summary_body`）；日历设置「更新三年」
+  节假日（`fetch_holiday_range`）；
+- 详情面板 `Ctrl+V` 粘贴剪贴板图片（PNG 字节走 `add_task_attachment`，内容寻址）；
+- 侧栏项目/筛选器选中条改绝对弹簧条（视图区同款 3×16 / 250ms；归档行保留行内条）。
+- 测试：70 → **78 passed**。
