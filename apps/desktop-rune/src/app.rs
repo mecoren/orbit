@@ -1093,8 +1093,10 @@ fn caption_button(
         .fill(NONE)
         .no_window_drag()
         .on_press(on_press);
-    button = if close {
-        button
+    if close {
+        // 常驻 ink（暗色白/亮色黑）；悬停红底时组色转 on_danger（白/深棕）。
+        button = button
+            .hover_group()
             .hover(Color {
                 a: 0.90,
                 ..p.danger
@@ -1103,10 +1105,14 @@ fn caption_button(
                 a: 0.75,
                 ..p.danger
             })
+            .child(icon(ic, ICON_MD).color(p.ink).group_color(p.on_danger));
     } else {
-        button.hover(p.hover).press(p.press)
-    };
-    button.child(icon(ic, ICON_MD).color(if close { p.on_danger } else { p.muted }))
+        button = button
+            .hover(p.hover)
+            .press(p.press)
+            .child(icon(ic, ICON_MD).color(p.muted));
+    }
+    button
 }
 
 fn brand(s: &State, p: &Palette) -> El {
