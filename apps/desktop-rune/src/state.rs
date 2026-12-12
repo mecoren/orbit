@@ -584,6 +584,8 @@ pub struct State {
     pub timeline_drag: Option<TimelineDrag>,
     /// 议程拍平缓存（日头 + 任务；按行表代际/日历月份失效）。
     pub agenda_cache: std::cell::RefCell<(u64, i32, Vec<AgendaEntry>)>,
+    /// 日历按日分桶缓存（月/周/年/右栏共用；按行表代际 + 日期口径失效）。
+    pub by_day_cache: std::cell::RefCell<(u64, u8, std::collections::HashMap<i64, Vec<usize>>)>,
     /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格）：自绘滚动拇指的几何来源。
     pub list_visible: (usize, usize),
     pub table_visible: (usize, usize),
@@ -883,6 +885,11 @@ impl Default for State {
             timeline_scroll: 0.0,
             timeline_drag: None,
             agenda_cache: std::cell::RefCell::new((u64::MAX, i32::MIN, Vec::new())),
+            by_day_cache: std::cell::RefCell::new((
+                u64::MAX,
+                u8::MAX,
+                std::collections::HashMap::new(),
+            )),
             list_visible: (0, 0),
             table_visible: (0, 0),
             virtual_thumb_drag: None,

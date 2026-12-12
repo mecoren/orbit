@@ -17,7 +17,23 @@ pub fn render(s: &State, p: &Palette) -> El {
         ("紧急不重要", true, false, p.warn),
         ("不紧急不重要", false, false, p.muted),
     ];
-    let visible = s.visible_task_indices();
+    // 一次遍历分四桶（此前每个象限各扫一遍可见集，4×50k）。
+    let mut buckets: [Vec<usize>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for &idx in s.visible_task_indices() {
+        let task = &s.task_refs[idx];
+        if task.done {
+            continue;
+        }
+        let urgent = task.due.is_some_and(|d| d < today_end);
+        let important = task.priority >= 3;
+        let slot = match (urgent, important) {
+            (true, true) => 0,
+            (false, true) => 1,
+            (true, false) => 2,
+            (false, false) => 3,
+        };
+        buckets[slot].push(idx);
+    }
     let mut grid = col()
         .key("matrix-grid")
         .w_full()
@@ -29,18 +45,8 @@ pub fn render(s: &State, p: &Palette) -> El {
             .w_full()
             .gap(SPACE_TEN);
         for &slot in &[pair, pair + 1] {
-            let (label, urgent, important, color) = quadrants[slot];
-            let items: Vec<usize> = visible
-                .iter()
-                .copied()
-                .filter(|idx| !s.task_refs[*idx].done)
-                .filter(|idx| {
-                    let task = &s.task_refs[*idx];
-                    let is_urgent = task.due.is_some_and(|d| d < today_end);
-                    let is_important = task.priority >= 3;
-                    is_urgent == urgent && is_important == important
-                })
-                .collect();
+            let (label, _urgent, _important, color) = quadrants[slot];
+            let items = &buckets[slot];
             let mut rows = col().key("matrix-rows").w_full().gap(2.0);
             for idx in items.iter().take(80) {
                 let task = &s.task_refs[*idx];

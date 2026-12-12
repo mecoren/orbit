@@ -3,7 +3,7 @@
 //! 彻底删除是唯一物理 DELETE 路径（ADR 0005 延迟提交边界）。
 
 use chrono::{Local, TimeZone};
-use rune::{El, col, el, row, text};
+use rune::{El, GrowthSpec, col, el, row, text};
 
 use crate::state::State;
 use crate::theme::{self, Palette};
@@ -19,73 +19,24 @@ pub fn render(s: &State, p: &Palette) -> El {
         .map(|data| data.trash_retention_days)
         .unwrap_or(30)
         .max(1);
-    let mut rows = col().key("trash-rows").w_full();
-    for (i, task) in s.trash.iter().enumerate() {
-        let id = task.id;
-        let deleted = task
-            .deleted_at
-            .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-            .map(|d| d.format("%m-%d %H:%M").to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let purge_label = if s.purge_confirm == Some(id) {
-            "确认彻底删除"
-        } else {
-            "彻底删除"
-        };
-        rows = rows.child(
-            row()
-                .key(format!("trash-{id}"))
-                .w_full()
-                .h(ROW_HEIGHT)
-                .px(SPACE_LG)
-                .gap(SPACE_MD)
-                .center_y()
-                .border_sides(
-                    if i + 1 == s.trash.len() {
-                        [0.0; 4]
-                    } else {
-                        [0.0, 0.0, 1.0, 0.0]
-                    },
-                    p.stroke,
-                )
-                .child(
-                    text(task.title.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink)
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(
-                    text(format!("{deleted} · {retention} 天后清理"))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(action(
-                    p,
-                    format!("restore-{id}"),
-                    "恢复",
-                    move |s: &mut State| {
-                        s.purge_confirm = None;
-                        s.restore_trash(id);
-                    },
-                ))
-                .child(action_danger(
-                    p,
-                    format!("purge-{id}"),
-                    purge_label,
-                    move |s: &mut State| {
-                        if s.purge_confirm == Some(id) {
-                            s.purge_confirm = None;
-                            s.trash_confirm = false;
-                            s.purge_trash(id);
-                        } else {
-                            s.purge_confirm = Some(id);
-                            s.trash_confirm = false;
-                        }
-                    },
-                )),
-        );
-    }
+    // 虚拟行：回收站可能积压数千行，只挂可见窗（行高 30）。
+    let p_copy = *p;
+    let rows = col()
+        .key("trash-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            s.trash.len(),
+            ROW_HEIGHT,
+            |s: &State, i| {
+                s.trash
+                    .get(i)
+                    .map(|task| format!("trash-{}", task.id).into())
+                    .unwrap_or("trash-row".into())
+            },
+            move |s: &State, i| trash_row(s, &p_copy, i, retention),
+        )
+        .virtual_rows_version(trash_version(s));
 
     let header = row()
         .key("trash-header")
@@ -153,6 +104,79 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .child(rows)
                 }),
         )
+}
+
+fn trash_version(s: &State) -> u64 {
+    let first = s.trash.first().map(|task| task.id).unwrap_or(0);
+    (s.trash.len() as u64) ^ ((first as u64) << 32)
+}
+
+fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
+    let Some(task) = s.trash.get(i) else {
+        return el();
+    };
+    let id = task.id;
+    let deleted = task
+        .deleted_at
+        .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+        .map(|d| d.format("%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "—".to_string());
+    let purge_label = if s.purge_confirm == Some(id) {
+        "确认彻底删除"
+    } else {
+        "彻底删除"
+    };
+    row()
+        .key(format!("trash-{id}"))
+        .w_full()
+        .h(ROW_HEIGHT)
+        .px(SPACE_LG)
+        .gap(SPACE_MD)
+        .center_y()
+        .border_sides(
+            if i + 1 == s.trash.len() {
+                [0.0; 4]
+            } else {
+                [0.0, 0.0, 1.0, 0.0]
+            },
+            p.stroke,
+        )
+        .child(
+            text(&task.title)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.ink)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(format!("{deleted} · {retention} 天后清理"))
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        )
+        .child(action(
+            p,
+            format!("restore-{id}"),
+            "恢复",
+            move |s: &mut State| {
+                s.purge_confirm = None;
+                s.restore_trash(id);
+            },
+        ))
+        .child(action_danger(
+            p,
+            format!("purge-{id}"),
+            purge_label,
+            move |s: &mut State| {
+                if s.purge_confirm == Some(id) {
+                    s.purge_confirm = None;
+                    s.trash_confirm = false;
+                    s.purge_trash(id);
+                } else {
+                    s.purge_confirm = Some(id);
+                    s.trash_confirm = false;
+                }
+            },
+        ))
 }
 
 fn action(

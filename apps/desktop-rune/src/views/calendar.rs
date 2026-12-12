@@ -1119,21 +1119,30 @@ fn weekday_names(week_start: u8) -> [&'static str; 7] {
     }
 }
 
-fn tasks_by_day(s: &State) -> std::collections::HashMap<i64, Vec<usize>> {
-    let mut by_day: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
+/// 可见任务按本地日界分桶；月/周/年/右栏共用一份缓存（切日期口径才重算）。
+fn tasks_by_day(s: &State) -> std::cell::Ref<'_, std::collections::HashMap<i64, Vec<usize>>> {
     let field = s.calendar_date_field;
-    for &idx in s.visible_task_indices() {
-        let day = if field == 1 {
-            s.task_refs[idx].start
-        } else {
-            s.task_refs[idx].due
-        };
-        let Some(day) = day else {
-            continue;
-        };
-        by_day.entry(logic::day_start(day)).or_default().push(idx);
+    let stale = {
+        let cache = s.by_day_cache.borrow();
+        cache.0 != s.rows_gen || cache.1 != field
+    };
+    if stale {
+        let mut by_day: std::collections::HashMap<i64, Vec<usize>> =
+            std::collections::HashMap::new();
+        for &idx in s.visible_task_indices() {
+            let day = if field == 1 {
+                s.task_refs[idx].start
+            } else {
+                s.task_refs[idx].due
+            };
+            let Some(day) = day else {
+                continue;
+            };
+            by_day.entry(logic::day_start(day)).or_default().push(idx);
+        }
+        *s.by_day_cache.borrow_mut() = (s.rows_gen, field, by_day);
     }
-    by_day
+    std::cell::Ref::map(s.by_day_cache.borrow(), |cache| &cache.2)
 }
 
 fn week_start(date: NaiveDate, week_start: u8) -> NaiveDate {

@@ -14,8 +14,10 @@ use crate::ui::widgets::{self, NONE};
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
     // 表格消费过滤后的可见任务集（不含列表分组折叠，PAR-19）。
-    let indices = s.visible_task_indices().to_vec();
+    // 可见索引只拷一次（Rc 共享给两个闭包），不逐帧 2×50k 复制。
+    let indices: std::rc::Rc<[usize]> = s.visible_task_indices().into();
     let count = indices.len();
+    let key_indices = indices.clone();
     let rows = col()
         .key("table-rows")
         .w_full()
@@ -24,11 +26,8 @@ pub fn render(s: &State, p: &Palette) -> El {
         .virtual_rows(
             count,
             ROW_HEIGHT,
-            {
-                let indices = indices.clone();
-                move |s: &State, i| {
-                    std::borrow::Cow::Owned(format!("t-{}", s.task_refs[indices[i]].id))
-                }
+            move |s: &State, i| {
+                std::borrow::Cow::Owned(format!("t-{}", s.task_refs[key_indices[i]].id))
             },
             move |s: &State, i| table_row(s, indices[i], &palette),
         )
