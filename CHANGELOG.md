@@ -108,6 +108,34 @@ P1 数据安全与 UI / P2 打磨）：
 - **验收**：`nsh check` 0；`nsh test` 4/4（boot / 创建 / 快速添加 / 布局切换）。
 - 未接登记：同步/备份/提醒调度/托盘/通知/自动更新（docs/21 §6）。
 
+### 交付：Rune 桌面壳 R9 发版链路与对标机制（apps/desktop-rune，2026-12-13）
+
+按 [`docs/19`](docs/19_rune-desktop-plan.md) §19 执行：发版流程全面看齐 Tauri/GPUI，
+并建立功能与流程的对标校验机制。
+
+- **发版链路**：`pnpm bump` 纳入 Rune（`Cargo.toml [package]` + `Cargo.lock`
+  `orbit-rune`/`orbit-core`，七处清单 + 四个 lock）；`release-consistency` 测试独立
+  交叉断言；`release.yml` 新增 `rune-windows` / `rune-macos` / `rune-linux` 三平台
+  作业与 `latest-rune.json` 单点合成；安装包由 `build-installer.ps1` +
+  `orbit-rune.nsi` 生成（侧装 `%LOCALAPPDATA%\Orbit Rune`，`-Replace` 覆盖
+  `orbit.exe`），CI 强制 install → `/UPDATE` → uninstall 三段 smoke。
+- **应用内更新**：新增 `updater.rs`（与 GPUI 同语义）：`latest-rune.json` → 下载 →
+  minisign 验签（trusted comment 版本一致）→ NSIS `/UPDATE`（macOS 替换 `.app`、
+  Linux 替换 AppImage）→ 退出本进程；关于页「检查更新 / 下载并安装」接真实链路，
+  发布页保留为兜底；`ORBIT_RUNE_UPDATE_MANIFEST` 可切通道做 A/B。
+- **对标校验机制**：`perf-metrics/rune-parity.mjs` 一次输出两段报告——功能（Tauri
+  命令体 core API vs Rune 同域调用差集，47+9 项白名单逐条写明另一侧由什么覆盖）与
+  流程（版本清单/发版护栏/三平台作业/latest-rune/audit/安装包/文档/默认清单一共
+  14 项）；接入 CI `perf-gate`，本地同一入口。
+- **功能长尾**：项目侧栏拖拽（同级重排 + 横向嵌套/提升、拒绝拖入自身子树、逐项
+  `sort_order` 落库）；子任务行内重命名；规划今天排程偏好（工作/午休时段、粒度、
+  默认时长、含逾期，保存即重排）；通知分区「今日摘要预览」；日历设置「更新三年」
+  节假日；详情面板 `Ctrl+V` 粘贴剪贴板图片（PNG 字节内容寻址入库）；侧栏项目/
+  筛选器选中条改绝对弹簧条。
+- 测试 70 → **78 passed**；登记余项：`TaskRef` 标题去克隆（性能微优化，20k 首帧
+  仍 <60ms）与侧栏「跨 section 连续滑移」（视图/项目/筛选器各自已有绝对弹簧条，
+  跨区连续变形未做），见 docs/19 §19.5。
+
 ### 交付：Rune 桌面壳 R8 增量对齐（apps/desktop-rune，2026-12-12）
 
 按 [`docs/19`](docs/19_rune-desktop-plan.md) §18 关闭 R7 登记未做项：

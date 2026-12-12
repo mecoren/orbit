@@ -1109,3 +1109,32 @@ Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d
 - 详情面板 `Ctrl+V` 粘贴剪贴板图片（PNG 字节走 `add_task_attachment`，内容寻址）；
 - 侧栏项目/筛选器选中条改绝对弹簧条（视图区同款 3×16 / 250ms；归档行保留行内条）。
 - 测试：70 → **78 passed**。
+
+### 19.5 R9 终验证据（2026-12-13）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0 ×2（R9 起始与终验） |
+| `cargo clippy --all-targets -- -D warnings` | 0（离线 patch 注入 `.cargo/config.toml` 后跑，跑完还原；`--config` 标志不会被 clippy 子进程继承，2026-12-13 踩坑记录） |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **78 passed / 0 failed ×2**（R8 70 → +8：项目拖拽 4、HH:MM 2、更新 3 等） |
+| `pnpm bump:check` | `VERSION_SYNC_OK: 0.1.4`（15 行：七处清单 + 四个 lock 全 ok） |
+| 发版护栏测试 | `vitest release-consistency.test.ts` 10 passed（含 Rune Cargo.toml/lock 交叉断言） |
+| 对标脚本 | `node perf-metrics/rune-parity.mjs` → `RUNE_PARITY_OK`（功能 112 项、白名单 47+9；流程 14 项全 ok） |
+| release 构建 | `cargo build --release --features tooling` 0；`orbit-rune.exe` **70,864,896 B**（01:14 终版） |
+| Windows 安装包 | `Orbit-Rune_0.1.4_x64-setup.exe` **18,497,683 B**；install/`/UPDATE`/uninstall smoke 本机被宿主拦截（同 18w 记录），CI runner 执行三段硬门禁 |
+| 20k 首帧（终版 exe） | **170.62 / 54.70 ms**（首次冷 I/O / 预热）；889 instances / 1089 layout nodes（≤400ms） |
+| 20k 滚动（150 次滚轮同帧注入） | 240 帧；at-rest forced cpu p50 **0.594 ms**、p95 **0.810 ms**（≤2ms）；1 帧动画 8.131ms；超预算 0/239 |
+| 50k 首帧 | **265.60 / 250.92 ms**；895 instances / 1309 layout nodes（虚拟窗，可开可滚） |
+| 视觉证据（本机留存，gitignore） | `docs/screenshots/rune/r9-list.png`、`r9-projects.png`（项目指示条）、`r9-calendar.png`（月历+右栏+口径）、`r9-about.png`（四页签+检查更新）、`r9-settings-notify.png`（摘要预览）、`r9-plan-day.png`（排程偏好）、`r9-20k-1/2.png`、`r9-20k-scroll.png`、`r9-50k-1/2.png` |
+
+**R9.5 登记余项（不静默）**
+
+| 项 | 原因/后续 |
+| --- | --- |
+| 侧栏「跨 section 连续滑移」 | 视图/项目/筛选器三区各自已有绝对弹簧条（3×16 / 250ms，行几何公式与视图区同源）；从项目行切到筛选器行时是「一区收起、另一区出现」，不是同一条跨区内连续变形。真正连续需按 `on_layout` 采集三区行绝对 y + 滚动偏移，排下一批单独立项。 |
+| `TaskRef` 标题去克隆 | 行内元信息已避免文本克隆；`title` 仍是 String 拷贝。去掉它要改 `build_rows` 从 snapshot 取文本并调整虚拟行生命周期，属性能余项（20k 首帧 54.7ms，未构成瓶颈）。 |
+
+**收口结论**：R9-O 全绿，§18.4 的「附件粘贴」「侧栏指示条（分区级）」已交付，
+「跨 section 连续滑移」「TaskRef 去克隆」按上表登记；用户新增的发版流程与对标机制两项
+硬要求均落地并有可复算证据。

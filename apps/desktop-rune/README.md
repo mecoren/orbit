@@ -190,3 +190,20 @@ src/views/       列表 / 表格 / 看板 / 日历 / 详情 / 设置 / 统计 / 
   「36 点轨道 + 90° 亮弧」；图片附件 22×22 缩略图 + 820×600 lightbox（Esc/遮罩关闭，
   `ImageCache` 内容寻址解码）。
 - **登记未做**：docs/19 §18.4（侧栏跨 section 滑移、附件粘贴、TaskRef 去克隆）。
+
+## 功能面与发版（R9 增量，2026-12-13）
+
+- **发版链路**：`pnpm bump` 同步 Rune `Cargo.toml [package]` 与 `Cargo.lock`；
+  `release.yml` 三平台作业（Windows NSIS / macOS `.app.tar.gz` / Linux AppImage）+
+  `latest-rune.json` 单点合成；安装包 `scripts/build-installer.ps1` + `installer/orbit-rune.nsi`
+  （侧装 `Orbit Rune`，`-Replace` 覆盖 `orbit.exe`），CI 跑 install → `/UPDATE` →
+  uninstall smoke。通道说明见 [`docs/08`](../../docs/08_发布与更新流程.md) §3.4。
+- **应用内更新**：关于页「检查更新 → 下载并安装」，清单 `latest-rune.json`，minisign
+  验签（与 Tauri/GPUI 同一把公钥），NSIS `/UPDATE` 静默升级后退出本进程；
+  构建期 `ORBIT_RUNE_UPDATE_MANIFEST=latest-gpui.json` 可切 GPUI 通道做 A/B。
+- **对标校验**：`node perf-metrics/rune-parity.mjs` 输出功能（core API 差集白名单）
+  与流程（版本/发布/安装包/文档 14 项）两段报告，已接入 CI `perf-gate`。
+- **功能长尾**：项目侧栏拖拽（同级重排/嵌套/提升）、子任务行内重命名、规划今天
+  排程偏好（工作/午休/粒度/默认时长/含逾期）、今日摘要预览、三年节假日预取、
+  详情 `Ctrl+V` 粘贴图片、项目/筛选器选中条绝对弹簧条。
+- **登记余项**：`TaskRef` 标题去克隆（性能微优化，见 docs/19 §19.5）。
