@@ -37,7 +37,7 @@ pub fn init(data_dir: &Path) {
         return;
     };
     let writer = TeeWriter {
-        file,
+        file: Some(file),
         dir,
         written: 0,
     };
@@ -48,7 +48,7 @@ pub fn init(data_dir: &Path) {
 
 /// 同时写 stderr 与 `app_log.log`，超过上限就地轮转。
 struct TeeWriter {
-    file: std::fs::File,
+    file: Option<std::fs::File>,
     dir: PathBuf,
     written: u64,
 }
@@ -57,20 +57,29 @@ impl std::io::Write for TeeWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let _ = std::io::stderr().write_all(buf);
         if self.written + buf.len() as u64 > LOG_MAX_BYTES {
+            // Windows 不允许 rename 一个仍打开的文件：先释放句柄再轮转。
+            self.file.take();
             rotate_if_needed(&self.dir, LOG_KEEP);
-            if let Ok(file) = open_append(&self.dir.join("app_log.log")) {
-                self.file = file;
-                self.written = 0;
-            }
+            self.file = open_append(&self.dir.join("app_log.log")).ok();
+            self.written = 0;
         }
-        let written = self.file.write(buf)?;
-        self.written += written as u64;
-        Ok(written)
+        match self.file.as_mut() {
+            Some(file) => {
+                let written = file.write(buf)?;
+                self.written += written as u64;
+                Ok(written)
+            }
+            // 目录突然不可写：已写 stderr，返回成功避免 env_logger 把日志丢弃。
+            None => Ok(buf.len()),
+        }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         let _ = std::io::stderr().flush();
-        self.file.flush()
+        if let Some(file) = self.file.as_mut() {
+            file.flush()?;
+        }
+        Ok(())
     }
 }
 
