@@ -445,6 +445,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                 .checked(active)
                 .h(24.0)
                 .grow(1.0)
+                .min_w(0.0)
                 .center()
                 .radius(RADIUS)
                 .fill(if active { p.accent } else { p.control })
@@ -477,6 +478,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                     .checked(active)
                     .h(24.0)
                     .grow(1.0)
+                    .min_w(0.0)
                     .center()
                     .radius(RADIUS)
                     .fill(if active { p.accent_soft() } else { p.control })
@@ -510,20 +512,24 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
         );
         if s.repeat_draft_month_mode == 1 {
             let nth_index = (s.repeat_draft_nth_week.clamp(1, 6) - 1) as usize;
-            editor = editor.child(widgets::segmented(
-                p,
-                "repeat-nth",
-                &[
-                    "第 1 个",
-                    "第 2 个",
-                    "第 3 个",
-                    "第 4 个",
-                    "第 5 个",
-                    "最后一个",
-                ],
-                nth_index,
-                |s: &mut State, index| s.set_repeat_nth_week(index as i32 + 1),
-            ));
+            // 面板内宽约 300：短标签「第 一 … 第 五 / 第 最后」，6 档才能完整可见。
+            editor = editor.child(
+                row()
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(
+                        text("第")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    )
+                    .child(widgets::segmented(
+                        p,
+                        "repeat-nth",
+                        &["一", "二", "三", "四", "五", "最后"],
+                        nth_index,
+                        |s: &mut State, index| s.set_repeat_nth_week(index as i32 + 1),
+                    )),
+            );
         }
     }
     if mode != 0 {
