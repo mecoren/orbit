@@ -13,7 +13,6 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
-use rune_kit::ScrollBar as _;
 
 /// 与 `color_palette` 前 12 色同源（标签不提供自由取色）。
 pub const SWATCHES: [(&str, &str); 12] = [
@@ -242,7 +241,6 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(240.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(list),
         );
     if let Some(message) = &editor.message {
@@ -550,7 +548,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
         .max_h(360.0)
         .gap(SPACE_SM)
         .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
         .child(text_field(
             p,
             kit,
@@ -688,7 +685,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(160.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(list),
         )
         .child(form)
@@ -741,7 +737,6 @@ fn condition_row(p: &Palette, label: &'static str, control: El) -> El {
                 .min_w(0.0)
                 .gap(SPACE_XS)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(control),
         )
 }
@@ -903,7 +898,6 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                 .w_full()
                 .max_h(540.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(list),
         );
     modal_root(p, "review-center", State::close_review, card)
@@ -1398,7 +1392,6 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .max_h(320.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(body),
         )
         .child(
@@ -1439,8 +1432,7 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
         .w_full()
         .gap(2.0)
         .max_h(360.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p));
+        .scroll(rune::ScrollSpec::default());
     if labels.is_empty() {
         list = list.child(
             text("还没有标签")

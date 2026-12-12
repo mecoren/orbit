@@ -14,7 +14,6 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
 use crate::views;
-use rune_kit::ScrollBar as _;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
@@ -882,7 +881,6 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                             .w_full()
                             .max_h(390.0)
                             .scroll(rune::ScrollSpec::default())
-                            .scroll_bar_styled(widgets::scroll_style(p))
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
                             .child(rows),
@@ -981,7 +979,6 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             .w_full()
                             .max_h(360.0)
                             .scroll(rune::ScrollSpec::default())
-                            .scroll_bar_styled(widgets::scroll_style(p))
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
                             .child(list),
@@ -1590,7 +1587,6 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(views)
                 .child(projects)
                 .child(filters),
@@ -2386,7 +2382,6 @@ fn shortcut_help_modal(p: &Palette) -> El {
                     .w_full()
                     .max_h(420.0)
                     .scroll(rune::ScrollSpec::default())
-                    .scroll_bar_styled(widgets::scroll_style(p))
                     .child(list),
             ),
     )

@@ -7,7 +7,7 @@
 //! - 分诊一次只展示一条未分组任务：指派项目 / 今天到期 / 跳过 / 删除。
 
 use rune::{El, col, el, icon, row, text};
-use rune_kit::{ScrollBar as _, TextInput};
+use rune_kit::TextInput;
 
 use crate::logic;
 use crate::state::State;
@@ -226,7 +226,6 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .max_h(360.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(list),
         );
     let card = if let Some(message) = &review.message {
@@ -370,7 +369,6 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(300.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .child(slots),
         );
         if !plan.unscheduled.is_empty() {
@@ -642,7 +640,6 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
                         .w_full()
                         .max_h(260.0)
                         .scroll(rune::ScrollSpec::default())
-                        .scroll_bar_styled(widgets::scroll_style(p))
                         .child(projects),
                 );
                 body = body.child(row().gap(SPACE_MD).child(action(

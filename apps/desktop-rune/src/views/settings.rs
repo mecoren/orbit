@@ -14,7 +14,6 @@ use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
-use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let section = s.settings_section.min(12);
@@ -30,7 +29,6 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                 .min_w(0.0)
                 .h_full()
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .px(40.0)
                 .py(SPACE_XXL)
                 .items_center()
@@ -2623,7 +2621,6 @@ pub fn about_page(s: &State, p: &Palette) -> El {
         .w_full()
         .h_full()
         .scroll(rune::ScrollSpec::default())
-        .scroll_bar_styled(widgets::scroll_style(p))
         .px(40.0)
         .py(SPACE_XXL)
         .items_center()

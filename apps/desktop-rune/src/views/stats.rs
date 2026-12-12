@@ -14,7 +14,6 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets;
 use crate::ui::widgets::NONE;
-use rune_kit::ScrollBar as _;
 
 pub fn render(s: &State, p: &Palette) -> El {
     let Some(snapshot) = &s.snapshot else {
@@ -570,7 +569,6 @@ fn page(p: &Palette, content: El) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
-                .scroll_bar_styled(widgets::scroll_style(p))
                 .px(SPACE_XXXL)
                 .py(SPACE_XL)
                 .child(content),
