@@ -119,19 +119,32 @@ pub fn render(s: &State, p: &Palette) -> El {
     // 单遍扫 snapshot 的 done_at（50k 下只在统计页每帧一次）。
     let mut days = Vec::new();
     let mut max = 1i64;
-    let week_start = logic::day_start(today) - 6 * 86_400_000;
-    let week_end = logic::day_start(today) + 86_400_000;
-    let mut recent = [0i64; 7];
-    for task in &snapshot.tasks {
-        let Some(done_at) = task.done_at else {
-            continue;
+    let today_day = logic::day_start(today);
+    let week_start = today_day - 6 * 86_400_000;
+    let week_end = today_day + 86_400_000;
+    let recent = {
+        let stale = {
+            let cache = s.stats_week_cache.borrow();
+            cache.0 != s.rows_gen || cache.1 != today_day
         };
-        if done_at >= week_start && done_at < week_end {
-            let day = logic::day_start(done_at);
-            let index = ((day - week_start) / 86_400_000).clamp(0, 6) as usize;
-            recent[index] += 1;
+        if stale {
+            let mut counts = [0i64; 7];
+            for task in &snapshot.tasks {
+                let Some(done_at) = task.done_at else {
+                    continue;
+                };
+                if done_at >= week_start && done_at < week_end {
+                    let day = logic::day_start(done_at);
+                    let index = ((day - week_start) / 86_400_000).clamp(0, 6) as usize;
+                    counts[index] += 1;
+                }
+            }
+            *s.stats_week_cache.borrow_mut() = (s.rows_gen, today_day, counts);
+            counts
+        } else {
+            s.stats_week_cache.borrow().2
         }
-    }
+    };
     for offset in 0..7 {
         let start = week_start + offset * 86_400_000;
         let count = recent[offset as usize] as usize;
@@ -403,23 +416,31 @@ pub fn render(s: &State, p: &Palette) -> El {
             .map(|cell| (cell.date.clone(), cell.count))
             .collect(),
         None => {
-            // 首帧兜底：用快照 done_at 的本地日计数填同一窗口。
-            let mut counts = std::collections::HashMap::new();
-            for task in &snapshot.tasks {
-                let Some(done_at) = task.done_at else {
-                    continue;
-                };
-                if done_at < heat_start || done_at >= heat_end + 86_400_000 {
-                    continue;
+            // 首帧兜底：用快照 done_at 的本地日计数填同一窗口（按行表代际缓存）。
+            let stale = {
+                let cache = s.stats_heat_cache.borrow();
+                cache.0 != s.rows_gen || cache.1 != heat_start || cache.2 != heat_end
+            };
+            if stale {
+                let mut counts = std::collections::HashMap::new();
+                for task in &snapshot.tasks {
+                    let Some(done_at) = task.done_at else {
+                        continue;
+                    };
+                    if done_at < heat_start || done_at >= heat_end + 86_400_000 {
+                        continue;
+                    }
+                    let key = chrono::Local
+                        .timestamp_millis_opt(done_at)
+                        .single()
+                        .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
+                        .unwrap_or_default();
+                    *counts.entry(key).or_insert(0) += 1;
                 }
-                let key = chrono::Local
-                    .timestamp_millis_opt(done_at)
-                    .single()
-                    .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
-                    .unwrap_or_default();
-                *counts.entry(key).or_insert(0) += 1;
+                *s.stats_heat_cache.borrow_mut() =
+                    (s.rows_gen, heat_start, heat_end, counts);
             }
-            counts
+            s.stats_heat_cache.borrow().3.clone()
         }
     };
     let max_count = heat_counts.values().copied().max().unwrap_or(1).max(1);
