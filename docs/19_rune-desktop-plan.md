@@ -900,7 +900,7 @@ Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口�
 | `cargo clippy --all-targets -- -D warnings` | 0 |
 | `cargo fmt --check` | 0 |
 | `cargo test --lib` | **66 passed / 0 failed ×2**（R6 52 → 新增 14：顺延分组/快加 chips/四工具渲染/月历纯函数/弹层键/描述 Markdown 解析/排序纯函数/排序筛选行集/批量条/可见索引缓存/窗控等） |
-| `cargo build --release --features tooling` | 0（增量 1m49s）；`orbit-rune.exe` **71,410,176 B**（68.1 MB） |
+| `cargo build --release --features tooling` | 0（增量 1m49s）；`orbit-rune.exe` **71,410,688 B**（68.1 MB） |
 | 无头截图 | `docs/screenshots/rune/r7-*.png`（本机留存，gitignore）：list/create/picker/markdown/stats/sort/rail/board/calendar/table/matrix/settings/trash/about/batch + 20k/50k/scroll |
 | 20k 首帧（暖机 3 次） | **113 / 188 / 75 ms**（中位 **113 ms**，≤400ms）；889 instances / 1251–1451 layout nodes |
 | 50k 首帧（暖机 3 次） | **440 / 766 / 410 ms**（中位 **440 ms**；本机并发 rustc 负载 7+ 进程，冷启样本 1.2–3.5s 为页缓存冷读） |

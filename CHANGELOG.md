@@ -113,7 +113,7 @@
 
 
 **R7 终验（2026-12-12）**：`check --all-targets` / `clippy -D warnings` / `fmt --check`
-全 0；`cargo test --lib` **66 passed ×2**；release `orbit-rune.exe` 71,410,176 B；
+全 0；`cargo test --lib` **66 passed ×2**；release `orbit-rune.exe` 71,410,688 B；
 20k 暖机首帧 113/188/75ms（中位 113ms，≤400ms）、889 instances；50k 暖机
 440/766/410ms（并发 rustc 负载下）；20k 同帧 150 次滚轮 at-rest p95
 1.68–4.51ms（安静样本 1.68ms）。截图 18 张（本机 `docs/screenshots/rune/r7-*`）。
