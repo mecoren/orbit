@@ -66,7 +66,7 @@
   - `tasks_truncated == false`，装载 **98,001** 条存活行（100k 中 2% 为回收站墓碑）；
   - 描述关键词 `QP9999）`（带全角右括号，避免前缀命中 `QP99990…`）唯一命中；
   - 全量关键词 `【示例】` 命中 98,001 条（过滤不丢行）；
-  - 完成/未完成视图计数与快照、core `stats_overview` 三方一致（28,001 / 70,000）；
+  - 完成/未完成视图计数与快照、core `stats_api::aggregate`（overview）三方一致（28,001 / 70,000）；
   - 六档排序（due/start/priority/title/created/manual）行数不变、可重复，priority 降序单调。
 - 状态：**✅ 通过**（复采输出见 §9）。
 

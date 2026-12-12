@@ -126,6 +126,10 @@ const TAURI_ONLY = new Map([
  * 或使用 core 的共享纯工具（时间格式、字节上限）而不经 IPC。
  */
 const GPUI_ONLY = new Map([
+  [
+    "business_api::list_todo_tasks_with_description",
+    "GPUI 首屏全量快照需 description 原文做内存搜索；Tauri 分页通道继续走 list_todo_tasks（裁剪 description）",
+  ],
   ["business_api::find_todo_task_label", "GPUI 标签筛选按 (task,label) 查关系，Tauri 由前端传 id"],
   ["csv_import_api::check_import_bytes", "GPUI 本地文件选择后自校验字节上限"],
   ["digest_api::format_hhmm", "GPUI 摘要设置页就地格式化"],

@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use chrono::{Datelike, Local};
 use orbit_core::api::stats_api;
 use orbit_gpui::logic;
 use orbit_gpui::service;
@@ -136,16 +137,26 @@ fn main() {
             }
         }
 
-        let stats = stats_api::stats_overview(&pool)
+        // 走两侧壳共用的 stats_api::aggregate（Tauri stats_aggregate / GPUI 统计页同源），
+        // 避免验证探针额外暴露一个只有 example 调用的 core 能力。
+        let stats = stats_api::aggregate(&pool, Some(Local::now().year() as i64))
             .await
             .unwrap_or_else(|error| {
                 eprintln!("统计聚合失败：{error}");
                 std::process::exit(1);
             });
-        assert_eq!(stats.total, active as i64, "统计总数与装载行数不一致");
-        assert_eq!(stats.done, done_formula, "统计完成数与种子公式不一致");
         assert_eq!(
-            stats.pending,
+            stats.overview.total,
+            active as i64,
+            "统计总数与装载行数不一致"
+        );
+        assert_eq!(
+            stats.overview.done,
+            done_formula,
+            "统计完成数与种子公式不一致"
+        );
+        assert_eq!(
+            stats.overview.pending,
             active as i64 - done_formula,
             "统计未完成数与种子公式不一致"
         );
