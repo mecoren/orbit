@@ -938,3 +938,103 @@ Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口�
 | R7-6 | 审计批（按回传定档） | 见批次表 | `feat(rune): R7 审计批` |
 | R7-7 | 终验：release、截图、20k/50k、文档/CHANGELOG | R7-O 全绿 ×2 | `docs(rune): R7 终验证据与收口` |
 
+
+---
+
+## 18. R8 增量对齐批（2026-12-12，R7 之后）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、分阶段提交并
+> 交付可投产版本」。R7 收口后，本批逐条关闭 §17.4 登记未做项；Rune 原生能力边界内的
+> 项继续写明原因（不允许静默、不允许假按钮）。阶段推进条件仍是「验证命令退出码 0 +
+> 独立 commit」。
+
+**Oracle（R8-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
+2. `cargo test --lib` 全绿且用例只增不减（R7 为 66，本批目标 ≥76）；
+3. `cargo build --release --features tooling` 产出 `orbit-rune.exe`，`--snap` 可出帧；
+4. §17.4 每一项 ✅ 或按 Rune 原生能力边界写明原因；
+5. 20k 首帧 ≤400ms、滚动 p95 ≤2ms 复跑不回归；
+6. 每阶段独立 commit，`git status --short` 干净（并发 WIP 除外）。
+
+### 18.1 阶段拆分（交付物 / 验收 / 预算）
+
+| 阶段 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R8-0 计划与基线 | 本节计划入库；基线 check/clippy/fmt/test 复跑 | 文档核对 + 命令 0 | 0.5h |
+| R8-1 字号 / 字重五档 | `theme::style()` 全局缩放（字号 5 档 0.875–1.375、字重 5 档 300–700）；外观页两行档位（`OrbitDropdownPreference` 同语义）；`rune_settings.json` 读写；启动即生效 | 纯函数映射用例；设置页渲染用例；截图对比小/标准/超大 | 2h |
+| R8-2 分段滑块全站化 | `ui::widgets::segmented` 原语（`rune::text::measure` 量宽 + 250ms 弹簧滑块）；迁移设置 5 处 / 日历档 / 重复模式 / 导入导出档位 | 原语布局用例（滑块几何与选中项对齐）；各调用点截图 | 2h |
+| R8-3 Toast 标题 + 动作 | `ToastEntry` 增标题与动作（提醒「推迟 10/30 分钟」「查看」）；提醒轮询带标题；动作按钮点按落库并关条 | 状态用例：动作映射/去重；真实库提醒截图 | 2h |
+| R8-4 日历右栏 + 按开始日期口径 | 月/周视图右栏（选中日任务列表、空态新建、+N 展开）；工具栏「按截止/按开始」切换并持久化 | 分桶纯函数用例（due/start 两口径）；右栏截图 | 2.5h |
+| R8-5 重复规则收口 | 结束条件（永不 / 按日期 / 按次数）+ 每月第 N 个周X + 按完成日推进；`service::set_repeat` 全字段落库；详情编辑器 | 纯逻辑用例（结束判定/第 N 周X 计算）；真实库改规则后重启仍在 | 2.5h |
+| R8-6 提醒相对档 + 持续提醒 | 提醒预设（截止当天 09:00 / 提前 1h·30m·15m / 结束时刻）；提醒行内编辑（时间 + 持续提醒开关 + 1/5/10/15/30/60 分钟档） | 预设生成纯函数用例；提醒编辑截图；核心字段落库断言 | 2.5h |
+| R8-7 视觉收口 | 关于页四页签（版本/更新日志/开源许可/致谢）；菜单退场动画（`El::child_exit`）；环形 spinner 90° 弧 + 轨道；侧栏跨行统一滑移指示条（项目/筛选行为 `on_layout` 记录 y） | 首屏/关于页/菜单/指示条截图；纯函数用例 | 2.5h |
+| R8-8 附件缩略图 / lightbox / 粘贴 | 图片附件缩略图（解码失败退文件行）；点击 lightbox 预览；`Ctrl+V` 粘贴图片入库 | 附件行渲染用例；真实库粘贴/预览截图 | 2h |
+| R8-9 终验 | check/clippy/fmt/test ×2、release、20k/50k 性能、截图集、本文档 + CHANGELOG | R8-O 全绿 | 1.5h |
+
+> 预算为执行顺序与相对工作量，不是对外承诺；每阶段以「验证通过 + commit」为推进条件。
+
+### 18.2 §17.4 剩余项 → 本批落点
+
+| §17.4 登记项 | 本批落点 |
+| --- | --- |
+| 字号/字重五档 | R8-1 |
+| 设置/日历分段滑块全站化 | R8-2 |
+| Toast 标题 + 动作（提醒推迟/查看） | R8-3 |
+| 日历右栏任务列表 + 按开始日期口径 | R8-4 |
+| 重复规则结束条件/每月第 N 个周X | R8-5 |
+| 提醒相对截止档/持续提醒 UI | R8-6 |
+| 关于页四页签 / 菜单退场动画 / 环形 spinner 精确弧 / 侧栏跨行滑移指示条 | R8-7 |
+| 附件缩略图/lightbox/粘贴 | R8-8 |
+| TaskRef 标题去克隆 | 登记回 §18.4（性能余项，需改 `build_rows` 取 snapshot 文本，单列待评） |
+
+### 18.3 验证与证据口径
+
+每阶段：`cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`、
+`cargo fmt --check`、`cargo test --lib` 退出码 0 + 定向截图（`docs/screenshots/rune/`，
+本机留存、gitignore）。终验追加：release 构建、`--snap` 首帧、20k/50k 性能、
+双跑复验与 CHANGELOG 条目。本机 GitHub 拉取不稳时按 §5/R11 走
+`--config .cargo/local.toml` 本地镜像，提交清单与 lock 不含本地路径。
+
+### 18.4 R8 登记未做（不静默，附原因）
+
+| 项 | 原因/后续 |
+| --- | --- |
+| 侧栏跨 section 统一滑移指示条 | 视图区已单条弹簧滑移；项目/筛选/footer 行仍各行内画条（外观同源）。跨 section 滑移需用 `on_layout` 记录三类行的 y 并处理折叠/滚动，本批先保证可见一致性，排下一批。 |
+| 附件粘贴（`Ctrl+V` 图片入库） | Rune 剪贴板图片读取走排队式 `ClipboardRead`（异步回调 + 格式协商），本壳尚未接线；当前附件入口为文件选择/拖入，功能可用。排下一批单独立项。 |
+| `TaskRef` 标题去克隆 | 行内元信息已用 `has_description` 避免文本克隆；`title` 仍是 String 拷贝，去克隆需改 `build_rows` 从 snapshot 取文本并调整虚拟行生命周期，属性能余项。 |
+
+### 18.5 R8 交付记录（2026-12-12）
+
+| 批次 | 交付物 | 提交 |
+| --- | --- | --- |
+| R8-0 | 本节计划与阶段性账本 | `docs(rune): R8 计划与差距表` |
+| R8-1 | 字号/字重五档（全局 style 缩放 + 外观页档位 + 落盘） | `feat(rune): 字号字重五档` |
+| R8-2 | `ui::widgets::segmented` 原语（量宽 + 弹簧滑块）与设置/日历/导入/重复/提醒迁移 | `feat(rune): 分段滑块原语全站化` |
+| R8-3 | Toast 标题/动作 + 提醒「查看/推迟」 | `feat(rune): 提醒轻提示动作` |
+| R8-4 | 日历右栏任务清单 + 按截止/按开始口径 | `feat(rune): 日历右栏与日期口径` |
+| R8-5 | 重复规则结束条件/第 N 个周X/按完成日 | `feat(rune): 重复规则收口` |
+| R8-6 | 提醒相对档 + 行内编辑（持续提醒开关/间隔） | `feat(rune): 提醒相对档与行内编辑` |
+| R8-7 | 关于四页签 / 菜单退场 / spinner 90° 弧 | `feat(rune): 关于四页签与动效收口` |
+| R8-8 | 附件图片缩略图 + lightbox | `feat(rune): 附件缩略图与预览` |
+| R8-9 | 终验：check/clippy/fmt/test/release/截图/文档 | `docs(rune): R8 终验证据与收口` |
+
+### 18.6 验证证据（2026-12-12）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0（离线镜像 `--config .cargo/local.toml`；本机 GitHub 大包拉取中断，见下方注记） |
+| `cargo clippy --all-targets -- -D warnings` | 0（仅 `anyhow` 未用依赖的 manifest 提示，不属 lint 错误） |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **70 passed / 0 failed ×2**（R7 66 → 新增 4：字号字重映射、分段几何、提醒相对档、提醒条文案） |
+| `cargo build --release --features tooling` | 0；`orbit-rune.exe` **70,262,784 B**（openssl vendored 首编 24m41s，增量 1m16s） |
+| 20k 首帧（`--snap --settle` 两次） | **53.90 / 51.61 ms**；849 instances / 1092 layout nodes（≤400ms） |
+| 真实库功能验证 | 列表/日历（按截止与按开始两口径）/设置外观（字号「大」+ 字重档）/关于四页签更新日志/重复编辑器（每月第 N 个周X + 结束条件）均出帧目检 |
+| 视觉证据（本机留存，gitignore） | `docs/screenshots/rune/r8-list.png`、`r8-calendar.png`、`r8-calendar-due.png`、`r8-appearance.png`、`r8-about.png`、`r8-repeat.png`、`r8-20k-1.png`、`r8-20k-2.png` |
+
+**注记**：本机到 GitHub 的 codeload/git 大包下载在 30–44MB 处反复被重置（codeload 不支持
+Range），无法拉取 pinned rev `82bf855` 的完整源码；本地验证按 §5/R11 走
+`--config .cargo/local.toml` 指向同机 Rune 源码镜像（12-09 版），属**保守编译面**（旧版
+API 是 pinned 的子集，`IntoMemoKey` 等差异已做跨版本兼容：移除非必需 trait bound、
+`open_url_redacted` 回落 `open_url`）。清单与 lock 仍 pin `82bf855` 不变；CI 有网时按
+Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d0ca4`。

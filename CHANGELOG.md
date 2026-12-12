@@ -96,6 +96,28 @@ P1 数据安全与 UI / P2 打磨）：
 - **性能基线**：`perf-metrics/baselines.json` 新增 `gpui` 段（20k/50k 首帧、空闲 CPU、隐藏驻留、
   render p95 阈值），由 `scripts/perf-probe.ps1` 本机回写 `measured`；growth-curve CI 不消费。
 
+### 交付：Rune 桌面壳 R8 增量对齐（apps/desktop-rune，2026-12-12）
+
+按 [`docs/19`](docs/19_rune-desktop-plan.md) §18 关闭 R7 登记未做项：
+
+- **字号/字重五档**：`theme::style` 全局缩放（字号乘倍率、裸文字跟随字重档，显式
+  MEDIUM/SEMIBOLD 保持绝对值），外观页两行档位即时生效并落盘；344 处文本样式统一走
+  缩放入口。
+- **分段滑块原语**：新增 `ui::widgets::segmented`（`rune::text::measure` 量宽、Argus
+  浮起胶囊 + 250ms 弹簧），设置 5 处 / 日历档 / CSV 预设 / 重复模式 / 提醒间隔全站化。
+- **提醒**：轻提示标题 + 动作（查看 / 推迟 10·30·60 分钟，删旧建新沿用持续提醒属性）；
+  详情提醒行内编辑（时间 + 持续提醒开关 + 6 档间隔）；相对截止档（结束时 / 09:00 /
+  前 1h·30m·15m），系统通知与站内入口共用 core 语义。
+- **日历**：月/周右栏 260 固定任务清单 + 空态 + 按日新建；「按截止 / 按开始」日期口径
+  切换并持久化；选中日高亮与今天强调并存。
+- **重复**：结束条件（永不 / 按日期 / 按次数）、每月第 N 个/最后一个周X、按完成日推进
+  全字段经 core 落库与回读。
+- **视觉**：关于页四页签（应用信息 / 更新日志 / 开源许可 / 开源组件）、菜单关闭 167ms
+  逆形变（`El::child_exit` 常驻宿主）、spinner 改 36 点轨道 + 90° 亮弧。
+- **附件**：图片附件 22×22 缩略图 + 820×600 lightbox（Esc/遮罩关闭，`ImageCache`
+  内容寻址解码，跨任务复用）。
+- 登记未做（docs/19 §18.4）：侧栏跨 section 滑移指示条、附件粘贴、`TaskRef` 标题去克隆。
+
 ### 交付：GPUI 8 条全面替代判据落地（apps/desktop-gpui + orbit-core，2026-12-12）
 
 按 [`docs/18ab-gpui-total-replacement-audit.md`](docs/18ab-gpui-total-replacement-audit.md) 盘点并执行用户给出的 8 条「真正对齐」判据：
