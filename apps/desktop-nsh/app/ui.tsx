@@ -5,6 +5,7 @@ import {
   Checkbox,
   DropdownMenu,
   DropdownMenuItem,
+  Dialog,
   DropdownMenuSeparator,
   FloatingActionButton,
   Icon,
@@ -22,9 +23,12 @@ import {
   counts,
   createTask,
   dismissToast,
+  archiveProject,
+  deleteProject,
   labels,
   labelsByTask,
   listRows,
+  newLabelOpen,
   newProjectOpen,
   newTaskOpen,
   projectCount,
@@ -126,7 +130,7 @@ function RailRow(props: {
   );
 }
 
-function SidebarSection(props: { title: string; action?: () => void }) {
+function SidebarSection(props: { title: string; action?: () => void; actionLabel?: string }) {
   return (
     <View class="h-[26px] flex-row items-center justify-between px-[10px] pt-[8px]">
       <Text class="text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
@@ -134,7 +138,7 @@ function SidebarSection(props: { title: string; action?: () => void }) {
         <IconButton
           icon="Add"
           size="xs"
-          accessibilityLabel="新建"
+          accessibilityLabel={props.actionLabel ?? "新建"}
           onPress={() => props.action?.()}
         />
       </If>
@@ -222,7 +226,11 @@ export function Sidebar() {
               )}
             </Each>
 
-            <SidebarSection title="项目" action={() => newProjectOpen.set(true)} />
+            <SidebarSection
+              title="项目"
+              actionLabel="新建项目"
+              action={() => newProjectOpen.set(true)}
+            />
             <Each of={projects()} key={(project) => project.id}>
               {(project) => (
                 <RailRow
@@ -235,19 +243,21 @@ export function Sidebar() {
               )}
             </Each>
 
-            <If when={labels().length > 0}>
-              <SidebarSection title="标签" />
-              <Each of={labels()} key={(label) => label.id}>
-                {(label) => (
-                  <RailRow
-                    label={label().title}
-                    dotColor={label().hex_color}
-                    selected={view() === "label" && activeLabelId() === label().id}
-                    onPress={() => selectView("label", null, label().id)}
-                  />
-                )}
-              </Each>
-            </If>
+            <SidebarSection
+              title="标签"
+              actionLabel="新建标签"
+              action={() => newLabelOpen.set(true)}
+            />
+            <Each of={labels()} key={(label) => label.id}>
+              {(label) => (
+                <RailRow
+                  label={label().title}
+                  dotColor={label().hex_color}
+                  selected={view() === "label" && activeLabelId() === label().id}
+                  onPress={() => selectView("label", null, label().id)}
+                />
+              )}
+            </Each>
           </View>
         </ScrollArea>
 
@@ -278,6 +288,8 @@ export function Sidebar() {
 
 /** 主区顶栏：标题 + 搜索 / 新建 / 更多。 */
 export function ViewHeader() {
+  const confirmProjectDelete = signal(false);
+  const currentProject = () => projects().find((project) => project.id === activeProjectId()) ?? null;
   return (
     <View class="w-full flex-col shrink-0 border-b border-border">
       <TopAppBar
@@ -300,6 +312,25 @@ export function ViewHeader() {
               accessibilityLabel="新建"
               onPress={() => newTaskOpen.set(true)}
             />
+            <If when={view() === "project"}>
+              <DropdownMenu
+                trigger={
+                  <IconButton icon="More" glass={false} accessibilityLabel="项目操作" />
+                }
+              >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const project = currentProject();
+                    if (project) void archiveProject(project);
+                  }}
+                >
+                  归档 / 恢复项目
+                </DropdownMenuItem>
+                <DropdownMenuItem destructive onSelect={() => confirmProjectDelete.set(true)}>
+                  删除项目
+                </DropdownMenuItem>
+              </DropdownMenu>
+            </If>
             <DropdownMenu
               trigger={
                 <IconButton icon="More" glass={false} accessibilityLabel="更多操作" />
@@ -357,6 +388,20 @@ export function ViewHeader() {
           />
         </View>
       </If>
+      <Dialog
+        open={confirmProjectDelete()}
+        title="删除项目"
+        summary="项目会进入回收站；其下任务保留。"
+        cancelText="取消"
+        confirmText="删除"
+        destructive
+        onOpenChange={(e) => confirmProjectDelete.set(e.open)}
+        onConfirm={() => {
+          const project = currentProject();
+          confirmProjectDelete.set(false);
+          if (project) void deleteProject(project);
+        }}
+      />
     </View>
   );
 }

@@ -2,7 +2,7 @@
 import { mount, Text, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "nsh-miuix";
-import { NewProjectDialog, NewTaskDialog } from "./app/dialogs";
+import { NewLabelDialog, NewProjectDialog, NewTaskDialog } from "./app/dialogs";
 import { DetailPanel } from "./app/detail";
 import {
   ensureBoot,
@@ -103,6 +103,7 @@ function App() {
 
       <NewTaskDialog />
       <NewProjectDialog />
+      <NewLabelDialog />
     </ThemeScope>
   );
 }

@@ -68,6 +68,7 @@ export const showDone = signal(false);
 export const sidebarCollapsed = signal(false);
 export const newTaskOpen = signal(false);
 export const newProjectOpen = signal(false);
+export const newLabelOpen = signal(false);
 export const unlockPassword = signal("");
 export const unlockError = signal("");
 
@@ -501,6 +502,13 @@ export async function createProject(title: string, color: string) {
   const text = title.trim();
   if (!text) return;
   await request("project.create", { title: text, hex_color: color });
+  await refresh();
+}
+
+export async function createLabel(title: string, color: string) {
+  const text = title.trim();
+  if (!text) return;
+  await request("label.create", { title: text, hex_color: color });
   await refresh();
 }
 

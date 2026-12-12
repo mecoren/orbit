@@ -12,8 +12,10 @@ import {
 } from "nsh-miuix";
 import {
   activeProjectId,
+  createLabel,
   createProject,
   createTask,
+  newLabelOpen,
   newProjectOpen,
   newTaskOpen,
   projects,
@@ -202,6 +204,7 @@ export function NewProjectDialog() {
       <View class="flex-col gap-[10px]">
         <TextField
           label="名称"
+          accessibilityLabel="项目名称"
           value={title()}
           onChange={(e) => title.set(e.value)}
         />
@@ -224,6 +227,57 @@ export function NewProjectDialog() {
               )}
             </Each>
           </View>
+        </View>
+      </View>
+    </Dialog>
+  );
+}
+
+/** 新建标签：标题 + 8 色板。 */
+export function NewLabelDialog() {
+  const title = signal("");
+  const color = signal(PROJECT_COLORS[0]);
+
+  effect(() => {
+    if (!newLabelOpen()) return;
+    title.set("");
+    color.set(PROJECT_COLORS[0]);
+  });
+
+  return (
+    <Dialog
+      open={newLabelOpen()}
+      title="新建标签"
+      cancelText="取消"
+      confirmText="创建"
+      onOpenChange={(e) => newLabelOpen.set(e.open)}
+      onConfirm={async () => {
+        if (!title().trim()) return;
+        await createLabel(title(), color());
+        newLabelOpen.set(false);
+      }}
+    >
+      <View class="flex-col gap-[10px]">
+        <TextField
+          label="名称"
+          accessibilityLabel="标签名称"
+          value={title()}
+          onChange={(e) => title.set(e.value)}
+        />
+        <View class="flex-row gap-[8px]">
+          <Each of={PROJECT_COLORS} key={(hex) => hex}>
+            {(hex) => (
+              <View
+                class={
+                  color() === hex()
+                    ? "w-[24px] h-[24px] rounded-full border-[3px] border-foreground"
+                    : "w-[24px] h-[24px] rounded-full"
+                }
+                style={{ backgroundColor: hex() }}
+                onPress={() => color.set(hex())}
+              />
+            )}
+          </Each>
         </View>
       </View>
     </Dialog>

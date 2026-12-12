@@ -54,3 +54,19 @@ test("switches list layouts", async () => {
   await app.press("text:列表");
   await app.waitFor("text:添加任务，回车创建");
 });
+
+test("creates a project from the sidebar", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:今天");
+
+  const name = `项目 ${Date.now()}`;
+  await app.press("label:新建项目");
+  await app.waitFor("label:项目名称");
+  await app.type("label:项目名称", name);
+  await app.press("text:创建");
+  await app.waitFor(`text:${name}`, { timeout: 15000 });
+  expect(app.texts()).toContain(name);
+
+  await app.press(`text:${name}`);
+  await app.waitFor(`text:${name}`);
+});

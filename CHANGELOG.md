@@ -96,6 +96,18 @@ P1 数据安全与 UI / P2 打磨）：
 - **性能基线**：`perf-metrics/baselines.json` 新增 `gpui` 段（20k/50k 首帧、空闲 CPU、隐藏驻留、
   render p95 阈值），由 `scripts/perf-probe.ps1` 本机回写 `measured`；growth-curve CI 不消费。
 
+### 交付：NSH 桌面壳首版（apps/desktop-nsh，2026-12-13）
+
+按 [`docs/21`](docs/21_nsh-desktop-plan.md) 落地 Native Shell 0.9 + nsh-miuix 0.1.5 桌面壳：
+
+- **数据桥**：`ext/orbit-native` 的 `OrbitCore.request(route, body)` JSON 路由直连
+  `orbit-core`，共用同一 SQLCipher 库/主密码/设备标识；TSX 不写业务。
+- **壳层**：自绘 48 标题栏 + 184/48 侧栏 + 列表/详情；智能视图、项目/标签、分组列表、
+  快速添加、完成/删除撤销、搜索、我的一天/收藏。
+- **视图**：表格/看板/日历/四象限/统计/回收站/设置；<760pt 详情整屏、≥760pt 右侧 348。
+- **验收**：`nsh check` 0；`nsh test` 4/4（boot / 创建 / 快速添加 / 布局切换）。
+- 未接登记：同步/备份/提醒调度/托盘/通知/自动更新（docs/21 §6）。
+
 ### 交付：Rune 桌面壳 R8 增量对齐（apps/desktop-rune，2026-12-12）
 
 按 [`docs/19`](docs/19_rune-desktop-plan.md) §18 关闭 R7 登记未做项：

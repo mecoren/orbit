@@ -157,3 +157,56 @@ node scripts/nsh-sync-version.mjs
 | 响应式 | <760pt 时详情整屏替换列表（移动/窄窗）；≥760pt 右侧 348 详情面板 |
 | 说明 | 本轮宿主为锁屏会话，无法做真窗口截图；视觉验收改用无头首屏文本/布局断言，真机截图待解锁后补采 |
 
+
+---
+
+## 9. 功能与流程对标检查报告（2026-12-13 首采）
+
+状态口径：✅ 已接并有无头/类型证据 ｜ ◐ 部分（读或写一侧、或缺调度/系统接线） ｜ ⛔ 本批未接。
+Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（47 个命令文件）与 `AGENTS.md` 功能面。
+
+### 9.1 功能面对照
+
+| 域 | Tauri 能力 | NSH 状态 | 证据 / 缺口 |
+| --- | --- | --- | --- |
+| 壳层 | 自绘标题栏 48、侧栏 184/48、窗口控制、Mica | ✅ 布局 + 隐藏系统标题栏 + `TitleBar` 让位 caption | 无 Mica（Win32 后端不提供），背景为主题实色 |
+| 壳层 | 全局快捷键 / 托盘 / 单实例 / 自启动 | ⛔ | nsh/desktop 有 tray/shortcut/singleInstance 能力，本批未接 |
+| 任务 | 任务 CRUD、完成引擎（重复推进） | ✅ | `task.create/update/complete/uncomplete/delete/duplicate/position` |
+| 任务 | 子任务树、评论、标签关联、收藏、我的一天 | ✅ | 详情面板读写；`subtask.*`/`comment.*`/`task.label.*` |
+| 任务 | 提醒（多档/持续/到期调度） | ◐ 只读投影 | `snapshot.taskReminders` 已携带；无提醒编辑 UI 与后台调度 |
+| 任务 | 重复规则编辑（weekly/monthly/end） | ◐ 引擎已接 | 完成时由 core 推进下一实例；无规则编辑弹层 |
+| 任务 | 附件（内容寻址/预览/粘贴） | ⛔ | 本批未接 `asset_*` |
+| 任务 | 模板 / 保存筛选器 | ◐ 只读 | 快照已加载；无管理 UI |
+| 视图 | 列表（分组/排序/搜索/快速添加） | ✅ | 分组逾期/今天/之后/无日期；内存搜索；快速添加 |
+| 视图 | 表格 / 看板 / 日历 / 四象限 | ✅ 首版 | 表格四列；看板按状态三列；日历月网格；四象限 2×2 |
+| 视图 | 统计仪表盘 / 热力图 | ◐ 基础 | 计数卡 + 完成率；未接 `stats.aggregate` 年度图 |
+| 视图 | 回收站（保留期/恢复/彻底删除/清空） | ✅ | `trash.list/restore/purge/empty` + 删除撤销轻提示 |
+| 项目 | 项目创建/归档/删除/颜色/父子文件夹 | ◐ 创建/颜色 | 快照含父子关系；归档/删除/拖拽 UI 未接 |
+| 标签 | 标签创建/改名/删除/应用到任务 | ◐ 应用到任务 | 详情可勾选挂载；无标签管理页 |
+| 主密码 | 加密库解锁 | ✅ | 启动检测 `master_auth.json` → 解锁页 → SQLCipher |
+| 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | ⛔ | core API 已具备，本批未接 UI/调度 |
+| 导入导出 | CSV / ICS / 明文导出 | ⛔ | 本批未接 |
+| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ◐ 数据目录/关于/折叠/已完成 | 字号/字重/强调色/主题切换未接 |
+| 系统 | 通知/通知历史/角标/小组件 | ⛔ | nsh 通知能力未接线 |
+| 更新 | 应用内检查更新 / 签名更新链 | ⛔ | nsh/updater 需独立发布通道，本批只交付可打包产物 |
+
+### 9.2 发版流程对照
+
+| 环节 | Tauri 口径 | NSH 状态 |
+| --- | --- | --- |
+| 版本单一真源 | `apps/desktop/package.json` + `pnpm bump` 六处清单 | ✅ `scripts/sync-version.mjs`（`--check` 可门禁） |
+| 更新日志 | `CHANGELOG.md` + `models/changelog/data.rs` | ✅ CHANGELOG 已补；应用内日志/关于页读取 core 同源数据（未单独接关于页日志 UI） |
+| 构建校验 | typecheck/vitest/e2e/cargo/内存门禁 | ◐ `nsh check` + `nsh test` 已绿；未纳入 CI job |
+| 多平台打包 | Tauri bundle（NSIS/dmg/AppImage） | ◐ `nsh package --target windows`；macOS/Linux 需对应宿主 |
+| 安装器 | NSIS 签名 + 升级替换 | ◐ nsh 生成 Inno Setup 脚本（本机未装 Inno Setup 时只出目录/zip） |
+| 发布/灰度/回滚 | GitHub Release + `latest.json` + 签名 | ⛔ 未接（nsh 0.9 updater 需另建通道） |
+| 对齐报告 | 定期输出功能/流程差集 | ✅ 本节；后续批次更新状态 |
+
+### 9.3 结论
+
+- 本批已交付「可运行、可写入真实 orbit-core 数据、可无头回归」的桌面壳首版；
+  **不宣称功能全对齐**——§9.1 的 ◐/⛔ 项即差距清单。
+- 视觉表面按 nsh-miuix 设计语言（用户口径），与 Argus 原版存在有意的控件/色板差异；
+  布局几何（标题栏/侧栏/详情/行高/字号）按 §3 对齐。
+- 后续优先级：提醒编辑与调度 → 同步/备份设置页 → 标签/项目/模板/筛选器管理 →
+  附件与导入导出 → 托盘/通知/更新链 → CI 门禁。
