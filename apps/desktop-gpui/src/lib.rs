@@ -25,6 +25,7 @@ pub mod hotkey;
 pub mod i18n;
 pub mod kanban_group;
 pub mod keystore;
+pub mod logging;
 pub mod logic;
 pub mod lunar;
 pub mod mica;

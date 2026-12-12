@@ -1621,6 +1621,16 @@ impl SettingsPage {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "导入文件".to_string());
+        // 先按 stat 体积预检再读文本：超大文件直接拒绝，避免整份读入内存后才发现超限
+        // （与 Tauri sync-section 的 csv_import_limits 预检同口径）。
+        if let Ok(metadata) = std::fs::metadata(&path)
+            && let Err(error) =
+                orbit_core::api::csv_import_api::check_import_bytes(metadata.len() as usize)
+        {
+            self.section_message = Some(format!("文件超过导入上限：{error}"));
+            cx.notify();
+            return;
+        }
         let content = match std::fs::read_to_string(&path) {
             Ok(content) => content,
             Err(error) => {
@@ -4043,6 +4053,11 @@ impl SettingsPage {
             }) {
                 let id = conflict.id;
                 let pending = conflict.resolution == "unresolved";
+                // 载荷损坏时与 Tauri 同口径：禁止展开与恢复，只允许忽略。
+                let payload_broken = crate::logic::conflict_payload_broken(
+                    &conflict.loser_payload,
+                    &conflict.winner_payload,
+                );
                 let resolution = match conflict.resolution.as_str() {
                     "restored" => "已恢复",
                     "dismissed" => "已忽略",
@@ -4082,14 +4097,42 @@ impl SettingsPage {
                                     .text_size(crate::theme::font(FONT_TINY))
                                     .text_color(p.faint)
                                     .child(format!(
-                                        "{} · {}",
+                                        "{}{} · {}",
                                         resolution,
+                                        if payload_broken {
+                                            " · 载荷损坏"
+                                        } else {
+                                            ""
+                                        },
                                         crate::date_utils::format_date_time(conflict.created_at)
                                     )),
                             ),
                     );
                 if pending {
-                    if self.confirm_conflict == Some((id, true))
+                    if payload_broken {
+                        // 只允许忽略：恢复会把无法校验的版本写回业务表。
+                        row = row
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.danger)
+                                    .child("载荷损坏，无法恢复"),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    ("conflict-dismiss", id as usize),
+                                    "忽略",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_conflict = Some((id, false));
+                                        cx.notify();
+                                    },
+                                )),
+                            );
+                    } else if self.confirm_conflict == Some((id, true))
                         || self.confirm_conflict == Some((id, false))
                     {
                         let restore = self.confirm_conflict.is_some_and(|(_, restore)| restore);
@@ -4161,27 +4204,29 @@ impl SettingsPage {
                             );
                     }
                 }
-                row = row.child(
-                    widgets::button(
-                        p,
-                        ("conflict-diff", id as usize),
-                        if self.conflict_expanded == Some(id) {
-                            "收起"
-                        } else {
-                            "详情"
-                        },
-                        ButtonKind::Ghost,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _window, cx| {
-                            this.conflict_expanded =
-                                (this.conflict_expanded != Some(id)).then_some(id);
-                            cx.notify();
-                        },
-                    )),
-                );
+                if !payload_broken {
+                    row = row.child(
+                        widgets::button(
+                            p,
+                            ("conflict-diff", id as usize),
+                            if self.conflict_expanded == Some(id) {
+                                "收起"
+                            } else {
+                                "详情"
+                            },
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.conflict_expanded =
+                                    (this.conflict_expanded != Some(id)).then_some(id);
+                                cx.notify();
+                            },
+                        )),
+                    );
+                }
                 card = card.child(row);
-                if self.conflict_expanded == Some(id) {
+                if !payload_broken && self.conflict_expanded == Some(id) {
                     let diff =
                         conflict_field_diff(&conflict.loser_payload, &conflict.winner_payload);
                     if !diff.is_empty() {
@@ -5332,7 +5377,7 @@ impl SettingsPage {
         if self.log_files.is_empty() {
             card = card.child(empty_row(
                 p,
-                "日志目录暂无文件；日志写入 stderr 时可设置 ORBIT_LOG_DIR 归集。",
+                "日志目录暂无文件；可用 ORBIT_LOG_DIR 重定向（日志落 app_log.log，崩溃现场落 crash.log）。",
             ));
         } else {
             let mut logs = div().flex().flex_col();
@@ -5353,6 +5398,12 @@ impl SettingsPage {
                                 .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.ink)
                                 .child(SharedString::from(file.name.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.faint)
+                                .child(SharedString::from(format_time_ms(file.modified_ms))),
                         )
                         .child(
                             div()
@@ -8532,6 +8583,19 @@ impl SettingsPage {
             } else {
                 String::new()
             };
+            // 恢复前先确认备份来自哪台设备（与 Tauri backup-preview-body 同字段）。
+            let source_device = {
+                let id = manifest.device_id.trim();
+                let short = if id.len() > 8 {
+                    format!("{}…", &id[..8])
+                } else {
+                    id.to_string()
+                };
+                match manifest.device_name.as_deref().map(str::trim) {
+                    Some(name) if !name.is_empty() => format!("{name}（{short}）"),
+                    _ => short,
+                }
+            };
             let mut preview_body = div()
                 .flex_1()
                 .min_w_0()
@@ -8549,7 +8613,7 @@ impl SettingsPage {
                         .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.muted)
                         .child(format!(
-                            "备份 v{} · {} · 任务 {}（存活 {} / 完成 {} / 回收站 {}）",
+                            "备份 v{} · 来源设备 {source_device} · {} · 任务 {}（存活 {} / 完成 {} / 回收站 {}）",
                             manifest.app_version,
                             manifest.created_at,
                             stats.total,

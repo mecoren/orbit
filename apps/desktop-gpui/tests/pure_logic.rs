@@ -1981,3 +1981,41 @@ fn triage_queue_sorts_by_manual_position_then_recency() {
     // position 1 组内 created_at 降序（2/4 同刻再按 id 升序），position 2 最后。
     assert_eq!(ids, vec![2, 4, 1, 3]);
 }
+
+#[test]
+fn conflict_payload_requires_objects_on_both_sides() {
+    // 正常载荷：两侧都是 JSON 对象（同步元数据不影响判定）。
+    assert!(!logic::conflict_payload_broken(
+        r#"{"title":"本地","version":3}"#,
+        r#"{"title":"云端","version":4}"#
+    ));
+    // 任一侧不是对象/无法解析即视为损坏：恢复按钮必须禁用。
+    assert!(logic::conflict_payload_broken(
+        "{broken",
+        r#"{"title":"云端"}"#
+    ));
+    assert!(logic::conflict_payload_broken(
+        r#"{"title":"本地"}"#,
+        "[1,2]"
+    ));
+    assert!(logic::conflict_payload_broken("null", "null"));
+}
+
+#[test]
+fn salvage_device_id_reads_only_valid_hex_identity() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let broken = format!("{{\n  \"device_id\": \"{id}\",\n  \"view_mode\": [broken\n");
+    assert_eq!(
+        orbit_gpui::settings::salvage_device_id(&broken).as_deref(),
+        Some(id)
+    );
+    // 截断在 device_id 之前的坏档救不回来；格式不符也不接受。
+    assert_eq!(
+        orbit_gpui::settings::salvage_device_id("{\"view_mode\": 1"),
+        None
+    );
+    assert_eq!(
+        orbit_gpui::settings::salvage_device_id(r#"{"device_id": "not-a-hex"}"#),
+        None
+    );
+}

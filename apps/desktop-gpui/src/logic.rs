@@ -1919,3 +1919,17 @@ pub fn optimistic_patch_touches_order(
     }
     input.start_date.is_some() && sort_key == SortKey::Start
 }
+
+/// 冲突载荷是否损坏：两侧必须都能解析为 JSON 对象才允许「恢复」。
+///
+/// 与 Tauri `sync-conflict-section.tsx` 同口径——载荷损坏时禁用展开与恢复，
+/// 只允许忽略，避免把无法校验的版本写回业务表。
+pub fn conflict_payload_broken(loser: &str, winner: &str) -> bool {
+    let is_object = |raw: &str| {
+        matches!(
+            serde_json::from_str::<serde_json::Value>(raw),
+            Ok(serde_json::Value::Object(_))
+        )
+    };
+    !is_object(loser) || !is_object(winner)
+}

@@ -90,15 +90,21 @@ pub fn resolve_log_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("logs")
 }
 
-/// 日志目录下的一个文件（体积与绝对路径），供设置页「诊断日志」只读展示。
+/// 日志目录下的一个文件（体积、修改时间与绝对路径），供设置页「诊断日志」只读展示。
 #[derive(Debug, Clone)]
 pub struct LogFile {
     pub name: String,
     pub size: u64,
+    /// 最后修改时间（Unix 毫秒；不可得为 0），与 Tauri `log_overview` 同字段。
+    pub modified_ms: i64,
     pub path: PathBuf,
 }
 
-/// 列出日志目录中的文件：只认普通文件、不跟符号链接，目录缺失时返回空表。
+/// 清单条数上限：与 Tauri `LOG_FILE_LIMIT` 同值，轮转历史再多对排障也无意义。
+const LOG_FILE_LIMIT: usize = 20;
+
+/// 列出日志目录中的文件：只认普通文件、不跟符号链接，目录缺失时返回空表；
+/// 按修改时间倒序（用户找的是「刚出问题那一轮」），最多 20 条。
 pub fn list_log_files(dir: &Path) -> Vec<LogFile> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -110,14 +116,26 @@ pub fn list_log_files(dir: &Path) -> Vec<LogFile> {
             if !metadata.is_file() {
                 return None;
             }
+            let modified_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as i64)
+                .unwrap_or(0);
             Some(LogFile {
                 name: entry.file_name().to_string_lossy().into_owned(),
                 size: metadata.len(),
+                modified_ms,
                 path: entry.path(),
             })
         })
         .collect();
-    files.sort_by(|a, b| b.name.cmp(&a.name));
+    files.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| b.name.cmp(&a.name))
+    });
+    files.truncate(LOG_FILE_LIMIT);
     files
 }
 

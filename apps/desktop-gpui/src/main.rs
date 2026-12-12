@@ -26,7 +26,9 @@ fn main() {
     orbit_gpui::PROCESS_START
         .set(std::time::Instant::now())
         .ok();
-    let _ = env_logger::try_init();
+    // 文件日志 + 崩溃留痕：{data}/logs/app_log.log（4MB×5）与 crash.log（1MB×2）。
+    // 与 Tauri 壳的 tauri-plugin-log/panic hook 同口径；目录不可写时静默退化 stderr。
+    orbit_gpui::logging::init(&orbit_gpui::service::resolve_data_dir());
 
     // 单实例：第二个实例把已有窗口提到前台后直接退出（与 Tauri 壳 single_instance 插件同口径）。
     let Some(_single_instance) = single_instance::acquire() else {

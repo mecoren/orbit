@@ -199,13 +199,36 @@ pub fn load() -> Settings {
         match fs::read_to_string(&path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|err| {
                 log::warn!("读取 {} 失败，使用默认外观：{err}", path.display());
-                Settings::default()
+                // 单文件 JSON 损坏时不能连设备标识一起重置：device_id 是云同步的
+                // 来源身份（core 写路径/清单/备份命名都依赖它），重新生成等于换设备。
+                // 与 Tauri 分键存储同语义：能从坏档里抢救的就抢救。
+                let device_id = salvage_device_id(&raw);
+                // 留档供排障，避免下一次 save 把现场覆盖掉。
+                let _ = fs::rename(&path, path.with_extension("json.corrupt"));
+                Settings {
+                    device_id,
+                    ..Settings::default()
+                }
             }),
             Err(_) => Settings::default(),
         }
     };
     cache_current(&parsed);
     parsed
+}
+
+/// 从损坏的设置 JSON 里抢救 `device_id`（纯字符串扫描，不依赖 serde）。
+///
+/// 设置文件是 pretty JSON，字段名与值的引号转义可预期；只接受非空、长度合理的
+/// 值，扫不到就返回 None（首次启动语义）。
+pub fn salvage_device_id(raw: &str) -> Option<String> {
+    const KEY: &str = "\"device_id\"";
+    let after_key = &raw[raw.find(KEY)? + KEY.len()..];
+    let after_colon = &after_key[after_key.find(':')? + 1..];
+    let after_quote = &after_colon[after_colon.find('"')? + 1..];
+    let value = &after_quote[..after_quote.find('"')?];
+    (value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| value.to_string())
 }
 
 /// 原子写：先写临时文件再 rename，避免半截 JSON 破坏下次启动。
