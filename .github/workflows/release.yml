@@ -7,6 +7,7 @@
 #                        发版前先跑一遍 dry_run 确认三平台可构建是标准动作。
 #
 # 产物：桌面三平台安装包 + Android APK + latest.json（应用内更新清单）
+#       + GPUI/Rune 独立通道（latest-gpui.json / latest-rune.json）
 #       + SHA256SUMS（未签名平台的主要完整性依据）
 #
 # 签名状态（ADR 0004 §2）：证书物料未注入时全部走未签名路径：
@@ -134,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --locked
-          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock; do
+          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock apps/desktop-rune/Cargo.lock; do
             echo "--- audit ${lock} ---"
             cargo audit --file "$(pwd)/${lock}"
           done
@@ -601,6 +602,250 @@ jobs:
                  "linux-x86_64": { signature: $ls, url: $lu }
                } }' > latest-gpui.json
           gh release upload "$TAG" latest-gpui.json --clobber
+
+  # ────────────────────────────────────────────────────────────────────────
+  # Rune 独立通道：与 Tauri/GPUI 并存。构建 release exe → NSIS → minisign →
+  # 上传 Orbit-Rune_<ver>_x64-setup.exe + .sig；不触碰其它通道的清单。
+  # 构建不带 --locked：Rune 走 pinned git rev，lock 由 cargo 按清单解析。
+  # ────────────────────────────────────────────────────────────────────────
+  rune-windows:
+    name: rune windows installer
+    needs: [audit, ci]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: 安装依赖（Tauri signer）
+        run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-rune
+
+      - name: 构建 Rune release（含 --snap/--tree 工具）
+        working-directory: apps/desktop-rune
+        run: cargo build --release --features tooling
+
+      - name: 安装 NSIS
+        run: choco install nsis -y --no-progress
+
+      - name: 构建安装包
+        run: powershell -ExecutionPolicy Bypass -File apps/desktop-rune/scripts/build-installer.ps1 -Exe apps/desktop-rune/target/release/orbit-rune.exe -OutDir apps/desktop-rune/target/release
+
+      # 硬门禁：覆盖 install → /UPDATE 覆盖升级 → uninstall 三条路径。
+      # runner 无交互桌面，/UPDATE 由 ORBIT_INSTALL_SMOKE=1 禁止拉起应用。
+      - name: 安装包静默安装/升级/卸载 smoke
+        shell: pwsh
+        run: |
+          $ver = node -p "require('./apps/desktop/package.json').version"
+          $setup = (Resolve-Path "apps/desktop-rune/target/release/Orbit-Rune_${ver}_x64-setup.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP "orbit-rune-smoke"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          $p = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "install exit $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "orbit-rune.exe"))) { throw "orbit-rune.exe missing after install" }
+          $env:ORBIT_INSTALL_SMOKE = "1"
+          $u = Start-Process -FilePath $setup -ArgumentList "/S", "/UPDATE", "/D=$dir" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "update exit $($u.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "orbit-rune.exe"))) { throw "orbit-rune.exe missing after update" }
+          $r = Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S" -Wait -PassThru
+          if ($r.ExitCode -ne 0) { throw "uninstall exit $($r.ExitCode)" }
+          Start-Sleep -Milliseconds 800
+          if (Test-Path (Join-Path $dir "orbit-rune.exe")) { throw "orbit-rune.exe not removed" }
+
+      - name: 签名安装包（minisign）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          SETUP="$(pwd)/apps/desktop-rune/target/release/Orbit-Rune_${VER}_x64-setup.exe"
+          pnpm --filter orbit tauri signer sign "$SETUP"
+          test -s "${SETUP}.sig"
+
+      - name: 上传 Rune 安装包与签名
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          SETUP="apps/desktop-rune/target/release/Orbit-Rune_${VER}_x64-setup.exe"
+          gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
+
+  rune-macos:
+    name: rune macos app
+    needs: [audit, ci]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: macos-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: 安装依赖（Tauri signer）
+        run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-rune
+      - name: 构建 Rune release
+        working-directory: apps/desktop-rune
+        run: cargo build --release
+      - name: 打包 .app / .app.tar.gz
+        working-directory: apps/desktop-rune
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VERSION="$VER" bash scripts/package-macos.sh
+      - name: 签名（minisign）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
+          ASSET="$(pwd)/apps/desktop-rune/target/release/Orbit-Rune_${VER}_${ARCH}.app.tar.gz"
+          pnpm --filter orbit tauri signer sign "$ASSET"
+          test -s "${ASSET}.sig"
+      - name: 上传 macOS 包与签名
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ARCH=$(uname -m); [ "$ARCH" = "arm64" ] && ARCH=aarch64
+          ASSET="apps/desktop-rune/target/release/Orbit-Rune_${VER}_${ARCH}.app.tar.gz"
+          gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
+
+  rune-linux:
+    name: rune linux appimage
+    needs: [audit, ci]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: 安装依赖（Tauri signer）
+        run: pnpm install --frozen-lockfile
+      - name: 安装 Linux 系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libfontconfig1-dev libfuse2
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-rune
+      - name: 构建 Rune release
+        working-directory: apps/desktop-rune
+        run: cargo build --release
+      - name: 打包 AppImage
+        working-directory: apps/desktop-rune
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('../../apps/desktop/package.json').version")
+          VERSION="$VER" bash scripts/package-linux.sh
+      - name: 签名（minisign）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ASSET="$(pwd)/apps/desktop-rune/target/release/Orbit-Rune_${VER}_x86_64.AppImage"
+          pnpm --filter orbit tauri signer sign "$ASSET"
+          test -s "${ASSET}.sig"
+      - name: 上传 Linux 包与签名
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ASSET="apps/desktop-rune/target/release/Orbit-Rune_${VER}_x86_64.AppImage"
+          gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
+
+  publish-rune-manifest:
+    name: 生成 Rune 更新清单 latest-rune.json
+    needs: [rune-windows, rune-macos, rune-linux]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 合成并上传 latest-rune.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          WIN="Orbit-Rune_${VER}_x64-setup.exe"
+          MAC="Orbit-Rune_${VER}_aarch64.app.tar.gz"
+          LNX="Orbit-Rune_${VER}_x86_64.AppImage"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          TMP=$(mktemp -d)
+          for asset in "$WIN" "$MAC" "$LNX"; do
+            gh release download "$TAG" --pattern "${asset}.sig" --dir "$TMP"
+          done
+          WSIG=$(tr -d '[:space:]' < "$TMP/${WIN}.sig")
+          MSIG=$(tr -d '[:space:]' < "$TMP/${MAC}.sig")
+          LSIG=$(tr -d '[:space:]' < "$TMP/${LNX}.sig")
+          jq -n \
+            --arg v "$VER" \
+            --arg ws "$WSIG" --arg wu "${BASE}/${WIN}" \
+            --arg ms "$MSIG" --arg mu "${BASE}/${MAC}" \
+            --arg ls "$LSIG" --arg lu "${BASE}/${LNX}" \
+            '{ version: $v,
+               notes: "更多细节见 CHANGELOG.md（仓库根目录）。",
+               pub_date: (now | strftime("%Y-%m-%dT%H:%M:%S.000Z")),
+               platforms: {
+                 "windows-x86_64": { signature: $ws, url: $wu },
+                 "windows-x86_64-nsis": { signature: $ws, url: $wu },
+                 "darwin-aarch64-app": { signature: $ms, url: $mu },
+                 "darwin-aarch64": { signature: $ms, url: $mu },
+                 "linux-x86_64-appimage": { signature: $ls, url: $lu },
+                 "linux-x86_64": { signature: $ls, url: $lu }
+               } }' > latest-rune.json
+          gh release upload "$TAG" latest-rune.json --clobber
 
   # ────────────────────────────────────────────────────────────────────────
   # 应用内更新清单 latest.json：单点生成，读各平台已上传的 .sig 内容合成，

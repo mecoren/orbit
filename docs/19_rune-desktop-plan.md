@@ -1038,3 +1038,48 @@ Range），无法拉取 pinned rev `82bf855` 的完整源码；本地验证按 �
 API 是 pinned 的子集，`IntoMemoKey` 等差异已做跨版本兼容：移除非必需 trait bound、
 `open_url_redacted` 回落 `open_url`）。清单与 lock 仍 pin `82bf855` 不变；CI 有网时按
 Cargo.toml 自动解析。vendored `cc` 缺失模块与 `target/` 例外见 `f6d0ca4`。
+
+## 19. R9 发版链路与长尾对齐批（2026-12-12，R8 之后）
+
+> 触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、分阶段提交并交付
+> 可投产版本」，并新增两条硬要求：**发版流程全面看齐 Tauri 产品**（版本管理/自动化
+> 构建校验/多平台打包/验收/发布/回滚）与**建立对齐度校验机制**（定期输出功能与流程
+> 对标报告）。R8 已关闭 §17.4 全部可见项；本轮主线 = 发版链路（R9-1/R9-2）、对标
+> 校验（R9-3）、§18.4 三项长尾（R9-4）与全量终验（R9-5）。
+
+**Oracle（R9-O）**
+
+1. `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 0；
+2. `cargo test --lib` 全绿且用例只增不减（R8 为 70）；
+3. `pnpm bump:check` 覆盖 Rune（清单 + lock），`apps/desktop/src/test/release-consistency.test.ts` 交叉校验通过；
+4. `release.yml` 含 Rune 三平台打包 + `latest-rune.json` 单点合成 + 安装包 smoke；
+5. `node perf-metrics/rune-parity.mjs` 退出码 0 并输出「功能/流程」两份对标段；CI perf-gate 接入；
+6. §18.4 三项 ✅ 或写明 Rune 原生边界；
+7. release `orbit-rune.exe` 可出帧、20k 首帧 ≤400ms、滚动 p95 ≤2ms；
+8. 每阶段独立 commit，文档/CHANGELOG/账本回填。
+
+### 19.1 阶段拆分（交付物 / 验收）
+
+| 阶段 | 交付物 | 验收 |
+| --- | --- | --- |
+| R9-0 计划与基线 | 本节计划；基线 check/clippy/fmt/test 复跑 | 命令 0 |
+| R9-1 发版清单与安装包 | `bump-version.mjs` 纳入 Rune Cargo.toml + lock；`release-consistency` 交叉断言；`scripts/build-installer.ps1` + `installer/orbit-rune.nsi`；`package-macos.sh` / `package-linux.sh` | `pnpm bump:check` 通；`pnpm test` 中 release-consistency 全绿；PowerShell 语法自检 |
+| R9-2 发布流水线与应用内更新 | `release.yml`：rune-windows（构建→NSIS→smoke→minisign→上传）、rune-macos、rune-linux、publish-rune-manifest（latest-rune.json）；壳层 `updater.rs`（清单/下载/验签/安装）+ 关于页「检查更新/下载安装」；audit 覆盖 Rune lock | YAML 语法校验；`cargo test --lib` 新增版本比较/平台键用例；关于页截图 |
+| R9-3 对标校验机制 | `perf-metrics/rune-parity.mjs`：core API 差集（Tauri↔Rune，白名单）+ 发版链路齐备检查（bump/release/installer/docs）；CI perf-gate 接入；docs/08 增加「Rune 独立通道」段 | 脚本退出码 0 且单侧能力全部登记；故意删一项可拦停（自测） |
+| R9-4 §18.4 长尾 | 侧栏跨 section 滑移指示条；附件 `Ctrl+V` 粘贴图片；`TaskRef` 标题去克隆 | 纯函数/渲染用例；真实库粘贴截图；20k 性能不回归 |
+| R9-5 终验 | check/clippy/fmt/test ×2、release、20k/50k、截图集、docs/CHANGELOG/README/账本 | R9-O 全绿 |
+
+### 19.2 口径
+
+- **Rune 更新通道独立**：清单 `latest-rune.json`，资产 `Orbit-Rune_<ver>_x64-setup.exe`
+  / `.app.tar.gz` / `.AppImage`，签名沿用同一把 minisign 密钥；Tauri 的 `latest.json`
+  与 GPUI 的 `latest-gpui.json` 不受影响。Rune 壳的应用内更新（R9-2）与 Tauri
+  `tauri-plugin-updater` 同语义：清单 → 下载 → minisign 验签（trusted comment 版本
+  一致）→ 启动安装器 `/UPDATE` → 退出本进程。
+- **安装包侧装**：默认 `%LOCALAPPDATA%\Orbit Rune`，与 Tauri/GPUI 并存；`-Replace`
+  模式覆盖 `orbit.exe`（沿用同一用户数据）。CI smoke 覆盖 install → `/UPDATE` → uninstall。
+- **版本单一来源不变**：仍只维护 `apps/desktop/package.json#version`，Rune 的
+  `Cargo.toml [package]` 与 `Cargo.lock`（`orbit-rune`/`orbit-core`）由 `pnpm bump` 写入。
+- **对标报告口径**：脚本一次输出两段——① 功能：Tauri 命令体调到的 core API vs Rune
+  源码里的同域调用差集（白名单逐条写「为什么单侧」）；② 流程：版本清单/发布作业/
+  安装包脚本/文档登记是否存在。CI 与本地同一入口，报告即检查输出。

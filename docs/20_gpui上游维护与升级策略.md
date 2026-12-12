@@ -3,7 +3,7 @@
 > 适用：`apps/desktop-gpui`（独立 Cargo workspace，包名 `orbit-gpui`）。
 > 上游三件：`gpui-kit`、`gpui-pre`、`gpui-pre-windows`；本地 `vendor/` 保存后两者的
 > Argus 同版补丁集。本文回答两个问题：**上游升级怎么升、vendor 补丁怎么维护**。
-> 版本真值仍只在 `apps/desktop/package.json`（`pnpm bump` 同步六处清单），本文不重复。
+> 版本真值仍只在 `apps/desktop/package.json`（`pnpm bump` 同步七处清单），本文不重复。
 
 ## 1. 当前锁版基线
 

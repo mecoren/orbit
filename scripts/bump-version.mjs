@@ -9,8 +9,8 @@
  * 数据源：apps/desktop/package.json#version —— 其余清单一律由本脚本写入，不要手改。
  * 前端不写死版本号：apps/desktop/vite.config.ts 构建期注入 __APP_VERSION__。
  *
- * 为什么连 Cargo.lock 一起改：三个 lock（根 workspace、桌面壳与 GPUI 壳嵌套 workspace）都记录
- * 本地包的版本行，版本号变了但 lock 没跟上时 `cargo --locked` 会直接报错——手工漏改的经典踩点。
+ * 为什么连 Cargo.lock 一起改：四个 lock（根 workspace、桌面壳、GPUI 壳与 Rune 壳嵌套 workspace）
+ * 都记录本地包的版本行，版本号变了但 lock 没跟上时 `cargo --locked` 会直接报错——手工漏改的经典踩点。
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -25,6 +25,8 @@ const FILES = {
   desktopCargo: "apps/desktop/src-tauri/Cargo.toml",
   // GPUI 壳的 CARGO_PKG_VERSION 是应用内更新比较基准（updater.rs），必须与源一致
   gpuiCargo: "apps/desktop-gpui/Cargo.toml",
+  // Rune 壳同理：关于页版本与 latest-rune.json 的更新比较基准都取 CARGO_PKG_VERSION
+  runeCargo: "apps/desktop-rune/Cargo.toml",
   rootCargo: "Cargo.toml",
   pubspec: "apps/mobile/pubspec.yaml",
 };
@@ -37,6 +39,8 @@ const LOCKS = [
   { file: "apps/desktop/src-tauri/Cargo.lock", packages: ["orbit", "orbit-core"] },
   // GPUI 是独立 workspace，lock 同时记录 orbit-gpui 与 path 依赖 orbit-core
   { file: "apps/desktop-gpui/Cargo.lock", packages: ["orbit-gpui", "orbit-core"] },
+  // Rune 独立 workspace：lock 同时记录 orbit-rune 与 path 依赖 orbit-core
+  { file: "apps/desktop-rune/Cargo.lock", packages: ["orbit-rune", "orbit-core"] },
 ];
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -95,11 +99,12 @@ function writePubspecVersion(text, version, build) {
   return text.replace(/^version:\s*\d+\.\d+\.\d+\+\d+\s*$/m, `version: ${version}+${build}`);
 }
 
-/** 汇总六处清单 + 三个 lock 的实际版本，供 --check 与升版后复核共用 */
+/** 汇总七处清单 + 四个 lock 的实际版本，供 --check 与升版后复核共用 */
 function collectVersions() {
   const tauriConf = JSON.parse(read(FILES.tauriConf));
   const desktopCargo = read(FILES.desktopCargo);
   const gpuiCargo = read(FILES.gpuiCargo);
+  const runeCargo = read(FILES.runeCargo);
   const rootCargo = read(FILES.rootCargo);
   const pubspec = readPubspecVersion(read(FILES.pubspec));
 
@@ -113,6 +118,10 @@ function collectVersions() {
     {
       label: "apps/desktop-gpui/Cargo.toml [package]",
       version: readCargoVersion(gpuiCargo, "[package]"),
+    },
+    {
+      label: "apps/desktop-rune/Cargo.toml [package]",
+      version: readCargoVersion(runeCargo, "[package]"),
     },
     { label: "Cargo.toml [workspace.package]", version: readCargoVersion(rootCargo, "[workspace.package]") },
     { label: "apps/mobile/pubspec.yaml", version: pubspec?.version ?? null, build: pubspec?.build ?? null },
@@ -178,6 +187,7 @@ function bump(next) {
 
   write(FILES.desktopCargo, writeCargoVersion(read(FILES.desktopCargo), "[package]", next));
   write(FILES.gpuiCargo, writeCargoVersion(read(FILES.gpuiCargo), "[package]", next));
+  write(FILES.runeCargo, writeCargoVersion(read(FILES.runeCargo), "[package]", next));
   write(FILES.rootCargo, writeCargoVersion(read(FILES.rootCargo), "[workspace.package]", next));
   write(FILES.pubspec, writePubspecVersion(pubspecText, next, nextBuild));
 

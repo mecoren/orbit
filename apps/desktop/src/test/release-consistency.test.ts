@@ -73,6 +73,14 @@ describe("发版一致性", () => {
     expect(version).toBe(sourceVersion);
   });
 
+  it("Rune 壳 Cargo.toml 与源一致（CARGO_PKG_VERSION → 关于页/latest-rune.json 比较基准）", () => {
+    const version = cargoSectionVersion(
+      read(path.join(ROOT, "apps/desktop-rune/Cargo.toml")),
+      "[package]",
+    );
+    expect(version).toBe(sourceVersion);
+  });
+
   it("根 Cargo.toml workspace.package 与源一致（orbit-core / orbit-flutter）", () => {
     const version = cargoSectionVersion(read(path.join(ROOT, "Cargo.toml")), "[workspace.package]");
     expect(version).toBe(sourceVersion);
@@ -87,7 +95,7 @@ describe("发版一致性", () => {
     expect(Number(m?.[2])).toBeGreaterThan(0);
   });
 
-  it("三个 Cargo.lock 的本地包版本行与源一致", () => {
+  it("四个 Cargo.lock 的本地包版本行与源一致", () => {
     expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-core")).toBe(sourceVersion);
     expect(lockVersion(read(path.join(ROOT, "Cargo.lock")), "orbit-flutter")).toBe(sourceVersion);
     expect(lockVersion(read(path.join(DESKTOP, "src-tauri/Cargo.lock")), "orbit")).toBe(
@@ -102,6 +110,13 @@ describe("发版一致性", () => {
       sourceVersion,
     );
     expect(lockVersion(read(path.join(ROOT, "apps/desktop-gpui/Cargo.lock")), "orbit-core")).toBe(
+      sourceVersion,
+    );
+    // Rune 独立 workspace：lock 同样记录轨道包与 path 依赖 orbit-core
+    expect(lockVersion(read(path.join(ROOT, "apps/desktop-rune/Cargo.lock")), "orbit-rune")).toBe(
+      sourceVersion,
+    );
+    expect(lockVersion(read(path.join(ROOT, "apps/desktop-rune/Cargo.lock")), "orbit-core")).toBe(
       sourceVersion,
     );
   });

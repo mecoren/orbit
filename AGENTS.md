@@ -134,7 +134,7 @@ node perf-metrics/gpui-parity.mjs              # Tauri 桌面壳 vs GPUI 桌面�
 node perf-metrics/oss-parity.mjs --gate        # 开源组件清单 vs 真实直接依赖：新增依赖忘登记即拦停
 
 # 发版（详见 docs/08_发布与更新流程.md）
-pnpm bump 0.2.0           # 升版：写源 + 同步六处清单 + 三个 Cargo.lock
+pnpm bump 0.2.0           # 升版：写源 + 同步七处清单 + 四个 Cargo.lock（含 Rune 壳）
 pnpm bump:check           # 只校验一致性（零写入，CI/本地通用）
 ```
 
