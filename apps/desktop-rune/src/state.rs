@@ -4,7 +4,7 @@
 //! 写路径统一走 `State` 上的命令式方法（与 GPUI `OrbitApp` 同名动作对齐）。
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 
 use chrono::{Local, TimeZone, Timelike};
 use std::path::PathBuf;
@@ -799,6 +799,11 @@ pub struct State {
     pub collapsed: HashSet<String>,
 
     pub boot: Boot,
+    /// 写路径序号：只有最后一次写的快照装载结果被采用，避免并发重载与旧覆盖新。
+    write_gen: Arc<AtomicU64>,
+    /// 全量重载单飞（尾随合并）。
+    reload_in_flight: bool,
+    reload_pending: bool,
     /// 退出前同步进行中（弹全屏遮罩，完成后自动关窗退出）。
     pub exit_sync: bool,
     pub snapshot: Option<Snapshot>,
@@ -1048,6 +1053,9 @@ impl Default for State {
             last_deleted: None,
             collapsed: HashSet::new(),
             boot: Boot::Checking,
+            write_gen: Arc::new(AtomicU64::new(0)),
+            reload_in_flight: false,
+            reload_pending: false,
             exit_sync: false,
             snapshot: None,
             snapshot_gen: 0,
@@ -1515,12 +1523,22 @@ impl State {
         {
             self.busy = true;
             self.last_reload_started = Some(std::time::Instant::now());
+            // 写序号：并发写里只有最后一次的结果装载快照，其余触发一次合并重载。
+            let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            let generation = self.write_gen.clone();
             service::kick(&rt, &tx, &w, async move {
                 match fut.await {
                     Ok(()) => {
-                        let snapshot = service::load_snapshot(&pool).await;
+                        let latest = generation.load(Ordering::SeqCst) == seq;
                         if let Some(id) = detail_id {
                             let detail = service::load_detail(&pool, id).await;
+                            if !latest {
+                                return match detail {
+                                    Ok(data) => Msg::DetailOnly(Box::new(data)),
+                                    Err(e) => Msg::Error(e),
+                                };
+                            }
+                            let snapshot = service::load_snapshot(&pool).await;
                             return match (snapshot, detail) {
                                 (Ok(snapshot), Ok(data)) => Msg::DetailAndSnapshot {
                                     data: Box::new(data),
@@ -1529,7 +1547,10 @@ impl State {
                                 (Err(e), _) | (_, Err(e)) => Msg::Error(e),
                             };
                         }
-                        match snapshot {
+                        if !latest {
+                            return Msg::ReloadNeeded;
+                        }
+                        match service::load_snapshot(&pool).await {
                             Ok(snapshot) => Msg::Snapshot(Box::new(snapshot)),
                             Err(e) => Msg::Error(e),
                         }
@@ -1580,16 +1601,7 @@ impl State {
         } else {
             self.spawn(async move {
                 match service::complete_with_next(&pool, id).await {
-                    Ok(next_due) => {
-                        let snapshot = service::load_snapshot(&pool).await;
-                        match snapshot {
-                            Ok(snapshot) => Msg::CompletedNext {
-                                next_due,
-                                snapshot: Box::new(snapshot),
-                            },
-                            Err(error) => Msg::Error(error),
-                        }
-                    }
+                    Ok(next_due) => Msg::CompletedNext { next_due },
                     Err(error) => Msg::Error(error),
                 }
             });
@@ -6884,7 +6896,19 @@ impl State {
             Msg::Snapshot(snapshot) => {
                 self.install_snapshot(*snapshot);
                 self.busy = false;
+                self.reload_in_flight = false;
                 self.rebuild_rows();
+                if self.reload_pending {
+                    self.reload_pending = false;
+                    self.reload();
+                }
+            }
+            Msg::ReloadNeeded => self.reload(),
+            Msg::DetailOnly(data) => {
+                self.apply_detail_data(*data);
+                self.detail_loading = false;
+                self.busy = false;
+                self.reload();
             }
             Msg::DbChanged(at) => {
                 // 自写事件抑制：写路径在同一批次里自带快照重拉（spawn_write 写完
@@ -6908,11 +6932,13 @@ impl State {
                 self.push_toast(error.clone(), None, ToastKind::Error, 5.0);
                 self.error = Some(error);
                 self.busy = false;
+                // 失败的重载也要释放单飞闸门，否则后续 reload 永远排队。
+                self.reload_in_flight = false;
             }
-            Msg::CompletedNext { next_due, snapshot } => {
-                self.install_snapshot(*snapshot);
+            Msg::CompletedNext { next_due } => {
                 self.busy = false;
-                self.rebuild_rows();
+                // 与其它写路径共用单飞重载：一次完成只落一次全量快照。
+                self.reload();
                 if let Some(due) = next_due {
                     self.push_toast(
                         format!("已生成下一期：{}", logic::format_local_datetime(due)),
@@ -6938,8 +6964,13 @@ impl State {
                 self.install_snapshot(*snapshot);
                 self.detail_loading = false;
                 self.busy = false;
+                self.reload_in_flight = false;
                 self.error = None;
                 self.rebuild_rows();
+                if self.reload_pending {
+                    self.reload_pending = false;
+                    self.reload();
+                }
             }
             Msg::Settings(data) => {
                 self.apply_settings_prefill(&data);
@@ -7293,9 +7324,14 @@ impl State {
 
     /// 手动重载首屏（Ctrl+R / 刷新钮）。
     pub fn reload(&mut self) {
+        if self.reload_in_flight {
+            self.reload_pending = true;
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        self.reload_in_flight = true;
         self.busy = true;
         self.last_reload_started = Some(std::time::Instant::now());
         self.spawn(async move {

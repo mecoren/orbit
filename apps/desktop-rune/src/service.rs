@@ -149,6 +149,10 @@ pub enum Msg {
     Trash(Vec<orbit_core::models::business::TodoTask>),
     /// 详情关联数据装载完成。
     Detail(Box<DetailData>),
+    /// 详情写路径完成，但首屏快照已被更新的一次写覆盖：只更新详情。
+    DetailOnly(Box<DetailData>),
+    /// 写已完成，快照装载被更新的一次写取代：触发一次合并重载。
+    ReloadNeeded,
     /// 详情写路径：详情包与首屏快照同时更新。
     DetailAndSnapshot {
         data: Box<DetailData>,
@@ -225,7 +229,6 @@ pub enum Msg {
     /// 完成任务（重复任务带下一期截止时间）。
     CompletedNext {
         next_due: Option<i64>,
-        snapshot: Box<Snapshot>,
     },
     /// 退出前同步完成（成功/失败/超时都继续退出，失败原因只进日志）。
     ExitSyncDone(Result<String, String>),
