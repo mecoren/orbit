@@ -265,13 +265,28 @@ fn install_macos(bytes: &[u8], version: &str) -> Result<(), String> {
         let _ = std::fs::rename(&backup, &bundle);
         return Err(format!("替换新版本失败：{error}"));
     }
-    let _ = std::fs::remove_dir_all(&backup);
-    std::process::Command::new("open")
+    // 新实例拉起成功后才删备份；拉起失败（open 非 0/无法执行）立即回滚，
+    // 避免旧版本已被删、新版本又起不来的双失状态。
+    let launched = std::process::Command::new("open")
         .arg("-n")
         .arg(&bundle)
-        .spawn()
-        .map_err(|error| format!("启动新版本失败：{error}"))?;
-    Ok(())
+        .status();
+    match launched {
+        Ok(status) if status.success() => {
+            let _ = std::fs::remove_dir_all(&backup);
+            Ok(())
+        }
+        Ok(status) => {
+            let _ = std::fs::remove_dir_all(&bundle);
+            let _ = std::fs::rename(&backup, &bundle);
+            Err(format!("启动新版本失败：open 退出码 {:?}", status.code()))
+        }
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&bundle);
+            let _ = std::fs::rename(&backup, &bundle);
+            Err(format!("启动新版本失败：{error}"))
+        }
+    }
 }
 
 /// Linux：仅 AppImage 支持自替换；写入同目录临时文件后原子 rename，再拉起新实例。
@@ -283,17 +298,29 @@ fn install_linux(bytes: &[u8], version: &str) -> Result<(), String> {
         .map_err(|_| "当前 Linux 安装不是 AppImage，无法自动更新".to_string())?;
     let target = std::path::PathBuf::from(target);
     let tmp = target.with_extension(format!("{version}.new"));
+    let backup = target.with_extension("old");
     std::fs::write(&tmp, bytes)
         .map_err(|error| format!("写入更新包失败（{}）：{error}", tmp.display()))?;
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
         .map_err(|error| format!("设置更新包权限失败：{error}"))?;
-    std::fs::rename(&tmp, &target)
-        .map_err(|error| format!("替换 AppImage 失败（{}）：{error}", target.display()))?;
-    std::process::Command::new(&target)
-        .arg("--hidden")
-        .spawn()
-        .map_err(|error| format!("启动新版本失败：{error}"))?;
-    Ok(())
+    // 先移出旧文件再落位：替换/拉起任一步失败都能回滚到旧版本。
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(&target, &backup).map_err(|error| format!("移出旧版本失败：{error}"))?;
+    if let Err(error) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::rename(&backup, &target);
+        return Err(format!("替换 AppImage 失败：{error}"));
+    }
+    match std::process::Command::new(&target).arg("--hidden").spawn() {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&target);
+            let _ = std::fs::rename(&backup, &target);
+            Err(format!("启动新版本失败：{error}"))
+        }
+    }
 }
 
 pub fn is_newer(candidate: &str, current: &str) -> bool {

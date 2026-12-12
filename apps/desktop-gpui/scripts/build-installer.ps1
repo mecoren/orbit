@@ -31,7 +31,9 @@ if (-not (Test-Path $ExeFull)) {
 }
 
 $ExePath = (Resolve-Path $ExeFull).Path
-$OutDirPath = Join-Path $Root $OutDir
+# -OutDir 与 -Exe 同口径：支持相对 apps/desktop-gpui 或绝对路径。
+# （Join-Path 不会识别已 root 的第二个参数，会拼出 `$Root\D:\...`。）
+$OutDirPath = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $Root $OutDir }
 New-Item -ItemType Directory -Force -Path $OutDirPath | Out-Null
 $OutName = if ($Replace) {
     "Orbit_${Version}_x64-setup.exe"

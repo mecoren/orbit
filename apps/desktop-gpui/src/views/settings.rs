@@ -544,7 +544,9 @@ pub struct SettingsPage {
     diagnostics: Option<orbit_core::api::diagnostics_api::DiagnosticsSnapshot>,
     diagnostics_loaded: bool,
     /// 关于：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
-    update_check: Option<Result<orbit_core::api::update_api::LatestReleaseInfo, String>>,
+    /// 与「下载并安装」同源：均读 GPUI 独立清单 `latest-gpui.json`，
+    /// `Ok(None)` = 清单可达且已最新（Tauri 的 `latest.json` 不参与本壳）。
+    update_check: Option<Result<Option<crate::updater::DesktopUpdate>, String>>,
     update_checking: bool,
     /// 最近一次检查更新时间（毫秒；None = 尚未检查）。
     update_checked_at: Option<i64>,
@@ -8732,25 +8734,16 @@ impl SettingsPage {
         } else {
             match &self.update_check {
                 None => None,
-                Some(Ok(info)) => {
-                    let latest = info.version.trim_start_matches('v');
-                    if latest == env!("CARGO_PKG_VERSION") {
-                        Some(("已是最新版本", p.ok))
-                    } else {
-                        Some((
-                            // 文案是静态句 + 版本号；借 Box::leak 换 &'static str 不划算，
-                            // 这里直接落到下面按钮行的动态 SharedString 分支。
-                            "", p.accent,
-                        ))
-                    }
-                }
+                Some(Ok(None)) => Some(("已是最新版本", p.ok)),
+                Some(Ok(Some(_))) => Some((
+                    // 文案是静态句 + 版本号；借 Box::leak 换 &'static str 不划算，
+                    // 这里直接落到下面按钮行的动态 SharedString 分支。
+                    "", p.accent,
+                )),
                 Some(Err(_)) => Some(("检查失败（可稍后重试）", p.danger)),
             }
         };
-        let latest_newer = matches!(
-            &self.update_check,
-            Some(Ok(info)) if info.version.trim_start_matches('v') != env!("CARGO_PKG_VERSION")
-        );
+        let latest_newer = matches!(&self.update_check, Some(Ok(Some(_))));
 
         let mut row = row_frame(p, true).child(label_cell(p, "检查更新")).child(
             div()
@@ -8799,7 +8792,7 @@ impl SettingsPage {
                 })),
             );
         }
-        if latest_newer && let Some(Ok(info)) = &self.update_check {
+        if latest_newer && let Some(Ok(Some(info))) = &self.update_check {
             row = row.child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))
@@ -8959,17 +8952,18 @@ impl SettingsPage {
     }
 
     /// 启动一次「检查更新」：只在用户点击时发请求，结果留在本页。
+    /// 与「下载并安装」共用 `updater::check_available`（`latest-gpui.json`），
+    /// 避免检查读 Tauri 清单、安装读 GPUI 清单导致提示与结果打架。
     fn start_update_check(&mut self, cx: &mut Context<Self>) {
         if self.update_checking {
             return;
         }
         self.update_checking = true;
         cx.notify();
-        let handle = self.service.clone();
-        // 不 spawn 到 core runtime：`check_latest_release` 是纯网络调用，
+        // 不 spawn 到 core runtime：`check_available` 是纯网络调用，
         // 直接用 GPUI 的 executor 更省一次跨 runtime 调度。
         cx.spawn(async move |this, cx| {
-            let result = orbit_core::api::update_api::check_latest_release().await;
+            let result = crate::updater::check_available().await;
             this.update(cx, |this, cx| {
                 this.update_checking = false;
                 this.update_check = Some(result);
@@ -8977,8 +8971,6 @@ impl SettingsPage {
                 cx.notify();
             })
             .ok();
-            // handle 只是借用，避免未使用告警（core 不参与本路径）。
-            drop(handle);
         })
         .detach();
     }
@@ -9005,17 +8997,20 @@ impl SettingsPage {
                 .unwrap_or_else(|error| Err(format!("更新任务失败：{error}")));
             this.update(cx, |this, cx| match result {
                 Ok((bytes, version)) => {
-                    this.update_downloading = false;
                     this.section_message =
                         Some(format!("下载完成（v{version}），正在启动安装程序…"));
                     cx.notify();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(800));
-                        match crate::updater::install_and_exit(&bytes, &version) {
-                            Ok(()) => std::process::exit(0),
-                            Err(error) => log::error!("install update failed: {error}"),
+                    // 直接把安装器拉起结果回传 UI：启动失败（临时目录不可写、
+                    // NSIS 被策略拦截等）不再只进日志。成功拉起后本进程退出，
+                    // 安装器 /UPDATE 等待旧进程退出并覆盖安装、再重启新版本。
+                    match crate::updater::install_and_exit(&bytes, &version) {
+                        Ok(()) => std::process::exit(0),
+                        Err(error) => {
+                            this.update_downloading = false;
+                            this.section_message = Some(format!("更新安装失败：{error}"));
+                            cx.notify();
                         }
-                    });
+                    }
                 }
                 Err(error) => {
                     this.update_downloading = false;

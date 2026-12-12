@@ -142,7 +142,6 @@ const GPUI_ONLY = new Map([
   ["ics_import_api::map_ics_rows", "GPUI ICS 导入落库映射（Tauri ICS 走 ics_export_cmd 对侧）"],
   ["project_review_api::review_due_day_index", "GPUI 回顾中心本地算到期日"],
   ["trash_api::get_trash_retention_days", "GPUI 回收站保留档位（Tauri trash_meta 的字段子集）"],
-  ["update_api::check_latest_release", "GPUI 应用内更新检查（Tauri 走 updater 插件）"],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);

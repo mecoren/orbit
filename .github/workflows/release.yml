@@ -327,7 +327,8 @@ jobs:
   gpui-windows:
     name: gpui windows installer
     needs: [audit, ci, desktop]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    # dry_run 也要构建（预演安装包/冒烟）；上传与清单由各步的 publish 条件收紧。
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:
@@ -353,14 +354,16 @@ jobs:
           workspaces: apps/desktop-gpui
 
       - name: 构建 GPUI release
+        shell: cmd
         working-directory: apps/desktop-gpui
-        run: cargo build --release --locked
+        run: build_gpui.bat build --release --locked
 
       - name: 安装 NSIS
         run: choco install nsis -y --no-progress
 
       - name: 构建安装包
-        run: powershell -ExecutionPolicy Bypass -File apps/desktop-gpui/scripts/build-installer.ps1 -Exe apps/desktop-gpui/target/release/orbit-gpui.exe -OutDir apps/desktop-gpui/target/release
+        working-directory: apps/desktop-gpui
+        run: powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -Exe target/release/orbit-gpui.exe -OutDir target/release
 
       # 硬门禁：覆盖 install → /UPDATE 覆盖升级 → uninstall 三条路径。
       # runner 无交互桌面，/UPDATE 由 ORBIT_INSTALL_SMOKE=1 禁止拉起应用。
@@ -396,6 +399,7 @@ jobs:
           test -s "${SETUP}.sig"
 
       - name: 上传 GPUI 安装包与签名
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -405,14 +409,24 @@ jobs:
           SETUP="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x64-setup.exe"
           gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
 
+      # dry_run 预演：安装包留 artifact，不写 Release。
+      - name: 上传 dry_run 安装包
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-windows-dry-run
+          path: apps/desktop-gpui/target/release/Orbit-GPUI_*_x64-setup.exe
+          if-no-files-found: error
+
   # ────────────────────────────────────────────────────────────────────────
   # GPUI macOS / Linux：与 Windows 同一条独立更新通道。产物格式与
   # updater 的 platform_keys 一一对应（.app.tar.gz / .AppImage）。
   # ────────────────────────────────────────────────────────────────────────
   gpui-macos:
     name: gpui macos app
-    needs: [audit, ci]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    # 等 desktop 先建 Release：GPUI 资产直接 gh release upload，不等会 404。
+    needs: [audit, ci, desktop]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: macos-latest
     timeout-minutes: 120
     permissions:
@@ -453,6 +467,7 @@ jobs:
           pnpm --filter orbit tauri signer sign "$ASSET"
           test -s "${ASSET}.sig"
       - name: 上传 macOS 包与签名
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -463,10 +478,19 @@ jobs:
           ASSET="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_${ARCH}.app.tar.gz"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
 
+      - name: 上传 dry_run macOS 产物
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-macos-dry-run
+          path: apps/desktop-gpui/target/release/Orbit-GPUI_*.app.tar.gz
+          if-no-files-found: error
+
   gpui-linux:
     name: gpui linux appimage
-    needs: [audit, ci]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    # 与 macOS 同因：等 desktop 先建 Release，避免上传 404。
+    needs: [audit, ci, desktop]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     permissions:
@@ -514,6 +538,7 @@ jobs:
           pnpm --filter orbit tauri signer sign "$ASSET"
           test -s "${ASSET}.sig"
       - name: 上传 Linux 包与签名
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -522,6 +547,14 @@ jobs:
           VER=$(node -p "require('./apps/desktop/package.json').version")
           ASSET="apps/desktop-gpui/target/release/Orbit-GPUI_${VER}_x86_64.AppImage"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
+
+      - name: 上传 dry_run Linux 产物
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-linux-dry-run
+          path: apps/desktop-gpui/target/release/Orbit-GPUI_*_x86_64.AppImage
+          if-no-files-found: error
 
   publish-gpui-manifest:
     name: 生成 GPUI 更新清单 latest-gpui.json
@@ -737,7 +770,9 @@ jobs:
   # ────────────────────────────────────────────────────────────────────────
   publish-extras:
     name: 上传 APK 与 SHA256SUMS
-    needs: [android, publish-updater-manifest]
+    # 等 GPUI 清单作业：SHA256SUMS 与 `gh release download` 必须覆盖三平台 GPUI 资产，
+    # 否则 sums 会漏项（GPUI 资产由并行 job 上传）。
+    needs: [android, publish-updater-manifest, publish-gpui-manifest]
     if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
     runs-on: ubuntu-latest
     permissions:

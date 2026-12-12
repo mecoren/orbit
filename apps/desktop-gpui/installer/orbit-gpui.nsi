@@ -55,6 +55,49 @@ ShowUninstDetails show
 
 Var IsUpdate
 
+; 安装/卸载前确保旧进程退出：运行中的 exe 会占用文件，覆盖安装会在 File 步骤失败。
+; 静默安装（/S、/UPDATE、CI smoke）等 10 秒后直接 taskkill；交互安装弹重试/取消。
+; 与 Tauri NSIS 模板的 CheckIfAppIsRunning 同语义（这里用系统自带 nsExec，
+; 不依赖额外插件，Standalone NSIS 与 Tauri 自带 NSIS 都能编）。
+!macro CheckAppRunningBody
+  StrCpy $0 0
+  check_app_loop:
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH | find /i "${APP_EXE}"'
+    Pop $1
+    Pop $2
+    ${If} $1 == 0
+      IntOp $0 $0 + 1
+      ${If} $0 > 20
+        StrCpy $3 0
+        ${If} $IsUpdate == "1"
+          StrCpy $3 1
+        ${ElseIf} ${Silent}
+          StrCpy $3 1
+        ${EndIf}
+        ${If} $3 == "1"
+          nsExec::ExecToStack 'cmd /c taskkill /F /IM ${APP_EXE}'
+          Pop $1
+          Pop $2
+          Sleep 500
+        ${Else}
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PRODUCT_NAME} 正在运行，请关闭后重试。" IDRETRY check_app_loop
+          Abort
+        ${EndIf}
+      ${Else}
+        Sleep 500
+        Goto check_app_loop
+      ${EndIf}
+    ${EndIf}
+!macroend
+
+Function CheckAppRunning
+  !insertmacro CheckAppRunningBody
+FunctionEnd
+
+Function un.CheckAppRunning
+  !insertmacro CheckAppRunningBody
+FunctionEnd
+
 Function .onInit
   ; 与 Tauri NSIS 模板一致：更新时 /UPDATE 触发静默覆盖安装。
   ; 只有 /UPDATE 才在装完后重新拉起应用；/S 静默安装（含 CI smoke）不启动。
@@ -73,6 +116,7 @@ Function .onInit
 FunctionEnd
 
 Section "Install"
+  Call CheckAppRunning
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${SOURCE_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -96,6 +140,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  Call un.CheckAppRunning
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"

@@ -53,10 +53,12 @@ describe("发布流水线 latest.json 合成", () => {
     expect(ciWorkflow).toContain("workflow_call:");
     expect(workflow).toMatch(/uses: \.\/\.github\/workflows\/ci\.yml/);
     expect(workflow).toContain("secrets: inherit");
-    // desktop / android / gpui-macos / gpui-linux 四个构建作业都必须等 CI 与 audit 全绿；
-    // GPUI Windows 安装包另等 desktop（复用其签名/产物链）。
+    // desktop / android 两个构建作业等 CI 与 audit 全绿；
+    // 三个 GPUI 平台作业另等 desktop——GPUI 资产直接 `gh release upload`，
+    // Release 由 desktop 的 tauri-action 创建，不等会命中不存在的 Release（404）。
     const needs = [...workflow.matchAll(/^    needs: \[audit, ci\]$/gm)];
-    expect(needs).toHaveLength(4);
-    expect(workflow).toContain("needs: [audit, ci, desktop]");
+    expect(needs).toHaveLength(2);
+    const desktopNeeds = [...workflow.matchAll(/^    needs: \[audit, ci, desktop\]$/gm)];
+    expect(desktopNeeds).toHaveLength(3);
   });
 });
