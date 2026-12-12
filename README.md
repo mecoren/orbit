@@ -48,6 +48,14 @@ cd apps/desktop/src-tauri && cargo check
 # FRB codegen（移动端桥接产物一致性由 CI 门禁校验）
 flutter_rust_bridge_codegen generate \
   --config-file crates/orbit-flutter/flutter_rust_bridge.yaml
+
+# GPUI 桌面壳（独立 workspace；Windows 构建必须走 build_gpui.bat，
+# 它负责 vcvars / Strawberry Perl / 项目内 TEMP 与 OpenSSL 复用）
+cd apps/desktop-gpui
+build_gpui.bat check
+build_gpui.bat build --release
+powershell -File scripts/build-installer.ps1   # NSIS 侧装包
+node scripts/check-geometry.mjs                # 几何基线断言
 ```
 
 ## 安装与更新
@@ -55,8 +63,9 @@ flutter_rust_bridge_codegen generate \
 - **安装包**：桌面 NSIS/MSI、DMG、deb/AppImage，Android APK——发布渠道
   为 GitHub Releases（打 tag 后归档）。
 - **更新方式**：
-  - 桌面：应用内 **设置 → 关于与更新 → 检查更新**（`tauri-plugin-updater`
-    读取本仓库 Release 的 `latest.json`，发现新版本后下载 → 校验签名 →
+  - 桌面：应用内 **设置 → 关于与更新 → 检查更新**（Tauri 壳读取本仓库
+    Release 的 `latest.json`；GPUI 壳读取独立通道 `latest-gpui.json`，
+    安装包同样经 minisign 验签。发现新版本后下载 → 校验签名 →
     安装 → 重启）。按本地优先口径**不自动轮询**，更新时机归用户掌控；
   - 移动端：APK 覆盖安装（同包名 `cn.wait.orbit` + **同一 release keystore 签名**，
     本地数据目录不受影响）。发布流水线用固定 keystore；本地 release 构建需先运行
@@ -65,8 +74,8 @@ flutter_rust_bridge_codegen generate \
 - **版本与变更记录**：版本号语义化（semver），每版本变更见
   [CHANGELOG.md](CHANGELOG.md) 与应用内「关于 → 更新日志」（同源双写）。
   版本**唯一数据源**为 `apps/desktop/package.json#version`，其余清单
-  （`tauri.conf.json`、两处 `Cargo.toml`、`pubspec.yaml`、两个 `Cargo.lock`）
-  由 `pnpm bump X.Y.Z` 同步，禁止手改；`pnpm bump:check` 校验一致性。
+  （`tauri.conf.json`、三处 `Cargo.toml`（含 `apps/desktop-gpui`）、`pubspec.yaml`、
+  三个 `Cargo.lock`）由 `pnpm bump X.Y.Z` 同步，禁止手改；`pnpm bump:check` 校验一致性。
 - **签名与发布流程**：签名矩阵与证书清单见
   [docs/adr/0004-release-engineering.md](docs/adr/0004-release-engineering.md)；
   触发条件、流水线作业、密钥轮换与异常处置见

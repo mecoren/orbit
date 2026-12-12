@@ -18,13 +18,13 @@
 
 | # | 判据 | 验证方式 | 状态 |
 | --- | --- | --- | --- |
-| P1 | GPUI 进 CI | `ci.yml` 的 `gpui-shell` job：check/fmt/clippy/pure_logic | ✅ `0a7760d`（YAML 校验通过，待首次 runner 验证） |
+| P1 | GPUI 进 CI | `ci.yml` 的 `gpui-shell`（Windows）与 `gpui-shell-unix`：check/fmt/clippy/pure_logic/ui_behavior，失败日志 artifact | ✅ 接线完成；unix 失败用例待 runner artifact（18ab §1/§8） |
 | P2 | 版本同步含 GPUI | `pnpm bump:check` 六处清单 + 三个 lock 全等；release audit 覆盖 GPUI lock | ✅ `0a7760d`（`VERSION_SYNC_OK: 0.1.4`） |
-| P3 | Windows 安装包 | `scripts/build-installer.ps1` + `installer/orbit-gpui.nsi`；默认侧装 / `-Replace` 替换 | ✅ `5bcd402` + `6b65918`（末版 14,074,430 B） |
-| P4 | 独立更新清单 | `latest-gpui.json` 由 `publish-gpui-manifest` 合成；Tauri `latest.json` 不动 | ✅ 代码 `5bcd402`；待 tag/secret 实跑 |
-| P5 | GPUI 更新入口 | `updater.rs` 默认 `latest-gpui.json`，构建期 `ORBIT_GPUI_UPDATE_MANIFEST` 可回退 | ✅ `5bcd402`（纯逻辑测试 + rustfmt 通过） |
+| P3 | Windows 安装包 | `scripts/build-installer.ps1` + `installer/orbit-gpui.nsi`；默认侧装 / `-Replace` 替换 | ✅ `5bcd402` + `6b65918`（18ab 终版 14,160,637 B；18ac 复建 14,169,605 B） |
+| P4 | 独立更新清单 | `latest-gpui.json` 由 `publish-gpui-manifest` 合成（三平台六键）；Tauri `latest.json` 不动 | ✅ 代码 `5bcd402`；待 tag/secret 实跑 |
+| P5 | GPUI 更新入口 | `updater.rs` 默认 `latest-gpui.json`，构建期 `ORBIT_GPUI_UPDATE_MANIFEST` 可回退；检查与安装同源（18ac） | ✅ `5bcd402` + `0eee0e29`（纯逻辑测试 + rustfmt 通过） |
 | P6 | 核心控件可访问性 | 菜单/窗口三键已补；列表/复选/图标钮/设置行待补 | 🟡 部分（18w `4fc21e84`/`ca434099` 补命令面板与设置数据行 Role/aria；复选框勾选态受上游 `aria_checked` 缺失限制） |
-| P7 | 终验 | release / 62+ 截图 / geometry / 20k·50k / 安装包 smoke | ✅ 代码与构建全过；安装器运行时 smoke 与 CI runner 待外部环境 |
+| P7 | 终验 | release / 63 截图 / geometry / 20k·50k / 安装包 smoke | ✅ 代码与构建全过；安装器运行时 smoke 与 CI runner 待外部环境（18ab §5） |
 
 ## 1. 基线（2026-12-10，HEAD `41e00e8`）
 
@@ -84,8 +84,11 @@
 - `release.yml` 新增：
   - `gpui-windows`：release exe → NSIS → **硬门禁**安装 smoke → minisign → 上传
     `Orbit-GPUI_<ver>_x64-setup.exe` + `.sig`；
-  - `publish-gpui-manifest`：合成 `latest-gpui.json`（`windows-x86_64` /
-    `windows-x86_64-nsis` 两键），不触碰 Tauri 的 `latest.json`。
+  - `gpui-macos` / `gpui-linux`：`.app.tar.gz` / `.AppImage` + `.sig`，与 Windows 同作业族
+    （18ac 起三者都等 `desktop` 先建 Release，消除上传 404 竞态）；
+  - `publish-gpui-manifest`：合成 `latest-gpui.json`（`windows-x86_64[-nsis]` /
+    `darwin-aarch64[-app]` / `linux-x86_64[-appimage]` 三平台六键），不触碰 Tauri 的
+    `latest.json`；`dry_run` 时三平台照常构建+安装冒烟，仅上传/清单收紧（18ac `0eee0e29`）。
 - 正式切换更新入口前，先验证安装/升级/卸载三条路径；`-Replace` 包只在确认要覆盖 Tauri 时使用。
 
 ## 4. 提交记录
