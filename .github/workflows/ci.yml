@@ -106,6 +106,12 @@ jobs:
       - name: 跨壳能力一致性审计（Tauri ↔ GPUI）
         run: node perf-metrics/gpui-parity.mjs
 
+      # GPUI 对齐度报告：版本单一源 / CI 双平台 job / 三平台发布与安装冒烟 /
+      # NSIS 卸载保留数据 / 应用内更新清单与公钥同源 / 文档索引。
+      # 这些锚点被单独改动时不会让任何测试变红，只会在发版时才暴露（18ab §5）。
+      - name: GPUI 对齐度校验报告
+        run: node apps/desktop-gpui/scripts/parity-report.mjs
+
       # 开源组件归属：core 的 data.rs 是桌面/移动「关于 → 开源组件」页的唯一数据源。
       # 新增依赖忘登记不会让任何测试变红，只会让许可证归属静默缺项（2026-11-25 盘查：
       # 清单漏了 npm 18 条、Rust 31 条）。这里按四个 Cargo.toml + package.json +
