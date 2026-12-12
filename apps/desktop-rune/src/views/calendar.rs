@@ -384,7 +384,7 @@ fn day_panel(s: &State, p: &Palette) -> El {
                     p.priority(task.priority)
                 }))
                 .child(
-                    text(task.title.clone())
+                    text(&*task.title)
                         .font(theme::style(theme::TEXT_SMALL))
                         .color(if done { p.faint } else { p.ink })
                         .grow(1.0)
@@ -779,12 +779,12 @@ fn agenda_day(s: &State, p: &Palette, day: i64, tasks: &[usize], today: NaiveDat
                     p,
                     format!("agenda-check-{id}"),
                     task.done,
-                    format!("完成 {}", task.title),
+                    format!("完成 {}", &*task.title),
                     None,
                     move |s: &mut State| s.toggle_complete(id),
                 ))
                 .child(
-                    text(task.title.clone())
+                    text(&*task.title)
                         .font(theme::style(theme::TEXT_SMALL))
                         .color(if task.done { p.faint } else { p.ink })
                         .grow(1.0)

@@ -171,6 +171,13 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 color: p.faint,
                 items: Vec::new(),
             });
+            // 项目 id → 列槽位：一次建表，避免每个任务线性扫项目表（O(n×P)）。
+            let slots: std::collections::HashMap<i64, usize> = snap
+                .projects
+                .iter()
+                .enumerate()
+                .map(|(slot, proj)| (proj.id, slot))
+                .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 if task.done {
@@ -178,7 +185,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 }
                 let slot = task
                     .project
-                    .and_then(|pid| snap.projects.iter().position(|proj| proj.id == pid))
+                    .and_then(|pid| slots.get(&pid).copied())
                     .unwrap_or(ungrouped);
                 if let Some(group) = groups.get_mut(slot) {
                     group.items.push(idx);
@@ -207,6 +214,13 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 color: p.faint,
                 items: Vec::new(),
             });
+            // 标签 id → 列槽位：一次建表，避免每个任务再扫标签表。
+            let slots: std::collections::HashMap<i64, usize> = snap
+                .labels
+                .iter()
+                .enumerate()
+                .map(|(slot, label)| (label.id, slot))
+                .collect();
             for &idx in s.visible_task_indices() {
                 let task = &s.task_refs[idx];
                 if task.done {
@@ -214,10 +228,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 }
                 let labels = snap.task_label_index.get(&task.id);
                 let slot = labels
-                    .and_then(|ids| {
-                        ids.iter()
-                            .find_map(|id| snap.labels.iter().position(|label| label.id == *id))
-                    })
+                    .and_then(|ids| ids.iter().find_map(|id| slots.get(id).copied()))
                     .unwrap_or(none);
                 if let Some(group) = groups.get_mut(slot) {
                     group.items.push(idx);
@@ -317,7 +328,7 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
                 let task = &s.task_refs[idx];
                 let slot = if task.done {
                     2
-                } else if task.status == "doing" {
+                } else if task.status.as_ref() == "doing" {
                     1
                 } else {
                     0
@@ -432,12 +443,12 @@ fn board_card(
                     p,
                     format!("board-check-{id}"),
                     task.done,
-                    format!("完成 {}", task.title),
+                    format!("完成 {}", &*task.title),
                     Some(p.priority(task.priority)),
                     move |s: &mut State| s.toggle_complete(id),
                 ))
                 .child(
-                    text(task.title.clone())
+                    text(&*task.title)
                         .font(theme::style(theme::TEXT_XS))
                         .color(if task.done { p.faint } else { p.ink })
                         .grow(1.0)

@@ -504,7 +504,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         .gap(SPACE_MD)
         .center_y()
         .pr(SPACE_MD);
-    let mut title_text = text(task.title.clone())
+    let mut title_text = text(&*task.title)
         .font(theme::style(theme::TEXT_SMALL))
         .color(title_color)
         .grow(1.0)
@@ -649,7 +649,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
                     p,
                     format!("check-{id}"),
                     done,
-                    format!("完成 {}", task.title),
+                    format!("完成 {}", &*task.title),
                     if overdue { Some(p.danger) } else { None },
                     move |s: &mut State| s.toggle_complete(id),
                 )),

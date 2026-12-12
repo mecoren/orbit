@@ -21,7 +21,8 @@ pub struct TaskRef {
     /// 在 `State::task_refs`（预过滤后）中的下标（`ListRow::Task` 的索引域）。
     pub row_idx: usize,
     pub id: i64,
-    pub title: String,
+    /// 共享标题（`Arc<str>`）：50k 行重建只做引用计数，不复制字符串。
+    pub title: std::sync::Arc<str>,
     pub done: bool,
     pub due: Option<i64>,
     pub start: Option<i64>,
@@ -32,7 +33,7 @@ pub struct TaskRef {
     pub favorite: bool,
     pub position: f64,
     pub duration_minutes: Option<i64>,
-    pub status: String,
+    pub status: std::sync::Arc<str>,
     pub created_at: i64,
     pub percent_done: f64,
     pub repeat_mode: i32,
@@ -46,7 +47,7 @@ impl TaskRef {
             idx,
             row_idx: idx,
             id: task.id,
-            title: task.title.clone(),
+            title: std::sync::Arc::from(task.title.as_str()),
             done: task.done != 0,
             due: task.due_date,
             start: task.start_date,
@@ -57,7 +58,7 @@ impl TaskRef {
             favorite: task.is_favorite != 0,
             position: task.position,
             duration_minutes: task.duration_minutes,
-            status: task.status.clone(),
+            status: std::sync::Arc::from(task.status.as_str()),
             created_at: task.created_at,
             percent_done: task.percent_done,
             repeat_mode: task.repeat_mode,
@@ -140,7 +141,7 @@ pub fn matches_saved_filter(
     has_open_subtask: bool,
 ) -> bool {
     if let Some(status) = &conditions.status
-        && &task.status != status
+        && task.status.as_ref() != status.as_str()
     {
         return false;
     }
@@ -970,7 +971,7 @@ mod tests {
             idx: (id - 1) as usize,
             row_idx: (id - 1) as usize,
             id,
-            title: format!("t{id}"),
+            title: format!("t{id}").into(),
             done,
             due,
             start: None,
@@ -981,7 +982,7 @@ mod tests {
             favorite: false,
             position,
             duration_minutes: None,
-            status: "pending".to_string(),
+            status: "pending".into(),
             created_at: 0,
             percent_done: 0.0,
             repeat_mode: 0,
@@ -1269,7 +1270,7 @@ mod tests {
         task.priority = 4;
         task.project = Some(9);
         task.favorite = true;
-        task.status = "pending".to_string();
+        task.status = "pending".into();
         task.created_at = 1_000;
         let conditions = SavedFilterConditions {
             status: Some("pending".to_string()),

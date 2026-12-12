@@ -48,7 +48,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             p,
             "detail-check",
             done,
-            format!("完成 {}", task.title),
+            format!("完成 {}", &*task.title),
             None,
             move |s: &mut State| s.toggle_complete(id),
         ))

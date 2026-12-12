@@ -710,7 +710,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                 row()
                     .key(format!("search-task-{}", task.id))
                     .role("button")
-                    .label(task.title.clone())
+                    .label(task.title.to_string())
                     .w_full()
                     .h(34.0)
                     .px(SPACE_LG)
@@ -725,7 +725,7 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                     })
                     .child(icon(&icons::LIST_TODO, ICON_SM).color(p.muted))
                     .child(
-                        text(task.title.clone())
+                        text(&*task.title)
                             .font(theme::style(theme::TEXT_SMALL))
                             .color(if on { p.accent } else { p.ink })
                             .grow(1.0)
@@ -1090,10 +1090,7 @@ fn titlebar(
                                 .width(None)
                                 .height(24.0)
                                 .on_edit(|s: &mut State| &mut s.search)
-                                .on_change(|s: &mut State, _| {
-                                    s.rebuild_rows();
-                                    s.update_search();
-                                })
+                                .on_change(|s: &mut State, _| s.search_edited())
                                 .build(s.kit(dark))
                                 .key("search-input"),
                         )

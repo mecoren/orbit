@@ -565,6 +565,8 @@ pub struct State {
     pub search_generation: u64,
     /// 搜索防抖（150ms；输入停顿后才发起全量搜索，F15）。
     pub search_pending: Option<std::time::Instant>,
+    /// 列表关键字重建防抖：输入停顿 120ms 后才 `rebuild_rows`（50k 不逐键重建）。
+    pub keyword_pending: Option<std::time::Instant>,
     /// 单调动画秒（spinner 等连续动画的相位源；poll 每帧更新）。
     pub anim_t: f64,
     /// 最近一帧窗口外层高度（时间轴等定高滚动区用；poll 更新）。
@@ -791,6 +793,13 @@ pub struct State {
     /// 退出前同步进行中（弹全屏遮罩，完成后自动关窗退出）。
     pub exit_sync: bool,
     pub snapshot: Option<Snapshot>,
+    /// 快照代际：每次装入新快照递增，派生缓存（`base_refs`）据此失效。
+    pub snapshot_gen: u64,
+    /// 未过滤基线行（`Arc<str>` 标题/状态，克隆只做引用计数）。
+    base_refs: Vec<TaskRef>,
+    base_gen: u64,
+    /// 上次建基线行时的快照指纹：测试/外部直接替换 `snapshot` 时也能失效缓存。
+    base_key: (usize, i64, i64, i64),
     pub task_refs: Vec<TaskRef>,
     pub rows: Vec<ListRow>,
     /// 行表代次：list/table 的 `virtual_rows_version` 用它跳过全行重键。
@@ -854,6 +863,7 @@ impl Default for State {
             search_selected: 0,
             search_generation: 0,
             search_pending: None,
+            keyword_pending: None,
             anim_t: 0.0,
             viewport_h: 832.0,
             timeline_scroll: 0.0,
@@ -1030,6 +1040,10 @@ impl Default for State {
             boot: Boot::Checking,
             exit_sync: false,
             snapshot: None,
+            snapshot_gen: 0,
+            base_refs: Vec::new(),
+            base_gen: u64::MAX,
+            base_key: (0, 0, 0, 0),
             task_refs: Vec::new(),
             rows: Vec::new(),
             rows_gen: 0,
@@ -1101,12 +1115,29 @@ impl State {
             self.visible_done = 0;
             return;
         };
-        let mut refs: Vec<TaskRef> = snapshot
-            .tasks
-            .iter()
-            .enumerate()
-            .map(|(i, t)| TaskRef::from_item(i, t))
-            .collect();
+        // 基线行按快照代际缓存：过滤/排序只重排索引，不再逐键克隆标题/状态。
+        // 指纹变化（含测试直接替换）也失效：长度 + 首尾 id + 总数，避免
+        // 分配器复用地址时误判同一快照。
+        let key = (
+            snapshot.tasks.len(),
+            snapshot.tasks.first().map(|t| t.id).unwrap_or(0),
+            snapshot.tasks.last().map(|t| t.id).unwrap_or(0),
+            snapshot.all,
+        );
+        if self.base_key != key {
+            self.base_key = key;
+            self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        }
+        if self.base_gen != self.snapshot_gen {
+            self.base_refs = snapshot
+                .tasks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| TaskRef::from_item(i, t))
+                .collect();
+            self.base_gen = self.snapshot_gen;
+        }
+        let mut refs = self.base_refs.clone();
         let today = logic::local_today_zero();
         // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
         // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
@@ -1158,6 +1189,7 @@ impl State {
             task.row_idx = position;
         }
         self.task_refs = refs;
+        self.keyword_pending = None;
         let keyword = self.search.text.trim().to_lowercase();
         let rows = logic::build_rows(
             &self.task_refs,
@@ -1498,6 +1530,12 @@ impl State {
         }
     }
 
+    /// 装入快照并推进代际（派生缓存由此失效）。
+    fn install_snapshot(&mut self, snapshot: Snapshot) {
+        self.snapshot = Some(snapshot);
+        self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+    }
+
     fn task(&self, id: i64) -> Option<&orbit_core::models::business::TodoTaskListItem> {
         let snapshot = self.snapshot.as_ref()?;
         snapshot
@@ -1508,6 +1546,8 @@ impl State {
 
     fn task_mut(&mut self, id: i64) -> Option<&mut orbit_core::models::business::TodoTaskListItem> {
         let index = *self.snapshot.as_ref()?.task_by_id.get(&id)?;
+        // 原地改快照（乐观 patch）后基线行必须重建成新内容。
+        self.base_gen = u64::MAX;
         self.snapshot.as_mut()?.tasks.get_mut(index)
     }
 
@@ -4014,6 +4054,18 @@ impl State {
 
     /// 标题栏搜索变化：非空则打开结果面板并发起一次后台搜索。
     /// 输入变化：150ms 防抖后再发请求（面板立即展开，结果更新延后）。
+    /// 搜索框输入：全局搜索走 150ms 防抖；列表行重建走 120ms 独立防抖
+    /// （50k 下不逐键全量重建；清空时立即恢复全量）。
+    pub fn search_edited(&mut self) {
+        self.update_search();
+        if self.search.text.trim().is_empty() {
+            self.keyword_pending = None;
+            self.rebuild_rows();
+        } else {
+            self.keyword_pending = Some(std::time::Instant::now());
+        }
+    }
+
     pub fn update_search(&mut self) {
         let keyword = self.search.text.trim().to_string();
         if keyword.is_empty() {
@@ -6806,7 +6858,7 @@ impl State {
             Msg::UnlockRequired => self.boot = Boot::Unlock,
             Msg::Ready { pool, snapshot } | Msg::Unlocked { pool, snapshot } => {
                 self.pool = Some(pool);
-                self.snapshot = Some(*snapshot);
+                self.install_snapshot(*snapshot);
                 self.boot = Boot::Ready;
                 self.busy = false;
                 self.error = None;
@@ -6820,7 +6872,7 @@ impl State {
                 }
             }
             Msg::Snapshot(snapshot) => {
-                self.snapshot = Some(*snapshot);
+                self.install_snapshot(*snapshot);
                 self.busy = false;
                 self.rebuild_rows();
             }
@@ -6848,7 +6900,7 @@ impl State {
                 self.busy = false;
             }
             Msg::CompletedNext { next_due, snapshot } => {
-                self.snapshot = Some(*snapshot);
+                self.install_snapshot(*snapshot);
                 self.busy = false;
                 self.rebuild_rows();
                 if let Some(due) = next_due {
@@ -6873,7 +6925,7 @@ impl State {
             }
             Msg::DetailAndSnapshot { data, snapshot } => {
                 self.apply_detail_data(*data);
-                self.snapshot = Some(*snapshot);
+                self.install_snapshot(*snapshot);
                 self.detail_loading = false;
                 self.busy = false;
                 self.error = None;
@@ -6895,7 +6947,7 @@ impl State {
             } => {
                 self.apply_settings_prefill(&data);
                 self.settings_data = Some(*data);
-                self.snapshot = Some(*snapshot);
+                self.install_snapshot(*snapshot);
                 self.settings_loading = false;
                 self.settings_message = Some((true, message));
                 self.busy = false;
@@ -6988,7 +7040,7 @@ impl State {
                 snapshot,
             } => {
                 if let Some(snapshot) = snapshot {
-                    self.snapshot = Some(*snapshot);
+                    self.install_snapshot(*snapshot);
                     self.rebuild_rows();
                 }
                 self.busy = false;
@@ -7191,7 +7243,7 @@ impl State {
                     }
                     service::BootOutcome::Ready { pool, snapshot } => {
                         self.pool = Some(pool);
-                        self.snapshot = Some(*snapshot);
+                        self.install_snapshot(*snapshot);
                         self.boot = Boot::Ready;
                         self.rebuild_rows();
                         self.start_event_pump();
@@ -7771,6 +7823,16 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {
         tx.request_poll();
         changed = true;
+    }
+    // 列表关键字防抖：输入停顿 120ms 后才重建行表。
+    if s.keyword_pending
+        .is_some_and(|started| started.elapsed() >= std::time::Duration::from_millis(120))
+    {
+        s.keyword_pending = None;
+        s.rebuild_rows();
+        changed = true;
+    } else if s.keyword_pending.is_some() {
+        tx.request_poll();
     }
     // 搜索防抖：输入停顿 150ms 后发起查询。
     if s.search_pending.is_some() {

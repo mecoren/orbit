@@ -447,7 +447,7 @@ mod tests {
 
         state.apply_saved_filter(7);
         assert_eq!(state.task_refs.len(), 1, "筛选后仅剩待处理");
-        assert_eq!(state.task_refs[0].title, "待处理");
+        assert_eq!(state.task_refs[0].title.as_ref(), "待处理");
         assert_eq!(state.view_title(), "只看待处理");
 
         state.clear_saved_filter();
@@ -1453,5 +1453,102 @@ mod tests {
             crate::logic::format_constant_interval(3_600_000),
             "每 1 小时"
         );
+    }
+    /// R10-2a：快照基线行缓存随快照替换/原地 patch 失效。
+    #[test]
+    fn task_ref_base_cache_invalidates() {
+        use orbit_core::models::business::TodoTaskListItem;
+        let task = |id: i64, title: &str, done: i32| TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 3,
+            status: if done == 1 { "done" } else { "pending" }.to_string(),
+            done,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.quick = crate::state::QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task(1, "甲", 0), task(2, "乙", 0)],
+            all: 2,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        assert_eq!(state.task_refs.len(), 2);
+        assert_eq!(state.task_refs[0].title.as_ref(), "甲");
+
+        // 直接替换快照（测试/外部路径）也必须重建基线行。
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task(3, "丙", 0)],
+            all: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        assert_eq!(state.task_refs.len(), 1);
+        assert_eq!(state.task_refs[0].title.as_ref(), "丙");
+    }
+
+    /// R10-2a：搜索输入走 120ms 行表防抖；清空立即恢复全量。
+    #[test]
+    fn search_edit_debounces_row_rebuild() {
+        use orbit_core::models::business::TodoTaskListItem;
+        let task = |id: i64, title: &str| TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 3,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.quick = crate::state::QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task(1, "写周报"), task(2, "开会")],
+            all: 2,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        assert_eq!(state.rows.len(), 2);
+
+        state.search = rune::TextEdit::new("周报");
+        state.search_edited();
+        assert!(state.keyword_pending.is_some(), "输入后应挂起重建");
+        assert_eq!(state.rows.len(), 2, "防抖期内不重建行表");
+
+        state.rebuild_rows();
+        assert!(state.keyword_pending.is_none(), "重建后清理挂起标记");
+        assert_eq!(state.rows.len(), 1, "关键字过滤生效");
+
+        state.search = rune::TextEdit::new("");
+        state.search_edited();
+        assert_eq!(state.rows.len(), 2, "清空搜索立即恢复全量");
     }
 }

@@ -60,12 +60,12 @@ pub fn render(s: &State, p: &Palette) -> El {
                             p,
                             format!("matrix-check-{id}"),
                             false,
-                            format!("完成 {}", task.title),
+                            format!("完成 {}", &*task.title),
                             None,
                             move |s: &mut State| s.toggle_complete(id),
                         ))
                         .child(
-                            text(task.title.clone())
+                            text(&*task.title)
                                 .font(theme::style(theme::TEXT_XS))
                                 .color(p.ink)
                                 .grow(1.0)
