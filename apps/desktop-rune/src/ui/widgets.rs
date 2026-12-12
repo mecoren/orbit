@@ -16,7 +16,7 @@ pub const NONE: Color = Color::TRANSPARENT;
 
 /// 常用文本：`text(content).font(style).color(color)`。
 pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
-    text(content).font(style).color(color)
+    text(content.into()).font(style).color(color)
 }
 
 /// 工具栏图标钮：32×32、圆角 4、图标 16；hover/press 走 `control_hover`/`press`。
@@ -30,7 +30,7 @@ pub fn icon_button<S: 'static>(
 ) -> El {
     let bg = if active { p.accent_soft() } else { NONE };
     let fg = if active { p.accent } else { p.muted };
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(name)
         .help(name)
@@ -63,7 +63,7 @@ pub fn icon_button_small<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let fg = if active { p.accent } else { p.muted };
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(name)
         .help(name)
@@ -89,7 +89,7 @@ pub fn toolbar_icon_button<S: 'static>(
     active: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(name)
         .help(name)
@@ -135,7 +135,7 @@ pub fn nav_row_ex<S: 'static>(
     let bg = if active { p.hover_strong } else { NONE };
     let fg = if active { p.ink } else { p.muted };
     let mut r = row()
-        .key(key)
+        .key(key.into())
         .role("button")
         .label(name.clone())
         .focusable(true)
@@ -371,7 +371,7 @@ pub fn checkbox<S: 'static>(
 ) -> El {
     let ring = ring.unwrap_or(p.accent);
     let mut r = el()
-        .key(key)
+        .key(key.into())
         .role("checkbox")
         .label(name)
         .checked(checked)

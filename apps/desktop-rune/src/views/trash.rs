@@ -161,7 +161,7 @@ fn action(
     label: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label)
         .h(24.0)
@@ -184,7 +184,7 @@ fn action_danger(
     label: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label)
         .h(24.0)

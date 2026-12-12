@@ -2199,7 +2199,7 @@ fn primary_button<S: 'static>(
         a: 1.0,
     };
     row()
-        .key(key)
+        .key(key.into())
         .role("button")
         .label(name)
         .focusable(true)
@@ -2229,7 +2229,7 @@ fn ghost_button<S: 'static>(
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
     row()
-        .key(key)
+        .key(key.into())
         .role("button")
         .label(name)
         .focusable(true)

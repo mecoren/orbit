@@ -42,7 +42,7 @@ fn action(
     primary: bool,
     f: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label)
         .help(label)

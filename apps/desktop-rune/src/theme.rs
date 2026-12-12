@@ -430,6 +430,8 @@ pub fn build_kit(dark: bool) -> rune_kit::Kit {
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
         height: 30.0,
         radius: 4.0,
+        // 选中行只转强调色 + 行尾勾（不铺底色），与 Argus 菜单/选择行一致。
+        selected_fill: None,
     });
     // 菜单卡面：Argus 是「1px stroke_strong 描边、无投影」，库默认浮层阴影会发灰。
     k.elevation.floating.clear();
