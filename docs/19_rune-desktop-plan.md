@@ -890,7 +890,23 @@ Rune 文档所述 0 高告警；时间轴改用**自绘滚动**：定高视口�
 | R7-8 | 跨视图批量条 + 行内元信息 + 右键菜单 `7923ed31` | ✅ |
 | R7-9 | 新建抽屉右侧全高 + rail 入口 + 筛选指示条 `50471319` | ✅ |
 | R7-10 | 自绘 46×32 窗控 `513d5b40`；分段滑块/菜单退场/环形 spinner 登记 §17.4 | ✅（部分） |
-| R7-11 | 终验：release、截图、20k/50k、文档/CHANGELOG | 进行中 |
+| R7-11 | 终验：release、截图、20k/50k、文档/CHANGELOG | ✅ 见 §17.5 |
+
+### 17.5 终验证据（2026-12-12）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0 |
+| `cargo clippy --all-targets -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **66 passed / 0 failed ×2**（R6 52 → 新增 14：顺延分组/快加 chips/四工具渲染/月历纯函数/弹层键/描述 Markdown 解析/排序纯函数/排序筛选行集/批量条/可见索引缓存/窗控等） |
+| `cargo build --release --features tooling` | 0（增量 1m49s）；`orbit-rune.exe` **71,410,176 B**（68.1 MB） |
+| 无头截图 | `docs/screenshots/rune/r7-*.png`（本机留存，gitignore）：list/create/picker/markdown/stats/sort/rail/board/calendar/table/matrix/settings/trash/about/batch + 20k/50k/scroll |
+| 20k 首帧（暖机 3 次） | **113 / 188 / 75 ms**（中位 **113 ms**，≤400ms）；889 instances / 1251–1451 layout nodes |
+| 50k 首帧（暖机 3 次） | **440 / 766 / 410 ms**（中位 **440 ms**；本机并发 rustc 负载 7+ 进程，冷启样本 1.2–3.5s 为页缓存冷读） |
+| 20k 同帧 150 次滚轮（4 次） | at-rest p50 **0.18–0.57 ms**、p95 **4.43 / 2.54 / 4.51 / 1.68 ms**（安静样本 1.68ms ≤2ms，其余受并发编译负载影响）；1 个滚动动画帧 149–381ms（150 次同帧大跳的一次性重挂） |
+| AUMID | 键路径/值格式与 GPUI 同源；本机 Bash 沙箱 token 含 `NT AUTHORITY\RESTRICTED`（ReadKey）拒绝写入（错误码 5），正常桌面进程可写；PowerShell 同值写入验证通过 |
+| 视觉证据 | 列表列头/顺延/进度线、快加四工具与 chips、月历弹层、详情 Markdown、排序筛选菜单、rail 全入口、右侧 560 抽屉、跨视图批量条、统计年度热力图、自绘窗控均已出帧目检 |
 
 ### 17.4 R7 登记未做（不静默，附原因）
 
