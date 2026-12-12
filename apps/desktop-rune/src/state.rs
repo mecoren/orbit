@@ -4669,12 +4669,19 @@ impl State {
             }
             .await;
             match result {
-                Ok(message) => Msg::Operation { ok: true, message },
+                Ok(message) => Msg::Toast(
+                    format!("同步完成：{message}"),
+                    crate::state::ToastKind::Success,
+                ),
                 Err(error) => {
                     let key_mismatch = error.contains("[key_mismatch]");
-                    Msg::SyncOutcome {
-                        message: error,
-                        key_mismatch,
+                    if key_mismatch {
+                        Msg::SyncOutcome {
+                            message: error,
+                            key_mismatch,
+                        }
+                    } else {
+                        Msg::Toast(format!("同步失败：{error}"), crate::state::ToastKind::Error)
                     }
                 }
             }
