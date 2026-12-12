@@ -341,6 +341,15 @@ jobs:
         with:
           workspaces: apps/desktop-rune
 
+      # vendored OpenSSL（SQLCipher）需要 Perl 与 NASM；runner 自带 Strawberry Perl，
+      # 但默认 PATH 只含部分目录，显式补齐（GPUI 的 build_gpui.bat 同口径）。
+      - name: 准备 Strawberry Perl / NASM
+        shell: pwsh
+        run: |
+          foreach ($p in @("C:\Strawberry\perl\bin", "C:\Strawberry\c\bin", "C:\Program Files\NASM")) {
+            if (Test-Path $p) { $p | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          }
+
       - name: 编译检查（bins + examples + tests）
         run: cargo check --all-targets
 

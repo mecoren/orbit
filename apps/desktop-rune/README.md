@@ -23,8 +23,9 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> 仓库里的 `Cargo.lock` 由本地 path patch 验证生成；带 git 依赖的首次
-> `cargo build` 会按 `Cargo.toml` 的 rev 自动重写 lock（不要用 `--locked`）。
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=ea50a8f…`，2026-12-12 上游最新），
+> 干净机器 `cargo build` 按 lock 解析；本机弱网可用 `.cargo/local.toml` 指向同 rev
+> 的本地 checkout（路径不提交）。
 
 本地离线开发：复制下面的补丁配置到 `.cargo/local.toml`（已 gitignore），
 把 git 依赖指到本机 Rune checkout，然后所有 cargo 命令加
@@ -43,7 +44,7 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
-## 功能面（R3，2026-12-11）
+## 功能面（R10，2026-12-13）
 
 - **壳层**：1280×832 / min 900×600、48 标题栏（品牌/搜索/动作/窗控）、184 侧栏
   （rail 48）、32 动作行、31 状态栏；亮/暗 Palette 与 GPUI/Argus 同源。

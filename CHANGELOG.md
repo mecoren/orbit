@@ -96,6 +96,24 @@ P1 数据安全与 UI / P2 打磨）：
 - **性能基线**：`perf-metrics/baselines.json` 新增 `gpui` 段（20k/50k 首帧、空闲 CPU、隐藏驻留、
   render p95 阈值），由 `scripts/perf-probe.ps1` 本机回写 `measured`；growth-curve CI 不消费。
 
+### 交付：Rune 桌面壳 R10 最新框架与性能/视觉收口（apps/desktop-rune，2026-12-13）
+
+- **框架升级**：Rune/Rune Kit pin `82bf855` → `ea50a8f`（上游最新，794 个提交；
+  仅 3 类 API 漂移：`IntoMemoKey`/`IntoTextStr`/`PopupRowMetrics.selected_fill`）；
+  `Cargo.lock` 记录 git source，`pnpm bump` 与 release 链路不变。
+- **性能**：搜索/筛选 120ms 防抖 + 快照基线行缓存（`TaskRef` 标题/状态改 `Arc<str>`，
+  50k 行重建零字符串复制）；看板项目/标签分组一次建索引；议程改虚拟行并对齐可见过滤；
+  写路径单飞重载 + 写序号丢弃过期快照（N 次写最多 2 次全量装载）；日历 `by_day`、
+  统计近 7 天/首帧热力图缓存；回收站虚拟化；矩阵一次分桶；表格索引 Rc 共享。
+- **视觉/原语**：自绘窗控贴右上角 32 高（关闭钮固定 Windows 红）；统一 32/13px 动作钮；
+  勾选框未勾选 card 面 + hover 强调描边；Toast Success 转主题蓝；开关 off 透明底+描边；
+  标题栏同步钮已配置即一键同步、未配置跳同步分区；侧栏跨 section 单条弹簧指示条。
+- **发版链路**：修复 Tauri latest.json 收尾清理误删 `Orbit-Rune_*.sig` 导致
+  `latest-rune.json` 合成 404 的 P0；`rune-parity.mjs` 增 6 项硬门禁（签名保留/
+  三平台键/updater 键/CI 作业）与 Markdown 对标报告（Job Summary + artifact）；
+  CI 新增 `rune-shell` 作业（check --all-targets / fmt / clippy / test）。
+- **验收**：check/clippy/fmt 0；`cargo test --lib` 82 passed；详见 docs/19 §20.5。
+
 ### 交付：NSH 桌面壳首版（apps/desktop-nsh，2026-12-13）
 
 按 [`docs/21`](docs/21_nsh-desktop-plan.md) 落地 Native Shell 0.9 + nsh-miuix 0.1.5 桌面壳：
