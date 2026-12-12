@@ -10,11 +10,12 @@
 //!
 //! 快捷键分工与 Tauri 一致：Ctrl+P 开本面板，Ctrl+K 开全局搜索。
 
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription,
-    Window, div, px,
+    ClickEvent, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle, SharedString,
+    Subscription, Window, div, px,
 };
 
 use crate::theme::{Palette, RADIUS_CARD};
@@ -202,6 +203,16 @@ pub enum PaletteRow {
     Command(FilteredCommand),
 }
 
+impl PaletteRow {
+    /// 分组名（渲染分组头与键盘滚动定位共用同一口径）。
+    fn group(&self) -> &'static str {
+        match self {
+            Self::RecentTask(_) => "最近任务",
+            Self::Command(item) => item.command.group(),
+        }
+    }
+}
+
 /// 纯函数：过滤最近任务（空关键词全部保留；否则标题子串命中）。
 pub fn filter_recent_tasks(keyword: &str, tasks: &[RecentTask]) -> Vec<RecentTask> {
     let needle = keyword.trim().to_lowercase();
@@ -278,6 +289,9 @@ pub struct CommandPalette {
     recent_tasks: Vec<RecentTask>,
     /// 当前高亮项（键盘上下移动）。
     cursor: usize,
+    /// 结果区滚动句柄：↑↓ 移动高亮时必须把高亮行滚入可视区
+    /// （Argus 列表惯例 `scroll_to_item`；否则超出可视区后高亮"消失"）。
+    scroll: ScrollHandle,
 }
 
 impl CommandPalette {
@@ -290,6 +304,7 @@ impl CommandPalette {
             recent: Vec::new(),
             recent_tasks: Vec::new(),
             cursor: 0,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -356,6 +371,27 @@ impl CommandPalette {
         cx.notify();
     }
 
+    /// 把当前高亮行滚入可视区。
+    ///
+    /// `ScrollHandle::scroll_to_item` 的索引是**滚动容器直接子元素**序号，
+    /// 结果列表里夹着分组头，故先按分组名变化累加子元素下标。
+    fn scroll_to_cursor(&self, results: &[PaletteRow]) {
+        let mut child = 0;
+        let mut group = "";
+        for (index, item) in results.iter().enumerate() {
+            let item_group = item.group();
+            if item_group != group {
+                group = item_group;
+                child += 1; // 分组头占一个子元素位
+            }
+            if index == self.cursor {
+                self.scroll.scroll_to_item(child);
+                return;
+            }
+            child += 1;
+        }
+    }
+
     /// 键盘：上下移动高亮、回车执行、Esc 关闭。
     fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let results = self.results(cx);
@@ -363,6 +399,7 @@ impl CommandPalette {
             "down" | "j" => {
                 if !results.is_empty() {
                     self.cursor = (self.cursor + 1) % results.len();
+                    self.scroll_to_cursor(&results);
                     cx.notify();
                 }
                 true
@@ -370,6 +407,7 @@ impl CommandPalette {
             "up" | "k" => {
                 if !results.is_empty() {
                     self.cursor = (self.cursor + results.len() - 1) % results.len();
+                    self.scroll_to_cursor(&results);
                     cx.notify();
                 }
                 true
@@ -408,7 +446,8 @@ impl Render for CommandPalette {
         let mut list = div()
             .id("command-results")
             .max_h(px(RESULTS_MAX_HEIGHT))
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
         let mut current_group = "";
         for (index, item) in results.iter().enumerate() {
             // 行标题/副标题/点击动作按行类型分派；分组头只在组名变化时插入。
@@ -502,6 +541,8 @@ impl Render for CommandPalette {
             .child(
                 div()
                     .id("command-panel")
+                    .role(Role::Dialog)
+                    .aria_label("命令面板")
                     .w(px(PANEL_WIDTH))
                     .flex()
                     .flex_col()
@@ -512,6 +553,7 @@ impl Render for CommandPalette {
                     .overflow_hidden()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .track_focus(&self.focus)
+                    .focus_trap("command-palette", &self.focus)
                     .on_key_down(cx.listener(
                         |this, event: &gpui_kit::KeyDownEvent, _window, cx| {
                             if this.handle_key(event.keystroke.key.as_str(), cx) {

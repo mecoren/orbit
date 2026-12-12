@@ -468,10 +468,45 @@ impl DatePicker {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                        if event.keystroke.key == "escape" {
-                            this.close(cx);
-                            cx.stop_propagation();
-                        }
+                        // 月历键盘：方向键按天/周移动（跨月自动翻月），Home/End 到
+                        // 本周首末日，Enter 直接确定。与 Argus 模态层 Enter 应用、
+                        // 列表方向键巡检同口径；Esc 仍关闭。
+                        let day_step = match event.keystroke.key.as_str() {
+                            "escape" => {
+                                this.close(cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "left" => -1,
+                            "right" => 1,
+                            "up" => -7,
+                            "down" => 7,
+                            "home" => {
+                                this.day = date_utils::start_of_week(this.day);
+                                this.month = month_start(this.day);
+                                cx.notify();
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "end" => {
+                                this.day =
+                                    date_utils::add_days(date_utils::start_of_week(this.day), 6);
+                                this.month = month_start(this.day);
+                                cx.notify();
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "enter" => {
+                                this.confirm(cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            _ => return,
+                        };
+                        this.day = date_utils::add_days(this.day, day_step);
+                        this.month = month_start(this.day);
+                        cx.notify();
+                        cx.stop_propagation();
                     }))
                     .child(card),
             )

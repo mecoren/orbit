@@ -4394,6 +4394,11 @@ impl Render for OrbitApp {
                         return;
                     }
                     this.help_open = !this.help_open;
+                    if this.help_open {
+                        // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
+                        // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。
+                        window.focus(&this.overlay_focus, cx);
+                    }
                     cx.notify();
                     cx.stop_propagation();
                 } else if key == "escape" {

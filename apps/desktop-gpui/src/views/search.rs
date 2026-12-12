@@ -22,12 +22,13 @@
 
 use std::time::Duration;
 
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Stateful, Subscription, Task,
-    Window, div, px, rgb,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, Window, div, px, rgb,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::ListFilter;
@@ -156,6 +157,8 @@ pub struct SearchOverlay {
     debounce: Option<Task<()>>,
     /// 输入框事件订阅（drop 即退订）。
     subscriptions: Vec<Subscription>,
+    /// 结果区滚动句柄：↑↓ 移动高亮时把高亮行滚入可视区（Argus 列表惯例）。
+    scroll: ScrollHandle,
 }
 
 impl SearchOverlay {
@@ -195,6 +198,7 @@ impl SearchOverlay {
             interceptor: None,
             debounce: None,
             subscriptions: vec![subscription],
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -344,11 +348,13 @@ impl SearchOverlay {
             }
             "up" => {
                 self.move_selection(-1);
+                self.scroll_to_selected();
                 cx.notify();
                 true
             }
             "down" => {
                 self.move_selection(1);
+                self.scroll_to_selected();
                 cx.notify();
                 true
             }
@@ -357,6 +363,26 @@ impl SearchOverlay {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// 把当前高亮行滚入可视区。
+    ///
+    /// `ScrollHandle::scroll_to_item` 的索引是滚动容器直接子元素序号，
+    /// 结果列表按类型夹着分组头，故按类型变化累加子元素下标。
+    fn scroll_to_selected(&self) {
+        let mut child = 0;
+        let mut current: Option<SearchKind> = None;
+        for (index, hit) in self.results.iter().enumerate() {
+            if current != Some(hit.kind) {
+                current = Some(hit.kind);
+                child += 1; // 分组头占一个子元素位
+            }
+            if index == self.selected {
+                self.scroll.scroll_to_item(child);
+                return;
+            }
+            child += 1;
         }
     }
 
@@ -422,7 +448,8 @@ impl SearchOverlay {
         let mut list = div()
             .id("search-results")
             .max_h(px(RESULTS_MAX_HEIGHT))
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
         let mut current_kind: Option<SearchKind> = None;
         for (index, hit) in self.results.iter().enumerate() {
             if current_kind != Some(hit.kind) {
@@ -516,7 +543,7 @@ impl SearchOverlay {
     }
 
     /// 卡片：输入行 + 分隔线 + 结果区 + 分隔线 + 底部提示。
-    fn render_card(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn render_card(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette;
         let footer = div()
             .h(px(FOOTER_HEIGHT))
@@ -534,6 +561,7 @@ impl SearchOverlay {
             });
 
         div()
+            .id("search-card")
             .w(px(CARD_WIDTH))
             .flex()
             .flex_col()
@@ -542,6 +570,10 @@ impl SearchOverlay {
             .border_color(p.stroke)
             .bg(p.flyout)
             .overflow_hidden()
+            .role(Role::Dialog)
+            .aria_label("全局搜索")
+            .track_focus(&self.focus)
+            .focus_trap("search-overlay", &self.focus)
             .child(
                 div()
                     .h(px(INPUT_HEIGHT))

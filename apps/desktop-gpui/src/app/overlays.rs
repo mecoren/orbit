@@ -178,7 +178,9 @@ impl OrbitApp {
             .rounded(px(RADIUS_CARD))
             .border_1()
             .border_color(p.stroke)
-            .bg(p.flyout);
+            .bg(p.flyout)
+            .track_focus(&self.overlay_focus)
+            .focus_trap("help-dialog", &self.overlay_focus);
         card = card.child(
             div()
                 .flex()
@@ -200,6 +202,15 @@ impl OrbitApp {
                     ),
                 ),
         );
+        // 条目多或字号档位放大时内容会超过卡面：body 必须自己滚动（Argus
+        // dialogs/frame.rs 的 body 限高滚动同口径），否则溢出/裁切。
+        let mut body = div()
+            .id("help-body")
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .min_h_0()
+            .overflow_y_scroll();
         for (title, entries) in logic::SHORTCUT_GROUPS {
             let mut group = div().flex().flex_col().gap(px(2.)).child(
                 div()
@@ -225,8 +236,9 @@ impl OrbitApp {
                         ),
                 );
             }
-            card = card.child(group);
+            body = body.child(group);
         }
+        card = card.child(body);
 
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.help_open = false;

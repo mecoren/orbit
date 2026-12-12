@@ -440,6 +440,72 @@ impl TableView {
         self.widths[column.index()]
     }
 
+    /// 双击表头边缘的「自动调整」宽度：按内容测量并夹到列宽上下限。
+    ///
+    /// 与 Argus `tables/header.rs` 双击恢复自动宽同语义（提示文案承诺的就是
+    /// 按内容 fit，不是重置默认值）。只测量前 200 行：100k 数据集下全量测量
+    /// 会让一次双击卡住主线程，前 200 行已覆盖典型内容分布。
+    fn fit_width(&self, column: Column, window: &Window, cx: &App) -> f32 {
+        let measure =
+            |text: &str, size: f32| f32::from(crate::theme::text_width(text, px(size), window, cx));
+        let mut width = column.min_width();
+        for row in self.rows.iter().take(200) {
+            let content = match column {
+                Column::Project => {
+                    let name = row
+                        .project
+                        .as_ref()
+                        .map(|(name, _)| name.as_ref())
+                        .unwrap_or("未分组");
+                    measure(name, 13.) + 20.
+                }
+                Column::Labels => {
+                    if row.labels.is_empty() {
+                        measure("—", 12.) + 20.
+                    } else {
+                        let mut labels = 0.;
+                        for (index, (name, _)) in row.labels.iter().take(2).enumerate() {
+                            if index > 0 {
+                                labels += 4.; // 标签块间距
+                            }
+                            labels += 6. + 3. + measure(name, 12.); // 色点 + 点与名间距
+                        }
+                        if row.labels.len() > 2 {
+                            labels += 4. + measure(&format!("+{}", row.labels.len() - 2), 12.);
+                        }
+                        labels + 20.
+                    }
+                }
+                Column::Start => {
+                    let text = row.start_text.as_deref().unwrap_or("—");
+                    if row.start_text.is_some() {
+                        measure(text, 12.) + 20. + 11. + 4.
+                    } else {
+                        measure(text, 12.) + 20.
+                    }
+                }
+                Column::Due => {
+                    let text = row.due_text.as_deref().unwrap_or("—");
+                    let mut due = if row.due_text.is_some() {
+                        measure(text, 12.) + 20. + 11. + 4.
+                    } else {
+                        measure(text, 12.) + 20.
+                    };
+                    if row.has_reminder {
+                        due += 11. + 4.;
+                    }
+                    due
+                }
+                Column::Duration => {
+                    let text = row.duration_text.as_deref().unwrap_or("—");
+                    measure(text, 12.) + 20.
+                }
+            };
+            width = width.max(content + 1.);
+        }
+        width.clamp(column.min_width(), column.max_width())
+    }
+
     /// 当前可见的可选列（隐藏列不参与拖拽排序与列位置计算）。
     fn visible_columns(&self) -> Vec<Column> {
         self.order
@@ -1749,9 +1815,10 @@ impl TableView {
                         }
                     }),
                 )
-                .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     if event.click_count() == 2 {
-                        this.widths[column.index()] = column.default_width();
+                        // 提示文案承诺「自动调整」：按内容 fit，而不是重置默认值。
+                        this.widths[column.index()] = this.fit_width(column, window, cx);
                         this.restore_seq = this.restore_seq.wrapping_add(1);
                         this.restored = Some((column, std::time::Instant::now(), this.restore_seq));
                         this.persist_layout(cx);
