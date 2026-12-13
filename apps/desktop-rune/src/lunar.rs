@@ -23,6 +23,7 @@ pub struct LunarDate {
     pub is_leap_month: bool,
 }
 
+// bounded-by-data: 农历压缩表为固定常量串，解析结果恒为 201 项（1900..=2100）。
 static LUNAR_INFO: LazyLock<Vec<u32>> = LazyLock::new(|| {
     LUNAR_INFO_RAW
         .split(',')
@@ -35,6 +36,7 @@ static LUNAR_INFO: LazyLock<Vec<u32>> = LazyLock::new(|| {
 });
 
 /// 各农历年「正月初一」距基准日的天数（202 项：1900..=2100 起点 + 2101 起点）。
+// bounded-by-data: 与 LUNAR_INFO 同长（202 项：起年 + 每年起点），随常量表固定。
 static YEAR_START: LazyLock<Vec<i64>> = LazyLock::new(|| {
     let mut starts = Vec::with_capacity(LUNAR_INFO.len() + 1);
     let mut acc = 0i64;

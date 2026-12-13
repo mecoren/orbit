@@ -1597,4 +1597,75 @@ Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 全 
 0.4–0.7ms。若后续要压动画帧，需对虚拟行文本测量/元素缓存做专项（本轮已把看板分
 组与时间轴/四象限全量扫描移出逐帧路径）。
 
+## 二十四、R14 全量收尾批（2026-12-13 22:50 → ）
+
+触发：用户再次要求「执行完整开发任务：全程 rune + Rune Kit、以本地 Argus 为唯一
+1:1 基准、功能与发版流程全面看齐 Tauri、分阶段提交并合并 main、交付可直接投产版本」。
+
+Oracle（逐条举证）：
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| R14-O1 | 静态检查全绿 | `cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 退出码 0 |
+| R14-O2 | 无头用例只增不减 | `cargo test --lib` ≥ 105（当前 99），×2 复跑 |
+| R14-O3 | 对标/内存门禁 | `rune-parity.mjs` 退出码 0；`audit-unbounded.mjs --gate` 覆盖 Rune 且违例 0 |
+| R14-O4 | 版本与发版链 | `bump:check` 0；`release --features tooling` 可出帧 |
+| R14-O5 | 性能不回归 | 20k/50k 首帧 ≤400ms；滚动动画帧 p95 ≤14ms、静止帧 p95 ≤1.5ms |
+| R14-O6 | 工程收口 | 每批独立 commit 进 `main`；文档/CHANGELOG 同步；`git status` 干净 |
+
+### 24.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R14-0 基线+审计 | 三路只读审计定档；基线证据（99 tests / parity OK / audit 0） | 本节与 §24.2 落库；无代码改动 | 0.5h |
+| R14-1 上游追新 | 尝试 `dev` `861363b`；不可达则登记 | `git ls-remote` 证据；失败不阻塞其余批 | 0.5h |
+| R14-2 全局搜索浮层 | 对齐 Argus 几何：顶部 84 / 输入 44 / 结果行 40 / 结果区 360 / 底栏 32；标题栏触发改开浮层 | 几何断言用例；截图 | 2h |
+| R14-3 命令面板分组 | 命令分类 group 元数据 + 分组标题；最近任务置顶 | 用例断言分组顺序；截图 | 1.5h |
+| R14-4 壳层原语长尾 | Toast 默认 5s、Tooltip 延迟/跟随、图标一次性 hover、rail 全项目、品牌图标、表头 px4、resize 键盘 | 用例 + 截图 | 2.5h |
+| R14-5 功能 P2 批 | 按审计结果：日历/议程右键、活动流 diff、附件即同步、同步历史筛选、ICS 进度、提示音/摘要、墓碑导出、重复编辑器、NLP 时长/重复、托盘首关提示 | 每项有真实落点与用例/截图；死入口为零 | 4h |
+| R14-6 性能批 | 滚动动画帧热点：稳定 key、行内容缓存、减少逐帧分配 | 20k/50k 复采不回归；有对比数 | 2h |
+| R14-7 内存门禁纳入 Rune | `audit-unbounded.mjs` 扫描 `apps/desktop-rune`；跨调用容器补 bounded 标记 | `--gate` 违例 0 | 1h |
+| R14-8 终验 | check/clippy/fmt/test×2/parity/audit/bump/release/性能/截图；文档回填 | R14-O1–O6 全绿 | 2h |
+
+### 24.2 R14-0 审计定档
+
+三路只读审计（壳层原语 / 功能面 / 性能与门禁）回传，差距按「可复算、可验真」排序：
+
+**壳层/原语**
+
+| 项 | 现状 → 基准 | 落点 |
+| --- | --- | --- |
+| 搜索浮层 | 顶 96/无输入行/行 34·36/结果区 390/无底栏 → 顶 84/输入 44/行 40/结果区 360/底栏 32（GPUI `views/search.rs:46-58`） | `app.rs` |
+| 命令面板 | 28 条扁平命令 + 最近任务在末尾；结果区 360 → 4 组命令分组 + 最近置顶 + 结果区 380（GPUI `command_palette.rs:26-141`） | `state.rs` / `app.rs` |
+| 图标一次性 hover | 持久 `group_scale` 1.12 → Argus 一次性 240–620ms 曲线 | `ui/widgets.rs` |
+| rail 项目 | 只取前 4 个项目、不可滚动 → 全项目 + 滚动 + 筛选器 | `app.rs` |
+| 品牌图标 | 自绘圆环 → 真实品牌资产 | `app.rs` |
+| 表头 px4 | 行内距 12 → 4 | `views/table.rs` |
+| Toast 停留 | 调用点 2–10s 不一 → 默认 5s（悬停暂停已对齐） | `state.rs` |
+| Tooltip | 延迟 0.5s 已对齐 Argus；最大宽 280 → 420 | `ui/tokens.rs` |
+| 日期时分键入 | 只能步进 → 可键入（GPUI `date_picker.rs:148-160`） | `views/date_picker.rs` |
+| 菜单行几何/滚动条 | kit 硬编码 12/6/8/14/16 + 6/10 自动隐藏 → Argus 10/10/10/16/12 + 常显 4/6 | 需 vendor/上游，本批登记 |
+| resize 键盘 | 无 → 系统 Alt+Space 可用，保留登记 | — |
+
+**功能面（对照 Tauri/GPUI 已核实）**
+
+| 项 | 现状 | 落点 |
+| --- | --- | --- |
+| 日历右栏/议程右键 | 无 | `views/calendar.rs` |
+| 活动流字段 diff | 只显示动作，未解析 `detail.changes`；固定 take(10) | `views/detail.rs` |
+| 附件立即同步 | 无入口、无 `sync_on_change` 监听 | `views/detail.rs` / `state.rs` |
+| 同步历史筛选 | 固定 all/20，无四档 | `views/settings.rs` |
+| CSV 导入进度 | 同步 execute，无 processed/total/取消 | `state.rs` / `service.rs` |
+| 摘要任意时刻 | 5 个固定小时档 | `views/settings.rs` |
+| 导出含墓碑 | UI 固定排除，无开关 | `views/settings.rs` / `state.rs` |
+| 新建重复编辑器 | 6 个预设标签且映射错位 | `views/dialogs.rs` / `state.rs` |
+| NLP 时长/重复 | 不识别、原样保留 | `logic.rs` |
+| 托盘首关提示 | 直接隐藏，无首次提示 | `lib.rs` / `settings.rs` |
+
+**性能/门禁**
+
+- 全表扫描均已被 `rows_gen` 门控；滚动帧热点 = 可见行逐帧 `Local::now()`/`due_label` 格式化/项目与标签克隆/`format!` key。
+- 低风险优化：① 视图级取一次 today/now；② 行内 due/project 文案进 `TaskRef` 预计算；③ `Rc<str>` 标题与行 El 复用。
+- `audit-unbounded.mjs` 已纳入 `apps/desktop-rune/src`，农历表补 `bounded-by-data` 后违例 0。
+
 

@@ -34,6 +34,7 @@ const SCOPE = [
   { dir: 'crates/orbit-flutter/src', lang: 'rust', skip: ['frb_generated.rs'] },
   { dir: 'apps/desktop/src', lang: 'ts', skip: [] },
   { dir: 'apps/desktop/src-tauri/src', lang: 'rust', skip: [] },
+  { dir: 'apps/desktop-rune/src', lang: 'rust', skip: [] },
 ];
 
 const COLLECTION_TY = String.raw`(?:Vec|VecDeque|HashMap|HashSet|BTreeMap|BTreeSet|LinkedList)`;
