@@ -25,6 +25,20 @@
 
 ## [Unreleased]
 
+### 优化：GPUI 设置卡与跨壳入口（apps/desktop-gpui，2026-12-13）
+
+- **设置卡列结构**：`label_cell` 统一为 20px 图标列 + 标题/说明两行，标题到图标/
+  说明由 `setting_meta` 集中登记（约 90 项，未知标题回落齿轮）；`input_row` /
+  `segmented_row` 全部自动继承；强调色、跟随系统强调色、同步账本三处手搓行补同源
+  图标；平台能力 5 行差异清单从 68px 行移到整宽 body 块，修复跨行溢出。
+- **跨壳 UI 入口门禁**：新增 `perf-metrics/ui-entry-parity.mjs`：Tauri 13 个设置
+  分类 ↔ GPUI 13 个设置分区（同步与备份拆两页、DEV 测试数据在诊断内均写明）、
+  Tauri 命令面板 5 条顶层路由 ↔ GPUI `Page`；已接 CI `perf-gate`，`parity-report`
+  升至 9/9。
+- **Tauri 去留决策**：保留 Tauri 作为 macOS/Linux 跨平台与签名更新链回退壳；退出
+  条件为 `gpui-shell-unix` 双平台 CI 绿 + 签名 GPUI Release 实测 + macOS/Linux
+  安装/IME/读屏/托盘验收，三项未闭环前不删除、不做功能分叉。
+
 ### 优化：GPUI 计划表续批（apps/desktop-gpui，2026-12-13）
 
 - **勾选框视觉**：通用勾选框按 Argus 收口为 18×18 / 4 圆角 / 2px 描边，完成态

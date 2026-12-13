@@ -72,7 +72,7 @@
 | A-P1-2 | P1 | 命令面板/搜索/快捷键帮助无焦点圈定与 Dialog 语义；根层 Esc 不含命令面板 | 已修：`Role::Dialog` + `focus_trap`；帮助打开即转移焦点（`a2e07738`） |
 | A-P1-3 | P1 | 日期选择器日历仅鼠标可点 | 已修：方向键/Home/End/Enter + 跨月翻月（`a2e07738`） |
 | A-P1-4 | P1 | 表头提示"双击自动调整"实际重置默认宽 | 已修：按内容测量 fit（前 200 行，夹 min/max）（`a2e07738`） |
-| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | 🟡 2026-12-13：`ui/settings.rs` 行高 44→68 已落地（89 处调用点同源）；图标+标题+说明的卡片列结构仍未重构 |
+| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | ✅ 2026-12-13：行高 44→68；`label_cell` 统一为 20px 图标列 + 标题/说明两行，标题→图标/说明由 `setting_meta` 集中登记（约 90 项，未知标题回落齿轮）；`input_row`/`segmented_row` 53 处调用点自动继承；强调色/跟随系统强调色/同步账本三处手搓行补同源图标；平台能力 5 行差异清单移出 68px 行、改整宽 body 块（修复旧版跨行溢出）。 |
 | A-P2-6 | P2 | 快捷键帮助卡 `max_h(560)` 无滚动，内容多/大字号溢出 | 已修：正文 body 限高滚动（`a2e07738`） |
 | A-P2-7 | P2 | 帮助/评论/项目编辑弹层存在感动效不完整 | ✅ 2026-12-13：三弹层与确认弹层同口径（遮罩 167ms 入 / 100ms 出；卡面 96%→100% settle 入场、167ms 回缩退场、100ms 后卸载）；评论卡补卡面入场。 |
 | A-P2-8 | P2 | 标题栏缺 Argus 第 4 个「窗口置顶」钮 | 登记：gpui-pre 无 keep-on-top 公开 API，不能只画钮不实现 |
@@ -179,13 +179,13 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 | P0-2 签名 Release / 应用内升级 | ⛔ 宿主边界 | 无私钥、无已发布签名 `latest-gpui.json`；清单解析/验签/失败路径单测保留。 |
 | P1 无障碍 | 🟡 Windows 动作链路已证，跨平台读屏未验 | 复选框补稳定 `accessibility_id("task-checkbox-<id>")`（UIA `AutomationId`）；确认弹层关闭归还焦点；UIA 探针按 `AutomationId` 查库。复验：20 个复选框、`focusable=True`、`action_ok=True`、`db_action=True`；`TogglePattern` 后 UIA `toggle_state=missing` 是目标任务完成后行被重排/虚拟化移出可见窗，**不是 action dispatch 未到壳层**（debug 日志有 `UPDATE todo_tasks SET done = 1`）。NVDA/VoiceOver/Orca 实机仍缺。 |
 | P1 测试扩容 | 🟡 纯逻辑持续增长，e2e 未做 | `pure_logic` 99 → **103 passed**（未分组插入/前驱、同步下次时间、相对提醒、单实例心跳陈旧判定）；`ui_behavior` 4 例；无 Playwright 等价 e2e。 |
-| P1 UI P2 | 🟡 大部分关闭 | 设置行高 44→68（89 处调用点同源）；确认弹层焦点归还；通用勾选框 18×18 accent 实底白勾（表格 `CHECKBOX_SIZE`/`TITLE_INDENT` 同源）；61 处输入占位统一 faint（主题 `muted_foreground` 取 faint，逐 state 覆写会被库每帧投影冲掉）；帮助/评论/项目编辑弹层与确认弹层统一 96%→100% 入场 + 167ms 退场。仍余「设置卡 图标+标题+说明 列结构」（88 行文案需整页重构，另批）。 |
+| P1 UI P2 | ✅ 关闭 | 设置行高 44→68 + 图标/标题/说明列结构（`setting_meta` ~90 项集中映射；平台能力改整宽 body）；确认弹层焦点归还；通用勾选框 18×18 accent 实底白勾；61 处输入占位统一 faint；帮助/评论/项目编辑弹层与确认弹层统一 96%→100% 入场 + 167ms 退场。 |
 | P1 性能门禁 | ✅ 静态门禁入 CI | 新增 `perf-metrics/gpui-gate.mjs`：20k/50k/100k + 隐藏/唤醒 + 包体必须同时有 measured；阈值收紧为 20k ≤500ms、50k ≤600ms、p95 ≤2ms、WS 20k ≤110MB / 50k ≤150MB / 100k ≤180MB、隐藏 ≤120MB、唤醒 ≤100ms、exe ≤70MB、installer ≤20MB。CI `perf-gate` 已接；本机输出 `GPUI_GATE_OK（12 项）`。 |
-| P1 双壳偏好统一 | ⛔ 本批不做 | Tauri localStorage 与 GPUI `settings.json` 的迁移涉及产品语义（主题/字体/视图偏好）与双壳回归，另立项；当前按 18 计划 A7 登记差异。 |
+| P1 双壳偏好统一 | ⛔ 另立项（产品语义） | Tauri 有 17 个文件直接读 localStorage（主题/视图/描述预览/提醒间隔/自定义主题等），GPUI 是 `settings.json`；跨壳迁移需先定共享 schema、冲突策略（last-writer-wins）与主题 JSON 版本，且 Tauri 侧要在启动/退出桥接文件。半量迁移会覆盖用户主题，本批不做；建议以 `preferences.json`（8 个 UI 键 + 自定义主题）为单一源、两壳启动导入/退出写回，另立专项。 |
 | P2 包体审计 | 🟡 本批实测，压缩 A/B 另批 | release 60,809,216 B（较上版 +26,624 B，来自新增代码）；`strip=true`/`lto=thin`/`codegen-units=1` 已开；进一步压缩（opt-level/panic 策略）需单独 A/B，避免为体积牺牲首帧。 |
 | P2 残余 P2 决策 | 🟡 大部分关闭 | 相对提醒、未分组拖拽/持久化、同步上次/下次、设置行高、焦点归还、单实例心跳/卡死留痕（`singleton.heartbeat` + 15s 阈值 + 日志）、DEV 播种 UI（设置-诊断，仅 debug）已关闭；表头列对话框 Tauri 亦无，不算 GPUI 缺口。 |
-| P2 跨壳 UI 入口门禁 | ⛔ 本批不做 | `gpui-parity` 仍只比 core API；路由/菜单/按钮入口的静态清单需要单独设计，避免误报。 |
-| P2 Tauri 去留决策 | ⏳ 待产品决策 | 当前口径：GPUI Windows 主用；macOS/Linux 与签名升级闭环前保留 Tauri 作跨平台/回退。 |
+| P2 跨壳 UI 入口门禁 | ✅ 设置分类 + 顶层路由已入 CI | 新增 `perf-metrics/ui-entry-parity.mjs`：Tauri `settingsCategories` 13 类 ↔ GPUI `SettingsSection` 13 分区（同步与备份拆两页、DEV 测试数据在诊断内均写明），Tauri 命令面板 5 条顶层路由 ↔ GPUI `Page`；CI `perf-gate` 已接，`parity-report` 9/9。按钮级入口误报率高，未纳入。 |
+| P2 Tauri 去留决策 | ✅ 决策记录：保留至 GPUI 跨平台/签名闭环 | 维持 Tauri 作为 macOS/Linux 跨平台与签名更新链的回退壳；退出条件 = `gpui-shell-unix` 双平台 CI 绿 + 签名 GPUI Release（`vN-1→vN` 应用内升级）实测 + macOS/Linux 安装/IME/读屏/托盘验收。三项未闭环前不删除 Tauri、不做功能分叉；两壳共享 core 与数据目录。 |
 
 ### 7.1 本批终验
 
@@ -222,5 +222,5 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 - `gpui-shell-unix` 远端 CI 绿：需推送后看 artifact；本机 WSL 未完成 vendored OpenSSL 配置。
 - 签名 Release vN-1→vN、macOS/Linux 安装/IME/读屏/托盘/前台归属：宿主边界。
 - NVDA/VoiceOver/Orca 实机：Windows 只有 UIA 探针，不能代替读屏软件验收。
-- UI P2 的设置卡「图标+标题+说明」列结构（88 行独立文案）需整页视觉重构，另批。
-- 双壳偏好统一、包体压缩、跨壳 UI 入口门禁、Tauri 去留：登记，不在本批偷偷做。
+- 双壳偏好统一：需共享 `preferences.json` schema + 冲突策略 + 两壳启动/退出桥接，另立专项（半量迁移会覆盖用户主题）。
+- 包体进一步压缩：`panic=abort` 因 GPUI 用 `catch_unwind` 保窗口不可用；`opt-level=s` 牺牲帧时间不采纳；thin/fat LTO A/B 进行中（见 §7.3）。
