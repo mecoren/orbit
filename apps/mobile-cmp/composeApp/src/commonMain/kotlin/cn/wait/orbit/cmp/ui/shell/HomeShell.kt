@@ -1,0 +1,177 @@
+package cn.wait.orbit.cmp.ui.shell
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.ui.orbitIconVector
+import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.OrbitFab
+import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitSheet
+import cn.wait.orbit.cmp.ui.components.OrbitActionRow
+import cn.wait.orbit.cmp.ui.screens.AboutScreen
+import cn.wait.orbit.cmp.ui.screens.AppearanceScreen
+import cn.wait.orbit.cmp.ui.screens.CalendarScreen
+import cn.wait.orbit.cmp.ui.screens.DetailScreen
+import cn.wait.orbit.cmp.ui.screens.LabelManagerScreen
+import cn.wait.orbit.cmp.ui.screens.MatrixScreen
+import cn.wait.orbit.cmp.ui.screens.NavModulesScreen
+import cn.wait.orbit.cmp.ui.screens.NotificationHistoryScreen
+import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
+import cn.wait.orbit.cmp.ui.screens.ReviewCenterScreen
+import cn.wait.orbit.cmp.ui.screens.SearchScreen
+import cn.wait.orbit.cmp.ui.screens.SettingsScreen
+import cn.wait.orbit.cmp.ui.screens.SidebarScreen
+import cn.wait.orbit.cmp.ui.screens.StatsScreen
+import cn.wait.orbit.cmp.ui.screens.TaskListScreen
+import cn.wait.orbit.cmp.ui.screens.TemplateManagerScreen
+import cn.wait.orbit.cmp.ui.screens.TodayScreen
+import cn.wait.orbit.cmp.ui.screens.TrashScreen
+import cn.wait.orbit.cmp.ui.screens.YearOverviewScreen
+import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
+import cn.wait.orbit.cmp.ui.sheets.showTemplatesForQuickAdd
+import top.yukonga.miuix.kmp.basic.Badge
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+
+/**
+ * 主壳：Miuix Scaffold + 底部导航（启用模块前 4）+ 全局 FAB。
+ *
+ * 详情页隐藏底栏与 FAB（对齐 Flutter `/todo/:id` 全屏口径）；其余页面
+ * 共享同一底栏，切模块保留各自页面栈。
+ */
+@Composable
+fun HomeShell(state: OrbitAppState) {
+    val overlay = LocalOverlay.current
+    val current = state.currentScreen
+    val showChrome = current !is Screen.Detail
+
+    Scaffold(
+        containerColor = OrbitTheme.colors.background,
+        bottomBar = {
+            if (showChrome) {
+                OrbitBottomNav(
+                    state = state,
+                    onMore = { showMoreSheet(state, overlay) },
+                )
+            }
+        },
+        floatingActionButton = {
+            if (showChrome) {
+                Box(modifier = Modifier.padding(end = 8.dp, bottom = 8.dp)) {
+                    OrbitFab(
+                        onClick = { showQuickAdd(state, overlay) },
+                        onLongClick = { showTemplatesForQuickAdd(state, overlay) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (val screen = current) {
+                Screen.Today -> TodayScreen(state)
+                Screen.Sidebar -> SidebarScreen(state)
+                Screen.Calendar -> CalendarScreen(state)
+                Screen.Matrix -> MatrixScreen(state)
+                Screen.Stats -> StatsScreen(state)
+                Screen.Search -> SearchScreen(state)
+                Screen.Trash -> TrashScreen(state)
+                Screen.Settings -> SettingsScreen(state)
+                Screen.Appearance -> AppearanceScreen(state)
+                Screen.Labels -> LabelManagerScreen(state)
+                Screen.Templates -> TemplateManagerScreen(state)
+                Screen.NavModules -> NavModulesScreen(state)
+                Screen.About -> AboutScreen(state)
+                Screen.NotificationHistory -> NotificationHistoryScreen(state)
+                is Screen.TaskList -> TaskListScreen(state, screen.spec)
+                is Screen.Detail -> DetailScreen(state, screen.taskId)
+                is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId)
+                is Screen.YearOverview -> YearOverviewScreen(state, screen.year)
+                is Screen.ReviewCenter -> ReviewCenterScreen(state, screen.projectId)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
+    val colors = OrbitTheme.colors
+    val todayCount = state.repo.activeTasks.count { task ->
+        !task.done && task.dueDate != null &&
+            task.dueDate <= cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
+    }
+    NavigationBar(showDivider = true) {
+        state.bottomModules.forEach { module ->
+            NavigationBarItem(
+                selected = state.activeModule == module,
+                onClick = { state.selectModule(module) },
+                icon = orbitIconVector(module.icon),
+                label = module.label,
+                badge = if (module == NavModule.TODAY && todayCount > 0) {
+                    {
+                        Badge {
+                            Text(
+                                text = todayCount.toString(),
+                                color = androidx.compose.ui.graphics.Color.White,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+        NavigationBarItem(
+            selected = state.activeModule in state.moreModules,
+            onClick = onMore,
+            icon = orbitIconVector(cn.wait.orbit.cmp.core.ui.OrbitIconName.ellipsis),
+            label = "更多",
+        )
+    }
+}
+
+/** 「更多」面板：未进底栏的模块 + 编辑入口。 */
+private fun showMoreSheet(state: OrbitAppState, overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState) {
+    overlay.show {
+        OrbitSheet(title = "更多", onDismiss = overlay::dismiss) {
+            state.moreModules.forEach { module ->
+                OrbitActionRow(
+                    icon = module.icon,
+                    title = module.label,
+                    subtitle = module.description,
+                    onClick = {
+                        overlay.dismiss()
+                        state.selectModule(module)
+                    },
+                    trailing = null,
+                )
+            }
+            cn.wait.orbit.cmp.ui.components.OrbitDivider()
+            OrbitActionRow(
+                icon = cn.wait.orbit.cmp.core.ui.OrbitIconName.settings,
+                title = "编辑功能模块",
+                subtitle = "调整底栏与「更多」中的模块顺序",
+                onClick = {
+                    overlay.dismiss()
+                    state.selectModule(NavModule.SETTINGS)
+                    state.navigate(Screen.NavModules)
+                },
+            )
+        }
+    }
+}

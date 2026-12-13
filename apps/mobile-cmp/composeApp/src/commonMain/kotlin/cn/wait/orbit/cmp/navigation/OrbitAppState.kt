@@ -1,0 +1,175 @@
+package cn.wait.orbit.cmp.navigation
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.core.time.number
+
+/** 轻提示（顶部浮卡）：actionLabel 非空时提供撤销等动作。 */
+data class ToastState(
+    val id: Long,
+    val text: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+)
+
+/**
+ * 应用导航状态机。
+ *
+ * 每个导航模块独立持栈（对齐 Flutter StatefulShellRoute.indexedStack）；
+ * 换模块保存原栈，返回先弹当前模块栈，栈底再返回则交系统退出。
+ * 底栏只显示启用模块的前 4 个，其余进「更多」；启用顺序由设置页维护。
+ */
+class OrbitAppState(val repo: OrbitRepository) {
+
+    var activeModule by mutableStateOf(
+        repo.settings.enabledModules.firstOrNull() ?: NavModule.TODAY,
+    )
+        private set
+
+    var toast by mutableStateOf<ToastState?>(null)
+        private set
+
+    /** 日历当前选中日（全局快速添加按它取默认日期）。 */
+    var calendarSelectedDay by mutableStateOf(todayLocal().epochDay())
+
+    /** 日历显示的年/月（年视图跳回时复用）。 */
+    var calendarYear by mutableStateOf(todayLocal().year)
+    var calendarMonth by mutableStateOf(todayLocal().month.number)
+
+    private val stacks = mutableStateMapOf<NavModule, androidx.compose.runtime.snapshots.SnapshotStateList<Screen>>()
+    private var toastSeq = 0L
+
+    val enabledModules: List<NavModule> get() = repo.settings.enabledModules
+    val bottomModules: List<NavModule> get() = enabledModules.take(4)
+    val moreModules: List<NavModule> get() = enabledModules.drop(4)
+
+    private fun rootOf(module: NavModule): Screen = when (module) {
+        NavModule.TODAY -> Screen.Today
+        NavModule.SIDEBAR -> Screen.Sidebar
+        NavModule.CALENDAR -> Screen.Calendar
+        NavModule.MATRIX -> Screen.Matrix
+        NavModule.STATS -> Screen.Stats
+        NavModule.SEARCH -> Screen.Search
+        NavModule.TRASH -> Screen.Trash
+        NavModule.SETTINGS -> Screen.Settings
+    }
+
+    fun stack(module: NavModule = activeModule): androidx.compose.runtime.snapshots.SnapshotStateList<Screen> =
+        stacks.getOrPut(module) { mutableStateListOf(rootOf(module)) }
+
+    val currentScreen: Screen get() = stack().last()
+    val canGoBack: Boolean get() = stack().size > 1
+
+    fun selectModule(module: NavModule) {
+        activeModule = module
+        stack(module)
+    }
+
+    /** 当前页签内推入页面（详情/子页），返回键逐层弹出。 */
+    fun navigate(screen: Screen) {
+        stack().add(screen)
+    }
+
+    fun replaceCurrent(screen: Screen) {
+        val current = stack()
+        current[current.lastIndex] = screen
+    }
+
+    /** 移除当前页（保存后关闭编辑页等场景）。 */
+    fun closeCurrent() {
+        val current = stack()
+        if (current.size > 1) current.removeAt(current.lastIndex)
+    }
+
+    /** 返回上一页；已在栈底返回 false，由平台决定是否退出。 */
+    fun back(): Boolean {
+        val current = stack()
+        if (current.size > 1) {
+            current.removeAt(current.lastIndex)
+            return true
+        }
+        return false
+    }
+
+    fun openTask(taskId: Long) = navigate(Screen.Detail(taskId))
+
+    fun openTaskList(spec: TaskListSpec) = navigate(Screen.TaskList(spec))
+
+    fun quickAddDefaults(): QuickAddDefaults {
+        val today = todayLocal().epochDay()
+        return when (val screen = currentScreen) {
+            is Screen.Today -> QuickAddDefaults(dueDate = today, myDay = true)
+            is Screen.Calendar -> QuickAddDefaults(dueDate = calendarSelectedDay)
+            is Screen.TaskList -> QuickAddDefaults(projectId = screen.spec.projectId)
+            is Screen.ProjectEdit -> QuickAddDefaults(projectId = screen.projectId)
+            else -> QuickAddDefaults()
+        }
+    }
+
+    fun showToast(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        toast = ToastState(++toastSeq, text, actionLabel, onAction)
+    }
+
+    fun dismissToast() {
+        toast = null
+    }
+
+    /**
+     * 执行一次写操作并提供 3.5s 撤销：整体快照回滚，对派生实例（重复任务
+     * 完成时生成的下一实例）同样安全。
+     */
+    fun <T> undoable(text: String, action: () -> T): T {
+        val before = repo.data
+        val result = action()
+        showToast(text, "撤销") { repo.restore(before) }
+        return result
+    }
+
+    /**
+     * 完成任务（携带完整快照的撤销入口，供 TaskRow 使用）。
+     */
+    fun completeTaskWithUndo(taskId: Long) {
+        val before = repo.data
+        val result = repo.toggleDone(taskId) ?: return
+        val text = when {
+            !result.nowDone -> "已恢复为待办"
+            result.spawned != null -> "已完成 · 下一实例已排期"
+            else -> "已完成"
+        }
+        showToast(text, "撤销") { repo.restore(before) }
+    }
+
+    fun deleteTaskWithUndo(taskId: Long) {
+        val before = repo.data
+        repo.softDelete(taskId)
+        showToast("已移入回收站", "撤销") { repo.restore(before) }
+    }
+
+    fun setStatus(taskId: Long, status: TaskStatus) {
+        val before = repo.data
+        repo.setStatus(taskId, status)
+        showToast(if (status == TaskStatus.DONE) "已完成" else "状态已更新", "撤销") { repo.restore(before) }
+    }
+
+    fun updateEnabledModules(modules: List<NavModule>) {
+        repo.updateSettings { it.copy(enabledModules = modules) }
+        val active = activeModule
+        if (active !in modules) {
+            selectModule(modules.firstOrNull() ?: NavModule.TODAY)
+        }
+    }
+
+    fun navigateToAbout() {
+        selectModule(NavModule.SETTINGS)
+        navigate(Screen.About)
+    }
+}

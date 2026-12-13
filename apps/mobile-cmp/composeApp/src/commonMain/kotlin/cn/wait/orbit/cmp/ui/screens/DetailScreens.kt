@@ -1,0 +1,555 @@
+package cn.wait.orbit.cmp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.dueDateText
+import cn.wait.orbit.cmp.core.time.formatReminderAt
+import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
+import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.model.Subtask
+import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.data.model.statusLabel
+import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.OrbitActionRow
+import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitDivider
+import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
+import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
+import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.repeatText
+import cn.wait.orbit.cmp.ui.sheets.showConfirm
+import cn.wait.orbit.cmp.ui.sheets.showDatePicker
+import cn.wait.orbit.cmp.ui.sheets.showLabelPicker
+import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
+import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
+import cn.wait.orbit.cmp.ui.sheets.showReminderPicker
+import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
+import cn.wait.orbit.cmp.ui.sheets.showTaskActions
+import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import top.yukonga.miuix.kmp.basic.Text
+
+/** 任务详情：标题、信息、描述、标签、子任务、提醒、评论、活动。 */
+@Composable
+fun DetailScreen(state: OrbitAppState, taskId: Long) {
+    val overlay = LocalOverlay.current
+    val colors = OrbitTheme.colors
+    val task = state.repo.task(taskId) ?: return
+    val project = state.repo.project(task.projectId)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OrbitPageHeader(
+            title = "任务详情",
+            subtitle = project?.title,
+            onBack = { state.back() },
+            actions = {
+                OrbitIconButton(OrbitIconName.ellipsis, "任务操作", onClick = { showTaskActions(state, overlay, taskId) })
+            },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "title") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.Top) {
+                        OrbitCheckbox(
+                            checked = task.done,
+                            onClick = { state.completeTaskWithUndo(taskId) },
+                            priority = task.priority,
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    showTextInputSheet(overlay, "编辑标题", task.title, "任务标题") { value ->
+                                        if (value.isNotBlank()) state.repo.updateTask(taskId, "修改了标题") { it.copy(title = value.trim()) }
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Text(
+                                task.title,
+                                color = if (task.done) colors.deactivatedText else colors.titleText,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textDecoration = if (task.done) TextDecoration.LineThrough else null,
+                            )
+                            Text(
+                                "${statusLabel(task.status)} · ${Priority.label(task.priority)}优先级",
+                                color = colors.secondaryText,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        OrbitIconButton(
+                            icon = OrbitIconName.star,
+                            contentDescription = if (task.favorite) "取消收藏" else "收藏",
+                            onClick = { state.repo.toggleFavorite(taskId) },
+                            tint = if (task.favorite) hexColor("#FACC15") else colors.deactivatedText,
+                        )
+                    }
+                }
+            }
+            item(key = "info") {
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    OrbitInfoRow(OrbitIconName.folder, "项目", project?.title, onClick = {
+                        showProjectPicker(state, overlay, task.projectId) { pid -> state.repo.setProject(taskId, pid) }
+                    })
+                    OrbitDivider(Modifier.padding(start = 44.dp))
+                    OrbitInfoRow(OrbitIconName.flag, "优先级", Priority.label(task.priority), onClick = {
+                        showPriorityPicker(overlay, task.priority) { level -> state.repo.setPriority(taskId, level) }
+                    })
+                    OrbitDivider(Modifier.padding(start = 44.dp))
+                    OrbitInfoRow(OrbitIconName.checkCircle2, "状态", statusLabel(task.status), onClick = {
+                        val statuses = TaskStatus.entries
+                        showSelectSheet(overlay, "状态", statuses.map { statusLabel(it) }, statuses.indexOf(task.status)) { index ->
+                            state.setStatus(taskId, statuses[index])
+                        }
+                    })
+                    OrbitDivider(Modifier.padding(start = 44.dp))
+                    OrbitInfoRow(
+                        OrbitIconName.calendar,
+                        "截止日期",
+                        dueDateText(task.dueDate, task.dueTime),
+                        onClick = {
+                            showDatePicker(overlay, task.dueDate, task.dueTime) { day, time ->
+                                state.repo.setDue(taskId, day, time)
+                            }
+                        },
+                        valueColor = if (!task.done && task.dueDate != null && task.dueDate < todayLocal().epochDay()) colors.destructive else null,
+                    )
+                    OrbitDivider(Modifier.padding(start = 44.dp))
+                    OrbitInfoRow(OrbitIconName.repeat, "重复", if (task.repeatDays > 0) repeatText(task.repeatDays) else "不重复", onClick = {
+                        showSelectSheet(overlay, "重复", listOf("不重复", "每天", "每周", "每月"), when (task.repeatDays) {
+                            0 -> 0; 1 -> 1; 7 -> 2; 30 -> 3; else -> 0
+                        }) { index ->
+                            state.repo.setRepeat(taskId, listOf(0, 1, 7, 30)[index])
+                        }
+                    })
+                    OrbitDivider(Modifier.padding(start = 44.dp))
+                    OrbitInfoRow(OrbitIconName.sun, "我的一天", if (task.myDayDate != null) "已加入" else null, onClick = {
+                        state.repo.setMyDay(taskId, task.myDayDate == null)
+                    })
+                }
+            }
+            item(key = "description") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("描述", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        OrbitIconButton(OrbitIconName.pencil, "编辑描述", onClick = {
+                            showTextInputSheet(
+                                overlay,
+                                "编辑描述",
+                                task.description.orEmpty(),
+                                "补充说明、链接或验收标准…",
+                                multiline = true,
+                            ) { value -> state.repo.setDescription(taskId, value) }
+                        }, size = 16.dp)
+                    }
+                    Text(
+                        task.description ?: "添加描述…",
+                        color = if (task.description == null) colors.deactivatedText else colors.secondaryText,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable {
+                            showTextInputSheet(
+                                overlay,
+                                "编辑描述",
+                                task.description.orEmpty(),
+                                "补充说明、链接或验收标准…",
+                                multiline = true,
+                            ) { value -> state.repo.setDescription(taskId, value) }
+                        },
+                    )
+                }
+            }
+            item(key = "labels") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("标签", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        OrbitIconButton(OrbitIconName.plus, "编辑标签", onClick = { showLabelPicker(state, overlay, taskId) }, size = 16.dp)
+                    }
+                    Spacer(Modifier.padding(top = 6.dp))
+                    if (task.labelIds.isEmpty()) {
+                        Text("无标签", color = colors.deactivatedText, fontSize = 12.sp)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.repo.labelsOf(task).forEach { label ->
+                                OrbitChip(label.title, true, onClick = { showLabelPicker(state, overlay, taskId) }, dotColor = hexColor(label.hexColor))
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "subtasks") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("子任务", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(
+                            "${task.subtasks.count { it.done }}/${task.subtasks.size}",
+                            color = colors.secondaryText,
+                            fontSize = 12.sp,
+                        )
+                        OrbitIconButton(OrbitIconName.plus, "添加子任务", onClick = {
+                            showTextInputSheet(overlay, "添加子任务", "", "子任务标题") { value ->
+                                state.repo.addSubtask(taskId, value)
+                            }
+                        }, size = 16.dp)
+                    }
+                    if (task.subtasks.isEmpty()) {
+                        Text("拆成更小的步骤，完成进度会自动计算。", color = colors.deactivatedText, fontSize = 12.sp)
+                    }
+                    task.subtasks.sortedBy { it.position }.forEach { subtask ->
+                        SubtaskRow(
+                            subtask = subtask,
+                            onToggle = { state.repo.toggleSubtask(taskId, subtask.id) },
+                            onDelete = { state.repo.deleteSubtask(taskId, subtask.id) },
+                        )
+                    }
+                }
+            }
+            item(key = "reminders") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("提醒", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        OrbitIconButton(OrbitIconName.plus, "添加提醒", onClick = {
+                            showReminderPicker(overlay) { at -> state.repo.addReminder(taskId, at) }
+                        }, size = 16.dp)
+                    }
+                    if (task.reminders.isEmpty()) {
+                        Text("暂无提醒", color = colors.deactivatedText, fontSize = 12.sp)
+                    }
+                    task.reminders.forEach { reminder ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OrbitIcon(OrbitIconName.bell, colors.accent, size = 16.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            OrbitIconButton(OrbitIconName.x, "删除提醒", onClick = {
+                                state.repo.deleteReminder(taskId, reminder.id)
+                            }, size = 14.dp)
+                        }
+                    }
+                }
+            }
+            item(key = "comments") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("评论", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        OrbitIconButton(OrbitIconName.plus, "添加评论", onClick = {
+                            showTextInputSheet(overlay, "添加评论", "", "写点什么…", multiline = true) { value ->
+                                state.repo.addComment(taskId, value)
+                            }
+                        }, size = 16.dp)
+                    }
+                    if (task.comments.isEmpty()) {
+                        Text("还没有评论", color = colors.deactivatedText, fontSize = 12.sp)
+                    }
+                    task.comments.forEach { comment ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(comment.content, color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                OrbitIconButton(OrbitIconName.x, "删除评论", onClick = {
+                                    state.repo.deleteComment(taskId, comment.id)
+                                }, size = 14.dp)
+                            }
+                            Text(formatReminderAt(comment.createdAt), color = colors.deactivatedText, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+            if (task.activities.isNotEmpty()) {
+                item(key = "activity") {
+                    OrbitCardBox {
+                        Text("活动", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        task.activities.takeLast(8).reversed().forEach { activity ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(5.dp).clip(CircleShape).background(colors.deactivatedText))
+                                Spacer(Modifier.width(8.dp))
+                                Text(activity.detail, color = colors.secondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Text(formatReminderAt(activity.at), color = colors.deactivatedText, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "danger") {
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    OrbitActionRow(
+                        icon = OrbitIconName.layers2,
+                        title = "复制任务",
+                        onClick = {
+                            state.undoable("已复制任务") { state.repo.duplicateTask(taskId) }
+                            state.back()
+                        },
+                        trailing = null,
+                    )
+                    OrbitDivider(Modifier.padding(start = 48.dp))
+                    OrbitActionRow(
+                        icon = OrbitIconName.trash2,
+                        title = "删除任务",
+                        danger = true,
+                        onClick = {
+                            showConfirm(overlay, "删除任务", "任务将移入回收站，可在 ${state.repo.settings.trashRetentionDays} 天内恢复。", "删除", true) {
+                                state.deleteTaskWithUndo(taskId)
+                                state.back()
+                            }
+                        },
+                        trailing = null,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtaskRow(subtask: Subtask, onToggle: () -> Unit, onDelete: () -> Unit) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitCheckbox(checked = subtask.done, onClick = onToggle)
+        Text(
+            subtask.title,
+            color = if (subtask.done) colors.deactivatedText else colors.bodyText,
+            fontSize = 13.sp,
+            textDecoration = if (subtask.done) TextDecoration.LineThrough else null,
+            modifier = Modifier.weight(1f).clickable(onClick = onToggle),
+        )
+        OrbitIconButton(OrbitIconName.x, "删除子任务", onClick = onDelete, size = 14.dp)
+    }
+}
+
+/** 项目编辑：名称、颜色、上级、回顾周期；新建与编辑共用。 */
+@Composable
+fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
+    val overlay = LocalOverlay.current
+    val colors = OrbitTheme.colors
+    val existing = projectId?.let { id -> state.repo.projects.firstOrNull { it.id == id } }
+    var name by remember(existing) { mutableStateOf(existing?.title ?: "") }
+    var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#3B82F6") }
+    var parentId by remember(existing) { mutableStateOf(existing?.parentId) }
+    var reviewDays by remember(existing) { mutableStateOf(existing?.reviewIntervalDays) }
+
+    fun save() {
+        if (name.isBlank()) return
+        if (existing == null) {
+            val id = state.repo.createProject(name, colorHex, parentId)
+            if (reviewDays != null) state.repo.updateProject(id) { it.copy(reviewIntervalDays = reviewDays) }
+        } else {
+            state.repo.updateProject(existing.id) {
+                it.copy(title = name.trim(), hexColor = colorHex, parentId = parentId, reviewIntervalDays = reviewDays)
+            }
+        }
+        state.back()
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OrbitPageHeader(
+            title = if (existing == null) "新建项目" else "编辑项目",
+            onBack = { state.back() },
+            actions = {
+                OrbitIconButton(OrbitIconName.check, "保存", onClick = { save() }, tint = colors.accent)
+            },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item(key = "name") {
+                OrbitCardBox {
+                    Text("项目名称", color = colors.secondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.padding(top = 6.dp))
+                    cn.wait.orbit.cmp.ui.components.OrbitTextField(name, { name = it }, "如：工作 / 学习")
+                }
+            }
+            item(key = "color") {
+                OrbitCardBox {
+                    Text("清单颜色", color = colors.secondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.padding(top = 8.dp))
+                    ColorSwatchRow(colorHex) { colorHex = it }
+                }
+            }
+            item(key = "parent") {
+                OrbitCardBox {
+                    Text("上级项目", color = colors.secondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OrbitChip("无", parentId == null, onClick = { parentId = null })
+                        state.repo.projects.filter { it.id != projectId }.take(5).forEach { project ->
+                            OrbitChip(project.title, parentId == project.id, onClick = { parentId = project.id }, dotColor = hexColor(project.hexColor))
+                        }
+                    }
+                }
+            }
+            item(key = "review") {
+                OrbitCardBox {
+                    Text("回顾周期", color = colors.secondaryText, fontSize = 12.sp)
+                    Text("到期后出现在「项目回顾」中，帮助你定期清理项目。", color = colors.deactivatedText, fontSize = 11.sp)
+                    Spacer(Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to "关闭", 7 to "每周", 14 to "每两周", 30 to "每月").forEach { (days, label) ->
+                            OrbitChip(label, reviewDays == days, onClick = { reviewDays = days })
+                        }
+                    }
+                }
+            }
+            if (existing != null) {
+                item(key = "actions") {
+                    OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                        OrbitActionRow(
+                            icon = if (existing.archived) OrbitIconName.folderOpen else OrbitIconName.archive,
+                            title = if (existing.archived) "恢复项目" else "归档项目",
+                            onClick = {
+                                if (existing.archived) state.repo.restoreProject(existing.id) else state.repo.archiveProject(existing.id)
+                                state.back()
+                            },
+                            trailing = null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            icon = OrbitIconName.trash2,
+                            title = "删除项目",
+                            danger = true,
+                            onClick = {
+                                if (state.repo.openCount(existing.id) > 0) {
+                                    state.showToast("项目下还有未完成任务，无法删除")
+                                } else {
+                                    showConfirm(overlay, "删除项目", "项目将被删除，任务会移出项目。", "删除", true) {
+                                        state.repo.deleteProject(existing.id)
+                                        state.back()
+                                    }
+                                }
+                            },
+                            trailing = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 项目回顾中心：到期的项目与「稍后/已回顾/开始回顾」动作。 */
+@Composable
+fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
+    val colors = OrbitTheme.colors
+    val due = state.repo.projectsDueForReview()
+    Column(modifier = Modifier.fillMaxSize()) {
+        OrbitPageHeader(
+            title = "项目回顾",
+            subtitle = "${due.size} 个项目到期",
+            onBack = { state.back() },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (due.isEmpty()) {
+                item {
+                    OrbitCardBox {
+                        Text(
+                            "暂时没有到期的项目回顾。给项目设置回顾周期后，到期会出现在这里。",
+                            color = colors.secondaryText,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+            due.forEach { project ->
+                item(key = project.id) {
+                    OrbitCardBox {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(hexColor(project.hexColor)))
+                            Spacer(Modifier.width(8.dp))
+                            Text(project.title, color = colors.titleText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text("${state.repo.openCount(project.id)} 项未完成", color = colors.secondaryText, fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.padding(top = 6.dp))
+                        Text(
+                            "上次回顾：${project.reviewLastAt?.let { "第 $it 天" } ?: "从未"} · 周期 ${project.reviewIntervalDays} 天",
+                            color = colors.secondaryText,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.padding(top = 10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OrbitChip("稍后一周", false, onClick = {
+                                state.repo.snoozeProjectReview(project.id, 7)
+                                state.showToast("已稍后一周")
+                            })
+                            OrbitChip("已回顾", true, onClick = {
+                                state.repo.markProjectReviewed(project.id)
+                                state.showToast("已记录回顾")
+                            })
+                            OrbitChip("开始回顾", false, onClick = {
+                                state.openTaskList(
+                                    cn.wait.orbit.cmp.data.model.TaskListSpec(title = project.title, projectId = project.id),
+                                )
+                            })
+                        }
+                    }
+                }
+            }
+            val allWithReview = state.repo.activeProjects.filter { it.reviewIntervalDays != null }
+            if (allWithReview.isNotEmpty()) {
+                item(key = "label") { OrbitSectionLabel("已设置回顾的项目") }
+                allWithReview.forEach { project ->
+                    item(key = "p-${project.id}") {
+                        OrbitActionRow(
+                            icon = OrbitIconName.calendarCheck,
+                            title = project.title,
+                            subtitle = "每 ${project.reviewIntervalDays} 天",
+                            onClick = { state.repo.markProjectReviewed(project.id) },
+                            trailing = "标记已回顾",
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

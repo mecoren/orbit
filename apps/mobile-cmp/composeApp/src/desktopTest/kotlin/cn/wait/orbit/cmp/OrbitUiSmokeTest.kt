@@ -1,0 +1,111 @@
+package cn.wait.orbit.cmp
+
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.SeedData
+import cn.wait.orbit.cmp.data.model.OrbitData
+import kotlinx.serialization.json.Json
+import org.junit.Test
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.test.assertTrue
+
+private class UiMemoryStorage : OrbitStorage {
+    private var text: String? = Json.encodeToString(OrbitData.serializer(), SeedData.build())
+
+    override fun read(): String? = text
+    override fun write(text: String) {
+        this.text = text
+    }
+}
+
+/**
+ * 离屏 UI 冒烟：不依赖锁屏桌面也能验证真实 Compose 渲染、底部导航与页面切换。
+ * 截图落 docs/screenshots（gitignore），作为本机视觉证据。
+ */
+@OptIn(ExperimentalTestApi::class)
+class OrbitUiSmokeTest {
+
+    @Test
+    fun rendersAndNavigatesAllModules() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+        val repo = OrbitRepository(UiMemoryStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+
+        // 今天：页头 + 逾期/今天分段 + 种子任务
+        onAllNodesWithText("今天")[0].assertExists()
+        onAllNodesWithText("逾期")[0].assertExists()
+        onAllNodesWithText("写移动端对齐方案")[0].assertExists()
+        capture("01-today")
+
+        // 清单：页头循迹 + 快捷视图 + 项目
+        onNodeWithText("清单").performClick()
+        waitForIdle()
+        onNodeWithText("循迹").assertExists()
+        onNodeWithText("我的一天").assertExists()
+        onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        onNodeWithText("工作").assertExists()
+        capture("02-sidebar")
+
+        // 日历：月历（页头标题与导航标签同名，用 all 节点）
+        onNodeWithText("日历").performClick()
+        waitForIdle()
+        onAllNodesWithText("日历")[0].assertExists()
+        capture("03-calendar")
+
+        // 更多 → 统计
+        onNodeWithText("更多").performClick()
+        waitForIdle()
+        onNodeWithText("统计").performClick()
+        waitForIdle()
+        onNodeWithText("连续完成").assertExists()
+        onNode(hasScrollAction()).performScrollToNode(hasText("完成热力图"))
+        onNodeWithText("完成热力图").assertExists()
+        capture("04-stats")
+
+        // 更多 → 设置 → 外观
+        onNodeWithText("更多").performClick()
+        waitForIdle()
+        onNodeWithText("设置").performClick()
+        waitForIdle()
+        onNodeWithText("外观").performClick()
+        waitForIdle()
+        onNodeWithText("外观").assertExists()
+        capture("05-appearance")
+
+        // 返回 → 视图 → 打开任务详情
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+        onNodeWithText("视图").performClick()
+        waitForIdle()
+        onNodeWithText("写移动端对齐方案").performClick()
+        waitForIdle()
+        onNodeWithText("任务详情").assertExists()
+        onNodeWithText("子任务").assertExists()
+        capture("06-detail")
+    }
+
+    private fun ComposeUiTest.capture(name: String) {
+        val dir = File(System.getProperty("orbit.screenshotDir") ?: "../docs/screenshots")
+        dir.mkdirs()
+        val image = onRoot().captureToImage().toAwtImage()
+        val file = File(dir, "$name.png")
+        ImageIO.write(image, "png", file)
+        assertTrue(file.length() > 10_000, "screenshot too small: ${file.length()} bytes")
+        println("SCREENSHOT_OK ${file.absolutePath} ${file.length()} bytes")
+    }
+}

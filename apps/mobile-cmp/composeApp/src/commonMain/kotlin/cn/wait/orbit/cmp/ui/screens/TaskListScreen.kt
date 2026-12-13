@@ -1,0 +1,382 @@
+package cn.wait.orbit.cmp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
+import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
+import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.TaskGrouping
+import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.model.QuickView
+import cn.wait.orbit.cmp.data.model.SortDirection
+import cn.wait.orbit.cmp.data.model.SortKey
+import cn.wait.orbit.cmp.data.model.TaskListOptions
+import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.navigation.OrbitAppState
+import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.OrbitActionRow
+import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitDivider
+import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
+import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.OrbitSheet
+import cn.wait.orbit.cmp.ui.components.TaskRow
+import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.sheets.showTaskActions
+import top.yukonga.miuix.kmp.basic.Text
+
+/**
+ * 通用任务列表：快捷视图 / 项目 / 未分组共用。
+ *
+ * ⋮ 菜单承载排序、隐藏已完成、多选入口；长按任务进入多选，底部浮动
+ * 操作条提供批量完成/删除（均带快照撤销）。
+ */
+@Composable
+fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
+    val overlay = LocalOverlay.current
+    var options by remember(spec) {
+        mutableStateOf(
+            TaskListOptions(
+                hideCompleted = state.repo.settings.hideCompleted && spec.quickView != QuickView.DONE,
+                sortKey = state.repo.settings.sortKey,
+                sortDirection = state.repo.settings.sortDirection,
+            ),
+        )
+    }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+
+    val projectIds = state.repo.projects.map { it.id }.toSet()
+    val filtered = TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
+    val groups = TaskGrouping.group(filtered)
+    val openCount = filtered.count { !it.done }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (selectionMode) {
+            SelectionHeader(
+                count = selectedIds.size,
+                onSelectAll = { selectedIds = filtered.map { it.id }.toSet() },
+                onExit = { selectionMode = false; selectedIds = emptySet() },
+            )
+        } else {
+            OrbitPageHeader(
+                title = spec.title,
+                subtitle = when {
+                    spec.projectId != null -> "${openCount} 项未完成"
+                    spec.quickView == QuickView.DONE -> "${filtered.size} 项已完成"
+                    else -> "${openCount} 项未完成 · ${filtered.size} 项总计"
+                },
+                onBack = if (state.canGoBack) ({ state.back() }) else null,
+                actions = {
+                    OrbitIconButton(OrbitIconName.ellipsis, "列表选项", onClick = {
+                        showListMenu(state, overlay, spec, options, { options = it }, {
+                            selectionMode = true
+                            selectedIds = emptySet()
+                        })
+                    })
+                },
+            )
+        }
+        FilterChips(
+            state = state,
+            options = options,
+            onChange = { options = it },
+            showCompletedToggle = spec.quickView != QuickView.DONE,
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 88.dp else 96.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                groups.forEach { group ->
+                    item(key = "h-${group.title}") {
+                        Row(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                group.title,
+                                color = if (group.title == "逾期") OrbitTheme.colors.destructive else OrbitTheme.colors.secondaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text("${group.tasks.size}", color = OrbitTheme.colors.deactivatedText, fontSize = 12.sp)
+                        }
+                    }
+                    items(group.tasks, key = { it.id }) { task ->
+                        TaskRow(
+                            task = task,
+                            repo = state.repo,
+                            onToggle = {
+                                if (selectionMode) {
+                                    selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                                } else {
+                                    state.completeTaskWithUndo(task.id)
+                                }
+                            },
+                            onOpen = { state.openTask(task.id) },
+                            onLongPress = {
+                                if (selectionMode) {
+                                    selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                                } else {
+                                    selectionMode = true
+                                    selectedIds = setOf(task.id)
+                                }
+                            },
+                            selectionMode = selectionMode,
+                            selected = task.id in selectedIds,
+                            showProject = spec.projectId == null,
+                        )
+                    }
+                }
+                if (groups.isEmpty()) {
+                    item(key = "empty") {
+                        OrbitEmptyState(
+                            icon = if (spec.quickView == QuickView.DONE) OrbitIconName.checkCircle2 else OrbitIconName.listTodo,
+                            title = if (spec.quickView == QuickView.DONE) "还没有已完成任务" else "这里还没有任务",
+                            hint = "点击右下角 + 快速添加",
+                        )
+                    }
+                }
+            }
+            if (selectionMode) {
+                SelectionActionBar(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onComplete = {
+                        state.undoable("已完成 ${selectedIds.size} 项") {
+                            selectedIds.forEach { id -> state.repo.setStatus(id, TaskStatus.DONE) }
+                        }
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    onDelete = {
+                        val count = selectedIds.size
+                        state.undoable("已删除 $count 项") {
+                            selectedIds.forEach { id -> state.repo.softDelete(id) }
+                        }
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionHeader(count: Int, onSelectAll: () -> Unit, onExit: () -> Unit) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("已选 $count 项", color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(
+            "全选",
+            color = colors.accent,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.surfaceSecondary)
+                .clickable(onClick = onSelectAll)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        OrbitIconButton(OrbitIconName.x, "退出多选", onClick = onExit)
+    }
+}
+
+@Composable
+private fun SelectionActionBar(onComplete: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .clip(OrbitShapes.medium)
+            .background(colors.surfaceElevated)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BulkAction("完成", OrbitIconName.checkCircle2, colors.accent, onClick = onComplete, modifier = Modifier.weight(1f))
+        BulkAction("删除", OrbitIconName.trash2, colors.destructive, onClick = onDelete, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun BulkAction(
+    label: String,
+    icon: OrbitIconName,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(tint.copy(alpha = 0.10f))
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitIcon(icon, tint, size = 18.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun FilterChips(
+    state: OrbitAppState,
+    options: TaskListOptions,
+    onChange: (TaskListOptions) -> Unit,
+    showCompletedToggle: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showCompletedToggle) {
+            OrbitChip(
+                if (options.hideCompleted) "未完成" else "全部",
+                selected = options.hideCompleted,
+                onClick = { onChange(options.copy(hideCompleted = !options.hideCompleted)) },
+            )
+        }
+        (3..5).forEach { level ->
+            OrbitChip(
+                "P$level",
+                selected = level in options.priorityFilter,
+                onClick = {
+                    val next = if (level in options.priorityFilter) {
+                        options.priorityFilter - level
+                    } else {
+                        options.priorityFilter + level
+                    }
+                    onChange(options.copy(priorityFilter = next))
+                },
+                dotColor = hexColor(cn.wait.orbit.cmp.data.Priority.color(level)),
+            )
+        }
+        state.repo.labels.take(4).forEach { label ->
+            OrbitChip(
+                label.title,
+                selected = label.id in options.labelFilter,
+                onClick = {
+                    val next = if (label.id in options.labelFilter) {
+                        options.labelFilter - label.id
+                    } else {
+                        options.labelFilter + label.id
+                    }
+                    onChange(options.copy(labelFilter = next))
+                },
+                dotColor = hexColor(label.hexColor),
+            )
+        }
+    }
+}
+
+private fun showListMenu(
+    state: OrbitAppState,
+    overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
+    spec: TaskListSpec,
+    options: TaskListOptions,
+    onChange: (TaskListOptions) -> Unit,
+    onSelectMode: () -> Unit,
+) {
+    overlay.show {
+        OrbitSheet(title = "列表选项", onDismiss = overlay::dismiss) {
+            Text("排序", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            SortKey.entries.forEach { key ->
+                OrbitActionRow(
+                    icon = when (key) {
+                        SortKey.DUE -> OrbitIconName.calendar
+                        SortKey.PRIORITY -> OrbitIconName.flag
+                        SortKey.TITLE -> OrbitIconName.fileText
+                        SortKey.CREATED -> OrbitIconName.clock
+                        SortKey.MANUAL -> OrbitIconName.arrowUpDown
+                    },
+                    title = key.label,
+                    onClick = {
+                        onChange(options.copy(sortKey = key))
+                        overlay.dismiss()
+                    },
+                    trailing = if (options.sortKey == key) "✓" else null,
+                )
+            }
+            OrbitActionRow(
+                icon = OrbitIconName.arrowUpDown,
+                title = "排序方向",
+                onClick = {
+                    onChange(options.copy(sortDirection = if (options.sortDirection == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC))
+                },
+                trailing = options.sortDirection.label,
+            )
+            OrbitDivider()
+            if (spec.quickView != QuickView.DONE) {
+                OrbitActionRow(
+                    icon = OrbitIconName.checkCircle2,
+                    title = if (options.hideCompleted) "显示已完成" else "隐藏已完成",
+                    onClick = {
+                        onChange(options.copy(hideCompleted = !options.hideCompleted))
+                        overlay.dismiss()
+                    },
+                    trailing = null,
+                )
+            }
+            OrbitActionRow(
+                icon = OrbitIconName.squareCheck,
+                title = "批量选择",
+                onClick = {
+                    overlay.dismiss()
+                    onSelectMode()
+                },
+                trailing = null,
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.filter,
+                title = "清除筛选",
+                onClick = {
+                    onChange(options.copy(priorityFilter = emptySet(), labelFilter = emptySet()))
+                    overlay.dismiss()
+                },
+                trailing = null,
+            )
+        }
+    }
+}
