@@ -930,7 +930,12 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
         let title = s
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == other_id))
+            .and_then(|snapshot| {
+                snapshot
+                    .task_by_id
+                    .get(&other_id)
+                    .and_then(|index| snapshot.tasks.get(*index))
+            })
             .map(|task| task.title.clone())
             .unwrap_or_else(|| format!("任务 #{other_id}"));
         let link_id = relation.id;

@@ -643,13 +643,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         );
     }
 
-    let project = task.project.and_then(|pid| {
-        s.snapshot
-            .as_ref()?
-            .projects
-            .iter()
-            .find(|proj| proj.id == pid)
-    });
+    let project = task.project.and_then(|pid| s.project_of(pid));
 
     let mut r = row()
         .key(format!("task-{id}"))

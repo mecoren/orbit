@@ -30,7 +30,8 @@ pub fn render(s: &State, p: &Palette) -> El {
     let today_end = logic::day_start(today) + 86_400_000;
     let groups = build_groups(s, snap, p);
 
-    let group_keys: Vec<String> = groups.iter().map(|group| group.key.clone()).collect();
+    let group_keys: std::rc::Rc<Vec<String>> =
+        std::rc::Rc::new(groups.iter().map(|group| group.key.clone()).collect());
     let mut columns = row()
         .key("board-columns")
         .h_full()
@@ -345,7 +346,7 @@ fn board_card(
     p: &Palette,
     task: &logic::TaskRef,
     today_end: i64,
-    group_keys: Vec<String>,
+    group_keys: std::rc::Rc<Vec<String>>,
     column_index: usize,
 ) -> El {
     let id = task.id;

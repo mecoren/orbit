@@ -527,29 +527,8 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         );
 
     // 任务块：显式 start 优先；否则带时刻的 due；无时长默认 30 分钟。
-    let mut blocks: Vec<(i64, i64, i64, String)> = Vec::new();
-    if let Some(snapshot) = &s.snapshot {
-        for task in snapshot.tasks.iter() {
-            if task.done != 0 || task.is_deleted != 0 {
-                continue;
-            }
-            let Some(anchor_ts) = task.start_date.or(task.due_date) else {
-                continue;
-            };
-            if anchor_ts < anchor_ms || anchor_ts >= range_end {
-                continue;
-            }
-            let dt = Local
-                .timestamp_millis_opt(anchor_ts)
-                .single()
-                .unwrap_or_else(Local::now);
-            if task.start_date.is_none() && dt.hour() == 0 && dt.minute() == 0 {
-                continue; // 纯日期档不进时间轴（在月/周视图看）。
-            }
-            let duration = task.duration_minutes.unwrap_or(30).max(15);
-            blocks.push((anchor_ts, duration, task.id, task.title.clone()));
-        }
-    }
+    // 走 State 缓存（rows_gen + 时间窗失效），50k 不再逐帧全表扫描。
+    let blocks = s.timeline_blocks(anchor_ms, range_end);
 
     let mut time_col = col().key("cal-timeline-time").w(44.0).h(24.0 * HOUR_PX);
     for hour in 0..24 {
@@ -590,10 +569,13 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .color(if date == today { p.accent } else { p.muted }),
             ),
         );
-        for (orig_start, orig_duration, id, title) in &blocks {
+        for &(orig_start, orig_duration, task_index) in blocks.iter() {
+            let task = &s.task_refs[task_index];
+            let id = task.id;
+            let title = task.title.to_string();
             let (start_ms, duration) = s
-                .timeline_preview(*id)
-                .unwrap_or((*orig_start, *orig_duration));
+                .timeline_preview(id)
+                .unwrap_or((orig_start, orig_duration));
             if start_ms < day_start || start_ms >= day_end {
                 continue;
             }
@@ -604,7 +586,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
             let minute = dt.hour() as f32 * 60.0 + dt.minute() as f32;
             let top = minute / 60.0 * HOUR_PX;
             let height = (duration as f32 / 60.0 * HOUR_PX).max(17.0);
-            let task_id = *id;
+            let task_id = id;
             let dragging = s
                 .timeline_drag
                 .as_ref()

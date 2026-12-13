@@ -45,6 +45,8 @@ pub struct Snapshot {
     pub myday: i64,
     pub planned: i64,
     pub projects: Vec<TodoProject>,
+    /// 项目 id → `projects` 下标（行内项目名 O(1) 解析，不逐行线性扫项目表）。
+    pub project_index: std::collections::HashMap<i64, usize>,
     pub archived_projects: Vec<TodoProject>,
     pub labels: Vec<TodoLabel>,
     pub templates: Vec<TodoTemplate>,
@@ -492,6 +494,11 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         favorite,
         myday,
         planned,
+        project_index: projects
+            .iter()
+            .enumerate()
+            .map(|(index, project)| (project.id, index))
+            .collect(),
         projects,
         archived_projects,
         labels,

@@ -624,6 +624,9 @@ pub struct DangerConfirm {
     pub since: f64,
 }
 
+/// 时间轴缓存条目：(起始毫秒, 时长分钟, task_refs 下标)。
+type TimelineCacheEntry = (i64, i64, usize);
+
 pub struct State {
     pub theme_mode: ThemeMode,
     /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
@@ -684,6 +687,14 @@ pub struct State {
     /// 统计首帧热力图兜底缓存（stats 聚合未到时按快照 done_at 聚合）。
     pub stats_heat_cache:
         std::cell::RefCell<(u64, i64, i64, std::collections::HashMap<String, i64>)>,
+    /// 表格可见索引 Rc 缓存（按行表代际；渲染逐帧共享同一份切片）。
+    pub table_indices_cache: std::cell::RefCell<(u64, std::rc::Rc<[usize]>)>,
+    /// 四象限分桶缓存（按行表代际 + 今日边界）。
+    pub matrix_cache: std::cell::RefCell<(u64, i64, [Vec<usize>; 4])>,
+    /// 时间轴任务块缓存（按行表代际 + 时间窗；存 task_refs 下标）。
+    pub timeline_cache: std::cell::RefCell<(u64, i64, i64, Vec<TimelineCacheEntry>)>,
+    /// 统计「逾期」计数缓存（按行表代际 + 今日边界）。
+    pub stats_overdue_cache: std::cell::RefCell<(u64, i64, i64)>,
     /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格）：自绘滚动拇指的几何来源。
     pub list_visible: (usize, usize),
     pub table_visible: (usize, usize),
@@ -870,9 +881,11 @@ pub struct State {
     pub calendar_selected_day: Option<i64>,
     /// 附件图片：解码缓存（内容哈希 → Image 句柄）、缩略图表、lightbox 预览。
     pub images: Option<std::sync::Arc<rune::ImageCache>>,
+    // bounded: 48 张缩略图，超限整体清空（可见行下次重新解码）。
     pub attachment_thumbs: std::collections::HashMap<String, rune::Image>,
     pub attachment_preview: Option<(String, String)>,
     /// 读取失败的图片附件（云端未落地/解码失败；不重试）。
+    // bounded: 128 个失败哈希，超限清空重试。
     pub attachment_failed: std::collections::HashSet<String>,
 
     pub project_filter: Option<Option<i64>>,
@@ -1054,6 +1067,14 @@ impl Default for State {
                 0,
                 std::collections::HashMap::new(),
             )),
+            table_indices_cache: std::cell::RefCell::new((u64::MAX, std::rc::Rc::from([]))),
+            matrix_cache: std::cell::RefCell::new((
+                u64::MAX,
+                0,
+                [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+            )),
+            timeline_cache: std::cell::RefCell::new((u64::MAX, 0, 0, Vec::new())),
+            stats_overdue_cache: std::cell::RefCell::new((u64::MAX, 0, 0)),
             list_visible: (0, 0),
             table_visible: (0, 0),
             virtual_thumb_drag: None,
@@ -1461,6 +1482,107 @@ impl State {
     /// 看板/日历/四象限/表格共用；`rebuild_rows` 已算好缓存，读取 O(1)。
     pub fn visible_task_indices(&self) -> &[usize] {
         &self.visible_indices
+    }
+
+    /// 行内项目解析（O(1)，走快照 project_index）。
+    pub fn project_of(&self, id: i64) -> Option<&orbit_core::models::business::TodoProject> {
+        let snapshot = self.snapshot.as_ref()?;
+        let index = *snapshot.project_index.get(&id)?;
+        snapshot.projects.get(index)
+    }
+
+    /// 表格可见索引（Rc 缓存）：同一 rows_gen 内逐帧共享，不重复复制 50k。
+    pub fn visible_task_indices_rc(&self) -> std::rc::Rc<[usize]> {
+        if self.table_indices_cache.borrow().0 == self.rows_gen {
+            return self.table_indices_cache.borrow().1.clone();
+        }
+        let fresh: std::rc::Rc<[usize]> = self.visible_indices.clone().into();
+        *self.table_indices_cache.borrow_mut() = (self.rows_gen, fresh.clone());
+        fresh
+    }
+
+    /// 四象限分桶（缓存：按 rows_gen + 今日边界失效）。
+    pub fn matrix_buckets(&self, today_end: i64) -> std::cell::Ref<'_, [Vec<usize>; 4]> {
+        let fresh = {
+            let cache = self.matrix_cache.borrow();
+            cache.0 == self.rows_gen && cache.1 == today_end
+        };
+        if !fresh {
+            let mut buckets: [Vec<usize>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+            for &idx in &self.visible_indices {
+                let task = &self.task_refs[idx];
+                if task.done {
+                    continue;
+                }
+                let urgent = task.due.is_some_and(|due| due < today_end);
+                let important = task.priority >= 3;
+                buckets[match (urgent, important) {
+                    (true, true) => 0,
+                    (false, true) => 1,
+                    (true, false) => 2,
+                    (false, false) => 3,
+                }]
+                .push(idx);
+            }
+            *self.matrix_cache.borrow_mut() = (self.rows_gen, today_end, buckets);
+        }
+        std::cell::Ref::map(self.matrix_cache.borrow(), |cache| &cache.2)
+    }
+
+    /// 时间轴任务块（缓存：按 rows_gen + 时间窗失效；存 task_refs 下标）。
+    pub fn timeline_blocks(
+        &self,
+        anchor_ms: i64,
+        range_end: i64,
+    ) -> std::cell::Ref<'_, Vec<TimelineCacheEntry>> {
+        let fresh = {
+            let cache = self.timeline_cache.borrow();
+            cache.0 == self.rows_gen && cache.1 == anchor_ms && cache.2 == range_end
+        };
+        if !fresh {
+            let mut blocks: Vec<TimelineCacheEntry> = Vec::new();
+            // 时间轴覆盖当前作用域/工具栏筛选后的任务集（不跟快捷视图收窄）。
+            for (idx, task) in self.task_refs.iter().enumerate() {
+                if task.done {
+                    continue;
+                }
+                let Some(anchor_ts) = task.start.or(task.due) else {
+                    continue;
+                };
+                if anchor_ts < anchor_ms || anchor_ts >= range_end {
+                    continue;
+                }
+                let dt = chrono::Local
+                    .timestamp_millis_opt(anchor_ts)
+                    .single()
+                    .unwrap_or_else(chrono::Local::now);
+                use chrono::Timelike;
+                if task.start.is_none() && dt.hour() == 0 && dt.minute() == 0 {
+                    continue; // 纯日期档不进时间轴（在月/周视图看）。
+                }
+                let duration = task.duration_minutes.unwrap_or(30).max(15);
+                blocks.push((anchor_ts, duration, idx));
+            }
+            *self.timeline_cache.borrow_mut() = (self.rows_gen, anchor_ms, range_end, blocks);
+        }
+        std::cell::Ref::map(self.timeline_cache.borrow(), |cache| &cache.3)
+    }
+
+    /// 统计「逾期未完成」计数（缓存：按 rows_gen + 今日边界）。
+    pub fn overdue_count(&self, today_end: i64) -> i64 {
+        let fresh = {
+            let cache = self.stats_overdue_cache.borrow();
+            cache.0 == self.rows_gen && cache.1 == today_end
+        };
+        if !fresh {
+            let count = self
+                .task_refs
+                .iter()
+                .filter(|task| !task.done && task.due.is_some_and(|due| due < today_end))
+                .count() as i64;
+            *self.stats_overdue_cache.borrow_mut() = (self.rows_gen, today_end, count);
+        }
+        self.stats_overdue_cache.borrow().2
     }
 
     /// 列表键盘导航：j/k/↑↓/Home/End/PgUp/PgDn 移动光标并滚动到可视区。
@@ -8210,9 +8332,15 @@ impl State {
                 }
             }
             Msg::AttachmentImage { hash, image } => {
+                if self.attachment_thumbs.len() >= 48 {
+                    self.attachment_thumbs.clear();
+                }
                 self.attachment_thumbs.insert(hash, image);
             }
             Msg::AttachmentImageFailed(hash) => {
+                if self.attachment_failed.len() >= 128 {
+                    self.attachment_failed.clear();
+                }
                 self.attachment_failed.insert(hash);
             }
             Msg::CloudOrphans(result) => {

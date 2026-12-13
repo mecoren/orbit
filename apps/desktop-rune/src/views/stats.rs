@@ -33,11 +33,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     let overview = stats.map(|data| &data.overview);
     let streak = stats.map(|data| &data.streak);
 
-    let overdue = snapshot
-        .tasks
-        .iter()
-        .filter(|t| t.done == 0 && t.due_date.is_some_and(|d| d < today_end))
-        .count() as i64;
+    let overdue = s.overdue_count(today_end);
     let total = overview.map(|o| o.total).unwrap_or(snapshot.all);
     let done = overview.map(|o| o.done).unwrap_or(snapshot.done);
     let rate = if total == 0 {
@@ -253,33 +249,30 @@ pub fn render(s: &State, p: &Palette) -> El {
             );
         }
     } else {
-        let max_project = snapshot
-            .projects
-            .iter()
-            .map(|proj| {
-                snapshot
-                    .tasks
-                    .iter()
-                    .filter(|t| t.project_id == Some(proj.id))
-                    .count()
-            })
+        // 兜底聚合一次扫描：项目 id → (总数, 已完成)，不再 P×n 三遍。
+        let mut totals: std::collections::HashMap<i64, (i64, i64)> =
+            std::collections::HashMap::new();
+        for task in &snapshot.tasks {
+            let Some(project_id) = task.project_id else {
+                continue;
+            };
+            let entry = totals.entry(project_id).or_insert((0, 0));
+            entry.0 += 1;
+            if task.done != 0 {
+                entry.1 += 1;
+            }
+        }
+        let max_project = totals
+            .values()
+            .map(|(total, _)| *total)
             .max()
             .unwrap_or(1)
             .max(1);
         for (i, proj) in snapshot.projects.iter().enumerate() {
-            let total = snapshot
-                .tasks
-                .iter()
-                .filter(|t| t.project_id == Some(proj.id))
-                .count();
+            let (total, done) = totals.get(&proj.id).copied().unwrap_or((0, 0));
             if total == 0 {
                 continue;
             }
-            let done = snapshot
-                .tasks
-                .iter()
-                .filter(|t| t.project_id == Some(proj.id) && t.done != 0)
-                .count();
             let done_ratio = done as f32 / max_project as f32;
             let open_ratio = (total - done) as f32 / max_project as f32;
             let rest_ratio = 1.0 - (total as f32 / max_project as f32);
@@ -323,8 +316,19 @@ pub fn render(s: &State, p: &Palette) -> El {
         }
     }
 
-    // 优先级分布：core by_priority（未完成数）。
+    // 优先级分布：core by_priority（未完成数）；聚合未到时一次扫描兜底。
     let mut priority_rows = col().key("stats-priority").w_full().gap(SPACE_SM);
+    let fallback_priority = if stats.is_none() {
+        let mut counts = [0i64; 6];
+        for task in &snapshot.tasks {
+            if task.done == 0 && (1..=5).contains(&task.priority) {
+                counts[task.priority as usize] += 1;
+            }
+        }
+        Some(counts)
+    } else {
+        None
+    };
     let priority_counts: Vec<(i32, i64)> = (1..=5)
         .map(|prio| {
             let count = stats
@@ -334,13 +338,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .find(|row| row.priority == prio as i64)
                 })
                 .map(|row| row.pending_count)
-                .unwrap_or_else(|| {
-                    snapshot
-                        .tasks
-                        .iter()
-                        .filter(|t| t.done == 0 && t.priority == prio)
-                        .count() as i64
-                });
+                .or_else(|| fallback_priority.map(|counts| counts[prio as usize]))
+                .unwrap_or(0);
             (prio, count)
         })
         .collect();
