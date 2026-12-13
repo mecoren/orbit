@@ -2276,7 +2276,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                     text("优先级")
                         .font(theme::style(theme::TEXT_SMALL))
                         .color(p.muted)
-                        .w(180.0),
+                        .w(132.0),
                 )
                 .child(priorities),
         )
@@ -2849,7 +2849,7 @@ fn setting_row(p: &Palette, label: &str, control: Option<El>) -> El {
             text(label.to_string())
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
-                .w(180.0),
+                .w(132.0),
         )
         .child(el().grow(1.0));
     if let Some(control) = control {
@@ -2870,7 +2870,7 @@ fn text_field_row(p: &Palette, label: &str, input: El) -> El {
             text(label.to_string())
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
-                .w(180.0),
+                .w(132.0),
         )
         .child(
             el().grow(1.0)
@@ -2903,7 +2903,7 @@ fn action_row(
             text(label.to_string())
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
-                .w(180.0),
+                .w(132.0),
         )
         .child(
             text(desc.into())
@@ -2943,7 +2943,7 @@ fn action_row_tx(
             text(label.to_string())
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.ink)
-                .w(180.0),
+                .w(132.0),
         )
         .child(
             text(desc.into())

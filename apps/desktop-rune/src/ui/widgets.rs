@@ -323,7 +323,8 @@ fn keycap(p: &Palette, label: impl Into<String>) -> El {
         .py(2.0)
         .center()
         .radius(RADIUS)
-        .border_sides([0.0, 0.0, 2.0, 0.0], p.stroke)
+        // Argus keycap：四边 1px + 底边 2px（按键的立体厚边）。
+        .border_sides([1.0, 1.0, 2.0, 1.0], p.stroke)
         .fill(p.control)
         .child(
             text(label.into())
