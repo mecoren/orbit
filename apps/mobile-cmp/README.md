@@ -49,7 +49,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/UI，42 例）
+# 单测（逻辑/仓库/加密/同步/UI，43 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -73,7 +73,7 @@ apps/mobile-cmp/
 - **分诊**：收件箱一次一卡，归项目/定优先级/改日期/清日期/删除/跳过，全部带撤销。
 - **日历**：月历（今日/选中/**农历+节气**/**休班标记**）、选中日列表、年视图；内置 2025–2026 节假日并可联网更新。
 - **四象限 / 统计**：艾森豪威尔 2×2；5 概览 + 连续完成 + Canvas 年热力图 + 三类分布。
-- **任务**：详情（标题/描述/优先级/状态/日期/重复/项目/标签/子任务/提醒/评论/活动/**附件**）、复制、软删。
+- **任务**：详情（标题/描述/优先级/状态/日期/重复/项目/标签/子任务/提醒/评论/活动/**附件**）、复制、软删；图片附件缩略图与全屏预览。
 - **快速添加**：NLP 子集 + 就地改日期/优先级/项目/标签；FAB 长按从模板新建。
 - **交互**：**左滑完成、右滑顺延明天、手动排序拖拽手柄**、长按操作、批量选择、顶部轻提示撤销。
 - **加密**：主密码（PBKDF2 600k）→ AES-256-GCM 全库加密存储；启动解锁门；开启/修改/关闭。
@@ -104,7 +104,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **42/42 通过**（日期/NLP/筛选/统计/仓库/加密/导入导出/合并/农历/节假日/WebDAV 假服务/通知历史/离屏 UI/性能/解锁门） |
+| 单测 | `:composeApp:desktopTest` **43/43 通过**（日期/NLP/筛选/统计/仓库/加密/导入导出/合并/农历/节假日/WebDAV 假服务/通知历史/附件预览/离屏 UI/性能/解锁门） |
 | Android | `:androidApp:assembleDebug` 成功，APK 15MB；`assembleRelease` R8 2.1MB；模拟器 Pixel_9_Pro_XL 真机级截图 |
 | 桌面 | `:desktopApp:createDistributable` 成功；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 15 张 + Android 模拟器 8 张：今天/清单/日历/统计/设置/详情/看板/表格/分诊/快速添加 |

@@ -1,7 +1,9 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -41,6 +48,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.model.Attachment
 import cn.wait.orbit.cmp.data.model.Subtask
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -67,6 +75,7 @@ import cn.wait.orbit.cmp.ui.sheets.showReminderPicker
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import org.jetbrains.skia.Image as SkiaImage
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 任务详情：标题、信息、描述、标签、子任务、提醒、评论、活动。 */
@@ -76,10 +85,12 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
     val colors = OrbitTheme.colors
     val task = state.repo.task(taskId) ?: return
     val project = state.repo.project(task.projectId)
+    var preview by remember { mutableStateOf<Attachment?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(
-            title = "任务详情",
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            OrbitPageHeader(
+                title = "任务详情",
             subtitle = project?.title,
             onBack = { state.back() },
             actions = {
@@ -272,16 +283,22 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         Text("添加图片、PDF 或文本（≤5MB，随 JSON 备份迁移）", color = colors.deactivatedText, fontSize = 12.sp)
                     }
                     task.attachments.forEach { attachment ->
+                        val isImage = attachment.mimeType.startsWith("image/")
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isImage) Modifier.clickable { preview = attachment } else Modifier,
+                                )
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OrbitIcon(OrbitIconName.paperclip, colors.iconText, size = 16.dp)
+                            AttachmentThumb(attachment)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(attachment.fileName, color = colors.bodyText, fontSize = 13.sp, maxLines = 1)
                                 Text(
-                                    "${attachment.size / 1024} KB · ${attachment.mimeType}",
+                                    "${attachment.size / 1024} KB · ${attachment.mimeType}" + if (isImage) " · 点按预览" else "",
                                     color = colors.secondaryText,
                                     fontSize = 10.sp,
                                 )
@@ -407,6 +424,87 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     )
                 }
             }
+        }
+        }
+        preview?.let { attachment ->
+            AttachmentPreviewOverlay(attachment) { preview = null }
+        }
+    }
+}
+
+/** 图片附件缩略图：≤1MB 才解码，避免大图缩略把整份位图读进内存。 */
+@Composable
+private fun AttachmentThumb(attachment: Attachment) {
+    val colors = OrbitTheme.colors
+    val isImage = attachment.mimeType.startsWith("image/")
+    val bitmap = if (isImage && attachment.size <= 1_000_000) {
+        remember(attachment.id) {
+            runCatching {
+                SkiaImage.makeFromEncoded(attachment.dataBase64.unb64()).toComposeImageBitmap()
+            }.getOrNull()
+        }
+    } else {
+        null
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = attachment.fileName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+        )
+    } else {
+        OrbitIcon(
+            if (isImage) OrbitIconName.paperclip else OrbitIconName.fileText,
+            colors.iconText,
+            size = 16.dp,
+        )
+    }
+}
+
+/**
+ * 图片全屏预览（对齐 Flutter：点按任意处关闭 + 双指缩放）。
+ * 只对 image 类型附件生效；非图片走「导出附件」由系统应用打开。
+ */
+@Composable
+private fun AttachmentPreviewOverlay(attachment: Attachment, onDismiss: () -> Unit) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val bitmap = remember(attachment.id) {
+        runCatching {
+            SkiaImage.makeFromEncoded(attachment.dataBase64.unb64()).toComposeImageBitmap()
+        }.getOrNull()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.92f))
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val next = (scale * zoom).coerceIn(1f, 5f)
+                    scale = next
+                    offset = if (next > 1f) offset + pan else Offset.Zero
+                }
+            }
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = attachment.fileName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
+            )
+        } else {
+            Text("无法预览该图片", color = Color.White, fontSize = 14.sp)
         }
     }
 }
