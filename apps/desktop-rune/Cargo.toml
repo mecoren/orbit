@@ -15,8 +15,8 @@ default = []
 tooling = ["rune/tooling"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c" }
 orbit-core = { path = "../../crates/orbit-core" }
 anyhow = "1"
 base64 = "0.22"
@@ -48,11 +48,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 # 构建期补丁：长路径下 cc-rs 追加静态库时把绝对路径当 lib.exe 输入，
 # MSVC lib.exe 返回 LNK1104。vendor/cc 只在 append 输入改为「文件名 + 切 cwd」。
 cc = { path = "vendor/cc" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "a75c68af4d2df3d65bfa095c5145a4c4af1cdbfc" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "c849129188c88ee1c862bcfdf059bca21a9d739c" }
 
 [profile.dev.package."*"]
 debug = false
