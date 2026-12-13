@@ -215,6 +215,8 @@ pub enum Msg {
     CsvPreview(Box<Result<orbit_core::api::csv_import_api::CsvImportPreview, String>>),
     /// CSV/ICS 导入执行完成（成功后由事件泵重拉快照）。
     CsvImported(Box<Result<orbit_core::api::csv_import_api::CsvImportStats, String>>),
+    /// CSV/ICS 导入任务轮询（processed/total/finished/cancelled）。
+    CsvJobStatus(Box<Result<orbit_core::api::csv_import_api::ImportJobStatus, String>>),
     /// 手动同步结果：命中 `[key_mismatch]` 时打开恢复面板。
     SyncOutcome {
         message: String,
@@ -2524,6 +2526,31 @@ pub async fn execute_csv_import(
     orbit_core::api::csv_import_api::execute_csv_import(pool, content, preset)
         .await
         .map_err(|error| format!("[import] CSV 导入失败：{error}"))
+}
+
+/// 启动后台导入任务：返回 job_id，进度经 `csv_import_job_status` 轮询。
+pub fn start_csv_import_job(
+    pool: SqlitePool,
+    content: String,
+    preset: String,
+) -> Result<String, String> {
+    orbit_core::api::csv_import_api::start_csv_import_job(pool, content, preset)
+        .map_err(|error| format!("[import] 启动导入失败：{error}"))
+}
+
+pub fn csv_import_job_status(
+    job_id: &str,
+) -> Result<orbit_core::api::csv_import_api::ImportJobStatus, String> {
+    orbit_core::api::csv_import_api::csv_import_job_status(job_id)
+        .map_err(|error| format!("[import] 导入进度读取失败：{error}"))
+}
+
+pub fn csv_import_job_cancel(job_id: &str) {
+    let _ = orbit_core::api::csv_import_api::csv_import_job_cancel(job_id);
+}
+
+pub fn csv_import_job_drop(job_id: &str) {
+    orbit_core::api::csv_import_api::csv_import_job_drop(job_id);
 }
 
 pub async fn diagnostics(

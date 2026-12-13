@@ -772,6 +772,10 @@ mod tests {
             }),
             busy: false,
             error: None,
+            job_id: None,
+            processed: 0,
+            total: None,
+            cancelling: false,
         };
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
@@ -1822,5 +1826,56 @@ mod tests {
         state.date_picker_hour(1);
         assert_eq!(state.date_picker.hour, 0);
         assert_eq!(state.date_picker.hour_text.text, "00");
+    }
+
+    /// 轻提示默认 5s 停留；同步历史四档 key 与默认值。
+    #[test]
+    fn toast_defaults_and_sync_scope_keys() {
+        let mut state = State::default();
+        state.push_toast("默认停留", None, crate::state::ToastKind::Info);
+        let toast = state.toasts.last().expect("toast");
+        let remaining = toast.until - crate::state::now_seconds();
+        assert!(
+            (4.8..=5.2).contains(&remaining),
+            "默认停留应约 5s，实际 {remaining}"
+        );
+        assert_eq!(state.sync_history_scope_key(), "all");
+        for (index, key) in [(1, "incremental"), (2, "push_only"), (3, "pull_only")] {
+            state.sync_history_scope = index;
+            assert_eq!(state.sync_history_scope_key(), key);
+        }
+        assert!(state.export_exclude_deleted);
+    }
+
+    /// 托盘首次提示标记随 rune_settings.json 往返。
+    #[test]
+    fn tray_hint_pref_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("orbit-rune-tray-hint-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut prefs = crate::settings::load(&dir);
+        assert!(!prefs.tray_hint_shown.unwrap_or(false));
+        prefs.tray_hint_shown = Some(true);
+        crate::settings::save(&dir, &prefs);
+        assert_eq!(crate::settings::load(&dir).tray_hint_shown, Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 折叠 rail 列出全部项目（不再截断前 4 个）且中段可滚动。
+    #[test]
+    fn rail_scroll_lists_all_projects() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.sidebar_collapsed = true;
+        let projects: Vec<TodoProject> = (1..=6)
+            .map(|id| project(id, &format!("uuid-{id}"), &format!("项目{id}"), None))
+            .collect();
+        state.snapshot = Some(crate::service::Snapshot {
+            projects,
+            ..Default::default()
+        });
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("rail-scroll").is_some(), "rail scroll");
+        assert!(rt.find("rail-project-6").is_some(), "第 6 个项目应可达");
     }
 }

@@ -334,7 +334,7 @@ pub struct PendingRestore {
 }
 
 /// CSV / ICS 导入弹层：文件已读入内存（界面上限由 core `check_import_bytes` 把关），
-/// 预设切换即重算预览，确认后走 `execute_csv_import` 同步写入。
+/// 预设切换即重算预览；确认后启动 core 后台任务并轮询 processed/total。
 pub struct CsvImportState {
     pub open: bool,
     pub file_name: String,
@@ -344,6 +344,12 @@ pub struct CsvImportState {
     pub preview: Option<orbit_core::api::csv_import_api::CsvImportPreview>,
     pub busy: bool,
     pub error: Option<String>,
+    /// 后台导入任务（processed / total 仅用于进度展示）。
+    pub job_id: Option<String>,
+    pub processed: usize,
+    pub total: Option<usize>,
+    /// 已请求取消（等 core 在检查点收尾）。
+    pub cancelling: bool,
 }
 
 impl Default for CsvImportState {
@@ -356,6 +362,10 @@ impl Default for CsvImportState {
             preview: None,
             busy: false,
             error: None,
+            job_id: None,
+            processed: 0,
+            total: None,
+            cancelling: false,
         }
     }
 }
@@ -945,6 +955,8 @@ pub struct State {
     pub next_toast_id: u64,
     pub last_reminder_poll: f64,
     pub last_backup_check: f64,
+    /// CSV 导入任务轮询节流（anim_t 秒）。
+    pub last_csv_poll: f64,
     pub last_digest_day: Option<i64>,
     pub table_sort: TableSort,
     pub table_sort_desc: bool,
@@ -1288,6 +1300,7 @@ impl Default for State {
             next_toast_id: 1,
             last_reminder_poll: 0.0,
             last_backup_check: 0.0,
+            last_csv_poll: 0.0,
             last_digest_day: None,
             table_sort: TableSort::Manual,
             table_sort_desc: false,
@@ -6605,6 +6618,10 @@ impl State {
             preview: None,
             busy: true,
             error: None,
+            job_id: None,
+            processed: 0,
+            total: None,
+            cancelling: false,
         };
         self.repreview_csv();
     }
@@ -6635,6 +6652,9 @@ impl State {
 
     /// 确认导入：写入真实库（事件泵随后重拉快照）。
     pub fn execute_csv_import(&mut self) {
+        if self.csv_import.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -6643,15 +6663,50 @@ impl State {
         if content.is_empty() {
             return;
         }
-        self.csv_import.busy = true;
-        self.spawn(async move {
-            Msg::CsvImported(Box::new(
-                service::execute_csv_import(&pool, &content, &preset).await,
-            ))
-        });
+        match service::start_csv_import_job(pool, content, preset) {
+            Ok(job_id) => {
+                self.csv_import.busy = true;
+                self.csv_import.error = None;
+                self.csv_import.job_id = Some(job_id);
+                self.csv_import.processed = 0;
+                self.csv_import.total = None;
+                self.csv_import.cancelling = false;
+                self.last_csv_poll = 0.0;
+            }
+            Err(error) => {
+                self.csv_import.busy = false;
+                self.csv_import.error = Some(error);
+            }
+        }
+    }
+
+    /// 导入进度轮询（poll 每 0.2s 调一次；任务结束由 Msg::CsvJobStatus 收口）。
+    pub fn poll_csv_job(&mut self, t: f64) {
+        let Some(job_id) = self.csv_import.job_id.clone() else {
+            return;
+        };
+        if t - self.last_csv_poll < 0.2 {
+            return;
+        }
+        self.last_csv_poll = t;
+        self.spawn(
+            async move { Msg::CsvJobStatus(Box::new(service::csv_import_job_status(&job_id))) },
+        );
+    }
+
+    pub fn cancel_csv_import(&mut self) {
+        let Some(job_id) = self.csv_import.job_id.clone() else {
+            return;
+        };
+        service::csv_import_job_cancel(&job_id);
+        self.csv_import.cancelling = true;
     }
 
     pub fn close_csv_import(&mut self) {
+        if let Some(job_id) = self.csv_import.job_id.take() {
+            service::csv_import_job_cancel(&job_id);
+            service::csv_import_job_drop(&job_id);
+        }
         self.csv_import = CsvImportState::default();
     }
 
@@ -8793,6 +8848,44 @@ impl State {
                     }
                 }
             }
+            Msg::CsvJobStatus(result) => {
+                if let Some(job_id) = self.csv_import.job_id.clone() {
+                    match *result {
+                        Ok(status) => {
+                            self.csv_import.processed = status.processed;
+                            self.csv_import.total = status.total;
+                            if status.finished {
+                                self.csv_import.job_id = None;
+                                service::csv_import_job_drop(&job_id);
+                                self.csv_import.busy = false;
+                                self.csv_import.cancelling = false;
+                                if status.cancelled {
+                                    self.push_toast("已取消导入", None, ToastKind::Info);
+                                } else if let Some(error) = status.error {
+                                    self.csv_import.error = Some(error.clone());
+                                    self.settings_message = Some((false, error));
+                                } else if let Some(stats) = status.stats {
+                                    let message = format!(
+                                        "导入完成：成功 {} 行，跳过 {} 行",
+                                        stats.success, stats.skipped
+                                    );
+                                    self.csv_import = CsvImportState::default();
+                                    self.settings_message = Some((true, message.clone()));
+                                    self.push_toast(message, None, ToastKind::Success);
+                                    self.reload();
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.csv_import.job_id = None;
+                            service::csv_import_job_drop(&job_id);
+                            self.csv_import.busy = false;
+                            self.csv_import.error = Some(error.clone());
+                            self.settings_message = Some((false, error));
+                        }
+                    }
+                }
+            }
             Msg::SyncOutcome {
                 message,
                 key_mismatch,
@@ -9693,6 +9786,15 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
             s.run_sync_now();
             changed = true;
         }
+    }
+    // CSV 导入任务：0.2s 节流轮询进度，结束由消息收口。
+    if s.csv_import.job_id.is_some() {
+        s.poll_csv_job(t);
+    }
+    // 跨本地零点：截止文案/今日口径重算一次（预计算后需主动失效）。
+    if s.boot == Boot::Ready && s.snapshot.is_some() && s.base_today != logic::local_today_zero() {
+        s.rebuild_rows();
+        changed = true;
     }
     changed
 }

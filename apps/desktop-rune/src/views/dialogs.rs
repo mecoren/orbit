@@ -1757,26 +1757,50 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .child(body)
                 .scroll_with_bar(p),
         )
-        .child(
-            row()
+        .child({
+            let progress = if state.cancelling {
+                "正在取消…".to_string()
+            } else if state.busy {
+                match state.total {
+                    Some(total) => format!("已处理 {} / {} 行", state.processed, total),
+                    None => format!("已处理 {} 行", state.processed),
+                }
+            } else {
+                String::new()
+            };
+            let mut footer = row()
                 .w_full()
                 .gap(SPACE_MD)
-                .justify_end()
-                .child(action_button(p, "csv-cancel", "取消", false, |s| {
-                    s.close_csv_import()
-                }))
-                .child(action_button(
+                .center_y()
+                .child(el().grow(1.0))
+                .child(
+                    text(progress)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                );
+            if state.busy {
+                footer = footer.child(action_button(
                     p,
-                    "csv-confirm",
-                    if state.busy {
-                        "导入中…"
+                    "csv-cancel-job",
+                    if state.cancelling {
+                        "正在取消…"
                     } else {
-                        "确认导入"
+                        "取消导入"
                     },
-                    true,
-                    |s| s.execute_csv_import(),
-                )),
-        );
+                    false,
+                    |s| s.cancel_csv_import(),
+                ));
+            } else {
+                footer = footer
+                    .child(action_button(p, "csv-cancel", "取消", false, |s| {
+                        s.close_csv_import()
+                    }))
+                    .child(action_button(p, "csv-confirm", "确认导入", true, |s| {
+                        s.execute_csv_import()
+                    }));
+            }
+            footer
+        });
     modal_root(p, "csv-import-modal", State::close_csv_import, card)
 }
 
