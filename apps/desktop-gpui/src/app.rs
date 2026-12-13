@@ -820,6 +820,8 @@ pub struct OrbitApp {
     /// 验收探针：批量条 / 确认弹层各只开一次。
     batch_probed: bool,
     confirm_probed: bool,
+    /// 截图辅助：`ORBIT_START_PROJECT_EDIT=1` 启动后打开首个项目的编辑弹层，只开一次。
+    project_edit_probed: bool,
     /// 键盘光标行（j/k 移动；与详情选中态分开，避免每移一格都拉详情）。
     cursor: Option<i64>,
     /// 主列表虚拟滚动句柄：键盘移动时把选中行滚进视野。
@@ -1151,6 +1153,7 @@ struct ProbeEnv {
     focus: bool,
     batch: bool,
     confirm: bool,
+    project_edit: bool,
     task_menu: bool,
     menu_more: bool,
     tooltip: bool,
@@ -1164,6 +1167,7 @@ fn probe_env() -> &'static ProbeEnv {
         focus: std::env::var("ORBIT_START_FOCUS").is_ok_and(|value| value == "1"),
         batch: std::env::var("ORBIT_START_BATCH").is_ok_and(|value| value == "1"),
         confirm: std::env::var("ORBIT_START_CONFIRM").is_ok_and(|value| value == "1"),
+        project_edit: std::env::var("ORBIT_START_PROJECT_EDIT").is_ok_and(|value| value == "1"),
         task_menu: std::env::var("ORBIT_START_TASK_MENU").is_ok_and(|value| value == "1"),
         menu_more: std::env::var("ORBIT_START_MENU").is_ok_and(|value| value == "more"),
         tooltip: std::env::var_os("ORBIT_START_TOOLTIP").is_some(),
@@ -1406,6 +1410,7 @@ impl OrbitApp {
             focus_probe: 0,
             batch_probed: false,
             confirm_probed: false,
+            project_edit_probed: false,
             cursor: None,
             list_scroll: VirtualListScrollHandle::new(),
             agenda_scroll: VirtualListScrollHandle::new(),
@@ -4132,6 +4137,16 @@ impl Render for OrbitApp {
                     .map(|task| task.id)
                     .collect();
                 cx.notify();
+            }
+            if !self.project_edit_probed && probes.project_edit {
+                let project = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.projects.first().cloned());
+                if let Some(project) = project {
+                    self.project_edit_probed = true;
+                    self.open_project_edit(&project, window, cx);
+                }
             }
             if !self.confirm_probed && probes.confirm {
                 self.confirm_probed = true;

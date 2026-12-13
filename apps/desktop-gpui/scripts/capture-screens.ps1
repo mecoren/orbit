@@ -133,7 +133,8 @@ $scenarios = @(
     # 18t 功能审计：日历档详情面板（Tauri 右栏行直接开详情抽屉）。
     @{ Name = "62-calendar-detail"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "calendar"; ORBIT_START_CAL_MODE = "month"; ORBIT_START_DETAIL = "1" } },
     # 18w P-P2-25：命令面板首次打开时懒创建（启动不建实体）。
-    @{ Name = "63-command-palette"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_PALETTE = "1" } }
+    @{ Name = "63-command-palette"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_PALETTE = "1" } },
+    @{ Name = "64-project-edit"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_PROJECT_EDIT = "1" } }
 )
 
 $ok = 0
