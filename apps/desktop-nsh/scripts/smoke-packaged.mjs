@@ -1,7 +1,10 @@
-// 打包产物冒烟：用临时数据目录启动 Orbit.exe，8 秒后仍在运行即通过。
-// 桌面锁屏/无头会话下也能证明宿主与 bundle 加载成功（窗口不可见不影响进程存活）。
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+// 打包产物冒烟：用全新数据目录启动 Orbit.exe，除进程存活外还要求 boot 真的落库
+// （settings.json + orbit.db 出现），否则「活着但停在启动失败页」会被误判为通过。
+//
+// 数据目录放在包输出目录旁而非 %TEMP%：本机实测该 release runner 写 %TEMP% 会被环境
+// 拦下（SQLite code 14，页面显示「数据库初始化失败」），与代码无关；CI/全新机器上两者
+// 都可写，就近目录更可复现。
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -14,26 +17,44 @@ if (!existsSync(exe)) {
   process.exit(2);
 }
 
-const dataDir = mkdtempSync(join(tmpdir(), "orbit-nsh-smoke-"));
+const dataDir = join(appDir, ".nsh", `smoke-data-${process.pid}`);
+rmSync(dataDir, { recursive: true, force: true });
+mkdirSync(dataDir, { recursive: true });
+
 const child = spawn(exe, [], {
   env: { ...process.env, ORBIT_DATA_DIR: dataDir },
   stdio: "ignore",
 });
 
 const exited = await new Promise((resolveExit) => {
-  const timer = setTimeout(() => resolveExit(null), 8000);
+  const timer = setTimeout(() => resolveExit(null), 9000);
   child.on("exit", (code) => {
     clearTimeout(timer);
     resolveExit(code ?? 1);
   });
 });
 
-if (exited != null) {
-  console.error(`ORBIT_NSH_SMOKE_FAILED exited early with code ${exited}`);
-  rmSync(dataDir, { recursive: true, force: true });
+const files = existsSync(dataDir) ? readdirSync(dataDir) : [];
+const booted = files.includes("orbit.db") && files.includes("settings.json");
+spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+
+/** 进程刚被杀时 WAL 句柄可能未放开：等一拍再重试清理，仍失败就留在 .nsh/（gitignore）里。 */
+async function cleanup() {
+  await new Promise((wait) => setTimeout(wait, 700));
+  try {
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    // 句柄未放开时下次 package 前会被整体覆盖清理
+  }
+}
+
+if (exited != null || !booted) {
+  console.error(
+    `ORBIT_NSH_SMOKE_FAILED exited=${exited ?? "no"} files=[${files.join(", ")}]`,
+  );
+  await cleanup();
   process.exit(1);
 }
 
-console.log(`ORBIT_NSH_SMOKE_OK pid=${child.pid}`);
-spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-rmSync(dataDir, { recursive: true, force: true });
+console.log(`ORBIT_NSH_SMOKE_OK pid=${child.pid} booted=true`);
+await cleanup();
