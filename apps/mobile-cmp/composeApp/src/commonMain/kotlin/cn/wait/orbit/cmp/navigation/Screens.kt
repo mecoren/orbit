@@ -32,6 +32,10 @@ sealed interface Screen {
 /** 通知点击等外部入口：待消费的任务 id（由 Activity 写入）。 */
 object PendingNavigation {
     var taskId: Long? = null
+
+    /** 通知动作：complete / snooze（由通知按钮写入，解锁后消费）。 */
+    var pendingAction: String? = null
+    var pendingReminderId: Long? = null
 }
 
 /** 全局快速添加的默认语境（由当前页面推导）。 */

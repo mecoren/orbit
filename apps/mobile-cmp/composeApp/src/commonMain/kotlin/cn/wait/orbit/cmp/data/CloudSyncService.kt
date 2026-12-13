@@ -137,7 +137,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
     }
 
     private suspend fun upload(client: HttpClient, config: SyncConfig, key: ByteArray) {
-        val plain = repo.exportJson().encodeToByteArray()
+        val plain = repo.exportSyncJson().encodeToByteArray()
         val cipher = OrbitCrypto.encrypt(key, plain)
         val response = client.request(remoteUrl(config)) {
             method = HttpMethod.Put

@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -716,47 +717,160 @@ fun AboutScreen(state: OrbitAppState) {
     }
 }
 
-/** 通知历史：当前列出待触发提醒（系统调度尚未接入）。 */
+/** 通知历史：本地轨迹（到期/推迟/完成/跳过）+ 类型筛选 + 分页 + 清空 + 提醒总开关。 */
 @Composable
 fun NotificationHistoryScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    val reminders = state.repo.activeTasks
-        .flatMap { task -> task.reminders.map { task to it } }
-        .filter { (_, reminder) -> reminder.remindAt > 0 }
-        .sortedBy { it.second.remindAt }
+    val overlay = LocalOverlay.current
+    var kind by remember { mutableStateOf<String?>(null) }
+    var limit by remember { mutableStateOf(50) }
+
+    // 进入页面时导入 Android 后台广播写入的轨迹（取出即清空）。
+    LaunchedEffect(Unit) {
+        cn.wait.orbit.cmp.core.platform.ReminderPlatform.consumeFiredLogs().forEach {
+            state.repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
+        }
+    }
+
+    val rows = state.repo.notificationLog(kind, limit)
+    val total = state.repo.notificationLogCount()
+    val enabled = state.repo.settings.notificationEnabled
+    val kinds = listOf(
+        null to "全部",
+        "reminder_due" to "到期",
+        "snooze" to "推迟",
+        "complete" to "完成",
+        "boot_skip" to "跳过",
+    )
+
     Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "通知历史", subtitle = "${reminders.size} 条提醒记录", onBack = { state.back() })
+        OrbitPageHeader(
+            title = "通知历史",
+            subtitle = "$total 条本地记录 · 不同步",
+            onBack = { state.back() },
+            actions = {
+                if (total > 0) {
+                    OrbitIconButton(OrbitIconName.trash2, "清空通知历史", onClick = {
+                        showConfirm(overlay, "清空通知历史", "将删除全部本地通知历史（不同步，不可恢复）。", "清空", true) {
+                            val count = state.repo.clearNotificationLog()
+                            state.showToast("已清空 $count 条")
+                        }
+                    })
+                }
+            },
+        )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (reminders.isEmpty()) {
-                item { OrbitEmptyState(OrbitIconName.bell, "还没有提醒", "在任务详情里添加提醒时间") }
-            }
-            reminders.forEach { (task, reminder) ->
-                item(key = reminder.id) {
-                    OrbitCardBox(
-                        padding = PaddingValues(14.dp),
-                        onClick = { state.openTask(task.id) },
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OrbitIcon(OrbitIconName.bell, colors.accent, size = 18.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(task.title, color = colors.bodyText, fontSize = 14.sp)
-                                Text(
-                                    cn.wait.orbit.cmp.core.time.dueDateText(task.dueDate, task.dueTime) ?: "无截止日期",
-                                    color = colors.secondaryText,
-                                    fontSize = 11.sp,
+            item(key = "switch") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("到期提醒", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("关闭后仅记历史，不弹窗", color = colors.secondaryText, fontSize = 11.sp)
+                        }
+                        top.yukonga.miuix.kmp.basic.Switch(checked = enabled, onCheckedChange = { value ->
+                            state.repo.updateSettings { it.copy(notificationEnabled = value) }
+                            if (value) {
+                                val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+                                cn.wait.orbit.cmp.core.platform.ReminderPlatform.rescheduleAll(
+                                    state.repo.activeTasks.flatMap { task ->
+                                        task.reminders.filter { !it.notified && it.remindAt > now }.map {
+                                            cn.wait.orbit.cmp.core.platform.ReminderSchedule(
+                                                it.id, task.id, it.remindAt, task.title, "提醒时间到",
+                                            )
+                                        }
+                                    },
                                 )
+                            } else {
+                                cn.wait.orbit.cmp.core.platform.ReminderPlatform.cancelAll()
                             }
+                            state.showToast(if (value) "提醒已开启" else "提醒已关闭（仅记历史）")
+                        })
+                    }
+                }
+            }
+            item(key = "filter") {
+                OrbitCardBox {
+                    OrbitSectionLabel("类型")
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        kinds.forEach { (value, label) ->
+                            OrbitChip(label, kind == value, onClick = {
+                                kind = value
+                                limit = 50
+                            })
                         }
                     }
                 }
             }
+            if (rows.isEmpty()) {
+                item(key = "empty") {
+                    OrbitEmptyState(
+                        OrbitIconName.bell,
+                        "暂无通知历史",
+                        "到期提醒触发后会记录在这里；关闭提醒后仍会留痕",
+                    )
+                }
+            }
+            rows.forEach { entry ->
+                item(key = "log-${entry.id}") {
+                    OrbitCardBox(
+                        padding = PaddingValues(12.dp),
+                        background = colors.surfaceSecondary,
+                        border = false,
+                        onClick = {
+                            if (entry.taskId > 0 && state.repo.task(entry.taskId) != null) state.openTask(entry.taskId)
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.surface)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(notificationKindLabel(entry.kind), color = colors.secondaryText, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                entry.taskTitle,
+                                color = colors.bodyText,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            cn.wait.orbit.cmp.core.time.formatReminderAt(entry.createdAt),
+                            color = colors.secondaryText,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+            if (rows.size >= limit && limit < 200) {
+                item(key = "more") {
+                    OrbitTonalButton("加载更多", onClick = { limit = (limit + 50).coerceAtMost(200) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
     }
+}
+
+private fun notificationKindLabel(kind: String): String = when (kind) {
+    "reminder_due" -> "到期"
+    "snooze" -> "推迟"
+    "complete" -> "完成"
+    "boot_skip" -> "跳过"
+    else -> kind
 }
 
 private enum class PasswordMode { ENABLE, CHANGE, DISABLE }

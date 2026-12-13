@@ -15,6 +15,7 @@
 | 云同步 | 🟡 | **WebDAV** 单文件同步 + 同步口令 E2E 加密 + uuid 合并 + 墓碑保留；本地假 WebDAV 集成测试通过。S3 / 阿里云 OSS 尚未实现 |
 | 备份 | ✅ | JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO) 导出；JSON 覆盖恢复 / CSV 追加导入；Android SAF / 桌面对话框 |
 | 系统提醒调度 | ✅ Android / 🟡 桌面 | Android AlarmManager + 通知渠道 + 开机恢复（`ReminderReceiver`/`BootReceiver`）；桌面前台 30s 轮询轻提示；iOS 未接 |
+| 通知历史 | ✅ | 本地轨迹表（到期/推迟/完成/跳过）+ 类型筛选/分页（50→200）/清空 + 提醒总开关；Android 广播先写 SharedPreferences，启动或进页导入仓库；轨迹不进云同步（对齐 Flutter notification_log 本地表） |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；无内嵌预览器 |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
@@ -38,7 +39,6 @@
 | iOS 文件选择 / 提醒调度 | ⛔ | `PlatformFileIO` / `ReminderPlatform` iOS 为空实现 |
 | 生物识别解锁 | ⛔ | 仅主密码 |
 | 附件预览 | ⛔ | 可导出后用系统应用打开，无内嵌图片/PDF 预览 |
-| 通知历史 | 🟡 | 展示待触发提醒；Android 后台触发的通知未回写历史 |
 | 表格内联编辑 | ⛔ | 行点击进详情编辑 |
 | 周回顾向导 / 保存筛选器绝对日期 | 🟡 | 回顾中心有到期列表与快捷动作；筛选器截止仅「N 天内」 |
 | 今日横向 TodayStrip / 日历周档、议程、时间轴 | ⛔ | 月视图 + 选中日列表为主 |
@@ -74,7 +74,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 39/39
+./gradlew :composeApp:desktopTest        # 42/42
 ./gradlew :androidApp:assembleDebug      # APK 15MB
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check

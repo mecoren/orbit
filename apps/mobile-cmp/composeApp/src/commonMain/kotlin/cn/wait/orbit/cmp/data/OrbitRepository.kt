@@ -745,7 +745,44 @@ class OrbitRepository(
             })
         }
         val title = task(taskId)?.title ?: "任务提醒"
+        logNotification("snooze", taskId, title)
         ReminderPlatform.schedule(ReminderSchedule(reminderId, taskId, at, title, "提醒时间到"))
+    }
+
+    // ── 通知历史（本地轨迹，不进云同步） ──────────────────
+
+    /** 追加一条通知轨迹；保留最近 [NOTIFICATION_LOG_LIMIT] 条防无界增长。 */
+    fun logNotification(
+        kind: String,
+        taskId: Long,
+        taskTitle: String,
+        at: Long = Clock.System.now().toEpochMilliseconds(),
+    ) {
+        var next = data.nextId
+        val entry = cn.wait.orbit.cmp.data.model.NotificationLogEntry(next++, kind, taskId, taskTitle, at)
+        mutate {
+            it.copy(
+                notificationLog = (listOf(entry) + it.notificationLog).take(NOTIFICATION_LOG_LIMIT),
+                nextId = next,
+            )
+        }
+    }
+
+    /** 通知历史（倒序）；kind 为 null 表示全部。 */
+    fun notificationLog(kind: String?, limit: Int): List<cn.wait.orbit.cmp.data.model.NotificationLogEntry> =
+        data.notificationLog
+            .asSequence()
+            .filter { kind == null || it.kind == kind }
+            .sortedByDescending { it.createdAt }
+            .take(limit.coerceIn(1, 200))
+            .toList()
+
+    fun notificationLogCount(): Int = data.notificationLog.size
+
+    fun clearNotificationLog(): Int {
+        val count = data.notificationLog.size
+        if (count > 0) mutate { it.copy(notificationLog = emptyList()) }
+        return count
     }
 
     // ── 保存筛选器 ────────────────────────────────────────
@@ -777,6 +814,10 @@ class OrbitRepository(
     // ── 导入 / 导出 / 备份 ────────────────────────────────
 
     fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
+
+    /** 云同步载荷：剥离本机通知轨迹（Flutter notification_log 不进同步白名单）。 */
+    fun exportSyncJson(): String =
+        json.encodeToString(OrbitData.serializer(), data.copy(notificationLog = emptyList()))
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
     fun importJson(text: String): Int {
@@ -990,6 +1031,9 @@ class OrbitRepository(
     }
 
     companion object {
+        /** 通知轨迹本地上限（超出丢弃最旧）。 */
+        const val NOTIFICATION_LOG_LIMIT = 500
+
         /** 不构造仓库即可判断磁盘是否加密（启动门控用）。 */
         fun isEncrypted(storage: OrbitStorage): Boolean =
             EncryptedPayload.isEncrypted(runCatching { storage.read() }.getOrNull())

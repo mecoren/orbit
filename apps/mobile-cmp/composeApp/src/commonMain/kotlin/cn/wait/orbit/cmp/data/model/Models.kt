@@ -116,6 +116,21 @@ data class Activity(
 )
 
 /**
+ * 通知历史（本地轨迹，对应 Flutter notification_log）。
+ *
+ * kind 与 Flutter 同口径：reminder_due / snooze / complete / boot_skip。
+ * 本表不进云同步：CloudSyncService 上传前会剥离，避免轨迹跨设备扩散。
+ */
+@Serializable
+data class NotificationLogEntry(
+    val id: Long,
+    val kind: String,
+    val taskId: Long,
+    val taskTitle: String,
+    val createdAt: Long,
+)
+
+/**
  * 任务聚合实体（对应 Flutter TodoTask + 详情五路子集合的内嵌形态）。
  *
  * 审计字段保留软删语义（deletedAt 非空 = 回收站）；日期一律 epochDay，
@@ -234,6 +249,8 @@ data class AppSettings(
     val digestEnabled: Boolean = false,
     val digestHour: Int = 9,
     val digestMinute: Int = 0,
+    /** 到期提醒总开关（关闭后只记历史、不弹窗；对齐 Flutter reminder_enabled）。 */
+    val notificationEnabled: Boolean = true,
     val reminderIntervalMs: Long = 5 * 60 * 1000L,
     val startWeekOnMonday: Boolean = true,
     val masterAuth: MasterAuth = MasterAuth(),
@@ -250,6 +267,7 @@ data class OrbitData(
     val settings: AppSettings = AppSettings(),
     val savedFilters: List<SavedFilter> = emptyList(),
     val holidays: List<HolidayEntry> = emptyList(),
+    val notificationLog: List<NotificationLogEntry> = emptyList(),
     val nextId: Long = 1L,
 )
 

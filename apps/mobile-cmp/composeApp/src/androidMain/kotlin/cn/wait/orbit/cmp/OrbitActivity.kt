@@ -50,5 +50,10 @@ open class OrbitActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent?.getLongExtra("task_id", 0L)?.takeIf { it > 0 }?.let { PendingNavigation.taskId = it }
+        intent?.getStringExtra("notification_action")?.let { action ->
+            PendingNavigation.pendingAction = action
+            PendingNavigation.pendingReminderId =
+                intent.getLongExtra("reminder_id", 0L).takeIf { it > 0 }
+        }
     }
 }

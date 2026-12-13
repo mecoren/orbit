@@ -1,6 +1,6 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
-用 **Compose Multiplatform 1.11.1 + Miuix UI 0.9.3** 复刻 Orbit Flutter 移动端的原生多平台实现。
+用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.4** 复刻 Orbit Flutter 移动端的原生多平台实现。
 业务口径、版式、色彩 token 与 `apps/mobile`（Flutter）逐值对齐；数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
 
@@ -49,7 +49,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/UI，40 例）
+# 单测（逻辑/仓库/加密/同步/UI，42 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -79,7 +79,7 @@ apps/mobile-cmp/
 - **加密**：主密码（PBKDF2 600k）→ AES-256-GCM 全库加密存储；启动解锁门；开启/修改/关闭。
 - **云同步**：WebDAV + 同步口令端到端加密（AES-GCM / PBKDF2 210k），按 uuid 合并、远端密文校验，含本地假服务集成测试。
 - **备份 / 导入导出**：JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；Android SAF / 桌面文件对话框。
-- **提醒**：Android AlarmManager 闹钟 + 通知 + 开机恢复；桌面前台轻提示；稍后 1 小时/删除。
+- **提醒**：Android AlarmManager 闹钟 + 通知（完成/稍后 1 小时动作）+ 开机恢复；桌面前台轻提示；**通知历史**本地轨迹（到期/推迟/完成/跳过，可筛选/分页/清空，不进云同步）。
 - **设置**：外观、标签、模板、功能模块排序、安全、云同步、备份、节假日、回收站、关于。
 
 ## 性能设计
@@ -104,7 +104,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **40/40 通过**（日期/NLP/筛选/统计/仓库/加密/导入导出/合并/农历/节假日/WebDAV 假服务/离屏 UI/性能/解锁门） |
+| 单测 | `:composeApp:desktopTest` **42/42 通过**（日期/NLP/筛选/统计/仓库/加密/导入导出/合并/农历/节假日/WebDAV 假服务/通知历史/离屏 UI/性能/解锁门） |
 | Android | `:androidApp:assembleDebug` 成功，APK 15MB；`assembleRelease` R8 2.1MB；模拟器 Pixel_9_Pro_XL 真机级截图 |
 | 桌面 | `:desktopApp:createDistributable` 成功；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 15 张 + Android 模拟器 8 张：今天/清单/日历/统计/设置/详情/看板/表格/分诊/快速添加 |

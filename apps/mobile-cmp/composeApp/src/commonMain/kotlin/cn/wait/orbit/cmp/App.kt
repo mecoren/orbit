@@ -140,25 +140,58 @@ private fun OrbitRoot(repo: OrbitRepository) {
     }
 
     LaunchedEffect(state) {
-        PendingNavigation.taskId?.let {
-            state.openTask(it)
-            PendingNavigation.taskId = null
-        }
-        val now = Clock.System.now().toEpochMilliseconds()
-        ReminderPlatform.rescheduleAll(
-            repo.activeTasks.flatMap { task ->
-                task.reminders.filter { !it.notified && it.remindAt > now }.map {
-                    ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+        val pendingAction = PendingNavigation.pendingAction
+        val pendingTaskId = PendingNavigation.taskId
+        if (pendingAction != null && pendingTaskId != null) {
+            when (pendingAction) {
+                "complete" -> {
+                    val result = repo.toggleDone(pendingTaskId)
+                    if (result?.nowDone == true) {
+                        repo.logNotification("complete", pendingTaskId, result.task.title)
+                    }
+                    state.showToast("已完成")
                 }
-            },
-        )
+                "snooze" -> {
+                    PendingNavigation.pendingReminderId?.let { reminderId ->
+                        repo.snoozeReminder(pendingTaskId, reminderId, 60)
+                        state.showToast("已稍后 1 小时")
+                    }
+                }
+            }
+            PendingNavigation.pendingAction = null
+            PendingNavigation.pendingReminderId = null
+            PendingNavigation.taskId = null
+        } else {
+            PendingNavigation.taskId?.let {
+                state.openTask(it)
+                PendingNavigation.taskId = null
+            }
+        }
+        // 应用被杀期间由 AlarmManager 触发的提醒：先导入本地轨迹再排后续闹钟。
+        ReminderPlatform.consumeFiredLogs().forEach {
+            repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
+        }
+        if (repo.settings.notificationEnabled) {
+            val now = Clock.System.now().toEpochMilliseconds()
+            ReminderPlatform.rescheduleAll(
+                repo.activeTasks.flatMap { task ->
+                    task.reminders.filter { !it.notified && it.remindAt > now }.map {
+                        ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+                    }
+                },
+            )
+        } else {
+            ReminderPlatform.cancelAll()
+        }
         if (!ReminderPlatform.showsSystemNotifications) {
             while (true) {
                 delay(30_000)
-                val due = repo.dueReminders(Clock.System.now().toEpochMilliseconds())
+                val now = Clock.System.now().toEpochMilliseconds()
+                val due = repo.dueReminders(now)
                 due.forEach { (task, reminder) ->
-                    state.showToast("提醒：${task.title}")
-                    repo.markReminderNotified(task.id, reminder.id)
+                    if (repo.settings.notificationEnabled) state.showToast("提醒：${task.title}")
+                    repo.logNotification("reminder_due", task.id, task.title, now)
+                    repo.markReminderNotified(task.id, reminder.id, now)
                 }
             }
         }
