@@ -1747,4 +1747,18 @@ mod tests {
         state.purge_deadline(3);
         assert!(state.pending_purge.is_none());
     }
+
+    /// 不可逆操作冷静期：倒计时未满时确认无效（UI 绕过也兜底）。
+    #[test]
+    fn danger_confirm_requires_full_countdown() {
+        let mut state = State::default();
+        state.anim_t = 10.0;
+        state.ask_danger("rekey", "标题", "正文", "确认");
+        state.anim_t = 12.5;
+        state.confirm_danger();
+        assert!(state.danger.is_some(), "倒计时未满不得执行");
+        state.anim_t = 15.0;
+        state.confirm_danger();
+        assert!(state.danger.is_none(), "满 5 秒后应消费确认");
+    }
 }

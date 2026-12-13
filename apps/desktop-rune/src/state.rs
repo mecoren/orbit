@@ -5665,6 +5665,10 @@ impl State {
 
     /// 冷静期走完后执行；动作按 kind 分派到既有写路径。
     pub fn confirm_danger(&mut self) {
+        // 双保险：即使 UI 的 disabled 被绕过，倒计时未满也不执行。
+        if self.danger_remaining() > 0 {
+            return;
+        }
         let Some(danger) = self.danger.take() else {
             return;
         };
