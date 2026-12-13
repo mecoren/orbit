@@ -6732,6 +6732,24 @@ impl State {
         });
     }
 
+    /// 多选集合是否全部已完成（批量条「完成/未完成」动态标签）。
+    pub fn multi_all_done(&self) -> bool {
+        !self.multi.is_empty()
+            && self
+                .multi
+                .iter()
+                .all(|id| self.task(*id).is_some_and(|task| task.done != 0))
+    }
+
+    /// 多选集合是否全部已收藏（批量条「收藏/取消收藏」动态标签）。
+    pub fn multi_all_favorite(&self) -> bool {
+        !self.multi.is_empty()
+            && self
+                .multi
+                .iter()
+                .all(|id| self.task(*id).is_some_and(|task| task.is_favorite != 0))
+    }
+
     pub fn batch_complete(&mut self) {
         let ids: Vec<i64> = self.multi.iter().copied().collect();
         if ids.is_empty() {
@@ -6745,6 +6763,97 @@ impl State {
         self.spawn_write(async move {
             for id in ids {
                 service::complete(&pool, id).await?;
+            }
+            Ok(())
+        });
+    }
+
+    /// 批量移回待办：与 Tauri 列表工具条「移回待办」同语义，不派生重复下一期。
+    pub fn batch_uncomplete(&mut self) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::restore_completion(&pool, id, false, None).await?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn batch_favorite(&mut self, favorite: bool) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for id in ids {
+                service::set_favorite(&pool, id, favorite).await?;
+            }
+            Ok(())
+        });
+    }
+
+    /// 批量改期菜单（今天/明天/下周一/清除截止；保时刻，零点归 18:00）。
+    pub fn open_batch_due_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new();
+        for (id, label) in [
+            ("batch-due:today", "今天"),
+            ("batch-due:tomorrow", "明天"),
+            ("batch-due:next_monday", "下周一"),
+            ("batch-due:clear", "清除截止"),
+        ] {
+            menu = menu.item(rune::PopupItem::new(id, label));
+        }
+        tx.popup_menu(menu, "batch-due-btn", move |s: &mut State, picked, _| {
+            if let Some(picked) = picked
+                && let Some(preset) = picked.strip_prefix("batch-due:")
+            {
+                s.batch_set_due_preset(preset);
+            }
+        });
+    }
+
+    pub fn batch_set_due_preset(&mut self, preset: &str) {
+        let ids: Vec<i64> = self.multi.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let today = logic::local_today_zero();
+        let target = match preset {
+            "today" => Some(today),
+            "tomorrow" => Some(today + 86_400_000),
+            "next_monday" => Some(logic::day_start(logic::next_monday_due())),
+            "clear" => None,
+            _ => return,
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        // 先按当前快照算好目标值（保原时刻/零点归 18:00），再清多选。
+        let planned: Vec<(i64, Option<i64>)> = ids
+            .iter()
+            .map(|id| {
+                let due = self.task(*id).and_then(|task| task.due_date);
+                (*id, target.map(|day| logic::due_on_day(due, day)))
+            })
+            .collect();
+        self.multi.clear();
+        self.multi_mode = false;
+        self.spawn_write(async move {
+            for (id, due) in planned {
+                service::set_due(&pool, id, due).await?;
             }
             Ok(())
         });

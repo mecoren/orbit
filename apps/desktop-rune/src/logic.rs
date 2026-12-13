@@ -517,6 +517,18 @@ pub fn next_monday_due() -> i64 {
     due_at_local(offset, 18)
 }
 
+/// 批量改期：把截止时刻挪到目标日，保留原时刻；零点/无截止按 18:00 归一口径。
+///
+/// 与 Tauri `batchDuePresetDate` + `rescheduleDue` 同语义：`target_zero` 为目标日
+/// 本地零点，返回值为目标日的毫秒时间戳。
+pub fn due_on_day(current: Option<i64>, target_zero: i64) -> i64 {
+    let time_of_day = current
+        .map(|due| due - day_start(due))
+        .filter(|offset| *offset > 0)
+        .unwrap_or(18 * 3_600_000);
+    target_zero + time_of_day
+}
+
 pub fn now_ms() -> i64 {
     Local::now().timestamp_millis()
 }
@@ -2587,5 +2599,23 @@ mod r9_logic_tests {
             ]
         );
         assert_eq!(recent_tasks(&tasks, 1), vec![(2, "新".to_string())]);
+    }
+
+    /// 批量改期：保留原时刻；零点/无截止归 18:00。
+    #[test]
+    fn due_on_day_keeps_time_or_normalizes() {
+        use chrono::TimeZone;
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 14, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let nine = 9 * 3_600_000;
+        let eighteen = 18 * 3_600_000;
+        assert_eq!(due_on_day(Some(day + nine), day), day + nine);
+        assert_eq!(
+            due_on_day(Some(day), day + 86_400_000),
+            day + 86_400_000 + eighteen
+        );
+        assert_eq!(due_on_day(None, day), day + eighteen);
     }
 }
