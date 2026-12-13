@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
@@ -115,6 +116,23 @@ object TaskQuery {
         if (days != null) {
             val due = task.dueDate ?: return false
             if (due > today + days) return false
+        }
+        // 绝对日期区间：due_from 含 / due_until 不含；created/done 为下限（对齐 Flutter）。
+        c.dueFromMs?.let { from ->
+            val due = task.dueDate ?: return false
+            if (due < epochDayOfMillis(from)) return false
+        }
+        c.dueUntilMs?.let { until ->
+            val due = task.dueDate ?: return false
+            if (due >= epochDayOfMillis(until)) return false
+        }
+        c.createdFromMs?.let { from ->
+            if (task.createdAt < epochDayOfMillis(from)) return false
+        }
+        c.doneFromMs?.let { from ->
+            if (!task.done) return false
+            val doneAt = task.doneAt ?: return false
+            if (doneAt < epochDayOfMillis(from)) return false
         }
         if (!c.includeNoDate && task.dueDate == null && c.dueWithinDays != null) return false
         return true

@@ -5,6 +5,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.Month
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -91,6 +92,16 @@ fun formatReminderAt(epochMillis: Long): String {
     val m = dt.minute.toString().padStart(2, '0')
     return "${dt.month.number}月${dt.day}日 $h:$m"
 }
+
+/** 毫秒时间戳 → 本地日序号（筛选器绝对日期按本地日界比较）。 */
+fun epochDayOfMillis(epochMillis: Long): Int =
+    Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .date.epochDay()
+
+/** 本地日序号 → 当日零点毫秒（筛选器存绝对毫秒，展示/存储都按本地零点归一）。 */
+fun epochDayStartMillis(epochDay: Int): Long =
+    dateFromEpochDay(epochDay).atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds()
 
 fun daysInMonth(year: Int, month: Int): Int {
     val first = LocalDate(year, month, 1)

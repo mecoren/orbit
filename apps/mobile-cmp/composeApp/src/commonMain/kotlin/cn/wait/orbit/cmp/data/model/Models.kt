@@ -291,6 +291,11 @@ data class TaskFilterConditions(
     val favoriteOnly: Boolean = false,
     val myDayOnly: Boolean = false,
     val dueWithinDays: Int? = null,
+    /** 绝对日期区间（本地零点毫秒；due_from 含 / due_until 不含，对齐 Flutter）。 */
+    val dueFromMs: Long? = null,
+    val dueUntilMs: Long? = null,
+    val createdFromMs: Long? = null,
+    val doneFromMs: Long? = null,
     val includeNoDate: Boolean = true,
     val hasReminder: Boolean = false,
     val hasAttachment: Boolean = false,

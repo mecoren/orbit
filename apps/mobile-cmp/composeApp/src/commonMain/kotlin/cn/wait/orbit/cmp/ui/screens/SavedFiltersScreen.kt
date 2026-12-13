@@ -24,6 +24,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
+import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.core.time.monthTitle
+import cn.wait.orbit.cmp.core.time.number
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.TaskQuery
@@ -40,6 +46,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitMonthGrid
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
@@ -145,9 +152,39 @@ fun conditionSummary(c: TaskFilterConditions): String {
     if (c.myDayOnly) parts += "我的一天"
     if (c.hasReminder) parts += "有提醒"
     if (c.hasAttachment) parts += "有附件"
+    c.dueFromMs?.let { parts += "截止晚于 ${filterDateText(it)}" }
+    c.dueUntilMs?.let { parts += "截止早于 ${filterDateText(it)}" }
+    c.createdFromMs?.let { parts += "创建晚于 ${filterDateText(it)}" }
+    c.doneFromMs?.let { parts += "完成晚于 ${filterDateText(it)}" }
     c.dueWithinDays?.let { parts += "截止 ${it} 天内" }
     return parts.ifEmpty { listOf("所有任务") }.joinToString(" · ")
 }
+
+private fun filterDateText(millis: Long): String =
+    dateFromEpochDay(epochDayOfMillis(millis)).toString()
+
+/** 保存筛选器绝对日期维度（四个字段与 Flutter 同名同语义）。 */
+private enum class FilterDateField(val label: String) {
+    DUE_FROM("截止晚于"),
+    DUE_UNTIL("截止早于"),
+    CREATED_FROM("创建晚于"),
+    DONE_FROM("完成晚于"),
+}
+
+private fun TaskFilterConditions.dateFor(field: FilterDateField): Long? = when (field) {
+    FilterDateField.DUE_FROM -> dueFromMs
+    FilterDateField.DUE_UNTIL -> dueUntilMs
+    FilterDateField.CREATED_FROM -> createdFromMs
+    FilterDateField.DONE_FROM -> doneFromMs
+}
+
+private fun TaskFilterConditions.withDate(field: FilterDateField, value: Long?): TaskFilterConditions =
+    when (field) {
+        FilterDateField.DUE_FROM -> copy(dueFromMs = value)
+        FilterDateField.DUE_UNTIL -> copy(dueUntilMs = value)
+        FilterDateField.CREATED_FROM -> copy(createdFromMs = value)
+        FilterDateField.DONE_FROM -> copy(doneFromMs = value)
+    }
 
 private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, existing: SavedFilter?) {
     overlay.show {
@@ -155,6 +192,9 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
         var conditions by remember {
             mutableStateOf(existing?.conditions ?: TaskFilterConditions())
         }
+        var pickerField by remember { mutableStateOf<FilterDateField?>(null) }
+        var pickerYear by remember { mutableStateOf(todayLocal().year) }
+        var pickerMonth by remember { mutableStateOf(todayLocal().month.number) }
         OrbitSheet(title = if (existing == null) "新建筛选器" else "编辑筛选器", onDismiss = overlay::dismiss) {
             OrbitTextField(name, { name = it }, "筛选器名称（如：本周工作）")
             Spacer(Modifier.height(12.dp))
@@ -231,9 +271,75 @@ private fun showFilterEditor(state: OrbitAppState, overlay: OrbitOverlayState, e
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(null to "不限", 0 to "今天", 7 to "7 天内", 30 to "30 天内").forEach { (days, label) ->
                     OrbitChip(label, conditions.dueWithinDays == days, onClick = {
-                        conditions = conditions.copy(dueWithinDays = days)
+                        conditions = conditions.copy(
+                            dueWithinDays = days,
+                            dueFromMs = null,
+                            dueUntilMs = null,
+                        )
                     })
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("绝对日期", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            FilterDateField.entries.forEach { field ->
+                val value = conditions.dateFor(field)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrbitActionRow(
+                        icon = OrbitIconName.calendar,
+                        title = field.label,
+                        onClick = {
+                            pickerField = field
+                            val base = value?.let { dateFromEpochDay(epochDayOfMillis(it)) } ?: todayLocal()
+                            pickerYear = base.year
+                            pickerMonth = base.month.number
+                        },
+                        trailing = value?.let { filterDateText(it) } ?: "选择",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (value != null) {
+                        OrbitIconButton(OrbitIconName.x, "清除${field.label}", onClick = {
+                            conditions = conditions.withDate(field, null)
+                        }, size = 14.dp)
+                    }
+                }
+            }
+            pickerField?.let { field ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrbitIconButton(OrbitIconName.chevronLeft, "上个月", onClick = {
+                        if (pickerMonth == 1) {
+                            pickerMonth = 12
+                            pickerYear -= 1
+                        } else {
+                            pickerMonth -= 1
+                        }
+                    }, size = 16.dp)
+                    Text(
+                        monthTitle(pickerYear, pickerMonth),
+                        color = OrbitTheme.colors.titleText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OrbitIconButton(OrbitIconName.chevronRight, "下个月", onClick = {
+                        if (pickerMonth == 12) {
+                            pickerMonth = 1
+                            pickerYear += 1
+                        } else {
+                            pickerMonth += 1
+                        }
+                    }, size = 16.dp)
+                    OrbitIconButton(OrbitIconName.x, "关闭日期选择", onClick = { pickerField = null }, size = 14.dp)
+                }
+                OrbitMonthGrid(
+                    year = pickerYear,
+                    month = pickerMonth,
+                    selectedDay = conditions.dateFor(field)?.let { epochDayOfMillis(it) },
+                    onSelectDay = { day ->
+                        conditions = conditions.withDate(field, epochDayStartMillis(day)).copy(dueWithinDays = null)
+                        pickerField = null
+                    },
+                )
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
