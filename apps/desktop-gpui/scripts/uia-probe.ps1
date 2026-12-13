@@ -78,20 +78,82 @@ $condition = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.ControlType]::CheckBox
 )
 function Read-Checkboxes {
+    # 每次重取根，避免 UIA 缓存把「勾选后行重建」读成旧状态。
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $found = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
     $rows = @()
     foreach ($el in $found) {
         $name = $el.Current.Name
         $state = "none"
+        $focusable = $false
+        $hasFocus = $false
+        $automationId = ""
         try {
             $toggle = $el.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
             $state = $toggle.Current.ToggleState.ToString()
         } catch {
             $state = "no-toggle-pattern"
         }
-        $rows += [pscustomobject]@{ name = $name; state = $state; element = $el }
+        try {
+            $focusable = $el.Current.IsKeyboardFocusable
+            $hasFocus = $el.Current.HasKeyboardFocus
+            $automationId = $el.Current.AutomationId
+        } catch { }
+        $rows += [pscustomobject]@{
+            name = $name
+            state = $state
+            focusable = $focusable
+            hasFocus = $hasFocus
+            automationId = $automationId
+            element = $el
+        }
     }
     return $rows
+}
+
+# 勾选后动作是异步写库 + reload + 行重建；固定 700/2000ms 都会撞上重建窗口。
+# 轮询到状态变化，返回 ok / missing（行被重排移出可见窗） / timeout。
+function Wait-CheckboxState([string]$Name, [string]$Expected, [int]$TimeoutMs = 10000) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+        $now = @(Read-Checkboxes)
+        $hit = $now | Where-Object { $_.name -eq $Name } | Select-Object -First 1
+        if (-not $hit) {
+            return [pscustomobject]@{ result = "missing"; ms = $sw.ElapsedMilliseconds }
+        }
+        if ($hit.state -eq $Expected) {
+            return [pscustomobject]@{ result = "ok"; ms = $sw.ElapsedMilliseconds }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    return [pscustomobject]@{ result = "timeout"; ms = $TimeoutMs }
+}
+
+# 数据库复核：UIA 树是呈现层，动作是否真正落到 core 以库为准。
+# 用 AutomationId 里的数值任务 id（task-checkbox-<id>）查库，避开
+# PowerShell → 32 位 sqlite3 的中文参数编码问题。
+# sqlite3 不在 PATH 时返回 $null，不把环境缺失读成失败。
+function Query-TaskDoneById([int]$Id) {
+    $sqlite = Get-Command sqlite3 -ErrorAction SilentlyContinue
+    if (-not $sqlite) { return $null }
+    $src = Join-Path $dataPath "orbit.db"
+    if (-not (Test-Path $src)) { return $null }
+    $tmp = Join-Path $env:TEMP ("orbit-uia-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    Copy-Item "$src*" $tmp -ErrorAction SilentlyContinue
+    $db = Join-Path $tmp "orbit.db"
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & $sqlite.Source $db "select done from todo_tasks where id=$Id limit 1;" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
+        return ($out.Trim() -eq "1")
+    } catch {
+        return $null
+    } finally {
+        $ErrorActionPreference = $old
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $rows = @()
@@ -108,14 +170,54 @@ if ($rows.Count -eq 0) {
 
 $off = $rows | Where-Object { $_.state -eq "Off" } | Select-Object -First 1
 $toggled = $false
+$invoked = $false
+$enabled = $false
+$targetName = ""
+$targetId = 0
+$targetFocusable = $false
+$toggleResult = "none"
+$toggleMs = 0
+$invokeResult = "none"
+$invokeMs = 0
+$dbAction = $null
+$actionOk = $false
 if ($off) {
     $targetName = $off.name
+    if ($off.automationId -match '^task-checkbox-(\d+)$') {
+        $targetId = [int]$matches[1]
+    }
+    $enabled = $off.element.Current.IsEnabled
+    $targetFocusable = $off.focusable
+    $beforeDone = if ($targetId -gt 0) { Query-TaskDoneById $targetId } else { $null }
     $toggle = $off.element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     $toggle.Toggle()
-    Start-Sleep -Milliseconds 700
-    # 勾选会触发 GPUI 重建行元素，旧 AutomationElement 会失效；重新查询。
-    $after = @(Read-Checkboxes)
-    $toggled = ($after | Where-Object { $_.name -eq $targetName -and $_.state -eq "On" }).Count -gt 0
+    # 勾选走异步写库 + reload；轮询到 On 或行移出可见窗，最多 10s。
+    $wait = Wait-CheckboxState $targetName "On" 10000
+    $toggleResult = $wait.result
+    $toggleMs = $wait.ms
+    $toggled = $toggleResult -eq "ok"
+    $afterDone = if ($targetId -gt 0) { Query-TaskDoneById $targetId } else { $null }
+    if ($beforeDone -ne $null -and $afterDone -ne $null) {
+        $dbAction = ($beforeDone -eq $false -and $afterDone -eq $true)
+    }
+    if (-not $toggled -and -not $dbAction) {
+        # 对照路径：TogglePattern 未翻转时试 InvokePattern，区分「App 没接到动作」
+        # 与「accesskit_windows 的 Toggle→Click 适配问题」。
+        try {
+            $invoke = $off.element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $invoke.Invoke()
+            $wait = Wait-CheckboxState $targetName "On" 10000
+            $invokeResult = $wait.result
+            $invokeMs = $wait.ms
+            $invoked = $invokeResult -eq "ok"
+            $afterInvokeDone = if ($targetId -gt 0) { Query-TaskDoneById $targetId } else { $null }
+            if ($afterInvokeDone -ne $null) {
+                $dbAction = ($afterInvokeDone -eq $true)
+            }
+        } catch {
+            $invokeResult = "unsupported"
+        }
+    }
 }
 
 # 纯键盘路径：UIA 聚焦另一个未勾选行 → 前台窗口 → 空格键触发。
@@ -123,24 +225,39 @@ if ($off) {
 # 保留 keyboard_space=false 并继续出可访问性结果，不把探针变成假红。
 $keyboard = $false
 $keyboardNote = ""
+$keyboardFocusable = $false
 $keyboardTarget = $rows | Where-Object { $_.state -eq "Off" -and $_.element -ne $off.element } | Select-Object -First 1
 if ($keyboardTarget) {
+    $keyboardFocusable = $keyboardTarget.focusable
     try {
         $keyboardName = $keyboardTarget.name
         [OrbitUia]::SetForegroundWindow($hwnd) | Out-Null
         $keyboardTarget.element.SetFocus()
         Start-Sleep -Milliseconds 300
         [System.Windows.Forms.SendKeys]::SendWait(" ")
-        Start-Sleep -Milliseconds 700
-        $after = @(Read-Checkboxes)
-        $keyboard = ($after | Where-Object { $_.name -eq $keyboardName -and $_.state -eq "On" }).Count -gt 0
+        $wait = Wait-CheckboxState $keyboardName "On" 10000
+        $keyboard = $wait.result -eq "ok"
+        if (-not $keyboard) { $keyboardNote = "state-" + $wait.result }
     } catch {
         $keyboardNote = "focus-not-focusable"
     }
 }
 
-Write-Host ("UIA_RESULT checkboxes={0} off={1} on={2} toggle_action={3} keyboard_space={4} keyboard_note={5} sample=[{6}]" -f `
-    $rows.Count, ($rows | Where-Object { $_.state -eq "Off" }).Count, `
-    ($rows | Where-Object { $_.state -eq "On" }).Count, $toggled, $keyboard, $keyboardNote, `
-    (($rows | Select-Object -First 5 | ForEach-Object { "$($_.name):$($_.state)" }) -join " | "))
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+# 退出进程后再读库：运行期 WAL 可能让 32 位 sqlite3 读到空结果；
+# 目标行在动作前是 Off，最终 done=1 即证明动作已落到 core。
+if ($targetId -gt 0) {
+    $finalDone = Query-TaskDoneById $targetId
+    if ($finalDone -ne $null) {
+        $dbAction = ($finalDone -eq $true)
+    }
+}
+# UIA 呈现态与库动作分开报：目标完成后行被重排/虚拟化移出可见窗时，
+# toggle_state=missing 但 db_action=True 才是真实通过。
+$actionOk = $toggled -or ($dbAction -eq $true)
+
+Write-Host ("UIA_RESULT checkboxes={0} off={1} on={2} enabled={3} focusable={4} target={5} action_ok={6} toggle_action={7} toggle_state={8} toggle_ms={9} invoke_action={10} invoke_state={11} invoke_ms={12} db_action={13} keyboard_space={14} keyboard_focusable={15} keyboard_note={16} sample=[{17}]" -f `
+    $rows.Count, ($rows | Where-Object { $_.state -eq "Off" }).Count, `
+    ($rows | Where-Object { $_.state -eq "On" }).Count, $enabled, $targetFocusable, $targetName, $actionOk, $toggled, $toggleResult, $toggleMs, `
+    $invoked, $invokeResult, $invokeMs, $dbAction, $keyboard, $keyboardFocusable, $keyboardNote, `
+    (($rows | Select-Object -First 5 | ForEach-Object { "$($_.name):$($_.state)" }) -join " | "))

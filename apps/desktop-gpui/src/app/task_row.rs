@@ -132,7 +132,9 @@ impl OrbitApp {
                     .flex_shrink_0()
                     .flex()
                     // 读屏语义：勾选框的选中态直接进 AccessKit 树（NVDA/UIA 可读）。
+                    // 稳定外部 id 让 UIA 自动化可按数值任务 id 复核，不依赖中文标题。
                     .role(Role::CheckBox)
+                    .accessibility_id(SharedString::from(format!("task-checkbox-{id}")))
                     .aria_toggled(checked_state.into())
                     .aria_label(SharedString::from(task.title.clone()))
                     // 无障碍可操作：UIA TogglePattern 走显式 Click 动作，
