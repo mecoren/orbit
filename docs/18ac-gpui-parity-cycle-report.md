@@ -72,7 +72,7 @@
 | A-P1-2 | P1 | 命令面板/搜索/快捷键帮助无焦点圈定与 Dialog 语义；根层 Esc 不含命令面板 | 已修：`Role::Dialog` + `focus_trap`；帮助打开即转移焦点（`a2e07738`） |
 | A-P1-3 | P1 | 日期选择器日历仅鼠标可点 | 已修：方向键/Home/End/Enter + 跨月翻月（`a2e07738`） |
 | A-P1-4 | P1 | 表头提示"双击自动调整"实际重置默认宽 | 已修：按内容测量 fit（前 200 行，夹 min/max）（`a2e07738`） |
-| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | 登记：89 处 `row_frame` 调用点，整页视觉重构另立批次 |
+| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | 🟡 2026-12-13：`ui/settings.rs` 行高 44→68 已落地（89 处调用点同源）；图标+标题+说明的卡片列结构仍未重构 |
 | A-P2-6 | P2 | 快捷键帮助卡 `max_h(560)` 无滚动，内容多/大字号溢出 | 已修：正文 body 限高滚动（`a2e07738`） |
 | A-P2-7 | P2 | 帮助/评论/项目编辑弹层存在感动效不完整 | 登记：与确认弹层动效统一时整批处理 |
 | A-P2-8 | P2 | 标题栏缺 Argus 第 4 个「窗口置顶」钮 | 登记：gpui-pre 无 keep-on-top 公开 API，不能只画钮不实现 |
@@ -97,14 +97,14 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 | F-P1-1 | P1 | GPUI 无文件日志/panic hook/crash.log，打包后诊断日志卡永远空目录 | 已修：`logging.rs`（app_log.log 4MB×5 + crash.log 1MB×2）（`c0127314`） |
 | F-P1-2 | P1 | 冲突载荷损坏时仍允许「恢复」，可把无法校验版本写回 | 已修：`conflict_payload_broken` 禁展开/恢复，仅可忽略 + 用例（`c0127314`） |
 | F-P2-3 | P2 | 启动无空闲自动维护（WAL/附件/日志长期累积） | 已修：启动 15s 后 `db_maintenance_routine`（不 VACUUM）（`186b101e`） |
-| F-P2-4 | P2 | 快速添加/新建抽屉提醒缺「截止时/提前 1h·30m·15m」相对档 | 登记：详情已有同档，快加入口另批对齐 |
-| F-P2-5 | P2 | 「未分组」虚拟项不可拖拽排序/不持久化 | 登记：侧栏拖拽体系扩展 |
+| F-P2-4 | P2 | 快速添加/新建抽屉提醒缺「截止时/提前 1h·30m·15m」相对档 | ✅ 2026-12-13：`relative_reminder_options` 按草稿截止时间生成 4 档 + 同刻去重；`pure_logic` 覆盖 |
+| F-P2-5 | P2 | 「未分组」虚拟项不可拖拽排序/不持久化 | ✅ 2026-12-13：未分组并入项目可见序列，拖拽记录前驱项目 id 到 `settings.json.ungrouped_after`；`pure_logic` 覆盖插入/前驱 |
 | F-P2-6 | P2 | 日志清单按文件名排序、无上限、无修改时间 | 已修：mtime 倒序 + 20 条上限 + 时间列（`c0127314`） |
 | F-P2-7 | P2 | CSV/ICS 先整份读入内存再校验上限 | 已修：stat 预检（`c0127314`） |
 | F-P2-8 | P2 | settings.json 单文件损坏会重置 device_id（云同步身份） | 已修：坏档抢救 32 位 hex device_id + `.json.corrupt` 留档 + 用例（`c0127314`） |
 | F-P2-9 | P2 | 单实例无首实例卡死看门狗/心跳留痕 | 登记：依赖跨进程探针，另行设计 |
 | F-P2-10 | P2 | 恢复预览不显示备份来源设备 | 已修：来源设备（device_name + id 前缀）（`c0127314`） |
-| F-P2-11 | P2 | 标题栏同步悬浮无上次/下次时间 | 登记：需把同步账本时间戳接入壳层状态 |
+| F-P2-11 | P2 | 标题栏同步悬浮无上次/下次时间 | ✅ 2026-12-13：`apply_sync_record` 接 `last_synced_at`/`sync_interval`，tooltip 显示上次/下次；`logic::next_sync_at` 单测 |
 | F-P2-12 | P2 | DEV 测试数据播种 UI 缺失 | 登记：DEV-only，release 无影响 |
 | F-P2-13 | P2 | 暗色模式未关闭 Mica（Tauri 亮开暗关） | 已修：主题切换同步窗口背景（`186b101e`） |
 
@@ -167,3 +167,43 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 沿用 18ab §8/§12.3：CI `gpui-shell-unix` 失败用例需下一次 run 的 artifact；
 真实签名 Release 需 updater 私钥与已发布 `latest-gpui.json`；macOS/Linux 安装/IME/
 读屏/托盘/前台归属需真机；`views/matrix.rs` 等死代码按项目规则只登记不删除。
+
+## 7. 2026-12-13 优化计划表续批
+
+> 触发：用户要求按上一轮对比报告的「需要修改/优化的计划表」做全面优化处理。
+> 本批只动 GPUI 壳、探针、门禁与文档；Tauri 壳与 core 契约未改。
+
+| 计划项 | 状态 | 落地/证据 |
+| --- | --- | --- |
+| P0-1 跨平台 CI | 🟡 本机可改部分已落地，远端待跑 | `ci.yml` 的 `gpui-shell-unix` 补 `libxkbcommon-x11-dev` / `libxcb-randr0-dev` / `libxcb-xkb-dev` / `libasound2-dev` / `libpulse-dev`（对齐 WSL 实编链路）。仍须推送后看 ubuntu-22.04 job；本机 WSL 未完成 vendored OpenSSL 配置，不能伪造绿。 |
+| P0-2 签名 Release / 应用内升级 | ⛔ 宿主边界 | 无私钥、无已发布签名 `latest-gpui.json`；清单解析/验签/失败路径单测保留。 |
+| P1 无障碍 | 🟡 Windows 动作链路已证，跨平台读屏未验 | 复选框补稳定 `accessibility_id("task-checkbox-<id>")`（UIA `AutomationId`）；确认弹层关闭归还焦点；UIA 探针按 `AutomationId` 查库。复验：20 个复选框、`focusable=True`、`action_ok=True`、`db_action=True`；`TogglePattern` 后 UIA `toggle_state=missing` 是目标任务完成后行被重排/虚拟化移出可见窗，**不是 action dispatch 未到壳层**（debug 日志有 `UPDATE todo_tasks SET done = 1`）。NVDA/VoiceOver/Orca 实机仍缺。 |
+| P1 测试扩容 | 🟡 纯逻辑已增，e2e 未做 | `pure_logic` 由 99 → **102 passed**（未分组插入/前驱、同步下次时间、相对提醒）；`ui_behavior` 4 例；无 Playwright 等价 e2e。 |
+| P1 UI P2 | 🟡 部分关闭 | 设置行高 44→68（89 处调用点同源）；确认弹层焦点归还。仍余「图标+标题+说明」卡片列结构、通用勾选框 18×18 视觉、61 处 placeholder faint、帮助/评论/项目编辑弹层动效。 |
+| P1 性能门禁 | ✅ 静态门禁入 CI | 新增 `perf-metrics/gpui-gate.mjs`：20k/50k/100k + 隐藏/唤醒 + 包体必须同时有 measured；阈值收紧为 20k ≤500ms、50k ≤600ms、p95 ≤2ms、WS 20k ≤110MB / 50k ≤150MB / 100k ≤180MB、隐藏 ≤120MB、唤醒 ≤100ms、exe ≤70MB、installer ≤20MB。CI `perf-gate` 已接；本机输出 `GPUI_GATE_OK（12 项）`。 |
+| P1 双壳偏好统一 | ⛔ 本批不做 | Tauri localStorage 与 GPUI `settings.json` 的迁移涉及产品语义（主题/字体/视图偏好）与双壳回归，另立项；当前按 18 计划 A7 登记差异。 |
+| P2 包体审计 | ⛔ 本批不做 | release 60,782,592 B；`strip=true`/`lto=thin`/`codegen-units=1` 已开，进一步压缩需单独 A/B，避免为体积牺牲首帧。 |
+| P2 残余 P2 决策 | 🟡 部分关闭 | 相对提醒、未分组拖拽/持久化、同步上次/下次、设置行高、焦点归还已关闭；单实例看门狗、DEV 播种 UI 仍登记；表头列对话框 Tauri 亦无，不算 GPUI 缺口。 |
+| P2 跨壳 UI 入口门禁 | ⛔ 本批不做 | `gpui-parity` 仍只比 core API；路由/菜单/按钮入口的静态清单需要单独设计，避免误报。 |
+| P2 Tauri 去留决策 | ⏳ 待产品决策 | 当前口径：GPUI Windows 主用；macOS/Linux 与签名升级闭环前保留 Tauri 作跨平台/回退。 |
+
+### 7.1 本批终验
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0（9.21s） |
+| `cargo fmt --check` | 退出码 0 |
+| `clippy --lib -- -D warnings` | 退出码 0（16.24s） |
+| `pure_logic` | **102 passed / 0 failed**（3.62s） |
+| `gpui-gate --gate` | `GPUI_GATE_OK（12 项）`：20k 275ms/92.8MB、50k 312.5ms/119.2MB、100k 155MB/0.4ms、p95 0.53ms、隐藏 91.8MB/46ms |
+| `gpui-parity` / `bridge-parity` / `audit-unbounded --gate` | 均退出码 0 |
+| UIA 探针（1k 数据集） | `checkboxes=20 focusable=True action_ok=True db_action=True`；目标行完成后从可见窗移出，UIA 状态不再可读 |
+| release | `target/release/orbit-gpui.exe` **60,782,592 B**（2026-12-13 14:03 重建） |
+
+### 7.2 仍未闭环（不宣称完成）
+
+- `gpui-shell-unix` 远端 CI 绿：需推送后看 artifact；本机 WSL 未完成 vendored OpenSSL 配置。
+- 签名 Release vN-1→vN、macOS/Linux 安装/IME/读屏/托盘/前台归属：宿主边界。
+- NVDA/VoiceOver/Orca 实机：Windows 只有 UIA 探针，不能代替读屏软件验收。
+- UI P2 的卡片列结构/勾选框视觉/placeholder/弹层动效：需整页视觉重构，另批。
+- 双壳偏好统一、包体压缩、跨壳 UI 入口门禁、Tauri 去留：登记，不在本批偷偷做。

@@ -25,6 +25,31 @@
 
 ## [Unreleased]
 
+### 优化：GPUI 对齐计划表落地（apps/desktop-gpui，2026-12-13）
+
+- **快速添加相对提醒**：新建抽屉有截止时间时补「截止当天 09:00 / 截止前 1h·30m·15m」
+  四档，同刻去重；`relative_reminder_options` 纯函数 + `pure_logic` 用例。
+- **未分组虚拟项拖拽**：未分组并入项目可见序列（默认最前），拖拽记录前驱项目 id 到
+  `settings.json.ungrouped_after`，重启恢复；插入下标/前驱计算抽
+  `logic::ungrouped_insert_index` / `ungrouped_predecessor` + 用例。
+- **标题栏同步时间**：同步配置加载后记录 `last_synced_at` / 自动间隔，tooltip 显示
+  「上次 / 下次」；成功同步后刷新；`logic::next_sync_at` 覆盖未开启/非法间隔。
+- **设置行高**：`ui/settings.rs` 行高 44→68（Argus 设置卡片档），89 处 `row_frame`
+  调用点同源；设置页截图目检无溢出。
+- **无障碍**：确认弹层关闭后把焦点归还打开前的触发钮/行（打开时记录
+  `window.focused`，下一帧恢复）；任务/表格复选框补稳定
+  `accessibility_id("task-checkbox-<id>")`（UIA AutomationId）；UIA 探针改为
+  轮询 + 按数值 id 查库，复验 `action_ok=True / db_action=True`。`toggle_state=missing`
+  是任务完成后行被重排移出可见窗，不是动作未到壳层。
+- **性能基线**：`perf-metrics/baselines.json#gpui.measured` 入账 20k/50k/100k、
+  隐藏/唤醒、exe/安装包实测，注明来源 18ac §5。
+- **性能门禁**：新增 `perf-metrics/gpui-gate.mjs`，20k/50k/100k + 隐藏/唤醒 + 包体
+  必须同时有 measured，阈值收紧到 20k ≤500ms、50k ≤600ms、p95 ≤2ms、WS
+  20k/50k/100k ≤110/150/180MB、隐藏 ≤120MB、唤醒 ≤100ms、exe ≤70MB、
+  installer ≤20MB；已接 CI `perf-gate`（本机 `GPUI_GATE_OK（12 项）`）。
+- **CI**：`gpui-shell-unix` 的 Linux 依赖补 `libxkbcommon-x11-dev` / `libxcb-randr0-dev` /
+  `libxcb-xkb-dev` / `libasound2-dev` / `libpulse-dev`（对齐 WSL 实编链路）。
+
 ### 修复与交付：GPUI 对标检查与第 28 轮收口（apps/desktop-gpui，2026-12-13）
 
 - **发版链（P0/P1）**：修复 Windows 安装包构建命令的相对路径被二次拼接（GPUI 发版必然
