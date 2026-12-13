@@ -2,6 +2,7 @@
 import { appInfo, signal, Text, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import {
+  Badge,
   Button,
   Checkbox,
   DropdownMenu,
@@ -12,6 +13,8 @@ import {
   Icon,
   IconButton,
   MiuixText,
+  NavigationRail,
+  NavigationRailItem,
   ScrollArea,
   SearchBar,
   Snackbar,
@@ -93,10 +96,10 @@ export function Titlebar() {
   );
 }
 
-function RailRow(props: {
+/** 项目/标签业务行：保留色点语义，几何与官方 NavigationRailItem（42 高 / 16 圆角）对齐。 */
+function DataRow(props: {
   label: string;
-  icon?: string;
-  dotColor?: string;
+  dotColor: string;
   selected: boolean;
   count?: number;
   onPress: () => void;
@@ -105,25 +108,22 @@ function RailRow(props: {
     <View
       class={
         props.selected
-          ? "h-[34px] shrink-0 flex-row items-center gap-[8px] px-[10px] rounded-[10px] bg-secondary"
-          : "h-[34px] shrink-0 flex-row items-center gap-[8px] px-[10px] rounded-[10px] active:bg-muted"
+          ? "h-[42px] w-full shrink-0 flex-row items-center gap-[14px] px-[14px] rounded-[16px] bg-secondary"
+          : "h-[42px] w-full shrink-0 flex-row items-center gap-[14px] px-[14px] rounded-[16px] active:bg-muted"
       }
       onPress={props.onPress}
     >
-      <If when={props.dotColor != null}>
+      <View class="w-[28px] h-[28px] shrink-0 items-center justify-center">
         <View
-          class="w-[8px] h-[8px] rounded-full"
+          class="w-[10px] h-[10px] rounded-full"
           style={{ backgroundColor: props.dotColor }}
         />
-      </If>
-      <If when={props.dotColor == null}>
-        <Icon name={props.icon as never} size="sm" />
-      </If>
+      </View>
       <Text
         class={
           props.selected
-            ? "flex-1 text-[13px] font-medium text-foreground"
-            : "flex-1 text-[13px] text-foreground"
+            ? "flex-1 min-w-0 text-[13px] font-medium text-foreground"
+            : "flex-1 min-w-0 text-[13px] text-foreground"
         }
       >
         {props.label}
@@ -137,7 +137,7 @@ function RailRow(props: {
 
 function SidebarSection(props: { title: string; action?: () => void; actionLabel?: string }) {
   return (
-    <View class="h-[26px] flex-row items-center justify-between px-[10px] pt-[8px]">
+    <View class="h-[26px] flex-row items-center justify-between px-[14px] pt-[8px]">
       <Text class="text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
       <If when={props.action != null}>
         <IconButton
@@ -151,86 +151,86 @@ function SidebarSection(props: { title: string; action?: () => void; actionLabel
   );
 }
 
-/** 184 宽侧栏（折叠 48 图标栏）：智能视图 + 项目 + 标签 + 设置入口。 */
+/**
+ * 官方 NavigationRail（docked Original 档，glass=false）：智能视图 + 项目/标签树 + 底部入口。
+ * 折叠态走库内 64 宽图标栏（胶囊行 + 小字标签）；项目/标签树是业务数据，不进导航目标集。
+ */
 export function Sidebar() {
   return (
-    <View
-      class={
-        sidebarCollapsed()
-          ? "w-[48px] h-full shrink-0 flex-col items-center bg-background border-r border-border"
-          : "w-[184px] h-full shrink-0 flex-col bg-background border-r border-border"
-      }
-    >
-      <If when={sidebarCollapsed()}>
-        <View class="w-full flex-1 items-center gap-[2px] py-[8px]">
-          <IconButton
-            icon="SidebarExpand"
-            size="sm"
-            glass={false}
-            accessibilityLabel="展开侧栏"
-            onPress={() => sidebarCollapsed.set(false)}
-          />
-          <Each of={NAV_ITEMS} key={(item) => item.key}>
-            {(item) => (
+    <NavigationRail
+      glass={false}
+      collapsedWidth={64}
+      collapsed={sidebarCollapsed()}
+      header={
+        <View class="w-full h-[40px] flex-row items-center gap-[8px]">
+          <If when={sidebarCollapsed()}>
+            <View class="flex-1 items-center">
               <IconButton
-                icon={item().icon as never}
+                icon="SidebarExpand"
                 size="sm"
                 glass={false}
-                accessibilityLabel={item().label}
-                onPress={() => selectView(item().key)}
+                accessibilityLabel="展开侧栏"
+                onPress={() => sidebarCollapsed.set(false)}
               />
-            )}
-          </Each>
-          <View class="flex-1" />
-          <IconButton
+            </View>
+          </If>
+          <If when={!sidebarCollapsed()}>
+            <View class="w-[22px] h-[22px] rounded-[7px] bg-primary items-center justify-center">
+              <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
+            </View>
+            <Text class="flex-1 text-[13px] font-semibold text-foreground">Orbit</Text>
+            <IconButton
+              icon="SidebarCollapse"
+              size="xs"
+              glass={false}
+              accessibilityLabel="折叠侧栏"
+              onPress={() => sidebarCollapsed.set(true)}
+            />
+          </If>
+        </View>
+      }
+      footer={
+        <View class="w-full flex-col gap-[4px] pt-[8px] border-t border-border">
+          <NavigationRailItem
+            label="统计"
             icon="DigitalStatistics"
-            size="sm"
-            glass={false}
-            accessibilityLabel="统计"
+            selected={view() === "stats"}
             onPress={() => selectView("stats")}
           />
-          <IconButton
+          <NavigationRailItem
+            label="回收站"
             icon="Delete"
-            size="sm"
-            glass={false}
-            accessibilityLabel="回收站"
+            selected={view() === "trash"}
             onPress={() => selectView("trash")}
           />
-          <IconButton
+          <NavigationRailItem
+            label="设置"
             icon="Settings"
-            size="sm"
-            glass={false}
-            accessibilityLabel="设置"
+            selected={view() === "settings"}
             onPress={() => selectView("settings")}
           />
         </View>
-      </If>
+      }
+    >
+      <Each of={NAV_ITEMS} key={(item) => item.key}>
+        {(item) => (
+          <NavigationRailItem
+            label={item().label}
+            icon={item().icon as never}
+            selected={view() === item().key}
+            badge={
+              counts()[item().countKey] > 0 ? (
+                <Badge variant="secondary" text={String(counts()[item().countKey])} />
+              ) : undefined
+            }
+            onPress={() => selectView(item().key)}
+          />
+        )}
+      </Each>
 
       <If when={!sidebarCollapsed()}>
-        <View class="w-full h-[40px] flex-row items-center px-[12px]">
-          <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">导航</Text>
-          <IconButton
-            icon="SidebarCollapse"
-            size="xs"
-            glass={false}
-            accessibilityLabel="折叠侧栏"
-            onPress={() => sidebarCollapsed.set(true)}
-          />
-        </View>
         <ScrollArea class="flex-1 min-h-0">
-          <View class="px-[8px] pb-[10px] flex-col gap-[2px]">
-            <Each of={NAV_ITEMS} key={(item) => item.key}>
-              {(item) => (
-                <RailRow
-                  label={item().label}
-                  icon={item().icon}
-                  selected={view() === item().key}
-                  count={counts()[item().countKey]}
-                  onPress={() => selectView(item().key)}
-                />
-              )}
-            </Each>
-
+          <View class="pb-[8px] flex-col gap-[2px]">
             <SidebarSection
               title="项目"
               actionLabel="新建项目"
@@ -238,7 +238,7 @@ export function Sidebar() {
             />
             <Each of={projects()} key={(project) => project.id}>
               {(project) => (
-                <RailRow
+                <DataRow
                   label={project().title}
                   dotColor={project().hex_color}
                   selected={view() === "project" && activeProjectId() === project().id}
@@ -255,7 +255,7 @@ export function Sidebar() {
             />
             <Each of={labels()} key={(label) => label.id}>
               {(label) => (
-                <RailRow
+                <DataRow
                   label={label().title}
                   dotColor={label().hex_color}
                   selected={view() === "label" && activeLabelId() === label().id}
@@ -265,29 +265,8 @@ export function Sidebar() {
             </Each>
           </View>
         </ScrollArea>
-
-        <View class="border-t border-border p-[8px] flex-col gap-[2px]">
-          <RailRow
-            label="统计"
-            icon="DigitalStatistics"
-            selected={view() === "stats"}
-            onPress={() => selectView("stats")}
-          />
-          <RailRow
-            label="回收站"
-            icon="Delete"
-            selected={view() === "trash"}
-            onPress={() => selectView("trash")}
-          />
-          <RailRow
-            label="设置"
-            icon="Settings"
-            selected={view() === "settings"}
-            onPress={() => selectView("settings")}
-          />
-        </View>
       </If>
-    </View>
+    </NavigationRail>
   );
 }
 
