@@ -18,6 +18,8 @@ pub fn render(s: &State, p: &Palette) -> El {
     let indices: std::rc::Rc<[usize]> = s.visible_task_indices_rc();
     let count = indices.len();
     let key_indices = indices.clone();
+    // 帧级时钟：可见行共用一次（截止文案已按快照预计算）。
+    let now = logic::now_ms();
     let rows = col()
         .key("table-rows")
         .w_full()
@@ -29,7 +31,7 @@ pub fn render(s: &State, p: &Palette) -> El {
             move |s: &State, i| {
                 std::borrow::Cow::Owned(format!("t-{}", s.task_refs[key_indices[i]].id))
             },
-            move |s: &State, i| table_row(s, indices[i], &palette),
+            move |s: &State, i| table_row(s, indices[i], &palette, now),
         )
         .virtual_rows_version(s.rows_gen)
         .on_visible_rows(|s: &mut State, range| {
@@ -285,11 +287,11 @@ fn head_cell(p: &Palette, label: &'static str, width: f32) -> El {
     )
 }
 
-fn table_row(s: &State, idx: usize, p: &Palette) -> El {
+fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let task = &s.task_refs[idx];
     let id = task.id;
-    let today = logic::local_today_zero();
-    let (due_text, overdue) = logic::due_label(task.due, today, logic::now_ms());
+    let due_text = &*task.due_text;
+    let overdue = task.due.is_some_and(|due| due < now);
     let project = task.project.and_then(|pid| s.project_of(pid));
     let selected = s.selected == Some(id);
     let done = task.done;

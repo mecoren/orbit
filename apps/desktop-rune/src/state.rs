@@ -1006,6 +1006,8 @@ pub struct State {
     base_gen: u64,
     /// 上次建基线行时的快照指纹：测试/外部直接替换 `snapshot` 时也能失效缓存。
     base_key: (usize, i64, i64, i64),
+    /// 基线行的「今日」口径（跨日强制重建 due_text）。
+    base_today: i64,
     pub task_refs: Vec<TaskRef>,
     pub rows: Vec<ListRow>,
     /// 行表代次：list/table 的 `virtual_rows_version` 用它跳过全行重键。
@@ -1326,6 +1328,7 @@ impl Default for State {
             base_refs: Vec::new(),
             base_gen: u64::MAX,
             base_key: (0, 0, 0, 0),
+            base_today: 0,
             task_refs: Vec::new(),
             rows: Vec::new(),
             rows_gen: 0,
@@ -1544,17 +1547,27 @@ impl State {
             self.base_key = key;
             self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         }
+        let today = logic::local_today_zero();
+        if self.base_today != today {
+            self.base_today = today;
+            self.base_gen = u64::MAX;
+        }
         if self.base_gen != self.snapshot_gen {
+            let now = logic::now_ms();
             self.base_refs = snapshot
                 .tasks
                 .iter()
                 .enumerate()
-                .map(|(i, t)| TaskRef::from_item(i, t))
+                .map(|(i, t)| {
+                    let mut task = TaskRef::from_item(i, t);
+                    task.due_text = logic::due_label(task.due, today, now).0.into();
+                    task.my_day_today = task.my_day == Some(today);
+                    task
+                })
                 .collect();
             self.base_gen = self.snapshot_gen;
         }
         let mut refs = self.base_refs.clone();
-        let today = logic::local_today_zero();
         // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
         // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
         if let Some((_, _, conditions)) = &self.active_filter {
