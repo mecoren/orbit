@@ -533,8 +533,12 @@ pub struct SettingsPage {
     /// 日历：core 节假日元数据（上次更新/失败次数/自动更新开关）。
     holiday: Option<orbit_core::api::holiday_api::HolidayMeta>,
     holiday_loaded: bool,
-    /// 已缓存节假日按年计数（设置页浏览 + 按年补写）。
+    /// 已缓存节假日按年计数（设置页浏览 + 按年补写；年份倒序）。
     holiday_years: Vec<(i32, usize)>,
+    /// 节假日逐日清单（list_holidays 原序；渲染时按年分组）。
+    holiday_rows: Vec<orbit_core::api::holiday_api::HolidayInfo>,
+    /// 展开的年份（默认最新年；同 Tauri `<details open={years[0]}>`）。
+    holiday_expanded_year: Option<i32>,
     /// 日历：内置节假日条目数（core 内置表，无网络）。
     holiday_builtin: usize,
     /// 日历：自选补写范围的起止年与进行中态（A19）。
@@ -750,6 +754,8 @@ impl SettingsPage {
             holiday_range_start: chrono::Datelike::year(&chrono::Local::now()).saturating_sub(1),
             holiday_range_end: chrono::Datelike::year(&chrono::Local::now()) + 1,
             holiday_range_busy: false,
+            holiday_rows: Vec::new(),
+            holiday_expanded_year: None,
             templates: Vec::new(),
             templates_loaded: false,
             notifications: Vec::new(),
@@ -865,6 +871,8 @@ impl SettingsPage {
         self.log_files.clear();
         self.holiday = None;
         self.holiday_years.clear();
+        self.holiday_rows.clear();
+        self.holiday_expanded_year = None;
         self.unused_attachments = None;
     }
 
@@ -996,18 +1004,23 @@ impl SettingsPage {
                         .map_err(|e| e.to_string())?;
                     let mut years: std::collections::BTreeMap<i32, usize> =
                         std::collections::BTreeMap::new();
-                    for row in rows {
+                    for row in &rows {
                         *years.entry(row.year).or_insert(0) += 1;
                     }
-                    Ok::<_, String>((meta, years))
+                    let years: Vec<(i32, usize)> = years.into_iter().rev().collect();
+                    Ok::<_, String>((meta, years, rows))
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
                 match loaded {
-                    Ok((meta, years)) => {
+                    Ok((meta, years, rows)) => {
                         this.holiday = Some(meta);
-                        this.holiday_years = years.into_iter().collect();
+                        this.holiday_years = years;
+                        this.holiday_rows = rows;
+                        // 默认展开最新年（与 Tauri 首个 `<details open>` 同口径）。
+                        this.holiday_expanded_year =
+                            this.holiday_years.first().map(|(year, _)| *year);
                     }
                     Err(error) => {
                         this.holiday_loaded = false;
@@ -4450,10 +4463,22 @@ impl SettingsPage {
                 false,
             ))
             .child(info_row(p, "更新时机", SharedString::from(next_due), true));
+        let holiday_rows = self.holiday_rows.clone();
         for (year, count) in self.holiday_years.clone() {
+            let expanded = self.holiday_expanded_year == Some(year);
             card = card.child(
                 row_frame(p, false)
-                    .child(label_cell(p, format!("{year} 年缓存")))
+                    .id(("holiday-year", year as usize))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.holiday_expanded_year = if this.holiday_expanded_year == Some(year) {
+                            None
+                        } else {
+                            Some(year)
+                        };
+                        cx.notify();
+                    }))
+                    .child(label_cell(p, format!("{year} 年（{count} 条）")))
                     .child(
                         div()
                             .flex_1()
@@ -4461,12 +4486,6 @@ impl SettingsPage {
                             .items_center()
                             .justify_end()
                             .gap(px(SPACE_SM))
-                            .child(
-                                div()
-                                    .text_size(crate::theme::font(FONT_XS))
-                                    .text_color(p.muted)
-                                    .child(format!("{count} 天")),
-                            )
                             .child(
                                 widgets::button_small(
                                     p,
@@ -4476,12 +4495,33 @@ impl SettingsPage {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _: &ClickEvent, _window, cx| {
+                                        cx.stop_propagation();
                                         this.fetch_holiday_year_now(year, cx)
                                     },
                                 )),
-                            ),
+                            )
+                            .child(widgets::glyph(
+                                if expanded {
+                                    widgets::icons::CHEVRON_UP
+                                } else {
+                                    widgets::icons::CHEVRON_DOWN
+                                },
+                                12.,
+                            )),
                     ),
             );
+            if expanded {
+                let mut days = div()
+                    .flex()
+                    .flex_col()
+                    .px(px(SPACE_XL))
+                    .pb(px(SPACE_MD))
+                    .gap(px(SPACE_XXS));
+                for item in holiday_rows.iter().filter(|row| row.year == year) {
+                    days = days.child(holiday_item_row(p, item));
+                }
+                card = card.child(days);
+            }
         }
         let now_year = {
             use chrono::Datelike as _;
@@ -10284,6 +10324,46 @@ fn conflict_value_text(value: &serde_json::Value) -> String {
 }
 
 /// 字节数 → 人类可读（备份列表用）。
+/// 节假日逐日行：M月D日 + 休/班徽标 + 名称（Tauri `calendar-section` `<li>` 1:1）。
+fn holiday_item_row(p: &Palette, item: &orbit_core::api::holiday_api::HolidayInfo) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_SM))
+        .h(px(24.))
+        .child(
+            div()
+                .w(px(56.))
+                .flex_shrink_0()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.muted)
+                .child(crate::logic::holiday_md_label(&item.date)),
+        )
+        .child(
+            div()
+                .size(px(16.))
+                .flex_shrink_0()
+                .rounded(px(3.))
+                .bg(if item.is_holiday { p.accent } else { p.warn })
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(crate::theme::font(10.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.on_accent)
+                .child(if item.is_holiday { "休" } else { "班" }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.ink)
+                .child(item.name.clone()),
+        )
+}
+
 fn format_bytes(bytes: i64) -> String {
     const KB: f64 = 1024.;
     const MB: f64 = KB * 1024.;

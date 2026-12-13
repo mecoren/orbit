@@ -1971,3 +1971,20 @@ pub fn conflict_payload_broken(loser: &str, winner: &str) -> bool {
     };
     !is_object(loser) || !is_object(winner)
 }
+
+/// 节假日行日期标签：`YYYY-MM-DD` → `M月D日`（年份由分组头承载）。
+///
+/// 与 Tauri `calendar-cache-format.ts::holidayMdLabel` 逐字同口径：脏串原样返回。
+pub fn holiday_md_label(date: &str) -> String {
+    let parts: Vec<&str> = date.split('-').collect();
+    if parts.len() != 3 {
+        return date.to_string();
+    }
+    let (Ok(month), Ok(day)) = (parts[1].parse::<u32>(), parts[2].parse::<u32>()) else {
+        return date.to_string();
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return date.to_string();
+    }
+    format!("{month}月{day}日")
+}

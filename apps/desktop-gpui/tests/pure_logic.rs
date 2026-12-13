@@ -2233,3 +2233,12 @@ fn wheel_leading_and_trailing_throttle() {
     assert_eq!(idle.input(10., at(1)), Outcome::Step(0));
     assert_eq!(idle.flush(at(500)), 0);
 }
+
+#[test]
+fn holiday_md_label_matches_tauri() {
+    assert_eq!(logic::holiday_md_label("2026-02-17"), "2月17日");
+    assert_eq!(logic::holiday_md_label("2026-10-01"), "10月1日");
+    // 脏串原样返回（不 panic、不猜）。
+    assert_eq!(logic::holiday_md_label("bad"), "bad");
+    assert_eq!(logic::holiday_md_label("2026-13-01"), "2026-13-01");
+}
