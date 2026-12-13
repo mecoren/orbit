@@ -1320,3 +1320,97 @@ P2 17）、性能 20 项（P0 4 / P1 6 / P2 10）。本轮关闭如下；未关�
 **收口结论（R10）**：R10-O 1–7 全部有证据；上游升级到 `ea50a8f`（升级时最新），
 P0（性能 4 项 + 发版 1 项）全部关闭；P1 关闭 6 项、部分 3 项，其余与 P2 长尾按
 §20.4/§20.6 登记。R9.5 两项（跨 section 指示条、TaskRef 去克隆）均已关闭。
+
+## 21. R11：功能 P1 清零与壳层原语对齐（2026-12-13）
+
+触发：用户再次要求「全程 rune + Rune Kit、使用当前最新版本技术栈、以 Argus 为唯一
+1:1 基准、功能与发版流程全面看齐 Tauri、分阶段提交并交付可投产版本」。R10 收口后
+§20.4/§20.6 的剩余项是本轮差距源。
+
+Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 0；
+`cargo test --lib` 只增不减（R10 82 → ≥87）；上游 rev 取当日最新；`rune-parity`
+退出码 0；release 可出帧且 20k/50k 不回归；每批独立 commit。
+
+### 21.1 上游追新（R11-1，提交 `7c87807`）
+
+`dev` HEAD 由 `ea50a8f` 前进到 `a75c68a`（17 个提交）：DX12 SIMD32 未淡化紧凑字形、
+`image_fast`、缓存 backdrop filter；memo/虚拟列表热标签预算与虚拟行 memo 隔离；
+PoseOnly/`.pin()` remount；a11y 布局节奏与 WinEvents 去抖。全部为可选特性/性能改进，
+无破坏性 API 面——`cargo check --all-targets` 0 零适配；Cargo.lock 的
+rune/rune-kit/winit/sctk-adwaita/parley_engine/wgpu-hal/naga 七个 git source 同 rev 更新。
+
+### 21.2 功能 P1 批（R11-2，提交 `5ddd099`）
+
+| 审计项 | 落点 |
+| --- | --- |
+| R-09 状态筛选多选 | `status_filter` 改位集（1 待办 / 2 进行中 / 4 已完成）；「未完成」= 3 派生档；三项全选归零等同全部；`rune::PopupMenu` 回调改完原地重开菜单实现连选；`logic::status_bit` 与 core `status_in` 派生谓词同口径（done 兼容标志与 status） |
+| R-03 同步配置 | 表单补定时同步开关 / 五档间隔（10/30/60/120/360 分钟）/ 修改后立即同步（含说明文案）/ 请求超时输入（clamp 5–300，非法回落 30）；`service::save_sync_form` 直写 `is_auto_sync/sync_interval/sync_on_change/timeout` 不再保留旧值 |
+| R-04 新建抽屉 | 补状态三档 / 开始日期（输入 + 日期选择器 `DateTarget::CreateStart`）/ 预计时长（分钟）/ 单条提醒（六档菜单 + 持续开关，`create_reminder_full`）；视图默认：今日→今天 18:00、近 7 天→下周一 18:00、我的一天→打标、日历页→选中日为开始；模板菜单改 prefill 抽屉 |
+| R-05 看板空态 | 空态卡补「新建任务」主色按钮 |
+| R-06 分诊动作集 | 明天到期 / 清日期（字段修正不出队）/ 优先级循环（无→高→紧急）/ 撤销栈；`TriageUndo` 记录原位置、归属动作撤销原样插回并回退计数；删除写 `last_deleted` 走底部撤销提示同通道 |
+| R-07 项目回顾 | 回顾中心「开始回顾」→ 按项目（含 parent_uuid 链后代）归集三步向导；完成时 `finish_weekly_review` 标记 `review_last_at` |
+| R-08 今日条 | `logic::today_load/capacity_status/format_minutes_short/capacity_hint` 与 Tauri `capacity.ts` 同措辞；今日条渲染于动作行下方（达成数 + 已排/预算三档着色 + 预算输入即时生效、退出落 `rune_settings.json`） |
+| 原语 | `widgets::toggle` 沉淀（设置/新建抽屉共用） |
+
+测试 82 → 87（status_bit 三档与未知回落、同步间隔档位映射、今日聚合、容量三档与
+文案、预算解析）。
+
+### 21.3 撤销与壳层批（R11-3/R11-4，提交 `f845c74` / `5f25511`）
+
+- **字段级撤销**（R-10）：`FieldUndo` 六类（due/start/priority/done/favorite/my_day），
+  30 条 LIFO 有界（`// bounded:` 标记）；各写路径记录旧值、撤销原样写回；完成态回滚
+  走 `update_todo_task` 直写（不触发重复引擎派生）；Ctrl+Z 优先字段栈、栈空再删除。
+  测试 87 → 88（栈上限与丢最旧）。
+- **输入框统一**（P1-4）：标签编辑 / 筛选器 / 同步表单 8 处 `.plain()` 去掉，统一
+  kit boxed field（内距与聚焦描边一致）；页头搜索/命令面板保留 plain 内嵌语义。
+- **开关**（P1-5）：对齐 Argus geometry——26px「开/关」文案 + 40×20 轨道 +
+  拇指关闭 12×12、开启 17×14，开启态 hover 提亮。group hover 尺寸增强（12→14）
+  需 group size 动画，登记 §21.4。
+- **弹层退场**（P1-9）：全部模态/抽屉收进一个常驻宿主；关闭时 `child_exit` 播
+  167ms 逆进场（scale .96 + 淡出），宿主无填充、未开弹层时点击穿透。
+- **P2 小项**：设置标签列 180→132（5 处）、键帽四边 1px + 底边 2px（Argus keycap）。
+
+### 21.4 R11 登记未做（不静默）
+
+| 项 | 原因/后续 |
+| --- | --- |
+| 全站 overlay 滚动条原语 | 清单/表格已有自绘 4px 拇指；设置/日历/详情/弹层长列表暂无拇指。需抽「可见窗几何 + 10px 槽/4px 拇指 + 拖拽」原语铺全站（§20.6 原说明不变）。 |
+| 开关 hover 尺寸增强 | Argus 拇指 group hover 12→14、active 17×14；Rune 无 group size 动画，终态已精确、hover 中间档缺失。 |
+| 表头 px4 / 详情 ≤45% 上限 / Toast 卡几何 5s / 菜单描边二次 alpha / control_edge 余数公式 / rail 全项目 / status 徽标负边距 / 品牌图标 | P2 长尾逐项沿用 §20.4/§20.6 登记，需与 Argus 源码逐行对表后统一改，避免单点漂移。 |
+| 图标一次性动效（F18） | 需 hover 触发的单次动画原语；Rune 现无组动画，登记。 |
+| 同步状态徽标阶段文案/进度/取消 | R-02 已做入口与一键同步；阶段事件流接线属长尾（rune-parity 已登记）。 |
+| resize 键盘操作（P2-20） | 系统 Alt+Space 菜单可用；自绘 resize 键盘操作未做。 |
+| macOS/Linux 安装 smoke（R-28） | 本机仅 Windows；打包/签名/上传链已备（§20.4 R-28 口径不变）。 |
+| 功能 P2-R-11..R-24 | 见 §20.4.2 登记（自定义主题/悬浮预览/批量扩展/回收站撤销/最近命令/空态新建/上级候选/冷静期/星期分布/关于技术栈/冲突角标/年视图农历/快捷键文案）。 |
+
+### 21.5 R11 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets` | 0（零新增警告；仅既有 `anyhow` 未用依赖 manifest 提示） |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **88 passed / 0 failed**（R10 82 → +6；×2 复跑） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（功能 112 项、白名单 47+9；流程 20 项全 ok） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0（`field_undo` 30 条 LIFO 已带 `// bounded:`） |
+| release 构建 | `cargo build --release --features tooling --offline` 0；`orbit-rune.exe` **79,663,104 B**（2026-12-13 13:01） |
+| 20k 首帧 | **109.14 / 67.95 ms**（852 instances；R10 中位 103.09 同档，≤400ms） |
+| 50k 首帧 | **413.68 ms** 冷 I/O / **217.36 ms** 暖机（857 instances；≤400ms） |
+| 50k 滚动 | 157 帧（50 次滚轮）；p50 **0.218 ms**、p95 **0.374 ms**、p99 1.725 ms；over budget 1/156（首个启动帧）；at-rest forced p50 0.151 / p95 **0.247 ms**；1389 layout nodes / 625 glyphs |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r11-list.png`（今日条）、`r11-settings.png`（同步开关/间隔/超时）、`r11-create.png`（状态/开始/时长/提醒）、`r11-20k*.png`、`r11-50k*.png`、`r11-50k-scroll*.png` |
+
+### 21.6 构建口径与复采命令
+
+- **本机 release**：`cargo build --release --features tooling --offline`
+  （`TEMP`/`TMP` 指到 `target/tmp` 防 LNK1104；vendored OpenSSL 首次编译约 10–15 分钟，
+  复用 cargo 缓存后增量只重编 `orbit-rune`）。CI/release.yml 按 vendored 构建，
+  不走本机环境变量。
+- **截图/性能**：
+  `ORBIT_DATA_DIR=<临时目录> target/release/orbit-rune.exe --snap <png> --settle`
+  单帧；交互页用 `--script <json> --at <秒>` 先切页面/开弹层再落帧
+  （脚本格式 `[{"t":0.5,"type":"key","name":"n","cmd":true}]`，`tap` 按元素 key 点击）。
+  `--snap` 的 stdout 给首帧/帧耗时/instances 统计。
+- **数据夹具**：`cargo run --example seed_demo -- --dir <临时目录> --count 20000 --reset`
+  （50k 同；不写生产库）。
+
+
