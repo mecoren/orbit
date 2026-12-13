@@ -66,7 +66,7 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 | P0 可行性 | nsh CLI + `nsh-windows-host.exe` 就位；hello-world `nsh run` 出窗 | `nsh test hello` + `nsh run hello` 截图 | 已完成 |
 | P1 骨架与数据桥 | ✅ 完成：mixed 骨架；`OrbitCore.request` 35 条路由（boot/unlock/快照/任务/子任务/评论/项目/标签/回收站/搜索/统计）；标题栏+侧栏+列表+详情 | `nsh check` 0；`nsh test` 首屏+CRUD 通过 | 完成（2026-12-13） |
 | P2 核心交互 | ✅ 完成：列表分组/勾选完成/新建/详情编辑（项目/截止/优先级/标签/描述/子任务/评论）/删除撤销/搜索/快速添加/我的一天/收藏/项目与标签筛选/侧栏折叠/响应式详情 | `nsh test` 6 用例全绿（boot / create / quick-add / layout / project / 改标题） | 完成（2026-12-13） |
-| P3 视图面 | ✅ 本批：表格/看板/日历/四象限/统计/回收站/设置页；同步/备份/提醒调度未接 | `nsh test` 视图切换冒烟；`nsh check` 0 | 完成（2026-12-13） |
+| P3 视图面 | ✅ 表格/看板/日历/四象限/统计（aggregate 热力图）/回收站/设置页；提醒编辑+20s 轮询、同步/备份、导入导出、附件、托盘/通知已接（2026-12-13 第二批） | `nsh test` 12/12；`nsh check` 0；`nsh-parity` 0 | 完成（2026-12-13） |
 | P4 打包与流程 | ✅ 完成：`sync-version --check`、`package-windows`、`smoke-packaged`；Windows 产物 `Orbit.exe` + `Orbit.zip` + `.iss`（未装 Inno Setup） | 产物启动冒烟 `ORBIT_NSH_SMOKE_OK`；版本一致性 `NSH_VERSION_OK 0.1.4` | 完成（2026-12-13） |
 
 > 说明：本文件是唯一状态源；每阶段完成后回写「已完成 + 验证命令输出摘要」，未完成项
@@ -89,27 +89,41 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 
 ---
 
-## 4. 数据桥路由（P1 落地清单）
+## 4. 数据桥路由
 
-`POST`（JSON-in/JSON-out）路由，全部转发 `orbit-core`（35 条）：
+`POST`（JSON-in/JSON-out）路由，全部转发 `orbit-core`（单一分派
+`ext/orbit-native/src/service.rs`；新增路由必须同步本节与 `nsh-parity` 白名单）：
 
-- `boot` / `unlock` / `snapshot` / `app.info`
-- `task.create` / `task.update` / `task.complete` / `task.uncomplete` / `task.delete` /
+- 启动/快照：`boot` / `unlock` / `snapshot` / `app.info`
+- 任务：`task.create` / `task.update` / `task.complete` / `task.uncomplete` / `task.delete` /
   `task.get` / `task.detail` / `task.duplicate` / `task.position` / `task.list`
-- `subtask.create` / `subtask.update` / `subtask.toggle` / `subtask.delete` / `subtask.promote`
-- `comment.create` / `comment.delete`
-- `project.create` / `project.update` / `project.delete`
-- `label.create` / `label.update` / `label.delete` / `task.label.add` / `task.label.remove`
-- `trash.list` / `trash.restore` / `trash.purge` / `trash.empty`
-- `search` / `stats.aggregate`
+- 子任务：`subtask.create` / `subtask.update` / `subtask.toggle` / `subtask.delete` / `subtask.promote`
+- 评论：`comment.create` / `comment.delete`
+- 提醒：`reminder.create` / `reminder.delete` / `reminder.poll` / `reminder.snooze`
+- 附件：`attachment.add` / `attachment.remove` / `attachment.read` / `task.attachments`
+- 项目/标签：`project.create` / `project.update` / `project.delete` /
+  `label.create` / `label.update` / `label.delete` / `task.label.add` / `task.label.remove`
+- 模板/筛选器：`template.create` / `template.update` / `template.delete` /
+  `filter.create` / `filter.update` / `filter.delete`
+- 回收站/搜索/统计：`trash.list` / `trash.restore` / `trash.purge` / `trash.empty` /
+  `search` / `stats.aggregate`
+- 同步：`sync.crypto.status` / `sync.crypto.init` / `sync.crypto.unlock` /
+  `sync.config.get` / `sync.config.save` / `sync.test` / `sync.now` / `sync.history` /
+  `sync.disconnect`
+- 备份：`backup.list` / `backup.prefs.get` / `backup.prefs.save` / `backup.create` /
+  `backup.preview` / `backup.restore` / `backup.delete`
+- 导入导出：`import.csv.preview` / `import.csv.start` / `import.csv.status` /
+  `import.csv.cancel` / `import.csv.drop` / `export.ics` / `export.plaintext`
+- 通知：`notification.list` / `notification.clear`
 
 ---
 
 ## 5. 与 Tauri 功能面对照
 
 逐项状态与证据见 §9.1（本表不再维护第二份，避免两处漂移）。一句话：
-任务/子任务/评论/标签/项目的读写与列表/表格/看板/日历/四象限/统计/回收站/设置
-已接；提醒（编辑与调度）、附件、导入导出、同步/备份、系统集成、更新链未接。
+任务/子任务/评论/提醒/附件/标签/项目/模板/筛选器的读写与列表/表格/看板/日历/
+四象限/统计/回收站/设置、同步/备份、导入导出、托盘/通知已接；更新链的应用内安装
+与全局快捷键/单实例/自启动、农历节假日、KeyMismatch/rekey 仍未接（§9.1 ◐/⛔）。
 
 ---
 
@@ -150,14 +164,14 @@ node scripts/nsh-sync-version.mjs
 
 | 项 | 证据 |
 | --- | --- |
-| 类型检查 | `nsh check apps/desktop-nsh` → `✓ checked orbit-native`、`✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0 |
-| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（临时 `ORBIT_DATA_DIR`）→ `6 tests: 6 passed, 0 failed (15.5s)`：boot / 新建任务（core 落库 + 详情 + 全部任务列表可见）/ 快速添加（今天视图自动带截止）/ 布局切换（看板→列表）/ 侧栏新建项目 / 详情改标题 |
-| 数据库 | 首屏真实读取 `orbit.db`（迁移种子「收件箱」），侧栏角标 1/1 与 core 写入一致 |
+| 类型检查 | `nsh check apps/desktop-nsh` → `✓ checked orbit-native`、`✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0（本批两轮复跑均 0） |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（临时 `ORBIT_DATA_DIR`）→ `12 tests: 12 passed, 0 failed (35.0s)`：boot / 新建任务 / 快速添加 / 布局切换 / 侧栏新建项目 / 详情改标题 + **持续提醒** / **模板创建+套用** / **ICS 导出** / **WebDAV 同步配置保存** / **统计仪表盘** / **同步加密+本地备份**（同一轮 12/12 复跑两次） |
+| 数据库 | 首屏真实读取临时 `orbit.db`（迁移种子「收件箱」），侧栏角标与 core 写入一致；**直接跑 `nsh test` 不设 `ORBIT_DATA_DIR` 会命中本机旧 dev 库的基线校验差异**（预期：脚本已固定临时目录） |
 | 响应式 | <760pt 时详情整屏替换列表（移动/窄窗）；≥760pt 右侧 348 详情面板 |
-| 打包 | `nsh package apps/desktop-nsh --target windows` → `✓ built the release runner for Windows (25m 42s)` / `✓ packaged .nsh\out\Orbit and .nsh\out\Orbit.zip`；产物含 `Orbit.exe`、`nsh/bundle.nshc`、`nsh/app.json`、`nsh/icon.ico`、`Orbit.iss` |
-| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK pid=35652`（临时数据目录启动 8s 存活） |
-| 重打包 | `node apps/desktop-nsh/scripts/package-windows.mjs`（TSX 改动后）→ runner 缓存命中 `3.3s`、`✓ packaged`；版本门禁先跑 `NSH_VERSION_OK 0.1.4` |
-| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK 0.1.4` |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK`：功能段两侧共 67 项、Tauri 独有 92（白名单 92，每条写明 NSH 覆盖方式）、NSH 独有 8（白名单 8）；流程段 12 项全 ok |
+| 打包 | `nsh package apps/desktop-nsh --target windows` → `✓ built the release runner for Windows` / `✓ packaged .nsh\out\Orbit and .nsh\out\Orbit.zip`；产物含 `Orbit.exe`、`nsh/bundle.nshc`、`nsh/app.json`、`nsh/icon.ico`、`Orbit.iss`（2026-12-13 首包 25m 42s，缓存后 3.3s） |
+| 产物冒烟 | `node apps/desktop-nsh/scripts/smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK`（临时数据目录启动 8s 存活） |
+| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK 0.1.4`；`node scripts/bump-version.mjs --check` 已含 `nsh.json`（八处清单） |
 | 说明 | 本轮宿主为锁屏会话，无法做真窗口截图；视觉验收改用无头首屏文本/布局断言 + 打包进程冒烟，真机截图待解锁后补采 |
 
 
@@ -173,43 +187,61 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 | 域 | Tauri 能力 | NSH 状态 | 证据 / 缺口 |
 | --- | --- | --- | --- |
 | 壳层 | 自绘标题栏 48、侧栏 184/48、窗口控制、Mica | ✅ 布局 + 隐藏系统标题栏 + `TitleBar` 让位 caption | 无 Mica（Win32 后端不提供），背景为主题实色 |
-| 壳层 | 全局快捷键 / 托盘 / 单实例 / 自启动 | ⛔ | nsh/desktop 有 tray/shortcut/singleInstance 能力，本批未接 |
+| 壳层 | 全局快捷键 / 托盘 / 单实例 / 自启动 | ◐ | 托盘（显示/新建/退出）已接 `Tray.set`；全局快捷键/单实例/自启动未接 |
 | 任务 | 任务 CRUD、完成引擎（重复推进） | ✅ | `task.create/update/complete/uncomplete/delete/duplicate/position` |
 | 任务 | 子任务树、评论、标签关联、收藏、我的一天 | ✅ | 详情面板读写；`subtask.*`/`comment.*`/`task.label.*` |
-| 任务 | 提醒（多档/持续/到期调度） | ◐ 只读投影 | `snapshot.taskReminders` 已携带；无提醒编辑 UI 与后台调度 |
-| 任务 | 重复规则编辑（weekly/monthly/end） | ◐ 引擎已接 | 完成时由 core 推进下一实例；无规则编辑弹层 |
-| 任务 | 附件（内容寻址/预览/粘贴） | ⛔ | 本批未接 `asset_*` |
-| 任务 | 模板 / 保存筛选器 | ◐ 只读 | 快照已加载；无管理 UI |
+| 任务 | 提醒（多档/持续/到期调度） | ✅ | 详情/新建可编辑（含持续提醒）、删除；20s 轮询 `list_due_reminders → advance_fired_reminder` + 系统通知 + 通知历史；推迟仅 core 路由未接 UI |
+| 任务 | 重复规则编辑（weekly/monthly/end） | ◐ | 详情可切每天/每周/每月/每年并写回引擎；结束条件（次数/日期）编辑未接 |
+| 任务 | 附件（内容寻址/预览/粘贴） | ◐ | 添加（Picker 字节→内容寻址）/列表/删除/读取已接；图片内联预览与粘贴未接 |
+| 任务 | 模板 / 保存筛选器 | ✅ | 设置页模板 CRUD + 套用（标题/优先级/截止偏移/子任务）、筛选器 7 键编辑 + 页头套用 |
 | 视图 | 列表（分组/排序/搜索/快速添加） | ✅ | 分组逾期/今天/之后/无日期；内存搜索；快速添加 |
 | 视图 | 表格 / 看板 / 日历 / 四象限 | ✅ 首版 | 表格四列；看板按状态三列；日历月网格；四象限 2×2 |
-| 视图 | 统计仪表盘 / 热力图 | ◐ 基础 | 计数卡 + 完成率；未接 `stats.aggregate` 年度图 |
+| 视图 | 统计仪表盘 / 热力图 | ✅ | `stats.aggregate` 单次往返：年度热力图 + 可用年份切换 + 连续完成 + 项目/优先级/星期分布 |
 | 视图 | 回收站（保留期/恢复/彻底删除/清空） | ✅ | `trash.list/restore/purge/empty` + 删除撤销轻提示 |
-| 项目 | 项目创建/归档/删除/颜色/父子文件夹 | ◐ 创建/颜色 | 快照含父子关系；归档/删除/拖拽 UI 未接 |
-| 标签 | 标签创建/改名/删除/应用到任务 | ◐ 应用到任务 | 详情可勾选挂载；无标签管理页 |
+| 项目 | 项目创建/归档/删除/颜色/父子文件夹 | ✅ | 创建/编辑（标题+颜色）/归档/恢复/删除；父子拖拽未接 |
+| 标签 | 标签创建/改名/删除/应用到任务 | ✅ | 设置页改名/改色/删除 + 详情挂载 |
 | 主密码 | 加密库解锁 | ✅ | 启动检测 `master_auth.json` → 解锁页 → SQLCipher |
-| 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | ⛔ | core API 已具备，本批未接 UI/调度 |
-| 导入导出 | CSV / ICS / 明文导出 | ⛔ | 本批未接 |
-| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ◐ 数据目录/关于/折叠/已完成 | 字号/字重/强调色/主题切换未接 |
-| 系统 | 通知/通知历史/角标/小组件 | ⛔ | nsh 通知能力未接线 |
-| 更新 | 应用内检查更新 / 签名更新链 | ⛔ | nsh/updater 需独立发布通道，本批只交付可打包产物 |
+| 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | ◐ | 同步：配置/加密会话/测试连接/立即同步/历史/断开；备份：导出（本地/云端副本）/列表/预览/恢复/删除/偏好。KeyMismatch/rekey/云端备份列表/后台调度未接 |
+| 导入导出 | CSV / ICS / 明文导出 | ✅ | CSV/ICS 预览（4 预设）+ 可取消导入作业；ICS / 明文 JSON / 明文 CSV 导出落 `<数据目录>/exports/` |
+| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ✅ | 主题（系统/浅/深）/通知/同步/备份/数据/模板/筛选器/标签/项目/关于与更新；字号/字重/强调色未接 |
+| 系统 | 通知/通知历史/角标/小组件 | ◐ | 系统通知（授权开关）+ 通知历史 + 托盘已接；角标/小组件未接 |
+| 更新 | 应用内检查更新 / 签名更新链 | ◐ | `latest-nsh.json` 发布链与 release 作业已接、关于页有「检查更新」；应用内安装待 `updater.publicKey` + `NSH_UPDATER_SECRET` |
 
 ### 9.2 发版流程对照
 
 | 环节 | Tauri 口径 | NSH 状态 |
 | --- | --- | --- |
-| 版本单一真源 | `apps/desktop/package.json` + `pnpm bump` 六处清单 | ✅ `scripts/sync-version.mjs`（`--check` 可门禁） |
+| 版本单一真源 | `apps/desktop/package.json` + `pnpm bump` 八处清单 | ✅ `scripts/sync-version.mjs`（`--check` 可门禁） |
 | 更新日志 | `CHANGELOG.md` + `models/changelog/data.rs` | ✅ CHANGELOG 已补；应用内日志/关于页读取 core 同源数据（未单独接关于页日志 UI） |
-| 构建校验 | typecheck/vitest/e2e/cargo/内存门禁 | ◐ `nsh check` + `nsh test` 已绿；未纳入 CI job |
+| 构建校验 | typecheck/vitest/e2e/cargo/内存门禁 | ✅ `nsh check` + `nsh test` 入 CI `nsh-shell` job；`nsh-parity` 入 perf-gate（功能差集 + 流程门禁） |
 | 多平台打包 | Tauri bundle（NSIS/dmg/AppImage） | ◐ `nsh package --target windows`；macOS/Linux 需对应宿主 |
 | 安装器 | NSIS 签名 + 升级替换 | ◐ nsh 生成 Inno Setup 脚本（本机未装 Inno Setup 时只出目录/zip） |
-| 发布/灰度/回滚 | GitHub Release + `latest.json` + 签名 | ⛔ 未接（nsh 0.9 updater 需另建通道） |
-| 对齐报告 | 定期输出功能/流程差集 | ✅ 本节；后续批次更新状态 |
+| 发布/灰度/回滚 | GitHub Release + `latest.json` + 签名 | ◐ release.yml `nsh-windows` + `publish-nsh-manifest`（latest-nsh.json，不覆盖 Tauri 清单）+ docs/08 回滚口径；应用内安装待密钥 |
+| 对齐报告 | 定期输出功能/流程差集 | ✅ `node perf-metrics/nsh-parity.mjs --report`（CI perf-gate + artifact）；本节随批次回写 |
 
 ### 9.3 结论
 
-- 本批已交付「可运行、可写入真实 orbit-core 数据、可无头回归」的桌面壳首版；
-  **不宣称功能全对齐**——§9.1 的 ◐/⛔ 项即差距清单。
+- 本批在首版基础上补齐提醒/管理面/同步备份/导入导出/附件/统计/系统集成八域，
+  无头用例 10/10、`nsh check` 0、`nsh-parity` 功能+流程门禁全绿；
+  **仍不宣称功能全对齐**——§9.1 的 ◐/⛔ 项即差距清单。
 - 视觉表面按 nsh-miuix 设计语言（用户口径），与 Argus 原版存在有意的控件/色板差异；
   布局几何（标题栏/侧栏/详情/行高/字号）按 §3 对齐。
-- 后续优先级：提醒编辑与调度 → 同步/备份设置页 → 标签/项目/模板/筛选器管理 →
-  附件与导入导出 → 托盘/通知/更新链 → CI 门禁。
+- 后续优先级（2026-12-13 复核后剩余）：KeyMismatch/rekey 恢复面 → 云端备份列表 →
+  附件图片预览/粘贴 → 全局快捷键/单实例/自启动 → 农历节假日 → `updater.publicKey` +
+  `NSH_UPDATER_SECRET` 激活应用内更新 → macOS/Linux 打包宿主。
+
+---
+
+## 10. 对标与验证入口（2026-12-13 本批）
+
+- **功能/流程对标**：`node perf-metrics/nsh-parity.mjs --report nsh-parity-report.md`
+  —— Tauri 命令层 vs NSH ext 的 `module_api::fn` 差集（单侧能力必须白名单写明覆盖理由），
+  外加版本清单 / release 作业 / 清单单点合成 / 打包脚本 / CI 对标五项流程门禁；
+  已接入 `.github/workflows/ci.yml` 的 perf-gate，报告进 Job Summary 与 artifact。
+- **类型/构建**：`nsh check apps/desktop-nsh`（含 ext crate 的 `cargo check`）。
+- **无头回归**：`node apps/desktop-nsh/scripts/test.mjs`（每次全新临时数据目录）。
+- **打包冒烟**：`node apps/desktop-nsh/scripts/package-windows.mjs` 后
+  `node apps/desktop-nsh/scripts/smoke-packaged.mjs`。
+- **发版**：`node apps/desktop-nsh/scripts/sync-version.mjs --check` 与
+  `node scripts/bump-version.mjs --check` 同源；release.yml 的 `nsh-windows` /
+  `publish-nsh-manifest` 作业见 `docs/08` §3.4「NSH 独立更新通道」。
