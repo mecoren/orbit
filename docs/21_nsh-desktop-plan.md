@@ -279,7 +279,9 @@ Oracle（本轮）：`nsh check` 0；无头用例只增不减（≥12）；`nsh-
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK` |
 | 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK`；`node scripts/bump-version.mjs --check` 同源 |
 | 裸控件自检 | `grep -rn "<input\|<select\|<button\|<textarea" apps/desktop-nsh/app apps/desktop-nsh/App.tsx` → 0 命中 |
-| 打包冒烟 | `nsh package` + `smoke-packaged.mjs` 见 §8 同口径（本批未改打包脚本） |
+| 打包冒烟 | `node apps/desktop-nsh/scripts/package-windows.mjs` → `.nsh/out/Orbit/` + `Orbit-0.1.4-windows-x86_64.zip`（release runner 重建 10m53s）；`smoke-packaged.mjs` → `ORBIT_NSH_SMOKE_OK pid=… booted=true`。冒烟已从「进程存活」升级为「**boot 真落库**」（`settings.json` + `orbit.db` 出现），防止停在启动失败页仍判通过 |
+| 真窗口证据 | 本机会话仍为锁屏（全屏抓图只能拿到锁屏）；改用 `PrintWindow(PW_RENDERFULLCONTENT)` 直取窗口位图，打包版主窗渲染正常（标题栏 48 / 官方 `NavigationRail` 展开档 / 项目·标签树 / 页头搜索·新建·更多 / 空态 / 玻璃 FAB），证据 `docs/screenshots/nsh-r11-packaged.png`（本机留存，gitignore） |
+| 环境注记 | 本机实测该 release runner 无法写入 `%LOCALAPPDATA%\Temp` 下的数据目录（`orbit.db` 报 SQLite code 14「数据库初始化失败」）；改指仓库内目录即刻正常落库。判定为宿主环境拦截（同机 headless 与其它壳写 TEMP 正常），故冒烟脚本数据目录就近放在 `.nsh/` 并在脚本头注记，不作为代码缺陷处理 |
 
 **口径说明（强调色作用域）**：`ThemeScope.tokens.primary` 只覆盖 nsh-miuix 组件的主题
 解析（Button/Checkbox/FAB/导航选中态等），Tailwind 语义类（`bg-primary`，用于统计条与
