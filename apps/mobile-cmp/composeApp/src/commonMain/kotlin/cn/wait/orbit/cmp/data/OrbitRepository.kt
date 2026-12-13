@@ -563,21 +563,42 @@ class OrbitRepository(
 
     // ── 子任务 / 评论 / 提醒 ───────────────────────────────
 
-    fun addSubtask(taskId: Long, title: String) {
+    fun addSubtask(taskId: Long, title: String, parentId: Long? = null) {
         if (title.isBlank()) return
         var next = data.nextId
         val id = next++
         mutate { d ->
             d.copy(
                 tasks = d.tasks.map {
-                    if (it.id == taskId) it.copy(
-                        subtasks = it.subtasks + Subtask(id, title.trim(), position = it.subtasks.size),
-                        percentDone = percentOf(it.subtasks + Subtask(id, title.trim())),
-                    ) else it
+                    if (it.id == taskId) {
+                        val added = Subtask(id, title.trim(), position = it.subtasks.size, parentId = parentId)
+                        it.copy(
+                            subtasks = it.subtasks + added,
+                            percentDone = percentOf(it.subtasks + added),
+                        )
+                    } else it
                 },
                 nextId = next,
             )
         }
+    }
+
+    /** 子任务提到顶层（清除 parentId，保留顺序）。 */
+    fun liftSubtask(taskId: Long, subtaskId: Long) {
+        updateTask(taskId) { task ->
+            task.copy(subtasks = task.subtasks.map { if (it.id == subtaskId) it.copy(parentId = null) else it })
+        }
+    }
+
+    /** 子任务转为独立任务：新建同标题任务并把该子任务摘出（其子级提升为顶层）。 */
+    fun promoteSubtask(taskId: Long, subtaskId: Long): Long? {
+        val target = task(taskId) ?: return null
+        val subtask = target.subtasks.firstOrNull { it.id == subtaskId } ?: return null
+        val newId = createTask(TaskDraft(title = subtask.title, projectId = target.projectId, dueDate = target.dueDate))
+        updateTask(taskId) { task ->
+            task.copy(subtasks = task.subtasks.filterNot { it.id == subtaskId }.map { if (it.parentId == subtaskId) it.copy(parentId = null) else it })
+        }
+        return newId
     }
 
     fun toggleSubtask(taskId: Long, subtaskId: Long) {
@@ -597,7 +618,13 @@ class OrbitRepository(
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task
                 else {
-                    val subs = task.subtasks.filterNot { it.id == subtaskId }
+                    // 级联删除子树（Flutter 删除确认会提示「其下 N 个子任务一并删除」）。
+                    val toRemove = mutableSetOf(subtaskId)
+                    var grown = true
+                    while (grown) {
+                        grown = task.subtasks.any { it.parentId in toRemove && toRemove.add(it.id) }
+                    }
+                    val subs = task.subtasks.filterNot { it.id in toRemove }
                     task.copy(subtasks = subs, percentDone = percentOf(subs))
                 }
             })

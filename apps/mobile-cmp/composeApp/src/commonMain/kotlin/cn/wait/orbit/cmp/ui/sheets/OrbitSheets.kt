@@ -548,3 +548,53 @@ fun showLabelMultiPicker(
         }
     }
 }
+
+
+/**
+ * 重复规则：不重复/每天/每周/每月 + 星期多选 + 完成后顺延。
+ * 返回 (repeatDays, repeatWeekdays, repeatFromDone)；全清 = 关闭重复。
+ */
+fun showRepeatPicker(
+    overlay: OrbitOverlayState,
+    currentDays: Int,
+    currentWeekdays: Int,
+    currentFromDone: Boolean,
+    onPick: (days: Int, weekdays: Int, fromDone: Boolean) -> Unit,
+) {
+    overlay.show {
+        var days by remember { mutableStateOf(currentDays) }
+        var weekdays by remember { mutableStateOf(currentWeekdays) }
+        var fromDone by remember { mutableStateOf(currentFromDone) }
+        OrbitSheet(title = "重复", onDismiss = overlay::dismiss) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "不重复", 1 to "每天", 7 to "每周", 30 to "每月").forEach { (d, label) ->
+                    OrbitChip(label, days == d, onClick = {
+                        days = d
+                        if (d != 7) weekdays = 0
+                    })
+                }
+            }
+            if (days == 7) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { index, label ->
+                        val bit = 1 shl index
+                        OrbitChip(label, weekdays and bit != 0, onClick = {
+                            weekdays = weekdays xor bit
+                        })
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            OrbitChip("完成后顺延", fromDone, onClick = { fromDone = !fromDone })
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton("确定", onClick = {
+                    onPick(days, weekdays, fromDone)
+                    overlay.dismiss()
+                }, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
