@@ -205,7 +205,7 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 | 导入导出 | CSV / ICS / 明文导出 | ✅ | CSV/ICS 预览（4 预设）+ 可取消导入作业；ICS / 明文 JSON / 明文 CSV 导出落 `<数据目录>/exports/` |
 | 设置 | 外观/字号/字重/强调色/数据目录/关于 | ✅ | 主题（系统/浅/深）/通知/同步/备份/数据/模板/筛选器/标签/项目/关于与更新；字号/字重/强调色未接 |
 | 系统 | 通知/通知历史/角标/小组件 | ◐ | 系统通知（授权开关）+ 通知历史 + 托盘已接；角标/小组件未接 |
-| 更新 | 应用内检查更新 / 签名更新链 | ◐ | `latest-nsh.json` 发布链与 release 作业已接、关于页有「检查更新」；应用内安装待 `updater.publicKey` + `NSH_UPDATER_SECRET` |
+| 更新 | 应用内检查更新 / 签名更新链 | ◐ | `latest-nsh.json` 发布链与 release 作业已接、关于页有「检查更新」；`nsh.json` 现为 `updater.github` 占位，启用需切 `url: …/latest-nsh.json` + `updater.publicKey` + `NSH_UPDATER_SECRET` |
 
 ### 9.2 发版流程对照
 
