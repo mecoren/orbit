@@ -146,9 +146,11 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 # 开发（Windows 原生 Win32 宿主；需 nsh-windows-host.exe 与 nsh.exe 同目录）
 nsh run apps/desktop-nsh --target windows
 
-# 无头测试 / 类型检查
-nsh test apps/desktop-nsh
-nsh check apps/desktop-nsh
+# 无头测试 / 类型检查（必须在应用目录内跑：目录级 rust-toolchain.toml 1.99.1 才生效，
+# 在仓库根跑会命中根 workspace 的 1.96，nsh-base/nsh-miuix 报「requires rustc 1.97」）
+cd apps/desktop-nsh
+nsh test .
+nsh check .
 
 # 打包（产物：apps/desktop-nsh/.nsh/out/Orbit/；装 Inno Setup 6 时另出 -setup.exe）
 nsh package apps/desktop-nsh --target windows
@@ -164,7 +166,7 @@ node scripts/nsh-sync-version.mjs
 
 | 项 | 证据 |
 | --- | --- |
-| 类型检查 | `nsh check apps/desktop-nsh` → `✓ checked orbit-native`、`✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0（本批两轮复跑均 0） |
+| 类型检查 | `cd apps/desktop-nsh && nsh check .` → `✓ checked orbit-native`、`✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0（本批两轮复跑均 0） |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs`（临时 `ORBIT_DATA_DIR`）→ `12 tests: 12 passed, 0 failed (35.0s)`：boot / 新建任务 / 快速添加 / 布局切换 / 侧栏新建项目 / 详情改标题 + **持续提醒** / **模板创建+套用** / **ICS 导出** / **WebDAV 同步配置保存** / **统计仪表盘** / **同步加密+本地备份**（同一轮 12/12 复跑两次） |
 | 数据库 | 首屏真实读取临时 `orbit.db`（迁移种子「收件箱」），侧栏角标与 core 写入一致；**直接跑 `nsh test` 不设 `ORBIT_DATA_DIR` 会命中本机旧 dev 库的基线校验差异**（预期：脚本已固定临时目录） |
 | 响应式 | <760pt 时详情整屏替换列表（移动/窄窗）；≥760pt 右侧 348 详情面板 |
@@ -274,7 +276,7 @@ Oracle（本轮）：`nsh check` 0；无头用例只增不减（≥12）；`nsh-
 
 | 项 | 证据 |
 | --- | --- |
-| 类型检查 | `nsh check apps/desktop-nsh` → `✓ checked orbit-native` / `✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0（每阶段复跑均 0） |
+| 类型检查 | `cd apps/desktop-nsh && nsh check .` → `✓ checked orbit-native` / `✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0（每阶段复跑均 0） |
 | 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` → **17 tests: 17 passed, 0 failed**（12 → 17：外观主题 TabRow、三档响应式、提醒推迟、附件预览、重复结束、项目色板 HEX 行） |
 | 对标门禁 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK` |
 | 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK`；`node scripts/bump-version.mjs --check` 同源 |
