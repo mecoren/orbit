@@ -212,5 +212,6 @@ class BootReceiver : BroadcastReceiver() {
         ReminderAlarmStore.all(context.applicationContext)
             .filter { it.atMillis > now }
             .forEach { ReminderPlatform.schedule(it) }
+        runCatching { DigestPlatform.rescheduleFromPrefs(context.applicationContext) }
     }
 }

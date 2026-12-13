@@ -33,9 +33,13 @@ import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
 import cn.wait.orbit.cmp.data.model.ThemeMode
 import cn.wait.orbit.cmp.core.platform.BiometricVault
+import cn.wait.orbit.cmp.core.platform.DigestPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
 import cn.wait.orbit.cmp.navigation.NavIntent
+import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.ui.sheets.PendingImage
+import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.navigation.PendingNavigation
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -184,9 +188,24 @@ private fun OrbitRoot(repo: OrbitRepository) {
                     state.showToast("已稍后 1 小时")
                 }
             }
+            is NavIntent.Shortcut -> when (intent.action) {
+                "new_task" -> showQuickAdd(state, overlay)
+                "search" -> state.selectModule(NavModule.SEARCH)
+                else -> state.selectModule(NavModule.TODAY)
+            }
+            is NavIntent.ShareText -> showQuickAdd(state, overlay, initialTitle = intent.text)
+            is NavIntent.ShareImage -> showQuickAdd(
+                state,
+                overlay,
+                initialImage = PendingImage(intent.fileName, intent.mimeType, intent.base64, 0),
+            )
             null -> Unit
         }
         if (navIntent != null) PendingNavigation.consume()
+    }
+
+    LaunchedEffect(settings.digestEnabled, settings.digestHour, settings.digestMinute) {
+        DigestPlatform.schedule(settings.digestEnabled, settings.digestHour, settings.digestMinute)
     }
 
     LaunchedEffect(state) {

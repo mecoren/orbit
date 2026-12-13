@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.navigation.NavIntent
 import cn.wait.orbit.cmp.navigation.PendingNavigation
 import cn.wait.orbit.cmp.core.io.AndroidFileIO
@@ -51,13 +53,44 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val taskId = intent?.getLongExtra("task_id", 0L)?.takeIf { it > 0 }
-        val action = intent?.getStringExtra("notification_action")
-        val reminderId = intent?.getLongExtra("reminder_id", 0L)?.takeIf { it > 0 }
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_SEND) {
+            handleShare(intent)
+            return
+        }
+        val taskId = intent.getLongExtra("task_id", 0L).takeIf { it > 0 }
+        val action = intent.getStringExtra("notification_action")
+        val reminderId = intent.getLongExtra("reminder_id", 0L).takeIf { it > 0 }
         when {
             taskId != null && action != null ->
                 PendingNavigation.emit(NavIntent.ReminderAction(taskId, action, reminderId))
             taskId != null -> PendingNavigation.emit(NavIntent.OpenTask(taskId))
+        }
+        intent.getStringExtra("orbit_shortcut")?.let { PendingNavigation.emit(NavIntent.Shortcut(it)) }
+    }
+
+    /** 分享入口：文本 → 快速添加预填；图片 ≤5MB → 待挂附件。 */
+    @Suppress("DEPRECATION")
+    private fun handleShare(intent: Intent) {
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (uri != null) {
+            runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+                if (bytes.size > 5 * 1024 * 1024) {
+                    if (!text.isNullOrBlank()) PendingNavigation.emit(NavIntent.ShareText(text))
+                    return
+                }
+                val mime = contentResolver.getType(uri) ?: "image/*"
+                val ext = mime.substringAfterLast('/').ifBlank { "jpg" }
+                PendingNavigation.emit(
+                    NavIntent.ShareImage("分享图片-${System.currentTimeMillis()}.$ext", mime, bytes.b64()),
+                )
+            }.onFailure {
+                if (!text.isNullOrBlank()) PendingNavigation.emit(NavIntent.ShareText(text))
+            }
+        } else if (!text.isNullOrBlank()) {
+            PendingNavigation.emit(NavIntent.ShareText(text))
         }
     }
 }

@@ -51,6 +51,10 @@ sealed interface Screen {
 sealed interface NavIntent {
     data class OpenTask(val taskId: Long) : NavIntent
     data class ReminderAction(val taskId: Long, val action: String, val reminderId: Long? = null) : NavIntent
+    /** 启动器静态快捷方式：new_task / today / search。 */
+    data class Shortcut(val action: String) : NavIntent
+    data class ShareText(val text: String) : NavIntent
+    data class ShareImage(val fileName: String, val mimeType: String, val base64: String) : NavIntent
 }
 
 /** 通知点击等外部入口：由 Activity 写入，根装配持续收集并消费。 */

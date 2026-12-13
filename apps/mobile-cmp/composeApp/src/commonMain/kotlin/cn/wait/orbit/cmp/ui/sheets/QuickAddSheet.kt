@@ -99,8 +99,15 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
  * 快速添加面板（对齐 Flutter quick_add_sheet 主路径）：
  * 标题输入 + 可配置工具栏（日期/提醒/优先级/标签/项目/图片/模板/全屏）+ 发送钮。
  */
-fun showQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
+fun showQuickAdd(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    initialTitle: String = "",
+    initialImage: PendingImage? = null,
+) {
     val draft = QuickAddDraft(state.quickAddDefaults())
+    if (initialTitle.isNotBlank()) draft.title = initialTitle
+    if (initialImage != null) draft.images = listOf(initialImage)
     openQuickAdd(state, overlay, draft)
 }
 

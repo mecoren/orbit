@@ -322,6 +322,22 @@ fun SettingsScreen(state: OrbitAppState) {
                         OrbitActionRow(OrbitIconName.settings, "关于循迹", subtitle = "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} · Compose Multiplatform", onClick = { state.navigate(Screen.About) }, trailing = null)
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(OrbitIconName.bell, "通知历史", subtitle = "查看提醒与通知记录", onClick = { state.navigate(Screen.NotificationHistory) }, trailing = null)
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(OrbitIconName.sun, "每日摘要", subtitle = if (state.repo.settings.digestEnabled) "每天 ${two(state.repo.settings.digestHour)}:${two(state.repo.settings.digestMinute)} 提醒查看今天" else "关闭", onClick = {
+                            val times = listOf(null, 8, 9, 12, 18, 21)
+                            val labels = listOf("关闭", "08:00", "09:00", "12:00", "18:00", "21:00")
+                            val current = if (state.repo.settings.digestEnabled) times.indexOf(state.repo.settings.digestHour) else 0
+                            showSelectSheet(overlay, "每日摘要", labels, current.coerceAtLeast(0)) { index ->
+                                val hour = times[index]
+                                state.repo.updateSettings {
+                                    it.copy(
+                                        digestEnabled = hour != null,
+                                        digestHour = hour ?: it.digestHour,
+                                    )
+                                }
+                                state.showToast(if (hour == null) "已关闭每日摘要" else "每日摘要：${two(hour)}:00")
+                            }
+                        }, trailing = null)
                     }
                 }
             }
@@ -1146,3 +1162,7 @@ private fun QuickActionPrefRow(
         OrbitChip(moveLabel, false, onClick = onMove)
     }
 }
+
+
+/** 两位数时间格式（摘要文案）。 */
+private fun two(value: Int): String = value.toString().padStart(2, '0')
