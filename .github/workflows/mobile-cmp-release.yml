@@ -1,0 +1,121 @@
+name: mobile-cmp-release
+
+# 与主仓 release.yml 同口径：tag 触发、workflow_dispatch 预演（dry_run 默认 true）。
+# 版本真值仍取 apps/desktop/package.json；tag 名 `cmp-vX.Y.Z` 必须与清单一致。
+
+on:
+  push:
+    tags:
+      - 'cmp-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只构建、不上传 Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  verify-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME#cmp-v}"
+            if [ "$TAG" != "$VERSION" ]; then
+              echo "tag $TAG != package version $VERSION" >&2
+              exit 1
+            fi
+          fi
+      - name: Version sync check
+        run: node apps/mobile-cmp/scripts/sync-version.mjs --check
+      - name: Feature parity check
+        run: node apps/mobile-cmp/scripts/parity-check.mjs
+
+  android:
+    needs: verify-version
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.ORBIT_CMP_KEYSTORE_BASE64 }}
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+      - name: Restore keystore
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/orbit-release.jks"
+          echo "ORBIT_CMP_KEYSTORE=$RUNNER_TEMP/orbit-release.jks" >> "$GITHUB_ENV"
+      - name: Build release bundle + APK
+        env:
+          ORBIT_CMP_STORE_PASSWORD: ${{ secrets.ORBIT_CMP_STORE_PASSWORD }}
+          ORBIT_CMP_KEY_ALIAS: ${{ secrets.ORBIT_CMP_KEY_ALIAS }}
+          ORBIT_CMP_KEY_PASSWORD: ${{ secrets.ORBIT_CMP_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:bundleRelease :composeApp:assembleRelease --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-cmp-release-android
+          path: |
+            apps/mobile-cmp/composeApp/build/outputs/bundle/release/*.aab
+            apps/mobile-cmp/composeApp/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+  desktop:
+    needs: verify-version
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build desktop distributable
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:createDistributable --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-cmp-release-desktop
+          path: apps/mobile-cmp/composeApp/build/compose/binaries/main/app/**
+          if-no-files-found: error
+
+  publish:
+    needs: [verify-version, android]
+    if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-cmp-release-android
+          path: dist/android
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('cmp-v{0}', needs.verify-version.outputs.version) }}
+          name: 'CMP ${{ needs.verify-version.outputs.version }}'
+          files: dist/android/**/*
+          generate_release_notes: true
+          draft: false
