@@ -659,6 +659,8 @@ pub struct State {
     /// 标题栏全局搜索 / 卡头快速添加 / 解锁密码 / 详情标题与描述。
     pub search: TextEdit,
     pub search_open: bool,
+    /// Ctrl+K 打开的空态浮层：清空关键字时仍保留卡片（GPUI/Tauri 搜索对话框口径）。
+    pub search_forced: bool,
     pub search_results: Option<orbit_core::api::business_api::GlobalSearchResult>,
     pub search_selected: usize,
     pub search_generation: u64,
@@ -1054,6 +1056,7 @@ impl Default for State {
             encrypted: false,
             search: TextEdit::new(""),
             search_open: false,
+            search_forced: false,
             search_results: None,
             search_selected: 0,
             search_generation: 0,
@@ -5321,10 +5324,29 @@ impl State {
         }
     }
 
+    /// Ctrl+K：打开全局搜索浮层（空态也保留卡片，输入框获得焦点）。
+    pub fn open_global_search(&mut self, tx: &mut rune::Tx) {
+        self.search_forced = true;
+        self.search_open = true;
+        self.search_selected = 0;
+        self.search_results = None;
+        self.search_pending = None;
+        tx.focus("search-overlay-input", false);
+        tx.request_poll();
+    }
+
     pub fn update_search(&mut self) {
         let keyword = self.search.text.trim().to_string();
         if keyword.is_empty() {
-            self.close_search();
+            if self.search_forced {
+                // 强制打开的浮层清空关键字后保留卡片（GPUI/Tauri 的空态语义）。
+                self.search_pending = None;
+                self.search_open = true;
+                self.search_results = None;
+                self.search_selected = 0;
+            } else {
+                self.close_search();
+            }
             return;
         }
         self.search_open = true;
@@ -5382,6 +5404,7 @@ impl State {
     pub fn close_search(&mut self) {
         self.search_pending = None;
         self.search_open = false;
+        self.search_forced = false;
         self.search_results = None;
         self.search_selected = 0;
     }
@@ -8823,51 +8846,60 @@ pub enum PaletteHit {
     Recent(i64),
 }
 
-pub const COMMANDS: [(&str, &str); 28] = [
-    ("新建任务", "Ctrl+N"),
-    ("我的一天", "Ctrl+1"),
-    ("全部任务", "Ctrl+2"),
-    ("未完成", "Ctrl+3"),
-    ("已完成", "Ctrl+4"),
-    ("今天", "Ctrl+5"),
-    ("计划内", "Ctrl+6"),
-    ("近7天", "Ctrl+7"),
-    ("收藏", "Ctrl+8"),
-    ("统计", ""),
-    ("回收站", ""),
-    ("设置", ""),
-    ("关于", ""),
-    ("切换主题", ""),
-    ("切换到看板", ""),
-    ("切换到日历", ""),
-    ("切换到表格", ""),
-    ("切换到四象限", ""),
-    ("打开同步设置", ""),
-    ("打开备份设置", ""),
-    ("导出本地备份", ""),
-    ("标签管理", ""),
-    ("保存当前筛选器", ""),
-    ("管理筛选器", ""),
-    ("新建模板", ""),
-    ("周回顾", ""),
-    ("规划今天", ""),
-    ("分诊", ""),
+/// 命令面板分组（顺序即展示顺序；第三列是组下标）。
+pub const COMMAND_GROUPS: [&str; 4] = ["动作", "视图", "页面", "设置与导航"];
+
+/// 静态命令表（标签, 快捷键提示, 分组下标）。
+pub const COMMANDS: [(&str, &str, u8); 28] = [
+    ("新建任务", "Ctrl+N", 0),
+    ("我的一天", "Ctrl+1", 1),
+    ("全部任务", "Ctrl+2", 1),
+    ("未完成", "Ctrl+3", 1),
+    ("已完成", "Ctrl+4", 1),
+    ("今天", "Ctrl+5", 1),
+    ("计划内", "Ctrl+6", 1),
+    ("近7天", "Ctrl+7", 1),
+    ("收藏", "Ctrl+8", 1),
+    ("统计", "", 2),
+    ("回收站", "", 2),
+    ("设置", "", 2),
+    ("关于", "", 2),
+    ("切换主题", "", 3),
+    ("切换到看板", "", 1),
+    ("切换到日历", "", 1),
+    ("切换到表格", "", 1),
+    ("切换到四象限", "", 1),
+    ("打开同步设置", "", 3),
+    ("打开备份设置", "", 3),
+    ("导出本地备份", "", 3),
+    ("标签管理", "", 0),
+    ("保存当前筛选器", "", 0),
+    ("管理筛选器", "", 0),
+    ("新建模板", "", 0),
+    ("周回顾", "", 0),
+    ("规划今天", "", 0),
+    ("分诊", "", 0),
 ];
 
 impl State {
+    /// 面板结果：最近任务置顶（最多 5 条），命令按「动作/视图/页面/设置与导航」分组
+    /// 排序（同组保持表内顺序，稳定排序）。
     pub fn palette_rows(&self) -> Vec<PaletteHit> {
         let query = self.palette_query.text.trim().to_lowercase();
-        let mut rows: Vec<PaletteHit> = COMMANDS
+        let mut rows: Vec<PaletteHit> = self
+            .palette_recent
+            .iter()
+            .filter(|(_, title)| query.is_empty() || title.to_lowercase().contains(&query))
+            .map(|(id, _)| PaletteHit::Recent(*id))
+            .collect();
+        let mut commands: Vec<usize> = COMMANDS
             .iter()
             .enumerate()
-            .filter(|(_, (label, _))| query.is_empty() || label.to_lowercase().contains(&query))
-            .map(|(i, _)| PaletteHit::Command(i))
+            .filter(|(_, (label, _, _))| query.is_empty() || label.to_lowercase().contains(&query))
+            .map(|(i, _)| i)
             .collect();
-        for (id, title) in &self.palette_recent {
-            if query.is_empty() || title.to_lowercase().contains(&query) {
-                rows.push(PaletteHit::Recent(*id));
-            }
-        }
+        commands.sort_by_key(|idx| COMMANDS[*idx].2);
+        rows.extend(commands.into_iter().map(PaletteHit::Command));
         rows
     }
 
@@ -9200,8 +9232,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             true
         }
         Key::Command('k') => {
-            tx.focus("search-input", false);
-            tx.request_poll();
+            s.open_global_search(tx);
             true
         }
         Key::Command('n') => {

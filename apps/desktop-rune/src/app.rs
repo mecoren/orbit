@@ -52,8 +52,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(status_bar(s, &p, dark));
     if s.palette_open {
         root = root.child(palette_overlay(s, &p, dark));
-    } else if s.search_open && s.search_results.is_some() && !s.search.text.trim().is_empty() {
-        root = root.child(search_overlay(s, &p));
+    } else if s.search_open {
+        root = root.child(search_overlay(s, &p, dark));
     }
     // 标签管理 / 筛选器编辑是页内瞬态弹层，压在最上层（含命令面板与搜索）。
     // 全部模态/抽屉收进一个常驻宿主：关闭时子节点被移除，由 `child_exit` 播
@@ -737,13 +737,24 @@ fn desc_preview_overlay(s: &State, p: &Palette) -> El {
         )
 }
 
-fn search_overlay(s: &State, p: &Palette) -> El {
+/// 全局搜索浮层几何（1:1 移植 `apps/desktop-gpui/src/views/search.rs`：卡宽 560、
+/// 顶部 84、输入行 44、结果行 40、结果区 360、空态 140、底栏 32）。
+const SEARCH_CARD_WIDTH: f32 = 560.0;
+const SEARCH_CARD_TOP: f32 = 84.0;
+const SEARCH_INPUT_HEIGHT: f32 = 44.0;
+const SEARCH_RESULT_HEIGHT: f32 = 40.0;
+const SEARCH_RESULTS_MAX_HEIGHT: f32 = 360.0;
+const SEARCH_STATUS_HEIGHT: f32 = 140.0;
+const SEARCH_FOOTER_HEIGHT: f32 = 32.0;
+
+fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
     let Some(result) = &s.search_results else {
-        return el()
-            .key("search-loading")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full();
+        let status = if s.search.text.trim().is_empty() {
+            "输入关键字搜索任务、项目或评论"
+        } else {
+            "正在搜索…"
+        };
+        return search_card(s, p, dark, search_status(p, status), 0);
     };
     let hits = s.search_hits();
     let selected = s.search_selected.min(hits.len().saturating_sub(1));
@@ -754,12 +765,17 @@ fn search_overlay(s: &State, p: &Palette) -> El {
             return rows;
         }
         rows.child(
-            text(format!("{title} · {count}"))
-                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                .color(p.faint)
-                .px(SPACE_LG)
-                .pt(SPACE_MD)
-                .pb(SPACE_XS),
+            row()
+                .key(format!("search-group-{title}"))
+                .w_full()
+                .h(GROUP_HEADER_HEIGHT)
+                .px(SPACE_XXL)
+                .center_y()
+                .child(
+                    text(format!("{title} · {count}"))
+                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                        .color(p.muted),
+                ),
         )
     };
     if !result.tasks.is_empty() {
@@ -774,22 +790,21 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                     .role("button")
                     .label(task.title.to_string())
                     .w_full()
-                    .h(34.0)
-                    .px(SPACE_LG)
+                    .h(SEARCH_RESULT_HEIGHT)
+                    .px(SPACE_XXL)
                     .gap(SPACE_MD)
                     .center_y()
-                    .radius(RADIUS)
-                    .fill(if on { p.accent_soft() } else { NONE })
+                    .fill(if on { p.hover_strong } else { NONE })
                     .hover(p.hover)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
                         s.activate_search();
                     })
-                    .child(icon(&icons::LIST_TODO, ICON_SM).color(p.muted))
+                    .child(icon(&icons::LIST_TODO, ICON_MD).color(p.muted))
                     .child(
                         text(&*task.title)
                             .font(theme::style(theme::TEXT_SMALL))
-                            .color(if on { p.accent } else { p.ink })
+                            .color(p.ink)
                             .grow(1.0)
                             .truncate(),
                     )
@@ -817,22 +832,21 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                     .role("button")
                     .label(project.title.clone())
                     .w_full()
-                    .h(34.0)
-                    .px(SPACE_LG)
+                    .h(SEARCH_RESULT_HEIGHT)
+                    .px(SPACE_XXL)
                     .gap(SPACE_MD)
                     .center_y()
-                    .radius(RADIUS)
-                    .fill(if on { p.accent_soft() } else { NONE })
+                    .fill(if on { p.hover_strong } else { NONE })
                     .hover(p.hover)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
                         s.activate_search();
                     })
-                    .child(icon(&icons::FOLDER, ICON_SM).color(p.muted))
+                    .child(icon(&icons::FOLDER, ICON_MD).color(p.muted))
                     .child(
                         text(project.title.clone())
                             .font(theme::style(theme::TEXT_SMALL))
-                            .color(if on { p.accent } else { p.ink })
+                            .color(p.ink)
                             .grow(1.0)
                             .truncate(),
                     )
@@ -856,52 +870,65 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                     .role("button")
                     .label(comment.content.clone())
                     .w_full()
-                    .h(36.0)
-                    .px(SPACE_LG)
+                    .h(SEARCH_RESULT_HEIGHT)
+                    .px(SPACE_XXL)
                     .gap(SPACE_MD)
                     .center_y()
-                    .radius(RADIUS)
-                    .fill(if on { p.accent_soft() } else { NONE })
+                    .fill(if on { p.hover_strong } else { NONE })
                     .hover(p.hover)
                     .on_press(move |s: &mut State| {
                         s.search_selected = idx;
                         s.activate_search();
                     })
-                    .child(icon(&icons::MESSAGE_SQUARE, ICON_SM).color(p.muted))
+                    .child(icon(&icons::MESSAGE_SQUARE, ICON_MD).color(p.muted))
                     .child(
-                        col()
+                        text(comment.content.clone())
+                            .font(theme::style(theme::TEXT_SMALL))
+                            .color(p.ink)
                             .grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(comment.task_title.clone())
-                                    .font(theme::style(theme::TEXT_SMALL))
-                                    .color(if on { p.accent } else { p.ink })
-                                    .truncate(),
-                            )
-                            .child(
-                                text(comment.content.clone())
-                                    .font(theme::style(theme::TEXT_CAPTION))
-                                    .color(p.faint)
-                                    .truncate(),
-                            ),
+                            .truncate(),
                     )
                     .child(
-                        text("评论")
-                            .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.faint),
+                        el().max_w(180.0).child(
+                            text(comment.task_title.clone())
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.faint)
+                                .truncate(),
+                        ),
                     ),
             );
         }
     }
-    if index == 0 {
-        rows = rows.child(
-            col().w_full().py(SPACE_XXL).center().child(
-                text("没有匹配的任务、项目或评论")
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.muted),
-            ),
-        );
-    }
+    let body = if index == 0 {
+        search_status(p, "没有匹配的任务、项目或评论")
+    } else {
+        col()
+            .key("search-list")
+            .w_full()
+            .max_h(SEARCH_RESULTS_MAX_HEIGHT)
+            .scroll(rune::ScrollSpec::default())
+            .child(rows)
+            .scroll_with_bar(p)
+    };
+    search_card(s, p, dark, body, hits.len())
+}
+
+/// 空态/加载/错误占位：固定 140 高居中（与 GPUI `status_row` 同口径）。
+fn search_status(p: &Palette, message: &'static str) -> El {
+    col()
+        .key("search-status")
+        .w_full()
+        .h(SEARCH_STATUS_HEIGHT)
+        .center()
+        .child(
+            text(message)
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+}
+
+/// 搜索卡：输入行 44 + 分隔线 + 结果区 + 分隔线 + 底栏 32。
+fn search_card(s: &State, p: &Palette, dark: bool, body: El, count: usize) -> El {
     el().key("search-scrim")
         .absolute(0.0, 0.0)
         .w_full()
@@ -909,50 +936,105 @@ fn search_overlay(s: &State, p: &Palette) -> El {
         .fill(p.scrim)
         .on_press(|s: &mut State| s.close_search())
         .child(
-            col().w_full().h_full().pt(96.0).items_center().child(
-                col()
-                    .key("search-card")
-                    .role("dialog")
-                    .label("全局搜索")
-                    .modal_trap()
-                    .w(560.0)
-                    .max_h(440.0)
-                    .radius(RADIUS_CARD)
-                    .border(1.0, p.stroke)
-                    .fill(p.flyout)
-                    .shadow(16.0, 32.0, p.scrim)
-                    .clip_rounded(RADIUS_CARD)
-                    .on_press(|_: &mut State| {})
-                    .child(
-                        row()
-                            .key("search-card-head")
-                            .w_full()
-                            .h(36.0)
-                            .px(SPACE_LG)
-                            .gap(SPACE_SM)
-                            .center_y()
-                            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                            .child(icon(&icons::SEARCH, ICON_SM).color(p.faint))
-                            .child(
-                                text(format!("搜索结果 · {}", hits.len()))
-                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                                    .color(p.muted),
-                            )
-                            .child(el().grow(1.0))
-                            .child(widgets::kbd(p, "Esc")),
-                    )
-                    .child(
-                        col()
-                            .key("search-list")
-                            .w_full()
-                            .max_h(390.0)
-                            .scroll(rune::ScrollSpec::default())
-                            .px(SPACE_XS)
-                            .pb(SPACE_XS)
-                            .child(rows)
-                            .scroll_with_bar(p),
-                    ),
-            ),
+            col()
+                .w_full()
+                .h_full()
+                .pt(SEARCH_CARD_TOP)
+                .items_center()
+                .child(
+                    col()
+                        .key("search-card")
+                        .role("dialog")
+                        .label("全局搜索")
+                        .modal_trap()
+                        .w(SEARCH_CARD_WIDTH)
+                        .max_h(
+                            SEARCH_INPUT_HEIGHT
+                                + 2.0
+                                + SEARCH_RESULTS_MAX_HEIGHT.max(SEARCH_STATUS_HEIGHT)
+                                + SEARCH_FOOTER_HEIGHT,
+                        )
+                        .radius(RADIUS_CARD)
+                        .border(1.0, p.stroke)
+                        .fill(p.flyout)
+                        .shadow(16.0, 32.0, p.scrim)
+                        .clip_rounded(RADIUS_CARD)
+                        .on_press(|_: &mut State| {})
+                        .child(
+                            row()
+                                .key("search-input-row")
+                                .w_full()
+                                .h(SEARCH_INPUT_HEIGHT)
+                                .px(SPACE_XXL)
+                                .gap(SPACE_MD)
+                                .center_y()
+                                .child(icon(&icons::SEARCH, ICON_MD).color(p.faint))
+                                .child(
+                                    TextInput::new(&s.search)
+                                        .placeholder("搜索任务、项目或评论")
+                                        .plain()
+                                        .width(None)
+                                        .height(24.0)
+                                        .on_edit(|s: &mut State| &mut s.search)
+                                        .on_change(|s: &mut State, _| s.search_edited())
+                                        .on_submit(|s: &mut State, tx| {
+                                            s.flush_search();
+                                            s.activate_search();
+                                            tx.request_poll();
+                                        })
+                                        .build(s.kit(dark))
+                                        .key("search-overlay-input"),
+                                )
+                                .child(widgets::kbd(p, "Esc")),
+                        )
+                        .child(
+                            el().key("search-divider-top")
+                                .w_full()
+                                .h(1.0)
+                                .fill(p.stroke),
+                        )
+                        .child(body)
+                        .child(
+                            el().key("search-divider-bottom")
+                                .w_full()
+                                .h(1.0)
+                                .fill(p.stroke),
+                        )
+                        .child(
+                            row()
+                                .key("search-footer")
+                                .w_full()
+                                .h(SEARCH_FOOTER_HEIGHT)
+                                .px(SPACE_XXL)
+                                .center_y()
+                                .child(
+                                    text("↑↓ 选择 · Enter 打开 · Esc 关闭")
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.muted),
+                                )
+                                .child(el().grow(1.0))
+                                .child(
+                                    text(format!("{count} 个结果"))
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.muted),
+                                ),
+                        ),
+                ),
+        )
+}
+
+/// 命令面板分组头：px12 / pt8 / pb6 / 11px 弱化字（GPUI command_palette 同款）。
+fn palette_group_header(p: &Palette, label: &str, key: &str) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .px(SPACE_LG)
+        .pt(SPACE_MD)
+        .pb(SPACE_SM)
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
         )
 }
 
@@ -960,11 +1042,20 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
     let rows = s.palette_rows();
     let mut list = col().key("palette-list").w_full().gap(0.0);
     let mut recent_header = false;
+    let mut current_group: Option<u8> = None;
     for (pos, &hit) in rows.iter().enumerate() {
         let selected = pos == s.palette_selected.min(rows.len().saturating_sub(1));
         match hit {
             state::PaletteHit::Command(idx) => {
-                let (label, shortcut) = state::COMMANDS[idx];
+                let (label, shortcut, group) = state::COMMANDS[idx];
+                if current_group != Some(group) {
+                    current_group = Some(group);
+                    list = list.child(palette_group_header(
+                        p,
+                        state::COMMAND_GROUPS[group as usize],
+                        &format!("palette-group-{group}"),
+                    ));
+                }
                 list = list.child(
                     row()
                         .key(format!("palette-row-{idx}"))
@@ -995,19 +1086,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
             state::PaletteHit::Recent(id) => {
                 if !recent_header {
                     recent_header = true;
-                    list = list.child(
-                        col()
-                            .key("palette-recent-header")
-                            .w_full()
-                            .px(SPACE_LG)
-                            .pt(SPACE_SM)
-                            .pb(2.0)
-                            .child(
-                                text("最近任务")
-                                    .font(theme::style(theme::TEXT_CAPTION))
-                                    .color(p.faint),
-                            ),
-                    );
+                    list = list.child(palette_group_header(p, "最近任务", "palette-recent-header"));
                 }
                 let title = s
                     .palette_recent
@@ -1069,7 +1148,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .label("命令面板")
                     .modal_trap()
                     .w(560.0)
-                    .max_h(440.0)
+                    .max_h(454.0)
                     .radius(RADIUS_CARD)
                     .border(1.0, p.stroke)
                     .fill(p.flyout)
@@ -1103,7 +1182,7 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         col()
                             .key("palette-results")
                             .w_full()
-                            .max_h(360.0)
+                            .max_h(380.0)
                             .scroll(rune::ScrollSpec::default())
                             .px(SPACE_XS)
                             .pb(SPACE_XS)

@@ -357,8 +357,32 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("search-card").is_some(), "search card");
         assert!(rt.find("search-scrim").is_some(), "scrim");
+        // GPUI 1:1 几何：输入行 / 分隔线 / 结果区 / 底栏齐全。
+        assert!(rt.find("search-input-row").is_some(), "input row");
+        assert!(rt.find("search-overlay-input").is_some(), "overlay input");
+        assert!(rt.find("search-footer").is_some(), "footer");
         assert_eq!(crate::state::COMMANDS.len(), 28);
         assert!(rt.state.palette_rows().len() <= 28);
+    }
+
+    /// Ctrl+K 空态浮层：没有结果也保留卡片（输入占位 + 底栏结果 0）。
+    #[test]
+    fn global_search_forced_open_renders_empty_card() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.search_forced = true;
+        state.search_open = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-card").is_some(), "empty card");
+        assert!(rt.find("search-status").is_some(), "status row");
+        assert!(rt.find("search-footer").is_some(), "footer");
+        // 清空关键字不收起强制浮层；Esc 关闭后恢复。
+        rt.state.update_search();
+        assert!(rt.state.search_open, "forced stays open");
+        rt.state.close_search();
+        assert!(!rt.state.search_open && !rt.state.search_forced);
     }
 
     /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
@@ -1717,7 +1741,7 @@ mod tests {
 
     /// 命令面板：最近任务排在全部命令之后；查询同时过滤命令与最近任务。
     #[test]
-    fn palette_appends_recent_tasks_after_commands() {
+    fn palette_pins_recent_tasks_and_groups_commands() {
         let mut state = State::default();
         state.palette_recent = vec![(7, "跑步".to_string()), (9, "读书".to_string())];
         state.palette_query = rune::TextEdit::new("跑");
@@ -1728,10 +1752,23 @@ mod tests {
         state.palette_query = rune::TextEdit::new("");
         let rows = state.palette_rows();
         assert_eq!(rows.len(), crate::state::COMMANDS.len() + 2);
-        assert!(matches!(
-            rows[crate::state::COMMANDS.len()],
-            crate::state::PaletteHit::Recent(7)
-        ));
+        // 最近任务置顶（此前落在所有命令之后）。
+        assert!(matches!(rows[0], crate::state::PaletteHit::Recent(7)));
+        assert!(matches!(rows[1], crate::state::PaletteHit::Recent(9)));
+        // 命令按组连续：动作（新建任务）先于视图，再页面、设置与导航。
+        let first_command = match rows[2] {
+            crate::state::PaletteHit::Command(idx) => idx,
+            _ => panic!("第三条应为命令"),
+        };
+        assert_eq!(crate::state::COMMANDS[first_command].0, "新建任务");
+        let mut last_group = 0u8;
+        for hit in &rows[2..] {
+            if let crate::state::PaletteHit::Command(idx) = hit {
+                let group = crate::state::COMMANDS[*idx].2;
+                assert!(group >= last_group, "命令分组必须按 0→3 连续");
+                last_group = group;
+            }
+        }
     }
 
     /// 彻底删除到期：只认当前代次；撤销/新一笔产生的旧定时器直接丢弃。
