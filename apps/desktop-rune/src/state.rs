@@ -546,6 +546,9 @@ pub struct DatePickerState {
     pub day: i64,
     pub hour: u32,
     pub minute: u32,
+    /// 可键入的时/分（两位文本；步进与键入共用同一权威档位）。
+    pub hour_text: TextEdit,
+    pub minute_text: TextEdit,
 }
 
 impl Default for DatePickerState {
@@ -559,6 +562,8 @@ impl Default for DatePickerState {
             day,
             hour: 18,
             minute: 0,
+            hour_text: TextEdit::new("18"),
+            minute_text: TextEdit::new("00"),
         }
     }
 }
@@ -575,6 +580,8 @@ pub struct PendingPurge {
 const PURGE_UNDO_SECONDS: f64 = 5.0;
 /// 项目删除撤销窗口（与 Tauri `undoableDelete` 的 5s 同口径）。
 const PROJECT_DELETE_UNDO_SECONDS: f64 = 5.1;
+/// 普通轻提示默认停留（Argus `notify_toast` 5s；悬停暂停/离开延长由样机层处理）。
+pub const TOAST_SECONDS: f64 = 5.0;
 
 /// 轻提示条目（Argus 右下角 380 宽、最多 4 条、悬停暂停）。
 #[derive(Clone, Debug)]
@@ -894,6 +901,8 @@ pub struct State {
     pub calendar_selected_day: Option<i64>,
     /// 附件图片：解码缓存（内容哈希 → Image 句柄）、缩略图表、lightbox 预览。
     pub images: Option<std::sync::Arc<rune::ImageCache>>,
+    /// 标题栏品牌图（与 Tauri/移动端同一枚图标，编译期嵌入）。
+    pub brand_icon: Option<rune::Image>,
     // bounded: 48 张缩略图，超限整体清空（可见行下次重新解码）。
     pub attachment_thumbs: std::collections::HashMap<String, rune::Image>,
     pub attachment_preview: Option<(String, String)>,
@@ -1238,6 +1247,7 @@ impl Default for State {
             calendar_date_field: 0,
             calendar_selected_day: None,
             images: None,
+            brand_icon: None,
             attachment_thumbs: std::collections::HashMap::new(),
             attachment_preview: None,
             attachment_failed: std::collections::HashSet::new(),
@@ -2229,7 +2239,6 @@ impl State {
             format!("已把 {} 条顺延到{}", ids.len(), label),
             None,
             ToastKind::Success,
-            3.0,
         );
         self.spawn_write(async move {
             for id in ids {
@@ -2256,7 +2265,32 @@ impl State {
             day,
             hour,
             minute,
+            hour_text: TextEdit::new(format!("{hour:02}")),
+            minute_text: TextEdit::new(format!("{minute:02}")),
         };
+    }
+
+    /// 时/分输入变更：合法值就地收敛到 0–23 / 0–59；空或非数字保持原档位。
+    pub fn date_picker_hour_typed(&mut self) {
+        let raw = self.date_picker.hour_text.text.trim().to_string();
+        if let Ok(value) = raw.parse::<u32>() {
+            self.date_picker.hour = value.min(23);
+        }
+    }
+
+    pub fn date_picker_minute_typed(&mut self) {
+        let raw = self.date_picker.minute_text.text.trim().to_string();
+        if let Ok(value) = raw.parse::<u32>() {
+            self.date_picker.minute = value.min(59);
+        }
+    }
+
+    /// 提交/失焦时把输入规整为两位（非法输入回落到当前档位）。
+    pub fn date_picker_sync_time_text(&mut self) {
+        let hour = self.date_picker.hour;
+        let minute = self.date_picker.minute;
+        self.date_picker.hour_text = TextEdit::new(format!("{hour:02}"));
+        self.date_picker.minute_text = TextEdit::new(format!("{minute:02}"));
     }
 
     pub fn date_picker_close(&mut self) {
@@ -2279,11 +2313,13 @@ impl State {
 
     pub fn date_picker_hour(&mut self, delta: i32) {
         self.date_picker.hour = (self.date_picker.hour as i32 + delta).rem_euclid(24) as u32;
+        self.date_picker.hour_text = TextEdit::new(format!("{:02}", self.date_picker.hour));
     }
 
     /// 分钟步进 15 分钟（GPUI 同档）。
     pub fn date_picker_minute(&mut self, delta: i32) {
         self.date_picker.minute = (self.date_picker.minute as i32 + delta).rem_euclid(60) as u32;
+        self.date_picker.minute_text = TextEdit::new(format!("{:02}", self.date_picker.minute));
     }
 
     pub fn date_picker_confirm(&mut self) {
@@ -2762,7 +2798,6 @@ impl State {
                 format!("项目下还有 {undone} 条未完成任务，无法删除"),
                 None,
                 ToastKind::Info,
-                3.0,
             );
             return;
         }
@@ -2810,7 +2845,7 @@ impl State {
         }
         self.drop_project_undo_toasts();
         self.reload();
-        self.push_toast("已撤销删除", None, ToastKind::Success, 2.5);
+        self.push_toast("已撤销删除", None, ToastKind::Success);
     }
 
     fn drop_project_undo_toasts(&mut self) {
@@ -3035,7 +3070,7 @@ impl State {
         };
         let Some(patch) = logic::timeslot_patch(&task, drag.preview_start, drag.preview_duration)
         else {
-            self.push_toast("时段没有变化", None, ToastKind::Info, 2.5);
+            self.push_toast("时段没有变化", None, ToastKind::Info);
             return;
         };
         if let Some(task) = self.task_mut(drag.task_id) {
@@ -3064,7 +3099,7 @@ impl State {
             "时段已调整"
         };
         self.spawn_write(async move { service::update_task(&pool, id, input).await });
-        self.push_toast(message, Some(id), ToastKind::Success, 2.5);
+        self.push_toast(message, Some(id), ToastKind::Success);
     }
 
     /// 时间轴块预览（渲染时取；同任务未拖时返回原始时段）。
@@ -3137,15 +3172,14 @@ impl State {
         self.virtual_thumb_drag = None;
     }
 
-    /// 推入一条轻提示（超过 4 条淘汰最旧）。
+    /// 推入一条轻提示（默认停留 5s，超过 4 条淘汰最旧）。
     pub fn push_toast(
         &mut self,
         message: impl Into<String>,
         task_id: Option<i64>,
         kind: ToastKind,
-        seconds: f64,
     ) {
-        self.push_toast_full(message, task_id, kind, seconds, None, Vec::new());
+        self.push_toast_full(message, task_id, kind, TOAST_SECONDS, None, Vec::new());
     }
 
     /// 带标题/动作的轻提示（提醒条）：标题在上、正文在下，动作按钮在正文行尾。
@@ -3573,7 +3607,6 @@ impl State {
             format!("已应用 {count} 个排程到「我的一天」"),
             None,
             ToastKind::Success,
-            4.0,
         );
     }
 
@@ -4222,7 +4255,7 @@ impl State {
             }
         }
         self.rebuild_rows();
-        self.push_toast("已撤销上一步", None, ToastKind::Info, 2.0);
+        self.push_toast("已撤销上一步", None, ToastKind::Info);
         true
     }
 
@@ -4330,7 +4363,6 @@ impl State {
             },
             None,
             ToastKind::Success,
-            2.5,
         );
         self.open_trash();
     }
@@ -4616,7 +4648,7 @@ impl State {
             service::promote_subtask(&pool, id).await?;
             Ok(())
         });
-        self.push_toast("已转为独立任务", None, ToastKind::Success, 2.5);
+        self.push_toast("已转为独立任务", None, ToastKind::Success);
     }
 
     /// 子任务行「⋯」菜单：添加子级 / 上移一级 / 转为独立任务 / 删除。
@@ -4796,7 +4828,7 @@ impl State {
             _ => logic::due_at_local(3, 9),
         };
         if remind_at <= now.timestamp_millis() {
-            self.push_toast("提醒时间已过，请选更晚的档位", None, ToastKind::Error, 3.0);
+            self.push_toast("提醒时间已过，请选更晚的档位", None, ToastKind::Error);
             return;
         }
         self.spawn_detail_write(async move {
@@ -4813,7 +4845,7 @@ impl State {
             return;
         };
         if remind_at <= logic::now_ms() {
-            self.push_toast("提醒时间已过，请选更晚的档位", None, ToastKind::Error, 3.0);
+            self.push_toast("提醒时间已过，请选更晚的档位", None, ToastKind::Error);
             return;
         }
         self.spawn_detail_write(async move {
@@ -4861,7 +4893,6 @@ impl State {
                 "提醒时间格式不正确（YYYY-MM-DD HH:mm）",
                 None,
                 ToastKind::Error,
-                3.0,
             );
             return;
         };
@@ -5992,7 +6023,7 @@ impl State {
     pub fn cancel_sync(&mut self) {
         if service::request_sync_cancel() {
             self.sync_stage = "正在取消…".to_string();
-            self.push_toast("正在取消同步", None, ToastKind::Info, 2.0);
+            self.push_toast("正在取消同步", None, ToastKind::Info);
         }
     }
 
@@ -6824,7 +6855,6 @@ impl State {
                     format!("已应用筛选器「{}」", filter.name),
                     None,
                     ToastKind::Info,
-                    3.0,
                 );
             }
             None => {
@@ -6832,7 +6862,6 @@ impl State {
                     format!("筛选器「{}」的条件无法解析，请重新保存", filter.name),
                     None,
                     ToastKind::Error,
-                    4.0,
                 );
             }
         }
@@ -7406,7 +7435,7 @@ impl State {
         if added.is_empty() && removed.is_empty() {
             return;
         }
-        self.push_toast("已更新标签", None, ToastKind::Success, 2.5);
+        self.push_toast("已更新标签", None, ToastKind::Success);
         self.spawn_write(async move {
             for id in ids {
                 for label_id in &added {
@@ -8395,7 +8424,7 @@ impl State {
                 self.busy = false;
             }
             Msg::Error(error) => {
-                self.push_toast(error.clone(), None, ToastKind::Error, 5.0);
+                self.push_toast(error.clone(), None, ToastKind::Error);
                 self.error = Some(error);
                 self.busy = false;
                 // 失败的重载也要释放单飞闸门，否则后续 reload 永远排队。
@@ -8410,7 +8439,6 @@ impl State {
                         format!("已生成下一期：{}", logic::format_local_datetime(due)),
                         None,
                         ToastKind::Success,
-                        4.0,
                     );
                 }
             }
@@ -8470,7 +8498,7 @@ impl State {
                 self.busy = false;
             }
             Msg::Toast(message, kind) => {
-                self.push_toast(message, None, kind, 3.0);
+                self.push_toast(message, None, kind);
             }
             Msg::UpdateChecked(result) => {
                 self.update_checking = false;
@@ -8568,7 +8596,7 @@ impl State {
                     2 => {
                         if ok {
                             self.filter_editor = FilterEditor::default();
-                            self.push_toast(message, None, ToastKind::Success, 3.0);
+                            self.push_toast(message, None, ToastKind::Success);
                         } else {
                             self.filter_editor.message = Some(message);
                         }
@@ -8678,7 +8706,7 @@ impl State {
                         );
                         self.csv_import = CsvImportState::default();
                         self.settings_message = Some((true, message.clone()));
-                        self.push_toast(message, None, ToastKind::Success, 4.0);
+                        self.push_toast(message, None, ToastKind::Success);
                         self.reload();
                     }
                     Err(error) => {
@@ -9389,6 +9417,11 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.rt = Some(rt.clone());
     // 附件图片解码缓存：worker 解码完成用同一 waker 唤醒 UI 重绘。
     s.images = Some(std::sync::Arc::new(rune::ImageCache::new(waker.clone())));
+    // 品牌图与 Tauri/移动端同源（scripts/generate_icons.py 产出的桌面 app-icon.png）。
+    s.brand_icon = s
+        .images
+        .as_ref()
+        .map(|cache| cache.load(include_bytes!("../assets/app-icon.png").to_vec()));
     service::kick(&rt, &tx, &waker, async move {
         match service::boot_dir(dir).await {
             Ok(BootOutcome::UnlockRequired) => Msg::UnlockRequired,

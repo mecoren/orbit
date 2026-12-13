@@ -289,7 +289,6 @@ mod tests {
                 "提醒：批量操作",
                 Some(task.id),
                 crate::state::ToastKind::Info,
-                8.0,
             );
         });
         rt.frame(0.0);
@@ -1797,5 +1796,24 @@ mod tests {
         state.anim_t = 15.0;
         state.confirm_danger();
         assert!(state.danger.is_none(), "满 5 秒后应消费确认");
+    }
+
+    /// 日期选择器时分可键入：clamp 到 0–23 / 0–59，步进与文本双向同步。
+    #[test]
+    fn date_picker_time_typing_clamps_and_syncs() {
+        let mut state = State::default();
+        state.date_picker.hour_text = rune::TextEdit::new("25");
+        state.date_picker_hour_typed();
+        assert_eq!(state.date_picker.hour, 23);
+        state.date_picker.minute_text = rune::TextEdit::new("99");
+        state.date_picker_minute_typed();
+        assert_eq!(state.date_picker.minute, 59);
+        state.date_picker_sync_time_text();
+        assert_eq!(state.date_picker.hour_text.text, "23");
+        assert_eq!(state.date_picker.minute_text.text, "59");
+        // 步进同时刷新文本（23 +1 跨日归零）。
+        state.date_picker_hour(1);
+        assert_eq!(state.date_picker.hour, 0);
+        assert_eq!(state.date_picker.hour_text.text, "00");
     }
 }

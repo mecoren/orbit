@@ -30,7 +30,7 @@ pub const SETTINGS_ROW_HEIGHT: f32 = 68.;
 pub const GROUP_HEADER_HEIGHT: f32 = 30.;
 pub const QUICK_ADD_HEIGHT: f32 = 40.;
 pub const CELL_PADDING: f32 = 10.;
-pub const TOOLTIP_MAX_WIDTH: f32 = 280.;
+pub const TOOLTIP_MAX_WIDTH: f32 = 420.;
 
 // 壳层
 pub const TITLE_BAR_HEIGHT: f32 = 48.;

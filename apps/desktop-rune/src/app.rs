@@ -25,7 +25,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .ink(p.on_accent)
             .radius(RADIUS_MENU)
             .padding(SPACE_MD, 2.0)
-            .max_width(None)
+            .max_width(Some(crate::ui::tokens::TOOLTIP_MAX_WIDTH))
             .fade(0.167, 0.083, 1.0)
             .side(rune::Side::Top),
     );
@@ -93,7 +93,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         modal_layers.push(shortcut_help_modal(&p));
     }
     if s.date_picker.open {
-        modal_layers.push(views::date_picker::overlay(s, &p));
+        modal_layers.push(views::date_picker::overlay(s, &p, dark));
     }
     if s.theme_editor_open {
         modal_layers.push(views::dialogs::theme_editor_modal(s, &p, dark));
@@ -1575,14 +1575,21 @@ fn brand(s: &State, p: &Palette) -> El {
     if collapsed {
         brand = brand.justify_center();
     }
-    let mut brand = brand.child(
-        el().key("brand-mark")
+    let mark = match &s.brand_icon {
+        Some(icon) => el()
+            .key("brand-mark")
+            .size(ICON_BRAND, ICON_BRAND)
+            .pixels_fit(icon.pixels(), rune::SurfaceFit::Fit),
+        // 解码完成前的兜底：与旧版一致的圆环 + 圆点。
+        None => el()
+            .key("brand-mark")
             .size(ICON_BRAND, ICON_BRAND)
             .radius(ICON_BRAND / 2.0)
             .border(2.0, p.accent)
             .center()
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent)),
-    );
+    };
+    let mut brand = brand.child(mark);
     if !collapsed {
         brand = brand.child(
             text("循迹")
@@ -2134,26 +2141,16 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
 }
 
 fn sidebar_rail(s: &State, p: &Palette) -> El {
-    let mut rail = col()
-        .key("sidebar-rail")
-        .w(NAV_RAIL_WIDTH)
-        .h_full()
+    // 中段（快捷视图 / 未分组 / 回顾 / 全部项目 / 保存筛选器）整列可滚动：
+    // 项目超过 rail 高度时仍可达（GPUI `rail-scroll` 同口径），底部动作固定。
+    let mut middle = col()
+        .key("rail-scroll-content")
+        .w_full()
         .items_center()
-        .pt(SPACE_MD)
-        .gap(2.0)
-        .fill(p.background)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
-        .child(widgets::icon_button(
-            p,
-            "rail-expand",
-            &icons::PANEL_LEFT_OPEN,
-            "展开侧栏",
-            false,
-            |s: &mut State| s.sidebar_collapsed = false,
-        ));
+        .gap(2.0);
     for q in QuickView::ALL {
         let active = s.page == Page::Todo && s.project_filter.is_none() && s.quick == q;
-        rail = rail.child(col().key(format!("rail-{}", q.key())).my(2.0).child(
+        middle = middle.child(col().key(format!("rail-{}", q.key())).my(2.0).child(
             widgets::icon_button(
                 p,
                 format!("rail-btn-{}", q.key()),
@@ -2164,8 +2161,8 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             ),
         ));
     }
-    rail = rail.child(el().key("rail-sep").w(24.0).h(1.0).my(4.0).fill(p.stroke));
-    rail = rail
+    middle = middle.child(el().key("rail-sep").w(24.0).h(1.0).my(4.0).fill(p.stroke));
+    middle = middle
         .child(widgets::icon_button(
             p,
             "rail-ungrouped",
@@ -2183,13 +2180,13 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
             |s: &mut State| s.show_review(),
         ));
     if let Some(snapshot) = &s.snapshot {
-        for project in snapshot.projects.iter().take(4) {
+        for project in &snapshot.projects {
             let id = project.id;
             let title = project.title.clone();
             let color = parse_hex(&project.hex_color, p.accent);
             let active = s.page == Page::Todo && s.project_filter == Some(Some(id));
             let key = format!("rail-project-{id}");
-            rail = rail.child(
+            middle = middle.child(
                 el().key(key)
                     .role("button")
                     .label(title.clone())
@@ -2205,8 +2202,61 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .child(icon(&icons::FOLDER, ICON_MD).color(color)),
             );
         }
+        for filter in &snapshot.saved_filters {
+            let id = filter.id;
+            let title = filter.name.clone();
+            let active = s
+                .active_filter
+                .as_ref()
+                .is_some_and(|(fid, _, _)| *fid == id);
+            middle = middle.child(
+                el().key(format!("rail-filter-{id}"))
+                    .role("button")
+                    .label(title.clone())
+                    .help(title)
+                    .focusable(true)
+                    .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(if active { p.accent_soft() } else { NONE })
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| s.apply_saved_filter(id))
+                    .child(icon(&icons::FILTER, ICON_MD).color(if active {
+                        p.accent
+                    } else {
+                        p.muted
+                    })),
+            );
+        }
     }
-    rail.child(el().grow(1.0))
+    col()
+        .key("sidebar-rail")
+        .w(NAV_RAIL_WIDTH)
+        .h_full()
+        .items_center()
+        .pt(SPACE_MD)
+        .gap(2.0)
+        .fill(p.background)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
+        .child(widgets::icon_button(
+            p,
+            "rail-expand",
+            &icons::PANEL_LEFT_OPEN,
+            "展开侧栏",
+            false,
+            |s: &mut State| s.sidebar_collapsed = false,
+        ))
+        .child(
+            col()
+                .key("rail-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(middle)
+                .scroll_with_bar(p),
+        )
         .child(widgets::icon_button(
             p,
             "rail-trash",

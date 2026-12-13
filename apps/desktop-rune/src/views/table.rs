@@ -47,7 +47,8 @@ pub fn render(s: &State, p: &Palette) -> El {
         .key("table-head")
         .w_full()
         .h(TABLE_HEADER_HEIGHT)
-        .px(SPACE_LG)
+        // Argus 表头行内距 ROW_INSET=4（单元自身再留 CELL_PADDING=10）。
+        .px(SPACE_XS)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(
