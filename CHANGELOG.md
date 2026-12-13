@@ -38,6 +38,10 @@
 - **Tauri 去留决策**：保留 Tauri 作为 macOS/Linux 跨平台与签名更新链回退壳；退出
   条件为 `gpui-shell-unix` 双平台 CI 绿 + 签名 GPUI Release 实测 + macOS/Linux
   安装/IME/读屏/托盘验收，三项未闭环前不删除、不做功能分叉。
+- **包体 A/B**：thin **60,856,832 B** vs fat **59,411,968 B（−2.37%）**；fat 的
+  20k WS/private 稳定 +10.5/+11.7MB（114.5/111.1MB，超 110MB 目标），按
+  「体积降 ≥2% 且首帧/p95 不劣化 >10%」判据回退 thin；`panic=abort` 因 GPUI
+  用 `catch_unwind` 维持窗口存活不可用，`opt-level=s` 牺牲帧时间不采纳。
 
 ### 优化：GPUI 计划表续批（apps/desktop-gpui，2026-12-13）
 
