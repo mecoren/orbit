@@ -163,7 +163,15 @@ fn calendar_label(s: &State) -> String {
                 end.day()
             )
         }
-        CalendarMode::Year => format!("{} 年", today.year() + s.calendar_year),
+        CalendarMode::Year => {
+            let year = today.year() + s.calendar_year;
+            // 年视图标题带农历年名（春节红杠/初一蓝杠的语义锚点，对齐 Tauri year-overview）。
+            if s.calendar_lunar {
+                format!("{} 年 · {}", year, crate::lunar::lunar_year_label(year))
+            } else {
+                format!("{year} 年")
+            }
+        }
     }
 }
 
@@ -900,34 +908,46 @@ fn mini_month(
                 .map(|v| v.len())
                 .unwrap_or(0);
             let in_month = date.month() == month;
-            row_ = row_.child(
-                col()
-                    .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
-                    .grow(1.0)
-                    .h(18.0)
-                    .center()
-                    .radius(3.0)
-                    .fill(if date == today {
-                        p.accent
-                    } else if !in_month {
-                        NONE
-                    } else if tasks > 0 {
-                        p.hover
-                    } else {
-                        NONE
-                    })
-                    .child(
-                        text(date.day().to_string())
-                            .font(theme::style(theme::TEXT_MICRO))
-                            .color(if date == today {
-                                p.on_accent
-                            } else if in_month {
-                                p.muted
-                            } else {
-                                p.faint
-                            }),
-                    ),
-            );
+            // 农历杠（春节红/初一蓝）：与 Tauri year-overview 同语义，仅非闰月
+            // 初一显示；关农历时不出标记。
+            let lunar_mark = if s.calendar_lunar && in_month {
+                crate::lunar::solar_to_lunar(date)
+                    .filter(|lunar| !lunar.is_leap_month && lunar.day == 1)
+                    .map(|lunar| if lunar.month == 1 { p.danger } else { p.accent })
+            } else {
+                None
+            };
+            let mut cell = col()
+                .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
+                .grow(1.0)
+                .h(18.0)
+                .items_center()
+                .justify_center()
+                .radius(3.0)
+                .fill(if date == today {
+                    p.accent
+                } else if !in_month {
+                    NONE
+                } else if tasks > 0 {
+                    p.hover
+                } else {
+                    NONE
+                })
+                .child(
+                    text(date.day().to_string())
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(if date == today {
+                            p.on_accent
+                        } else if in_month {
+                            p.muted
+                        } else {
+                            p.faint
+                        }),
+                );
+            if let Some(color) = lunar_mark {
+                cell = cell.child(el().w(12.0).h(2.0).radius(1.0).fill(color));
+            }
+            row_ = row_.child(cell);
         }
         grid = grid.child(row_);
     }
