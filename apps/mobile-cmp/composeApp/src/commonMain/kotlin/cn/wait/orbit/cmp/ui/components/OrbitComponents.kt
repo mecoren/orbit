@@ -32,6 +32,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -374,6 +376,7 @@ fun OrbitTextField(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     focusRequester: FocusRequester? = null,
+    password: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
     Row(
@@ -397,6 +400,7 @@ fun OrbitTextField(
                 onValueChange = onValueChange,
                 modifier = if (focusRequester != null) Modifier.fillMaxWidth().focusRequester(focusRequester) else Modifier.fillMaxWidth(),
                 textStyle = TextStyle(color = colors.titleText, fontSize = 15.sp),
+                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
                 singleLine = singleLine,
                 minLines = minLines,
                 maxLines = maxLines,
@@ -466,6 +470,7 @@ fun TaskRow(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     showProject: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
@@ -538,6 +543,7 @@ fun TaskRow(
                 }
             }
         }
+        trailing?.invoke()
     }
 }
 

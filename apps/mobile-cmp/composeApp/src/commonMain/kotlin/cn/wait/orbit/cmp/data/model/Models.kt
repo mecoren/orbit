@@ -7,6 +7,14 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class TaskStatus { PENDING, DOING, DONE }
 
+/** 任务列表视图档：列表 / 看板 / 表格（对齐 Flutter view_mode）。 */
+@Serializable
+enum class TaskViewMode(val label: String) {
+    LIST("列表"),
+    BOARD("看板"),
+    TABLE("表格"),
+}
+
 @Serializable
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -84,6 +92,18 @@ data class Reminder(
     val remindAt: Long,
     val intervalMs: Long? = null,
     val title: String? = null,
+    val notified: Boolean = false,
+)
+
+/** 附件（小文件内嵌 base64，随 JSON 备份一并迁移；大文件建议后续外置存储）。 */
+@Serializable
+data class Attachment(
+    val id: Long,
+    val fileName: String,
+    val mimeType: String,
+    val size: Long,
+    val dataBase64: String,
+    val createdAt: Long,
 )
 
 /** 任务活动流（详情页历史记录）。 */
@@ -126,6 +146,7 @@ data class Task(
     val subtasks: List<Subtask> = emptyList(),
     val comments: List<Comment> = emptyList(),
     val reminders: List<Reminder> = emptyList(),
+    val attachments: List<Attachment> = emptyList(),
     val activities: List<Activity> = emptyList(),
     val createdAt: Int,
     val updatedAt: Int,
@@ -171,6 +192,35 @@ data class TaskTemplate(
 )
 
 @Serializable
+data class SyncConfig(
+    val enabled: Boolean = false,
+    val serverUrl: String = "",
+    val username: String = "",
+    val password: String = "",
+    /** 同步口令（与 WebDAV 密码分离；用于 AES-GCM 派生）。 */
+    val syncPassword: String = "",
+    val remotePath: String = "orbit/orbit-sync.enc",
+    val lastSyncAt: Long = 0L,
+    val lastError: String? = null,
+)
+
+/** 主密码派生：仅存 salt 与 PBKDF2 校验串，绝不落明文。 */
+@Serializable
+data class MasterAuth(
+    val enabled: Boolean = false,
+    val saltBase64: String = "",
+    val verifierBase64: String = "",
+    val iterations: Int = 600_000,
+)
+
+@Serializable
+data class HolidayEntry(
+    val date: String,
+    val name: String,
+    val isOffDay: Boolean,
+)
+
+@Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
@@ -186,6 +236,9 @@ data class AppSettings(
     val digestMinute: Int = 0,
     val reminderIntervalMs: Long = 5 * 60 * 1000L,
     val startWeekOnMonday: Boolean = true,
+    val masterAuth: MasterAuth = MasterAuth(),
+    val syncConfig: SyncConfig = SyncConfig(),
+    val holidayAutoEnabled: Boolean = true,
 )
 
 @Serializable
@@ -195,7 +248,32 @@ data class OrbitData(
     val labels: List<Label> = emptyList(),
     val templates: List<TaskTemplate> = emptyList(),
     val settings: AppSettings = AppSettings(),
+    val savedFilters: List<SavedFilter> = emptyList(),
+    val holidays: List<HolidayEntry> = emptyList(),
     val nextId: Long = 1L,
+)
+
+@Serializable
+data class SavedFilter(
+    val id: Long,
+    val name: String,
+    val conditions: TaskFilterConditions,
+)
+
+/** 筛选条件集合（保存筛选器、任务列表筛选共用）。 */
+@Serializable
+data class TaskFilterConditions(
+    val keyword: String = "",
+    val statuses: Set<TaskStatus> = emptySet(),
+    val priorities: Set<Int> = emptySet(),
+    val projectIds: Set<Long> = emptySet(),
+    val labelIds: Set<Long> = emptySet(),
+    val favoriteOnly: Boolean = false,
+    val myDayOnly: Boolean = false,
+    val dueWithinDays: Int? = null,
+    val includeNoDate: Boolean = true,
+    val hasReminder: Boolean = false,
+    val hasAttachment: Boolean = false,
 )
 
 /** 列表筛选规范：快捷视图 / 项目 / 未分组三目标互斥（对齐 Flutter parseQuery）。 */
@@ -205,6 +283,8 @@ data class TaskListSpec(
     val projectId: Long? = null,
     val ungrouped: Boolean = false,
     val showCompletedDefault: Boolean = false,
+    val viewMode: TaskViewMode = TaskViewMode.LIST,
+    val conditions: TaskFilterConditions? = null,
 )
 
 /** 任务列表可调筛选态（页内 ⋮ 菜单与筛选芯片共用）。 */

@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.lunar.LunarCalendar
+import cn.wait.orbit.cmp.data.model.HolidayEntry
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
@@ -44,6 +46,7 @@ fun OrbitMonthGrid(
     selectedDay: Int?,
     modifier: Modifier = Modifier,
     taskDotDays: Set<Int> = emptySet(),
+    holidayMarkers: Map<Int, HolidayEntry> = emptyMap(),
     onSelectDay: (Int) -> Unit,
 ) {
     val colors = OrbitTheme.colors
@@ -71,7 +74,7 @@ fun OrbitMonthGrid(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp),
+                            .height(50.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (day in 1..days) {
@@ -104,13 +107,36 @@ fun OrbitMonthGrid(
                                         fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                 }
-                                Spacer(Modifier.height(2.dp))
+                                val lunar = LunarCalendar.info(LocalDate(year, month, day))
+                                val lunarLabel = if (lunar == null) null else {
+                                    lunar.solarTerm ?: if (lunar.day == 1) {
+                                        (if (lunar.isLeap) "闰" else "") + lunar.monthName
+                                    } else {
+                                        lunar.dayName
+                                    }
+                                }
+                                val holiday = holidayMarkers[day]
+                                val label = when {
+                                    holiday != null -> if (holiday.isOffDay) "休" else "班"
+                                    else -> lunarLabel
+                                }
+                                Text(
+                                    text = label ?: "",
+                                    color = when {
+                                        holiday?.isOffDay == true -> colors.destructive
+                                        holiday != null -> colors.secondaryText
+                                        lunar?.solarTerm != null -> colors.accent
+                                        else -> colors.deactivatedText
+                                    },
+                                    fontSize = 8.sp,
+                                    maxLines = 1,
+                                )
                                 if (day in taskDotDays) {
                                     Box(
                                         modifier = Modifier
                                             .size(3.dp)
                                             .clip(CircleShape)
-                                            .background(if (isToday) Color.White else colors.accent),
+                                            .background(colors.accent),
                                     )
                                 } else {
                                     Spacer(Modifier.size(3.dp))

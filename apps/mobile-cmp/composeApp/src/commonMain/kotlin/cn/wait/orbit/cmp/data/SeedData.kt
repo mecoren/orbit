@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.holiday.HolidayData
 import cn.wait.orbit.cmp.data.model.AppSettings
 import cn.wait.orbit.cmp.data.model.Label
 import cn.wait.orbit.cmp.data.model.OrbitData
@@ -184,6 +185,7 @@ object SeedData {
             labels = labels,
             templates = emptyList(),
             settings = AppSettings(),
+            holidays = HolidayData.days,
             nextId = id,
         )
     }

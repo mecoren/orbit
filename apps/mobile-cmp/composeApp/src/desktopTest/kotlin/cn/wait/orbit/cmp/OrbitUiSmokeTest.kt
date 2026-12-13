@@ -1,10 +1,12 @@
 package cn.wait.orbit.cmp
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -100,14 +104,66 @@ class OrbitUiSmokeTest {
         onNodeWithText("子任务").assertExists()
         capture("06-detail")
 
-        // 快速添加链路：FAB → NLP（日期/时刻/优先级）→ 创建 → 今天列表可见
+        // 从详情返回今天，再左滑完成逾期任务
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
+        onNodeWithText("视图").performClick()
+        waitForIdle()
+        val overdueTitle = "回复客户邮件"
+        val overdueBefore = repo.activeTasks.first { it.title == overdueTitle }
+        onNodeWithText(overdueTitle).performTouchInput { swipeLeft() }
+        waitForIdle()
+        assertTrue(repo.task(overdueBefore.id)!!.done, "左滑应完成 $overdueTitle")
+        mainClock.advanceTimeBy(4_000)
+        waitForIdle()
+
+        // 看板 / 表格：清单 → 项目 → 视图切换
+        onNodeWithText("清单").performClick()
+        waitForIdle()
+        onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        onNodeWithText("工作").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("看板").performClick()
+        waitForIdle()
+        onAllNodesWithText("待办")[0].assertExists()
+        capture("08-board")
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("表格").performClick()
+        waitForIdle()
+        onNodeWithText("优先级").assertExists()
+        capture("09-table")
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+
+        // 筛选器空态 + 分诊入口
+        onNode(hasScrollAction()).performScrollToNode(hasText("收件箱分诊"))
+        onNodeWithText("收件箱分诊").performClick()
+        waitForIdle()
+        onNodeWithText("收件箱分诊").assertExists()
+        capture("10-triage")
+        mainClock.advanceTimeBy(4_000)
+        waitForIdle()
+        capture("11-triage-after-toast")
+        onRoot().performTouchInput { click(Offset(28f, 28f)) }
+        waitForIdle()
+        onNode(hasScrollAction()).performScrollToNode(hasText("筛选器"))
+        onNodeWithText("筛选器").performClick()
+        waitForIdle()
+        onNodeWithText("还没有筛选器").assertExists()
+        onRoot().performTouchInput { click(Offset(28f, 28f)) }
+        waitForIdle()
+
+        // 快速添加链路：FAB → NLP（日期/时刻/优先级）→ 创建 → 今天列表可见
         onNodeWithContentDescription("新建任务").performClick()
         waitForIdle()
         onNode(hasSetTextAction()).performTextInput("今天 15:00 P3 开周会")
         waitForIdle()
         onNodeWithText("创建任务").performClick()
+        waitForIdle()
+        onNodeWithText("视图").performClick()
         waitForIdle()
         onAllNodesWithText("开周会")[0].assertExists()
         val created = repo.activeTasks.firstOrNull { it.title == "开周会" }

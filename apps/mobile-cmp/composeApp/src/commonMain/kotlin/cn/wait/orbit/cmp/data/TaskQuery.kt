@@ -47,6 +47,7 @@ object TaskQuery {
         val today = todayLocal().epochDay()
         return tasks.asSequence()
             .filter { matchesSpec(it, spec, projectIds) }
+            .filter { spec.conditions == null || matchesConditions(it, spec.conditions) }
             .filter { task ->
                 when {
                     spec.quickView == QuickView.DONE -> true
@@ -94,6 +95,29 @@ object TaskQuery {
             !it.done && ((it.dueDate != null && it.dueDate >= today) || it.myDayDate == today)
         }
         return overdue to todayTasks
+    }
+
+    /** 保存筛选器 / 高级筛选条件匹配（全部维度 AND）。 */
+    fun matchesConditions(task: Task, c: cn.wait.orbit.cmp.data.model.TaskFilterConditions): Boolean {
+        val today = todayLocal().epochDay()
+        if (task.inTrash) return false
+        if (c.keyword.isNotBlank() && !task.title.contains(c.keyword, true) &&
+            task.description?.contains(c.keyword, true) != true) return false
+        if (c.statuses.isNotEmpty() && task.status !in c.statuses) return false
+        if (c.priorities.isNotEmpty() && task.priority !in c.priorities) return false
+        if (c.projectIds.isNotEmpty() && task.projectId !in c.projectIds) return false
+        if (c.labelIds.isNotEmpty() && task.labelIds.none(c.labelIds::contains)) return false
+        if (c.favoriteOnly && !task.favorite) return false
+        if (c.myDayOnly && task.myDayDate != today) return false
+        if (c.hasReminder && task.reminders.isEmpty()) return false
+        if (c.hasAttachment && task.attachments.isEmpty()) return false
+        val days = c.dueWithinDays
+        if (days != null) {
+            val due = task.dueDate ?: return false
+            if (due > today + days) return false
+        }
+        if (!c.includeNoDate && task.dueDate == null && c.dueWithinDays != null) return false
+        return true
     }
 
     fun countFor(view: QuickView, tasks: List<Task>): Int {

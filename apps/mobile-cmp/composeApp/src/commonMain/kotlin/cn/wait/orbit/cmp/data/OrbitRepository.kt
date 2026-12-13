@@ -3,12 +3,20 @@ package cn.wait.orbit.cmp.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import cn.wait.orbit.cmp.core.crypto.EncryptedPayload
+import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
+import cn.wait.orbit.cmp.core.crypto.b64
+import cn.wait.orbit.cmp.core.platform.ReminderPlatform
+import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.Activity
 import cn.wait.orbit.cmp.data.model.AppSettings
 import cn.wait.orbit.cmp.data.model.Comment
 import cn.wait.orbit.cmp.data.model.Label
+import cn.wait.orbit.cmp.data.model.MasterAuth
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
@@ -29,18 +37,46 @@ import kotlinx.serialization.json.Json
  * 变更保存整份 JSON —— 当前数据规模（千级任务）下单次 < 5ms，换取
  * 崩溃后零丢失与可测试性。
  */
-class OrbitRepository(private val storage: OrbitStorage) {
+class RepositoryLockedException : Exception("仓库已加密，需要主密码")
+class WrongPasswordException : Exception("主密码错误")
+
+class OrbitRepository(
+    private val storage: OrbitStorage,
+    password: String? = null,
+) {
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
+    private val initialPassword: String? = password
+    private var secretKey: ByteArray? = null
+    private var salt: ByteArray? = null
+    private var iterations: Int = OrbitCrypto.MASTER_ITERATIONS
+
     var data: OrbitData by mutableStateOf(load())
         private set
 
+    /** 当前仓库是否处于加密态（本机存储为信封格式）。 */
+    val encrypted: Boolean get() = secretKey != null
+
     private fun load(): OrbitData {
         val raw = runCatching { storage.read() }.getOrNull()
+        if (EncryptedPayload.isEncrypted(raw)) {
+            val pwd = initialPassword ?: throw RepositoryLockedException()
+            val envelope = EncryptedPayload.decode(raw!!)
+            val key = OrbitCrypto.deriveKey(pwd, envelope.salt.unb64(), envelope.iterations)
+            val plain = try {
+                OrbitCrypto.decrypt(key, envelope.payload.unb64())
+            } catch (e: Throwable) {
+                throw WrongPasswordException()
+            }
+            salt = envelope.salt.unb64()
+            iterations = envelope.iterations
+            secretKey = key
+            return json.decodeFromString(OrbitData.serializer(), plain.decodeToString())
+        }
         if (!raw.isNullOrBlank()) {
             runCatching { return json.decodeFromString(OrbitData.serializer(), raw) }
         }
@@ -48,7 +84,71 @@ class OrbitRepository(private val storage: OrbitStorage) {
     }
 
     private fun persist(value: OrbitData = data) {
-        runCatching { storage.write(json.encodeToString(OrbitData.serializer(), value)) }
+        val plain = json.encodeToString(OrbitData.serializer(), value)
+        val key = secretKey
+        val currentSalt = salt
+        if (key != null && currentSalt != null) {
+            val cipher = OrbitCrypto.encrypt(key, plain.encodeToByteArray())
+            runCatching { storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher)) }
+        } else {
+            runCatching { storage.write(plain) }
+        }
+    }
+
+    /** 开启本机加密（PBKDF2 600k + AES-256-GCM）；后续写盘全部走信封。 */
+    fun enableEncryption(password: String) {
+        if (encrypted) return
+        val newSalt = OrbitCrypto.randomBytes(16)
+        val key = OrbitCrypto.deriveKey(password, newSalt, OrbitCrypto.MASTER_ITERATIONS)
+        salt = newSalt
+        secretKey = key
+        iterations = OrbitCrypto.MASTER_ITERATIONS
+        updateSettings {
+            it.copy(
+                masterAuth = MasterAuth(
+                    enabled = true,
+                    saltBase64 = newSalt.b64(),
+                    verifierBase64 = "",
+                    iterations = iterations,
+                ),
+            )
+        }
+        persist()
+    }
+
+    fun disableEncryption(password: String): Boolean {
+        if (!encrypted) return true
+        if (!verifyPassword(password)) return false
+        secretKey = null
+        salt = null
+        updateSettings { it.copy(masterAuth = MasterAuth()) }
+        persist()
+        return true
+    }
+
+    fun changeMasterPassword(oldPassword: String, newPassword: String): Boolean {
+        if (!encrypted) return false
+        if (!verifyPassword(oldPassword)) return false
+        val newSalt = OrbitCrypto.randomBytes(16)
+        val key = OrbitCrypto.deriveKey(newPassword, newSalt, OrbitCrypto.MASTER_ITERATIONS)
+        salt = newSalt
+        secretKey = key
+        updateSettings {
+            it.copy(masterAuth = MasterAuth(true, newSalt.b64(), "", OrbitCrypto.MASTER_ITERATIONS))
+        }
+        persist()
+        return true
+    }
+
+    /** 校验主密码：从当前磁盘信封重新派生并尝试解密（不依赖内存 key）。 */
+    fun verifyPassword(password: String): Boolean {
+        val raw = runCatching { storage.read() }.getOrNull() ?: return false
+        if (!EncryptedPayload.isEncrypted(raw)) return !encrypted
+        return runCatching {
+            val envelope = EncryptedPayload.decode(raw)
+            val key = OrbitCrypto.deriveKey(password, envelope.salt.unb64(), envelope.iterations)
+            OrbitCrypto.decrypt(key, envelope.payload.unb64())
+        }.isSuccess
     }
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
@@ -294,6 +394,15 @@ class OrbitRepository(private val storage: OrbitStorage) {
 
     fun moveTask(id: Long, position: Int) = updateTask(id) { it.copy(position = position) }
 
+    /** 拖拽重排：按传入顺序重写 position（间隔 1，后续手动排序稳定）。 */
+    fun reorderTasks(orderedIds: List<Long>) {
+        val order = orderedIds.withIndex().associate { it.value to it.index }
+        if (order.isEmpty()) return
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task -> order[task.id]?.let { task.copy(position = it) } ?: task })
+        }
+    }
+
     fun duplicateTask(id: Long): Long? {
         val source = task(id) ?: return null
         val now = Clock.System.now().toEpochMilliseconds()
@@ -401,6 +510,8 @@ class OrbitRepository(private val storage: OrbitStorage) {
                 nextId = next,
             )
         }
+        val title = task(taskId)?.title ?: "任务提醒"
+        ReminderPlatform.schedule(ReminderSchedule(id, taskId, remindAt, title, "提醒时间到"))
     }
 
     fun deleteReminder(taskId: Long, reminderId: Long) {
@@ -409,6 +520,7 @@ class OrbitRepository(private val storage: OrbitStorage) {
                 if (it.id == taskId) it.copy(reminders = it.reminders.filterNot { r -> r.id == reminderId }) else it
             })
         }
+        ReminderPlatform.cancel(reminderId)
     }
 
     // ── 项目 ───────────────────────────────────────────────
@@ -550,8 +662,336 @@ class OrbitRepository(private val storage: OrbitStorage) {
         )
     }
 
+    // ── 附件 ──────────────────────────────────────────────
+
+    fun addAttachment(taskId: Long, fileName: String, mimeType: String, dataBase64: String) {
+        var next = data.nextId
+        val id = next++
+        val now = Clock.System.now().toEpochMilliseconds()
+        val attachment = cn.wait.orbit.cmp.data.model.Attachment(
+            id = id,
+            fileName = fileName,
+            mimeType = mimeType,
+            size = (dataBase64.length * 3L) / 4L,
+            dataBase64 = dataBase64,
+            createdAt = now,
+        )
+        mutate { d ->
+            d.copy(
+                tasks = d.tasks.map {
+                    if (it.id == taskId) it.copy(
+                        attachments = it.attachments + attachment,
+                        activities = it.activities + Activity(now, "attachment", "添加附件：$fileName", now),
+                    ) else it
+                },
+                nextId = next,
+            )
+        }
+    }
+
+    fun deleteAttachment(taskId: Long, attachmentId: Long) {
+        mutate { d ->
+            d.copy(tasks = d.tasks.map {
+                if (it.id == taskId) it.copy(attachments = it.attachments.filterNot { a -> a.id == attachmentId }) else it
+            })
+        }
+    }
+
+    // ── 提醒调度 ──────────────────────────────────────────
+
+    /** 到期且未通知的 (task, reminder) 对；按时间升序。 */
+    fun dueReminders(now: Long): List<Pair<Task, cn.wait.orbit.cmp.data.model.Reminder>> =
+        activeTasks.flatMap { task ->
+            task.reminders.filter { !it.notified && it.remindAt <= now }.map { task to it }
+        }.sortedBy { it.second.remindAt }
+
+    /** 标记已触发；持续提醒自动排下一次，否则置 notified。 */
+    fun markReminderNotified(taskId: Long, reminderId: Long, now: Long = Clock.System.now().toEpochMilliseconds()) {
+        val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId }
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id != taskId) task else {
+                    val reminders = task.reminders.map { reminder ->
+                        if (reminder.id != reminderId) reminder
+                        else if (reminder.intervalMs != null && reminder.intervalMs > 0) {
+                            reminder.copy(remindAt = now + reminder.intervalMs, notified = false)
+                        } else {
+                            reminder.copy(notified = true)
+                        }
+                    }
+                    task.copy(reminders = reminders)
+                }
+            })
+        }
+        val title = task(taskId)?.title ?: "任务提醒"
+        if (source?.intervalMs != null) {
+            ReminderPlatform.schedule(
+                ReminderSchedule(reminderId, taskId, now + source.intervalMs, title, "持续提醒"),
+            )
+        } else {
+            ReminderPlatform.cancel(reminderId)
+        }
+    }
+
+    fun snoozeReminder(taskId: Long, reminderId: Long, minutes: Int) {
+        val at = Clock.System.now().toEpochMilliseconds() + minutes * 60_000L
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id != taskId) task else task.copy(
+                    reminders = task.reminders.map {
+                        if (it.id == reminderId) it.copy(remindAt = at, notified = false) else it
+                    },
+                )
+            })
+        }
+        val title = task(taskId)?.title ?: "任务提醒"
+        ReminderPlatform.schedule(ReminderSchedule(reminderId, taskId, at, title, "提醒时间到"))
+    }
+
+    // ── 保存筛选器 ────────────────────────────────────────
+
+    fun createSavedFilter(name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions): Long {
+        var next = data.nextId
+        val id = next++
+        mutate {
+            it.copy(
+                savedFilters = it.savedFilters + cn.wait.orbit.cmp.data.model.SavedFilter(id, name.trim(), conditions),
+                nextId = next,
+            )
+        }
+        return id
+    }
+
+    fun updateSavedFilter(id: Long, name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions) {
+        mutate { d ->
+            d.copy(savedFilters = d.savedFilters.map {
+                if (it.id == id) it.copy(name = name.trim(), conditions = conditions) else it
+            })
+        }
+    }
+
+    fun deleteSavedFilter(id: Long) {
+        mutate { d -> d.copy(savedFilters = d.savedFilters.filterNot { it.id == id }) }
+    }
+
+    // ── 导入 / 导出 / 备份 ────────────────────────────────
+
+    fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
+
+    /** 覆盖式导入完整备份；返回导入的任务数。 */
+    fun importJson(text: String): Int {
+        val imported = json.decodeFromString(OrbitData.serializer(), text)
+        val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +
+            imported.labels.map { it.id } + imported.savedFilters.map { it.id }).maxOrNull() ?: 0L
+        data = imported.copy(nextId = maxOf(imported.nextId, maxId + 1))
+        persist()
+        return imported.tasks.size
+    }
+
+    fun exportCsv(): String {
+        val projectsById = data.projects.associateBy { it.id }
+        val labelsById = data.labels.associateBy { it.id }
+        fun esc(value: String?): String {
+            val v = value ?: ""
+            return if (v.any { it == ',' || it == '"' || it == '\n' }) {
+                "\"" + v.replace("\"", "\"\"") + "\""
+            } else {
+                v
+            }
+        }
+        val header = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status"
+        val rows = activeTasks.joinToString("\n") { task ->
+            listOf(
+                esc(task.title),
+                esc(task.description),
+                esc(projectsById[task.projectId]?.title),
+                task.priority.toString(),
+                task.dueDate?.toString() ?: "",
+                task.dueTime?.toString() ?: "",
+                if (task.myDayDate != null) "1" else "0",
+                task.repeatDays.toString(),
+                esc(task.labelIds.mapNotNull { labelsById[it]?.title }.joinToString("|")),
+                task.status.name.lowercase(),
+            ).joinToString(",")
+        }
+        return header + "\n" + rows
+    }
+
+    /** CSV 导入（标题必填；项目/标签按名称匹配，不存在则自动创建）。 */
+    fun importCsv(text: String): Int {
+        val lines = parseCsv(text)
+        if (lines.isEmpty()) return 0
+        val header = lines.first().map { it.trim().lowercase() }
+        fun col(name: String): Int = header.indexOf(name)
+        val today = todayLocal().epochDay()
+        var next = data.nextId
+        val newProjects = data.projects.toMutableList()
+        val newLabels = data.labels.toMutableList()
+        val newTasks = mutableListOf<Task>()
+        lines.drop(1).forEach { row ->
+            if (row.size < 2) return@forEach
+            fun cell(name: String): String {
+                val index = col(name)
+                return if (index >= 0 && index < row.size) row[index].trim() else ""
+            }
+            val title = cell("title")
+            if (title.isBlank()) return@forEach
+            val projectName = cell("project")
+            val projectId = if (projectName.isBlank()) null else {
+                newProjects.firstOrNull { it.title == projectName }?.id ?: run {
+                    val id = next++
+                    newProjects += Project(id, "import-p-$id", projectName, sortOrder = newProjects.size, hexColor = "#3B82F6")
+                    id
+                }
+            }
+            val labelIds = cell("labels").split("|").filter { it.isNotBlank() }.map { name ->
+                newLabels.firstOrNull { it.title == name }?.id ?: run {
+                    val id = next++
+                    newLabels += Label(id, name, "#3B82F6")
+                    id
+                }
+            }
+            val id = next++
+            val status = when (cell("status").lowercase()) {
+                "done" -> TaskStatus.DONE
+                "doing" -> TaskStatus.DOING
+                else -> TaskStatus.PENDING
+            }
+            newTasks += Task(
+                id = id,
+                uuid = "csv-$id-${Clock.System.now().toEpochMilliseconds()}",
+                title = title,
+                description = cell("description").ifBlank { null },
+                projectId = projectId,
+                priority = cell("priority").toIntOrNull()?.coerceIn(0, 5) ?: 0,
+                status = status,
+                doneAt = if (status == TaskStatus.DONE) today else null,
+                dueDate = cell("dueDate").toIntOrNull(),
+                dueTime = cell("dueTime").toIntOrNull(),
+                myDayDate = if (cell("myDay") == "1") today else null,
+                repeatDays = cell("repeatDays").toIntOrNull() ?: 0,
+                labelIds = labelIds,
+                createdAt = today,
+                updatedAt = today,
+                position = newTasks.size,
+            )
+        }
+        if (newTasks.isNotEmpty()) {
+            mutate { d ->
+                d.copy(
+                    tasks = d.tasks + newTasks,
+                    projects = newProjects.toList(),
+                    labels = newLabels.toList(),
+                    nextId = next,
+                )
+            }
+        }
+        return newTasks.size
+    }
+
+    private fun parseCsv(text: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val cell = StringBuilder()
+        var quoted = false
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            when {
+                quoted && ch == '"' && i + 1 < text.length && text[i + 1] == '"' -> {
+                    cell.append('"'); i++
+                }
+                ch == '"' -> quoted = !quoted
+                ch == ',' && !quoted -> { row += cell.toString(); cell.clear() }
+                (ch == '\n' || ch == '\r') && !quoted -> {
+                    if (cell.isNotEmpty() || row.isNotEmpty()) { row += cell.toString(); rows += row }
+                    cell.clear(); row = mutableListOf()
+                    if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++
+                }
+                else -> cell.append(ch)
+            }
+            i++
+        }
+        if (cell.isNotEmpty() || row.isNotEmpty()) { row += cell.toString(); rows += row }
+        return rows
+    }
+
+    fun exportIcs(): String {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val sb = StringBuilder()
+        sb.append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Orbit//CMP//CN\r\n")
+        activeTasks.filter { !it.done }.forEach { task ->
+            val dt = task.dueDate?.let { day ->
+                val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)
+                val time = task.dueTime ?: (9 * 60)
+                "${date.year}${date.month.number.toString().padStart(2, '0')}${date.day.toString().padStart(2, '0')}T" +
+                    "${(time / 60).toString().padStart(2, '0')}${(time % 60).toString().padStart(2, '0')}00"
+            }
+            sb.append("BEGIN:VTODO\r\n")
+            sb.append("UID:").append(task.uuid).append("\r\n")
+            sb.append("SUMMARY:").append(task.title.replace("\n", " ")).append("\r\n")
+            if (task.description != null) sb.append("DESCRIPTION:").append(task.description.replace("\n", "\\n")).append("\r\n")
+            if (dt != null) sb.append("DUE;TZID=Local:").append(dt).append("\r\n")
+            if (task.priority > 0) sb.append("PRIORITY:").append(task.priority * 2).append("\r\n")
+            sb.append("STATUS:NEEDS-ACTION\r\n")
+            sb.append("DTSTAMP:").append(now).append("\r\n")
+            sb.append("END:VTODO\r\n")
+        }
+        sb.append("END:VCALENDAR\r\n")
+        return sb.toString()
+    }
+
+    /**
+     * 云同步合并：按 uuid 并集、较新 updatedAt 胜出；删除墓碑保留。
+     * settings 保留本机（凭据/外观不跨设备覆盖）。
+     */
+    fun mergeFromRemote(remote: OrbitData) {
+        fun <T> merge(local: List<T>, remoteList: List<T>, key: (T) -> String, stamp: (T) -> Int): List<T> {
+            val map = LinkedHashMap<String, T>()
+            local.forEach { map[key(it)] = it }
+            remoteList.forEach { r ->
+                val current = map[key(r)]
+                if (current == null || stamp(r) >= stamp(current)) map[key(r)] = r
+            }
+            return map.values.toList()
+        }
+        val mergedTasks = merge(data.tasks, remote.tasks, { it.uuid }, { it.updatedAt })
+        val mergedProjects = merge(data.projects, remote.projects, { it.uuid }, { 0 })
+        val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id }).maxOrNull() ?: 0L
+        data = data.copy(
+            tasks = mergedTasks,
+            projects = mergedProjects,
+            labels = if (remote.labels.isNotEmpty()) remote.labels else data.labels,
+            savedFilters = if (remote.savedFilters.isNotEmpty()) remote.savedFilters else data.savedFilters,
+            nextId = maxOf(data.nextId, remote.nextId, maxId + 1),
+        )
+        persist()
+    }
+
+    // ── 节假日缓存 ────────────────────────────────────────
+
+    fun holiday(dateKey: String): cn.wait.orbit.cmp.data.model.HolidayEntry? =
+        data.holidays.firstOrNull { it.date == dateKey }
+
+    fun holidayYears(): List<Int> =
+        data.holidays.mapNotNull { it.date.take(4).toIntOrNull() }.distinct().sorted()
+
+    fun saveHolidays(entries: List<cn.wait.orbit.cmp.data.model.HolidayEntry>) {
+        if (entries.isEmpty()) return
+        val map = LinkedHashMap<String, cn.wait.orbit.cmp.data.model.HolidayEntry>()
+        data.holidays.forEach { map[it.date] = it }
+        entries.forEach { map[it.date] = it }
+        mutate { it.copy(holidays = map.values.sortedBy { e -> e.date }) }
+    }
+
     fun resetToSeed() {
         data = SeedData.build()
         persist()
+    }
+
+    companion object {
+        /** 不构造仓库即可判断磁盘是否加密（启动门控用）。 */
+        fun isEncrypted(storage: OrbitStorage): Boolean =
+            EncryptedPayload.isEncrypted(runCatching { storage.read() }.getOrNull())
     }
 }

@@ -2,36 +2,112 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
 import cn.wait.orbit.cmp.data.model.ThemeMode
+import cn.wait.orbit.cmp.core.platform.ReminderPlatform
+import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.navigation.PendingNavigation
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayHost
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
+import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
+import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitToastHost
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.shell.HomeShell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.LaunchedEffect
+import kotlin.time.Clock
+import top.yukonga.miuix.kmp.basic.Text
 
 /**
- * 应用根装配（对齐 Flutter app.dart 的门控装配口径）：
- * Orbit token + Miuix 主题 → 全局 Overlay 宿主 → 主壳 → 轻提示宿主。
+ * 应用根装配：加密门控 → Orbit token + Miuix 主题 → Overlay 宿主 → 主壳。
  *
- * 主题三态跟随设置即时生效；字号档通过 LocalDensity 的 fontScale 叠加，
- * 与系统无障碍字号相乘而非替换。返回键优先级：先关瞬态弹层，再弹页栈。
+ * 明文库直接进入主壳；加密库先展示解锁门（PBKDF2 600k 在后台线程派生，
+ * 错误密码给出可读提示）。UI 测试可注入 repository 绕过门控。
  */
 @Composable
-fun OrbitApp(repository: OrbitRepository? = null) {
-    val repo = remember(repository) { repository ?: OrbitRepository(createOrbitStorage()) }
+fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit.cmp.data.OrbitStorage? = null) {
+    if (repository != null) {
+        OrbitRoot(repository)
+        return
+    }
+    val storage = remember(storageOverride) { storageOverride ?: createOrbitStorage() }
+    val encrypted = remember(storage) { OrbitRepository.isEncrypted(storage) }
+    var unlockedRepo by remember { mutableStateOf<OrbitRepository?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val plainRepo = remember(storage, encrypted) {
+        if (encrypted) null else runCatching { OrbitRepository(storage) }.getOrNull()
+    }
+    val active = unlockedRepo ?: plainRepo
+
+    if (active != null) {
+        OrbitRoot(active)
+    } else {
+        OrbitTheme(darkTheme = isSystemInDarkTheme()) {
+            UnlockGate(
+                busy = busy,
+                error = error,
+                onSubmit = { password ->
+                    if (password.isNotBlank() && !busy) {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val result = withContext(Dispatchers.Default) {
+                                runCatching { OrbitRepository(storage, password) }
+                            }
+                            busy = false
+                            result.onSuccess { unlockedRepo = it }
+                                .onFailure {
+                                    error = if (it is cn.wait.orbit.cmp.data.WrongPasswordException) {
+                                        "主密码错误，请重试"
+                                    } else {
+                                        it.message ?: "解锁失败"
+                                    }
+                                }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrbitRoot(repo: OrbitRepository) {
     val state = remember { OrbitAppState(repo) }
     val overlay = remember { OrbitOverlayState() }
     val settings = repo.settings
@@ -63,10 +139,81 @@ fun OrbitApp(repository: OrbitRepository? = null) {
         }
     }
 
+    LaunchedEffect(state) {
+        PendingNavigation.taskId?.let {
+            state.openTask(it)
+            PendingNavigation.taskId = null
+        }
+        val now = Clock.System.now().toEpochMilliseconds()
+        ReminderPlatform.rescheduleAll(
+            repo.activeTasks.flatMap { task ->
+                task.reminders.filter { !it.notified && it.remindAt > now }.map {
+                    ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+                }
+            },
+        )
+        if (!ReminderPlatform.showsSystemNotifications) {
+            while (true) {
+                delay(30_000)
+                val due = repo.dueReminders(Clock.System.now().toEpochMilliseconds())
+                due.forEach { (task, reminder) ->
+                    state.showToast("提醒：${task.title}")
+                    repo.markReminderNotified(task.id, reminder.id)
+                }
+            }
+        }
+    }
+
     PlatformBackHandler(enabled = overlay.content != null || state.canGoBack) {
         when {
             overlay.content != null -> overlay.dismiss()
             state.canGoBack -> state.back()
         }
+    }
+}
+
+@Composable
+private fun UnlockGate(busy: Boolean, error: String?, onSubmit: (String) -> Unit) {
+    val colors = OrbitTheme.colors
+    var password by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("循", color = colors.surface, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("循迹已加密", color = colors.titleText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text("输入主密码解锁本机数据（AES-256-GCM）", color = colors.secondaryText, fontSize = 12.sp)
+        Spacer(Modifier.height(20.dp))
+        OrbitTextField(
+            value = password,
+            onValueChange = { password = it },
+            placeholder = "主密码",
+            password = true,
+        )
+        if (error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(error, color = colors.destructive, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        OrbitPrimaryButton(
+            if (busy) "解锁中…" else "解锁",
+            onClick = { onSubmit(password) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !busy && password.isNotBlank(),
+        )
     }
 }

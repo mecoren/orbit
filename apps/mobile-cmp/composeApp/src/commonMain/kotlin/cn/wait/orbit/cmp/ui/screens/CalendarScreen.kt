@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
+import cn.wait.orbit.cmp.data.HolidayService
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -43,7 +45,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitMonthGrid
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
-import cn.wait.orbit.cmp.ui.components.TaskRow
+import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
@@ -69,6 +71,20 @@ fun CalendarScreen(state: OrbitAppState) {
                 if (d.year == year && d.month.number == month) d.day else null
             }
             .toSet()
+    }
+    val holidayMarkers = remember(state.repo.data.holidays, year, month) {
+        val prefix = "$year-" + month.toString().padStart(2, '0') + "-"
+        buildMap {
+            state.repo.data.holidays.filter { it.date.startsWith(prefix) }.forEach { entry ->
+                entry.date.takeLast(2).toIntOrNull()?.let { put(it, entry) }
+            }
+        }
+    }
+    val holidayService = remember { HolidayService() }
+    LaunchedEffect(year) {
+        if (state.repo.settings.holidayAutoEnabled && year !in state.repo.holidayYears()) {
+            runCatching { holidayService.fetchYear(year) }.onSuccess { state.repo.saveHolidays(it) }
+        }
     }
     val dayTasks = remember(tasks, selected) {
         tasks.filter { it.dueDate == selected }
@@ -114,13 +130,18 @@ fun CalendarScreen(state: OrbitAppState) {
                         month = month,
                         selectedDay = selectedDate.let { if (it.year == year && it.month.number == month) it.day else null },
                         taskDotDays = dotDays,
+                        holidayMarkers = holidayMarkers,
                         onSelectDay = { day -> state.calendarSelectedDay = LocalDate(year, month, day).epochDay() },
                     )
                 }
             }
             item(key = "day-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OrbitSectionLabel("${selectedDate.month.number}月${selectedDate.day}日 ${selectedDate.weekdayText()}")
+                    val holiday = state.repo.holiday(selectedDate.toString())
+                    OrbitSectionLabel(
+                        "${selectedDate.month.number}月${selectedDate.day}日 ${selectedDate.weekdayText()}" +
+                            if (holiday != null) " · ${holiday.name}${if (holiday.isOffDay) "（休）" else "（班）"}" else "",
+                    )
                     Spacer(Modifier.weight(1f))
                     Text(
                         "共 ${dayTasks.size} 项",
@@ -139,10 +160,10 @@ fun CalendarScreen(state: OrbitAppState) {
                         )
                     } else {
                         dayTasks.forEach { task ->
-                            TaskRow(
+                            SwipeableTaskRow(
+                                state = state,
                                 task = task,
-                                repo = state.repo,
-                                onToggle = { state.completeTaskWithUndo(task.id) },
+                                rowBackground = colors.surface,
                                 onOpen = { state.openTask(task.id) },
                                 onLongPress = { showTaskActions(state, overlay, task.id) },
                             )

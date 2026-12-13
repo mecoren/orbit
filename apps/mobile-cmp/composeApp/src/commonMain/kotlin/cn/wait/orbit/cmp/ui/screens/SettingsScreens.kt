@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,11 +33,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.HolidayService
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.data.model.Project
@@ -51,6 +57,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
+import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
@@ -69,6 +76,8 @@ fun SettingsScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val settings = state.repo.settings
+    val scope = rememberCoroutineScope()
+    val holidayService = remember { HolidayService() }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "设置", subtitle = "循迹 · 本地优先")
         LazyColumn(
@@ -90,10 +99,104 @@ fun SettingsScreen(state: OrbitAppState) {
                     }
                 }
             }
+            item(key = "security-group") {
+                Column {
+                    OrbitSectionLabel("安全", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+                    OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
+                        OrbitActionRow(
+                            OrbitIconName.settings,
+                            "本机加密",
+                            subtitle = if (state.repo.encrypted) "已开启 · AES-256-GCM / PBKDF2 600k" else "未开启 · 数据以明文 JSON 保存",
+                            onClick = {
+                                showMasterPasswordSheet(
+                                    state, overlay,
+                                    if (state.repo.encrypted) PasswordMode.CHANGE else PasswordMode.ENABLE,
+                                )
+                            },
+                            trailing = if (state.repo.encrypted) "已开启" else "开启",
+                        )
+                        if (state.repo.encrypted) {
+                            OrbitDivider(Modifier.padding(start = 48.dp))
+                            OrbitActionRow(
+                                OrbitIconName.x,
+                                "关闭本机加密",
+                                subtitle = "需要主密码确认，数据回到明文",
+                                danger = true,
+                                onClick = { showMasterPasswordSheet(state, overlay, PasswordMode.DISABLE) },
+                                trailing = null,
+                            )
+                        }
+                    }
+                }
+            }
             item(key = "data-group") {
                 Column {
                     OrbitSectionLabel("数据", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
                     OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
+                        OrbitActionRow(
+                            OrbitIconName.settings,
+                            "云同步",
+                            subtitle = "WebDAV · 端到端加密（AES-256-GCM）",
+                            onClick = { state.navigate(Screen.SyncSettings) },
+                            trailing = if (state.repo.settings.syncConfig.lastSyncAt > 0) "已同步" else null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.fileText,
+                            "备份与恢复",
+                            subtitle = "JSON 全量 / CSV / ICS",
+                            onClick = { state.navigate(Screen.Backup) },
+                            trailing = null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.calendarCheck,
+                            "节假日数据",
+                            subtitle = "内置 2025–2026，可联网更新",
+                            onClick = {
+                                overlay.show {
+                                    OrbitSheet(title = "节假日数据", onDismiss = overlay::dismiss) {
+                                        val years = state.repo.holidayYears()
+                                        Text(
+                                            "已缓存年份：" + years.joinToString(" / "),
+                                            color = colors.secondaryText,
+                                            fontSize = 12.sp,
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        val current = cn.wait.orbit.cmp.core.time.todayLocal().year
+                                        (current..current + 1).forEach { year ->
+                                            OrbitActionRow(
+                                                icon = OrbitIconName.calendarCheck,
+                                                title = "更新 $year 年",
+                                                subtitle = if (year in years) "已缓存，可覆盖更新" else "尚未缓存",
+                                                onClick = {
+                                                    overlay.dismiss()
+                                                    scope.launch {
+                                                        val outcome = withContext(Dispatchers.Default) {
+                                                            runCatching { holidayService.fetchYear(year) }
+                                                        }
+                                                        outcome.onSuccess {
+                                                            state.repo.saveHolidays(it)
+                                                            state.showToast("已更新 $year 年节假日 ${it.size} 天")
+                                                        }.onFailure {
+                                                            state.showToast("更新失败：${it.message}")
+                                                        }
+                                                    }
+                                                },
+                                                trailing = null,
+                                            )
+                                        }
+                                        Text(
+                                            "数据源：NateScarlet/holiday-cn（国务院公告整理）",
+                                            color = colors.deactivatedText,
+                                            fontSize = 10.sp,
+                                        )
+                                    }
+                                }
+                            },
+                            trailing = "${state.repo.holidayYears().size} 年",
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(
                             OrbitIconName.archive,
                             "回收站保留时间",
@@ -652,6 +755,107 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                     }
                 }
             }
+        }
+    }
+}
+
+private enum class PasswordMode { ENABLE, CHANGE, DISABLE }
+
+/**
+ * 主密码弹层：开启（两次输入）/ 修改（旧+新+确认）/ 关闭（旧密码）。
+ * PBKDF2 600k 放后台线程，避免冻结 UI。
+ */
+private fun showMasterPasswordSheet(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    mode: PasswordMode,
+) {
+    overlay.show {
+        var oldPassword by remember { mutableStateOf("") }
+        var newPassword by remember { mutableStateOf("") }
+        var confirmPassword by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val colors = OrbitTheme.colors
+        OrbitSheet(
+            title = when (mode) {
+                PasswordMode.ENABLE -> "开启本机加密"
+                PasswordMode.CHANGE -> "修改主密码"
+                PasswordMode.DISABLE -> "关闭本机加密"
+            },
+            subtitle = when (mode) {
+                PasswordMode.ENABLE -> "主密码只用于本机解锁，丢失后无法找回"
+                PasswordMode.CHANGE -> "修改后下次启动使用新密码"
+                PasswordMode.DISABLE -> "关闭后数据以明文保存"
+            },
+            onDismiss = overlay::dismiss,
+        ) {
+            if (mode != PasswordMode.ENABLE) {
+                OrbitTextField(oldPassword, { oldPassword = it }, "当前主密码", password = true)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (mode != PasswordMode.DISABLE) {
+                OrbitTextField(newPassword, { newPassword = it }, "新主密码（至少 6 位）", password = true)
+                Spacer(Modifier.height(10.dp))
+                OrbitTextField(confirmPassword, { confirmPassword = it }, "再次输入新主密码", password = true)
+            }
+            if (error != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(error!!, color = colors.destructive, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+            OrbitPrimaryButton(
+                when {
+                    busy -> "处理中…"
+                    mode == PasswordMode.ENABLE -> "开启加密"
+                    mode == PasswordMode.CHANGE -> "修改密码"
+                    else -> "关闭加密"
+                },
+                onClick = {
+                    val problem = when {
+                        mode == PasswordMode.DISABLE && oldPassword.isBlank() -> "请输入当前主密码"
+                        mode != PasswordMode.DISABLE && newPassword.length < 6 -> "新密码至少 6 位"
+                        mode != PasswordMode.DISABLE && newPassword != confirmPassword -> "两次输入不一致"
+                        else -> null
+                    }
+                    if (problem != null) {
+                        error = problem
+                    } else {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val result = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    when (mode) {
+                                        PasswordMode.ENABLE -> { state.repo.enableEncryption(newPassword); true }
+                                        PasswordMode.CHANGE -> state.repo.changeMasterPassword(oldPassword, newPassword)
+                                        PasswordMode.DISABLE -> state.repo.disableEncryption(oldPassword)
+                                    }
+                                }
+                            }
+                            busy = false
+                            result.onSuccess { ok ->
+                                if (ok) {
+                                    overlay.dismiss()
+                                    state.showToast(
+                                        when (mode) {
+                                            PasswordMode.ENABLE -> "已开启本机加密"
+                                            PasswordMode.CHANGE -> "主密码已修改"
+                                            PasswordMode.DISABLE -> "已关闭本机加密"
+                                        },
+                                    )
+                                } else {
+                                    error = "主密码错误"
+                                }
+                            }.onFailure { error = it.message ?: "操作失败" }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !busy,
+                danger = mode == PasswordMode.DISABLE,
+            )
         }
     }
 }

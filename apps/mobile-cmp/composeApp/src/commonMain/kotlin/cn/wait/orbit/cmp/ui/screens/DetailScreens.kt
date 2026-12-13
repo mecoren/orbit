@@ -29,6 +29,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.crypto.b64
+import cn.wait.orbit.cmp.core.crypto.unb64
+import cn.wait.orbit.cmp.core.io.createPlatformFileIO
+import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.formatReminderAt
@@ -244,6 +248,56 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                     }
                 }
             }
+            item(key = "attachments") {
+                val fileIO = androidx.compose.runtime.remember { createPlatformFileIO() }
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("附件", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("${task.attachments.size}", color = colors.secondaryText, fontSize = 12.sp)
+                        OrbitIconButton(OrbitIconName.plus, "添加附件", onClick = {
+                            fileIO.importBytes(arrayOf("*/*")) { bytes, fileName ->
+                                if (bytes != null) {
+                                    if (bytes.size > 5 * 1024 * 1024) {
+                                        state.showToast("附件超过 5MB，暂不支持")
+                                    } else {
+                                        val name = fileName ?: "附件"
+                                        state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
+                                        state.showToast("已添加附件：$name")
+                                    }
+                                }
+                            }
+                        }, size = 16.dp)
+                    }
+                    if (task.attachments.isEmpty()) {
+                        Text("添加图片、PDF 或文本（≤5MB，随 JSON 备份迁移）", color = colors.deactivatedText, fontSize = 12.sp)
+                    }
+                    task.attachments.forEach { attachment ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OrbitIcon(OrbitIconName.paperclip, colors.iconText, size = 16.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(attachment.fileName, color = colors.bodyText, fontSize = 13.sp, maxLines = 1)
+                                Text(
+                                    "${attachment.size / 1024} KB · ${attachment.mimeType}",
+                                    color = colors.secondaryText,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                            OrbitIconButton(OrbitIconName.fileText, "导出附件", onClick = {
+                                fileIO.exportBytes(attachment.fileName, attachment.dataBase64.unb64(), attachment.mimeType) { ok ->
+                                    state.showToast(if (ok) "已导出附件" else "已取消")
+                                }
+                            }, size = 14.dp)
+                            OrbitIconButton(OrbitIconName.x, "删除附件", onClick = {
+                                state.repo.deleteAttachment(taskId, attachment.id)
+                            }, size = 14.dp)
+                        }
+                    }
+                }
+            }
             item(key = "reminders") {
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -263,6 +317,19 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             OrbitIcon(OrbitIconName.bell, colors.accent, size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "稍后 1h",
+                                color = colors.accent,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.accent.copy(alpha = 0.10f))
+                                    .clickable {
+                                        state.repo.snoozeReminder(taskId, reminder.id, 60)
+                                        state.showToast("已推迟 1 小时")
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
                             OrbitIconButton(OrbitIconName.x, "删除提醒", onClick = {
                                 state.repo.deleteReminder(taskId, reminder.id)
                             }, size = 14.dp)

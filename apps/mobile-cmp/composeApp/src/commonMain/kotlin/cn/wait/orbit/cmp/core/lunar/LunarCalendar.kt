@@ -1,0 +1,171 @@
+package cn.wait.orbit.cmp.core.lunar
+
+import cn.wait.orbit.cmp.core.time.number
+import kotlinx.datetime.LocalDate
+
+data class LunarDate(
+    val year: Int,
+    val month: Int,
+    val day: Int,
+    val isLeap: Boolean,
+    val monthName: String,
+    val dayName: String,
+    val solarTerm: String?,
+)
+
+/**
+ * 公历 → 农历 + 节气（1900-2100，离线）。
+ *
+ * 数据表来自 solarlunar（MIT）；算法按 JS 原实现逐行移植，含闰月回退与
+ * 节气查表。仅用于日历展示，不参与任务日期运算（任务仍按本地日界 epochDay）。
+ */
+object LunarCalendar {
+
+    private const val BASE_YEAR = 1900
+    private val baseDay = LocalDate(1900, 1, 31).toEpochDays()
+
+    // bounded: 1024 条 LRU 近似（超限移除最早插入），月历一屏最多 42 次查询。
+    private val cache = LinkedHashMap<Int, LunarDate?>()
+
+    fun info(date: LocalDate): LunarDate? {
+        val day = date.toEpochDays().toInt()
+        if (cache.containsKey(day)) return cache[day]
+        val result = compute(date)
+        if (cache.size >= 1024) {
+            cache.remove(cache.keys.first())
+        }
+        cache[day] = result
+        return result
+    }
+
+    /** 日历副标题：节气优先，其次初一显示月名，其余显示日名。 */
+    fun label(date: LocalDate): String? = info(date)?.let { lunar ->
+        lunar.solarTerm ?: if (lunar.day == 1) {
+            (if (lunar.isLeap) "闰" else "") + lunar.monthName
+        } else {
+            lunar.dayName
+        }
+    }
+
+    private fun compute(date: LocalDate): LunarDate? {
+        if (date.year !in 1900..2100) return null
+        if (date.year == 1900 && date.month.number == 1 && date.day < 31) return null
+        var offset = (date.toEpochDays() - baseDay).toInt()
+        if (offset < 0) return null
+        var year = BASE_YEAR
+        var temp = 0
+        while (year <= 2100 && offset > 0) {
+            temp = yearDays(year)
+            offset -= temp
+            year++
+        }
+        if (offset < 0) {
+            offset += temp
+            year--
+        }
+        val lunarYear = year
+        val leap = leapMonth(lunarYear)
+        var isLeap = false
+        var month = 1
+        while (month < 13 && offset > 0) {
+            if (leap > 0 && month == leap + 1 && !isLeap) {
+                month--
+                isLeap = true
+                temp = leapDays(lunarYear)
+            } else {
+                temp = monthDays(lunarYear, month)
+            }
+            if (isLeap && month == leap + 1) {
+                isLeap = false
+            }
+            offset -= temp
+            month++
+        }
+        if (offset == 0 && leap > 0 && month == leap + 1) {
+            if (isLeap) {
+                isLeap = false
+            } else {
+                isLeap = true
+                month--
+            }
+        }
+        if (offset < 0) {
+            offset += temp
+            month--
+        }
+        val lunarMonth = month
+        val lunarDay = offset + 1
+        return LunarDate(
+            year = lunarYear,
+            month = lunarMonth,
+            day = lunarDay,
+            isLeap = isLeap,
+            monthName = N_STR3[(lunarMonth - 1).coerceIn(0, 11)] + "月",
+            dayName = chinaDay(lunarDay),
+            solarTerm = solarTermOf(date),
+        )
+    }
+
+    private fun chinaDay(day: Int): String = when (day) {
+        10 -> "初十"
+        20 -> "二十"
+        30 -> "三十"
+        else -> N_STR2[(day / 10).coerceIn(0, 3)] + N_STR1[(day % 10).coerceIn(0, 9)]
+    }
+
+    private fun yearDays(year: Int): Int {
+        var sum = 348
+        var bit = 0x8000
+        while (bit > 0x8) {
+            if ((LUNAR_INFO[year - BASE_YEAR] and bit) != 0) sum += 1
+            bit = bit shr 1
+        }
+        return sum + leapDays(year)
+    }
+
+    private fun leapMonth(year: Int): Int = LUNAR_INFO[year - BASE_YEAR] and 0xf
+
+    private fun leapDays(year: Int): Int =
+        if (leapMonth(year) != 0) {
+            if ((LUNAR_INFO[year - BASE_YEAR] and 0x10000) != 0) 30 else 29
+        } else {
+            0
+        }
+
+    private fun monthDays(year: Int, month: Int): Int =
+        if ((LUNAR_INFO[year - BASE_YEAR] and (0x10000 shr month)) != 0) 30 else 29
+
+    /** 第 n 个节气（1=小寒 … 24=冬至）在当月的公历日。 */
+    fun termDay(year: Int, n: Int): Int {
+        if (year !in 1900..2100 || n !in 1..24) return -1
+        val table = LTERM_INFO[year - BASE_YEAR]
+        val info = (0 until 6).map { index ->
+            safeSub(table, index * 5, 5).toIntOrNull(16)?.toString().orEmpty()
+        }
+        val calDay = info.flatMap { value ->
+            listOf(
+                safeSub(value, 0, 1),
+                safeSub(value, 1, 2),
+                safeSub(value, 3, 1),
+                safeSub(value, 4, 2),
+            )
+        }
+        return calDay.getOrNull(n - 1)?.toIntOrNull() ?: -1
+    }
+
+    private fun safeSub(value: String, start: Int, length: Int): String {
+        if (start >= value.length) return ""
+        return value.substring(start, minOf(start + length, value.length))
+    }
+
+    private fun solarTermOf(date: LocalDate): String? {
+        val month = date.month.number
+        val candidates = listOf(month * 2 - 1, month * 2)
+        candidates.forEach { n ->
+            if (termDay(date.year, n) == date.day) {
+                return LUNAR_TERMS.getOrNull(n - 1)
+            }
+        }
+        return null
+    }
+}

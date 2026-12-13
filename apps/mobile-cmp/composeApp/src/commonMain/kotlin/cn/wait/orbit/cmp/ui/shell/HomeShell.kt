@@ -22,6 +22,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.screens.AboutScreen
 import cn.wait.orbit.cmp.ui.screens.AppearanceScreen
+import cn.wait.orbit.cmp.ui.screens.BackupScreen
 import cn.wait.orbit.cmp.ui.screens.CalendarScreen
 import cn.wait.orbit.cmp.ui.screens.DetailScreen
 import cn.wait.orbit.cmp.ui.screens.LabelManagerScreen
@@ -30,10 +31,13 @@ import cn.wait.orbit.cmp.ui.screens.NavModulesScreen
 import cn.wait.orbit.cmp.ui.screens.NotificationHistoryScreen
 import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
 import cn.wait.orbit.cmp.ui.screens.ReviewCenterScreen
+import cn.wait.orbit.cmp.ui.screens.SavedFiltersScreen
 import cn.wait.orbit.cmp.ui.screens.SearchScreen
+import cn.wait.orbit.cmp.ui.screens.TriageScreen
 import cn.wait.orbit.cmp.ui.screens.SettingsScreen
 import cn.wait.orbit.cmp.ui.screens.SidebarScreen
 import cn.wait.orbit.cmp.ui.screens.StatsScreen
+import cn.wait.orbit.cmp.ui.screens.SyncSettingsScreen
 import cn.wait.orbit.cmp.ui.screens.TaskListScreen
 import cn.wait.orbit.cmp.ui.screens.TemplateManagerScreen
 import cn.wait.orbit.cmp.ui.screens.TodayScreen
@@ -96,6 +100,10 @@ fun HomeShell(state: OrbitAppState) {
                 Screen.NavModules -> NavModulesScreen(state)
                 Screen.About -> AboutScreen(state)
                 Screen.NotificationHistory -> NotificationHistoryScreen(state)
+                Screen.SavedFilters -> SavedFiltersScreen(state)
+                Screen.Triage -> TriageScreen(state)
+                Screen.SyncSettings -> SyncSettingsScreen(state)
+                Screen.Backup -> BackupScreen(state)
                 is Screen.TaskList -> TaskListScreen(state, screen.spec)
                 is Screen.Detail -> DetailScreen(state, screen.taskId)
                 is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId)

@@ -38,7 +38,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
-import cn.wait.orbit.cmp.ui.components.TaskRow
+import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -111,10 +111,9 @@ fun TodayScreen(state: OrbitAppState) {
                     }
                 }
                 items(overdue, key = { "o-${it.id}" }) { task ->
-                    TaskRow(
+                    SwipeableTaskRow(
+                        state = state,
                         task = task,
-                        repo = state.repo,
-                        onToggle = { state.completeTaskWithUndo(task.id) },
                         onOpen = { state.openTask(task.id) },
                         onLongPress = { showTaskActions(state, overlay, task.id) },
                     )
@@ -129,10 +128,9 @@ fun TodayScreen(state: OrbitAppState) {
                     }
                 }
                 items(todayTasks, key = { "t-${it.id}" }) { task ->
-                    TaskRow(
+                    SwipeableTaskRow(
+                        state = state,
                         task = task,
-                        repo = state.repo,
-                        onToggle = { state.completeTaskWithUndo(task.id) },
                         onOpen = { state.openTask(task.id) },
                         onLongPress = { showTaskActions(state, overlay, task.id) },
                     )
@@ -143,10 +141,9 @@ fun TodayScreen(state: OrbitAppState) {
                     OrbitSectionLabel("已完成 ${doneToday.size}", modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
                 }
                 items(doneToday, key = { "d-${it.id}" }) { task ->
-                    TaskRow(
+                    SwipeableTaskRow(
+                        state = state,
                         task = task,
-                        repo = state.repo,
-                        onToggle = { state.completeTaskWithUndo(task.id) },
                         onOpen = { state.openTask(task.id) },
                         onLongPress = { showTaskActions(state, overlay, task.id) },
                     )

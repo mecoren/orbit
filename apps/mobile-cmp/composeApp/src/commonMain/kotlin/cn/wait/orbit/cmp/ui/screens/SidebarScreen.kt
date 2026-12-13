@@ -114,6 +114,22 @@ fun SidebarScreen(state: OrbitAppState) {
                     )
                     OrbitDivider(modifier = Modifier.padding(start = 48.dp))
                     OrbitActionRow(
+                        icon = OrbitIconName.filter,
+                        title = "筛选器",
+                        subtitle = "${state.repo.data.savedFilters.size} 个已保存",
+                        onClick = { state.navigate(Screen.SavedFilters) },
+                        trailing = null,
+                    )
+                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
+                    OrbitActionRow(
+                        icon = OrbitIconName.listTodo,
+                        title = "收件箱分诊",
+                        subtitle = "${state.repo.activeTasks.count { it.projectId == null && !it.done }} 项待分诊",
+                        onClick = { state.navigate(Screen.Triage) },
+                        trailing = null,
+                    )
+                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
+                    OrbitActionRow(
                         icon = OrbitIconName.calendarCheck,
                         title = "项目回顾",
                         subtitle = if (state.repo.projectsDueForReview().isEmpty()) null else

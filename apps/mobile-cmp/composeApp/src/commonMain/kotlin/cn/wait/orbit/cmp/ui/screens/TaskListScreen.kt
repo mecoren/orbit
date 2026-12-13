@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
+import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,7 +49,9 @@ import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
 import cn.wait.orbit.cmp.data.model.TaskListOptions
+import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -52,9 +63,10 @@ import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
-import cn.wait.orbit.cmp.ui.components.TaskRow
+import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
+import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -77,6 +89,11 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
     }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var viewMode by remember(spec) { mutableStateOf(spec.viewMode) }
+    var boardGroup by remember { mutableStateOf(BoardGroupBy.STATUS) }
+    var draggingId by remember { mutableStateOf<Long?>(null) }
+    var dragOffset by remember { mutableStateOf(0f) }
+    val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
     val projectIds = state.repo.projects.map { it.id }.toSet()
     val filtered = TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
@@ -101,10 +118,17 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                 onBack = if (state.canGoBack) ({ state.back() }) else null,
                 actions = {
                     OrbitIconButton(OrbitIconName.ellipsis, "列表选项", onClick = {
-                        showListMenu(state, overlay, spec, options, { options = it }, {
-                            selectionMode = true
-                            selectedIds = emptySet()
-                        })
+                        showListMenu(
+                            state, overlay, spec, options, { options = it },
+                            viewMode = viewMode,
+                            onViewMode = { viewMode = it },
+                            boardGroup = boardGroup,
+                            onBoardGroup = { boardGroup = it },
+                            onSelectMode = {
+                                selectionMode = true
+                                selectedIds = emptySet()
+                            },
+                        )
                     })
                 },
             )
@@ -116,6 +140,25 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
             showCompletedToggle = spec.quickView != QuickView.DONE,
         )
         Box(modifier = Modifier.weight(1f)) {
+            if (viewMode == TaskViewMode.BOARD) {
+                TaskBoardView(
+                    state = state,
+                    tasks = filtered,
+                    groupBy = boardGroup,
+                    onOpen = { state.openTask(it) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                return@Box
+            }
+            if (viewMode == TaskViewMode.TABLE) {
+                TaskTableView(
+                    state = state,
+                    tasks = filtered,
+                    onOpen = { state.openTask(it) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                return@Box
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 88.dp else 96.dp),
@@ -135,17 +178,62 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         }
                     }
                     items(group.tasks, key = { it.id }) { task ->
-                        TaskRow(
+                        SwipeableTaskRow(
+                            state = state,
                             task = task,
-                            repo = state.repo,
-                            onToggle = {
+                            modifier = if (draggingId == task.id) {
+                                Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
+                            } else {
+                                Modifier
+                            },
+                            trailing = if (options.sortKey == SortKey.MANUAL && !selectionMode) {
+                                {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .pointerInput(task.id, filtered) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        draggingId = task.id
+                                                        dragOffset = 0f
+                                                    },
+                                                    onDrag = { change, amount ->
+                                                        change.consume()
+                                                        dragOffset += amount.y
+                                                    },
+                                                    onDragEnd = {
+                                                        val from = filtered.indexOfFirst { it.id == task.id }
+                                                        val delta = (dragOffset / rowHeightPx).roundToInt()
+                                                        val to = (from + delta).coerceIn(0, filtered.lastIndex)
+                                                        if (from >= 0 && to != from) {
+                                                            val ids = filtered.map { it.id }.toMutableList()
+                                                            ids.add(to, ids.removeAt(from))
+                                                            state.undoable("已调整顺序") { state.repo.reorderTasks(ids) }
+                                                        }
+                                                        draggingId = null
+                                                        dragOffset = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        draggingId = null
+                                                        dragOffset = 0f
+                                                    },
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        OrbitIcon(OrbitIconName.arrowUpDown, OrbitTheme.colors.deactivatedText, size = 16.dp)
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            onOpen = {
                                 if (selectionMode) {
                                     selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
                                 } else {
-                                    state.completeTaskWithUndo(task.id)
+                                    state.openTask(task.id)
                                 }
                             },
-                            onOpen = { state.openTask(task.id) },
                             onLongPress = {
                                 if (selectionMode) {
                                     selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
@@ -317,10 +405,28 @@ private fun showListMenu(
     spec: TaskListSpec,
     options: TaskListOptions,
     onChange: (TaskListOptions) -> Unit,
+    viewMode: TaskViewMode,
+    onViewMode: (TaskViewMode) -> Unit,
+    boardGroup: BoardGroupBy,
+    onBoardGroup: (BoardGroupBy) -> Unit,
     onSelectMode: () -> Unit,
 ) {
     overlay.show {
         OrbitSheet(title = "列表选项", onDismiss = overlay::dismiss) {
+            Text("视图", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(modifier = Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TaskViewMode.entries.forEach { mode ->
+                    OrbitChip(mode.label, viewMode == mode, onClick = { onViewMode(mode); overlay.dismiss() })
+                }
+            }
+            if (viewMode == TaskViewMode.BOARD) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BoardGroupBy.entries.forEach { group ->
+                        OrbitChip(group.label, boardGroup == group, onClick = { onBoardGroup(group); overlay.dismiss() })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Text("排序", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             SortKey.entries.forEach { key ->
                 OrbitActionRow(
@@ -365,6 +471,32 @@ private fun showListMenu(
                 onClick = {
                     overlay.dismiss()
                     onSelectMode()
+                },
+                trailing = null,
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.filter,
+                title = "保存为筛选器",
+                onClick = {
+                    overlay.dismiss()
+                    showTextInputSheet(overlay, "保存筛选器", "", "筛选器名称") { name ->
+                        if (name.isNotBlank()) {
+                            state.repo.createSavedFilter(
+                                name,
+                                TaskFilterConditions(
+                                    keyword = options.keyword,
+                                    priorities = options.priorityFilter,
+                                    labelIds = options.labelFilter,
+                                    statuses = if (options.hideCompleted) {
+                                        setOf(cn.wait.orbit.cmp.data.model.TaskStatus.PENDING, cn.wait.orbit.cmp.data.model.TaskStatus.DOING)
+                                    } else {
+                                        emptySet()
+                                    },
+                                ),
+                            )
+                            state.showToast("已保存筛选器「$name」")
+                        }
+                    }
                 },
                 trailing = null,
             )

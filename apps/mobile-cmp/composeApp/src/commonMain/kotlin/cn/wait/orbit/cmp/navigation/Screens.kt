@@ -18,11 +18,20 @@ sealed interface Screen {
     data object NavModules : Screen
     data object About : Screen
     data object NotificationHistory : Screen
+    data object SavedFilters : Screen
+    data object Triage : Screen
+    data object SyncSettings : Screen
+    data object Backup : Screen
     data class TaskList(val spec: TaskListSpec) : Screen
     data class Detail(val taskId: Long) : Screen
     data class ProjectEdit(val projectId: Long?) : Screen
     data class YearOverview(val year: Int) : Screen
     data class ReviewCenter(val projectId: Long? = null) : Screen
+}
+
+/** 通知点击等外部入口：待消费的任务 id（由 Activity 写入）。 */
+object PendingNavigation {
+    var taskId: Long? = null
 }
 
 /** 全局快速添加的默认语境（由当前页面推导）。 */
