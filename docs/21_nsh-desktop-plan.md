@@ -285,6 +285,12 @@ Oracle（本轮）：`nsh check` 0；无头用例只增不减（≥12）；`nsh-
 | 真窗口证据 | 本机会话仍为锁屏（全屏抓图只能拿到锁屏）；改用 `PrintWindow(PW_RENDERFULLCONTENT)` 直取窗口位图，打包版主窗渲染正常（标题栏 48 / 官方 `NavigationRail` 展开档 / 项目·标签树 / 页头搜索·新建·更多 / 空态 / 玻璃 FAB），证据 `docs/screenshots/nsh-r11-packaged.png`（本机留存，gitignore） |
 | 环境注记 | 本机实测该 release runner 无法写入 `%LOCALAPPDATA%\Temp` 下的数据目录（`orbit.db` 报 SQLite code 14「数据库初始化失败」）；改指仓库内目录即刻正常落库。判定为宿主环境拦截（同机 headless 与其它壳写 TEMP 正常），故冒烟脚本数据目录就近放在 `.nsh/` 并在脚本头注记，不作为代码缺陷处理 |
 
+**口径说明（组件边界）**：壳层导航目标全部走官方 `NavigationRailItem`（智能视图 + 底部入口）；
+侧栏项目/标签树是**业务数据**（色点 + 计数 + 选中态），`NavigationRailItem` 无「色点代替图标」
+与选中底色的等价插槽，故保留一条薄行（几何/圆角/选中底色逐项对齐官方 rail item，`Badge` 计数
+标量同口径），不另造新控件样式；其余交互元素（按钮/菜单/弹层/表单/色板/页签/滑块）全部为
+nsh-miuix 原生组件。
+
 **口径说明（强调色作用域）**：`ThemeScope.tokens.primary` 只覆盖 nsh-miuix 组件的主题
 解析（Button/Checkbox/FAB/导航选中态等），Tailwind 语义类（`bg-primary`，用于统计条与
 品牌角标）仍取 `themes/miuix.json` 的根变量——两套色板**不混写**，避免同一强调色出现
