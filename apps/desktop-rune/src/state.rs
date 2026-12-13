@@ -705,9 +705,10 @@ pub struct State {
     pub timeline_cache: std::cell::RefCell<(u64, i64, i64, Vec<TimelineCacheEntry>)>,
     /// 统计「逾期」计数缓存（按行表代际 + 今日边界）。
     pub stats_overdue_cache: std::cell::RefCell<(u64, i64, i64)>,
-    /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格）：自绘滚动拇指的几何来源。
+    /// 虚拟列表可见行窗（0 = 清单 / 1 = 表格 / 2 = 回收站）：自绘拇指几何。
     pub list_visible: (usize, usize),
     pub table_visible: (usize, usize),
+    pub trash_visible: (usize, usize),
     /// 自绘滚动拇指拖拽（索引, 起始偏移像素）。
     pub virtual_thumb_drag: Option<(u8, f32)>,
     pub quick_add: TextEdit,
@@ -1095,6 +1096,7 @@ impl Default for State {
             stats_overdue_cache: std::cell::RefCell::new((u64::MAX, 0, 0)),
             list_visible: (0, 0),
             table_visible: (0, 0),
+            trash_visible: (0, 0),
             virtual_thumb_drag: None,
             quick_add: TextEdit::new(""),
             capacity_input: TextEdit::new(""),
@@ -3080,8 +3082,10 @@ impl State {
     ) -> (f32, f32, f32, f32) {
         let (start, end) = if index == 0 {
             self.list_visible
-        } else {
+        } else if index == 1 {
             self.table_visible
+        } else {
+            self.trash_visible
         };
         let viewport = (end.saturating_sub(start) as f32 * row_height).max(0.0);
         let content = total as f32 * row_height;

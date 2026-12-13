@@ -123,15 +123,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }
-    // 菜单宿主常驻：关闭时子节点被移除，由 `child_exit` 播 167ms 逆进场
-    // （scale .96 + 淡出）；宿主无填充/无命中层，未开菜单时点击穿透。
+    // 菜单宿主常驻：Argus 口径「进场 167ms 淡入、关闭立即移除」。
+    // 宿主无填充/无命中层，未开菜单时点击穿透。
     root = root.child(
         el().key("popup-menu-host")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .child_exit(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
-            .child_exit_motion(rune::Curve::tween(0.167, rune::Easing::EASE_IN))
             .children(popup_menu_layers(s, &p, dark)),
     );
     if s.exit_sync {
@@ -251,7 +249,7 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
         .min_width(req.min_width().max(220.0))
         .open(req.is_open())
         .padding(SPACE_XS)
-        .separator_spacing(9.0, 9.0)
+        .separator_spacing(4.0, 4.0)
         .inner_border(1.0)
         .surface_fill(p.flyout)
         .on_close_tx(move |s: &mut State, tx: &mut rune::Tx| {
@@ -272,11 +270,11 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
     }
     let before = layer.len();
     menu.build_overlay(s.kit(dark), &mut layer);
-    // 进场 167ms（scale .96 → 1 + 淡入）；退场即时（Argus 菜单口径）。
+    // 进场 167ms 淡入（Argus 菜单只做 opacity，不做卡面缩放）；退场即时。
     for overlay in &mut layer[before..] {
         let element = std::mem::replace(overlay, el());
         *overlay = element
-            .transition(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
+            .transition(rune::Transition::opacity())
             .transition_motion(
                 rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
                 rune::Anim::INSTANT,
@@ -494,6 +492,8 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
         stack = stack.child(
             row()
                 .key(format!("toast-{id}"))
+                .role("alert")
+                .label(toast.title.clone().unwrap_or_else(|| toast.message.clone()))
                 .w(toast_w)
                 .min_h(44.0)
                 .px(SPACE_LG)
@@ -1472,9 +1472,9 @@ fn caption_button(
             .child(icon(ic, ICON_MD).color(p.ink).group_color(Color::WHITE));
     } else {
         button = button
-            .hover(p.hover)
+            .hover(p.control_hover)
             .press(p.press)
-            .child(icon(ic, ICON_MD).color(p.muted));
+            .child(icon(ic, ICON_MD).color(p.ink));
     }
     button
 }
