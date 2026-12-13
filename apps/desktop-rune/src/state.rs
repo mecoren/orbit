@@ -788,6 +788,10 @@ pub struct State {
     /// 请求超时输入（秒，保存时解析，非法值回落 30）。
     pub sync_timeout_input: TextEdit,
     pub sync_upload_cloud: bool,
+    /// 标题栏同步徽标（core 进度事件折叠）：进行中 / 阶段文案 / 百分比。
+    pub sync_running: bool,
+    pub sync_stage: String,
+    pub sync_percent: u32,
     /// 同步密钥换密 / 恢复面板（密钥包导入、rekey、v1→v2 升级）。
     pub sync_old_password: TextEdit,
     pub sync_new_password: TextEdit,
@@ -1108,6 +1112,9 @@ impl Default for State {
             sync_on_change: false,
             sync_timeout_input: TextEdit::new("30"),
             sync_upload_cloud: false,
+            sync_running: false,
+            sync_stage: String::new(),
+            sync_percent: 0,
             sync_old_password: TextEdit::new(""),
             sync_new_password: TextEdit::new(""),
             sync_rekey_confirm: false,
@@ -5347,6 +5354,10 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
+        service::reset_sync_progress();
+        self.sync_running = true;
+        self.sync_stage = "准备同步…".to_string();
+        self.sync_percent = 0;
         self.spawn(async move {
             let result = async {
                 let engine = service::sync_engine(&pool, &data_dir)?;
@@ -5371,6 +5382,14 @@ impl State {
                 }
             }
         });
+    }
+
+    /// 取消进行中的同步：置取消令牌，core 在下一个检查点收尾（已传部分保留）。
+    pub fn cancel_sync(&mut self) {
+        if service::request_sync_cancel() {
+            self.sync_stage = "正在取消…".to_string();
+            self.push_toast("正在取消同步", None, ToastKind::Info, 2.0);
+        }
     }
 
     // ── 同步密钥恢复（换密 / 密钥包 / rekey / v1→v2） ─────────────────────────
@@ -8738,6 +8757,24 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     if s.tick_desc_preview() {
         tx.request_poll();
         changed = true;
+    }
+    // 标题栏同步徽标：core 进度事件折叠到单槽，每帧对比（进行中续 poll）。
+    if let Some(progress) = service::sync_progress() {
+        if s.sync_stage != progress.text {
+            s.sync_stage = progress.text;
+            changed = true;
+        }
+        if s.sync_percent != progress.percent {
+            s.sync_percent = progress.percent;
+            changed = true;
+        }
+        if s.sync_running != progress.running {
+            s.sync_running = progress.running;
+            changed = true;
+        }
+        if progress.running {
+            tx.request_poll();
+        }
     }
     // 加载期连续动画（环形 spinner）：每帧重提交。
     if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {

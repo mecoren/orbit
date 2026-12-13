@@ -1123,6 +1123,44 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
 
 // ── 标题栏 ───────────────────────────────────────────────────────────────────
 
+/// 同步进行中的标题栏徽标：阶段文案 + 百分比 + 取消钮（替代云图标按钮）。
+fn sync_status_pill(s: &State, p: &Palette) -> El {
+    row()
+        .key("sync-progress")
+        .role("status")
+        .label(&s.sync_stage)
+        .h(CONTROL_HEIGHT)
+        .max_w(240.0)
+        .px(SPACE_SM)
+        .gap(SPACE_XS)
+        .center_y()
+        .radius(RADIUS_PILL)
+        .fill(p.accent_soft())
+        .help(&s.sync_stage)
+        .child(widgets::ring_spinner(p, s.anim_t, 12.0))
+        .child(
+            text(if s.sync_percent > 0 {
+                format!("{} {}%", s.sync_stage, s.sync_percent)
+            } else {
+                s.sync_stage.clone()
+            })
+            .font(theme::style(theme::TEXT_MICRO))
+            .color(p.accent)
+            .truncate(),
+        )
+        .child(
+            el().key("sync-cancel")
+                .role("button")
+                .label("取消同步")
+                .size(20.0, 20.0)
+                .center()
+                .radius(RADIUS_PILL)
+                .hover(p.hover)
+                .on_press(|s: &mut State| s.cancel_sync())
+                .child(icon(&icons::X, 10.0).color(p.accent)),
+        )
+}
+
 fn titlebar(
     s: &State,
     cx: &mut Cx<State>,
@@ -1242,29 +1280,33 @@ fn titlebar(
                 .gap(2.0)
                 .pr(insets.trailing.max(SPACE_XS) + 3.0 * CAPTION_BUTTON_WIDTH)
                 .center_y()
-                .child(widgets::toolbar_icon_button(
-                    p,
-                    "sync",
-                    &icons::CLOUD,
-                    if sync_configured {
-                        "立即同步"
-                    } else {
-                        "配置同步"
-                    },
-                    sync_configured,
-                    |s: &mut State| {
-                        if s.settings_data
-                            .as_ref()
-                            .and_then(|data| data.sync_config.as_ref())
-                            .is_some()
-                        {
-                            s.run_sync_now();
+                .child(if s.sync_running {
+                    sync_status_pill(s, p)
+                } else {
+                    widgets::toolbar_icon_button(
+                        p,
+                        "sync",
+                        &icons::CLOUD,
+                        if sync_configured {
+                            "立即同步"
                         } else {
-                            s.page = Page::Settings;
-                            s.settings_section = 5;
-                        }
-                    },
-                ))
+                            "配置同步"
+                        },
+                        sync_configured,
+                        |s: &mut State| {
+                            if s.settings_data
+                                .as_ref()
+                                .and_then(|data| data.sync_config.as_ref())
+                                .is_some()
+                            {
+                                s.run_sync_now();
+                            } else {
+                                s.page = Page::Settings;
+                                s.settings_section = 5;
+                            }
+                        },
+                    )
+                })
                 .child(widgets::toolbar_icon_button(
                     p,
                     "refresh",

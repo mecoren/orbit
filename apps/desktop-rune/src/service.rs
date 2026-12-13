@@ -1585,6 +1585,60 @@ static SYNC_CRYPTO: std::sync::Mutex<
 > = std::sync::Mutex::new(None);
 static SYNC_ENGINE: OnceLock<orbit_core::cloud_sync::engine::SyncEngine> = OnceLock::new();
 
+/// 同步进度快照：单槽覆盖（bounded：进程内只保留最新一条，不累积）。
+static SYNC_PROGRESS: std::sync::Mutex<Option<SyncProgressView>> = std::sync::Mutex::new(None);
+
+/// 标题栏同步徽标读取的进度视图（文案/百分比/是否进行中）。
+#[derive(Clone, Debug)]
+pub struct SyncProgressView {
+    pub text: String,
+    pub percent: u32,
+    pub running: bool,
+}
+
+/// 把 core 的 `SyncProgress` 事件折叠成 UI 单行状态；同步主流程不感知壳层。
+struct RuneProgressSender;
+
+impl orbit_core::cloud_sync::progress::ProgressSender for RuneProgressSender {
+    fn send(&self, progress: orbit_core::cloud_sync::progress::SyncProgress) {
+        use orbit_core::cloud_sync::progress::SyncProgress;
+        let running = !matches!(
+            progress,
+            SyncProgress::Done { .. } | SyncProgress::Error { .. }
+        );
+        let view = SyncProgressView {
+            text: progress.display_text(),
+            percent: progress.percent(),
+            running,
+        };
+        if let Ok(mut slot) = SYNC_PROGRESS.lock() {
+            *slot = Some(view);
+        }
+    }
+}
+
+/// 最近一条同步进度（None = 本轮尚未开始/已清空）。
+pub fn sync_progress() -> Option<SyncProgressView> {
+    SYNC_PROGRESS
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().cloned())
+}
+
+/// 新一轮同步前清空徽标，避免上一轮的「同步完成」短暂残留。
+pub fn reset_sync_progress() {
+    if let Ok(mut slot) = SYNC_PROGRESS.lock() {
+        *slot = None;
+    }
+}
+
+/// 请求取消进行中的同步；无引擎/无进行中任务返回 false。
+pub fn request_sync_cancel() -> bool {
+    SYNC_ENGINE
+        .get()
+        .is_some_and(|engine| engine.request_cancel())
+}
+
 /// 进程内同步加密服务单例（Data Key 内存态必须跨命令存活）。
 ///
 /// 缓存键带数据目录：测试/多库场景切换目录时重建服务，生产仍是单目录单例。
@@ -1610,10 +1664,11 @@ pub fn sync_engine(
     if let Some(engine) = SYNC_ENGINE.get() {
         return Ok(engine.clone());
     }
-    let engine = orbit_core::api::cloud_sync_api::create_engine_noop(
+    let engine = orbit_core::api::cloud_sync_api::create_engine(
         pool.clone(),
         sync_crypto(data_dir),
         data_dir,
+        std::sync::Arc::new(RuneProgressSender),
     );
     Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
 }
