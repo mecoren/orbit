@@ -32,12 +32,34 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             .grow(1.0)
             .min_h(0.0)
             .center()
+            .gap(SPACE_MD)
             .child(widgets::empty_state(
                 p,
                 &icons::INBOX,
                 "没有符合条件的任务",
                 "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
             ))
+            .child(
+                el().key("todo-empty-create")
+                    .role("button")
+                    .label("新建任务")
+                    .help("新建任务")
+                    .h(28.0)
+                    .px(SPACE_LG)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(p.accent)
+                    .hover(Color {
+                        a: 0.88,
+                        ..p.accent
+                    })
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create(tx))
+                    .child(
+                        text("新建任务")
+                            .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                            .color(p.on_accent),
+                    ),
+            )
     } else {
         list_body(s, p)
     })

@@ -12,7 +12,7 @@ use crate::state::{self, Boot, Page, QuickView, State, ThemeMode, ViewMode};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -463,6 +463,8 @@ pub(crate) fn menu_danger(id: &str) -> bool {
 
 /// 右下角轻提示栈：380 宽、gap 8、最多 4 条；悬停暂停计时。
 fn toast_overlay(s: &State, p: &Palette) -> El {
+    // Argus：宽 380，但不得超出视口（左右各留 20）。
+    let toast_w = 380.0f32.min((s.viewport_w - 40.0).max(240.0));
     let mut stack = col()
         .key("toast-stack")
         .justify_end()
@@ -479,7 +481,7 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
         stack = stack.child(
             row()
                 .key(format!("toast-{id}"))
-                .w(380.0)
+                .w(toast_w)
                 .min_h(44.0)
                 .px(SPACE_LG)
                 .py(SPACE_MD)
@@ -566,6 +568,9 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                                                 reminder,
                                                 minutes,
                                             } => s.snooze_due_reminder(reminder, minutes),
+                                            crate::state::ToastAction::UndoPurge => {
+                                                s.undo_pending_purge()
+                                            }
                                         }
                                     })
                                     .child(
@@ -895,7 +900,8 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                             .scroll(rune::ScrollSpec::default())
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
-                            .child(rows),
+                            .child(rows)
+                            .scroll_with_bar(p),
                     ),
             ),
         )
@@ -904,35 +910,91 @@ fn search_overlay(s: &State, p: &Palette) -> El {
 fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
     let rows = s.palette_rows();
     let mut list = col().key("palette-list").w_full().gap(0.0);
-    for (pos, &idx) in rows.iter().enumerate() {
-        let (label, shortcut) = state::COMMANDS[idx];
+    let mut recent_header = false;
+    for (pos, &hit) in rows.iter().enumerate() {
         let selected = pos == s.palette_selected.min(rows.len().saturating_sub(1));
-        list = list.child(
-            row()
-                .key(format!("palette-row-{idx}"))
-                .w_full()
-                .h(36.0)
-                .px(SPACE_LG)
-                .gap(SPACE_MD)
-                .center_y()
-                .radius(RADIUS)
-                .fill(if selected { p.accent_soft() } else { NONE })
-                .hover(p.hover)
-                .on_press(move |s: &mut State, tx: &mut rune::Tx| {
-                    s.run_command(idx, tx);
-                })
-                .child(
-                    text(label)
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(if selected { p.accent } else { p.ink })
-                        .grow(1.0),
-                )
-                .child(if shortcut.is_empty() {
-                    el()
-                } else {
-                    widgets::kbd(p, shortcut)
-                }),
-        );
+        match hit {
+            state::PaletteHit::Command(idx) => {
+                let (label, shortcut) = state::COMMANDS[idx];
+                list = list.child(
+                    row()
+                        .key(format!("palette-row-{idx}"))
+                        .w_full()
+                        .h(36.0)
+                        .px(SPACE_LG)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS)
+                        .fill(if selected { p.accent_soft() } else { NONE })
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.run_command(idx, tx);
+                        })
+                        .child(
+                            text(label)
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(if selected { p.accent } else { p.ink })
+                                .grow(1.0),
+                        )
+                        .child(if shortcut.is_empty() {
+                            el()
+                        } else {
+                            widgets::kbd(p, shortcut)
+                        }),
+                );
+            }
+            state::PaletteHit::Recent(id) => {
+                if !recent_header {
+                    recent_header = true;
+                    list = list.child(
+                        col()
+                            .key("palette-recent-header")
+                            .w_full()
+                            .px(SPACE_LG)
+                            .pt(SPACE_SM)
+                            .pb(2.0)
+                            .child(
+                                text("最近任务")
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint),
+                            ),
+                    );
+                }
+                let title = s
+                    .palette_recent
+                    .iter()
+                    .find(|(task_id, _)| *task_id == id)
+                    .map(|(_, title)| title.clone())
+                    .unwrap_or_default();
+                list = list.child(
+                    row()
+                        .key(format!("palette-recent-{id}"))
+                        .w_full()
+                        .h(36.0)
+                        .px(SPACE_LG)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS)
+                        .fill(if selected { p.accent_soft() } else { NONE })
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State, _: &mut rune::Tx| {
+                            s.open_recent_from_palette(id);
+                        })
+                        .child(icon(&icons::CLOCK, ICON_XS).color(if selected {
+                            p.accent
+                        } else {
+                            p.faint
+                        }))
+                        .child(
+                            text(title)
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(if selected { p.accent } else { p.ink })
+                                .grow(1.0)
+                                .truncate(),
+                        ),
+                );
+            }
+        }
     }
     if rows.is_empty() {
         list = list.child(
@@ -993,7 +1055,8 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             .scroll(rune::ScrollSpec::default())
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
-                            .child(list),
+                            .child(list)
+                            .scroll_with_bar(p),
                     )
                     .child(
                         row()
@@ -1601,7 +1664,8 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .child(views)
                 .child(projects)
-                .child(filters),
+                .child(filters)
+                .scroll_with_bar(p),
         )
         .child(
             col()
@@ -2399,7 +2463,7 @@ fn boot_failed_page(p: &Palette, error: &str) -> El {
 fn shortcut_help_modal(p: &Palette) -> El {
     let rows = [
         ("Ctrl+N", "新建任务"),
-        ("Ctrl+K", "命令面板"),
+        ("Ctrl+K", "全局搜索"),
         ("Ctrl+P", "命令面板"),
         ("Ctrl+F", "搜索"),
         ("Ctrl+Z", "撤销字段修改 / 删除"),
@@ -2458,7 +2522,8 @@ fn shortcut_help_modal(p: &Palette) -> El {
                     .w_full()
                     .max_h(420.0)
                     .scroll(rune::ScrollSpec::default())
-                    .child(list),
+                    .child(list)
+                    .scroll_with_bar(p),
             ),
     )
 }

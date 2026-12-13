@@ -504,6 +504,8 @@ pub enum ToastKind {
 pub enum ToastAction {
     /// 打开任务详情。
     OpenTask(i64),
+    /// 撤销刚发起的彻底删除（5s 撤销窗口内有效）。
+    UndoPurge,
     /// 推迟提醒：删旧建新（沿用持续提醒属性），`minutes` 为推迟分钟数。
     SnoozeReminder {
         reminder: orbit_core::api::todo_api::DueReminderRow,
@@ -558,6 +560,17 @@ impl Default for DatePickerState {
         }
     }
 }
+
+/// 彻底删除的 5s 撤销窗口（ADR 0005 延迟提交边界：窗口结束才物理 DELETE）。
+#[derive(Clone, Debug)]
+pub struct PendingPurge {
+    pub ids: Vec<i64>,
+    /// 撤销/重排代次：定时器只发代次，apply 校验后才提交。
+    pub generation: u64,
+}
+
+/// 彻底删除撤销窗口（与 Tauri `trash-page.tsx` 的 5s 同口径）。
+const PURGE_UNDO_SECONDS: f64 = 5.0;
 
 /// 轻提示条目（Argus 右下角 380 宽、最多 4 条、悬停暂停）。
 #[derive(Clone, Debug)]
@@ -628,6 +641,8 @@ pub struct State {
     pub anim_t: f64,
     /// 最近一帧窗口外层高度（时间轴等定高滚动区用；poll 更新）。
     pub viewport_h: f32,
+    /// 最近一帧窗口外层宽度（Toast 宽度钳制用）。
+    pub viewport_w: f32,
     /// 时间轴纵向偏移（自绘滚动：0..24h 网格高 - 视口高）。
     pub timeline_scroll: f32,
     /// 时间轴块拖拽（None = 未拖）。
@@ -641,6 +656,8 @@ pub struct State {
     pub by_day_cache: std::cell::RefCell<(u64, u8, std::collections::HashMap<i64, Vec<usize>>)>,
     /// 统计近 7 天完成柱缓存（按行表代际 + 今日失效）。
     pub stats_week_cache: std::cell::RefCell<(u64, i64, [i64; 7])>,
+    /// 统计首帧星期分布兜底缓存（按行表代际失效）。
+    pub stats_weekday_cache: std::cell::RefCell<(u64, [i64; 7])>,
     /// 统计首帧热力图兜底缓存（stats 聚合未到时按快照 done_at 聚合）。
     pub stats_heat_cache:
         std::cell::RefCell<(u64, i64, i64, std::collections::HashMap<String, i64>)>,
@@ -868,10 +885,16 @@ pub struct State {
     /// `?` 快捷键手册弹层。
     pub shortcut_help_open: bool,
     pub palette_query: TextEdit,
+    /// 命令面板「最近任务」（打开面板时按 updated_at 降序重建，最多 5 条）。
+    pub palette_recent: Vec<(i64, String)>,
     pub palette_selected: usize,
     /// 应用内浮层菜单请求（`App::in_window_popup_menus` 路由后由根视图渲染）。
     pub popup: Option<rune::PopupMenuRequest>,
     pub trash: Vec<orbit_core::models::business::TodoTask>,
+    /// 待提交的彻底删除（5s 撤销窗口；None = 无挂起）。
+    pub pending_purge: Option<PendingPurge>,
+    /// 撤销代次：每次挂起/撤销递增，过期定时器按代次丢弃。
+    pub purge_generation: u64,
     pub trash_confirm: bool,
     /// 回收站单行彻底删除的行内确认（行 id）。
     pub purge_confirm: Option<i64>,
@@ -964,6 +987,7 @@ impl Default for State {
             keyword_pending: None,
             anim_t: 0.0,
             viewport_h: 832.0,
+            viewport_w: 1280.0,
             timeline_scroll: 0.0,
             timeline_drag: None,
             sidebar_root_rect: std::cell::Cell::new([0.0; 4]),
@@ -975,6 +999,7 @@ impl Default for State {
                 std::collections::HashMap::new(),
             )),
             stats_week_cache: std::cell::RefCell::new((u64::MAX, 0, [0; 7])),
+            stats_weekday_cache: std::cell::RefCell::new((u64::MAX, [0; 7])),
             stats_heat_cache: std::cell::RefCell::new((
                 u64::MAX,
                 0,
@@ -1153,9 +1178,12 @@ impl Default for State {
             palette_open: false,
             shortcut_help_open: false,
             palette_query: TextEdit::new(""),
+            palette_recent: Vec::new(),
             palette_selected: 0,
             popup: None,
             trash: Vec::new(),
+            pending_purge: None,
+            purge_generation: 0,
             trash_confirm: false,
             purge_confirm: None,
             last_deleted: None,
@@ -2266,7 +2294,9 @@ impl State {
 
     pub fn apply_detail_resize(&mut self, dx: f32) {
         if let Some(origin) = self.detail_resize_origin {
-            self.detail_width = (origin - dx).clamp(280.0, 560.0);
+            // Argus：详情面板不超过窗口 45%（下限 280，绝对上限 560）。
+            let cap = (self.viewport_w * 0.45).clamp(280.0, 560.0);
+            self.detail_width = (origin - dx).clamp(280.0, cap);
         }
     }
 
@@ -2387,16 +2417,22 @@ impl State {
             rune::PopupItem::new("parent:none", "顶层项目")
                 .checked(self.project_parent_uuid.is_none()),
         );
+        // 候选排除自身与全部后代（防成环），显示名带祖先路径；与 Tauri 同口径。
+        let self_uuid = self.project_edit_id.and_then(|id| {
+            self.snapshot
+                .as_ref()?
+                .projects
+                .iter()
+                .find(|project| project.id == id)
+                .map(|project| project.uuid.clone())
+        });
         if let Some(snapshot) = &self.snapshot {
-            for project in snapshot.projects.iter() {
-                if Some(project.id) == self.project_edit_id {
-                    continue;
-                }
+            for (uuid, label) in
+                logic::parent_folder_candidates(&snapshot.projects, self_uuid.as_deref())
+            {
                 menu = menu.item(
-                    rune::PopupItem::new(format!("parent:{}", project.uuid), project.title.clone())
-                        .checked(
-                            self.project_parent_uuid.as_deref() == Some(project.uuid.as_str()),
-                        ),
+                    rune::PopupItem::new(format!("parent:{uuid}"), label)
+                        .checked(self.project_parent_uuid.as_deref() == Some(uuid.as_str())),
                 );
             }
         }
@@ -3719,20 +3755,120 @@ impl State {
         self.open_trash();
     }
 
+    /// 彻底删除：乐观摘行 + 5s 撤销窗；窗口结束才物理 DELETE。
+    /// 与 Tauri `trash-page.tsx` 一致——撤销只能在提交前拦截。
     pub fn purge_trash(&mut self, id: i64) {
+        let Some(title) = self
+            .trash
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| task.title.clone())
+        else {
+            return;
+        };
+        self.flush_pending_purge();
+        self.trash.retain(|task| task.id != id);
+        self.arm_purge(vec![id], format!("已彻底删除「{title}」"));
+    }
+
+    /// 清空回收站：整批单笔延迟提交（逐条会互相 flush 落库）。
+    pub fn purge_all_trash(&mut self) {
+        if self.trash.is_empty() {
+            return;
+        }
+        let count = self.trash.len();
+        let ids: Vec<i64> = self.trash.iter().map(|task| task.id).collect();
+        self.flush_pending_purge();
+        self.trash.clear();
+        self.arm_purge(ids, format!("已清空回收站（{count} 条）"));
+    }
+
+    fn arm_purge(&mut self, ids: Vec<i64>, message: String) {
+        self.purge_generation = self.purge_generation.wrapping_add(1);
+        let generation = self.purge_generation;
+        self.pending_purge = Some(PendingPurge { ids, generation });
+        self.push_toast_full(
+            message,
+            None,
+            ToastKind::Info,
+            PURGE_UNDO_SECONDS,
+            None,
+            vec![("撤销".to_string(), ToastAction::UndoPurge)],
+        );
+        // 定时器只发代次：撤销/新一笔会让旧代次失效，apply 校验后才提交。
+        if let (Some(rt), Some(tx), Some(waker)) =
+            (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        {
+            service::kick(&rt, &tx, &waker, async move {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    ((PURGE_UNDO_SECONDS + 0.1) * 1000.0) as u64,
+                ))
+                .await;
+                Msg::PurgeDeadline(generation)
+            });
+        }
+    }
+
+    /// 立即提交上一笔（新的彻底删除/清空开始时调用，单槽位口径）。
+    fn flush_pending_purge(&mut self) {
+        if let Some(pending) = self.pending_purge.take() {
+            self.commit_purge(pending.ids);
+            self.drop_undo_toasts();
+        }
+    }
+
+    fn commit_purge(&mut self, ids: Vec<i64>) {
+        if ids.is_empty() {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        self.spawn_write(async move { service::purge_task(&pool, id).await });
+        self.spawn_write(async move { service::purge_ids(&pool, ids).await.map(|_| ()) });
+    }
+
+    fn drop_undo_toasts(&mut self) {
+        self.toasts.retain(|toast| {
+            !toast
+                .actions
+                .iter()
+                .any(|(_, action)| matches!(action, ToastAction::UndoPurge))
+        });
+    }
+
+    /// 撤销窗口内恢复：行从未物理删除，重载回收站即可原样回来。
+    pub fn undo_pending_purge(&mut self) {
+        let Some(pending) = self.pending_purge.take() else {
+            return;
+        };
+        self.drop_undo_toasts();
+        let count = pending.ids.len();
+        self.push_toast(
+            if count == 1 {
+                "已恢复任务".to_string()
+            } else {
+                format!("已恢复 {count} 条任务")
+            },
+            None,
+            ToastKind::Success,
+            2.5,
+        );
         self.open_trash();
     }
 
-    pub fn purge_all_trash(&mut self) {
-        let Some(pool) = self.pool.clone() else {
+    /// 撤销窗口到期：代次匹配才提交（撤销/新一笔会让旧定时器失效）。
+    pub fn purge_deadline(&mut self, generation: u64) {
+        let matches = self
+            .pending_purge
+            .as_ref()
+            .is_some_and(|pending| pending.generation == generation);
+        if !matches {
             return;
-        };
-        self.spawn_write(async move { service::purge_all(&pool).await.map(|_| ()) });
-        self.open_trash();
+        }
+        if let Some(pending) = self.pending_purge.take() {
+            self.commit_purge(pending.ids);
+            self.drop_undo_toasts();
+        }
     }
 
     pub fn open_detail(&mut self, id: i64) {
@@ -7651,6 +7787,7 @@ impl State {
                     self.search_selected = 0;
                 }
             }
+            Msg::PurgeDeadline(generation) => self.purge_deadline(generation),
             Msg::Notifications(poll) => {
                 if let (Some(rt), Some(pool)) = (self.rt.clone(), self.pool.clone()) {
                     let handle = rt.handle().clone();
@@ -7899,6 +8036,13 @@ impl State {
 }
 
 /// 命令面板条目（标签, 快捷键提示）。
+/// 命令面板行：静态命令 / 最近任务（动态，打开面板时快照 5 条）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PaletteHit {
+    Command(usize),
+    Recent(i64),
+}
+
 pub const COMMANDS: [(&str, &str); 28] = [
     ("新建任务", "Ctrl+N"),
     ("我的一天", "Ctrl+1"),
@@ -7931,20 +8075,31 @@ pub const COMMANDS: [(&str, &str); 28] = [
 ];
 
 impl State {
-    pub fn palette_rows(&self) -> Vec<usize> {
+    pub fn palette_rows(&self) -> Vec<PaletteHit> {
         let query = self.palette_query.text.trim().to_lowercase();
-        COMMANDS
+        let mut rows: Vec<PaletteHit> = COMMANDS
             .iter()
             .enumerate()
             .filter(|(_, (label, _))| query.is_empty() || label.to_lowercase().contains(&query))
-            .map(|(i, _)| i)
-            .collect()
+            .map(|(i, _)| PaletteHit::Command(i))
+            .collect();
+        for (id, title) in &self.palette_recent {
+            if query.is_empty() || title.to_lowercase().contains(&query) {
+                rows.push(PaletteHit::Recent(*id));
+            }
+        }
+        rows
     }
 
     pub fn open_palette(&mut self, tx: &mut rune::Tx) {
         self.palette_open = true;
         self.palette_query = TextEdit::new("");
         self.palette_selected = 0;
+        self.palette_recent = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| logic::recent_tasks(&snapshot.tasks, 5))
+            .unwrap_or_default();
         tx.focus("palette-input", false);
         tx.request_poll();
     }
@@ -7966,10 +8121,19 @@ impl State {
 
     pub fn run_selected_command(&mut self, tx: &mut rune::Tx) {
         let rows = self.palette_rows();
-        if let Some(&idx) = rows.get(self.palette_selected.min(rows.len().saturating_sub(1))) {
-            self.run_command(idx, tx);
+        if let Some(&hit) = rows.get(self.palette_selected.min(rows.len().saturating_sub(1))) {
+            match hit {
+                PaletteHit::Command(idx) => self.run_command(idx, tx),
+                PaletteHit::Recent(id) => self.open_recent_from_palette(id),
+            }
         }
         self.close_palette();
+    }
+
+    /// 命令面板最近任务：回待办页并打开详情（与 Tauri `setSelectedTaskId + go(/todo)` 同口径）。
+    pub fn open_recent_from_palette(&mut self, id: i64) {
+        self.page = Page::Todo;
+        self.open_detail(id);
     }
 
     pub fn run_command(&mut self, idx: usize, tx: &mut rune::Tx) {
@@ -8409,6 +8573,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         && let Some((_, height)) = window.outer_size()
     {
         s.viewport_h = height;
+    }
+    if let Some(window) = crate::WINDOW.get()
+        && let Some((width, _)) = window.outer_size()
+    {
+        s.viewport_w = width;
     }
     // 加载期连续动画（环形 spinner）：每帧重提交。
     if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {

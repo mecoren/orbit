@@ -13,7 +13,7 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets;
+use crate::ui::widgets::{self, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
@@ -112,7 +112,8 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(reminders_section(s, p, detail, kit))
         .child(attachments_section(s, p))
         .child(comments_section(s, p, detail, kit))
-        .child(activity_section(s, p, s.detail_data.as_ref()));
+        .child(activity_section(s, p, s.detail_data.as_ref()))
+        .scroll_with_bar(p);
 
     col()
         .key("detail-panel")

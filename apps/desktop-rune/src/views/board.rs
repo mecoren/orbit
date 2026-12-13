@@ -10,7 +10,7 @@ use crate::state::{BoardGroup, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 const COLUMN_WIDTH: f32 = 248.0;
 const MAX_CARDS: usize = 60;
@@ -94,7 +94,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .min_h(0.0)
                         .gap(SPACE_MD)
                         .scroll(rune::ScrollSpec::default())
-                        .child(cards),
+                        .child(cards)
+                        .scroll_with_bar(p),
                 ),
         );
     }

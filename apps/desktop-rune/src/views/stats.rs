@@ -12,8 +12,8 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets;
 use crate::ui::widgets::NONE;
+use crate::ui::widgets::{self, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let Some(snapshot) = &s.snapshot else {
@@ -390,6 +390,62 @@ pub fn render(s: &State, p: &Palette) -> El {
         );
     }
 
+    // 星期分布：core `by_weekday`（周一..周日，已完成计数）；首帧回退按快照
+    // done_at 桶一次并按行表代际缓存，避免 50k 行逐帧重扫。
+    let weekday_counts: [i64; 7] = if let Some(data) = stats {
+        let mut counts = [0i64; 7];
+        for dist in &data.by_weekday {
+            if (0..7).contains(&dist.weekday) {
+                counts[dist.weekday as usize] = dist.done_count;
+            }
+        }
+        counts
+    } else {
+        let stale = s.stats_weekday_cache.borrow().0 != s.rows_gen;
+        if stale {
+            let counts =
+                logic::weekday_counts(snapshot.tasks.iter().filter_map(|task| task.done_at));
+            *s.stats_weekday_cache.borrow_mut() = (s.rows_gen, counts);
+            counts
+        } else {
+            s.stats_weekday_cache.borrow().1
+        }
+    };
+    let weekday_max = weekday_counts.iter().copied().max().unwrap_or(0).max(1);
+    let mut weekday_rows = col().key("stats-weekday").w_full().gap(SPACE_SM);
+    for (index, count) in weekday_counts.iter().enumerate() {
+        let ratio = *count as f32 / weekday_max as f32;
+        weekday_rows = weekday_rows.child(
+            row()
+                .key(format!("stats-weekday-{index}"))
+                .w_full()
+                .h(22.0)
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text(["周一", "周二", "周三", "周四", "周五", "周六", "周日"][index])
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.muted)
+                        .w(90.0),
+                )
+                .child(
+                    row()
+                        .grow(1.0)
+                        .h(6.0)
+                        .radius(3.0)
+                        .clip_rounded(3.0)
+                        .child(el().grow(ratio.max(0.002)).h_full().fill(p.accent))
+                        .child(el().grow(1.0 - ratio).h_full().fill(NONE)),
+                )
+                .child(
+                    text(count.to_string())
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .w(34.0),
+                ),
+        );
+    }
+
     // 完成热力图：按 core 年度窗口（heatmap.start_date..end_date）铺整年周网格
     // （列 = 周、行 = 周一..周日；历史年 = 1/1..12/31，当前年 = 今天往前 364 天）。
     // 旧实现固定「今天往前 83 天」，切到历史年份后整年数据会错位/全 0。
@@ -534,7 +590,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                 col().w_full().gap(SPACE_MD).child(year_row).child(heat),
             ))
             .child(section_card(p, "优先级分布", priority_rows))
-            .child(section_card(p, "项目分布", project_rows)),
+            .child(section_card(p, "项目分布", project_rows))
+            .child(section_card(p, "星期分布（已完成）", weekday_rows)),
     )
 }
 
@@ -571,7 +628,8 @@ fn page(p: &Palette, content: El) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .px(SPACE_XXXL)
                 .py(SPACE_XL)
-                .child(content),
+                .child(content)
+                .scroll_with_bar(p),
         )
 }
 

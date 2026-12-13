@@ -197,6 +197,8 @@ pub enum Msg {
         generation: u64,
         result: Box<orbit_core::api::business_api::GlobalSearchResult>,
     },
+    /// 彻底删除撤销窗口到期（代次匹配才提交）。
+    PurgeDeadline(u64),
     /// 到期提醒 / 每日摘要轮询结果。
     Notifications(NotificationPoll),
     /// 同步冲突记录装载完成。
@@ -1558,6 +1560,18 @@ pub async fn purge_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 按 id 批量彻底删除（撤销窗口结束后的延迟提交；单事务语义由 core 逐条维护）。
+pub async fn purge_ids(pool: &SqlitePool, ids: Vec<i64>) -> Result<u64, String> {
+    let mut purged = 0u64;
+    for id in ids {
+        orbit_core::api::trash_api::purge_todo_task(pool, id)
+            .await
+            .map_err(|error| error.to_string())?;
+        purged += 1;
+    }
+    Ok(purged)
+}
+
 pub async fn purge_all(pool: &SqlitePool) -> Result<u64, String> {
     orbit_core::api::trash_api::purge_all_trashed_tasks(pool)
         .await
@@ -2902,6 +2916,46 @@ mod tests {
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.reminders.len(), 1);
         assert_eq!(detail.labels.len(), 1);
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 彻底删除的延迟提交：只删指定 id，其余墓碑保留；空列表是 no-op。
+    #[test]
+    fn purge_ids_only_removes_listed_trash_rows() {
+        let dir = unique_dir("purge");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let create = |title: &str| {
+            rt.block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: title.to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task")
+        };
+        let first = create("待彻底删除");
+        let second = create("保留墓碑");
+        rt.block_on(business_api::delete_todo_task(&pool, first.id))
+            .expect("soft delete first");
+        rt.block_on(business_api::delete_todo_task(&pool, second.id))
+            .expect("soft delete second");
+        assert_eq!(rt.block_on(load_trash(&pool)).expect("trash").len(), 2);
+
+        assert_eq!(rt.block_on(purge_ids(&pool, vec![])).expect("noop"), 0);
+        assert_eq!(
+            rt.block_on(purge_ids(&pool, vec![first.id]))
+                .expect("purge"),
+            1
+        );
+        let left = rt.block_on(load_trash(&pool)).expect("trash after");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, second.id);
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);

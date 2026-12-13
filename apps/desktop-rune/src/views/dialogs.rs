@@ -12,7 +12,7 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 /// 与 `color_palette` 前 12 色同源（标签不提供自由取色）。
 pub const SWATCHES: [(&str, &str); 12] = [
@@ -241,7 +241,8 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(240.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         );
     if let Some(message) = &editor.message {
         card = card.child(
@@ -636,7 +637,8 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 editor.has_open_subtask,
                 "有未完成子任务",
             ),
-        ));
+        ))
+        .scroll_with_bar(p);
 
     let summary = editor
         .summary()
@@ -679,7 +681,8 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(160.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         )
         .child(form)
         .child(
@@ -900,7 +903,8 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                 .w_full()
                 .max_h(540.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         );
     modal_root(p, "review-center", State::close_review, card)
 }
@@ -908,15 +912,25 @@ pub fn review_center(s: &State, p: &Palette) -> El {
 /// 项目编辑器：新建/改名/改色/父项目/归档删除（删除行内二次确认）。
 pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
+    // 与父级菜单同一份候选口径（排除自身/后代、带祖先路径），避免两处标签漂移。
+    let self_uuid = s.project_edit_id.and_then(|id| {
+        s.snapshot
+            .as_ref()?
+            .projects
+            .iter()
+            .find(|project| project.id == id)
+            .map(|project| project.uuid.clone())
+    });
     let parent_label = s
         .project_parent_uuid
         .as_deref()
         .and_then(|uuid| {
-            s.snapshot
-                .as_ref()
-                .and_then(|snap| snap.projects.iter().find(|project| project.uuid == uuid))
+            let snapshot = s.snapshot.as_ref()?;
+            logic::parent_folder_candidates(&snapshot.projects, self_uuid.as_deref())
+                .into_iter()
+                .find(|(candidate, _)| candidate == uuid)
+                .map(|(_, label)| label)
         })
-        .map(|project| project.title.clone())
         .unwrap_or_else(|| "顶层项目".to_string());
     let mut swatches = row().gap(SPACE_SM);
     for (name, hex) in SWATCHES {
@@ -1500,7 +1514,8 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .max_h(320.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(body),
+                .child(body)
+                .scroll_with_bar(p),
         )
         .child(
             row()
@@ -1625,7 +1640,7 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
-        .child(list)
+        .child(widgets::scroll_with_bar(p, list))
         .child(
             row()
                 .w_full()

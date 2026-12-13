@@ -13,7 +13,7 @@ use crate::state::{self, State, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let section = s.settings_section.min(12);
@@ -58,7 +58,8 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                             12 => about_card(s, p),
                             _ => appearance_card(s, p),
                         }),
-                ),
+                )
+                .scroll_with_bar(p),
         )
 }
 
@@ -83,7 +84,8 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             .child(
                 text(name)
                     .font(theme::style(theme::TEXT_SMALL))
-                    .color(if on { p.accent } else { p.ink }),
+                    .color(if on { p.accent } else { p.ink })
+                    .grow(1.0),
             )
     };
     let _ = s;
@@ -112,7 +114,24 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
         .child(item("set-backup", "备份", &icons::HARD_DRIVE, 6))
         .child(item("set-keys", "快捷键", &icons::KEYBOARD, 7))
         .child(item("set-template", "模板", &icons::COPY, 8))
-        .child(item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9))
+        .child({
+            let pending = s
+                .settings_data
+                .as_ref()
+                .map(|data| {
+                    data.conflicts
+                        .iter()
+                        .filter(|conflict| conflict.resolution == "unresolved")
+                        .count()
+                })
+                .unwrap_or(0);
+            let row = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
+            if pending > 0 {
+                row.child(widgets::count_pill(p, pending))
+            } else {
+                row
+            }
+        })
         .child(item("set-notify", "通知", &icons::BELL, 10))
         .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
         .child(item("set-about", "关于", &icons::INFO, 12))
@@ -2669,6 +2688,7 @@ pub fn about_page(s: &State, p: &Palette) -> El {
                 .max_w(720.0)
                 .child(about_card(s, p)),
         )
+        .scroll_with_bar(p)
 }
 
 fn about_card(s: &State, p: &Palette) -> El {
@@ -2697,6 +2717,14 @@ fn about_card(s: &State, p: &Palette) -> El {
                 p,
                 "本地优先",
                 Some(info_text(p, "无账号 · 无遥测 · 端到端加密".to_string())),
+            ));
+            rows.push(setting_row(
+                p,
+                "技术栈",
+                Some(info_text(
+                    p,
+                    "Rune + Rune Kit（原生 Rust UI）· orbit-core 业务核心".to_string(),
+                )),
             ));
             rows.push(setting_row(
                 p,

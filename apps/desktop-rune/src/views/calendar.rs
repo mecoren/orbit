@@ -11,7 +11,7 @@ use crate::state::{AgendaEntry, CalendarMode, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let header = header(s, p);
@@ -224,7 +224,8 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .padding(SPACE_LG)
                 .child(weekday_row)
-                .child(grid),
+                .child(grid)
+                .scroll_with_bar(p),
         )
         .child(day_panel(s, p))
 }
@@ -311,7 +312,8 @@ fn week_view(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec::default())
-                        .child(chips),
+                        .child(chips)
+                        .scroll_with_bar(p),
                 ),
         );
     }
@@ -329,7 +331,8 @@ fn week_view(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
                 .padding(SPACE_LG)
-                .child(cols),
+                .child(cols)
+                .scroll_with_bar(p),
         )
         .child(day_panel(s, p))
 }
@@ -424,7 +427,8 @@ fn day_panel(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
                 .padding(SPACE_MD)
-                .child(content),
+                .child(content)
+                .scroll_with_bar(p),
         )
         .child(
             row()
@@ -872,6 +876,7 @@ fn year_view(s: &State, p: &Palette) -> El {
         .scroll(rune::ScrollSpec::default())
         .padding(SPACE_LG)
         .child(rows)
+        .scroll_with_bar(p)
 }
 
 fn mini_month(
