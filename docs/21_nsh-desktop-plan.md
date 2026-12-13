@@ -245,3 +245,27 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 - **发版**：`node apps/desktop-nsh/scripts/sync-version.mjs --check` 与
   `node scripts/bump-version.mjs --check` 同源；release.yml 的 `nsh-windows` /
   `publish-nsh-manifest` 作业见 `docs/08` §3.4「NSH 独立更新通道」。
+
+---
+
+## 11. 第 11 轮：原生组件全量收口与官方响应式（2026-12-13）
+
+触发：用户再次要求「全程 nsh + nsh-miuix 最新版、以 Argus 为唯一 1:1 基准、UI 全量
+nsh-miuix 原生组件、桌面+移动响应式、功能与发版流程看齐 Tauri、分阶段提交交付可运行
+版本」。基线：nsh 0.9.0（本机最新）、nsh-miuix 0.1.5（GitHub tag 最新）；`nsh check` 0、
+`nsh test` 12/12、`nsh-parity` 功能 67 项 + 流程 12 项全绿。
+
+Oracle（本轮）：`nsh check` 0；无头用例只增不减（≥12）；`nsh-parity` 0；
+打包产物启动冒烟通过；`grep` 自检 0 处裸 HTML 表单控件；侧栏导航走官方
+`NavigationRail`/`NavigationRailItem`；外观页档位/缩放走官方表单件；三档响应式落地。
+
+| 阶段 | 交付 | 验证 |
+| --- | --- | --- |
+| N1 壳层原生组件 | 侧栏导航改 `NavigationRail` + `NavigationRailItem`（`Badge` 角标、header 折叠钮）；轻提示确认官方档位 | `nsh check` 0；首屏/导航用例绿；截图 |
+| N2 外观原生表单 | 主题 `TabRow`+`Tab`；界面缩放 `SliderPreference`（80–110%，`ThemeScope.globalScale` 持久化）；强调色写 `ThemeScope.tokens.primary`（`ColorPalette`） | 新增缩放用例；`nsh check` 0 |
+| N3 官方响应式三档 | 按 `AppContent.kt` 断点：≥1200 展开侧栏 / 840–1199 折叠图标栏 / <840 隐藏侧栏 + 底部 `NavigationBar`；<760 详情整屏保留 | 1280/960/600 三档布局断言 |
+| N4 功能缺口 | 提醒推迟（10/30/60 分钟走 `reminder.snooze`）；附件图片预览（`attachment.read` → `Dialog` 图片）；重复规则结束条件（次数/日期）；项目/标签色板改 `ColorPalette` | 新增提醒推迟/附件预览用例；`nsh check` 0 |
+| N5 发版与文档 | CHANGELOG Unreleased、docs/21 §11 回写、版本门禁、打包冒烟 | `sync-version --check`；`bump --check`；`smoke-packaged` |
+| N6 终验 | check / test ×2 / parity / package / 文档 | 全量命令留证 |
+
+> 诚实边界：nsh-miuix 无桌面托盘/全局热键/单实例 API 的项维持 §6 登记，不以壳层自造。
