@@ -1671,7 +1671,7 @@ impl TableView {
                         .text_color(palette.ink)
                         .font_weight(FontWeight::MEDIUM)
                 })
-                .hover(move |style| style.bg(palette.hover).text_color(palette.ink))
+                .hover(move |style| style.bg(palette.hover))
                 .active(move |style| style.bg(palette.press))
                 .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                     let _ = app.update(cx, |app, cx| app.set_sort_public(key.key(), cx));

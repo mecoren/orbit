@@ -75,7 +75,9 @@ pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focu
             face = face
                 .border_1()
                 .border_color(palette.stroke)
-                .bg(palette.on_card(palette.control));
+                // Argus widgets.rs 858：直接吃半透明 `control_face`（与按钮同源），
+                // 不预先压到卡片层上，否则同屏输入框比按钮更深。
+                .bg(palette.control);
             if focused {
                 // Argus widgets.rs 875-879：框自己画 border，底部强调线画在
                 // 「无 border 的外层」上（bottom_0）才能盖住框的 1px 描边；
