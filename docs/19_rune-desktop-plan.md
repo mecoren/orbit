@@ -1692,6 +1692,26 @@ Oracle（逐条举证）：
 
 ### 24.5 R14 终验证据
 
-（release 构建与性能复采后回填。）
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0 |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **105 passed / 0 failed ×2**（R13 99 → +6：活动 diff / 日期时分 / Toast+scope / 托盘偏好 / rail 全项目等） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（RUNE_ONLY 补 `digest_api::parse_hhmm`；TAURI_ONLY 移除已接入的 CSV 作业四条） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0（已覆盖 `apps/desktop-rune/src`） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release 构建 | rustc 1.100.1，`target-official/release/orbit-rune.exe` **82,036,224 B**（2026-12-14 02:18，16m44s；清理 target-official 后全量） |
+| 20k 首帧 | **113.00 / 121.15 ms**（两次 `--settle`；≤400ms） |
+| 20k 滚动 | 181 帧（50 次滚轮）：动画帧 103（p50 8.575 / p95 **13.582** ms）、静止帧 77（forced p95 **6.784** ms）；超预算 **2/180** |
+| 50k 首帧 | **336.11 / 300.29 ms**（两次；≤400ms） |
+| 50k 滚动 | 181 帧：动画帧 103（p50 7.261 / p95 **12.615** ms）、静止帧 77（forced p95 **6.604** ms）；超预算 **1/180** |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r14-list.png`、`r14-search.png`（空态卡：输入 44/状态 140/底栏 32）、`r14-palette.png`（最近任务置顶 + 动作分组）、`r14-settings-digest.png`（HH:mm 输入+应用）、`r14-settings-sync.png`、`r14-rail.png`（折叠 rail 全项目）、`r14-20k-1/2.png`、`r14-20k-scroll.png`、`r14-50k-1/2.png`、`r14-50k-scroll.png`（滚动后可见后段任务与拇指） |
+
+**滚动口径说明**：Rune `861363b` 的脚本滚轮为 `dy` 负值向下列表、且 50k 冷启动需真实等待
+DB 打开；本轮压测脚本统一为 `focus_key:"todo-card", wait_s:30` + 50 次 `dy:-240`（
+`r14-scroll-await.script.json`）。R13 的旧脚本（正 `dy`）在新版不再滚动，故不与其帧
+数直接比较；同口径对比见上表与 §23.4：20k 动画帧 p95 14.37→13.58、50k 13.34→12.62，
+静止帧 7.93/6.21→6.78/6.60，均不回归。
 
 
