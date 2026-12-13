@@ -56,6 +56,9 @@
 2. **Closed testing（Alpha）**：10–50 人，观察 48h：崩溃率 < 0.5%、ANR < 0.1%、启动 < 1s（中端机）。
 3. **Production 分阶段**：1% → 5% → 20% → 50% → 100%，每档观察 24h；指标异常立即暂停。
 4. **桌面端**：MSI/DMG/DEB 上传 GitHub Release；CMP 端不接应用内自动更新（与主仓「手动检查」口径一致）。
+   本机 `createDistributable` 会因 Compose 插件下载 WiX 3.11 中断而失败（`~/.gradle/compose-jb/wix311.zip`
+   不完整），属环境网络问题；CI 的 windows runner 预置/可重复下载 WiX，按 `mobile-cmp-release.yml` 构建。
+   若本机需要出 MSI，先完整下载 WiX 或安装 WiX Toolset 后重跑。
 
 **回滚预案**
 

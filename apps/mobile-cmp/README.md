@@ -85,3 +85,18 @@ node scripts/parity-check.mjs          # 功能面静态对标
 ```
 
 完整流程（签名、分阶段灰度、回滚）见 [docs/RELEASE.md](docs/RELEASE.md)，功能差距见 [docs/PARITY.md](docs/PARITY.md)。
+
+## 验证记录（2026-12-13，本机）
+
+| 项 | 证据 |
+| --- | --- |
+| 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL |
+| 单测 | `:composeApp:desktopTest` **28/28 通过 ×2**（逻辑 24 + 离屏 UI 1 + 性能 1） |
+| Android | `assembleDebug` 成功，APK 12MB（`cn.wait.orbit.cmp` v0.1.4 code 10）；`assembleRelease` 2.1MB（R8 压缩，未签名） |
+| UI 验收 | 离屏 Compose 渲染 7 张手机尺寸截图：今天/清单/日历/统计/外观/详情/快速添加 |
+| 快速添加链路 | FAB → NLP「今天 15:00 P3 开周会」→ 列表出现 → 仓库断言日期/时刻/优先级 |
+| 20k 性能 | 过滤排序 15ms / 统计聚合 15ms / JSON 编码解码 39ms / 堆 27MB |
+| 未验证 | iOS 框架（无 macOS）、MSI 安装包（本机 WiX 下载中断）、Android 真机（无连接设备） |
+
+> 结论：Android / Desktop 源码可编译、可运行、单测与离屏 UI 全绿；**不等于 Flutter 全功能
+> 对齐**，看板/筛选器/分诊/加密同步/系统提醒/附件/农历等差距及原因逐条列在 `docs/PARITY.md`。
