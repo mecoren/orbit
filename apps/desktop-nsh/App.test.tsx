@@ -88,3 +88,141 @@ test("edits a task title in the detail panel", async () => {
   await app.waitFor(`text:${title} 已改`, { timeout: 15000 });
   expect(app.texts()).toContain(`${title} 已改`);
 });
+
+/** 设置页是整页滚动：目标不在视口内时逐屏下滚，再执行动作。 */
+async function pressInSettings(
+  app: Awaited<ReturnType<typeof open>>,
+  selector: string,
+) {
+  for (let i = 0; i < 24; i += 1) {
+    try {
+      await app.press(selector);
+      return;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? error);
+      if (!code.includes("ERR_NSH_TEST_COVERED") && !code.includes("ERR_NSH_TEST_NOT_FOUND")) {
+        throw error;
+      }
+      await app.scroll("id:settings-scroll", 320);
+    }
+  }
+  throw new Error(`press ${selector}: 24 屏内未进入视口`);
+}
+
+async function typeInSettings(
+  app: Awaited<ReturnType<typeof open>>,
+  selector: string,
+  text: string,
+) {
+  for (let i = 0; i < 24; i += 1) {
+    try {
+      await app.type(selector, text);
+      return;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? error);
+      if (!code.includes("ERR_NSH_TEST_COVERED") && !code.includes("ERR_NSH_TEST_NOT_FOUND")) {
+        throw error;
+      }
+      await app.scroll("id:settings-scroll", 320);
+    }
+  }
+  throw new Error(`type ${selector}: 24 屏内未进入视口`);
+}
+
+test("adds a constant reminder from the detail panel", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+
+  const title = `提醒任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  await app.press("text:添加提醒时间");
+  await app.waitFor("text:1 小时后（持续提醒）", { timeout: 15000 });
+  await app.press("text:1 小时后（持续提醒）");
+  await app.waitFor("text:持续", { timeout: 15000 });
+  expect(app.texts()).toContain("持续");
+});
+
+test("creates and applies a task template", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  await pressInSettings(app, "text:新建模板");
+  await app.waitFor("label:模板名称", { timeout: 15000 });
+  const name = `模板 ${Date.now()}`;
+  const taskTitle = `模板任务 ${Date.now()}`;
+  await app.type("label:模板名称", name);
+  await app.type("label:任务标题", taskTitle);
+  await app.press("text:保存");
+  await app.waitFor(`text:${name}`, { timeout: 15000 });
+
+  await pressInSettings(app, "text:套用");
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  expect(app.value("id:detail-title")).toBe(taskTitle);
+});
+
+test("exports ICS to the data directory", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  await pressInSettings(app, "text:导出 ICS");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("ICS 已导出")),
+    { timeout: 20000 },
+  );
+});
+
+test("saves a WebDAV sync configuration", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  await typeInSettings(app, "label:服务器地址", "https://example.com/dav");
+  await typeInSettings(app, "label:用户名", "orbit");
+  await typeInSettings(app, "label:密码", "secret");
+  await pressInSettings(app, "text:保存配置");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("同步配置已保存")),
+    { timeout: 20000 },
+  );
+});
+
+test("renders the stats dashboard from core aggregate", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+
+  await app.press("text:统计");
+  await app.waitFor("text:完成热力图", { timeout: 15000 });
+  expect(app.texts()).toContain("连续完成");
+  expect(app.texts()).toContain("项目分布");
+});
+
+test("initializes sync encryption and exports a local backup", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  await typeInSettings(app, "label:同步密码", "test-password");
+  await pressInSettings(app, "text:设置密码");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("同步密码已设置")),
+    { timeout: 20000 },
+  );
+
+  await pressInSettings(app, "text:导出本地备份");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("备份已生成")),
+    { timeout: 30000 },
+  );
+});

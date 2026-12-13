@@ -43,7 +43,7 @@ function StatCard(props: { label: string; value: number; tint?: string }) {
   return (
     <View class="flex-1 min-w-[120px] flex-col gap-[2px] p-[12px] rounded-[14px] bg-card border border-border">
       <Text class="text-[11px] text-muted-foreground">{props.label}</Text>
-      <Text class="text-[24px] font-semibold" style={{ color: props.tint ?? "inherit" }}>
+      <Text class="text-[24px] font-semibold" style={props.tint ? { color: props.tint } : {}}>
         {props.value}
       </Text>
     </View>
