@@ -144,6 +144,18 @@ fn group<'t>(caps: &Captures<'t>, index: usize) -> &'t str {
     caps.get(index).map(|m| m.as_str()).unwrap_or("")
 }
 
+/// `#` / `@` 是否在词首（行首或前一个字符为空白）。
+///
+/// Rune 的未命中内联创建扩展用它防「C#开发」「a@b」这类词内符号被吃掉；
+/// 命中已有项目/标签时仍按 Tauri 原口径剥离（不额外收窄）。
+fn at_token_start(raw: &str, start: usize) -> bool {
+    start == 0
+        || raw[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+}
+
 /// 项目/标签命中：标题精确优先，其次第一个前缀命中（Tauri 同口径）。
 fn find_hit(list: &[(i64, String)], name: &str) -> Option<(i64, String)> {
     list.iter()
@@ -467,7 +479,9 @@ pub fn parse(raw: &str, ctx: &QuickContext<'_>) -> ParsedQuick {
                 project = Some((Some(id), title));
                 true
             }
-            None if ctx.resolve_unknown => {
+            None if ctx.resolve_unknown
+                && at_token_start(raw, c.get(0).expect("group 0").start()) =>
+            {
                 project = Some((None, name.to_string()));
                 true
             }
@@ -478,7 +492,11 @@ pub fn parse(raw: &str, ctx: &QuickContext<'_>) -> ParsedQuick {
         let name = group(c, 1);
         let hit = match find_hit(ctx.labels, name) {
             Some((id, title)) => Some((Some(id), title)),
-            None if ctx.resolve_unknown => Some((None, name.to_string())),
+            None if ctx.resolve_unknown
+                && at_token_start(raw, c.get(0).expect("group 0").start()) =>
+            {
+                Some((None, name.to_string()))
+            }
             None => None,
         };
         let Some(hit) = hit else { return false };
@@ -738,6 +756,15 @@ mod tests {
         };
         let parsed = parse("写周报 #新项目", &ctx);
         assert_eq!(parsed.title, "写周报 #新项目");
+        assert!(parsed.project_name.is_none());
+
+        // 词内 `#`（C#开发）不触发内联创建。
+        let ctx = QuickContext {
+            resolve_unknown: true,
+            ..ctx
+        };
+        let parsed = parse("C#开发 复盘", &ctx);
+        assert_eq!(parsed.title, "C#开发 复盘");
         assert!(parsed.project_name.is_none());
     }
 
