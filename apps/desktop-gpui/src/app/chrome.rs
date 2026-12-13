@@ -244,7 +244,35 @@ impl OrbitApp {
             )
             .child(actions)
             .child(widgets::v_divider(&p))
-            .child(shell::caption_buttons(&p, window.is_maximized()))
+            .child(shell::caption_buttons(
+                &p,
+                window.is_maximized(),
+                self.caption_pin(&p, cx),
+            ))
+    }
+
+    /// 标题栏第 4 钮：窗口置顶（Argus `caption.rs`）。
+    ///
+    /// 非 Windows 宿主不画（GPUI 无跨平台置顶 API，`window_pin::supported`
+    /// 与 `apply` 同口径）；tooltip 文案随状态切换，点击切 HWND 层级并落盘。
+    fn caption_pin(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !crate::window_pin::supported() {
+            return None;
+        }
+        let tip = if self.on_top {
+            "取消窗口置顶"
+        } else {
+            "窗口置顶"
+        };
+        let button = shell::caption_pin(p, self.on_top).on_click(cx.listener(
+            |this, _: &ClickEvent, window, cx| {
+                this.on_top = !this.on_top;
+                crate::window_pin::apply(window, this.on_top);
+                crate::settings::save_always_on_top(this.on_top);
+                cx.notify();
+            },
+        ));
+        Some(crate::ui::tooltip::trigger("tip-caption-pin", tip, button, cx).into_any_element())
     }
 
     pub(super) fn page_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {

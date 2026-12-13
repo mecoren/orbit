@@ -44,4 +44,5 @@ pub mod tray;
 pub mod ui;
 pub mod updater;
 pub mod views;
+pub mod window_pin;
 pub mod window_state;

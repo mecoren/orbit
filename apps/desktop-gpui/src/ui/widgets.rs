@@ -664,6 +664,7 @@ pub mod icons {
     pub const SORT: &str = "icons/arrow-up-down.svg";
     pub const REFRESH: &str = "icons/refresh-cw.svg";
     pub const MINUS: &str = "icons/minus.svg";
+    pub const PIN: &str = "icons/pin.svg";
     pub const WRAP: &str = "icons/text-wrap.svg";
     pub const PANEL: &str = "icons/panel-left.svg";
     pub const INBOX: &str = "icons/inbox.svg";
