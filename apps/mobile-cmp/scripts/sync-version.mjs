@@ -15,20 +15,25 @@ const pubspec = readFileSync(join(repo, 'apps/mobile/pubspec.yaml'), 'utf8');
 const buildMatch = pubspec.match(/^version:\s*\S+\+(\d+)/m);
 const versionCode = buildMatch ? Number(buildMatch[1]) : 1;
 
-const gradlePath = join(appRoot, 'composeApp/build.gradle.kts');
-const source = readFileSync(gradlePath, 'utf8');
-const next = source
+const androidPath = join(appRoot, 'androidApp/build.gradle.kts');
+const desktopPath = join(appRoot, 'desktopApp/build.gradle.kts');
+const androidSource = readFileSync(androidPath, 'utf8');
+const desktopSource = readFileSync(desktopPath, 'utf8');
+
+const nextAndroid = androidSource
   .replace(/versionCode = \d+/, `versionCode = ${versionCode}`)
-  .replace(/versionName = "[^"]*"/, `versionName = "${version}"`)
+  .replace(/versionName = "[^"]*"/, `versionName = "${version}"`);
+const nextDesktop = desktopSource
   .replace(/packageVersion = "[^"]*"/, `packageVersion = "${version}"`);
 
 if (check) {
-  const ok = next === source;
+  const ok = nextAndroid === androidSource && nextDesktop === desktopSource;
   console.log(ok
     ? `VERSION_SYNC_OK ${version} (${versionCode})`
     : `VERSION_SYNC_FAIL 期望 ${version} (${versionCode})；运行 node scripts/sync-version.mjs 修复`);
   process.exit(ok ? 0 : 1);
 }
 
-writeFileSync(gradlePath, next);
-console.log(`VERSION_SYNC_OK ${version} (${versionCode}) → composeApp/build.gradle.kts`);
+writeFileSync(androidPath, nextAndroid);
+writeFileSync(desktopPath, nextDesktop);
+console.log(`VERSION_SYNC_OK ${version} (${versionCode}) → androidApp / desktopApp`);

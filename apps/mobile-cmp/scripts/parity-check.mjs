@@ -26,9 +26,25 @@ const screens = {
   '设置族': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt',
   '详情/项目': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt',
   '任务列表': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt',
+  '看板/表格': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt',
+  '保存筛选器': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt',
+  '收件箱分诊': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TriageScreen.kt',
+  '云同步/备份': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt',
 };
 for (const [name, path] of Object.entries(screens)) {
   check(`页面：${name}`, existsSync(join(appRoot, path)), path);
+}
+
+const infrastructure = {
+  '加密': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/crypto/OrbitCrypto.kt',
+  '农历': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/lunar/LunarCalendar.kt',
+  '节假日': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/holiday/HolidayData.kt',
+  '平台文件 IO': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/io/PlatformFileIO.kt',
+  '提醒调度': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/ReminderPlatform.kt',
+  'WebDAV 同步': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CloudSyncService.kt',
+};
+for (const [name, path] of Object.entries(infrastructure)) {
+  check(`基础设施：${name}`, existsSync(join(appRoot, path)), path);
 }
 
 // 2. 8 个导航模块与 9 个快捷视图
@@ -49,18 +65,26 @@ if (existsSync(flutterNav)) {
 
 // 4. UI 依赖唯一性：只允许 Compose + Miuix（禁止 Material3/shadcn/其他组件库）
 const gradle = read('composeApp/build.gradle.kts');
+const androidGradle = read('androidApp/build.gradle.kts');
+const desktopGradle = read('desktopApp/build.gradle.kts');
 const catalog = read('gradle/libs.versions.toml');
 const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
 for (const f of forbidden) {
   check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
 }
 check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
+check('KMP 库使用 AGP 9 android DSL', gradle.includes('    android {') && !gradle.includes('com.android.application'));
+check('Android 应用壳独立', existsSync(join(appRoot, 'androidApp/build.gradle.kts')));
+check('桌面壳独立', existsSync(join(appRoot, 'desktopApp/build.gradle.kts')));
+const manifest = read('androidApp/src/main/AndroidManifest.xml');
+check('Android 通知/网络/开机权限', manifest.includes('POST_NOTIFICATIONS') && manifest.includes('INTERNET') && manifest.includes('RECEIVE_BOOT_COMPLETED'));
+check('提醒接收器注册', manifest.includes('ReminderReceiver') && manifest.includes('BootReceiver'));
 check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
-check(`版本与主清单一致：${pkg.version}`, gradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
-check('桌面打包版本一致', gradle.includes(`packageVersion = "${pkg.version}"`));
+check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
+check('桌面打包版本一致', desktopGradle.includes(`packageVersion = "${pkg.version}"`));
 
 // 6. 单测与文档存在
 check('单测文件', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/OrbitLogicTest.kt')));

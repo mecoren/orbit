@@ -56,7 +56,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+      - run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
       - name: Restore keystore
         if: env.KEYSTORE_B64 != ''
         run: |
@@ -69,13 +69,13 @@ jobs:
           ORBIT_CMP_KEY_PASSWORD: ${{ secrets.ORBIT_CMP_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :composeApp:bundleRelease :composeApp:assembleRelease --console=plain
+          ./gradlew :androidApp:bundleRelease :androidApp:assembleRelease --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-release-android
           path: |
-            apps/mobile-cmp/composeApp/build/outputs/bundle/release/*.aab
-            apps/mobile-cmp/composeApp/build/outputs/apk/release/*.apk
+            apps/mobile-cmp/androidApp/build/outputs/bundle/release/*.aab
+            apps/mobile-cmp/androidApp/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
   desktop:
@@ -91,14 +91,15 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build desktop distributable
+      - name: Build MSI
+        shell: cmd
         run: |
-          chmod +x gradlew
-          ./gradlew :composeApp:createDistributable --console=plain
+          chcp 65001 >nul
+          .\gradlew.bat :desktopApp:packageMsi --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-release-desktop
-          path: apps/mobile-cmp/composeApp/build/compose/binaries/main/app/**
+          path: apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/*.msi
           if-no-files-found: error
 
   publish:

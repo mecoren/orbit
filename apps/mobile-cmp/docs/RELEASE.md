@@ -19,7 +19,7 @@
 4. **本地等价检查**
    ```bash
    cd apps/mobile-cmp
-   ./gradlew :composeApp:desktopTest :composeApp:assembleDebug
+   ./gradlew :composeApp:desktopTest :androidApp:assembleDebug
    node scripts/parity-check.mjs
    ```
 5. **不主动提交**：保持工作区交用户确认；提交信息 `chore(release): 版本 X.Y.Z`。
@@ -64,6 +64,7 @@
 
 - Play：Halt rollout → 将上次稳定版从「已发布」重新提为 100%（不要回滚版本号）。
 - 桌面：Release 标注 `(withdrawn)`，把 `latest` 指回上一版；本端不写 updater 清单。
+- CMP 产物：`mobile-cmp-release.yml` 上传 AAB/APK + `createDistributable` 桌面包；tag `cmp-v*` 校验版本。
 - 数据：本端只做只读兼容升级；若 schema 变更，必须在 `OrbitData` 上保 `ignoreUnknownKeys` 并提供迁移函数。
 
 ## 5. 发布检查单
@@ -75,15 +76,21 @@
 - [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本
 - [ ] tag 名 = 清单版本；Release 附 APK/AAB 与校验和
 
-## 6. 升级路线（Compose / AGP）
+## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-当前钉死 **CMP 1.11.1 + Miuix 0.9.3 + AGP 8.13.2**，原因：Compose 1.12 / Miuix 0.9.4 的
-AAR 要求 `minCompileSdk=37` 且要求 AGP ≥ 9.1，而 AGP 9 与 `org.jetbrains.kotlin.multiplatform`
-同模块应用**不再兼容**。升级到最新线需要先做结构迁移：
+**CMP 1.13.0 + Miuix 0.9.4 + Kotlin 2.4.21 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 
-1. `composeApp` 改为 `com.android.kotlin.multiplatform.library`（AGP 9 新 KMP 库插件）；
-2. 新增 `androidApp`（`com.android.application`）与 `desktopApp`（JVM）两个薄壳模块；
-3. `OrbitActivity` 留在共享层，应用壳只声明 `class MainActivity : OrbitActivity()`；
-4. 全链路重跑 `assembleDebug` + `desktopTest` + 真机截图后再升 CMP 1.12 / Miuix 0.9.4。
+| 模块 | 插件 | 职责 |
+| --- | --- | --- |
+| `composeApp` | `org.jetbrains.kotlin.multiplatform` + `com.android.kotlin.multiplatform.library` | 全部 UI/业务、Android/iOS/Desktop 共享代码与测试 |
+| `androidApp` | `com.android.application` | manifest、图标、Java `MainActivity : OrbitActivity`、签名/R8 |
+| `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
-未完成该迁移前不要单独升任何一个版本（AAR 元数据会在 Android 构建期直接拦停）。
+升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
+37.1）。验证：`desktopTest`（40 例）、`androidApp:assembleDebug/Release`、
+`desktopApp:packageMsi`、Android 模拟器冒烟。
+
+**MSI 中文控制台注意**：jpackage 解析 WiX `light.exe -?` 的中文输出会乱码并报
+"version ?? required 3.0"。用 `chcp 65001` 的批处理调用 jpackage 即可（本机已验证，
+产物 `Orbit-0.1.4.msi`）。CI 的 windows runner 为 en-US，不受影响。

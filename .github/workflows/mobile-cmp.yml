@@ -39,7 +39,7 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Android platform 37
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
 
       - name: Version sync gate
         run: node scripts/sync-version.mjs --check
@@ -53,14 +53,17 @@ jobs:
           ./gradlew :composeApp:desktopTest --console=plain
 
       - name: Android debug APK
-        run: ./gradlew :composeApp:assembleDebug --console=plain
+        run: ./gradlew :androidApp:assembleDebug --console=plain
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-debug-apk
-          path: apps/mobile-cmp/composeApp/build/outputs/apk/debug/*.apk
+          path: apps/mobile-cmp/androidApp/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Desktop distributable (Linux)
+        run: ./gradlew :desktopApp:createDistributable --console=plain
 
       - name: Upload test reports
         if: failure()
@@ -68,3 +71,22 @@ jobs:
         with:
           name: mobile-cmp-test-reports
           path: apps/mobile-cmp/composeApp/build/reports/tests/**
+
+  ios-framework:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Link iOS simulator framework
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 --console=plain
