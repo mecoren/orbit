@@ -995,6 +995,23 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .map(|(_, label)| label)
         })
         .unwrap_or_else(|| "顶层项目".to_string());
+    // 回顾周期五档（0=关闭，7=每周，14=双周，30=每月，90=每季度）；落到 project_review_api 语义入口。
+    let review_index = match s.project_review_interval {
+        7 => 1,
+        14 => 2,
+        30 => 3,
+        90 => 4,
+        _ => 0,
+    };
+    let review_segment = widgets::segmented(
+        p,
+        "project-review-segment",
+        &["关闭", "每周", "双周", "每月", "每季度"],
+        review_index,
+        |s: &mut State, index| {
+            s.project_review_interval = [0, 7, 14, 30, 90][index];
+        },
+    );
     let mut swatches = row().gap(SPACE_SM);
     for (name, hex) in SWATCHES {
         let on = s.project_color.eq_ignore_ascii_case(hex);
@@ -1075,6 +1092,7 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
                 )
                 .child(icon(&icons::CHEVRON_DOWN, ICON_XS).color(p.faint)),
         ))
+        .child(text_field(p, kit, "回顾周期", review_segment))
         .child(
             row()
                 .w_full()

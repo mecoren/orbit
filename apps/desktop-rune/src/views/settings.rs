@@ -761,7 +761,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 })
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_crypto_password)
                 .on_submit(|s: &mut State, _| s.submit_sync_crypto_password())
                 .build(kit),
@@ -783,7 +782,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_endpoint)
                 .placeholder("https://dav.example.com/dav")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_endpoint)
                 .build(kit),
         ),
@@ -793,7 +791,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_user)
                 .placeholder("用户名或 Access Key")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_user)
                 .build(kit),
         ),
@@ -804,7 +801,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("留空沿用已保存凭据")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_password)
                 .build(kit),
         ),
@@ -814,7 +810,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_bucket)
                 .placeholder("S3 桶名（WebDAV 可留空）")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_bucket)
                 .build(kit),
         ),
@@ -824,7 +819,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_region)
                 .placeholder("区域（如 auto / us-east-1）")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_region)
                 .build(kit),
         ),
@@ -834,7 +828,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_path)
                 .placeholder("base_path，可留空")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_path)
                 .build(kit),
         ),
@@ -922,7 +915,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("修改同步密码时填写")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_old_password)
                 .build(kit),
         ),
@@ -933,7 +925,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("至少 6 位")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_new_password)
                 .on_submit(|s: &mut State, _| s.change_sync_password())
                 .build(kit),
@@ -1112,7 +1103,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             .placeholder("密钥包密码")
                             .secure()
                             .width(Some(220.0))
-                            .height(28.0)
                             .on_edit(|s: &mut State| &mut s.sync_bundle_password)
                             .build(s.kit(dark))
                             .key("sync-bundle-password"),
@@ -1386,7 +1376,6 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 TextInput::new(&s.backup_path)
                     .placeholder("备份文件绝对路径 .orfullsync")
                     .width(None)
-                    .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_path)
                     .on_submit(|s: &mut State, _| s.import_backup())
                     .build(kit),
@@ -1566,7 +1555,6 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 TextInput::new(&s.backup_time_input)
                     .placeholder("HH:mm")
                     .width(None)
-                    .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_time_input)
                     .on_submit(|s: &mut State, _| s.save_backup_time())
                     .build(kit),
@@ -1633,7 +1621,6 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 TextInput::new(&s.backup_path)
                     .placeholder("备份文件绝对路径 .orfullsync")
                     .width(None)
-                    .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_path)
                     .on_submit(|s: &mut State, _| s.import_backup())
                     .build(kit),
@@ -2321,7 +2308,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             TextInput::new(&editor.name)
                 .placeholder("如：周报")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.name)
                 .build(kit),
         ))
@@ -2331,7 +2317,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             TextInput::new(&editor.title)
                 .placeholder("任务标题")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.title)
                 .build(kit),
         ))
@@ -2363,7 +2348,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             TextInput::new(&editor.due_offset)
                 .placeholder("天（可正可负，套用时按今天加减）")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.due_offset)
                 .build(kit),
         ))
@@ -2569,7 +2553,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("主密码")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_old)
                 .build(kit),
         ));
@@ -2580,7 +2563,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("至少 8 位")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_new)
                 .build(kit),
         ));
@@ -2591,7 +2573,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("再输入一次")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_confirm)
                 .build(kit),
         ));
@@ -2617,7 +2598,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("至少 8 位")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_new)
                 .build(kit),
         ));
@@ -2628,7 +2608,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("再输入一次")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_confirm)
                 .build(kit),
         ));
@@ -2965,17 +2944,7 @@ fn text_field_row(p: &Palette, label: &str, input: El) -> El {
                 .color(p.ink)
                 .w(132.0),
         )
-        .child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .h(32.0)
-                .px(SPACE_SM)
-                .center_y()
-                .radius(RADIUS)
-                .border(1.0, p.stroke)
-                .fill(p.control)
-                .child(input),
-        )
+        .child(el().grow(1.0).min_w(0.0).center_y().child(input))
 }
 
 fn action_row(

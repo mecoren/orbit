@@ -506,6 +506,8 @@ pub enum ToastAction {
     OpenTask(i64),
     /// 撤销刚发起的彻底删除（5s 撤销窗口内有效）。
     UndoPurge,
+    /// 撤销刚发起的项目删除（5s 撤销窗口内有效）。
+    UndoProjectDelete,
     /// 推迟提醒：删旧建新（沿用持续提醒属性），`minutes` 为推迟分钟数。
     SnoozeReminder {
         reminder: orbit_core::api::todo_api::DueReminderRow,
@@ -571,6 +573,8 @@ pub struct PendingPurge {
 
 /// 彻底删除撤销窗口（与 Tauri `trash-page.tsx` 的 5s 同口径）。
 const PURGE_UNDO_SECONDS: f64 = 5.0;
+/// 项目删除撤销窗口（与 Tauri `undoableDelete` 的 5s 同口径）。
+const PROJECT_DELETE_UNDO_SECONDS: f64 = 5.1;
 
 /// 轻提示条目（Argus 右下角 380 宽、最多 4 条、悬停暂停）。
 #[derive(Clone, Debug)]
@@ -725,6 +729,8 @@ pub struct State {
     pub project_name: TextEdit,
     pub project_color: String,
     pub project_parent_uuid: Option<String>,
+    /// 项目回顾周期（天；0 = 关闭，7/14/30 档）。
+    pub project_review_interval: i64,
     pub project_confirm_delete: bool,
     /// 不可逆操作 5 秒冷静期弹层（None = 未开）。
     pub danger: Option<DangerConfirm>,
@@ -918,6 +924,8 @@ pub struct State {
     pub trash: Vec<orbit_core::models::business::TodoTask>,
     /// 待提交的彻底删除（5s 撤销窗口；None = 无挂起）。
     pub pending_purge: Option<PendingPurge>,
+    /// 待提交的项目删除（id, 截止秒；单槽位，撤销窗口内只摘行不落库）。
+    pub pending_project_delete: Option<(i64, f64)>,
     /// 撤销代次：每次挂起/撤销递增，过期定时器按代次丢弃。
     pub purge_generation: u64,
     pub trash_confirm: bool,
@@ -1069,6 +1077,7 @@ impl Default for State {
             project_name: TextEdit::new(""),
             project_color: "#3b82f6".to_string(),
             project_parent_uuid: None,
+            project_review_interval: 0,
             project_confirm_delete: false,
             danger: None,
             project_scope: None,
@@ -1218,6 +1227,7 @@ impl Default for State {
             popup: None,
             trash: Vec::new(),
             pending_purge: None,
+            pending_project_delete: None,
             purge_generation: 0,
             trash_confirm: false,
             purge_confirm: None,
@@ -2035,6 +2045,19 @@ impl State {
     ///
     /// 视图默认（Tauri `openCreateForm` 同口径）：今日/近 7 天截止归一 18:00、
     /// 「我的一天」打当天标记、日历页取选中日为开始日期；其余留空。
+    /// 快速添加统一入口：列表视图聚焦底部快加框；其余视图/页面直接开新建抽屉。
+    ///
+    /// 命令面板 / 托盘 / 全局热键 / 页头「更多」共用——此前只在列表视图有快加框，
+    /// 其他视图的入口是死点击（F 审计 P1）。
+    pub fn open_quick_add(&mut self, tx: &mut rune::Tx) {
+        if self.page == Page::Todo && self.view_mode == ViewMode::List {
+            tx.focus("quick-add-input", false);
+            tx.request_poll();
+        } else {
+            self.open_create(tx);
+        }
+    }
+
     pub fn open_create(&mut self, tx: &mut rune::Tx) {
         self.create_title = TextEdit::new("");
         self.create_desc = TextEdit::new("");
@@ -2267,10 +2290,12 @@ impl State {
                 self.project_name = TextEdit::new(project.title);
                 self.project_color = project.hex_color;
                 self.project_parent_uuid = project.parent_uuid;
+                self.project_review_interval = project.review_interval_days.unwrap_or(0);
             }
             None => {
                 self.project_name = TextEdit::new("");
                 self.project_color = "#3b82f6".to_string();
+                self.project_review_interval = 0;
                 // 新建子项目时默认挂到当前项目。
                 self.project_parent_uuid = self.project_filter.flatten().and_then(|id| {
                     self.snapshot
@@ -2353,47 +2378,132 @@ impl State {
         };
         let color = self.project_color.clone();
         let parent = self.project_parent_uuid.clone();
+        let review = self.project_review_interval;
         let edit = self.project_edit_id;
         self.project_editor_open = false;
         self.spawn_write(async move {
+            let review_days = review.max(0);
             match edit {
                 Some(id) => {
-                    service::update_project(&pool, id, Some(title), Some(color), None, Some(parent))
-                        .await
+                    service::update_project(
+                        &pool,
+                        id,
+                        Some(title),
+                        Some(color),
+                        None,
+                        Some(parent),
+                    )
+                    .await?;
+                    service::set_project_review_interval(&pool, id, review_days).await
                 }
-                None => service::create_project_input(
-                    &pool,
-                    orbit_core::models::business::TodoProjectCreateInput {
-                        title,
-                        description: None,
-                        hex_color: Some(color),
-                        sort_order: None,
-                        parent_uuid: parent,
-                    },
-                )
-                .await
-                .map(|_| ()),
+                None => {
+                    let id = service::create_project_input(
+                        &pool,
+                        orbit_core::models::business::TodoProjectCreateInput {
+                            title,
+                            description: None,
+                            hex_color: Some(color),
+                            sort_order: None,
+                            parent_uuid: parent,
+                        },
+                    )
+                    .await?;
+                    service::set_project_review_interval(&pool, id, review_days).await
+                }
             }
         });
     }
 
     pub fn delete_project_editor(&mut self) {
+        let Some(id) = self.project_edit_id else {
+            return;
+        };
+        // Tauri 同口径：项目下还有未完成任务时禁止删除（避免任务静默失去归属）。
+        let undone = self
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.project_undone.get(&id).copied())
+            .unwrap_or(0);
+        if undone > 0 {
+            self.project_confirm_delete = false;
+            self.push_toast(
+                format!("项目下还有 {undone} 条未完成任务，无法删除"),
+                None,
+                ToastKind::Info,
+                3.0,
+            );
+            return;
+        }
         if !self.project_confirm_delete {
             self.project_confirm_delete = true;
             return;
         }
-        let Some(id) = self.project_edit_id else {
-            return;
-        };
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let name = self.project_name.text.trim().to_string();
+        // 单槽位：新的删除开始时立即提交上一笔（与彻底删除同口径）。
+        if let Some((previous, _)) = self.pending_project_delete.take() {
+            self.drop_project_undo_toasts();
+            self.spawn_write(async move { service::delete_project(&pool, previous).await });
+        }
         self.project_editor_open = false;
+        self.project_confirm_delete = false;
+        self.project_edit_id = None;
         if self.project_filter == Some(Some(id)) {
             self.project_filter = None;
             self.project_scope = None;
         }
-        self.spawn_write(async move { service::delete_project(&pool, id).await });
+        // 乐观摘行：窗口内只改 UI，DB 仍是原样；撤销走 reload 恢复。
+        if let Some(snap) = &mut self.snapshot {
+            snap.projects.retain(|project| project.id != id);
+            snap.archived_projects.retain(|project| project.id != id);
+            snap.project_undone.remove(&id);
+        }
+        self.pending_project_delete = Some((id, self.anim_t + PROJECT_DELETE_UNDO_SECONDS));
+        self.push_toast_full(
+            format!("已删除项目「{name}」"),
+            None,
+            ToastKind::Info,
+            PROJECT_DELETE_UNDO_SECONDS,
+            None,
+            vec![("撤销".to_string(), ToastAction::UndoProjectDelete)],
+        );
+    }
+
+    /// 项目删除撤销：窗口内取消挂起并重载快照（DB 未删，行自然回来）。
+    pub fn undo_project_delete(&mut self) {
+        if self.pending_project_delete.take().is_none() {
+            return;
+        }
+        self.drop_project_undo_toasts();
+        self.reload();
+        self.push_toast("已撤销删除", None, ToastKind::Success, 2.5);
+    }
+
+    fn drop_project_undo_toasts(&mut self) {
+        self.toasts.retain(|toast| {
+            !toast
+                .actions
+                .iter()
+                .any(|(_, action)| matches!(action, ToastAction::UndoProjectDelete))
+        });
+    }
+
+    /// 每帧推进项目删除截止：窗口结束才真正落库（撤销后槽位为空不再触发）。
+    pub fn tick_pending_project_delete(&mut self) -> bool {
+        let Some((id, deadline)) = self.pending_project_delete else {
+            return false;
+        };
+        if self.anim_t < deadline {
+            return true;
+        }
+        self.pending_project_delete = None;
+        self.drop_project_undo_toasts();
+        if let Some(pool) = self.pool.clone() {
+            self.spawn_write(async move { service::delete_project(&pool, id).await });
+        }
+        false
     }
 
     /// 项目行右键菜单：编辑 / 新建子项目 / 归档 / 删除。
@@ -6725,10 +6835,7 @@ impl State {
             menu,
             "page-more",
             |s: &mut State, picked, tx| match picked {
-                Some("new") => {
-                    tx.focus("quick-add-input", false);
-                    tx.request_poll();
-                }
+                Some("new") => s.open_quick_add(tx),
                 Some("hide-done") => {
                     s.hide_completed = !s.hide_completed;
                     s.rebuild_rows();
@@ -8374,10 +8481,7 @@ impl State {
 
     pub fn run_command(&mut self, idx: usize, tx: &mut rune::Tx) {
         match idx {
-            0 => {
-                tx.focus("quick-add-input", false);
-                tx.request_poll();
-            }
+            0 => self.open_quick_add(tx),
             1..=8 => self.set_quick(QuickView::ALL[idx - 1]),
             9 => self.open_stats(),
             10 => {
@@ -8822,6 +8926,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         tx.request_poll();
         changed = true;
     }
+    // 项目删除撤销窗口：未到期前每帧续 poll，到期后落库。
+    if s.tick_pending_project_delete() {
+        tx.request_poll();
+        changed = true;
+    }
     // 安静期弹层倒计时：未走完时每帧续 poll（按钮文案随剩余秒数刷新）。
     if s.danger.is_some() && s.danger_remaining() > 0 {
         tx.request_poll();
@@ -8871,8 +8980,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         }
     }
     if crate::QUICK_ADD_REQUEST.swap(false, Ordering::SeqCst) {
-        tx.focus("quick-add-input", false);
-        tx.request_poll();
+        s.open_quick_add(tx);
         changed = true;
     }
     if crate::EXIT_SYNC_REQUEST.swap(false, Ordering::SeqCst) {

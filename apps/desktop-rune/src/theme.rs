@@ -426,6 +426,16 @@ pub fn build_kit(dark: bool) -> rune_kit::Kit {
         lg: 8.0,
         xl: 10.0,
     };
+    // 输入框按 Argus Boxed 字段面：32 高、px10、4 圆角（kit 默认 28/px8/r8，
+    // 与设置页外层框叠加会成双重框；R13 收口为单一 32 高字段面）。
+    k.metrics.field = Some(rune_kit::FieldMetrics {
+        height: 32.0,
+        large_height: 32.0,
+        padding_x: 10.0,
+        radius: 4.0,
+        focus_width: 1.0,
+        focus_offset: -1.0,
+    });
     // 应用内菜单行：Argus `.menu-item` 30 高、4 圆角（库默认 28 / sm）。
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
         height: 30.0,

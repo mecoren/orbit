@@ -578,6 +578,9 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                                             crate::state::ToastAction::UndoPurge => {
                                                 s.undo_pending_purge()
                                             }
+                                            crate::state::ToastAction::UndoProjectDelete => {
+                                                s.undo_project_delete()
+                                            }
                                         }
                                     })
                                     .child(
@@ -903,6 +906,9 @@ fn search_overlay(s: &State, p: &Palette) -> El {
             col().w_full().h_full().pt(96.0).items_center().child(
                 col()
                     .key("search-card")
+                    .role("dialog")
+                    .label("全局搜索")
+                    .modal_trap()
                     .w(560.0)
                     .max_h(440.0)
                     .radius(RADIUS_CARD)
@@ -1053,6 +1059,9 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
             col().w_full().h_full().pt(96.0).items_center().child(
                 col()
                     .key("palette-card")
+                    .role("dialog")
+                    .label("命令面板")
+                    .modal_trap()
                     .w(560.0)
                     .max_h(440.0)
                     .radius(RADIUS_CARD)
