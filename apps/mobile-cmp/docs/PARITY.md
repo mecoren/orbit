@@ -16,6 +16,7 @@
 | 备份 | ✅ | JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO) 导出；JSON 覆盖恢复 / CSV 追加导入；Android SAF / 桌面对话框 |
 | 系统提醒调度 | ✅ Android / 🟡 桌面 | Android AlarmManager + 通知渠道 + 开机恢复（`ReminderReceiver`/`BootReceiver`）；桌面前台 30s 轮询轻提示；iOS 未接 |
 | 通知历史 | ✅ | 本地轨迹表（到期/推迟/完成/跳过）+ 类型筛选/分页（50→200）/清空 + 提醒总开关；Android 广播先写 SharedPreferences，启动或进页导入仓库；轨迹不进云同步（对齐 Flutter notification_log 本地表） |
+| 今日横向 TodayStrip | ✅ | 40dp 固定条：今日已达成 N 项 + 今日已排/预算（超载/偏紧分档）+ 每日容量编辑；三空自隐藏；今天与各任务列表均挂载 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
@@ -38,9 +39,8 @@
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 | ⛔ | `PlatformFileIO` / `ReminderPlatform` iOS 为空实现 |
 | 生物识别解锁 | ⛔ | 仅主密码 |
-| 表格内联编辑 | ✅ 不做 | 与 Flutter/桌面同口径（YAGNI）；标题/优先级/日期走详情与长按菜单编辑 |
 | 周回顾向导 / 保存筛选器绝对日期 | 🟡 | 回顾中心有到期列表与快捷动作；筛选器截止仅「N 天内」 |
-| 今日横向 TodayStrip / 日历周档、议程、时间轴 | ⛔ | 月视图 + 选中日列表为主 |
+| 日历周档 / 议程 / 时间轴 | ⛔ | 目前为月视图 + 选中日列表 |
 | 附件云端分片 / 孤儿 GC | ⛔ | 附件随 JSON 全量同步 |
 
 ## 三、交互与数据
@@ -48,6 +48,7 @@
 | 项 | 状态 |
 | --- | --- |
 | 长按任务操作 / 多选批量 / 撤销 | ✅ |
+| 表格 / 看板内联编辑 | ✅ 不做（YAGNI，与 Flutter/桌面同口径；编辑走详情与长按菜单） |
 | 快速添加 NLP | ✅ 今天/明天/周X/下周/M月D日/HH:mm/P1-P5/#项目/@标签/每天每周每月 |
 | 主题三态/字号/字重/强调色 | ✅ 即时生效 |
 | 各页签独立返回栈 / Android 返回键 | ✅ 先关弹层再退栈，栈底交系统 |
@@ -73,7 +74,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 43/43
+./gradlew :composeApp:desktopTest        # 46/46
 ./gradlew :androidApp:assembleDebug      # APK 15MB
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check

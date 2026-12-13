@@ -64,6 +64,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
+import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
@@ -139,6 +140,20 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
             onChange = { options = it },
             showCompletedToggle = spec.quickView != QuickView.DONE,
         )
+        if (spec.quickView != QuickView.DONE && spec.quickView != QuickView.UPCOMING) {
+            TodayStrip(
+                tasks = state.repo.activeTasks,
+                budgetMinutes = state.repo.settings.capacityBudgetMinutes,
+                onTapBudget = {
+                    val current = state.repo.settings.capacityBudgetMinutes
+                    showTextInputSheet(overlay, "每日容量", current?.toString() ?: "", "分钟（留空清除）") { value ->
+                        val minutes = value.trim().toIntOrNull()?.takeIf { it > 0 }
+                        state.repo.updateSettings { it.copy(capacityBudgetMinutes = minutes) }
+                        state.showToast(if (minutes == null) "已清除每日容量" else "每日容量：$minutes 分钟")
+                    }
+                },
+            )
+        }
         Box(modifier = Modifier.weight(1f)) {
             if (viewMode == TaskViewMode.BOARD) {
                 TaskBoardView(

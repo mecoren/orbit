@@ -56,6 +56,7 @@ class OrbitUiSmokeTest {
         onAllNodesWithText("今天")[0].assertExists()
         onAllNodesWithText("逾期")[0].assertExists()
         onAllNodesWithText("写移动端对齐方案")[0].assertExists()
+        onNodeWithText("每日容量").assertExists()
         capture("01-today")
 
         // 清单：页头循迹 + 快捷视图 + 项目

@@ -39,7 +39,9 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
+import cn.wait.orbit.cmp.ui.components.TodayStrip
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
+import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 今天视图：逾期 + 今天两段，页头进度线按今日完成比例。 */
@@ -95,6 +97,18 @@ fun TodayScreen(state: OrbitAppState) {
                         }
                     }
                 })
+            },
+        )
+        TodayStrip(
+            tasks = state.repo.activeTasks,
+            budgetMinutes = state.repo.settings.capacityBudgetMinutes,
+            onTapBudget = {
+                val current = state.repo.settings.capacityBudgetMinutes
+                showTextInputSheet(overlay, "每日容量", current?.toString() ?: "", "分钟（留空清除）") { value ->
+                    val minutes = value.trim().toIntOrNull()?.takeIf { it > 0 }
+                    state.repo.updateSettings { it.copy(capacityBudgetMinutes = minutes) }
+                    state.showToast(if (minutes == null) "已清除每日容量" else "每日容量：$minutes 分钟")
+                }
             },
         )
         LazyColumn(
