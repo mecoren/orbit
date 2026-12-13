@@ -259,7 +259,6 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 .child(
                     TextInput::new(&editor.name)
                         .placeholder("标签名称")
-                        .plain()
                         .width(None)
                         .height(32.0)
                         .on_edit(|s: &mut State| &mut s.label_editor.name)
@@ -554,7 +553,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             "名称",
             TextInput::new(&editor.name)
                 .placeholder("筛选器名称")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.filter_editor.name)
@@ -582,7 +580,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             "截止起",
             TextInput::new(&editor.due_from)
                 .placeholder("YYYY-MM-DD")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.filter_editor.due_from)
@@ -594,7 +591,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             "截止止",
             TextInput::new(&editor.due_until)
                 .placeholder("YYYY-MM-DD（不含）")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.filter_editor.due_until)
@@ -606,7 +602,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             "创建起",
             TextInput::new(&editor.created_from)
                 .placeholder("YYYY-MM-DD")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.filter_editor.created_from)
@@ -618,7 +613,6 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             "完成起",
             TextInput::new(&editor.done_from)
                 .placeholder("YYYY-MM-DD")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.filter_editor.done_from)

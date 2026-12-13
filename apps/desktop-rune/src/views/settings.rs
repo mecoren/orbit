@@ -726,7 +726,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             "服务器地址",
             TextInput::new(&s.sync_endpoint)
                 .placeholder("https://dav.example.com/dav")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_endpoint)
@@ -737,7 +736,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             "用户名 / Access Key",
             TextInput::new(&s.sync_user)
                 .placeholder("用户名或 Access Key")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_user)
@@ -759,7 +757,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             "Bucket",
             TextInput::new(&s.sync_bucket)
                 .placeholder("S3 桶名（WebDAV 可留空）")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_bucket)
@@ -770,7 +767,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             "Region / 路径",
             TextInput::new(&s.sync_region)
                 .placeholder("区域（如 auto / us-east-1）")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_region)
@@ -781,7 +777,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             "远端目录",
             TextInput::new(&s.sync_path)
                 .placeholder("base_path，可留空")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_path)
@@ -1320,7 +1315,6 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 "恢复备份",
                 TextInput::new(&s.backup_path)
                     .placeholder("备份文件绝对路径 .orfullsync")
-                    .plain()
                     .width(None)
                     .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_path)
@@ -1501,7 +1495,6 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 "备份时刻",
                 TextInput::new(&s.backup_time_input)
                     .placeholder("HH:mm")
-                    .plain()
                     .width(None)
                     .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_time_input)
@@ -1569,7 +1562,6 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 "从路径恢复",
                 TextInput::new(&s.backup_path)
                     .placeholder("备份文件绝对路径 .orfullsync")
-                    .plain()
                     .width(None)
                     .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_path)
@@ -2251,7 +2243,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             "名称",
             TextInput::new(&editor.name)
                 .placeholder("如：周报")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.name)
@@ -2262,7 +2253,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             "标题",
             TextInput::new(&editor.title)
                 .placeholder("任务标题")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.title)
@@ -2273,7 +2263,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             "备注",
             TextArea::new(&editor.notes)
                 .placeholder("任务备注（可选）")
-                .plain()
                 .width(None)
                 .auto_grow(2, 4)
                 .on_edit(|s: &mut State| &mut s.template_editor.notes)
@@ -2296,7 +2285,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             "截止偏移",
             TextInput::new(&editor.due_offset)
                 .placeholder("天（可正可负，套用时按今天加减）")
-                .plain()
                 .width(None)
                 .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.due_offset)
@@ -2307,7 +2295,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             "子任务",
             TextArea::new(&editor.subtasks)
                 .placeholder("每行一个子任务")
-                .plain()
                 .width(None)
                 .auto_grow(2, 5)
                 .on_edit(|s: &mut State| &mut s.template_editor.subtasks)

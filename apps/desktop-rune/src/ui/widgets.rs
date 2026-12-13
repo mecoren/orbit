@@ -19,7 +19,8 @@ pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
 }
 
-/// 开关原语：40×20 轨道 + 12px 拇指；关闭态透明底 + muted 描边。
+/// 开关原语（Argus `toggle` 几何）：26px「开/关」文案 + 40×20 轨道；
+/// 关闭态透明底 + muted 描边，开启态强调色；拇指关闭 12×12、开启 17×14。
 pub fn toggle<S: 'static>(
     p: &Palette,
     key: &'static str,
@@ -27,24 +28,47 @@ pub fn toggle<S: 'static>(
     label: &'static str,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    el().key(key)
-        .role("switch")
-        .label(label)
-        .checked(on)
-        .focusable(true)
-        .w(40.0)
-        .h(20.0)
-        .radius(10.0)
-        .fill(if on { p.accent } else { NONE })
-        .border(1.0, if on { p.accent } else { p.muted })
-        .motion(rune::Spring::new(0.167, 0.0))
-        .on_press(on_press)
+    row()
+        .gap(8.0)
+        .center_y()
         .child(
-            el().absolute(if on { 24.0 } else { 4.0 }, 4.0)
-                .size(12.0, 12.0)
-                .radius(6.0)
-                .fill(if on { p.on_accent } else { p.muted })
-                .shadow(1.0, 3.0, p.stroke),
+            row().w(26.0).justify_end().center_y().child(
+                text(if on { "开" } else { "关" })
+                    .font(crate::theme::style(crate::theme::TEXT_CAPTION))
+                    .color(p.muted),
+            ),
+        )
+        .child(
+            el().key(key)
+                .role("switch")
+                .label(label)
+                .checked(on)
+                .focusable(true)
+                .w(40.0)
+                .h(20.0)
+                .radius(10.0)
+                .fill(if on { p.accent } else { NONE })
+                .border(1.0, if on { p.accent } else { p.muted })
+                .hover(if on {
+                    mix(p.accent, Color::WHITE, 0.08)
+                } else {
+                    NONE
+                })
+                .motion(rune::Spring::new(0.167, 0.0))
+                .on_press(on_press)
+                .child(
+                    el().absolute(if on { 20.0 } else { 0.0 }, 0.0)
+                        .w(18.0)
+                        .h_full()
+                        .center()
+                        .child(
+                            el().size(if on { 17.0 } else { 12.0 }, if on { 14.0 } else { 12.0 })
+                                .radius(if on { 7.0 } else { 6.0 })
+                                .fill(if on { p.on_accent } else { p.muted })
+                                .motion(rune::Spring::new(0.167, 0.0))
+                                .shadow(1.0, 3.0, p.stroke),
+                        ),
+                ),
         )
 }
 

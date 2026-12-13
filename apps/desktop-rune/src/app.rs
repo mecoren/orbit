@@ -56,42 +56,54 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(search_overlay(s, &p));
     }
     // 标签管理 / 筛选器编辑是页内瞬态弹层，压在最上层（含命令面板与搜索）。
+    // 全部模态/抽屉收进一个常驻宿主：关闭时子节点被移除，由 `child_exit` 播
+    // 167ms 逆进场（scale .96 + 淡出）；宿主无填充/无命中层，未开弹层时点击穿透。
+    let mut modal_layers: Vec<El> = Vec::new();
     if s.label_editor.open {
-        root = root.child(views::dialogs::label_manager(s, &p, dark));
+        modal_layers.push(views::dialogs::label_manager(s, &p, dark));
     }
     if s.filter_editor.open {
-        root = root.child(views::dialogs::filter_editor(s, &p, dark));
+        modal_layers.push(views::dialogs::filter_editor(s, &p, dark));
     }
     if s.batch_labels_open {
-        root = root.child(views::dialogs::batch_labels_modal(s, &p));
+        modal_layers.push(views::dialogs::batch_labels_modal(s, &p));
     }
     if s.create_open {
-        root = root.child(views::dialogs::create_drawer(s, &p, dark));
+        modal_layers.push(views::dialogs::create_drawer(s, &p, dark));
     }
     if s.project_editor_open {
-        root = root.child(views::dialogs::project_editor(s, &p, dark));
+        modal_layers.push(views::dialogs::project_editor(s, &p, dark));
     }
     if s.review_open {
-        root = root.child(views::dialogs::review_center(s, &p));
+        modal_layers.push(views::dialogs::review_center(s, &p));
     }
     if s.weekly_review.open {
-        root = root.child(views::review::weekly_review_modal(s, &p));
+        modal_layers.push(views::review::weekly_review_modal(s, &p));
     }
     if s.plan_day.open {
-        root = root.child(views::review::plan_day_modal(s, &p, dark));
+        modal_layers.push(views::review::plan_day_modal(s, &p, dark));
     }
     if s.triage.open {
-        root = root.child(views::review::triage_modal(s, &p));
+        modal_layers.push(views::review::triage_modal(s, &p));
     }
     if s.csv_import.open {
-        root = root.child(views::dialogs::csv_import_modal(s, &p));
+        modal_layers.push(views::dialogs::csv_import_modal(s, &p));
     }
     if s.shortcut_help_open {
-        root = root.child(shortcut_help_modal(&p));
+        modal_layers.push(shortcut_help_modal(&p));
     }
     if s.date_picker.open {
-        root = root.child(views::date_picker::overlay(s, &p));
+        modal_layers.push(views::date_picker::overlay(s, &p));
     }
+    root = root.child(
+        el().key("modal-layer-host")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .child_exit(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
+            .child_exit_motion(rune::Curve::tween(0.167, rune::Easing::EASE_IN))
+            .children(modal_layers),
+    );
     if s.attachment_preview.is_some() {
         root = root.child(attachment_preview_overlay(s, &p));
     }
