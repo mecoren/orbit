@@ -12,19 +12,23 @@ import {
 } from "nsh-miuix";
 import {
   activeProjectId,
+  addReminder,
   createLabel,
   createProject,
   createTask,
   newLabelOpen,
   newProjectOpen,
   newTaskOpen,
+  parseTemplate,
   projects,
   selectTask,
+  templates,
+  todayZero,
   view,
 } from "./store";
-import { PRIORITY_LABEL } from "./format";
+import { DAY, PRIORITY_LABEL } from "./format";
 
-const PROJECT_COLORS = [
+export const PROJECT_COLORS = [
   "#3b82f6",
   "#22c55e",
   "#f59e0b",
@@ -45,12 +49,14 @@ function FieldTrigger(props: { label: string; value: string }) {
   );
 }
 
-/** 新建任务：标题 + 项目 + 截止 + 优先级。 */
+/** 新建任务：标题 + 模板 + 项目 + 截止 + 优先级 + 提醒。 */
 export function NewTaskDialog() {
   const title = signal("");
   const projectId = signal<number | null>(null);
   const dueOffset = signal<number | null>(null);
   const priority = signal(0);
+  const templateId = signal<number | null>(null);
+  const remindChoice = signal(0);
 
   effect(() => {
     if (!newTaskOpen()) return;
@@ -58,7 +64,20 @@ export function NewTaskDialog() {
     projectId.set(view() === "project" ? activeProjectId() : null);
     dueOffset.set(null);
     priority.set(0);
+    templateId.set(null);
+    remindChoice.set(0);
   });
+
+  const applyTemplate = (id: number | null) => {
+    templateId.set(id);
+    if (id == null) return;
+    const template = templates().find((row) => row.id === id);
+    if (!template) return;
+    const payload = parseTemplate(template);
+    title.set(payload.title ?? template.name);
+    priority.set(payload.priority ?? 0);
+    dueOffset.set(payload.due_offset_days ?? null);
+  };
 
   const submit = async () => {
     const withDue = dueOffset();
@@ -75,6 +94,17 @@ export function NewTaskDialog() {
       priority: priority(),
     });
     if (created) {
+      if (remindChoice() === 1) {
+        await addReminder(created.id, Date.now() + 3_600_000);
+      } else if (remindChoice() === 2) {
+        const date = new Date(todayZero());
+        date.setHours(18, 0, 0, 0);
+        await addReminder(created.id, date.getTime());
+      } else if (remindChoice() === 3) {
+        const date = new Date(todayZero() + DAY);
+        date.setHours(9, 0, 0, 0);
+        await addReminder(created.id, date.getTime());
+      }
       newTaskOpen.set(false);
       selectTask(created.id);
     }
@@ -98,6 +128,35 @@ export function NewTaskDialog() {
           onChange={(e) => title.set(e.value)}
           onSubmit={() => void submit()}
         />
+
+        <If when={templates().length > 0}>
+          <DropdownMenu
+            trigger={
+              <FieldTrigger
+                label="模板"
+                value={
+                  templates().find((template) => template.id === templateId())?.name ??
+                  "不使用模板"
+                }
+              />
+            }
+          >
+            <DropdownMenuItem checked={templateId() == null} onSelect={() => applyTemplate(null)}>
+              不使用模板
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <Each of={templates()} key={(template) => template.id}>
+              {(template) => (
+                <DropdownMenuItem
+                  checked={templateId() === template().id}
+                  onSelect={() => applyTemplate(template().id)}
+                >
+                  {template().name}
+                </DropdownMenuItem>
+              )}
+            </Each>
+          </DropdownMenu>
+        </If>
 
         <DropdownMenu
           trigger={
@@ -172,6 +231,36 @@ export function NewTaskDialog() {
               </DropdownMenuItem>
             )}
           </Each>
+        </DropdownMenu>
+
+        <DropdownMenu
+          trigger={
+            <FieldTrigger
+              label="提醒"
+              value={
+                remindChoice() === 0
+                  ? "不提醒"
+                  : remindChoice() === 1
+                    ? "1 小时后"
+                    : remindChoice() === 2
+                      ? "今天 18:00"
+                      : "明天 09:00"
+              }
+            />
+          }
+        >
+          <DropdownMenuItem checked={remindChoice() === 0} onSelect={() => remindChoice.set(0)}>
+            不提醒
+          </DropdownMenuItem>
+          <DropdownMenuItem checked={remindChoice() === 1} onSelect={() => remindChoice.set(1)}>
+            1 小时后
+          </DropdownMenuItem>
+          <DropdownMenuItem checked={remindChoice() === 2} onSelect={() => remindChoice.set(2)}>
+            今天 18:00
+          </DropdownMenuItem>
+          <DropdownMenuItem checked={remindChoice() === 3} onSelect={() => remindChoice.set(3)}>
+            明天 09:00
+          </DropdownMenuItem>
         </DropdownMenu>
       </View>
     </Dialog>

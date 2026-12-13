@@ -1,5 +1,5 @@
-// 设置 / 统计 / 回收站 / 解锁 / 错误页。
-import { appInfo, signal, Text, View } from "nsh";
+// 回收站 / 解锁 / 错误页（设置与统计分别在 settings.tsx / stats.tsx）。
+import { signal, Text, View } from "nsh";
 import {
   Button,
   Card,
@@ -7,23 +7,15 @@ import {
   Icon,
   IconButton,
   MiuixText,
-  ProgressIndicator,
   ScrollArea,
-  SmallTitle,
-  SwitchPreference,
   TextField,
 } from "nsh-miuix";
 import {
   boot,
   bootError,
-  counts,
-  dataDir,
   emptyTrash,
-  projects,
   purgeTask,
   restoreTask,
-  showDone,
-  sidebarCollapsed,
   trash,
   trashRetentionDays,
   unlock,
@@ -77,129 +69,6 @@ export function BootErrorScreen() {
         重试
       </Button>
     </View>
-  );
-}
-
-export function SettingsView() {
-  const info = appInfo();
-  return (
-    <ScrollArea class="flex-1 min-h-0">
-      <View class="p-[16px] flex-col gap-[10px] max-w-[720px]">
-        <SmallTitle text="外观" />
-        <Card>
-          <SwitchPreference
-            title="折叠侧栏"
-            summary="只保留 48 宽的图标栏"
-            checked={sidebarCollapsed()}
-            onChange={(e) => sidebarCollapsed.set(e.checked)}
-          />
-          <SwitchPreference
-            title="显示已完成任务"
-            summary="列表底部显示已完成行"
-            checked={showDone()}
-            onChange={(e) => showDone.set(e.checked)}
-          />
-        </Card>
-
-        <SmallTitle text="数据" />
-        <Card>
-          <View class="p-[12px] flex-col gap-[4px]">
-            <MiuixText textType="body2">数据目录</MiuixText>
-            <Text class="text-[11px] text-muted-foreground">{dataDir()}</Text>
-            <MiuixText textType="footnote2" tone="muted">
-              与 Tauri / GPUI / Rune 壳共用同一 SQLCipher 数据库与备份目录。
-            </MiuixText>
-          </View>
-        </Card>
-
-        <SmallTitle text="关于" />
-        <Card>
-          <View class="p-[12px] flex-col gap-[4px]">
-            <MiuixText textType="body2">
-              {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
-            </MiuixText>
-            <Text class="text-[11px] text-muted-foreground">
-              Native Shell 0.9 · nsh-miuix 0.1.5
-            </Text>
-            <Text class="text-[11px] text-muted-foreground">
-              {info.development ? "开发构建" : "发布构建"} · 本地优先 · 无账号 · 无遥测
-            </Text>
-          </View>
-        </Card>
-      </View>
-    </ScrollArea>
-  );
-}
-
-function StatCard(props: { label: string; value: number; tint?: string }) {
-  return (
-    <View class="flex-1 min-w-[110px] flex-col gap-[2px] p-[12px] rounded-[14px] bg-card border border-border">
-      <Text class="text-[11px] text-muted-foreground">{props.label}</Text>
-      <Text
-        class="text-[24px] font-semibold"
-        style={{ color: props.tint ?? "inherit" }}
-      >
-        {props.value}
-      </Text>
-    </View>
-  );
-}
-
-export function StatsView() {
-  const doneRatio = () => {
-    const all = counts().all;
-    return all === 0 ? 0 : Math.round((counts().done / all) * 100);
-  };
-  return (
-    <ScrollArea class="flex-1 min-h-0">
-      <View class="p-[16px] flex-col gap-[12px] max-w-[860px]">
-        <SmallTitle text="总览" />
-        <View class="flex-row gap-[8px] flex-wrap">
-          <StatCard label="全部任务" value={counts().all} />
-          <StatCard label="未完成" value={counts().undone} />
-          <StatCard label="已完成" value={counts().done} tint="#1f9d55" />
-          <StatCard label="今天" value={counts().today} />
-          <StatCard label="最近 7 天" value={counts().week} />
-          <StatCard label="收藏" value={counts().favorite} />
-        </View>
-
-        <SmallTitle text="完成率" />
-        <Card>
-          <View class="p-[12px] flex-col gap-[8px]">
-            <View class="flex-row items-center justify-between">
-              <MiuixText textType="body2">全部任务</MiuixText>
-              <Text class="text-[12px] text-muted-foreground">{doneRatio()}%</Text>
-            </View>
-            <ProgressIndicator variant="linear" value={doneRatio()} />
-          </View>
-        </Card>
-
-        <SmallTitle text="项目分布" />
-        <Card>
-          <View class="flex-col gap-[8px] p-[12px]">
-            <If when={projects().length === 0}>
-              <MiuixText textType="body2" tone="muted">
-                还没有项目
-              </MiuixText>
-            </If>
-            <Each of={projects()} key={(project) => project.id}>
-              {(project) => (
-                <View class="flex-row items-center gap-[8px]">
-                  <View
-                    class="w-[8px] h-[8px] rounded-full"
-                    style={{ backgroundColor: project().hex_color }}
-                  />
-                  <Text class="flex-1 text-[12px] text-foreground">{project().title}</Text>
-                </View>
-              )}
-            </Each>
-          </View>
-        </Card>
-        <Text class="text-[10px] text-muted-foreground">
-          统计口径与 Tauri 统计页同源（orbit-core 聚合为后续批次接入）。
-        </Text>
-      </View>
-    </ScrollArea>
   );
 }
 

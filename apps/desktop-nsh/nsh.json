@@ -14,6 +14,12 @@
   "theme": "./themes/miuix.json",
   "nsh": ">=0.9",
   "appearance": "system",
+  "capabilities": {
+    "windows": true,
+    "notifications": true,
+    "picker": true,
+    "application": true
+  },
   "window": {
     "title": "Orbit",
     "defaultSize": {

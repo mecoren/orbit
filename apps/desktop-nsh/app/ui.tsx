@@ -2,6 +2,7 @@
 import { appInfo, signal, Text, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import {
+  Button,
   Checkbox,
   DropdownMenu,
   DropdownMenuItem,
@@ -18,8 +19,10 @@ import {
   TopAppBar,
 } from "nsh-miuix";
 import {
+  activeFilterId,
   activeLabelId,
   activeProjectId,
+  applySavedFilter,
   counts,
   createTask,
   dismissToast,
@@ -33,6 +36,7 @@ import {
   newTaskOpen,
   projectCount,
   projects,
+  savedFilters,
   selectView,
   selectedTaskId,
   selectTask,
@@ -42,6 +46,7 @@ import {
   searchQuery,
   layout,
   nextDue,
+  taskReminders,
   toast,
   toggleTask,
   todayZero,
@@ -297,6 +302,37 @@ export function ViewHeader() {
         glass={false}
         actions={
           <View class="flex-row items-center gap-[4px]">
+            <DropdownMenu
+              trigger={
+                <Button
+                  size="sm"
+                  variant={activeFilterId() != null ? "primary" : "default"}
+                >
+                  筛选
+                </Button>
+              }
+            >
+              <DropdownMenuItem
+                checked={activeFilterId() == null}
+                onSelect={() => applySavedFilter(null)}
+              >
+                无筛选
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <Each of={savedFilters()} key={(filter) => filter.id}>
+                {(filter) => (
+                  <DropdownMenuItem
+                    checked={activeFilterId() === filter().id}
+                    onSelect={() => applySavedFilter(filter().id)}
+                  >
+                    {filter().name}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+              <If when={savedFilters().length === 0}>
+                <DropdownMenuItem disabled>还没有保存的筛选器</DropdownMenuItem>
+              </If>
+            </DropdownMenu>
             <IconButton
               icon="Search"
               glass={false}
@@ -452,6 +488,9 @@ function TaskRow(props: { task: Task }) {
           </If>
           <If when={props.task.my_day_date != null}>
             <Text class="text-[11px] text-primary">我的一天</Text>
+          </If>
+          <If when={taskReminders(props.task.id).length > 0}>
+            <Icon name="Schedule" size="xs" />
           </If>
           <If when={props.task.repeat_mode > 0}>
             <Icon name="Refresh" size="xs" />

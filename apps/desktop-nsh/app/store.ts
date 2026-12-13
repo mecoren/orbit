@@ -1,16 +1,41 @@
 // 应用状态：全部经 OrbitCore.request 读写 orbit-core，UI 不直接碰数据库。
-import { computed, signal } from "nsh";
+import {
+  appInfo,
+  computed,
+  Notifications,
+  Picker,
+  platform,
+  setColorScheme,
+  signal,
+  Storage,
+} from "nsh";
+import { Application, currentWindow, Tray } from "nsh/desktop";
 import { OrbitCore } from "orbit-native";
 import type {
+  Attachment,
+  BackupEntry,
+  BackupPrefs,
+  BackupPreview,
+  CsvImportPreview,
+  CsvImportStatus,
   Comment,
+  DueReminderRow,
   Label,
+  NotificationRow,
   Project,
+  SavedFilter,
   Snapshot,
+  StatsAggregate,
   Subtask,
+  SyncConfigView,
+  SyncCryptoStatus,
+  SyncHistoryRow,
   Task,
   TaskDetail,
   TaskLabelProjection,
+  TaskRemindersProjection,
   TaskSummary,
+  Template,
   TrashList,
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
@@ -76,6 +101,36 @@ export const trash = signal<Task[]>([]);
 export const trashRetentionDays = signal(30);
 export const toast = signal<ToastState | null>(null);
 
+// ── 模板 / 保存筛选器 / 归档项目 / 提醒投影 ──
+export const archivedProjects = signal<Project[]>([]);
+export const templates = signal<Template[]>([]);
+export const savedFilters = signal<SavedFilter[]>([]);
+export const remindersByTask = signal<Record<number, { id: number; remind_at: number }[]>>({});
+export const activeFilterId = signal<number | null>(null);
+
+// ── 统计 ──
+export const stats = signal<StatsAggregate | null>(null);
+export const statsLoading = signal(false);
+export const statsYear = signal<number | null>(null);
+
+// ── 同步 / 备份 ──
+export const syncConfig = signal<SyncConfigView | null>(null);
+export const syncCrypto = signal<SyncCryptoStatus>({
+  hasPassword: false,
+  unlocked: false,
+  version: null,
+});
+export const syncHistory = signal<SyncHistoryRow[]>([]);
+export const syncBusy = signal(false);
+export const backups = signal<BackupEntry[]>([]);
+export const backupPrefs = signal<BackupPrefs | null>(null);
+export const importBusy = signal(false);
+
+// ── 通知历史 / 附件 ──
+export const notifications = signal<NotificationRow[]>([]);
+export const attachments = signal<Attachment[]>([]);
+export const attachmentsLoading = signal(false);
+
 let toastSeq = 0;
 export function showToast(message: string, actionLabel?: string, onAction?: () => void) {
   toast.set({ id: ++toastSeq, message, actionLabel, onAction });
@@ -106,6 +161,7 @@ export async function boot() {
     }
     applySnapshot(result as Snapshot);
     phase.set("ready");
+    void loadSyncState();
   } catch (err) {
     bootError.set(errText(err));
     phase.set("error");
@@ -120,6 +176,7 @@ export async function unlock() {
     unlockPassword.set("");
     applySnapshot(snapshot);
     phase.set("ready");
+    void loadSyncState();
   } catch (err) {
     unlockError.set(errText(err));
   }
@@ -129,13 +186,21 @@ function applySnapshot(snap: Snapshot) {
   dataDir.set(snap.dataDir);
   tasks.set(snap.tasks);
   projects.set(snap.projects.slice().sort((a, b) => a.sort_order - b.sort_order));
+  archivedProjects.set((snap.archivedProjects ?? []).slice());
   labels.set(snap.labels);
+  templates.set((snap.templates ?? []).slice());
+  savedFilters.set((snap.savedFilters ?? []).slice());
   todayZero.set(snap.todayZero || todayZeroMs());
   const map: Record<number, Label[]> = {};
   for (const row of snap.taskLabels as TaskLabelProjection[]) {
     map[row.task_id] = row.labels;
   }
   labelsByTask.set(map);
+  const reminderMap: Record<number, { id: number; remind_at: number }[]> = {};
+  for (const row of (snap.taskReminders ?? []) as TaskRemindersProjection[]) {
+    reminderMap[row.task_id] = row.reminders;
+  }
+  remindersByTask.set(reminderMap);
 }
 
 export async function refresh() {
@@ -156,6 +221,7 @@ export function selectView(
   view.set(next);
   activeProjectId.set(projectId);
   activeLabelId.set(labelId);
+  activeFilterId.set(null);
   searchQuery.set("");
   searchOpen.set(false);
   if (next === "settings" || next === "stats" || next === "trash") {
@@ -303,9 +369,48 @@ export const visibleTasks = computed(() => {
         break;
     }
   }
-  if (!showDone()) list = list.filter((t) => t.done === 0);
+  const filter =
+    !q && activeFilterId() != null
+      ? savedFilters().find((row) => row.id === activeFilterId())
+      : undefined;
+  // 筛选器明确要「已完成」时不再应用默认隐藏，否则套用后永远是空列表。
+  const filterWantsDone = filter != null && parseFilterConditions(filter).status === "done";
+  if (!showDone() && !filterWantsDone) list = list.filter((t) => t.done === 0);
+  if (filter) list = list.filter((t) => matchesSavedFilter(t, filter.conditions, today));
   return list.slice().sort(compareTasks);
 });
+
+/** 保存筛选器条件 JSON → 本地判定（键缺失 = 不过滤，与 core 校验口径一致）。 */
+export function matchesSavedFilter(task: Task, conditionsJson: string, today: number): boolean {
+  let cond: Record<string, unknown>;
+  try {
+    cond = JSON.parse(conditionsJson) as Record<string, unknown>;
+  } catch {
+    return true;
+  }
+  if (typeof cond.status === "string" && cond.status !== "") {
+    if (cond.status === "done" && task.done === 0) return false;
+    if (cond.status === "pending" && task.done !== 0) return false;
+  }
+  if (typeof cond.priority_min === "number" && task.priority < cond.priority_min) return false;
+  if (Array.isArray(cond.project_ids) && cond.project_ids.length > 0) {
+    if (!cond.project_ids.some((id) => id === task.project_id)) return false;
+  }
+  if (Array.isArray(cond.label_ids) && cond.label_ids.length > 0) {
+    const labels = labelsByTask()[task.id] ?? [];
+    if (!cond.label_ids.some((id) => labels.some((label) => label.id === id))) return false;
+  }
+  if (typeof cond.due_within_days === "number" && cond.due_within_days > 0) {
+    if (task.due_date == null || localDayZero(task.due_date) >= today + cond.due_within_days * DAY) {
+      return false;
+    }
+  }
+  if (cond.due_overdue === true) {
+    if (task.due_date == null || localDayZero(task.due_date) >= today || task.done !== 0) return false;
+  }
+  if (cond.favorite_only === true && task.is_favorite === 0) return false;
+  return true;
+}
 
 export interface TaskGroup {
   key: string;
@@ -428,6 +533,18 @@ export async function deleteTask(task: Task) {
     });
   } catch (err) {
     showToast(`删除失败：${errText(err)}`);
+  }
+}
+
+/** 复制任务：core 复制标题/字段/子任务并落新行，随后打开副本详情。 */
+export async function duplicateTask(task: Task) {
+  try {
+    const copy = await request<Task>("task.duplicate", { id: task.id });
+    await refresh();
+    selectTask(copy.id);
+    showToast(`已复制「${task.title}」`);
+  } catch (err) {
+    showToast(`复制失败：${errText(err)}`);
   }
 }
 
@@ -564,4 +681,766 @@ export async function emptyTrash() {
   await request("trash.empty");
   await loadTrash();
   await refresh();
+}
+
+// ══════════════ 提醒 / 重复 / 开始日期 ══════════════
+
+/** 任务行角标：已挂提醒（快照投影，升序）。 */
+export function taskReminders(taskId: number): { id: number; remind_at: number }[] {
+  return remindersByTask()[taskId] ?? [];
+}
+
+export async function addReminder(
+  taskId: number,
+  remindAt: number,
+  isConstant = false,
+  intervalMs = 300_000,
+) {
+  try {
+    await request("reminder.create", {
+      task_id: taskId,
+      remind_at: remindAt,
+      is_constant: isConstant ? 1 : 0,
+      constant_interval_ms: intervalMs,
+    });
+    await loadDetail(taskId);
+    await refresh();
+  } catch (err) {
+    showToast(`添加提醒失败：${errText(err)}`);
+  }
+}
+
+export async function removeReminder(taskId: number, reminderId: number) {
+  try {
+    await request("reminder.delete", { id: reminderId });
+    await loadDetail(taskId);
+    await refresh();
+  } catch (err) {
+    showToast(`删除提醒失败：${errText(err)}`);
+  }
+}
+
+/** 重复规则：0 无 / 1 每天 / 2 每周 / 3 每月 / 4 每年（与 core 引擎同档）。 */
+export const REPEAT_LABELS: Record<number, string> = {
+  0: "不重复",
+  1: "每天",
+  2: "每周",
+  3: "每月",
+  4: "每年",
+};
+
+export async function setRepeat(
+  task: Task,
+  mode: number,
+  endType = 0,
+  endParam = 0,
+) {
+  await patchTask(task.id, {
+    repeat_mode: mode,
+    repeat_end_type: mode === 0 ? 0 : endType,
+    repeat_end_param: mode === 0 ? 0 : endParam,
+  });
+}
+
+export async function setStartDate(task: Task, startDate: number | null) {
+  await patchTask(task.id, { start_date: startDate });
+}
+
+// ══════════════ 模板 / 保存筛选器 ══════════════
+
+export interface TemplatePayload {
+  title?: string;
+  notes?: string;
+  priority?: number;
+  due_offset_days?: number;
+  subtasks?: string[];
+}
+
+export function parseTemplate(template: Template): TemplatePayload {
+  try {
+    return JSON.parse(template.payload) as TemplatePayload;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveTemplate(input: {
+  id?: number;
+  name: string;
+  payload: TemplatePayload;
+}) {
+  try {
+    const body = {
+      name: input.name.trim(),
+      payload: JSON.stringify(input.payload),
+    };
+    if (!body.name) return;
+    if (input.id == null) {
+      await request("template.create", body);
+    } else {
+      await request("template.update", { id: input.id, input: body });
+    }
+    await refresh();
+    showToast(input.id == null ? "模板已创建" : "模板已保存");
+  } catch (err) {
+    showToast(`保存模板失败：${errText(err)}`);
+  }
+}
+
+export async function deleteTemplate(id: number) {
+  try {
+    await request("template.delete", { id });
+    await refresh();
+    showToast("模板已删除");
+  } catch (err) {
+    showToast(`删除模板失败：${errText(err)}`);
+  }
+}
+
+/** 套用模板：按 payload 存在键预填并创建任务（与 Tauri 前端同口径）。 */
+export async function applyTemplate(template: Template, projectId?: number | null) {
+  const payload = parseTemplate(template);
+  const due =
+    typeof payload.due_offset_days === "number"
+      ? nextDue(payload.due_offset_days)
+      : null;
+  const created = await createTask({
+    title: payload.title?.trim() || template.name,
+    project_id: projectId ?? (view() === "project" ? activeProjectId() : null),
+    due_date: due,
+    priority: payload.priority ?? 0,
+  });
+  if (!created) return;
+  for (const title of payload.subtasks ?? []) {
+    if (title.trim()) {
+      await request("subtask.create", { task_id: created.id, title: title.trim() });
+    }
+  }
+  await refresh();
+  selectTask(created.id);
+}
+
+export interface SavedFilterConditions {
+  status?: "pending" | "done" | "";
+  priority_min?: number;
+  project_ids?: number[];
+  label_ids?: number[];
+  due_within_days?: number;
+  due_overdue?: boolean;
+  favorite_only?: boolean;
+}
+
+export function parseFilterConditions(filter: { conditions: string }): SavedFilterConditions {
+  try {
+    return JSON.parse(filter.conditions) as SavedFilterConditions;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveSavedFilter(input: {
+  id?: number;
+  name: string;
+  conditions: SavedFilterConditions;
+}) {
+  try {
+    const body = {
+      name: input.name.trim(),
+      conditions: JSON.stringify(input.conditions),
+    };
+    if (!body.name) return;
+    if (input.id == null) {
+      await request("filter.create", body);
+    } else {
+      await request("filter.update", { id: input.id, input: body });
+    }
+    await refresh();
+    showToast(input.id == null ? "筛选器已创建" : "筛选器已保存");
+  } catch (err) {
+    showToast(`保存筛选器失败：${errText(err)}`);
+  }
+}
+
+export async function deleteSavedFilter(id: number) {
+  try {
+    await request("filter.delete", { id });
+    if (activeFilterId() === id) activeFilterId.set(null);
+    await refresh();
+    showToast("筛选器已删除");
+  } catch (err) {
+    showToast(`删除筛选器失败：${errText(err)}`);
+  }
+}
+
+export function applySavedFilter(id: number | null) {
+  activeFilterId.set(id);
+}
+
+// ══════════════ 归档项目 ══════════════
+
+export async function restoreProject(project: Project) {
+  try {
+    await request("project.update", { id: project.id, input: { is_archived: 0 } });
+    await refresh();
+    showToast(`已恢复项目「${project.title}」`);
+  } catch (err) {
+    showToast(`恢复项目失败：${errText(err)}`);
+  }
+}
+
+export async function updateProject(
+  project: Project,
+  input: { title?: string; hex_color?: string; description?: string | null },
+) {
+  try {
+    await request("project.update", { id: project.id, input });
+    await refresh();
+  } catch (err) {
+    showToast(`保存项目失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 统计 ══════════════
+
+export async function loadStats(year: number | null = statsYear()) {
+  statsLoading.set(true);
+  try {
+    const result = await request<StatsAggregate>("stats.aggregate", year == null ? {} : { year });
+    stats.set(result);
+    statsYear.set(result.heatmap.year);
+  } catch (err) {
+    showToast(`统计加载失败：${errText(err)}`);
+  } finally {
+    statsLoading.set(false);
+  }
+}
+
+// ══════════════ 云同步 ══════════════
+
+export async function loadSyncState() {
+  try {
+    const [config, crypto] = await Promise.all([
+      request<SyncConfigView | null>("sync.config.get"),
+      request<SyncCryptoStatus>("sync.crypto.status"),
+    ]);
+    syncConfig.set(config);
+    syncCrypto.set(crypto);
+    if (config) {
+      const history = await request<SyncHistoryRow[]>("sync.history", {
+        scope: "all",
+        limit: 20,
+      });
+      syncHistory.set(history);
+    }
+  } catch (err) {
+    showToast(`同步状态加载失败：${errText(err)}`);
+  }
+}
+
+export interface SyncConfigInput {
+  engine: "webdav" | "s3";
+  endpoint: string;
+  bucket: string;
+  region: string;
+  username: string;
+  password: string;
+  base_path: string;
+  interval_minutes: number;
+  auto_sync_enabled: boolean;
+  sync_on_change: boolean;
+  skip_tls_verify: boolean;
+  timeout_seconds: number;
+  session_token?: string;
+}
+
+export async function saveSync(input: SyncConfigInput) {
+  syncBusy.set(true);
+  try {
+    const config = await request<SyncConfigView>("sync.config.save", input);
+    syncConfig.set(config);
+    showToast("同步配置已保存");
+  } catch (err) {
+    showToast(`保存同步配置失败：${errText(err)}`);
+  } finally {
+    syncBusy.set(false);
+  }
+}
+
+export async function testSync(input: SyncConfigInput) {
+  syncBusy.set(true);
+  try {
+    const result = await request<{ files: number }>("sync.test", input);
+    showToast(`连接成功，云端根路径下 ${result.files} 个文件`);
+  } catch (err) {
+    showToast(`连接失败：${errText(err)}`);
+  } finally {
+    syncBusy.set(false);
+  }
+}
+
+export async function initSyncPassword(password: string) {
+  try {
+    await request("sync.crypto.init", { password });
+    await loadSyncState();
+    showToast("同步密码已设置，Data Key 已生成");
+  } catch (err) {
+    showToast(`设置同步密码失败：${errText(err)}`);
+  }
+}
+
+export async function unlockSyncPassword(password: string) {
+  try {
+    await request("sync.crypto.unlock", { password });
+    await loadSyncState();
+    showToast("同步加密已解锁");
+  } catch (err) {
+    showToast(`解锁失败：${errText(err)}`);
+  }
+}
+
+export async function runSyncNow(silent = false) {
+  if (syncBusy()) return;
+  syncBusy.set(true);
+  try {
+    const result = await request<{
+      skipped: boolean;
+      pushed_modules: number;
+      pulled_modules: number;
+      uploaded_attachments: number;
+      downloaded_attachments: number;
+      conflicts: number;
+      duration_ms: number;
+    }>("sync.now");
+    if (!silent) {
+      showToast(
+        result.skipped
+          ? "已有同步在进行，已跳过"
+          : `同步完成：推送 ${result.pushed_modules} / 拉取 ${result.pulled_modules} 个模块，冲突 ${result.conflicts}，${result.duration_ms}ms`,
+      );
+    }
+    await refresh();
+    await loadSyncState();
+  } catch (err) {
+    if (!silent) showToast(`同步失败：${errText(err)}`);
+  } finally {
+    syncBusy.set(false);
+  }
+}
+
+export async function disconnectSync() {
+  try {
+    await request("sync.disconnect");
+    syncConfig.set(null);
+    await loadSyncState();
+    showToast("已断开云同步（云端数据保留）");
+  } catch (err) {
+    showToast(`断开同步失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 全量备份 ══════════════
+
+export async function loadBackups() {
+  try {
+    const [list, prefs] = await Promise.all([
+      request<BackupEntry[]>("backup.list"),
+      request<BackupPrefs>("backup.prefs.get"),
+    ]);
+    backups.set(list);
+    backupPrefs.set(prefs);
+  } catch (err) {
+    showToast(`备份列表加载失败：${errText(err)}`);
+  }
+}
+
+export async function createBackup(uploadCloud: boolean) {
+  try {
+    const result = await request<{ path: string; bytes: number }>("backup.create", {
+      upload_cloud: uploadCloud,
+    });
+    showToast(`备份已生成：${result.path}（${formatBytes(result.bytes)}）`);
+    await loadBackups();
+  } catch (err) {
+    showToast(`备份失败：${errText(err)}`);
+  }
+}
+
+export async function previewBackup(path: string): Promise<BackupPreview | null> {
+  try {
+    return await request<BackupPreview>("backup.preview", { path });
+  } catch (err) {
+    showToast(`备份预览失败：${errText(err)}`);
+    return null;
+  }
+}
+
+export async function restoreBackup(path: string, ignoreSchemaMismatch: boolean) {
+  try {
+    await request("backup.restore", {
+      path,
+      ignore_schema_mismatch: ignoreSchemaMismatch,
+    });
+    await refresh();
+    await loadBackups();
+    showToast("备份已恢复");
+  } catch (err) {
+    showToast(`恢复失败：${errText(err)}`);
+  }
+}
+
+export async function deleteBackup(path: string) {
+  try {
+    await request("backup.delete", { path });
+    await loadBackups();
+    showToast("备份已删除");
+  } catch (err) {
+    showToast(`删除备份失败：${errText(err)}`);
+  }
+}
+
+export async function saveBackupPrefs(prefs: BackupPrefs) {
+  try {
+    await request("backup.prefs.save", prefs);
+    backupPrefs.set(prefs);
+    showToast("备份偏好已保存");
+  } catch (err) {
+    showToast(`保存备份偏好失败：${errText(err)}`);
+  }
+}
+
+
+// ══════════════ 导出 / 导入 ══════════════
+
+export async function exportIcs() {
+  try {
+    const result = await request<{ path: string; bytes: number }>("export.ics");
+    showToast(`ICS 已导出：${result.path}（${formatBytes(result.bytes)}）`);
+  } catch (err) {
+    showToast(`导出失败：${errText(err)}`);
+  }
+}
+
+export async function exportPlaintext(format: "json" | "csv") {
+  try {
+    const result = await request<{ path: string; bytes: number }>("export.plaintext", {
+      format,
+      exclude_deleted: true,
+    });
+    showToast(`明文 ${format.toUpperCase()} 已导出：${result.path}（${formatBytes(result.bytes)}）`);
+  } catch (err) {
+    showToast(`导出失败：${errText(err)}`);
+  }
+}
+
+export interface PickedCsv {
+  name: string;
+  content: string;
+}
+
+export async function pickCsvFile(): Promise<PickedCsv | null> {
+  try {
+    const files = await Picker.pickFiles({
+      multiple: false,
+      maxSize: 20 * 1024 * 1024,
+      filters: [{ name: "表格/日历", extensions: ["csv", "ics"] }],
+    });
+    const picked = files[0];
+    if (!picked) return null;
+    if (!picked.file) {
+      showToast(`文件过大，未能读取：${picked.name}`);
+      return null;
+    }
+    const bytes = await picked.file.bytes();
+    return { name: picked.name, content: new TextDecoder("utf-8").decode(bytes) };
+  } catch (err) {
+    showToast(`选择文件失败：${errText(err)}`);
+    return null;
+  }
+}
+
+export async function previewCsv(content: string, preset: string) {
+  return request<CsvImportPreview>("import.csv.preview", { content, preset });
+}
+
+/** 启动可取消导入任务并轮询到结束（与 Tauri 作业语义一致）。 */
+export async function startCsvImport(
+  content: string,
+  preset: string,
+  onProgress?: (status: CsvImportStatus) => void,
+) {
+  importBusy.set(true);
+  try {
+    const started = await request<{ job_id: string }>("import.csv.start", {
+      content,
+      preset,
+    });
+    const jobId = started.job_id;
+    let last: CsvImportStatus | null = null;
+    for (let tick = 0; tick < 1200; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const status = await request<CsvImportStatus>("import.csv.status", {
+        job_id: jobId,
+      });
+      last = status;
+      onProgress?.(status);
+      if (status.finished || status.error) break;
+    }
+    await request("import.csv.drop", { job_id: jobId });
+    await refresh();
+    if (last?.error) {
+      showToast(`导入结束（有错误）：${last.error}`);
+    } else if (last?.stats) {
+      showToast(
+        `导入完成：成功 ${last.stats.success} / 跳过 ${last.stats.skipped} / 失败 ${last.stats.failed}`,
+      );
+    }
+    return last;
+  } catch (err) {
+    showToast(`导入失败：${errText(err)}`);
+    return null;
+  } finally {
+    importBusy.set(false);
+  }
+}
+
+// ══════════════ 通知历史 / 提醒轮询 / 托盘 ══════════════
+
+export const notifyEnabled = signal(false);
+export const appearanceMode = signal<"system" | "light" | "dark">("system");
+
+export async function setNotifyEnabled(enabled: boolean) {
+  if (!enabled) {
+    notifyEnabled.set(false);
+    await Storage.setItem("orbit_notify", "0");
+    return;
+  }
+  try {
+    const permission = await Notifications.requestPermission();
+    notifyEnabled.set(permission === "granted");
+    await Storage.setItem("orbit_notify", notifyEnabled() ? "1" : "0");
+    if (!notifyEnabled()) showToast("系统未授予通知权限");
+  } catch (err) {
+    showToast(`请求通知权限失败：${errText(err)}`);
+  }
+}
+
+export function setAppearance(mode: "system" | "light" | "dark") {
+  appearanceMode.set(mode);
+  try {
+    setColorScheme(mode);
+  } catch {
+    // 无桌面表面（测试/未知平台）时只记住偏好
+  }
+  void Storage.setItem("orbit_appearance", mode);
+}
+
+export async function loadPreferences() {
+  try {
+    const notify = await Storage.getItem("orbit_notify");
+    notifyEnabled.set(notify === "1");
+    const appearance = await Storage.getItem("orbit_appearance");
+    if (appearance === "light" || appearance === "dark" || appearance === "system") {
+      setAppearance(appearance);
+    }
+  } catch {
+    // 首启无偏好
+  }
+}
+
+export async function loadNotifications() {
+  try {
+    notifications.set(await request<NotificationRow[]>("notification.list"));
+  } catch (err) {
+    showToast(`通知历史加载失败：${errText(err)}`);
+  }
+}
+
+export async function clearNotifications() {
+  try {
+    await request("notification.clear");
+    notifications.set([]);
+    showToast("通知历史已清空");
+  } catch (err) {
+    showToast(`清空通知历史失败：${errText(err)}`);
+  }
+}
+
+/** 轮询到期提醒并弹系统通知（20s 周期，与 GPUI 壳同窗口）。 */
+export async function pollReminders() {
+  if (phase() !== "ready") return;
+  try {
+    const result = await request<{ reminders: DueReminderRow[] }>("reminder.poll");
+    for (const row of result.reminders) {
+      if (notifyEnabled()) {
+        try {
+          await Notifications.show({
+            id: `task:${row.task_id}`,
+            title: row.title || "Orbit 提醒",
+            body: row.is_constant
+              ? `持续提醒 · 每 ${Math.max(1, Math.round(row.constant_interval_ms / 60000))} 分钟`
+              : "任务到期提醒",
+          });
+        } catch (err) {
+          console.warn("显示通知失败", err);
+        }
+      }
+      if (toast() == null) {
+        showToast(`提醒：${row.title || "任务"}`, "查看", () => void selectTask(row.task_id));
+      }
+    }
+    if (result.reminders.length > 0) await refresh();
+  } catch {
+    // 数据库未就绪等瞬态错误：下一轮再试
+  }
+}
+
+let backgroundStarted = false;
+/** 启动托盘、通知点击路由与两个周期任务（提醒 20s / 自动同步 60s）。 */
+export function startBackgroundServices() {
+  if (backgroundStarted) return;
+  backgroundStarted = true;
+  // 托盘与周期调度只在桌面平台启用：无头测试（默认 iOS 平台）不装 20s/60s
+  // 计时器，避免测试框架等待「app quiet」时被长期 pending 的 timer 拖慢。
+  if (platform.desktop) {
+    try {
+      Tray.set({
+        tooltip: "Orbit",
+        menu: [
+          {
+            label: "显示 Orbit",
+            onSelect: () => {
+              try {
+                currentWindow().focus();
+              } catch {
+                // 测试/无窗口环境
+              }
+            },
+          },
+          {
+            label: "新建任务",
+            onSelect: () => {
+              try {
+                currentWindow().focus();
+              } catch {
+                // 同上
+              }
+              newTaskOpen.set(true);
+            },
+          },
+          { type: "separator" },
+          { label: "退出", onSelect: () => Application.quit() },
+        ],
+      });
+    } catch (err) {
+      console.warn("托盘不可用", err);
+    }
+  }
+  if (platform.desktop) {
+    try {
+      Notifications.on("press", (press) => {
+        const match = /^task:(\d+)/.exec(press.id);
+        if (match) {
+          try {
+            currentWindow().focus();
+          } catch {
+            // 无窗口环境
+          }
+          void selectTask(Number(match[1]));
+        }
+      });
+    } catch {
+      // 通知能力不可用
+    }
+  }
+  void loadPreferences();
+  if (!platform.desktop) return;
+  setInterval(() => void pollReminders(), 20_000);
+  setInterval(() => void autoSyncTick(), 60_000);
+}
+
+/** 自动同步 tick：仅自动同步开启、间隔已到且加密已解锁时静默执行。 */
+async function autoSyncTick() {
+  const config = syncConfig();
+  if (!config || !config.auto_sync_enabled || config.interval_minutes <= 0) return;
+  if (!syncCrypto().unlocked) return;
+  const last = config.last_synced_at ?? 0;
+  const now = Date.now();
+  if (last !== 0 && now - last < config.interval_minutes * 60_000) return;
+  await runSyncNow(true);
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// ══════════════ 附件（内容寻址）══════════════
+
+export async function loadAttachments(taskId: number) {
+  attachmentsLoading.set(true);
+  try {
+    attachments.set(await request<Attachment[]>("task.attachments", { id: taskId }));
+  } catch (err) {
+    showToast(`附件加载失败：${errText(err)}`);
+  } finally {
+    attachmentsLoading.set(false);
+  }
+}
+
+function base64FromBytes(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    const slice = bytes.subarray(offset, Math.min(offset + chunk, bytes.length));
+    binary += String.fromCharCode.apply(null, Array.from(slice));
+  }
+  return btoa(binary);
+}
+
+export async function addAttachment(taskId: number) {
+  try {
+    const files = await Picker.pickFiles({
+      multiple: true,
+      limit: 10,
+      maxSize: 20 * 1024 * 1024,
+    });
+    for (const picked of files) {
+      if (!picked.file) {
+        showToast(`跳过过大文件：${picked.name}`);
+        continue;
+      }
+      const bytes = await picked.file.bytes();
+      await request("attachment.add", {
+        id: taskId,
+        name: picked.name,
+        mime: picked.type || "application/octet-stream",
+        data_base64: base64FromBytes(bytes),
+      });
+    }
+    await loadAttachments(taskId);
+    await loadDetail(taskId);
+  } catch (err) {
+    showToast(`添加附件失败：${errText(err)}`);
+  }
+}
+
+export async function removeAttachment(taskId: number, linkId: number) {
+  try {
+    await request("attachment.remove", { link_id: linkId });
+    await loadAttachments(taskId);
+    await loadDetail(taskId);
+  } catch (err) {
+    showToast(`删除附件失败：${errText(err)}`);
+  }
+}
+
+export async function readAttachment(hash: string): Promise<string | null> {
+  try {
+    const result = await request<{ data_base64: string }>("attachment.read", { hash });
+    return result.data_base64;
+  } catch (err) {
+    showToast(`读取附件失败：${errText(err)}`);
+    return null;
+  }
 }

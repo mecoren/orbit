@@ -1707,6 +1707,7 @@ dependencies = [
 name = "orbit-native"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "log",

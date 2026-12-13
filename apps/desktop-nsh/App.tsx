@@ -9,6 +9,7 @@ import {
   layout,
   phase,
   selectedTaskId,
+  startBackgroundServices,
   view,
 } from "./app/store";
 import {
@@ -25,7 +26,9 @@ import {
   MatrixView,
   TableView,
 } from "./app/more_views";
-import { BootErrorScreen, SettingsView, StatsView, TrashView, UnlockScreen } from "./app/views";
+import { BootErrorScreen, TrashView, UnlockScreen } from "./app/views";
+import { SettingsView } from "./app/settings";
+import { StatsView } from "./app/stats";
 
 function Content() {
   const narrowDetail = () => windowSize().width < 760 && selectedTaskId() != null;
@@ -71,6 +74,7 @@ function Content() {
 
 function App() {
   ensureBoot();
+  startBackgroundServices();
   return (
     <ThemeScope class="w-full h-full flex-1 min-h-0 flex-col bg-background" surface>
       <Titlebar />

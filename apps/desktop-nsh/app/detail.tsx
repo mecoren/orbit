@@ -1,6 +1,7 @@
 // 右侧详情面板：字段编辑、子任务、评论、标签与删除确认。
 import { effect, signal, Text, View, windowSize } from "nsh";
 import {
+  Button,
   Checkbox,
   Dialog,
   DropdownMenu,
@@ -15,21 +16,32 @@ import {
   TextField,
 } from "nsh-miuix";
 import {
+  addAttachment,
   addComment,
+  addReminder,
   addSubtask,
-  selectTask,
-  deleteComment,
-  deleteSubtask,
-  deleteTask,
+  attachments,
   detail,
   labels,
+  loadAttachments,
   patchTask,
   projects,
   quickDue,
+  removeAttachment,
+  removeReminder,
+  REPEAT_LABELS,
+  selectTask,
+  setRepeat,
+  setStartDate,
   toggleLabel,
   toggleSubtask,
   toggleTask,
   todayZero,
+  deleteComment,
+  deleteSubtask,
+  deleteTask,
+  duplicateTask,
+  formatBytes,
 } from "./store";
 import type { Label, Subtask, TaskDetail, Comment } from "./types";
 import {
@@ -39,6 +51,7 @@ import {
   isOverdue,
   PRIORITY_COLOR,
   PRIORITY_LABEL,
+  DAY,
 } from "./format";
 
 function FieldTrigger(props: { label: string; value: string }) {
@@ -132,6 +145,7 @@ export function DetailPanel() {
     if (current) {
       titleDraft.set(current.title);
       descriptionDraft.set(current.description ?? "");
+      void loadAttachments(current.id);
     } else {
       titleDraft.set("");
       descriptionDraft.set("");
@@ -216,6 +230,12 @@ export function DetailPanel() {
                     />
                     <View class="flex-1" />
                     <IconButton
+                      icon="Copy"
+                      glass={false}
+                      accessibilityLabel="复制任务"
+                      onPress={() => void duplicateTask(current())}
+                    />
+                    <IconButton
                       icon="Delete"
                       glass={false}
                       accessibilityLabel="删除任务"
@@ -278,6 +298,41 @@ export function DetailPanel() {
                 </Each>
               </DropdownMenu>
 
+              <DropdownMenu
+                trigger={<FieldTrigger label="开始" value={startLabel(current())} />}
+              >
+                <DropdownMenuItem onSelect={() => void setStartDate(current(), todayZero())}>
+                  今天
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void setStartDate(current(), todayZero() + DAY)}>
+                  明天
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => void setStartDate(current(), null)}>
+                  清除开始日期
+                </DropdownMenuItem>
+              </DropdownMenu>
+
+              <DropdownMenu
+                trigger={
+                  <FieldTrigger
+                    label="重复"
+                    value={REPEAT_LABELS[current().repeat_mode] ?? "不重复"}
+                  />
+                }
+              >
+                <Each of={[0, 1, 2, 3, 4]} key={(mode) => mode}>
+                  {(mode) => (
+                    <DropdownMenuItem
+                      checked={current().repeat_mode === mode()}
+                      onSelect={() => void setRepeat(current(), mode())}
+                    >
+                      {REPEAT_LABELS[mode()]}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+              </DropdownMenu>
+
               <View class="flex-row items-center">
                 <DropdownMenu
                   trigger={
@@ -298,6 +353,55 @@ export function DetailPanel() {
               </DropdownMenu>
 
               <View class="h-[2px]" />
+              <SmallTitle text="提醒" />
+              <Each of={current().reminders} key={(reminder) => reminder.id}>
+                {(reminder) => (
+                  <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
+                    <Icon name="Schedule" size="xs" />
+                    <Text class="flex-1 text-[12px] text-foreground">
+                      {formatDateTime(reminder().remind_at)}
+                    </Text>
+                    <If when={reminder().is_constant === 1}>
+                      <Text class="text-[10px] text-primary">持续</Text>
+                    </If>
+                    <IconButton
+                      icon="Delete"
+                      size="xs"
+                      accessibilityLabel="删除提醒"
+                      onPress={() => void removeReminder(current().id, reminder().id)}
+                    />
+                  </View>
+                )}
+              </Each>
+              <DropdownMenu trigger={<FieldTrigger label="提醒" value="添加提醒时间" />}>
+                <DropdownMenuItem
+                  onSelect={() => void addReminder(current().id, Date.now() + 3_600_000)}
+                >
+                  1 小时后
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => void addReminder(current().id, todayAt(0, 18))}
+                >
+                  今天 18:00
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => void addReminder(current().id, todayAt(1, 9))}
+                >
+                  明天 09:00
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => void addReminder(current().id, todayAt(1, 18))}
+                >
+                  明天 18:00
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => void addReminder(current().id, Date.now() + 3_600_000, true)}
+                >
+                  1 小时后（持续提醒）
+                </DropdownMenuItem>
+              </DropdownMenu>
+
               <SmallTitle text="子任务" />
               <Each of={current().subtasks} key={(subtask) => subtask.id}>
                 {(subtask) => <SubtaskRow subtask={subtask()} />}
@@ -356,6 +460,35 @@ export function DetailPanel() {
                     }
                   }}
                 />
+              </View>
+
+              <SmallTitle text="附件" />
+              <Each of={attachments()} key={(row) => row.link_id}>
+                {(row) => (
+                  <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
+                    <Icon name="Folder" size="xs" />
+                    <Text class="flex-1 min-w-0 text-[12px] text-foreground">
+                      {row().original_name}
+                    </Text>
+                    <Text class="text-[10px] text-muted-foreground">
+                      {formatBytes(row().size_bytes)}
+                    </Text>
+                    <IconButton
+                      icon="Delete"
+                      size="xs"
+                      accessibilityLabel={`删除附件 ${row().original_name}`}
+                      onPress={() => void removeAttachment(current().id, row().link_id)}
+                    />
+                  </View>
+                )}
+              </Each>
+              <View class="flex-row items-center gap-[6px] px-[4px]">
+                <Button size="sm" onPress={() => void addAttachment(current().id)}>
+                  添加附件
+                </Button>
+                <MiuixText textType="footnote2" tone="muted">
+                  内容寻址 · 单文件 ≤ 20MB
+                </MiuixText>
               </View>
 
               <HorizontalDivider inset={0} />
@@ -438,4 +571,15 @@ export function DetailPanel() {
 function projectName(task: TaskDetail): string {
   if (task.project_id == null) return "收件箱";
   return projects().find((project) => project.id === task.project_id)?.title ?? "收件箱";
+}
+
+function startLabel(task: TaskDetail): string {
+  if (task.start_date == null) return "未设置";
+  return formatDue(task.start_date, todayZero());
+}
+
+function todayAt(offsetDays: number, hour: number): number {
+  const date = new Date(todayZero() + offsetDays * DAY);
+  date.setHours(hour, 0, 0, 0);
+  return date.getTime();
 }
