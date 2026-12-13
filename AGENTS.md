@@ -68,6 +68,7 @@ Orbit（循迹）是本地优先的跨平台任务管理应用：待办（项目
 - 桥接签名双端一一对应：Tauri command 与 FRB 函数同名同参（如 `stats_aggregate`）；mock 桥（`mock_orbit_bridge.dart` / `src/test/ipc-mock.ts`）同口径实现，口径漂移会在测试暴露。
 - 前端 queryKey 约定（docs/02 §五，2026-11-25 按代码校正）：`["todo_tasks", keyword, page, pageSize]`、侧栏计数 `["todo_tasks", "sidebar-counts", todayZero]`、统计 `["stats", "aggregate", …]`、同步配置 `["sync-config"]`；同域数据必须复用同域既有前缀（`["count", …]` / `["nav-data"]` 已无查询方，不要再按旧文档新增）。变更后刷新沿命令式 `refetch()` 模式（复刻优先不做激进重构）。
 - 同步白名单集中在 `orbit-core/src/db/sync_registry.rs` 单文件。
+- 双壳 UI 偏好共享（2026-12-13）：Tauri localStorage ↔ GPUI `settings.json` 走数据目录 `ui_preferences.json`（core `api/ui_preferences_api.rs`：键值合并写、`None` 删除、未知键保留、`updated_at` 防倒流、损坏 `.corrupt-*` 隔离、原子写）。Tauri 在 React/主题初始化前 hydrate 并镜像 20 个白名单键；GPUI `settings::load/save` 按 settings 文件 mtime 与共享 `updated_at` 对账。首次迁移防覆盖：Tauri 无 `synced_at` 先导出不导入，GPUI 空主题/空 accent 不导出。新增共享键必须同步 `UI_PREFERENCE_KEYS`（Tauri）与 `SHARED_KEYS`（GPUI），`perf-metrics/ui-entry-parity.mjs` 会校验两侧同集。
 
 ## 目录约定
 
