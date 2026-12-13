@@ -130,10 +130,11 @@ check("updater", "应用内更新：独立清单 + 与 Tauri 同值公钥", () =
 check("docs", "文档链：状态源可索引、上游策略在位", () => {
   const index = read("docs/README.md");
   assert(has(index, "18ac-gpui-parity-cycle-report.md"), "docs/README 未索引 18ac");
+  assert(has(index, "18ad-gpui-parity-round29.md"), "docs/README 未索引 18ad");
   assert(existsSync(path.join(ROOT, "docs/20_gpui上游维护与升级策略.md")), "缺少 docs/20");
   const agents = read("AGENTS.md");
   assert(has(agents, "gpui-parity.mjs"), "AGENTS 未登记跨壳一致性门禁");
-  return "18ac 已索引；docs/20 与 AGENTS 门禁登记在位";
+  return "18ac/18ad 已索引；docs/20 与 AGENTS 门禁登记在位";
 });
 
 check("updater-keys", "更新清单平台键与 updater.rs 的查找键一致", () => {
