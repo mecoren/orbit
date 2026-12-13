@@ -181,10 +181,10 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 | P1 测试扩容 | 🟡 纯逻辑持续增长，e2e 未做 | `pure_logic` 99 → **103 passed**（未分组插入/前驱、同步下次时间、相对提醒、单实例心跳陈旧判定）；`ui_behavior` 4 例；无 Playwright 等价 e2e。 |
 | P1 UI P2 | ✅ 关闭 | 设置行高 44→68 + 图标/标题/说明列结构（`setting_meta` ~90 项集中映射；平台能力改整宽 body）；确认弹层焦点归还；通用勾选框 18×18 accent 实底白勾；61 处输入占位统一 faint；帮助/评论/项目编辑弹层与确认弹层统一 96%→100% 入场 + 167ms 退场。 |
 | P1 性能门禁 | ✅ 静态门禁入 CI | 新增 `perf-metrics/gpui-gate.mjs`：20k/50k/100k + 隐藏/唤醒 + 包体必须同时有 measured；阈值收紧为 20k ≤500ms、50k ≤600ms、p95 ≤2ms、WS 20k ≤110MB / 50k ≤150MB / 100k ≤180MB、隐藏 ≤120MB、唤醒 ≤100ms、exe ≤70MB、installer ≤20MB。CI `perf-gate` 已接；本机输出 `GPUI_GATE_OK（12 项）`。 |
-| P1 双壳偏好统一 | ⛔ 另立项（产品语义） | Tauri 有 17 个文件直接读 localStorage（主题/视图/描述预览/提醒间隔/自定义主题等），GPUI 是 `settings.json`；跨壳迁移需先定共享 schema、冲突策略（last-writer-wins）与主题 JSON 版本，且 Tauri 侧要在启动/退出桥接文件。半量迁移会覆盖用户主题，本批不做；建议以 `preferences.json`（8 个 UI 键 + 自定义主题）为单一源、两壳启动导入/退出写回，另立专项。 |
+| P1 双壳偏好统一 | ✅ 共享镜像落地 | core 新增 `ui_preferences_api`（`ui_preferences.json`：键值合并写、`None` 删除、未知键保留、`updated_at` 防倒流、损坏隔离、原子写）。Tauri 侧 `ui_preferences_read/merge` 薄命令 + `main.tsx` 在主题/字体/React 挂载前 hydrate + 20 键白名单 300ms 镜像；GPUI `settings.rs` 同键单向映射（主题含自定义主题、字体档位、视图/排序/隐藏完成/日历口径、描述预览、提醒间隔、未分组、折叠段），load 按 mtime 对账、save 合并导出。首次迁移防覆盖：Tauri 无 `synced_at` 先导出不导入；GPUI 空主题/空 accent 不导出。已登记边界：GPUI 删光主题、清空可空字段不回传 Tauri。 |
 | P2 包体审计 | ✅ thin/fat A/B 完成，保留 thin | thin **60,856,832 B**（ws 104MB / private 99.4MB / p95 0.576ms）；fat **59,411,968 B（−2.37%）** 但 ws/private +10.5/+11.7MB（114.5/111.1MB，超 20k ≤110MB），按判据回退。`panic=abort` 因 GPUI `catch_unwind` 不可用，`opt-level=s` 牺牲帧时间不采纳。 |
 | P2 残余 P2 决策 | 🟡 大部分关闭 | 相对提醒、未分组拖拽/持久化、同步上次/下次、设置行高、焦点归还、单实例心跳/卡死留痕（`singleton.heartbeat` + 15s 阈值 + 日志）、DEV 播种 UI（设置-诊断，仅 debug）已关闭；表头列对话框 Tauri 亦无，不算 GPUI 缺口。 |
-| P2 跨壳 UI 入口门禁 | ✅ 设置分类 + 顶层路由已入 CI | 新增 `perf-metrics/ui-entry-parity.mjs`：Tauri `settingsCategories` 13 类 ↔ GPUI `SettingsSection` 13 分区（同步与备份拆两页、DEV 测试数据在诊断内均写明），Tauri 命令面板 5 条顶层路由 ↔ GPUI `Page`；CI `perf-gate` 已接，`parity-report` 9/9。按钮级入口误报率高，未纳入。 |
+| P2 跨壳 UI 入口门禁 | ✅ 设置分类 + 顶层路由 + 共享键已入 CI | 新增 `perf-metrics/ui-entry-parity.mjs`：Tauri `settingsCategories` 13 类 ↔ GPUI `SettingsSection` 13 分区（同步与备份拆两页、DEV 测试数据在诊断内均写明），Tauri 命令面板 5 条顶层路由 ↔ GPUI `Page`，双壳共享偏好 20 键同集；CI `perf-gate` 已接，`parity-report` 9/9。按钮级入口误报率高，未纳入。 |
 | P2 Tauri 去留决策 | ✅ 决策记录：保留至 GPUI 跨平台/签名闭环 | 维持 Tauri 作为 macOS/Linux 跨平台与签名更新链的回退壳；退出条件 = `gpui-shell-unix` 双平台 CI 绿 + 签名 GPUI Release（`vN-1→vN` 应用内升级）实测 + macOS/Linux 安装/IME/读屏/托盘验收。三项未闭环前不删除 Tauri、不做功能分叉；两壳共享 core 与数据目录。 |
 
 ### 7.1 本批终验
@@ -225,17 +225,30 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 | `clippy --lib -- -D warnings` | 0（1m42s） |
 | `pure_logic` | **103 passed** |
 | 设置页截图 | `2026-12-13-plan3-settings-rows`：16 外观 / 17 数据 / 18 待办 / 20 安全 / 21 同步 / 22 备份（release）与 27 诊断 DEV 卡（debug）；图标+标题+说明列、平台能力整宽 body 无溢出 |
-| `ui-entry-parity` | `UI_ENTRY_PARITY_OK`：Tauri 设置 13 类 → GPUI 13 分区；顶层路由 5 项 |
+| `ui-entry-parity` | `UI_ENTRY_PARITY_OK`：设置 13 类 → 13 分区；顶层路由 5 项；共享偏好键 20 |
 | `parity-report` | **9/9**（新增 ui-entry 项） |
 | thin LTO（保留） | **60,856,832 B**（sha256 前 16 `12765adb57c01165`）；20k 9 样本首帧中位 406ms、WS 中位 104MB、private 99.4MB、render p95 中位 0.576ms（3 个高负载样本 611/942ms 单列） |
 | fat LTO（回退） | **59,411,968 B**（−1,444,864 B / −2.37%）；20k 9 样本首帧中位 360ms、WS 中位 **114.5MB**、private 111.1MB、p95 0.485ms |
 | A/B 判据与结论 | 体积降 ≥2% 且首帧/p95 不劣化 >10% 才采纳；fat 体积达标，但 WS/private 稳定 +10.5/+11.7MB（超 20k ≤110MB 目标），**回退 thin** |
 | 不可用候选 | `panic=abort`：GPUI 用 `catch_unwind` 维持窗口存活，abort 会改变崩溃行为；`opt-level=s`：以帧时间换体积，不采纳 |
 
+### 7.5 双壳偏好镜像（2026-12-13 21:00–22:00）
+
+| 检查 | 结果 |
+| --- | --- |
+| core `ui_preferences_api` 单测 | **4 passed**（合并/未知键保留/删除/时间防倒流/损坏隔离） |
+| GPUI `pure_logic` | **106 passed**（新增 3 例：全字段 roundtrip、空主题不导出/非法视图、激活自定义主题导出 `custom`） |
+| Tauri vitest | `ui-preferences.test.ts` **4 passed**（首次导出不导入、共享更新导入、白名单收集、键集完整性）；全量 **839 passed** |
+| Playwright e2e | **86 passed**（2.9m；main.tsx hydrate 前置于首帧，修复旧 `createRoot` 重复挂载后全绿） |
+| `pnpm typecheck` | 0 |
+| Tauri 壳 `cargo check` | 0（复用 GPUI debug OpenSSL，2m21s） |
+| GPUI `clippy -D warnings` / `fmt` | 0 / 0 |
+| `ui-entry-parity` | `UI_ENTRY_PARITY_OK`（含 20 个共享键两侧同集） |
+| 迁移边界（有意） | Tauri 首次启用镜像（无 `synced_at`）先导出本地、不导入，避免覆盖既有主题；GPUI 空主题列表 / 空 accent / 空可空字段不导出，避免清掉另一壳已有值；GPUI 删光主题不回传 Tauri |
+
 ### 7.2 仍未闭环（不宣称完成）
 
 - `gpui-shell-unix` 远端 CI 绿：需推送后看 artifact；本机 WSL 未完成 vendored OpenSSL 配置。
 - 签名 Release vN-1→vN、macOS/Linux 安装/IME/读屏/托盘/前台归属：宿主边界。
 - NVDA/VoiceOver/Orca 实机：Windows 只有 UIA 探针，不能代替读屏软件验收。
-- 双壳偏好统一：需共享 `preferences.json` schema + 冲突策略 + 两壳启动/退出桥接，另立专项（半量迁移会覆盖用户主题）。
-- 包体进一步压缩：`panic=abort` 因 GPUI 用 `catch_unwind` 保窗口不可用；`opt-level=s` 牺牲帧时间不采纳；thin/fat LTO A/B 进行中（见 §7.3）。
+- 包体进一步压缩：thin/fat A/B 已完成并保留 thin（§7.4）；`panic=abort` 因 GPUI 用 `catch_unwind` 保窗口不可用；`opt-level=s` 牺牲帧时间不采纳。

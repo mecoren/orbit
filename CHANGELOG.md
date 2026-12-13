@@ -25,6 +25,28 @@
 
 ## [Unreleased]
 
+### 新增：双壳 UI 偏好共享镜像（Tauri ↔ GPUI，2026-12-13）
+
+- **core**：新增 `ui_preferences_api`（应用数据目录 `ui_preferences.json`）：键值合并写
+  （`None` 删除、未知键保留）、`updated_at` 防时钟倒流、损坏隔离 `.corrupt-*`、原子写；
+  4 个单测覆盖合并/删除/防倒流/坏档。
+- **Tauri**：新增 `ui_preferences_read` / `ui_preferences_merge` 薄命令；`main.tsx` 在
+  主题/字体初始化与 React 挂载前 hydrate；20 个白名单键 300ms 合并镜像 + `beforeunload`
+  补写；浏览器 mock 同步实现。首次启用镜像（无 `synced_at`）先导出本地、不导入，避免
+  覆盖既有主题。
+- **GPUI**：`settings.rs` 增 `SHARED_KEYS` 与纯映射（主题含自定义主题、字体/字号/字重、
+  视图/排序/隐藏完成/日历口径、描述预览、提醒间隔、未分组、折叠段）；`load` 按 settings
+  文件 mtime 与共享 `updated_at` 对账，`save` 合并导出。空主题/空 accent/空可空字段不导出，
+  防止首次迁移清掉另一壳已有值。
+- **门禁**：`ui-entry-parity.mjs` 同时校验 20 个共享键两侧同集；`parity-report` 9/9。
+- 验证：core 4 passed / GPUI `pure_logic` **106 passed** / vitest 4 passed（全量 839）/
+  Playwright **86 passed** / typecheck 0 / Tauri `cargo check` 0 / clippy 0。
+
+### 修复：Tauri 发布链测试覆盖 Rune 三平台作业（2026-12-13）
+
+- `release-workflow.test.ts` 的 `needs: [audit, ci]` 计数由 2 更正为 5（GPUI ×2 + Rune ×3），
+  `[audit, ci, desktop]` 保持 3；此前 Rune 发版链上线后该断言假红。
+
 ### 优化：GPUI 设置卡与跨壳入口（apps/desktop-gpui，2026-12-13）
 
 - **设置卡列结构**：`label_cell` 统一为 20px 图标列 + 标题/说明两行，标题到图标/
