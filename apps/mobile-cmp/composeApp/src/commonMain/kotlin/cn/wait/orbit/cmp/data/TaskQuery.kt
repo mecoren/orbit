@@ -60,6 +60,7 @@ object TaskQuery {
                     else -> !task.done
                 }
             }
+            .filter { options.statusFilter.isEmpty() || it.status in options.statusFilter }
             .filter { options.priorityFilter.isEmpty() || it.priority in options.priorityFilter }
             .filter { options.labelFilter.isEmpty() || it.labelIds.any(options.labelFilter::contains) }
             .filter { options.keyword.isBlank() || it.title.contains(options.keyword, ignoreCase = true) }

@@ -92,3 +92,52 @@ class QueryAndLimitsTest {
         assertTrue(AttachmentLimits.canAdd(1, AttachmentLimits.MAX_BYTES_PER_TASK - 10, 10))
     }
 }
+
+/** 批量写、状态筛选与星期顺延。 */
+class BatchAndRepeatTest {
+
+    private fun repoWithTasks(): Pair<OrbitRepository, List<Long>> {
+        val repo = OrbitRepository(QueryMem())
+        val ids = (1..5).map { repo.createTask(TaskDraft(title = "批量 $it", priority = 1)) }
+        return repo to ids
+    }
+
+    @Test
+    fun batchUpdateAppliesAll() {
+        val (repo, ids) = repoWithTasks()
+        repo.batchUpdate(ids) { it.copy(priority = 5, favorite = true) }
+        ids.forEach { id ->
+            assertEquals(5, repo.task(id)?.priority)
+            assertTrue(repo.task(id)?.favorite == true)
+        }
+        repo.batchPostpone(ids, 20_000)
+        ids.forEach { assertEquals(20_000, repo.task(it)?.dueDate) }
+    }
+
+    @Test
+    fun statusFilterNarrowsResults() {
+        val (repo, ids) = repoWithTasks()
+        repo.setStatus(ids[0], TaskStatus.DOING)
+        repo.setStatus(ids[1], TaskStatus.DONE)
+        val options = cn.wait.orbit.cmp.data.model.TaskListOptions(
+            hideCompleted = false,
+            statusFilter = setOf(TaskStatus.DOING),
+        )
+        val filtered = TaskQuery.filter(
+            repo.activeTasks,
+            cn.wait.orbit.cmp.data.model.TaskListSpec(title = "全部", quickView = QuickView.ALL),
+            options,
+            emptySet(),
+        )
+        assertEquals(listOf(ids[0]), filtered.map { it.id })
+    }
+
+    @Test
+    fun repeatWeekdayPicksNextMatchingDay() {
+        // 2026-12-14 是周一（epochDay 20_733 附近）；周三 = bit2。
+        val monday = java.time.LocalDate.of(2026, 12, 14).toEpochDay().toInt()
+        val next = cn.wait.orbit.cmp.data.nextRepeatDue(monday, repeatDays = 7, repeatWeekdays = 1 shl 2)
+        assertEquals(monday + 2, next)
+        assertEquals(monday + 3, cn.wait.orbit.cmp.data.nextRepeatDue(monday, repeatDays = 3, repeatWeekdays = 0))
+    }
+}

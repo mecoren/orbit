@@ -344,6 +344,22 @@ class OrbitRepository(
         return taskId
     }
 
+    /** 批量写：一次 mutation 落全部选中任务（撤销为单次快照回滚）。 */
+    fun batchUpdate(ids: Collection<Long>, block: (Task) -> Task) {
+        if (ids.isEmpty()) return
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id in ids) block(task).copy(updatedAt = today) else task
+            })
+        }
+    }
+
+    /** 批量顺延到指定日：保留时刻，清掉逾期状态。 */
+    fun batchPostpone(ids: Collection<Long>, toDay: Int) {
+        batchUpdate(ids) { it.copy(dueDate = toDay) }
+    }
+
     fun updateTask(id: Long, activityDetail: String? = null, block: (Task) -> Task) {
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()

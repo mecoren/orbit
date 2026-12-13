@@ -37,9 +37,11 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.QuickParse
+import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.NavModule
-import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
@@ -441,6 +443,108 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 },
                 trailing = null,
             )
+        }
+    }
+}
+
+
+/** 批量操作菜单（多选状态下的「更多」）。 */
+fun showBatchActions(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    ids: Set<Long>,
+    onApplied: () -> Unit,
+) {
+    if (ids.isEmpty()) return
+    overlay.show {
+        val today = todayLocal().epochDay()
+        OrbitSheet(title = "批量操作 · ${ids.size} 项", onDismiss = overlay::dismiss) {
+            OrbitActionRow(OrbitIconName.flag, "设置优先级", onClick = {
+                showPriorityPicker(overlay, 0) { p ->
+                    state.undoable("已更新 ${ids.size} 项优先级") {
+                        state.repo.batchUpdate(ids) { it.copy(priority = p) }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.calendar, "改期", onClick = {
+                showDatePicker(overlay, today, null) { day, time ->
+                    state.undoable("已改期 ${ids.size} 项") {
+                        state.repo.batchUpdate(ids) { it.copy(dueDate = day, dueTime = time) }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.folder, "移动到项目", onClick = {
+                showProjectPicker(state, overlay, null) { pid ->
+                    state.undoable("已移动 ${ids.size} 项") {
+                        state.repo.batchUpdate(ids) { it.copy(projectId = pid) }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.tag, "添加标签", onClick = {
+                showLabelMultiPicker(state, overlay, emptySet()) { picked ->
+                    if (picked.isNotEmpty()) {
+                        state.undoable("已为 ${ids.size} 项添加标签") {
+                            state.repo.batchUpdate(ids) { it.copy(labelIds = (it.labelIds + picked).distinct()) }
+                        }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.checkCircle2, "设置状态", onClick = {
+                val statuses = TaskStatus.entries.toList()
+                showSelectSheet(overlay, "状态", statuses.map { statusLabel(it) }, 0) { index ->
+                    state.undoable("已更新 ${ids.size} 项状态") {
+                        state.repo.batchUpdate(ids) { it.copy(status = statuses[index]) }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.sun, "加入我的一天", onClick = {
+                state.undoable("已加入我的一天") {
+                    state.repo.batchUpdate(ids) { it.copy(myDayDate = today) }
+                }
+                onApplied()
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.star, "收藏", onClick = {
+                state.undoable("已收藏 ${ids.size} 项") {
+                    state.repo.batchUpdate(ids) { it.copy(favorite = true) }
+                }
+                onApplied()
+            }, trailing = null)
+        }
+    }
+}
+
+/** 通用标签多选（批量操作 / 表单共用）。 */
+fun showLabelMultiPicker(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    initial: Set<Long>,
+    onDone: (Set<Long>) -> Unit,
+) {
+    overlay.show {
+        val selected = initial.toMutableSet()
+        OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
+            if (state.repo.labels.isEmpty()) {
+                Text("还没有标签，可在「设置 → 标签管理」新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
+            }
+            state.repo.labels.forEach { label ->
+                OrbitActionRow(
+                    icon = OrbitIconName.tag,
+                    title = label.title,
+                    onClick = { if (label.id in selected) selected -= label.id else selected += label.id },
+                    trailing = if (label.id in selected) "✓" else null,
+                    iconTint = hexColor(label.hexColor),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            OrbitPrimaryButton("应用", onClick = {
+                onDone(selected.toSet())
+                overlay.dismiss()
+            }, modifier = Modifier.fillMaxWidth())
         }
     }
 }

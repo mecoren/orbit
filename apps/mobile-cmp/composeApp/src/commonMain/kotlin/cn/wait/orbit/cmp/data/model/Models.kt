@@ -380,6 +380,7 @@ data class TaskListOptions(
     val sortDirection: SortDirection = SortDirection.ASC,
     val priorityFilter: Set<Int> = emptySet(),
     val labelFilter: Set<Long> = emptySet(),
+    val statusFilter: Set<TaskStatus> = emptySet(),
     val keyword: String = "",
 )
 
