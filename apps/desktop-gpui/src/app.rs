@@ -563,8 +563,14 @@ const PROJECT_COLORS: [&str; 10] = [
     "#6366F1", "#6B7280",
 ];
 
-/// 项目回顾节奏档（天；0 = 关闭）。
-const REVIEW_CHOICES: [(i64, &str); 4] = [(0, "关闭"), (7, "每周"), (14, "每两周"), (30, "每月")];
+/// 项目回顾节奏档（天；0 = 关闭）。五档与 Tauri `REVIEW_INTERVAL_PRESETS` 同集。
+const REVIEW_CHOICES: [(i64, &str); 5] = [
+    (0, "关闭"),
+    (1, "每天"),
+    (7, "每周"),
+    (14, "每两周"),
+    (30, "每月"),
+];
 
 #[derive(Default, Clone)]
 struct StatsData {

@@ -24,9 +24,10 @@ use crate::ui::widgets::{self, ButtonKind};
 const SHEET_WIDTH: f32 = 560.;
 /// 项目行最小高度。
 const REVIEW_ROW_HEIGHT: f32 = 64.;
-/// 周期档位（值, 文案）：0 = 关闭。
-const INTERVALS: [(i64, &str); 5] = [
+/// 周期档位（值, 文案）：0 = 关闭。含「每天」，与项目编辑五档同集（另保留季度档）。
+const INTERVALS: [(i64, &str); 6] = [
     (0, "关闭"),
+    (1, "每天"),
     (7, "每周"),
     (14, "每两周"),
     (30, "每月"),
@@ -473,6 +474,6 @@ mod tests {
     #[test]
     fn interval_choices_cover_common_cadences() {
         let days: Vec<i64> = INTERVALS.iter().map(|(days, _)| *days).collect();
-        assert_eq!(days, vec![0, 7, 14, 30, 90]);
+        assert_eq!(days, vec![0, 1, 7, 14, 30, 90]);
     }
 }
