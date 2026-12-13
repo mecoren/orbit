@@ -1508,3 +1508,93 @@ Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 0；
   该目录不入库（构建产物）。
 - `ScrollBarStyle::fill_viewport` 对 `h_full`/`grow` 定尺容器可用；`scroll_bar_styled`
   只适合内容自撑高。虚拟列表仍不套 wrapper。
+
+## 二十三、R13 审计收口（2026-12-13 18:00 → ）
+
+触发：用户再次要求「全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、功能与发版流程
+全面看齐 Tauri、分阶段提交并交付可投产版本」。本轮由三路只读审计（壳层原语 / Tauri
+功能面 / 性能与登记项）重新定差距，再按「P0 → P1 → 性能 → 原语」逐批落地。
+
+Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 全 0；
+`cargo test --lib` 只增不减（95 → ≥99，×2）；`rune-parity` 退出码 0；
+`audit-unbounded --gate` 0；`bump:check` 0；release 可出帧；20k/50k 首帧与滚动不回归；
+每批独立 commit 并回填文档。
+
+### 23.1 阶段表
+
+| 阶段 | 提交 | 交付 | 验收 |
+| --- | --- | --- | --- |
+| R13-0 基线 | （本批随文档） | 三路审计：壳层 P0 2/P1 7/P2 10；功能 P0 1/P1 5/P2 12；性能 17 项 | check 0（3m58s）/ test 95 / clippy 0 / fmt 0 / parity OK |
+| R13-1 年视图农历 | `1b6f2ae` | 年视图标题农历年名；迷你月历初一蓝杠/春节红杠（12×2，非闰月） | check 0；截图目检 |
+| R13-2 批量条 | `8834146` | 完成/未完成、收藏/取消收藏、改期（今天/明天/下周一/清除，保时刻） | test 96；`due_on_day` 用例 |
+| R13-3 描述预览 | `334d70c` | 详情描述封顶 256 + 块内滚动；停留 0.3–3s（默认 0.8）弹全量浮层；设置开关/延迟落盘 | test 96；截图 |
+| R13-4 同步徽标 | `e17738c` | 同步引擎接 core ProgressSender，标题栏胶囊显示阶段/百分比/取消 | check/clippy/fmt 0 |
+| R13-5 5 秒冷静期 | `87892d8` | DangerConfirm 弹层（倒计时禁用、满 5s 可确认）；恢复/重置云端/升级/孤儿删除接入 | test 96 |
+| R13-6 审计 P0/P1 | `182c621` | 项目回顾周期五档可开；快速添加全局入口；项目删除保护+5s 撤销；字段面双重框修复；搜索/命令面板 modal_trap | test 96 |
+| R13-7 子任务树 | `130b3a1` | DFS 缩进渲染、添加子级/上移一级/转为独立任务/删除；`flatten_subtasks` 用例 | test 97 |
+| R13-8 草稿保护 | `87fc006` | 新建抽屉关闭时相对打开基线判脏，弹「放弃这份草稿？」 | test 97 |
+| R13-9 备份恢复链 | `dff2fbe` | 原生选择备份文件；手输/选择均先预览再确认覆盖 | test 97 |
+| R13-10 性能批 | `72c7d90` | 表格索引 Rc、四象限/时间轴/逾期缓存、统计兜底单遍、project_index/关联 O(1)、看板 group_keys Rc、附件缓存有界 | test 97 |
+| R13-11 自定义主题 | `d8f9742` | 主题列表 CRUD、12 色强调色、浅/深基底、`Palette::with_accent` + kit 双套重建 | test 98 |
+| R13-12 原语对齐 | `74a399e` | 菜单只淡入/关闭即时、分隔 4/4、键帽/开关/勾选/分段/窗控/Toast alert/状态徽标负边距、回收站虚拟拇指 | test 98；截图 |
+
+### 23.2 口径
+
+- **自定义主题**：只覆盖强调色族（accent/selection/on_accent）与亮暗基底；其余层级色
+  仍取 Argus 基线（本壳视觉蓝本是 Argus，不复刻 Tauri 的 5 套预设色板）。`on_accent`
+  按线性亮度 >0.45 选深字，否则白字。主题列表/激活项存 `rune_settings.json`；手动切
+  预设档即退出自定义主题。
+- **5 秒冷静期**：不可逆/覆盖类操作确认钮禁用 5 秒并显示剩余秒数；取消/遮罩/Esc 均
+  不执行。与回收站「5s 延迟删除撤销窗」是两条独立语义（前者防误触，后者可撤销）。
+- **项目删除**：项目下有未完成任务时禁止删除；无任务时 5.1s 撤销窗口内只改 UI，
+  到期才软删项目；撤销重载快照（DB 未动）。
+- **快速添加入口**：列表视图聚焦底部快加框；其余视图与命令面板/托盘/热键统一开新建
+  抽屉（此前是死点击）。
+- **性能缓存键**：表格索引 / 四象限 / 时间轴 / 逾期计数按 `rows_gen`（+今日边界/时间窗）
+  失效；时间轴覆盖 `task_refs`（作用域与工具栏筛选），不跟快捷视图收窄。
+- **备份恢复**：选择/手输路径都先 `peek_backup_preview_from_path` 解密预览，确认
+  （再过 5s 冷静期）才覆盖；不再直接写库。
+- **输入框字段面**：kit `FieldMetrics` 调为 32 高 / px10 / r4，设置页去掉外层自绘框，
+  消除双重内框；focus 仍为 1px 内侧描边（Argus 的底缘 2px 强调线需库内支持，登记）。
+
+### 23.3 R13 登记未做（不静默）
+
+| 项 | 原因/后续 |
+| --- | --- |
+| 菜单行内距/图标/勾选/子菜单箭头精确值（kit 内 12/6、14/14/16 vs Argus 10/10、16/12） | rune-kit 菜单行几何硬编码，需 vendor/上游补丁或 metrics 扩展，单独立项。 |
+| 菜单滚动条 6/10px + 系统自动隐藏 vs Argus 常显 4/6px | 同上，库内 `fit_scroll_bar` 走 kit 样式。 |
+| 全局搜索浮层几何（顶部 84/输入 44/结果行 40/结果区 360/底栏 32） | 当前搜索输入在标题栏、浮层只承载结果；改版需重排搜索入口，单独立项。 |
+| 命令面板分组标题与「最近任务」置顶 | 需按命令分类表补 group 元数据；本轮只补 Dialog/焦点语义。 |
+| 图标一次性 hover 动效（F18 精确曲线） | 仍为持久 `group_scale` 微缩放；需逐控件状态机。 |
+| rail 全项目 / 品牌图标 / 表头 px4 / resize 键盘 | 与 §21.4/§22.4 同口径继续登记（需 Argus 逐行对表或品牌资产）。 |
+| Toast 默认停留统一 5s、Tooltip 跟随指针右下/即时出现、日期选择器时分可键入 | 需改调用点默认值与 help 锚点策略；日期选择器需输入框接管（本轮只对齐配色/动效）。 |
+| 日历右栏/议程右键菜单、活动流字段 diff、附件立即同步、同步历史筛选、选中扫描/ ICS 进度、设置提示音/摘要任意时刻、导出含墓碑开关、新建重复完整编辑器、NLP 时长/重复、托盘首关提示 | 功能审计 P2 长尾，按 §20.4.2 继续排期。 |
+| macOS/Linux 安装 smoke、签名 Release、读屏/高对比度真机 | 宿主边界，不在本机范围。 |
+| `audit-unbounded.mjs` 未覆盖 apps/desktop-rune | 需先给 Rune 侧跨调用容器补齐 bounded 标记再纳管（本轮已给附件缓存加标记/上限）。 |
+
+### 23.4 R13 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0（13.89s；仅既有 `anyhow` 未用依赖 manifest 提示） |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **99 passed / 0 failed**（×2；R12 95 → +4：due_on_day/flatten_subtasks/custom_accent/冷静期兜底） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（双侧 113 项；Tauri 独有 46/白名单 47，Rune 独有 8/白名单 9；create_engine 白名单已随接入移除） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release 构建 | 官方 stable 1.100 + `target/release/orbit-rune.exe` **80,346,112 B**（2026-12-13 22:05，sha256 前 16 `4e82454dd2860f35`） |
+| 20k 首帧 | **113.79 / 61.25 ms**（两次 `--snap --settle`；<=400ms） |
+| 20k 滚动 | 229 帧（50 次滚轮）：p50 1.459 / p95 **13.210** / max 40.331 ms；动画帧 48（p50 11.92 / p95 14.37）、静止帧 180（强制 p95 7.93）；超预算 **1/228**；单跑静止 120 帧 at-rest p95 **0.727 ms** |
+| 50k 首帧 | **225.75 / 201.43 ms**（两次；<=400ms） |
+| 50k 滚动 | 451 帧：p50 0.477 / p95 **10.846** / max 54.422 ms；动画帧 48（p95 13.34）、静止 402（强制 p95 6.21）；超预算 **1/450** |
+| 50k 看板 | 331 帧：p95 4.817 ms、at-rest forced p95 0.583 ms；20k 板动画帧 p95 12.79→**6.96 ms**（缓存后） |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r13-list.png`、`r13-20k-list-1/2.png`、`r13-20k-scroll.png`、`r13-50k-list-1/2.png`、`r13-50k-scroll.png`、`r13-50k-board.png`、`r13-board.png`、`r13-batch.png`、`r13-detail.png`、`r13-settings-appearance.png`、`r13-theme-editor.png` |
+
+**滚动口径说明**：R12 的「滚动 p95 1.299ms」是静止/强制重绘帧口径；本轮按 Rune 工具
+原始输出分列「动画帧（滚轮触发重布局）」与「静止帧」。动画帧 ~10–14ms 与 R5 已登记
+的「2 帧动画 ~9–10ms」同档，且 50k 50 次滚轮仅 1 帧超 16.67ms 预算；静止帧稳定
+0.4–0.7ms。若后续要压动画帧，需对虚拟行文本测量/元素缓存做专项（本轮已把看板分
+组与时间轴/四象限全量扫描移出逐帧路径）。
+
+
