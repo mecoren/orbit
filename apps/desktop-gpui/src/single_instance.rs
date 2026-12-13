@@ -8,6 +8,87 @@
 //!   首个实例监听并置「唤起请求」原子标记，由主线程轮询消费；
 //!   第二个实例连上 socket 发一条 `activate` 后退出。崩溃遗留的 socket
 //!   文件通过「连接失败即删除重建」回收，不需要额外锁文件。
+//!
+//! 首实例健康度：主循环每轮调用 [`heartbeat`]（2s 落盘一次），第二实例启动
+//! 时读心跳；超过 [`HEARTBEAT_STALE_MS`] 说明首实例 UI 线程已卡死，写一条
+//! warn 留痕后再尝试唤起（F-P2-9 的「看门狗/心跳留痕」）。
+
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 首实例心跳落盘周期。
+const HEARTBEAT_INTERVAL_MS: i64 = 2_000;
+/// 首实例卡死判定阈值（UI 主循环 5 个周期未动）。
+pub const HEARTBEAT_STALE_MS: i64 = 15_000;
+
+/// 上次落盘时刻（纪元毫秒，0 = 本进程尚未写过）。
+static LAST_HEARTBEAT_WRITE_MS: AtomicI64 = AtomicI64::new(0);
+
+/// 心跳是否已停滞：纯函数，供第二实例诊断与单测复用。
+///
+/// 未来时间戳（时钟回拨）按「新鲜」处理，不误报卡死。
+pub fn heartbeat_stale(now_ms: i64, heartbeat_ms: i64, threshold_ms: i64) -> bool {
+    now_ms.saturating_sub(heartbeat_ms) > threshold_ms
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn heartbeat_path() -> std::path::PathBuf {
+    crate::service::resolve_data_dir().join("singleton.heartbeat")
+}
+
+/// 首实例主循环心跳：每轮调用，2s 才真正落盘（原子替换，读侧不会读到半截）。
+pub fn heartbeat() {
+    let now = now_ms();
+    let last = LAST_HEARTBEAT_WRITE_MS.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < HEARTBEAT_INTERVAL_MS {
+        return;
+    }
+    if LAST_HEARTBEAT_WRITE_MS
+        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let path = heartbeat_path();
+    let tmp = path.with_extension("tmp");
+    if let Err(error) =
+        std::fs::write(&tmp, now.to_string()).and_then(|()| std::fs::rename(&tmp, &path))
+    {
+        log::warn!("single_instance: 心跳写入失败（{error}）；卡死判定将退化为无心跳提示");
+    }
+}
+
+fn read_heartbeat_ms() -> Option<i64> {
+    std::fs::read_to_string(heartbeat_path())
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// 第二实例退出前记录首实例健康度（app_log.log 留痕，不阻塞唤起）。
+fn log_existing_instance_health() {
+    let now = now_ms();
+    match read_heartbeat_ms() {
+        Some(heartbeat) if heartbeat_stale(now, heartbeat, HEARTBEAT_STALE_MS) => log::warn!(
+            "single_instance: 首实例心跳已停滞 {} ms（阈值 {HEARTBEAT_STALE_MS} ms），可能无响应；仍尝试唤起窗口",
+            now.saturating_sub(heartbeat)
+        ),
+        Some(heartbeat) => log::info!(
+            "single_instance: 首实例心跳 {} ms 前，正常唤起",
+            now.saturating_sub(heartbeat)
+        ),
+        None => log::warn!(
+            "single_instance: 未读到首实例心跳文件（旧版本或写入失败），无法判断健康度；仍尝试唤起窗口"
+        ),
+    }
+}
 
 /// 单实例守卫。进程存活期间一直持有，Drop 时释放互斥量/socket。
 pub struct SingleInstanceGuard {
@@ -37,6 +118,7 @@ pub fn acquire() -> Option<SingleInstanceGuard> {
         }
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             unsafe { CloseHandle(handle) };
+            log_existing_instance_health();
             activate_existing_window();
             return None;
         }
@@ -67,6 +149,8 @@ impl Drop for SingleInstanceGuard {
         if let Some(path) = self.socket_path.take() {
             let _ = std::fs::remove_file(path);
         }
+        // 正常退出清掉心跳：下一次单实例启动不会读到过期时间戳误报卡死。
+        let _ = std::fs::remove_file(heartbeat_path());
     }
 }
 
@@ -151,6 +235,7 @@ mod unix {
                 // 已有实例在监听：发唤起请求后让本进程退出（写失败也退出，
                 // 避免在首实例尚未 accept 时再起一个窗口）。
                 if let Ok(mut stream) = UnixStream::connect(&path) {
+                    super::log_existing_instance_health();
                     let _ = stream.write_all(b"activate");
                     return None;
                 }

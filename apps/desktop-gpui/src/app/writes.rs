@@ -522,7 +522,7 @@ impl OrbitApp {
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| match result {
                 Ok(()) => {
-                    this.edit_project = None;
+                    this.close_project_edit(cx);
                     this.notice = Some("项目已更新".into());
                     this.reload(cx);
                 }
@@ -1492,10 +1492,9 @@ impl OrbitApp {
             match result.unwrap_or_else(|error| Err(error.to_string())) {
                 Ok(()) => {
                     this.update(cx, |this, cx| {
-                        this.comment_target = None;
+                        this.close_comment(cx);
                         this.notice = Some("评论已添加".into());
                         this.reload(cx);
-                        cx.notify();
                     })
                     .ok();
                 }

@@ -10,6 +10,7 @@ use orbit_gpui::kanban_group;
 use orbit_gpui::logic;
 use orbit_gpui::project_tree;
 use orbit_gpui::quick_add;
+use orbit_gpui::single_instance;
 use orbit_gpui::state;
 use orbit_gpui::stats_data;
 use orbit_gpui::theme;
@@ -2057,4 +2058,14 @@ fn next_sync_at_honors_auto_and_interval() {
     assert_eq!(logic::next_sync_at(Some(1_000), 0, true), None);
     assert_eq!(logic::next_sync_at(Some(1_000), 30, false), None);
     assert_eq!(logic::next_sync_at(Some(0), 30, true), None);
+}
+
+#[test]
+fn heartbeat_staleness_respects_threshold_and_clock_skew() {
+    // 阈值内（含等于）视为新鲜；超过阈值判卡死。
+    assert!(!single_instance::heartbeat_stale(10_000, 5_000, 5_000));
+    assert!(single_instance::heartbeat_stale(10_001, 5_000, 5_000));
+    // 时钟回拨/未来时间戳不误报。
+    assert!(!single_instance::heartbeat_stale(5_000, 10_000, 5_000));
+    assert!(!single_instance::heartbeat_stale(0, 0, 5_000));
 }

@@ -428,13 +428,12 @@ pub fn kbd(palette: &Palette, label: impl Into<SharedString>) -> Div {
         }))
 }
 
-/// 方形勾选框：20×20 / 4 圆角 / 2px 描边，与 Tauri 列表行同口径。
+/// 方形勾选框：18×18 / 4 圆角 / 2px 描边（Argus 通用勾选框）。
 ///
-/// 未完成 = 优先级色描边；完成 = 弱化灰实底 + 背景色勾（与移动端
-/// `OrbitCheckbox` 的完成态同语义，不保留待办蓝）。表格视图的复选框
+/// 未完成 = 优先级色描边；完成 = 强调色实底 + 白勾。表格视图的复选框
 /// 必须与这里保持同一尺寸/圆角，否则两个视图切换时行首会跳一下。
 pub fn checkbox(palette: &Palette, done: bool, ring: Hsla) -> Div {
-    checkbox_sized(palette, done, ring, 20.)
+    checkbox_sized(palette, done, ring, 18.)
 }
 
 /// 指定边长的勾选框（Argus 多选清单 18×18 档；勾 12px）。
@@ -449,9 +448,9 @@ pub fn checkbox_sized(palette: &Palette, done: bool, ring: Hsla, size: f32) -> D
 
     if done {
         base = base
-            .border_color(palette.muted)
-            .bg(palette.muted)
-            .text_color(palette.background)
+            .border_color(palette.accent)
+            .bg(palette.accent)
+            .text_color(palette.on_accent)
             .child(glyph(
                 "icons/check.svg",
                 if size >= 20. { 13. } else { 12. },

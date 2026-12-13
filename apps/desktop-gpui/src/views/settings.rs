@@ -353,6 +353,11 @@ pub struct SettingsPage {
     /// 诊断日志目录与实际文件（只读；进入诊断分区后展示）。
     log_dir: PathBuf,
     log_files: Vec<service::LogFile>,
+    /// DEV-only 测试数据播种：忙碌标记与所选规模（release 编译期不出现）。
+    #[cfg(debug_assertions)]
+    dev_seed_busy: bool,
+    #[cfg(debug_assertions)]
+    dev_seed_tasks: i64,
     /// 明文导出是否排除软删墓碑行（默认排除）。
     export_exclude_deleted: bool,
     /// 同步冲突记录（仅本地留档，不随同步）。
@@ -759,6 +764,10 @@ impl SettingsPage {
             unused_selected: HashSet::new(),
             log_dir,
             log_files,
+            #[cfg(debug_assertions)]
+            dev_seed_busy: false,
+            #[cfg(debug_assertions)]
+            dev_seed_tasks: 1_200,
             export_exclude_deleted: true,
             confirm_clean_unused: false,
             pending_unused: None,
@@ -5054,6 +5063,11 @@ impl SettingsPage {
             "诊断",
             "排障用的只读快照：库体积、各同步表活行数、墓碑行数与附件缓存占用。全部在本机计算，不上报。",
         ));
+        // DEV-only：测试数据入口置顶，避免埋在长诊断列表底部（release 不编译）。
+        #[cfg(debug_assertions)]
+        {
+            card = card.child(self.dev_seed_section(p, cx));
+        }
         card = card.child(
             row_frame(p, false)
                 .child(
@@ -5432,6 +5446,151 @@ impl SettingsPage {
             card = card.child(message_line(p, message));
         }
         card.into_any_element()
+    }
+
+    /// DEV-only 测试数据播种区：300 / 1,200 / 5,000 三档 + 清除。
+    ///
+    /// release 构建整段不编译；core 的 `dev_seed_api` 幂等（按 uuid 前缀先清
+    /// 上一批，不碰手工数据），入口只此一处。
+    #[cfg(debug_assertions)]
+    fn dev_seed_section(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        const SCALES: [(i64, &str); 3] = [(300, "300"), (1_200, "1,200"), (5_000, "5,000")];
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_SM))
+            .pt(px(SPACE_MD))
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(section_subtitle(p, "测试数据（仅开发构建）"))
+            .child(
+                div()
+                    .px(px(SPACE_LG))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("一键写入覆盖列表/看板/日历/统计/回收站的示例项目、标签、任务、子任务、提醒、评论与关联；生成前先清上一批，不碰手工数据。"),
+            );
+        let mut scales = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .px(px(SPACE_LG));
+        for (tasks, label) in SCALES {
+            let selected = self.dev_seed_tasks == tasks;
+            let kind = if selected {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            };
+            let mut button = widgets::button(p, format!("dev-seed-scale-{tasks}"), label, kind);
+            if self.dev_seed_busy {
+                button = button.opacity(0.55);
+            } else {
+                button = button.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.dev_seed_tasks = tasks;
+                    cx.notify();
+                }));
+            }
+            scales = scales.child(button);
+        }
+        block = block.child(scales);
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .px(px(SPACE_LG));
+        let mut seed = widgets::button(
+            p,
+            "dev-seed-run",
+            if self.dev_seed_busy {
+                "生成中…"
+            } else {
+                "生成示例数据"
+            },
+            ButtonKind::Primary,
+        );
+        let mut clear = widgets::button(p, "dev-seed-clear", "清除示例数据", ButtonKind::Secondary);
+        if self.dev_seed_busy {
+            seed = seed.opacity(0.55);
+            clear = clear.opacity(0.55);
+        } else {
+            seed = seed.on_click(
+                cx.listener(|this, _: &ClickEvent, _window, cx| this.run_dev_seed(false, cx)),
+            );
+            clear = clear.on_click(
+                cx.listener(|this, _: &ClickEvent, _window, cx| this.run_dev_seed(true, cx)),
+            );
+        }
+        block.child(actions.child(seed).child(clear))
+    }
+
+    /// DEV-only 播种/清除（`clear = true` 只清）。大档位在后台事务里跑，
+    /// 完成后发 `DataChanged` 让宿主重载快照。
+    #[cfg(debug_assertions)]
+    fn run_dev_seed(&mut self, clear: bool, cx: &mut Context<Self>) {
+        if self.dev_seed_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            self.section_message = Some("数据库尚未就绪".into());
+            cx.notify();
+            return;
+        };
+        let tasks = self.dev_seed_tasks;
+        self.dev_seed_busy = true;
+        self.section_message = Some(if clear {
+            "正在清除示例数据…".into()
+        } else {
+            format!("正在写入 {tasks} 条示例任务…（大档位需要一段时间）")
+        });
+        cx.notify();
+        let handle = self.service.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    use orbit_core::api::dev_seed_api;
+                    if clear {
+                        dev_seed_api::clear_demo_data(&pool)
+                            .await
+                            .map(|result| (result.removed.total(), result.elapsed_ms))
+                            .map_err(|error| error.to_string())
+                    } else {
+                        let plan = dev_seed_api::DevSeedPlan { tasks };
+                        dev_seed_api::seed_demo_data(&pool, &plan)
+                            .await
+                            .map(|result| (result.created.total(), result.elapsed_ms))
+                            .map_err(|error| error.to_string())
+                    }
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                this.dev_seed_busy = false;
+                match result {
+                    Ok((rows, elapsed_ms)) => {
+                        this.section_message = Some(if clear {
+                            format!("已清除 {rows} 行示例数据（用时 {elapsed_ms} ms）")
+                        } else {
+                            format!("已写入 {rows} 行示例数据（用时 {elapsed_ms} ms）")
+                        });
+                        cx.emit(SettingsEvent::DataChanged);
+                    }
+                    Err(error) => {
+                        this.section_message = Some(format!(
+                            "{}失败：{error}",
+                            if clear {
+                                "清除测试数据"
+                            } else {
+                                "生成测试数据"
+                            }
+                        ));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 自定义主题区（F22）：卡片网格 + 新增/编辑/删除（删除走行内确认）。

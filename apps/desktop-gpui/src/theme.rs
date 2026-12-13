@@ -893,8 +893,10 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     tokens.colors.secondary = p.control;
     tokens.colors.secondary_foreground = p.ink;
     tokens.colors.muted = p.layer;
-    // Argus：muted-foreground 取 ink-2（不是 ink-3）；占位符由 field 用 faint 单独绘制。
-    tokens.colors.muted_foreground = p.muted;
+    // 输入框占位色：gpui-component 每次都把该 token 投影进 `InputEditorStyle`，
+    // 逐 state 覆写会被下一次渲染冲掉；本壳未接 Argus 的「field 自绘 faint 占位」
+    // 覆盖层（61 处调用点），因此统一取 faint 让库内占位直接落地。
+    tokens.colors.muted_foreground = p.faint;
     tokens.colors.accent = p.hover;
     tokens.colors.accent_foreground = p.ink;
     tokens.colors.destructive = p.danger;

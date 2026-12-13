@@ -786,6 +786,12 @@ pub struct OrbitApp {
     confirm_started: std::time::Instant,
     /// 快捷键帮助面板（`?` 呼出）。
     help_open: bool,
+    /// 帮助面板正在播 167ms 退场。
+    help_leaving: bool,
+    /// 评论弹层正在播 167ms 退场。
+    comment_leaving: bool,
+    /// 项目编辑弹层正在播 167ms 退场。
+    edit_project_leaving: bool,
     notice: Option<SharedString>,
     /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
     search_seq: u64,
@@ -1367,6 +1373,9 @@ impl OrbitApp {
             confirm_was_open: false,
             confirm_started: std::time::Instant::now(),
             help_open: false,
+            help_leaving: false,
+            comment_leaving: false,
+            edit_project_leaving: false,
             notice: None,
             search_seq: 0,
             toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
@@ -1620,6 +1629,8 @@ impl OrbitApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(wait))
                     .await;
+                // 首实例心跳：UI 主循环停摆（卡死/死锁）时心跳随之停走。
+                crate::single_instance::heartbeat();
                 if crate::hotkey::take_request() {
                     this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
                         .ok();
@@ -3737,8 +3748,71 @@ impl OrbitApp {
     }
 
     fn close_comment(&mut self, cx: &mut Context<Self>) {
-        self.comment_target = None;
+        if self.comment_target.is_none() || self.comment_leaving {
+            return;
+        }
+        self.comment_leaving = true;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.comment_leaving {
+                    this.comment_target = None;
+                    this.comment_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 关闭快捷键帮助：先播退场再卸载（与确认弹层同口径）。
+    fn close_help(&mut self, cx: &mut Context<Self>) {
+        if !self.help_open || self.help_leaving {
+            return;
+        }
+        self.help_leaving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.help_leaving {
+                    this.help_open = false;
+                    this.help_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 关闭项目编辑弹层：先播退场再卸载（保存成功也走这里）。
+    fn close_project_edit(&mut self, cx: &mut Context<Self>) {
+        if self.edit_project.is_none() || self.edit_project_leaving {
+            return;
+        }
+        self.edit_project_leaving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.edit_project_leaving {
+                    this.edit_project = None;
+                    this.edit_project_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // ───────────────────────────── 偏好 ─────────────────────────────
@@ -4404,8 +4478,7 @@ impl Render for OrbitApp {
                     }
                 }
                 if this.help_open && key == "escape" {
-                    this.help_open = false;
-                    cx.notify();
+                    this.close_help(cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -4481,13 +4554,15 @@ impl Render for OrbitApp {
                     if this.text_field_focused(window, cx) {
                         return;
                     }
-                    this.help_open = !this.help_open;
                     if this.help_open {
+                        this.close_help(cx);
+                    } else {
+                        this.help_open = true;
                         // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
                         // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。
                         window.focus(&this.overlay_focus, cx);
+                        cx.notify();
                     }
-                    cx.notify();
                     cx.stop_propagation();
                 } else if key == "escape" {
                     // 页内瞬态弹层统一由根层兜底：焦点不在弹层内（如刚点开
@@ -4505,8 +4580,7 @@ impl Render for OrbitApp {
                     } else if this.comment_target.is_some() {
                         this.close_comment(cx);
                     } else if this.edit_project.is_some() {
-                        this.edit_project = None;
-                        cx.notify();
+                        this.close_project_edit(cx);
                     } else if weekly.as_ref().is_some_and(|view| view.read(cx).is_open()) {
                         weekly.unwrap().update(cx, |view, cx| view.close(cx));
                     } else if plan_day
