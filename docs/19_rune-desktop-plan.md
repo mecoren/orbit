@@ -1757,7 +1757,8 @@ Oracle（逐条举证）：
 | --- | --- | --- |
 | R15-1 NLP v2 | `c95815a` | 新增 `src/quick_input.rs`（Tauri 解析器逐条移植，含时长/重复/时刻守卫）；共享向量 54 条全过；快速添加 chip 与落库接通 `duration_minutes`/`repeat_*`；`RepeatDraft`/`RepeatColumns` 纯函数（修复 UI 六档直写 core 模式导致「工作日」落成月重复的错位） |
 | R15-2 新建重复编辑器 | `974f820` | 新建抽屉接入与详情同源的完整编辑器（`repeat_target` 分流、`create-` 键前缀）；提交走 `columns()` 八列（结束条件/按完成日/月第 N 个周X）；详情行摘要改完整口径；新增抽屉展开/收敛测试 |
-| R15-3 图标动效 | （本批） | 新增 `src/icon_motion.rs`（Argus Motion/Pose/时长/曲线逐字移植 + 矩阵合成）；标题栏五个工具栏图标 hover 播一次（`anim_t` 起点 + poll 续帧，结束即停）；无播放零动画层；纯函数与生命周期测试 |
+| R15-3 图标动效 | `0aed2ca` | 新增 `src/icon_motion.rs`（Argus Motion/Pose/时长/曲线逐字移植 + 矩阵合成）；标题栏五个工具栏图标 hover 播一次（`anim_t` 起点 + poll 续帧，结束即停）；无播放零动画层；纯函数与生命周期测试 |
+| R15-5 UI 收口 | （本批） | 新建抽屉表单区独立滚动（头部/底栏固定）：重复编辑器展开后底部「取消/创建」仍可达；快加候选按快照解析 id 与编辑器互斥用例 |
 
 ### 25.4 R15-4 上游追新（登记，阻塞）
 
@@ -1770,5 +1771,20 @@ Oracle（逐条举证）：
 
 ### 25.5 R15 终验证据
 
-（构建与性能复采完成后回填。）
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0 |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **120 passed / 0 failed ×2**（R14 105 → +15：NLP 向量 3 + 重复草稿/抽屉 4 + 图标动效 6 + 快加候选/边界 2） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（双侧 117 项；Tauri 独有 44/白名单 44，Rune 独有 9/白名单 9；流程 21 项全 ok） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0（`icon_plays` 已标 bounded 512） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release 构建 | 官方 rustc 1.100.0 + `target-official/release/orbit-rune.exe` **82,671,104 B**（2026-12-14 06:02，sha256 前 16 `d335ed23f97bd0b1`；`OPENSSL_NO_VENDOR=1` + 复用 install + repo 内 TEMP，全量 9m09s、增量 2m07s） |
+| 20k 首帧 | **156.60 / 135.38 ms**（两次 `--settle`；≤400ms） |
+| 20k 滚动 | 140 帧（50 次滚轮）：p50 **0.024 ms**、p95 **0.357 ms**；at-rest forced p50 0.024 / p95 **0.126 ms**；超预算 1/139（首帧启动 101.7ms） |
+| 50k 首帧 | 冷 I/O 首跑 **763.04 ms**（页缓存冷，与 R14 同口径）；暖机 **352.06 / 347.15 ms**（≤400ms） |
+| 50k 滚动 | 140 帧：p50 **0.023 ms**、p95 **0.103 ms**；at-rest forced p50 0.023 / p95 **0.085 ms**；超预算 1/139（首帧 18.78ms） |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r15-list.png`、`r15-create-repeat.png`（每月第 N 个周X + 按完成日 + 按次数，底栏固定可见）、`r15-quick-nlp.png`（明天/时长 30m/每周五 chips）、`r15-20k-1/2/scroll.png`、`r15-50k-1/2/3/scroll.png` |
+
 

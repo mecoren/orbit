@@ -1367,24 +1367,21 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         );
     }
 
-    let card = col()
-        .key("create-drawer-card")
-        .w(560.0)
-        .h_full()
-        .padding(SPACE_XXL)
-        .gap(SPACE_LG)
+    let header = row()
+        .gap(SPACE_MD)
+        .center_y()
         .child(
-            row()
-                .gap(SPACE_MD)
-                .center_y()
-                .child(
-                    text("新建任务")
-                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
-                        .color(p.ink),
-                )
-                .child(el().grow(1.0))
-                .child(widgets::kbd(p, "Esc")),
+            text("新建任务")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
         )
+        .child(el().grow(1.0))
+        .child(widgets::kbd(p, "Esc"));
+    // 表单区独立滚动：重复编辑器展开后内容超窗高，底部「创建」必须仍可达。
+    let body = col()
+        .key("create-body")
+        .w_full()
+        .gap(SPACE_LG)
         .child(
             TextInput::new(&s.create_title)
                 .placeholder("任务标题")
@@ -1606,19 +1603,26 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .on_edit(|s: &mut State| &mut s.create_subtasks)
                 .build(kit)
                 .key("create-subtasks"),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(SPACE_MD)
-                .justify_end()
-                .child(action_button(p, "create-cancel", "取消", false, |s| {
-                    s.close_create()
-                }))
-                .child(action_button(p, "create-submit", "创建", true, |s| {
-                    s.submit_create()
-                })),
         );
+    let footer = row()
+        .w_full()
+        .gap(SPACE_MD)
+        .justify_end()
+        .child(action_button(p, "create-cancel", "取消", false, |s| {
+            s.close_create()
+        }))
+        .child(action_button(p, "create-submit", "创建", true, |s| {
+            s.submit_create()
+        }));
+    let card = col()
+        .key("create-drawer-card")
+        .w(560.0)
+        .h_full()
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(header)
+        .child(widgets::scroll_with_bar(p, body).grow(1.0).min_h(0.0))
+        .child(footer);
     drawer_root(p, "create-drawer", State::close_create, card)
 }
 

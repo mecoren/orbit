@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### Rune 桌面壳 R15-5：新建抽屉滚动与终验收口（apps/desktop-rune，2026-12-14）
+
+- 新建抽屉表单区改独立滚动（标题/底栏固定）：重复编辑器展开后内容超窗高时，
+  底部「取消 / 创建」仍固定可见可点；不再出现展开编辑器就够不到提交的问题。
+- 终验：check/clippy/fmt 0；120 tests ×2；`rune-parity` OK；`audit-unbounded` 0；
+  release 82,671,104 B（官方 rustc 1.100.0）；20k 首帧 156/135ms、滚动 p95
+  0.357ms；50k 暖机 352/347ms、滚动 p95 0.103ms（冷 I/O 763ms 单列）。
+
 ### Rune 桌面壳 R15-3：图标一次性 hover 动效（apps/desktop-rune，2026-12-14）
 
 - 移植 Argus `icon_motion`：转动/摆动/位移/鼓一下/眨动五种动作，时长与贝塞尔
