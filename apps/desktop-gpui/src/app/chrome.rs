@@ -348,7 +348,7 @@ impl OrbitApp {
                 .collect();
             let views = cx.entity().downgrade();
             trailing.push(
-                crate::ui::segmented::segments(
+                crate::ui::segmented::segments_at_epoch(
                     &p,
                     "view-modes",
                     &segments,
@@ -358,6 +358,7 @@ impl OrbitApp {
                             .update(cx, |this, cx| this.set_view_mode(mode, cx))
                             .ok();
                     },
+                    self.page_seq,
                     window,
                     cx,
                 )
