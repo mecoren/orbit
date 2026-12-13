@@ -1446,3 +1446,65 @@ Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 0；
   `purge_todo_task`。与 Tauri `trash-page.tsx` 的 5s 口径一致。
 - 最近任务排序用 core 行的 `updated_at`；不新增只读聚合、不进同步白名单。
 - 上级候选排除集合按 `parent_uuid` 链向下遍历，纯函数放 `logic.rs` 并测环。
+
+### 22.3 R12 实现记录
+
+- **R12-1 全站滚动条**：新增 `ui/widgets.rs` 的 `scroll_with_bar` / `ScrollWithBar`
+  （`ScrollBarStyle::fill_viewport`，10px 透明槽 + 4px 拇指、hover 6px、最短 17px、
+  常显）。接入 25 处父级定尺滚动容器：设置页/关于页/详情/看板列/四象限/日历
+  （月格、周列、周 chips、右栏、年视图）/回顾（周回顾、规划今天、分诊项目）/统计/
+  命令面板/搜索/侧栏/标签管理/筛选器/项目回顾/CSV 预览/批量标签。虚拟列表
+  （清单/表格）保留 `on_visible_rows` 自绘拇指；rune-kit wrapper 不套 `virtual_rows`。
+- **R12-2 统计与命令面板**：`logic::weekday_counts`（本地时区周一..周日七档）与
+  `logic::recent_tasks`（过滤软删/空标题、`updated_at` 降序、稳定并列）纯函数；
+  统计页新增「星期分布（已完成）」卡（core `by_weekday`，首帧按快照桶一次并按
+  `rows_gen` 缓存）；命令面板新增 `PaletteHit` 与 `palette_recent`（打开时快照 5 条），
+  底部「最近任务」组，回车/点击回待办页并打开详情。
+- **R12-3 空态与设置**：清单空态补「新建任务」主色按钮；关于页应用信息补「技术栈」
+  （Rune + Rune Kit / orbit-core）；设置侧栏「冲突记录」在未处理冲突 > 0 时显示计数
+  胶囊（行标签 `grow` 右对齐）；快捷键手册把 `Ctrl+K` 文案改为「全局搜索」。
+- **R12-4 回收站撤销**：新增 `PendingPurge`（ids + 代次）与 `PURGE_UNDO_SECONDS=5`；
+  彻底删除/清空改为乐观摘行 + toast「撤销」；`Msg::PurgeDeadline` 由 tokio 定时器
+  在 5.1s 后回送，代次匹配才 `service::purge_ids` 物理删除；撤销只重载回收站、
+  不写库。退出进程会放弃未到期删除（数据仍在回收站，不会误删）。
+- **R12-5 上级候选**：`logic::parent_folder_candidates` 排除自身与全部后代（存量环
+  兜底），显示名带祖先路径（"父 / 子"）；项目编辑器与父级菜单共用同一份候选。
+- **视觉小项**：开关拇指关闭态 hover 12→14（`hover_group` + `group_scale`，开启态
+  维持 17×14）；Toast 宽度 `380.min(viewport-40)`；详情面板拖拽上限取窗口 45%
+  （下限 280、绝对上限 560）。
+
+### 22.4 R12 登记未做（不静默）
+
+| 项 | 原因/后续 |
+| --- | --- |
+| 表头 px4 / 菜单描边二次 alpha / control_edge 余数公式 / rail 全项目 / status 徽标负边距 / 品牌图标 | 需与 Argus 源码逐行对表后统一改，避免单点漂移（§21.4 原口径不变）。 |
+| 图标一次性动效（F18 精确曲线） | 现有 `group_scale` 持久微缩放；逐图标一次性曲线需逐控件状态。 |
+| 同步徽标阶段文案/进度/取消 | R-02 入口与一键同步已做；阶段事件流接线属长尾（rune-parity 已登记）。 |
+| resize 键盘操作 / macOS-Linux 安装 smoke | 系统 Alt+Space 可用；本机仅 Windows。 |
+| 功能 P2 剩余 | 自定义主题、描述悬浮预览、批量条扩展、5 秒冷静期、年视图农历（§20.4.2 原口径）。 |
+
+### 22.5 R12 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0（本机 1.99.1 工具链；仅既有 `anyhow` 未用依赖 manifest 提示） |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **95 passed / 0 failed**（R11 88 → +7；×2 复跑） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（功能 112 项、流程 20 项全 ok） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release 构建 | 本机 1.99.1 工具链缺 cargo/rustc 主体，改用官方 stable 1.100 全量构建：`target-official/release/orbit-rune.exe` **80,159,232 B**（2026-12-13 17:26）。CI/release.yml 仍按仓库锁版工具链构建。 |
+| 20k 首帧 | **109.21 / 50.89 ms**（853 instances；≤400ms） |
+| 50k 首帧 | 冷启 **805.83 ms**（页缓存冷 I/O）/ 暖机 **297.49 ms**（859 instances；≤400ms） |
+| 50k 滚动 | 217 帧（50 次滚轮）：p50 **0.673 ms**、p95 **1.299 ms**、max 29.113 ms；over budget **1/216**（首个启动帧）；at-rest forced p95 1.295 ms |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r12-list.png`、`r12-empty.png`（空态新建）、`r12-palette-recent.png`（最近任务）、`r12-stats.png`（星期分布卡）、`r12-detail.png`（详情滚动条，右缘 4px 拇指）、`r12-settings-sync.png`/`r12-settings-scroll.png`（设置滚动）、`r12-calendar.png`、`r12-about.png`、`r12-20k-*.png`、`r12-50k-*.png`、`r12-50k-scroll.png` |
+
+### 22.6 备注
+
+- 本机 `cargo`（huacnlee/cargo fork）自带 target 缓存，**release 产物不随源文件变化刷新**
+  （同一二进制连跑多次 `build` 2.7s 命中旧缓存）；logical check/test/clippy 仍按 1.99.1
+  执行。最终 release/截图/性能改用官方 stable cargo + 独立 `target-official` 全量构建，
+  该目录不入库（构建产物）。
+- `ScrollBarStyle::fill_viewport` 对 `h_full`/`grow` 定尺容器可用；`scroll_bar_styled`
+  只适合内容自撑高。虚拟列表仍不套 wrapper。
