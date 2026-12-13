@@ -79,6 +79,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val settings = state.repo.settings
     val scope = rememberCoroutineScope()
     val holidayService = remember { HolidayService() }
+    var bioTick by remember { mutableStateOf(0) }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "设置", subtitle = "循迹 · 本地优先")
         LazyColumn(
@@ -118,6 +119,38 @@ fun SettingsScreen(state: OrbitAppState) {
                         )
                         if (state.repo.encrypted) {
                             OrbitDivider(Modifier.padding(start = 48.dp))
+                            val bioOn = remember(bioTick) {
+                                cn.wait.orbit.cmp.core.platform.BiometricVault.isEnabled()
+                            }
+                            if (cn.wait.orbit.cmp.core.platform.BiometricVault.hardwareAvailable) {
+                                OrbitActionRow(
+                                    OrbitIconName.checkCircle2,
+                                    "指纹解锁",
+                                    subtitle = if (bioOn) "已开启 · 启动时可用指纹代替主密码" else "使用系统指纹快速解锁",
+                                    onClick = {
+                                        if (bioOn) {
+                                            showConfirm(overlay, "关闭指纹解锁", "关闭后启动时只能输入主密码。", "关闭", true) {
+                                                cn.wait.orbit.cmp.core.platform.BiometricVault.disable()
+                                                bioTick += 1
+                                                state.showToast("已关闭指纹解锁")
+                                            }
+                                        } else {
+                                            showTextInputSheet(overlay, "开启指纹解锁", "", "主密码", password = true) { password ->
+                                                if (!state.repo.verifyPassword(password)) {
+                                                    state.showToast("主密码错误")
+                                                } else if (cn.wait.orbit.cmp.core.platform.BiometricVault.enable(password)) {
+                                                    bioTick += 1
+                                                    state.showToast("已开启指纹解锁")
+                                                } else {
+                                                    state.showToast("此设备不支持指纹")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    trailing = if (bioOn) "已开启" else "开启",
+                                )
+                                OrbitDivider(Modifier.padding(start = 48.dp))
+                            }
                             OrbitActionRow(
                                 OrbitIconName.x,
                                 "关闭本机加密",
@@ -959,6 +992,9 @@ private fun showMasterPasswordSheet(
                             busy = false
                             result.onSuccess { ok ->
                                 if (ok) {
+                                    if (mode != PasswordMode.ENABLE) {
+                                        cn.wait.orbit.cmp.core.platform.BiometricVault.disable()
+                                    }
                                     overlay.dismiss()
                                     state.showToast(
                                         when (mode) {

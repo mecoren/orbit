@@ -5,6 +5,8 @@ import android.content.Context
 /** Application context 由 MainActivity 在 setContent 之前注入。 */
 object AndroidAppContext {
     lateinit var context: Context
+    /** 当前 Activity（BiometricPrompt 需要 FragmentActivity）；无界面场景为 null。 */
+    var activity: androidx.fragment.app.FragmentActivity? = null
     fun isInitialized(): Boolean = this::context.isInitialized
 }
 

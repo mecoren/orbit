@@ -23,6 +23,7 @@
 | S3 / 阿里云 OSS 同步 | ✅ | SigV4 单文件同步（AWS 官方向量校验）；OSS `*.aliyuncs.com` 自动 service=oss，AWS/OSS virtual-host、自建 path-style；STS 会话令牌支持 |
 | 自动备份 | ✅ | 六档频率（时/日/周/月/年）进程内 60s tick + 下次打开补做；加密库写主密码可解信封，保留最新 10 份或仅 1 份；列表可恢复 |
 | 日历周档 / 议程 | ✅ | 月历/周/议程三档；周档单周条 + 本周按日分组（周位移翻页），议程整月按日分组；空日不生成组 |
+| 生物识别解锁 | ✅ Android | BiometricPrompt 闸门 + Android Keystore AES-GCM 保存主密码；启动门「指纹解锁」、设置页开启/关闭、改密/关密自动清理；真机指纹待人工验收 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
@@ -41,8 +42,8 @@
 | --- | --- | --- |
 | 自动备份调度 | ⛔ | 仅手动导出/同步 |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
-| iOS 文件选择 / 提醒调度 / 自动备份 | ⛔ | `PlatformFileIO` / `ReminderPlatform` / `BackupStore` iOS 为空实现 |
-| 生物识别解锁 | ⛔ | 仅主密码 |
+| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | `PlatformFileIO` / `ReminderPlatform` / `BackupStore` / `BiometricVault` iOS 为空实现 |
+| 生物识别解锁（非 Android） | ⛔ | 桌面/iOS 端口恒不可用（iOS Face ID 未接） |
 | 日历时间轴档 | ⛔ | 24h 时段轴、1/3/7/14 天跨度与拖拽改期未实现 |
 | 附件云端分片 / 孤儿 GC | ⛔ | 附件随 JSON 全量同步 |
 

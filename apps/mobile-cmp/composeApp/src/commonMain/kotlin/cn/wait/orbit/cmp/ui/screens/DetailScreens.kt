@@ -29,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.io.createPlatformFileIO
+import cn.wait.orbit.cmp.core.io.decodeImageBitmap
 import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dueDateText
@@ -75,7 +75,6 @@ import cn.wait.orbit.cmp.ui.sheets.showReminderPicker
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
-import org.jetbrains.skia.Image as SkiaImage
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 任务详情：标题、信息、描述、标签、子任务、提醒、评论、活动。 */
@@ -439,9 +438,7 @@ private fun AttachmentThumb(attachment: Attachment) {
     val isImage = attachment.mimeType.startsWith("image/")
     val bitmap = if (isImage && attachment.size <= 1_000_000) {
         remember(attachment.id) {
-            runCatching {
-                SkiaImage.makeFromEncoded(attachment.dataBase64.unb64()).toComposeImageBitmap()
-            }.getOrNull()
+            decodeImageBitmap(attachment.dataBase64.unb64())
         }
     } else {
         null
@@ -470,11 +467,9 @@ private fun AttachmentThumb(attachment: Attachment) {
 private fun AttachmentPreviewOverlay(attachment: Attachment, onDismiss: () -> Unit) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val bitmap = remember(attachment.id) {
-        runCatching {
-            SkiaImage.makeFromEncoded(attachment.dataBase64.unb64()).toComposeImageBitmap()
-        }.getOrNull()
-    }
+        val bitmap = remember(attachment.id) {
+            decodeImageBitmap(attachment.dataBase64.unb64())
+        }
     Box(
         modifier = Modifier
             .fillMaxSize()

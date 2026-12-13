@@ -31,6 +31,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
 import cn.wait.orbit.cmp.data.model.ThemeMode
+import cn.wait.orbit.cmp.core.platform.BiometricVault
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
 import cn.wait.orbit.cmp.navigation.PendingNavigation
@@ -40,6 +41,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitOverlayHost
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
+import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.OrbitToastHost
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.shell.HomeShell
@@ -72,7 +74,29 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
     val plainRepo = remember(storage, encrypted) {
         if (encrypted) null else runCatching { OrbitRepository(storage) }.getOrNull()
     }
+    val bioEnabled = remember(encrypted) { encrypted && BiometricVault.isEnabled() }
     val active = unlockedRepo ?: plainRepo
+
+    val submit: (String) -> Unit = { password ->
+        if (password.isNotBlank() && !busy) {
+            busy = true
+            error = null
+            scope.launch {
+                val result = withContext(Dispatchers.Default) {
+                    runCatching { OrbitRepository(storage, password) }
+                }
+                busy = false
+                result.onSuccess { unlockedRepo = it }
+                    .onFailure {
+                        error = if (it is cn.wait.orbit.cmp.data.WrongPasswordException) {
+                            "主密码错误，请重试"
+                        } else {
+                            it.message ?: "解锁失败"
+                        }
+                    }
+            }
+        }
+    }
 
     if (active != null) {
         OrbitRoot(active)
@@ -81,23 +105,13 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
             UnlockGate(
                 busy = busy,
                 error = error,
-                onSubmit = { password ->
-                    if (password.isNotBlank() && !busy) {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            val result = withContext(Dispatchers.Default) {
-                                runCatching { OrbitRepository(storage, password) }
-                            }
-                            busy = false
-                            result.onSuccess { unlockedRepo = it }
-                                .onFailure {
-                                    error = if (it is cn.wait.orbit.cmp.data.WrongPasswordException) {
-                                        "主密码错误，请重试"
-                                    } else {
-                                        it.message ?: "解锁失败"
-                                    }
-                                }
+                biometricEnabled = bioEnabled,
+                onSubmit = submit,
+                onBiometric = {
+                    BiometricVault.authenticate { ok ->
+                        if (ok) {
+                            val stored = BiometricVault.password()
+                            if (stored != null) submit(stored) else error = "指纹密钥已失效，请用主密码"
                         }
                     }
                 },
@@ -215,7 +229,13 @@ private fun OrbitRoot(repo: OrbitRepository) {
 }
 
 @Composable
-private fun UnlockGate(busy: Boolean, error: String?, onSubmit: (String) -> Unit) {
+private fun UnlockGate(
+    busy: Boolean,
+    error: String?,
+    biometricEnabled: Boolean,
+    onSubmit: (String) -> Unit,
+    onBiometric: () -> Unit,
+) {
     val colors = OrbitTheme.colors
     var password by remember { mutableStateOf("") }
     Column(
@@ -257,5 +277,13 @@ private fun UnlockGate(busy: Boolean, error: String?, onSubmit: (String) -> Unit
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy && password.isNotBlank(),
         )
+        if (biometricEnabled) {
+            Spacer(Modifier.height(10.dp))
+            OrbitTonalButton(
+                "指纹解锁",
+                onClick = onBiometric,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

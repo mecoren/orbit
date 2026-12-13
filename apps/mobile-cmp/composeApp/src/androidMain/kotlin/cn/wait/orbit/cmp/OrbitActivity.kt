@@ -17,7 +17,7 @@ import cn.wait.orbit.cmp.data.AndroidAppContext
  * Android 承载 Activity（在共享库内，便于 androidApp 用 Java 一行继承）。
  * androidApp 只保留 manifest/资源/签名，不参与 Kotlin/Compose 编译。
  */
-open class OrbitActivity : ComponentActivity() {
+open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
     private lateinit var exportLauncher: ActivityResultLauncher<String>
     private lateinit var importLauncher: ActivityResultLauncher<Array<String>>
 
@@ -25,6 +25,7 @@ open class OrbitActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AndroidAppContext.context = applicationContext
+        AndroidAppContext.activity = this
         exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
             AndroidFileIO.onExportResult(it)
         }
