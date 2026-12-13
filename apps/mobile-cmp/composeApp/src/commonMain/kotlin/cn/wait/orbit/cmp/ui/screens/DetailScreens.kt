@@ -643,6 +643,7 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
 @Composable
 fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
     val colors = OrbitTheme.colors
+    val overlay = LocalOverlay.current
     val due = state.repo.projectsDueForReview()
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
@@ -692,9 +693,14 @@ fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
                                 state.showToast("已记录回顾")
                             })
                             OrbitChip("开始回顾", false, onClick = {
-                                state.openTaskList(
-                                    cn.wait.orbit.cmp.data.model.TaskListSpec(title = project.title, projectId = project.id),
-                                )
+                                overlay.show {
+                                    cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(
+                                        state = state,
+                                        overlay = overlay,
+                                        projectId = project.id,
+                                        onFinished = { state.repo.markProjectReviewed(project.id) },
+                                    )
+                                }
                             })
                         }
                     }

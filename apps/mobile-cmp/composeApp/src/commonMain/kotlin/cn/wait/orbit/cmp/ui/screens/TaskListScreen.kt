@@ -490,6 +490,14 @@ private fun showListMenu(
                 trailing = null,
             )
             OrbitActionRow(
+                icon = OrbitIconName.calendarCheck,
+                title = "周回顾",
+                onClick = {
+                    overlay.show { cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(state, overlay) }
+                },
+                trailing = null,
+            )
+            OrbitActionRow(
                 icon = OrbitIconName.filter,
                 title = "保存为筛选器",
                 onClick = {

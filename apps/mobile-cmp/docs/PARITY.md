@@ -18,6 +18,7 @@
 | 通知历史 | ✅ | 本地轨迹表（到期/推迟/完成/跳过）+ 类型筛选/分页（50→200）/清空 + 提醒总开关；Android 广播先写 SharedPreferences，启动或进页导入仓库；轨迹不进云同步（对齐 Flutter notification_log 本地表） |
 | 今日横向 TodayStrip | ✅ | 40dp 固定条：今日已达成 N 项 + 今日已排/预算（超载/偏紧分档）+ 每日容量编辑；三空自隐藏；今天与各任务列表均挂载 |
 | 保存筛选器绝对日期 | ✅ | 截止区间左闭右开（due_from / due_until）+ 创建/完成下限；表单内联月历选日、区间与「N 天内」互斥 |
+| 周回顾向导 | ✅ | 三步（逾期/无日期/停滞，可重叠）+ 行内今天/明天/下周/动一动/跳过 + 逾期整组顺延；列表 ⋮ 与回顾中心「开始回顾」双入口 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
@@ -40,7 +41,6 @@
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 | ⛔ | `PlatformFileIO` / `ReminderPlatform` iOS 为空实现 |
 | 生物识别解锁 | ⛔ | 仅主密码 |
-| 周回顾向导 | 🟡 | 回顾中心有到期列表与「稍后一周/已回顾」；缺三步向导（逾期/无日期/停滞） |
 | 日历周档 / 议程 / 时间轴 | ⛔ | 目前为月视图 + 选中日列表 |
 | 附件云端分片 / 孤儿 GC | ⛔ | 附件随 JSON 全量同步 |
 
@@ -75,7 +75,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 48/48
+./gradlew :composeApp:desktopTest        # 51/51
 ./gradlew :androidApp:assembleDebug      # APK 15MB
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check
