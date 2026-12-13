@@ -54,10 +54,11 @@ describe("发布流水线 latest.json 合成", () => {
     expect(workflow).toMatch(/uses: \.\/\.github\/workflows\/ci\.yml/);
     expect(workflow).toContain("secrets: inherit");
     // desktop / android 两个构建作业等 CI 与 audit 全绿；
-    // 三个 GPUI 平台作业另等 desktop——GPUI 资产直接 `gh release upload`，
+    // GPUI 三平台作业另等 desktop——GPUI 资产直接 `gh release upload`，
     // Release 由 desktop 的 tauri-action 创建，不等会命中不存在的 Release（404）。
+    // Rune 三平台按同一口径：rune-windows/macos/linux 等 audit+ci（Rune 自带安装包作业）。
     const needs = [...workflow.matchAll(/^    needs: \[audit, ci\]$/gm)];
-    expect(needs).toHaveLength(2);
+    expect(needs).toHaveLength(5);
     const desktopNeeds = [...workflow.matchAll(/^    needs: \[audit, ci, desktop\]$/gm)];
     expect(desktopNeeds).toHaveLength(3);
   });
