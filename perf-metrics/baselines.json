@@ -101,20 +101,42 @@
     "measuredAt": "2026-10-23"
   },
   "gpui": {
-    "$comment": "GPUI 壳（apps/desktop-gpui）真机探针口径；由 scripts/perf-probe.ps1 -JsonOut 产出，本地 --record 回写 measured。不进 growth-curve CI（Windows 交互桌面依赖）。",
+    "$comment": "GPUI 壳（apps/desktop-gpui）真机探针口径；由 apps/desktop-gpui/scripts/perf-probe.ps1 产出 target/tmp/perf-orbit.json，人工/后续 --record 回写 measured。不进 growth-curve CI（Windows 交互桌面依赖）。",
     "thresholds": {
-      "startupMs_20k": 1200,
-      "startupMs_50k": 1500,
+      "startupMs_20k": 500,
+      "startupMs_50k": 600,
       "idleCpuPct": 1.0,
-      "rssMB_hidden": 140,
-      "renderUs_p95": 16.0
+      "rssMB_hidden": 120,
+      "renderUs_p95": 2.0,
+      "renderUs_p95_100k": 2.0,
+      "wsMB_20k": 110,
+      "wsMB_50k": 150,
+      "wsMB_100k": 180,
+      "wakeMs": 100,
+      "exeMB": 70,
+      "installerMB": 20
     },
+    "$thresholdsRationale": "与 18ac §0 C-O8 同口径收紧：20k 首帧 ≤500ms（终验 275）、50k ≤600ms（312.5）、p95 ≤2ms（0.4–0.79）、20k WS ≤110MB（92.8）、隐藏 ≤120MB（91.8）、唤醒 ≤100ms（46）。原 1200/1500/16 过于宽松，会把 1s 级回归读成通过；100k 的 WS/p95 是 2026-12-13 新增门槛，对应 18ab §3.3 的 100k 证据。",
     "targets": {
       "startupMs_20k_warm": 600,
       "rssMB_hidden": 100,
       "wakeMs": 100
     },
-    "measured": {},
-    "measuredAt": null
+    "measured": {
+      "startupMs_20k": 275,
+      "startupMs_50k": 312.5,
+      "idleCpuPct": 0.32,
+      "rssMB_hidden": 91.8,
+      "renderUs_p95": 0.53,
+      "wsMB_20k": 92.8,
+      "wsMB_50k": 119.2,
+      "wsMB_100k": 155.0,
+      "renderUs_p95_100k": 0.40,
+      "wakeMs": 46,
+      "exeMB": 57.9,
+      "installerMB": 13.6
+    },
+    "measuredAt": "2026-12-13",
+    "$measuredSource": "docs/18ac §5 终版 release 复采（20k 275ms/92.8MB；50k 312.5ms/119.2MB；100k 242–250ms/155MB；隐藏 91.8MB/唤醒 46ms）；exe/installer 为本机 2026-12-13 产物"
   }
 }
