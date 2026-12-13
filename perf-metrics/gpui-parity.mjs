@@ -111,7 +111,6 @@ const TAURI_ONLY = new Map([
   ["sync_conflict_api::count_conflicts", "GPUI 冲突页按列表本地计数（settings SyncConflicts）"],
   ["full_sync_backup_api::save_backup_prefs", "GPUI 走 core::full_sync_backup::save_prefs（service 封装）"],
   ["holiday_api::is_holiday_on", "GPUI 日历一次取全年 holiday_map，按日查表"],
-  ["holiday_api::subscribe_holiday_progress", "Tauri 事件流专用；GPUI 取数在 service 内 await"],
   ["csv_import_api::import_limits", "GPUI 预览固定 50 行，硬上限由 core execute 校验"],
   ["asset_api::gc_local_attachments", "GPUI 走 db_maintenance（内联附件 GC）+ 云端未使用附件扫描"],
 ]);
