@@ -1759,3 +1759,16 @@ Oracle（逐条举证）：
 | R15-2 新建重复编辑器 | `974f820` | 新建抽屉接入与详情同源的完整编辑器（`repeat_target` 分流、`create-` 键前缀）；提交走 `columns()` 八列（结束条件/按完成日/月第 N 个周X）；详情行摘要改完整口径；新增抽屉展开/收敛测试 |
 | R15-3 图标动效 | （本批） | 新增 `src/icon_motion.rs`（Argus Motion/Pose/时长/曲线逐字移植 + 矩阵合成）；标题栏五个工具栏图标 hover 播一次（`anim_t` 起点 + poll 续帧，结束即停）；无播放零动画层；纯函数与生命周期测试 |
 
+### 25.4 R15-4 上游追新（登记，阻塞）
+
+- 目标 rev：`dev` `91c498bf4aaecdc7a8fdc94bce6981737c883113`（`git ls-remote` 于本批
+  开始时可解析）。
+- 结果：本机 GitHub 连接随后连续失败（`curl 28 / Failed to connect to github.com:443
+  after 21s`，`git fetch --depth 1` 与重试 `ls-remote` 均失败），cargo git db 无该
+  object，无法 checkout/编译验证。**保留 `861363b`**，不在未验证状态下改 pin；
+  网络恢复后按 R14 同流程（fetch → check → API 漂移适配 → 全量测试）单独一批。
+
+### 25.5 R15 终验证据
+
+（构建与性能复采完成后回填。）
+
