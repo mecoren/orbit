@@ -23,6 +23,7 @@ import type {
   Label,
   NotificationRow,
   Project,
+  Reminder,
   SavedFilter,
   Snapshot,
   StatsAggregate,
@@ -720,6 +721,26 @@ export async function removeReminder(taskId: number, reminderId: number) {
   }
 }
 
+/** 提醒推迟：core 的 snooze 路由=删旧铃+按新时刻重建（持续提醒保留原间隔）。 */
+export async function snoozeReminder(taskId: number, reminder: Reminder, minutes: number) {
+  try {
+    await request("reminder.snooze", {
+      id: reminder.id,
+      input: {
+        task_id: taskId,
+        remind_at: Date.now() + minutes * 60_000,
+        is_constant: reminder.is_constant ?? 0,
+        constant_interval_ms: reminder.constant_interval_ms ?? 300_000,
+      },
+    });
+    await loadDetail(taskId);
+    await refresh();
+    showToast(`提醒已推迟 ${minutes} 分钟`);
+  } catch (err) {
+    showToast(`推迟提醒失败：${errText(err)}`);
+  }
+}
+
 /** 重复规则：0 无 / 1 每天 / 2 每周 / 3 每月 / 4 每年（与 core 引擎同档）。 */
 export const REPEAT_LABELS: Record<number, string> = {
   0: "不重复",
@@ -727,6 +748,13 @@ export const REPEAT_LABELS: Record<number, string> = {
   2: "每周",
   3: "每月",
   4: "每年",
+};
+
+/** 重复结束条件（core REPEAT_END_* 同档）。 */
+export const REPEAT_END_LABELS: Record<number, string> = {
+  0: "永不",
+  1: "按日期",
+  2: "按次数",
 };
 
 export async function setRepeat(

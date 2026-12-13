@@ -1,5 +1,6 @@
 // 无头验收：壳层首屏 + 经 orbit-core 桥新建任务（ORBIT_DATA_DIR 指向临时库）。
 import { expect, open, test } from "nsh/test";
+import { OrbitCore } from "orbit-native";
 
 test("boots the Orbit shell", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
@@ -62,6 +63,8 @@ test("creates a project from the sidebar", async () => {
   const name = `项目 ${Date.now()}`;
   await app.press("label:新建项目");
   await app.waitFor("label:项目名称");
+  // 颜色区走官方 ColorPalette（HEX 输入行是它自带的）。
+  expect(app.texts()).toContain("HEX: #");
   await app.type("label:项目名称", name);
   await app.press("text:创建");
   await app.waitFor(`text:${name}`, { timeout: 15000 });
@@ -178,6 +181,105 @@ test("adapts the shell across the three official width tiers", async () => {
   expect(narrow.accessibility("role:button[统计]")).toBeNull();
   await narrow.press("label:设置");
   await narrow.waitFor("text:外观", { timeout: 15000 });
+});
+
+test("sets a repeat end condition from the detail panel", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("label:更多操作");
+
+  const title = `重复任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  // 选中重复档后出现「结束」条件行（core：0 永不 / 1 按日期 / 2 按次数）。
+  await app.press("text:重复");
+  await app.waitFor("text:每天", { timeout: 15000 });
+  await app.press("text:每天");
+  await app.waitFor("text:结束", { timeout: 15000 });
+
+  await app.press("text:结束");
+  await app.waitFor("text:指定次数", { timeout: 15000 });
+  await app.press("text:指定次数");
+  await app.waitFor("text:剩余 5 次", { timeout: 15000 });
+  expect(app.texts()).toContain("剩余 5 次");
+});
+
+test("snoozes a reminder through the core route", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("label:更多操作");
+
+  const title = `推迟提醒 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  await app.press("text:添加提醒时间");
+  await app.waitFor("text:1 小时后", { timeout: 15000 });
+  await app.press("text:1 小时后");
+  await app.waitFor("label:推迟提醒", { timeout: 15000 });
+
+  await app.press("label:推迟提醒");
+  await app.waitFor("text:10 分钟后", { timeout: 15000 });
+  await app.press("text:10 分钟后");
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("提醒已推迟 10 分钟")),
+    { timeout: 15000 },
+  );
+});
+
+/** 1×1 透明 PNG：附件预览用例的固定载荷。 */
+const PIXEL_PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+
+test("previews an image attachment in a dialog", async () => {
+  const hash = "a".repeat(64);
+  // 附件行与字节由桥层替身注入（Picker 无头不可交互）；其余路由透传真实 core。
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "task.attachments") {
+            return JSON.stringify([
+              {
+                link_id: 1,
+                link_uuid: "preview-link",
+                hash,
+                original_name: "pixel.png",
+                mime_type: "image/png",
+                size_bytes: 70,
+                is_local_cached: 1,
+              },
+            ]);
+          }
+          if (route === "attachment.read") {
+            return JSON.stringify({ bytes: 70, data_base64: PIXEL_PNG_B64 });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("label:更多操作");
+
+  const title = `附件任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+  await app.press(`text:${title}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+
+  await app.waitFor("text:pixel.png", { timeout: 15000 });
+  await app.press("text:pixel.png");
+  await app.waitFor("text:关闭", { timeout: 15000 });
+  expect(app.texts()).not.toContain("该附件类型不支持预览（仅图片可预览）");
 });
 
 test("adds a constant reminder from the detail panel", async () => {

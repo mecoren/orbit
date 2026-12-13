@@ -1,5 +1,5 @@
 // 右侧详情面板：字段编辑、子任务、评论、标签与删除确认。
-import { effect, signal, Text, View, windowSize } from "nsh";
+import { effect, Image, signal, Text, View, windowSize } from "nsh";
 import {
   Button,
   Checkbox,
@@ -27,12 +27,15 @@ import {
   patchTask,
   projects,
   quickDue,
+  readAttachment,
   removeAttachment,
   removeReminder,
   REPEAT_LABELS,
+  REPEAT_END_LABELS,
   selectTask,
   setRepeat,
   setStartDate,
+  snoozeReminder,
   toggleLabel,
   toggleSubtask,
   toggleTask,
@@ -139,6 +142,9 @@ export function DetailPanel() {
   const labelsOpen = signal(false);
   const descriptionOpen = signal(false);
   const confirmDelete = signal(false);
+  /** 附件预览：图片走 `attachment.read` → data URL；其它类型只提示不支持。 */
+  const preview = signal<{ name: string; url: string | null } | null>(null);
+  const previewError = signal(false);
 
   effect(() => {
     const current = detail();
@@ -321,17 +327,99 @@ export function DetailPanel() {
                   />
                 }
               >
-                <Each of={[0, 1, 2, 3, 4]} key={(mode) => mode}>
-                  {(mode) => (
-                    <DropdownMenuItem
-                      checked={current().repeat_mode === mode()}
-                      onSelect={() => void setRepeat(current(), mode())}
-                    >
-                      {REPEAT_LABELS[mode()]}
-                    </DropdownMenuItem>
-                  )}
-                </Each>
+              <Each of={[0, 1, 2, 3, 4]} key={(mode) => mode}>
+                {(mode) => (
+                  <DropdownMenuItem
+                    checked={current().repeat_mode === mode()}
+                    onSelect={() => void setRepeat(current(), mode())}
+                  >
+                    {REPEAT_LABELS[mode()]}
+                  </DropdownMenuItem>
+                )}
+              </Each>
               </DropdownMenu>
+
+              {/* 结束条件（core：0 永不 / 1 按日期 param=ms / 2 按次数 param=剩余次数） */}
+              <If when={current().repeat_mode !== 0}>
+                <DropdownMenu
+                  trigger={
+                    <FieldTrigger
+                      label="结束"
+                      value={REPEAT_END_LABELS[current().repeat_end_type ?? 0] ?? "永不"}
+                    />
+                  }
+                >
+                  <DropdownMenuItem
+                    checked={current().repeat_end_type === 0}
+                    onSelect={() => void setRepeat(current(), current().repeat_mode, 0, 0)}
+                  >
+                    永不结束
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    checked={current().repeat_end_type === 1}
+                    onSelect={() =>
+                      void setRepeat(current(), current().repeat_mode, 1, todayZero() + 30 * DAY)
+                    }
+                  >
+                    指定日期
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    checked={current().repeat_end_type === 2}
+                    onSelect={() => void setRepeat(current(), current().repeat_mode, 2, 5)}
+                  >
+                    指定次数
+                  </DropdownMenuItem>
+                </DropdownMenu>
+                <If when={current().repeat_end_type === 1}>
+                  <DropdownMenu
+                    trigger={
+                      <FieldTrigger
+                        label="结束日"
+                        value={formatDue(current().repeat_end_param, todayZero())}
+                      />
+                    }
+                  >
+                    <Each of={[7, 30, 90, 365]} key={(days) => days}>
+                      {(days) => (
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            void setRepeat(
+                              current(),
+                              current().repeat_mode,
+                              1,
+                              todayZero() + days() * DAY,
+                            )
+                          }
+                        >
+                          {`${days()} 天后`}
+                        </DropdownMenuItem>
+                      )}
+                    </Each>
+                  </DropdownMenu>
+                </If>
+                <If when={current().repeat_end_type === 2}>
+                  <DropdownMenu
+                    trigger={
+                      <FieldTrigger
+                        label="次数"
+                        value={`剩余 ${current().repeat_end_param} 次`}
+                      />
+                    }
+                  >
+                    <Each of={[3, 5, 10, 20]} key={(count) => count}>
+                      {(count) => (
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            void setRepeat(current(), current().repeat_mode, 2, count())
+                          }
+                        >
+                          {`${count()} 次`}
+                        </DropdownMenuItem>
+                      )}
+                    </Each>
+                  </DropdownMenu>
+                </If>
+              </If>
 
               <View class="flex-row items-center">
                 <DropdownMenu
@@ -364,6 +452,27 @@ export function DetailPanel() {
                     <If when={reminder().is_constant === 1}>
                       <Text class="text-[10px] text-primary">持续</Text>
                     </If>
+                    <DropdownMenu
+                      trigger={
+                        <IconButton
+                          icon="Schedule"
+                          size="xs"
+                          accessibilityLabel="推迟提醒"
+                        />
+                      }
+                    >
+                      <Each of={[10, 30, 60]} key={(minutes) => minutes}>
+                        {(minutes) => (
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              void snoozeReminder(current().id, reminder(), minutes())
+                            }
+                          >
+                            {`${minutes()} 分钟后`}
+                          </DropdownMenuItem>
+                        )}
+                      </Each>
+                    </DropdownMenu>
                     <IconButton
                       icon="Delete"
                       size="xs"
@@ -467,9 +576,23 @@ export function DetailPanel() {
                 {(row) => (
                   <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
                     <Icon name="Folder" size="xs" />
-                    <Text class="flex-1 min-w-0 text-[12px] text-foreground">
-                      {row().original_name}
-                    </Text>
+                    <View
+                      class="flex-1 min-w-0"
+                      onPress={async () => {
+                        const isImage = row().mime_type.startsWith("image/");
+                        const encoded = isImage ? await readAttachment(row().hash) : null;
+                        previewError.set(false);
+                        preview.set({
+                          name: row().original_name,
+                          url:
+                            encoded == null
+                              ? null
+                              : `data:${row().mime_type};base64,${encoded}`,
+                        });
+                      }}
+                    >
+                      <Text class="text-[12px] text-foreground">{row().original_name}</Text>
+                    </View>
                     <Text class="text-[10px] text-muted-foreground">
                       {formatBytes(row().size_bytes)}
                     </Text>
@@ -548,6 +671,36 @@ export function DetailPanel() {
           value={descriptionDraft()}
           onChange={(e) => descriptionDraft.set(e.value)}
         />
+      </Dialog>
+
+      <Dialog
+        open={preview() != null}
+        title={preview()?.name ?? "附件预览"}
+        cancelText="关闭"
+        onOpenChange={(e) => {
+          if (!e.open) preview.set(null);
+        }}
+      >
+        <View class="items-center justify-center gap-[8px]">
+          <If when={preview()?.url != null && !previewError()}>
+            <Image
+              src={preview()!.url!}
+              accessibilityLabel="附件预览图"
+              class="max-w-[520px] max-h-[420px] rounded-[8px]"
+              onError={() => previewError.set(true)}
+            />
+          </If>
+          <If when={previewError()}>
+            <MiuixText textType="body2" tone="muted">
+              图片加载失败
+            </MiuixText>
+          </If>
+          <If when={preview()?.url == null}>
+            <MiuixText textType="body2" tone="muted">
+              该附件类型不支持预览（仅图片可预览）
+            </MiuixText>
+          </If>
+        </View>
       </Dialog>
 
       <Dialog

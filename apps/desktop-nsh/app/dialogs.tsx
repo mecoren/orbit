@@ -2,6 +2,7 @@
 import { effect, signal, Text, View } from "nsh";
 import {
   Button,
+  ColorPalette,
   Dialog,
   DropdownMenu,
   DropdownMenuItem,
@@ -302,21 +303,15 @@ export function NewProjectDialog() {
           <MiuixText textType="body2" tone="secondary">
             颜色
           </MiuixText>
-          <View class="flex-row gap-[8px]">
-            <Each of={PROJECT_COLORS} key={(hex) => hex}>
-              {(hex) => (
-                <View
-                  class={
-                    color() === hex()
-                      ? "w-[24px] h-[24px] rounded-full border-[3px] border-foreground"
-                      : "w-[24px] h-[24px] rounded-full"
-                  }
-                  style={{ backgroundColor: hex() }}
-                  onPress={() => color.set(hex())}
-                />
-              )}
-            </Each>
-          </View>
+          <ColorPalette
+            value={color()}
+            rows={4}
+            hueColumns={8}
+            showPreview
+            showHex
+            accessibilityLabel="项目颜色"
+            onChange={(e) => color.set(e.value.slice(0, 7))}
+          />
         </View>
       </View>
     </Dialog>
@@ -354,21 +349,15 @@ export function NewLabelDialog() {
           value={title()}
           onChange={(e) => title.set(e.value)}
         />
-        <View class="flex-row gap-[8px]">
-          <Each of={PROJECT_COLORS} key={(hex) => hex}>
-            {(hex) => (
-              <View
-                class={
-                  color() === hex()
-                    ? "w-[24px] h-[24px] rounded-full border-[3px] border-foreground"
-                    : "w-[24px] h-[24px] rounded-full"
-                }
-                style={{ backgroundColor: hex() }}
-                onPress={() => color.set(hex())}
-              />
-            )}
-          </Each>
-        </View>
+        <ColorPalette
+          value={color()}
+          rows={4}
+          hueColumns={8}
+          showPreview
+          showHex
+          accessibilityLabel="标签颜色"
+          onChange={(e) => color.set(e.value.slice(0, 7))}
+        />
       </View>
     </Dialog>
   );

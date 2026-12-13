@@ -1230,7 +1230,7 @@ function LabelSection() {
       >
         <View class="flex-col gap-[10px]">
           <TextField label="名称" value={title()} onChange={(e) => title.set(e.value)} />
-          <ColorRow color={color()} onPick={(hex) => color.set(hex)} />
+          <ColorField color={color()} onPick={(hex) => color.set(hex)} />
         </View>
       </Dialog>
 
@@ -1260,23 +1260,17 @@ function LabelSection() {
   );
 }
 
-function ColorRow(props: { color: string; onPick: (hex: string) => void }) {
+/** 项目/标签改色：官方 `ColorPalette`（4×8 紧凑档 + HEX 输入），不再手搓圆点网格。 */
+function ColorField(props: { color: string; onPick: (hex: string) => void }) {
   return (
-    <View class="flex-row flex-wrap gap-[8px]">
-      <Each of={PROJECT_COLORS} key={(hex) => hex}>
-        {(hex) => (
-          <View
-            class={
-              props.color === hex()
-                ? "w-[24px] h-[24px] rounded-full border-[3px] border-foreground"
-                : "w-[24px] h-[24px] rounded-full"
-            }
-            style={{ backgroundColor: hex() }}
-            onPress={() => props.onPick(hex())}
-          />
-        )}
-      </Each>
-    </View>
+    <ColorPalette
+      value={props.color}
+      rows={4}
+      hueColumns={8}
+      showHex
+      accessibilityLabel="颜色"
+      onChange={(e) => props.onPick(e.value.slice(0, 7))}
+    />
   );
 }
 
@@ -1361,7 +1355,7 @@ function ProjectSection() {
       >
         <View class="flex-col gap-[10px]">
           <TextField label="名称" value={title()} onChange={(e) => title.set(e.value)} />
-          <ColorRow color={color()} onPick={(hex) => color.set(hex)} />
+          <ColorField color={color()} onPick={(hex) => color.set(hex)} />
         </View>
       </Dialog>
 
