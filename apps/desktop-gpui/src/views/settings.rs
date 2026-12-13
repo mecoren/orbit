@@ -539,6 +539,10 @@ pub struct SettingsPage {
     holiday_rows: Vec<orbit_core::api::holiday_api::HolidayInfo>,
     /// 展开的年份（默认最新年；同 Tauri `<details open={years[0]}>`）。
     holiday_expanded_year: Option<i32>,
+    /// 范围补写进度（订阅 core 广播；终态保留到用户收起）。
+    holiday_progress: Option<orbit_core::api::holiday_api::HolidayProgress>,
+    /// 进度订阅任务（离页或重新开始范围补写时替换）。
+    holiday_progress_task: Option<Task<()>>,
     /// 日历：内置节假日条目数（core 内置表，无网络）。
     holiday_builtin: usize,
     /// 日历：自选补写范围的起止年与进行中态（A19）。
@@ -756,6 +760,8 @@ impl SettingsPage {
             holiday_range_busy: false,
             holiday_rows: Vec::new(),
             holiday_expanded_year: None,
+            holiday_progress: None,
+            holiday_progress_task: None,
             templates: Vec::new(),
             templates_loaded: false,
             notifications: Vec::new(),
@@ -873,6 +879,8 @@ impl SettingsPage {
         self.holiday_years.clear();
         self.holiday_rows.clear();
         self.holiday_expanded_year = None;
+        self.holiday_progress = None;
+        self.holiday_progress_task = None;
         self.unused_attachments = None;
     }
 
@@ -1083,8 +1091,28 @@ impl SettingsPage {
             (end, start)
         };
         self.holiday_range_busy = true;
+        self.holiday_progress = None;
         self.section_message = Some(format!("正在更新 {start}–{end} 年节假日…"));
         cx.notify();
+        // 先订阅再发起补写：广播在接收端创建后即缓冲，Starting 不会丢。
+        let mut progress_rx = orbit_core::api::holiday_api::subscribe_holiday_progress();
+        self.holiday_progress_task = Some(cx.spawn(async move |this, cx| {
+            use orbit_core::api::holiday_api::HolidayProgress;
+            while let Ok(progress) = progress_rx.recv().await {
+                let terminal = matches!(
+                    progress,
+                    HolidayProgress::Done { .. } | HolidayProgress::Error { .. }
+                );
+                this.update(cx, |this, cx| {
+                    this.holiday_progress = Some(progress);
+                    cx.notify();
+                })
+                .ok();
+                if terminal {
+                    break;
+                }
+            }
+        }));
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -4654,6 +4682,75 @@ impl SettingsPage {
                     }),
             ),
         );
+        // Tauri `use-holiday-progress` 同口径：范围补写在途或留有终态时显示
+        // 文案 +（已知总量时）进度条；在途可取消，终态可收起。
+        if busy || self.holiday_progress.is_some() {
+            let label = self
+                .holiday_progress
+                .as_ref()
+                .map(crate::logic::holiday_progress_label)
+                .unwrap_or_else(|| "准备中…".to_string());
+            let ratio = self
+                .holiday_progress
+                .as_ref()
+                .and_then(crate::logic::holiday_progress_percent);
+            let bar = match ratio {
+                Some(ratio) => widgets::progress(p, ratio).into_any_element(),
+                None => crate::ui::spinner::spinner(p, 14.),
+            };
+            card = card.child(
+                div()
+                    .mx(px(SPACE_XL))
+                    .mb(px(SPACE_MD))
+                    .p(px(SPACE_MD))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM))
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.ink)
+                                    .child(label),
+                            )
+                            .child(if busy {
+                                widgets::button_small(
+                                    p,
+                                    "holiday-progress-cancel",
+                                    "取消",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.cancel_holiday_range(cx)
+                                }))
+                                .into_any_element()
+                            } else {
+                                widgets::button_small(
+                                    p,
+                                    "holiday-progress-clear",
+                                    "收起",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.holiday_progress = None;
+                                    cx.notify();
+                                }))
+                                .into_any_element()
+                            }),
+                    )
+                    .child(bar),
+            );
+        }
         card = card.child(
             row_frame(p, true)
                 .child(

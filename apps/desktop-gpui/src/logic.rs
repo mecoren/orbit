@@ -4,6 +4,7 @@
 //! 便于单元测试覆盖跨日/逾期/空值排序等边界。
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
+use orbit_core::api::holiday_api::HolidayProgress;
 use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
 
 use crate::service::local_today_zero;
@@ -1987,4 +1988,55 @@ pub fn holiday_md_label(date: &str) -> String {
         return date.to_string();
     }
     format!("{month}月{day}日")
+}
+
+/// 节假日范围补写进度文案（Tauri `use-holiday-progress.ts` 逐字同口径）。
+pub fn holiday_progress_label(progress: &HolidayProgress) -> String {
+    match progress {
+        HolidayProgress::Starting { total } => format!("准备更新 {total} 个年份…"),
+        HolidayProgress::Year {
+            year,
+            done,
+            total,
+            ok,
+            empty,
+        } => {
+            let mark = if *ok {
+                if *empty { "无数据" } else { "完成" }
+            } else {
+                "失败"
+            };
+            format!("已处理 {done}/{total} 年（{year} 年 {mark}）")
+        }
+        HolidayProgress::Done {
+            ok,
+            failed,
+            cancelled,
+        } => {
+            if *cancelled {
+                return "已取消（已完成的年份保留）".to_string();
+            }
+            let mut parts = vec![format!("成功 {ok}")];
+            if *failed > 0 {
+                parts.push(format!("失败 {failed}"));
+            }
+            format!("更新完成：{}", parts.join(" · "))
+        }
+        HolidayProgress::Error { message } => message.clone(),
+    }
+}
+
+/// 进度比例（0..=1）；非逐年阶段返回 None（进度区退化为不确定态）。
+pub fn holiday_progress_percent(progress: &HolidayProgress) -> Option<f32> {
+    match progress {
+        HolidayProgress::Starting { .. } => Some(0.),
+        HolidayProgress::Year { done, total, .. } => {
+            if *total == 0 {
+                None
+            } else {
+                Some((*done as f32 / *total as f32).clamp(0., 1.))
+            }
+        }
+        HolidayProgress::Done { .. } | HolidayProgress::Error { .. } => None,
+    }
 }

@@ -2242,3 +2242,56 @@ fn holiday_md_label_matches_tauri() {
     assert_eq!(logic::holiday_md_label("bad"), "bad");
     assert_eq!(logic::holiday_md_label("2026-13-01"), "2026-13-01");
 }
+
+#[test]
+fn holiday_progress_labels_match_tauri() {
+    use orbit_core::api::holiday_api::HolidayProgress;
+    let starting = HolidayProgress::Starting { total: 3 };
+    assert_eq!(
+        logic::holiday_progress_label(&starting),
+        "准备更新 3 个年份…"
+    );
+    assert_eq!(logic::holiday_progress_percent(&starting), Some(0.));
+    let year = HolidayProgress::Year {
+        year: 2026,
+        done: 2,
+        total: 3,
+        ok: true,
+        empty: false,
+    };
+    assert_eq!(
+        logic::holiday_progress_label(&year),
+        "已处理 2/3 年（2026 年 完成）"
+    );
+    assert_eq!(logic::holiday_progress_percent(&year), Some(2. / 3.));
+    let empty = HolidayProgress::Year {
+        year: 2027,
+        done: 3,
+        total: 3,
+        ok: false,
+        empty: false,
+    };
+    assert_eq!(
+        logic::holiday_progress_label(&empty),
+        "已处理 3/3 年（2027 年 失败）"
+    );
+    let done = HolidayProgress::Done {
+        ok: 2,
+        failed: 1,
+        cancelled: false,
+    };
+    assert_eq!(
+        logic::holiday_progress_label(&done),
+        "更新完成：成功 2 · 失败 1"
+    );
+    assert_eq!(logic::holiday_progress_percent(&done), None);
+    let cancelled = HolidayProgress::Done {
+        ok: 1,
+        failed: 0,
+        cancelled: true,
+    };
+    assert_eq!(
+        logic::holiday_progress_label(&cancelled),
+        "已取消（已完成的年份保留）"
+    );
+}
