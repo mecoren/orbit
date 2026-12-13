@@ -2758,7 +2758,11 @@ impl Default for SettingsData {
     }
 }
 
-pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<SettingsData, String> {
+pub async fn load_settings(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    history_scope: &str,
+) -> Result<SettingsData, String> {
     let (
         trash,
         digest,
@@ -2778,7 +2782,7 @@ pub async fn load_settings(pool: &SqlitePool, data_dir: &Path) -> Result<Setting
         backup_list(data_dir),
         backup_prefs(data_dir),
         sync_config_record(pool),
-        sync_history(pool, "all", 20),
+        sync_history(pool, history_scope, 20),
         conflict_list(pool, false),
         digest_preview(pool),
     );
@@ -3084,7 +3088,9 @@ mod tests {
             ))
             .expect("task");
 
-        let settings = rt.block_on(load_settings(&pool, &dir)).expect("settings");
+        let settings = rt
+            .block_on(load_settings(&pool, &dir, "all"))
+            .expect("settings");
         assert_eq!(settings.trash_retention_days, 30);
         assert!(settings.sync_config.is_none());
 

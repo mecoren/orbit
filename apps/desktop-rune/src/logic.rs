@@ -2049,6 +2049,68 @@ pub fn reminder_presets(
         .collect()
 }
 
+/// 活动明细 → 「字段 A→B · …」摘要（core `detail.changes`，最多三条；对齐 GPUI
+/// `activity_changes`）。
+pub fn activity_changes(detail: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(detail).ok()?;
+    let changes = value.get("changes")?.as_array()?;
+    if changes.is_empty() {
+        return None;
+    }
+    let field_label = |field: &str| -> String {
+        match field {
+            "title" => "标题",
+            "description" => "描述",
+            "project_id" => "项目",
+            "priority" => "优先级",
+            "status" => "状态",
+            "done" => "完成",
+            "done_at" => "完成时间",
+            "due_date" => "截止",
+            "start_date" => "开始",
+            "percent_done" => "进度",
+            "is_favorite" => "收藏",
+            "my_day_date" => "我的一天",
+            "duration_minutes" => "时长",
+            "position" => "排序",
+            "is_deleted" => "删除",
+            other => other,
+        }
+        .to_string()
+    };
+    let shorten = |value: &serde_json::Value| -> String {
+        if value.is_null() {
+            return "空".to_string();
+        }
+        let text = value
+            .as_str()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| value.to_string());
+        let mut chars = text.chars();
+        let head: String = chars.by_ref().take(18).collect();
+        if chars.next().is_some() {
+            format!("{head}…")
+        } else {
+            head
+        }
+    };
+    let parts: Vec<String> = changes
+        .iter()
+        .take(3)
+        .map(|change| {
+            let field = field_label(change.get("field").and_then(|v| v.as_str()).unwrap_or(""));
+            let from = shorten(change.get("from").unwrap_or(&serde_json::Value::Null));
+            let to = shorten(change.get("to").unwrap_or(&serde_json::Value::Null));
+            format!("{field} {from}→{to}")
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
+    }
+}
+
 /// 相对时间：刚刚 / N 分钟前 / N 小时前 / M月d日。
 pub fn format_relative(ms: i64, now: i64) -> String {
     let delta = now.saturating_sub(ms);
@@ -2617,5 +2679,21 @@ mod r9_logic_tests {
             day + 86_400_000 + eighteen
         );
         assert_eq!(due_on_day(None, day), day + eighteen);
+    }
+
+    /// 活动明细 diff：解析 core `detail.changes` 并截断（最多 3 条、值 18 字）。
+    #[test]
+    fn activity_changes_parses_and_truncates() {
+        let detail = r#"{"fields":["title","priority"],"changes":[
+            {"field":"title","from":"旧标题","to":"新标题"},
+            {"field":"priority","from":1,"to":4}
+        ]}"#;
+        let summary = activity_changes(detail).expect("changes");
+        assert_eq!(summary, "标题 旧标题→新标题 · 优先级 1→4");
+        assert!(activity_changes("{}").is_none());
+        assert!(activity_changes("not json").is_none());
+        let long = r#"{"changes":[{"field":"description","from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","to":null}]}"#;
+        let summary = activity_changes(long).expect("long");
+        assert_eq!(summary, "描述 aaaaaaaaaaaaaaaaaa…→空");
     }
 }

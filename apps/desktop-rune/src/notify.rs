@@ -187,3 +187,24 @@ pub fn notify_digest(body: &str) {
         log::debug!("digest notification failed: {error}");
     }
 }
+
+/// 首次收进托盘的一次性系统提示（此后只有托盘图标可恢复；退出走托盘菜单）。
+pub fn notify_tray_hint() {
+    let mut notification = notify_rust::Notification::new();
+    #[cfg(target_os = "windows")]
+    {
+        notification.app_id("cn.wait.orbit");
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        notification.appname("循迹");
+    }
+    if let Err(error) = notification
+        .summary("Orbit 仍在后台运行")
+        .body("窗口已收进托盘，点击托盘图标可恢复；托盘菜单可退出。")
+        .timeout(notify_rust::Timeout::Milliseconds(4000))
+        .show()
+    {
+        log::debug!("tray hint notification failed: {error}");
+    }
+}

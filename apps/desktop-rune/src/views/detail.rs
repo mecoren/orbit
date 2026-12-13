@@ -1468,45 +1468,64 @@ fn attachments_section(s: &State, p: &Palette) -> El {
                     .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
             })
             .unwrap_or_else(|| icon(&icons::PAPERCLIP, ICON_XS).color(p.muted));
-        list = list.child(
-            row()
-                .key(format!("detail-attachment-{link_id}"))
-                .w_full()
-                .h(28.0)
-                .px(SPACE_SM)
-                .gap(SPACE_SM)
-                .center_y()
-                .radius(RADIUS)
-                .hover(p.hover)
-                .on_press(move |s: &mut State| {
-                    if is_image && s.attachment_thumbs.contains_key(&hash) {
-                        s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
-                    } else {
-                        s.open_attachment(hash.clone(), name.clone());
-                    }
-                })
-                .child(leading)
-                .child(
-                    text(item.original_name.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink)
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(
-                    text(format_bytes(item.size_bytes))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(widgets::icon_button_small(
-                    p,
-                    format!("attachment-del-{link_id}"),
-                    &icons::X,
-                    "移除附件",
-                    false,
-                    move |s: &mut State| s.remove_attachment(link_id),
-                )),
-        );
+        let mut entry = row()
+            .key(format!("detail-attachment-{link_id}"))
+            .w_full()
+            .h(28.0)
+            .px(SPACE_SM)
+            .gap(SPACE_SM)
+            .center_y()
+            .radius(RADIUS)
+            .hover(p.hover)
+            .on_press(move |s: &mut State| {
+                if is_image && s.attachment_thumbs.contains_key(&hash) {
+                    s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
+                } else {
+                    s.open_attachment(hash.clone(), name.clone());
+                }
+            })
+            .child(leading)
+            .child(
+                text(item.original_name.clone())
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.ink)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(
+                text(format_bytes(item.size_bytes))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            );
+        // 未缓存（云端未落地）的附件行给「立即同步」入口（GPUI 同语义）。
+        if item.is_local_cached == 0 {
+            entry = entry.child(
+                el().key(format!("attachment-sync-{link_id}"))
+                    .role("button")
+                    .label("立即同步")
+                    .help("立即从云端拉取该附件")
+                    .h(20.0)
+                    .px(SPACE_XS)
+                    .center()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .on_press(|s: &mut State| s.run_sync_now())
+                    .child(
+                        text("立即同步")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.accent),
+                    ),
+            );
+        }
+        entry = entry.child(widgets::icon_button_small(
+            p,
+            format!("attachment-del-{link_id}"),
+            &icons::X,
+            "移除附件",
+            false,
+            move |s: &mut State| s.remove_attachment(link_id),
+        ));
+        list = list.child(entry);
     }
     if attachments.is_empty() {
         list = list.child(
@@ -1630,27 +1649,40 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
     let now = chrono::Local::now().timestamp_millis();
     let mut list = col().key("detail-activity").w_full().gap(2.0);
     let rows = data.map(|d| d.activity.as_slice()).unwrap_or(&[]);
-    for item in rows.iter().take(10) {
-        list = list.child(
-            row()
-                .key(format!("activity-{}", item.id))
-                .w_full()
-                .h(22.0)
-                .gap(SPACE_SM)
-                .center_y()
-                .child(
-                    text(activity_label(&item.action))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.muted)
-                        .w(72.0),
-                )
-                .child(
-                    text(logic::format_relative(item.created_at, now))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint)
-                        .grow(1.0),
-                ),
-        );
+    for item in rows {
+        let changes = logic::activity_changes(&item.detail);
+        let mut entry = col()
+            .key(format!("activity-{}", item.id))
+            .w_full()
+            .gap(1.0)
+            .py(SPACE_XXS)
+            .child(
+                row()
+                    .w_full()
+                    .h(20.0)
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(
+                        text(activity_label(&item.action))
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(p.muted)
+                            .grow(1.0),
+                    )
+                    .child(
+                        text(logic::format_relative(item.created_at, now))
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
+            );
+        if let Some(summary) = changes {
+            entry = entry.child(
+                text(summary)
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint)
+                    .truncate(),
+            );
+        }
+        list = list.child(entry);
     }
     if rows.is_empty() {
         list = list.child(

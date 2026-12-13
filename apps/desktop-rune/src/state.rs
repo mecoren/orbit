@@ -830,6 +830,10 @@ pub struct State {
     pub cloud_orphans: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
     pub cloud_orphans_busy: bool,
     pub settings_message: Option<(bool, String)>,
+    /// 明文导出是否排除软删墓碑行（默认 true；设置页开关）。
+    pub export_exclude_deleted: bool,
+    /// 摘要时刻输入（HH:mm，任意时刻；设置装载时同步为当前值）。
+    pub digest_time_input: TextEdit,
     pub sync_protocol: u8,
     pub sync_endpoint: TextEdit,
     pub sync_bucket: TextEdit,
@@ -845,6 +849,10 @@ pub struct State {
     pub sync_interval: i64,
     /// 数据变更后立即同步（与定时同步互补）。
     pub sync_on_change: bool,
+    /// 改后即同步的防抖截止（anim_t 秒；None = 无待办）。
+    pub sync_change_at: Option<f64>,
+    /// 同步历史筛选（0 全部 / 1 增量 / 2 仅推 / 3 仅拉）。
+    pub sync_history_scope: u8,
     /// 请求超时输入（秒，保存时解析，非法值回落 30）。
     pub sync_timeout_input: TextEdit,
     pub sync_upload_cloud: bool,
@@ -1189,6 +1197,8 @@ impl Default for State {
             cloud_orphans: None,
             cloud_orphans_busy: false,
             settings_message: None,
+            export_exclude_deleted: true,
+            digest_time_input: TextEdit::new("09:00"),
             sync_protocol: 0,
             sync_endpoint: TextEdit::new(""),
             sync_bucket: TextEdit::new(""),
@@ -1202,6 +1212,8 @@ impl Default for State {
             sync_auto_sync: false,
             sync_interval: 30,
             sync_on_change: false,
+            sync_change_at: None,
+            sync_history_scope: 0,
             sync_timeout_input: TextEdit::new("30"),
             sync_upload_cloud: false,
             sync_running: false,
@@ -2006,6 +2018,15 @@ impl State {
         if let (Some(rt), Some(tx), Some(w)) =
             (self.rt.clone(), self.tx.clone(), self.waker.clone())
         {
+            // 改后即同步：写成功后 2s 静默窗到期再推一次（连续编辑合并成一次上传）。
+            if self.sync_on_change
+                && self
+                    .settings_data
+                    .as_ref()
+                    .is_some_and(|data| data.sync_config.is_some())
+            {
+                self.sync_change_at = Some(self.anim_t + 2.0);
+            }
             self.busy = true;
             self.last_reload_started = Some(std::time::Instant::now());
             // 写序号：并发写里只有最后一次的结果装载快照，其余触发一次合并重载。
@@ -5492,9 +5513,10 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
+        let history_scope = self.sync_history_scope_key();
         self.settings_loading = true;
         self.spawn(async move {
-            match service::load_settings(&pool, &data_dir).await {
+            match service::load_settings(&pool, &data_dir, history_scope).await {
                 Ok(data) => Msg::Settings(Box::new(data)),
                 Err(e) => Msg::Operation {
                     ok: false,
@@ -5502,6 +5524,21 @@ impl State {
                 },
             }
         });
+    }
+
+    /// 同步历史四档（全部/增量/仅推/仅拉），供设置页分段控件与 core 查询共用。
+    pub fn sync_history_scope_key(&self) -> &'static str {
+        match self.sync_history_scope {
+            1 => "incremental",
+            2 => "push_only",
+            3 => "pull_only",
+            _ => "all",
+        }
+    }
+
+    pub fn set_sync_history_scope(&mut self, index: usize) {
+        self.sync_history_scope = index.min(3) as u8;
+        self.load_settings();
     }
 
     // ── 关于页：更新检查 / 下载安装（Rune 独立清单 latest-rune.json） ────────
@@ -5823,6 +5860,7 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
+        let history_scope = self.sync_history_scope_key();
         let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
         else {
             return;
@@ -5831,7 +5869,7 @@ impl State {
         service::kick(&rt, &tx, &w, async move {
             match fut.await {
                 Ok(message) => {
-                    let data = service::load_settings(&pool, &data_dir).await;
+                    let data = service::load_settings(&pool, &data_dir, history_scope).await;
                     let snapshot = service::load_snapshot(&pool).await;
                     match (data, snapshot) {
                         (Ok(data), Ok(snapshot)) => Msg::SettingsAndSnapshot {
@@ -5861,6 +5899,7 @@ impl State {
             return;
         };
         let data_dir = self.data_dir.clone();
+        let history_scope = self.sync_history_scope_key();
         let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
         else {
             return;
@@ -5868,17 +5907,21 @@ impl State {
         self.busy = true;
         service::kick(&rt, &tx, &w, async move {
             match fut.await {
-                Ok(message) => match service::load_settings(&pool, &data_dir).await {
-                    Ok(data) => Msg::SettingsAndSnapshot {
-                        data: Box::new(data),
-                        snapshot: Box::new(service::load_snapshot(&pool).await.unwrap_or_default()),
-                        message,
-                    },
-                    Err(e) => Msg::Operation {
-                        ok: false,
-                        message: e,
-                    },
-                },
+                Ok(message) => {
+                    match service::load_settings(&pool, &data_dir, history_scope).await {
+                        Ok(data) => Msg::SettingsAndSnapshot {
+                            data: Box::new(data),
+                            snapshot: Box::new(
+                                service::load_snapshot(&pool).await.unwrap_or_default(),
+                            ),
+                            message,
+                        },
+                        Err(e) => Msg::Operation {
+                            ok: false,
+                            message: e,
+                        },
+                    }
+                }
                 Err(e) => Msg::Operation {
                     ok: false,
                     message: e,
@@ -6395,18 +6438,39 @@ impl State {
     }
 
     pub fn set_digest_prefs(&mut self, enabled: bool, hour: i64) {
-        let Some(pool) = self.pool.clone() else {
-            return;
-        };
         let minute = self
             .settings_data
             .as_ref()
             .map(|d| d.digest_minute)
             .unwrap_or(0);
+        self.set_digest_time(enabled, hour, minute);
+    }
+
+    /// 任意 HH:mm 摘要时刻（core `digest_api` 收任意 0–23/0–59）。
+    pub fn set_digest_time(&mut self, enabled: bool, hour: i64, minute: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (hour, minute) = (hour.clamp(0, 23), minute.clamp(0, 59));
         self.spawn_settings_write(async move {
             service::set_digest_prefs(&pool, enabled, hour, minute).await?;
             Ok("每日摘要设置已保存".to_string())
         });
+    }
+
+    /// 摘要时刻输入（HH:mm）提交：非法输入提示并保留原值。
+    pub fn apply_digest_time_input(&mut self) {
+        let raw = self.digest_time_input.text.trim().to_string();
+        let Some((hour, minute)) = orbit_core::api::digest_api::parse_hhmm(&raw) else {
+            self.settings_message = Some((false, "时间格式应为 HH:mm".to_string()));
+            return;
+        };
+        let enabled = self
+            .settings_data
+            .as_ref()
+            .map(|d| d.digest_enabled)
+            .unwrap_or(false);
+        self.set_digest_time(enabled, hour, minute);
     }
 
     pub fn set_holiday_auto(&mut self, enabled: bool) {
@@ -7117,8 +7181,9 @@ impl State {
                     let Some(pool) = s.pool.clone() else {
                         return;
                     };
+                    let exclude_deleted = s.export_exclude_deleted;
                     s.spawn_operation(async move {
-                        let result = service::export_plaintext(&pool, csv, true).await?;
+                        let result = service::export_plaintext(&pool, csv, exclude_deleted).await?;
                         std::fs::write(&path, &result.content)
                             .map_err(|error| format!("写入导出文件失败：{error}"))?;
                         let rows: usize = result.table_counts.values().sum();
@@ -8819,6 +8884,11 @@ impl State {
         if self.backup_time_input.text.is_empty() {
             self.backup_time_input = TextEdit::new(data.backup_prefs.schedule_time.clone());
         }
+        // 摘要时刻：装载后保持输入框与当前档位一致（未聚焦时每次重载覆盖）。
+        let digest_text = format!("{:02}:{:02}", data.digest_hour, data.digest_minute);
+        if !self.digest_time_input.focused || self.digest_time_input.text.trim().is_empty() {
+            self.digest_time_input = TextEdit::new(digest_text);
+        }
     }
 
     /// 详情/附件导出用：去掉路径分隔符与 Windows 非法字符。
@@ -9599,6 +9669,17 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         s.tick_auto_backup(now_secs);
         s.tick_auto_sync();
         s.tick_housekeeping();
+    }
+    // 改后即同步：写成功后 2s 静默窗到期，且当前没有同步在跑时推一次。
+    if s.boot == Boot::Ready
+        && let Some(at) = s.sync_change_at
+        && t >= at
+    {
+        s.sync_change_at = None;
+        if !s.sync_running {
+            s.run_sync_now();
+            changed = true;
+        }
     }
     changed
 }

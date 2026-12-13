@@ -53,7 +53,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                             7 => shortcut_card(p),
                             8 => template_card(s, p, dark),
                             9 => conflicts_card(s, p),
-                            10 => notification_card(s, p),
+                            10 => notification_card(s, p, dark),
                             11 => diagnostics_card(s, p),
                             12 => about_card(s, p),
                             _ => appearance_card(s, p),
@@ -565,23 +565,40 @@ fn notification_kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn notification_card(s: &State, p: &Palette) -> El {
+fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
     let data = s.settings_data.as_ref();
     let enabled = data.map(|d| d.digest_enabled).unwrap_or(false);
-    let hour = data.map(|d| d.digest_hour).unwrap_or(9);
-    const DIGEST_HOURS: [i64; 5] = [8, 9, 10, 18, 20];
-    const DIGEST_LABELS: [&str; 5] = ["8:00", "9:00", "10:00", "18:00", "20:00"];
-    let hour_index = DIGEST_HOURS
-        .iter()
-        .position(|value| *value == hour)
-        .unwrap_or(1);
-    let hours = widgets::segmented(
-        p,
-        "digest-hour-segment",
-        &DIGEST_LABELS,
-        hour_index,
-        move |s: &mut State, index| s.set_digest_prefs(enabled, DIGEST_HOURS[index]),
-    );
+    // 摘要时刻任意 HH:mm（Tauri/GPUI 同口径），回车或「应用」提交。
+    let digest_time = row()
+        .gap(SPACE_MD)
+        .center_y()
+        .child(
+            TextInput::new(&s.digest_time_input)
+                .placeholder("HH:mm")
+                .plain()
+                .width(Some(72.0))
+                .height(26.0)
+                .on_edit(|s: &mut State| &mut s.digest_time_input)
+                .on_submit(|s: &mut State, _| s.apply_digest_time_input())
+                .build(s.kit(dark))
+                .key("digest-time-input"),
+        )
+        .child(
+            el().key("digest-time-apply")
+                .role("button")
+                .label("应用摘要时间")
+                .h(24.0)
+                .px(SPACE_MD)
+                .center()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(|s: &mut State| s.apply_digest_time_input())
+                .child(
+                    text("应用")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.accent),
+                ),
+        );
     let mut history = col().key("notification-history").w_full();
     if s.notifications.is_empty() {
         history = history.child(
@@ -704,11 +721,13 @@ fn notification_card(s: &State, p: &Palette) -> El {
                         enabled,
                         "每日摘要",
                         move |s| {
-                            s.set_digest_prefs(!enabled, hour);
+                            let current_hour =
+                                s.settings_data.as_ref().map(|d| d.digest_hour).unwrap_or(9);
+                            s.set_digest_prefs(!enabled, current_hour);
                         },
                     )),
                 ),
-                setting_row(p, "摘要时间", Some(hours)),
+                setting_row(p, "摘要时间", Some(digest_time)),
                 setting_row(
                     p,
                     "今日摘要预览",
@@ -773,6 +792,14 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         })
         .unwrap_or_else(|| "尚未配置云同步".to_string());
     let history = data.map(|d| d.sync_history.as_slice()).unwrap_or(&[]);
+    // 四档筛选（Tauri/GPUI 同口径：全部 / 增量 / 仅推 / 仅拉），换档即重拉。
+    let history_scope = widgets::segmented(
+        p,
+        "sync-history-scope",
+        &["全部", "增量", "仅推", "仅拉"],
+        usize::from(s.sync_history_scope.min(3)),
+        |s: &mut State, index| s.set_sync_history_scope(index),
+    );
     let mut history_rows = col().key("sync-history").w_full();
     for row_ in history.iter().take(10) {
         history_rows = history_rows.child(
@@ -1342,11 +1369,19 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             .w_full()
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
             .child(
-                text("同步历史")
-                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                    .color(p.muted)
+                row()
+                    .w_full()
                     .px(SPACE_XL)
-                    .py(SPACE_MD),
+                    .py(SPACE_MD)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .child(
+                        text("同步历史")
+                            .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                            .color(p.muted),
+                    )
+                    .child(el().grow(1.0))
+                    .child(history_scope),
             )
             .child(history_rows),
     )
@@ -1435,6 +1470,17 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                     move |s| s.set_backup_keep_latest(!prefs.keep_latest),
                 )),
             ),
+            setting_row(
+                p,
+                "导出不含已删除行",
+                Some(toggle(
+                    p,
+                    "export-exclude-deleted",
+                    s.export_exclude_deleted,
+                    "导出不含已删除行",
+                    |s: &mut State| s.export_exclude_deleted = !s.export_exclude_deleted,
+                )),
+            ),
             action_row(
                 p,
                 "导出本地备份",
@@ -1445,7 +1491,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
             action_row_tx(
                 p,
                 "明文导出 JSON",
-                "原生保存对话框；全部可同步表（不含墓碑）",
+                "原生保存对话框；全部可同步表（墓碑按上方开关）",
                 "导出",
                 |s: &mut State, tx| s.export_plaintext(tx, false),
             ),

@@ -58,6 +58,13 @@ pub fn on_close_request(s: &mut State, _tx: &mut rune::Tx) -> rune::CloseRespons
         EXIT_SYNC_REQUEST.store(true, Ordering::SeqCst);
         return rune::CloseResponse::Defer;
     }
+    // 首次收进托盘：系统通知说明后台运行，只提示一次（落 rune_settings.json）。
+    let mut prefs = crate::settings::load(&s.data_dir);
+    if !prefs.tray_hint_shown.unwrap_or(false) {
+        crate::notify::notify_tray_hint();
+        prefs.tray_hint_shown = Some(true);
+        crate::settings::save(&s.data_dir, &prefs);
+    }
     if let Some(window) = WINDOW.get() {
         window.hide();
     }
@@ -405,7 +412,7 @@ mod tests {
             (7, "setting-命令面板"),
             (8, "template-list"),
             (9, "conflict-filter-pending"),
-            (10, "digest-hour-segment"),
+            (10, "digest-time-input"),
             (11, "setting-数据库体积"),
             (12, "setting-版本"),
         ];
