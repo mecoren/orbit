@@ -4,17 +4,26 @@ on:
   pull_request:
     paths:
       - 'apps/mobile-cmp/**'
+      - 'apps/desktop/package.json'
+      - 'apps/mobile/pubspec.yaml'
       - '.github/workflows/mobile-cmp.yml'
   push:
     branches: [main]
     paths:
       - 'apps/mobile-cmp/**'
+      - 'apps/desktop/package.json'
+      - 'apps/mobile/pubspec.yaml'
       - '.github/workflows/mobile-cmp.yml'
   workflow_dispatch:
+
+concurrency:
+  group: mobile-cmp-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: apps/mobile-cmp
@@ -77,6 +86,7 @@ jobs:
 
   ios-framework:
     runs-on: macos-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: apps/mobile-cmp

@@ -1,12 +1,12 @@
 name: mobile-cmp-release
 
-# 与主仓 release.yml 同口径：tag 触发、workflow_dispatch 预演（dry_run 默认 true）。
-# 版本真值仍取 apps/desktop/package.json；tag 名 `cmp-vX.Y.Z` 必须与清单一致。
+# 与主仓 release.yml 同口径：tag `vX.Y.Z`（必须等于清单版本）触发；workflow_dispatch
+# 预演默认 dry_run=true。CMP 产物与桌面主 Release 共用同一个 tag，不另造版本序列。
 
 on:
   push:
     tags:
-      - 'cmp-v*'
+      - 'v*'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -15,11 +15,16 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: mobile-cmp-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify-version:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -29,7 +34,7 @@ jobs:
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME#cmp-v}"
+            TAG="${GITHUB_REF_NAME#v}"
             if [ "$TAG" != "$VERSION" ]; then
               echo "tag $TAG != package version $VERSION" >&2
               exit 1
@@ -40,9 +45,33 @@ jobs:
       - name: Feature parity check
         run: node apps/mobile-cmp/scripts/parity-check.mjs
 
-  android:
+  test:
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+      - name: Unit tests（发布前必跑，release 不允许发未测代码）
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:desktopTest --console=plain
+      - name: Debug + Release compile（R8/元数据校验）
+        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease --console=plain
+
+  android:
+    needs: [verify-version, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       KEYSTORE_B64: ${{ secrets.ORBIT_CMP_KEYSTORE_BASE64 }}
     defaults:
@@ -57,6 +86,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
       - run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+      - name: 签名密钥硬门禁（正式发布四件缺一即失败）
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        env:
+          STORE_PASSWORD: ${{ secrets.ORBIT_CMP_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ORBIT_CMP_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ORBIT_CMP_KEY_PASSWORD }}
+        run: |
+          missing=0
+          [ -n "$KEYSTORE_B64" ] || { echo "缺少 ORBIT_CMP_KEYSTORE_BASE64" >&2; missing=1; }
+          [ -n "$STORE_PASSWORD" ] || { echo "缺少 ORBIT_CMP_STORE_PASSWORD" >&2; missing=1; }
+          [ -n "$KEY_ALIAS" ] || { echo "缺少 ORBIT_CMP_KEY_ALIAS" >&2; missing=1; }
+          [ -n "$KEY_PASSWORD" ] || { echo "缺少 ORBIT_CMP_KEY_PASSWORD" >&2; missing=1; }
+          exit $missing
       - name: Restore keystore
         if: env.KEYSTORE_B64 != ''
         run: |
@@ -70,17 +112,28 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :androidApp:bundleRelease :androidApp:assembleRelease --console=plain
+      - name: 校验 APK 签名（正式发布缺签名直接失败）
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        run: |
+          APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
+      - name: SHA256SUMS
+        run: |
+          cd androidApp/build/outputs
+          sha256sum apk/release/*.apk bundle/release/*.aab > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-release-android
           path: |
             apps/mobile-cmp/androidApp/build/outputs/bundle/release/*.aab
             apps/mobile-cmp/androidApp/build/outputs/apk/release/*.apk
+            apps/mobile-cmp/androidApp/build/outputs/SHA256SUMS
           if-no-files-found: error
 
   desktop:
-    needs: verify-version
+    needs: [verify-version, test]
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: apps/mobile-cmp
@@ -96,27 +149,38 @@ jobs:
         run: |
           chcp 65001 >nul
           .\gradlew.bat :desktopApp:packageMsi --console=plain
+      - name: SHA256SUMS
+        shell: bash
+        working-directory: apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi
+        run: sha256sum *.msi > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-release-desktop
-          path: apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/*.msi
+          path: |
+            apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/*.msi
+            apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/SHA256SUMS
           if-no-files-found: error
 
   publish:
-    needs: [verify-version, android]
+    needs: [verify-version, android, desktop]
     if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: orbit-cmp-release-android
-          path: dist/android
-      - name: Create GitHub Release
+          pattern: orbit-cmp-release-*
+          merge-multiple: true
+          path: dist
+      - name: Show artifacts
+        run: find dist -type f | sort
+      - name: Attach to GitHub Release（与主仓同一 vX.Y.Z）
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('cmp-v{0}', needs.verify-version.outputs.version) }}
-          name: 'CMP ${{ needs.verify-version.outputs.version }}'
-          files: dist/android/**/*
-          generate_release_notes: true
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.verify-version.outputs.version) }}
+          files: dist/**/*
+          generate_release_notes: false
           draft: false
