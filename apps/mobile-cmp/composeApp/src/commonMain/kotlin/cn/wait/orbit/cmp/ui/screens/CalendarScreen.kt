@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,8 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -26,13 +30,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.formatMinutes
 import cn.wait.orbit.cmp.core.time.monthTitle
 import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -43,8 +51,10 @@ import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.data.HolidayService
+import cn.wait.orbit.cmp.data.timelineBlocksForDay
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitMonthGrid
@@ -55,12 +65,14 @@ import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Text
 
 private enum class CalendarViewMode(val label: String) {
     MONTH("月历"),
     WEEK("周"),
     AGENDA("议程"),
+    TIMELINE("时间"),
 }
 
 private data class DayGroup(val day: Int, val date: LocalDate, val tasks: List<Task>)
@@ -82,20 +94,27 @@ fun CalendarScreen(state: OrbitAppState) {
     val selectedDate = dateFromEpochDay(selected)
     val tasks = state.repo.activeTasks
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
+    var timelineSpan by remember { mutableStateOf(1) }
+    var draggingBlockId by remember { mutableStateOf<Long?>(null) }
+    var dragDy by remember { mutableStateOf(0f) }
+    val hourHeightPx = with(LocalDensity.current) { 28.dp.toPx() }
 
     val monthStart = LocalDate(year, month, 1).epochDay()
     val monthEnd = monthStart + cn.wait.orbit.cmp.core.time.daysInMonth(year, month) - 1
     val weekStart = dateFromEpochDay(selected).startOfWeek().epochDay()
     val weekEnd = weekStart + 6
+    val timelineEnd = selected + timelineSpan - 1
     val rangeStart = when (viewMode) {
         CalendarViewMode.MONTH -> monthStart
         CalendarViewMode.WEEK -> weekStart
         CalendarViewMode.AGENDA -> monthStart
+        CalendarViewMode.TIMELINE -> selected
     }
     val rangeEnd = when (viewMode) {
         CalendarViewMode.MONTH -> monthEnd
         CalendarViewMode.WEEK -> weekEnd
         CalendarViewMode.AGENDA -> monthEnd
+        CalendarViewMode.TIMELINE -> timelineEnd
     }
     val groups = remember(tasks, rangeStart, rangeEnd) {
         cn.wait.orbit.cmp.data.groupTasksByDay(tasks, rangeStart, rangeEnd).map { group ->
@@ -144,14 +163,22 @@ fun CalendarScreen(state: OrbitAppState) {
     }
 
     fun shift(delta: Int) {
-        if (viewMode == CalendarViewMode.WEEK) {
-            val next = selected + delta * 7
-            val date = dateFromEpochDay(next)
-            state.calendarSelectedDay = next
-            state.calendarYear = date.year
-            state.calendarMonth = date.month.number
-        } else {
-            shiftMonth(delta)
+        when (viewMode) {
+            CalendarViewMode.WEEK -> {
+                val next = selected + delta * 7
+                val date = dateFromEpochDay(next)
+                state.calendarSelectedDay = next
+                state.calendarYear = date.year
+                state.calendarMonth = date.month.number
+            }
+            CalendarViewMode.TIMELINE -> {
+                val next = selected + delta * timelineSpan
+                val date = dateFromEpochDay(next)
+                state.calendarSelectedDay = next
+                state.calendarYear = date.year
+                state.calendarMonth = date.month.number
+            }
+            else -> shiftMonth(delta)
         }
     }
 
@@ -173,6 +200,7 @@ fun CalendarScreen(state: OrbitAppState) {
                 CalendarViewMode.WEEK -> "${weekStartDate.month.number}月${weekStartDate.day}日 - " +
                     "${weekEndDate.month.number}月${weekEndDate.day}日"
                 CalendarViewMode.AGENDA -> "${year}年${month}月"
+                CalendarViewMode.TIMELINE -> "${selectedDate.month.number}月${selectedDate.day}日 起 $timelineSpan 天"
             },
             actions = {
                 OrbitIconButton(OrbitIconName.ellipsis, "日历视图", onClick = {
@@ -273,6 +301,139 @@ fun CalendarScreen(state: OrbitAppState) {
                         }
                     }
                     dayGroups(groups, state, overlay)
+                }
+                CalendarViewMode.TIMELINE -> {
+                    item(key = "timeline-spans") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(1 to "日", 3 to "三日", 7 to "周", 14 to "两周").forEach { (span, label) ->
+                                OrbitChip(label, timelineSpan == span, onClick = { timelineSpan = span })
+                            }
+                        }
+                    }
+                    val hasTimeline = (0 until timelineSpan).any {
+                        timelineBlocksForDay(tasks, selected + it).isNotEmpty()
+                    }
+                    if (!hasTimeline) {
+                        item(key = "timeline-empty") {
+                            OrbitEmptyState(
+                                OrbitIconName.calendarCheck,
+                                "暂无时段",
+                                "给任务设置截止时刻后会出现在时间轴",
+                            )
+                        }
+                    }
+                    (0 until timelineSpan).forEach { offset ->
+                        val day = selected + offset
+                        val blocks = timelineBlocksForDay(tasks, day)
+                        item(key = "timeline-$day") {
+                            Column {
+                                DayHeader(state, dateFromEpochDay(day), blocks.size)
+                                OrbitCardBox(padding = PaddingValues(vertical = 6.dp)) {
+                                    for (hour in 0..23) {
+                                        val hourBlocks = blocks.filter { it.startMinute / 60 == hour }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 28.dp)
+                                                .padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            Text(
+                                                hour.toString().padStart(2, '0') + ":00",
+                                                color = colors.deactivatedText,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.width(42.dp).padding(top = 4.dp),
+                                            )
+                                            Column(Modifier.weight(1f).padding(vertical = 1.dp)) {
+                                                if (hourBlocks.isEmpty()) {
+                                                    Box(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(top = 13.dp)
+                                                            .height(1.dp)
+                                                            .background(colors.divider),
+                                                    )
+                                                } else {
+                                                    hourBlocks.forEach { block ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(vertical = 2.dp)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .pointerInput(block.task.id) {
+                                                                    detectDragGesturesAfterLongPress(
+                                                                        onDragStart = {
+                                                                            draggingBlockId = block.task.id
+                                                                            dragDy = 0f
+                                                                        },
+                                                                        onDrag = { change, amount ->
+                                                                            change.consume()
+                                                                            dragDy += amount.y
+                                                                        },
+                                                                        onDragEnd = {
+                                                                            val steps = (dragDy / hourHeightPx * 4).roundToInt()
+                                                                            val current = block.task.dueTime
+                                                                            if (steps != 0 && current != null) {
+                                                                                val next = (current + steps * 15).coerceIn(0, 1439)
+                                                                                if (next != current) {
+                                                                                    state.undoable("已调整时段") {
+                                                                                        state.repo.setDue(
+                                                                                            block.task.id,
+                                                                                            block.task.dueDate,
+                                                                                            next,
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                            draggingBlockId = null
+                                                                            dragDy = 0f
+                                                                        },
+                                                                        onDragCancel = {
+                                                                            draggingBlockId = null
+                                                                            dragDy = 0f
+                                                                        },
+                                                                    )
+                                                                }
+                                                                .background(
+                                                                    when {
+                                                                        draggingBlockId == block.task.id ->
+                                                                            colors.accent.copy(alpha = 0.22f)
+                                                                        block.task.done -> colors.surfaceSecondary
+                                                                        else -> colors.accent.copy(alpha = 0.10f)
+                                                                    },
+                                                                )
+                                                                .clickable { state.openTask(block.task.id) }
+                                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text(
+                                                                if (block.startMinute == block.endMinute) {
+                                                                    formatMinutes(block.endMinute)
+                                                                } else {
+                                                                    "${formatMinutes(block.startMinute)}-${formatMinutes(block.endMinute)}"
+                                                                },
+                                                                color = colors.secondaryText,
+                                                                fontSize = 10.sp,
+                                                            )
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text(
+                                                                block.task.title,
+                                                                color = if (block.task.done) colors.deactivatedText else colors.bodyText,
+                                                                fontSize = 12.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

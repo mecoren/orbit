@@ -12,7 +12,7 @@
 | 保存筛选器 | ✅ | 状态/优先级/项目/标签/截止/收藏/我的一天/提醒/附件条件；保存/编辑/应用；可从列表 ⋮「保存为筛选器」 |
 | 收件箱分诊 | ✅ | 一次一卡：归项目/优先级/日期/清日期/删除/跳过，全部可撤销；空态截图 `10-triage` |
 | 本机加密 | ✅ | 主密码 PBKDF2 600k → AES-256-GCM 信封落盘；启动解锁门；开启/修改/关闭；`UnlockGateTest` 全链路 |
-| 云同步 | 🟡 | **WebDAV** 单文件同步 + 同步口令 E2E 加密 + uuid 合并 + 墓碑保留；本地假 WebDAV 集成测试通过。S3 / 阿里云 OSS 尚未实现 |
+| 云同步 | ✅ | WebDAV 与 S3/OSS 单文件同步 + 同步口令 E2E 加密 + uuid 合并 + 墓碑保留 + 真并发冲突留档；本地假服务集成测试通过 |
 | 备份 | ✅ | JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO) 导出；JSON 覆盖恢复 / CSV 追加导入；Android SAF / 桌面对话框 |
 | 系统提醒调度 | ✅ Android / 🟡 桌面 | Android AlarmManager + 通知渠道 + 开机恢复（`ReminderReceiver`/`BootReceiver`）；桌面前台 30s 轮询轻提示；iOS 未接 |
 | 通知历史 | ✅ | 本地轨迹表（到期/推迟/完成/跳过）+ 类型筛选/分页（50→200）/清空 + 提醒总开关；Android 广播先写 SharedPreferences，启动或进页导入仓库；轨迹不进云同步（对齐 Flutter notification_log 本地表） |
@@ -23,6 +23,7 @@
 | S3 / 阿里云 OSS 同步 | ✅ | SigV4 单文件同步（AWS 官方向量校验）；OSS `*.aliyuncs.com` 自动 service=oss，AWS/OSS virtual-host、自建 path-style；STS 会话令牌支持 |
 | 自动备份 | ✅ | 六档频率（时/日/周/月/年）进程内 60s tick + 下次打开补做；加密库写主密码可解信封，保留最新 10 份或仅 1 份；列表可恢复 |
 | 日历周档 / 议程 | ✅ | 月历/周/议程三档；周档单周条 + 本周按日分组（周位移翻页），议程整月按日分组；空日不生成组 |
+| 日历时间轴档 | ✅ | 24h 时段轴 + 1/3/7/14 天跨度；按时长倒推起点、无时长零长度；长按拖拽 15 分钟吸附改期（可撤销） |
 | 生物识别解锁 | ✅ Android | BiometricPrompt 闸门 + Android Keystore AES-GCM 保存主密码；启动门「指纹解锁」、设置页开启/关闭、改密/关密自动清理；真机指纹待人工验收 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
@@ -40,12 +41,10 @@
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| 自动备份调度 | ⛔ | 仅手动导出/同步 |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | `PlatformFileIO` / `ReminderPlatform` / `BackupStore` / `BiometricVault` iOS 为空实现 |
-| 生物识别解锁（非 Android） | ⛔ | 桌面/iOS 端口恒不可用（iOS Face ID 未接） |
-| 日历时间轴档 | ⛔ | 24h 时段轴、1/3/7/14 天跨度与拖拽改期未实现 |
-| 附件云端分片 / 孤儿 GC | ⛔ | 附件随 JSON 全量同步 |
+| 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
+| 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 
 ## 三、交互与数据
 
@@ -78,12 +77,14 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 65/65
-./gradlew :androidApp:assembleDebug      # APK 15MB
+./gradlew :composeApp:desktopTest        # 66/66
+./gradlew :androidApp:assembleDebug      # APK 16.4MB
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check
 node scripts/parity-check.mjs
 ```
 
-> 结论：上一轮列出的功能差距已全部关闭或给出明确边界；剩余项集中在 S3/OSS、iOS 平台能力与
-> 少量 Flutter 专有版式（周档/议程/时间轴）。核心日常工作流可完整使用。
+> 结论：上一轮列出的功能差距已全部关闭或给出明确边界（S3/OSS、冲突页、自动备份、周回顾、
+> 绝对日期、通知历史、TodayStrip、附件预览、周/议程/时间轴）。剩余项集中在 iOS 平台能力
+> （本机无 macOS 运行时）与 Kotlin 本地仓库替代 FRB Rust 核心的架构边界；核心日常工作流
+> 与发版链路可完整使用。
