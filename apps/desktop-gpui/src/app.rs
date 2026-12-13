@@ -342,6 +342,17 @@ struct ProjectDrag {
     title: String,
 }
 
+/// 「未分组」虚拟项拖拽载荷（只参与项目序列重排，不改父）。
+#[derive(Clone)]
+struct UngroupedDrag;
+
+/// 未分组拖拽悬停态：落点项目 + 指针在上/下半区。
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UngroupedDragHover {
+    over_id: i64,
+    above: bool,
+}
+
 /// 项目拖拽悬停态：落点行 + 当前意图 + 指针在上/下半区。
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ProjectDragHover {
@@ -732,6 +743,8 @@ pub struct OrbitApp {
     sidebar_resize_focus: FocusHandle,
     /// 项目拖拽落点（悬停项目 id / 意图 / 上下半区）；None = 未拖拽。
     project_drag_hover: Option<ProjectDragHover>,
+    /// 未分组虚拟项拖拽落点（悬停项目 id / 上下半区）。
+    ungrouped_drag_hover: Option<UngroupedDragHover>,
     /// 项目拖拽起点指针 x（横移阈值判定用）。
     project_drag_origin_x: Option<f32>,
     /// 项目拖拽当前横移量（on_drop 时读取，避免依赖鼠标位置）。
@@ -764,6 +777,8 @@ pub struct OrbitApp {
     confirm_leaving: bool,
     /// 确认弹层焦点：打开时移到卡片，Enter 确认 / Esc 取消（键盘可用）。
     confirm_focus: FocusHandle,
+    /// 确认弹层打开前的焦点（关闭后归还，P0-4 无障碍）。
+    confirm_return_focus: Option<FocusHandle>,
     /// 评论/项目编辑等页内弹层的焦点陷阱容器（同一时刻只开一个）。
     overlay_focus: FocusHandle,
     confirm_was_open: bool,
@@ -771,6 +786,12 @@ pub struct OrbitApp {
     confirm_started: std::time::Instant,
     /// 快捷键帮助面板（`?` 呼出）。
     help_open: bool,
+    /// 帮助面板正在播 167ms 退场。
+    help_leaving: bool,
+    /// 评论弹层正在播 167ms 退场。
+    comment_leaving: bool,
+    /// 项目编辑弹层正在播 167ms 退场。
+    edit_project_leaving: bool,
     notice: Option<SharedString>,
     /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
     search_seq: u64,
@@ -937,6 +958,14 @@ pub struct OrbitApp {
     tooltip_host: Entity<TooltipHost>,
     /// 是否已配置云同步（标题栏云朵指示；启动后异步读取）。
     sync_configured: bool,
+    /// 上次同步完成时间（墙钟毫秒；标题栏 tooltip）。
+    sync_last_at: Option<i64>,
+    /// 自动同步下次预计时间（墙钟毫秒；未开启自动同步为 None）。
+    sync_next_at: Option<i64>,
+    /// 自动同步开关（tooltip 文案区分「未开启」）。
+    sync_auto: bool,
+    /// 自动同步间隔（分钟；成功后本地推算下次时间）。
+    sync_interval_min: i64,
     /// 手动同步是否在途（标题栏按钮进入「同步中」态；完成后刷新）。
     syncing: bool,
     /// 手动同步当前阶段文案（core `SyncProgress::display_text`，标题栏 tooltip）；
@@ -1320,6 +1349,7 @@ impl OrbitApp {
             sidebar_drag: None,
             sidebar_resize_focus,
             project_drag_hover: None,
+            ungrouped_drag_hover: None,
             project_drag_origin_x: None,
             project_drag_delta_x: 0.,
             show_new_project: false,
@@ -1338,10 +1368,14 @@ impl OrbitApp {
             confirm: None,
             confirm_leaving: false,
             confirm_focus,
+            confirm_return_focus: None,
             overlay_focus,
             confirm_was_open: false,
             confirm_started: std::time::Instant::now(),
             help_open: false,
+            help_leaving: false,
+            comment_leaving: false,
+            edit_project_leaving: false,
             notice: None,
             search_seq: 0,
             toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
@@ -1431,6 +1465,10 @@ impl OrbitApp {
             stats_loaded: false,
             settings_loaded: false,
             sync_configured: false,
+            sync_last_at: None,
+            sync_next_at: None,
+            sync_auto: false,
+            sync_interval_min: 0,
             syncing: false,
             sync_progress_text: None,
             sync_badge: None,
@@ -1591,6 +1629,8 @@ impl OrbitApp {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(wait))
                     .await;
+                // 首实例心跳：UI 主循环停摆（卡死/死锁）时心跳随之停走。
+                crate::single_instance::heartbeat();
                 if crate::hotkey::take_request() {
                     this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
                         .ok();
@@ -1855,18 +1895,14 @@ impl OrbitApp {
                 self.start_event_pump(pool, cx);
                 let sync_handle = self.service.handle();
                 cx.spawn(async move |this, cx| {
-                    let configured = sync_handle
+                    let record = sync_handle
                         .spawn(async move { service::sync_config_record(&sync_pool).await })
                         .await
                         .ok()
                         .and_then(|result| result.ok())
-                        .flatten()
-                        .is_some();
-                    this.update(cx, |this, cx| {
-                        this.sync_configured = configured;
-                        cx.notify();
-                    })
-                    .ok();
+                        .flatten();
+                    this.update(cx, |this, cx| this.apply_sync_record(record, cx))
+                        .ok();
                 })
                 .detach();
                 // `ORBIT_START_PAGE` 直达非待办页时，补一次与点击页签相同的懒加载
@@ -3514,6 +3550,7 @@ impl OrbitApp {
                         })
                         .detach();
                         this.push_toast(summary, crate::ui::toast::ToastKind::Success, cx);
+                        this.refresh_sync_configured(cx);
                         this.reload(cx);
                     }
                     Err(error) => {
@@ -3608,26 +3645,61 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 用激活同步配置刷新标题栏状态（配置有无 / 上次 / 下次 / 自动间隔）。
+    fn apply_sync_record(
+        &mut self,
+        record: Option<orbit_core::models::sync_config::SyncConfigRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        let configured = record.is_some();
+        let previous = (
+            self.sync_configured,
+            self.sync_last_at,
+            self.sync_next_at,
+            self.sync_auto,
+            self.sync_interval_min,
+        );
+        let (last, next, auto, interval) = record
+            .as_ref()
+            .map(|record| {
+                let last = record.last_synced_at.filter(|at| *at > 0);
+                let auto = record.is_auto_sync != 0 && record.sync_interval > 0;
+                let next = logic::next_sync_at(last, record.sync_interval, auto);
+                (last, next, auto, record.sync_interval)
+            })
+            .unwrap_or((None, None, false, 0));
+        self.sync_configured = configured;
+        self.sync_last_at = last;
+        self.sync_next_at = next;
+        self.sync_auto = auto;
+        self.sync_interval_min = interval;
+        if previous
+            != (
+                self.sync_configured,
+                self.sync_last_at,
+                self.sync_next_at,
+                self.sync_auto,
+                self.sync_interval_min,
+            )
+        {
+            cx.notify();
+        }
+    }
+
     fn refresh_sync_configured(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {
             return;
         };
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
-            let configured = handle
+            let record = handle
                 .spawn(async move { service::sync_config_record(&pool).await })
                 .await
                 .ok()
                 .and_then(|result| result.ok())
-                .flatten()
-                .is_some();
-            this.update(cx, |this, cx| {
-                if this.sync_configured != configured {
-                    this.sync_configured = configured;
-                    cx.notify();
-                }
-            })
-            .ok();
+                .flatten();
+            this.update(cx, |this, cx| this.apply_sync_record(record, cx))
+                .ok();
         })
         .detach();
     }
@@ -3676,8 +3748,71 @@ impl OrbitApp {
     }
 
     fn close_comment(&mut self, cx: &mut Context<Self>) {
-        self.comment_target = None;
+        if self.comment_target.is_none() || self.comment_leaving {
+            return;
+        }
+        self.comment_leaving = true;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.comment_leaving {
+                    this.comment_target = None;
+                    this.comment_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 关闭快捷键帮助：先播退场再卸载（与确认弹层同口径）。
+    fn close_help(&mut self, cx: &mut Context<Self>) {
+        if !self.help_open || self.help_leaving {
+            return;
+        }
+        self.help_leaving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.help_leaving {
+                    this.help_open = false;
+                    this.help_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 关闭项目编辑弹层：先播退场再卸载（保存成功也走这里）。
+    fn close_project_edit(&mut self, cx: &mut Context<Self>) {
+        if self.edit_project.is_none() || self.edit_project_leaving {
+            return;
+        }
+        self.edit_project_leaving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.edit_project_leaving {
+                    this.edit_project = None;
+                    this.edit_project_leaving = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // ───────────────────────────── 偏好 ─────────────────────────────
@@ -3887,6 +4022,8 @@ impl Render for OrbitApp {
             self.confirm_was_open = self.confirm.is_some();
             if self.confirm.is_some() {
                 self.confirm_started = std::time::Instant::now();
+                // P0-4：记录打开前的焦点，关闭后归还触发钮/行。
+                self.confirm_return_focus = window.focused(cx);
                 let handle = self.confirm_focus.clone();
                 window.on_next_frame(move |window, cx| {
                     window.focus(&handle, cx);
@@ -3920,6 +4057,11 @@ impl Render for OrbitApp {
                     })
                     .detach();
                 }
+            } else if let Some(handle) = self.confirm_return_focus.take() {
+                // 关闭后把焦点还给打开前的触发钮/行（焦点陷阱退出路径）。
+                window.on_next_frame(move |window, cx| {
+                    window.focus(&handle, cx);
+                });
             }
         }
         if let Some(text) = self.notice.take() {
@@ -4336,8 +4478,7 @@ impl Render for OrbitApp {
                     }
                 }
                 if this.help_open && key == "escape" {
-                    this.help_open = false;
-                    cx.notify();
+                    this.close_help(cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -4413,13 +4554,15 @@ impl Render for OrbitApp {
                     if this.text_field_focused(window, cx) {
                         return;
                     }
-                    this.help_open = !this.help_open;
                     if this.help_open {
+                        this.close_help(cx);
+                    } else {
+                        this.help_open = true;
                         // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
                         // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。
                         window.focus(&this.overlay_focus, cx);
+                        cx.notify();
                     }
-                    cx.notify();
                     cx.stop_propagation();
                 } else if key == "escape" {
                     // 页内瞬态弹层统一由根层兜底：焦点不在弹层内（如刚点开
@@ -4437,8 +4580,7 @@ impl Render for OrbitApp {
                     } else if this.comment_target.is_some() {
                         this.close_comment(cx);
                     } else if this.edit_project.is_some() {
-                        this.edit_project = None;
-                        cx.notify();
+                        this.close_project_edit(cx);
                     } else if weekly.as_ref().is_some_and(|view| view.read(cx).is_open()) {
                         weekly.unwrap().update(cx, |view, cx| view.close(cx));
                     } else if plan_day

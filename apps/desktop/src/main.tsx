@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import App from "./App";
 import { initThemeOnStartup, initFontSettingsOnStartup } from "./lib/theme";
+import { hydrateUiPreferences, installUiPreferenceMirror } from "./lib/ui-preferences";
 import { applyPlatformClass } from "./lib/platform";
 import { installBrowserIpc } from "./test/ipc-mock";
 import "./index.css";
@@ -27,15 +28,40 @@ if (
 }
 
 // 启动时初始化主题：在 React 渲染前应用持久化主题，避免主题闪烁（FOUC）
-initThemeOnStartup();
-// 启动时恢复字体设置（字体族 + 字号 + 字重），避免字体闪烁
-initFontSettingsOnStartup();
-// 平台类挂载：<html> 添加 .platform-{win|mac|linux}——mac 红绿灯让位、
-// Linux 材质 CSS 回退等平台规则依赖此类（须在首帧渲染前生效）
-applyPlatformClass();
+// 双壳偏好同步必须在主题/字体初始化与 React 挂载之前完成：
+// 共享文件更新 → 先导入 localStorage，避免首帧按旧主题渲染再闪一次。
+async function bootstrap() {
+  try {
+    await hydrateUiPreferences();
+  } catch (error) {
+    console.warn("[startup] 共享偏好同步失败，继续本地启动", error);
+  }
+  // 启动时初始化主题：在 React 渲染前应用持久化主题，避免主题闪烁（FOUC）
+  initThemeOnStartup();
+  // 启动时恢复字体设置（字体族 + 字号 + 字重），避免字体闪烁
+  initFontSettingsOnStartup();
+  // 安装双壳偏好镜像：只监听白名单键，300ms 合并写回共享文件
+  installUiPreferenceMirror();
+  // 平台类挂载：<html> 添加 .platform-{win|mac|linux}——mac 红绿灯让位、
+  // Linux 材质 CSS 回退等平台规则依赖此类（须在首帧渲染前生效）
+  applyPlatformClass();
 
-// 首帧就绪后显示窗口：tauri.conf.json 配 visible:false 隐藏原生空窗，
-// 由前端在主题/字体初始化后主动 show，消除启动瞬间的白屏闪烁。
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    strictModeDisabled ? (
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    ) : (
+      <React.StrictMode>
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      </React.StrictMode>
+    ),
+  );
+}
+
+// 首帧就绪后显示窗口：tauri.conf.json 配 visible:false 隐藏原生空窗，// 由前端在主题/字体初始化后主动 show，消除启动瞬间的白屏闪烁。
 // show 需 capability 显式授权 core:window:allow-show——core:default 内含的
 // core:window:default 只有只读查询权限，不含 show（2026-10-22 曾因缺此
 // 权限 show 被拒且错误被吞，窗口永不显示）；非 Tauri 环境（纯浏览器 dev）
@@ -83,16 +109,5 @@ const queryClient = new QueryClient({
 // StrictMode 是开发期检查工具而非产品语义，仅 e2e 注入此开关，不影响日常开发。
 const strictModeDisabled = import.meta.env.VITE_E2E_NO_STRICT === "1";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  strictModeDisabled ? (
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
-  ) : (
-    <React.StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
-    </React.StrictMode>
-  ),
-);
+// 共享偏好 hydrate 完成、主题/字体应用后，bootstrap 内部创建根并渲染首帧
+void bootstrap();

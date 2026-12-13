@@ -715,6 +715,9 @@ pub fn run() {
             commands::perf_cmd::perf_first_screen_mark,
             // 启动形态探针（自启拉起 = --hidden 静默驻留；前端据此跳过主窗 show）
             commands::startup_cmd::startup_launched_hidden,
+            // 双壳 UI 偏好镜像（Tauri localStorage ↔ GPUI settings.json）
+            commands::ui_preferences_cmd::ui_preferences_read,
+            commands::ui_preferences_cmd::ui_preferences_merge,
         ])
         .build(tauri::generate_context!())
         // 不用 expect：builder 失败是「双击无反应」的经典形态，必须在退出前

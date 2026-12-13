@@ -1920,6 +1920,44 @@ pub fn optimistic_patch_touches_order(
     input.start_date.is_some() && sort_key == SortKey::Start
 }
 
+/// 「未分组」虚拟项在可见项目序列中的插入下标。
+///
+/// `after` = 前驱项目 id（None = 最前）；前驱被删除/折叠不可见时回退最前，
+/// 与 Tauri `orderedIds` 的 `visibleIds.indexOf(afterId)` 同口径。
+pub fn ungrouped_insert_index(visible_ids: &[i64], after: Option<i64>) -> usize {
+    after
+        .and_then(|after| visible_ids.iter().position(|id| *id == after))
+        .map(|index| index + 1)
+        .unwrap_or(0)
+}
+
+/// 自动同步的下次预计时间：未开启 / 间隔非法 / 从未同步时返回 None。
+pub fn next_sync_at(last_synced_at: Option<i64>, interval_min: i64, auto: bool) -> Option<i64> {
+    if !auto || interval_min <= 0 {
+        return None;
+    }
+    last_synced_at
+        .filter(|at| *at > 0)
+        .map(|at| at + interval_min * 60_000)
+}
+
+/// 拖拽「未分组」到目标项目后的新前驱 id。
+///
+/// `above = true` = 插到目标项目之上，前驱是目标的前一项（可能 None）；
+/// 否则插到目标项目之下，前驱就是目标项目本身。目标不在可见序列时返回 None。
+pub fn ungrouped_predecessor(
+    visible_ids: &[i64],
+    over_id: i64,
+    above: bool,
+) -> Option<Option<i64>> {
+    let index = visible_ids.iter().position(|id| *id == over_id)?;
+    Some(if above {
+        index.checked_sub(1).map(|previous| visible_ids[previous])
+    } else {
+        Some(visible_ids[index])
+    })
+}
+
 /// 冲突载荷是否损坏：两侧必须都能解析为 JSON 对象才允许「恢复」。
 ///
 /// 与 Tauri `sync-conflict-section.tsx` 同口径——载荷损坏时禁用展开与恢复，

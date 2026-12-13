@@ -109,6 +109,89 @@
   交叉断言；release.yml 新增 `nsh-windows`（nsh package + 启动冒烟）与
   `publish-nsh-manifest`（`latest-nsh.json` 单点合成，不覆盖 Tauri 清单）；CI 新增
   `nsh-shell` job（check + 无头回归）与 perf-gate 的 `nsh-parity` 功能/流程对标门禁。
+### 新增：双壳 UI 偏好共享镜像（Tauri ↔ GPUI，2026-12-13）
+
+- **core**：新增 `ui_preferences_api`（应用数据目录 `ui_preferences.json`）：键值合并写
+  （`None` 删除、未知键保留）、`updated_at` 防时钟倒流、损坏隔离 `.corrupt-*`、原子写；
+  4 个单测覆盖合并/删除/防倒流/坏档。
+- **Tauri**：新增 `ui_preferences_read` / `ui_preferences_merge` 薄命令；`main.tsx` 在
+  主题/字体初始化与 React 挂载前 hydrate；20 个白名单键 300ms 合并镜像 + `beforeunload`
+  补写；浏览器 mock 同步实现。首次启用镜像（无 `synced_at`）先导出本地、不导入，避免
+  覆盖既有主题。
+- **GPUI**：`settings.rs` 增 `SHARED_KEYS` 与纯映射（主题含自定义主题、字体/字号/字重、
+  视图/排序/隐藏完成/日历口径、描述预览、提醒间隔、未分组、折叠段）；`load` 按 settings
+  文件 mtime 与共享 `updated_at` 对账，`save` 合并导出。空主题/空 accent/空可空字段不导出，
+  防止首次迁移清掉另一壳已有值。
+- **门禁**：`ui-entry-parity.mjs` 同时校验 20 个共享键两侧同集；`parity-report` 9/9。
+- 验证：core 4 passed / GPUI `pure_logic` **106 passed** / vitest 4 passed（全量 839）/
+  Playwright **86 passed** / typecheck 0 / Tauri `cargo check` 0 / clippy 0。
+
+### 修复：Tauri 发布链测试覆盖 Rune 三平台作业（2026-12-13）
+
+- `release-workflow.test.ts` 的 `needs: [audit, ci]` 计数由 2 更正为 5（GPUI ×2 + Rune ×3），
+  `[audit, ci, desktop]` 保持 3；此前 Rune 发版链上线后该断言假红。
+
+### 优化：GPUI 设置卡与跨壳入口（apps/desktop-gpui，2026-12-13）
+
+- **设置卡列结构**：`label_cell` 统一为 20px 图标列 + 标题/说明两行，标题到图标/
+  说明由 `setting_meta` 集中登记（约 90 项，未知标题回落齿轮）；`input_row` /
+  `segmented_row` 全部自动继承；强调色、跟随系统强调色、同步账本三处手搓行补同源
+  图标；平台能力 5 行差异清单从 68px 行移到整宽 body 块，修复跨行溢出。
+- **跨壳 UI 入口门禁**：新增 `perf-metrics/ui-entry-parity.mjs`：Tauri 13 个设置
+  分类 ↔ GPUI 13 个设置分区（同步与备份拆两页、DEV 测试数据在诊断内均写明）、
+  Tauri 命令面板 5 条顶层路由 ↔ GPUI `Page`；已接 CI `perf-gate`，`parity-report`
+  升至 9/9。
+- **Tauri 去留决策**：保留 Tauri 作为 macOS/Linux 跨平台与签名更新链回退壳；退出
+  条件为 `gpui-shell-unix` 双平台 CI 绿 + 签名 GPUI Release 实测 + macOS/Linux
+  安装/IME/读屏/托盘验收，三项未闭环前不删除、不做功能分叉。
+- **包体 A/B**：thin **60,856,832 B** vs fat **59,411,968 B（−2.37%）**；fat 的
+  20k WS/private 稳定 +10.5/+11.7MB（114.5/111.1MB，超 110MB 目标），按
+  「体积降 ≥2% 且首帧/p95 不劣化 >10%」判据回退 thin；`panic=abort` 因 GPUI
+  用 `catch_unwind` 维持窗口存活不可用，`opt-level=s` 牺牲帧时间不采纳。
+
+### 优化：GPUI 计划表续批（apps/desktop-gpui，2026-12-13）
+
+- **勾选框视觉**：通用勾选框按 Argus 收口为 18×18 / 4 圆角 / 2px 描边，完成态
+  accent 实底 + 白勾（原 20×20 弱化灰）；表格视图 `CHECKBOX_SIZE` 与
+  `TITLE_INDENT` 同源跟随，列表/表格切换行首不再跳。
+- **输入占位统一 faint**：gpui-component 每次渲染都把主题 `muted_foreground` 投影进
+  `InputEditorStyle`，逐 state 覆写会被冲掉；主题映射改取 `faint`，61 处
+  `InputState::new().placeholder(...)` 零改动统一落地 Argus 占位观感。
+- **页内弹层动效统一**：帮助、评论、项目编辑三个弹层与确认弹层同口径——遮罩
+  167ms 淡入 / 100ms 淡出，卡面 96%→100% settle 入场、167ms 回缩退场，退场
+  100ms 后卸载；评论卡补上此前缺失的卡面入场。
+- **单实例心跳/看门狗留痕**：首实例 UI 主循环每 2s 写 `singleton.heartbeat`，第二
+  实例启动时读心跳，超过 15s 判定首实例可能卡死并在 `app_log.log` 留 warn 后再
+  尝试唤起；正常退出清理心跳；`single_instance::heartbeat_stale` 纯函数 + 用例。
+- **DEV 测试数据 UI**：设置-诊断分区新增「测试数据（仅开发构建）」：300 / 1,200 /
+  5,000 三档 + 清除，走 core `dev_seed_api`（幂等、先清上一批、不碰手工数据），
+  release 构建整段不编译。
+- 测试：`pure_logic` 102 → **103 passed**（新增心跳陈旧判定）。
+
+### 优化：GPUI 对齐计划表落地（apps/desktop-gpui，2026-12-13）
+
+- **快速添加相对提醒**：新建抽屉有截止时间时补「截止当天 09:00 / 截止前 1h·30m·15m」
+  四档，同刻去重；`relative_reminder_options` 纯函数 + `pure_logic` 用例。
+- **未分组虚拟项拖拽**：未分组并入项目可见序列（默认最前），拖拽记录前驱项目 id 到
+  `settings.json.ungrouped_after`，重启恢复；插入下标/前驱计算抽
+  `logic::ungrouped_insert_index` / `ungrouped_predecessor` + 用例。
+- **标题栏同步时间**：同步配置加载后记录 `last_synced_at` / 自动间隔，tooltip 显示
+  「上次 / 下次」；成功同步后刷新；`logic::next_sync_at` 覆盖未开启/非法间隔。
+- **设置行高**：`ui/settings.rs` 行高 44→68（Argus 设置卡片档），89 处 `row_frame`
+  调用点同源；设置页截图目检无溢出。
+- **无障碍**：确认弹层关闭后把焦点归还打开前的触发钮/行（打开时记录
+  `window.focused`，下一帧恢复）；任务/表格复选框补稳定
+  `accessibility_id("task-checkbox-<id>")`（UIA AutomationId）；UIA 探针改为
+  轮询 + 按数值 id 查库，复验 `action_ok=True / db_action=True`。`toggle_state=missing`
+  是任务完成后行被重排移出可见窗，不是动作未到壳层。
+- **性能基线**：`perf-metrics/baselines.json#gpui.measured` 入账 20k/50k/100k、
+  隐藏/唤醒、exe/安装包实测，注明来源 18ac §5。
+- **性能门禁**：新增 `perf-metrics/gpui-gate.mjs`，20k/50k/100k + 隐藏/唤醒 + 包体
+  必须同时有 measured，阈值收紧到 20k ≤500ms、50k ≤600ms、p95 ≤2ms、WS
+  20k/50k/100k ≤110/150/180MB、隐藏 ≤120MB、唤醒 ≤100ms、exe ≤70MB、
+  installer ≤20MB；已接 CI `perf-gate`（本机 `GPUI_GATE_OK（12 项）`）。
+- **CI**：`gpui-shell-unix` 的 Linux 依赖补 `libxkbcommon-x11-dev` / `libxcb-randr0-dev` /
+  `libxcb-xkb-dev` / `libasound2-dev` / `libpulse-dev`（对齐 WSL 实编链路）。
 
 ### 修复与交付：GPUI 对标检查与第 28 轮收口（apps/desktop-gpui，2026-12-13）
 

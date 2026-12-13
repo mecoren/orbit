@@ -62,6 +62,10 @@ check("ci-gpui", "CI：gpui-shell 双平台 job 与门禁步骤", () => {
   }
   assert(has(ci, "perf-metrics/gpui-parity.mjs"), "perf-gate 未接跨壳一致性审计");
   assert(
+    has(ci, "perf-metrics/ui-entry-parity.mjs"),
+    "perf-gate 未接跨壳 UI 入口审计",
+  );
+  assert(
     has(ci, "apps/desktop-gpui/scripts/parity-report.mjs"),
     "perf-gate 未接本对齐度报告",
   );
@@ -160,6 +164,15 @@ check("cross-shell", "跨壳能力一致性（复用 gpui-parity.mjs）", () => 
   });
   assert(has(out, "GPUI_PARITY_OK"), `gpui-parity 未通过：${out.trim()}`);
   return out.trim().split("\n").at(-2) ?? "GPUI_PARITY_OK";
+});
+
+check("ui-entry", "跨壳 UI 入口（设置分类 + 顶层路由）", () => {
+  const out = execFileSync(process.execPath, ["perf-metrics/ui-entry-parity.mjs"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert(has(out, "UI_ENTRY_PARITY_OK"), `ui-entry-parity 未通过：${out.trim()}`);
+  return out.trim();
 });
 
 const failed = results.filter((r) => !r.ok);

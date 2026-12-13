@@ -4,6 +4,36 @@
 
 use super::*;
 
+/// 弹层遮罩：入场 167ms 淡入；退场 100ms 淡出（确认弹层同款）。
+/// `scrim` 由调用方先挂 id / 点击处理（`with_animation` 之后再挂会丢样式）。
+fn dialog_scrim<E>(
+    scrim: E,
+    leaving: bool,
+    enter_id: &'static str,
+    exit_id: &'static str,
+) -> impl IntoElement
+where
+    E: AnimationExt + Element + Styled + 'static,
+{
+    if leaving {
+        scrim.with_animation(
+            exit_id,
+            Animation::new(std::time::Duration::from_millis(100)),
+            |layer, delta| layer.opacity(1. - delta),
+        )
+    } else {
+        scrim.with_animation(
+            enter_id,
+            Animation::new(motion::duration(motion::FAST)),
+            |layer, delta| layer.opacity(delta),
+        )
+    }
+}
+
+// 对话框卡面动效：入场 96%→100%（250ms settle，前 83ms 淡入）；退场回缩到
+// 96%（167ms），前 100ms 淡出。与 `confirm_overlay` 同一口径；三个弹层的
+// 卡面类型不同（`Div` / `FocusTrapContainer`），逐处就地套用。
+
 impl OrbitApp {
     pub(super) fn toast_layer(
         &self,
@@ -195,10 +225,7 @@ impl OrbitApp {
                 )
                 .child(
                     widgets::icon_button(&p, "help-close", icons::X, 24., false).on_click(
-                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.help_open = false;
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_help(cx)),
                     ),
                 ),
         );
@@ -240,39 +267,51 @@ impl OrbitApp {
         }
         card = card.child(body);
 
-        let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
-            this.help_open = false;
-            cx.notify();
-        });
+        let leaving = self.help_leaving;
+        let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_help(cx));
         div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(
+            .child(dialog_scrim(
                 div()
                     .id("help-scrim")
                     .absolute()
                     .inset_0()
                     .bg(p.scrim)
-                    .on_click(close)
-                    .with_animation(
-                        "help-scrim-in",
-                        Animation::new(motion::duration(motion::FAST)),
-                        |scrim, delta| scrim.opacity(delta),
-                    ),
-            )
-            .child(card.with_animation(
-                "help-card-in",
-                Animation::new(motion::duration(motion::SLOW)),
-                |card, delta| {
-                    let settle = motion::dialog_settle();
-                    let scale = 1. - 0.04 * (1. - settle(delta));
-                    let opacity = (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
-                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                },
+                    .on_click(close),
+                leaving,
+                "help-scrim-in",
+                "help-scrim-out",
             ))
+            .child({
+                let settle = motion::dialog_settle();
+                if leaving {
+                    card.with_animation(
+                        "help-card-out",
+                        Animation::new(motion::duration(motion::FAST)),
+                        move |card, delta| {
+                            let scale = 1. - 0.04 * settle(delta);
+                            let opacity =
+                                1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
+                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                        },
+                    )
+                } else {
+                    card.with_animation(
+                        "help-card-in",
+                        Animation::new(motion::duration(motion::SLOW)),
+                        move |card, delta| {
+                            let scale = 1. - 0.04 * (1. - settle(delta));
+                            let opacity =
+                                (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
+                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                        },
+                    )
+                }
+            })
             .into_any_element()
     }
     /// 右键「添加评论」弹层（多行输入 + 取消/保存）。
@@ -281,6 +320,68 @@ impl OrbitApp {
             return div().into_any_element();
         }
         let input = self.comment_input.clone();
+        let leaving = self.comment_leaving;
+        let card = div()
+            .id("comment-card")
+            .w(px(420.))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(p.stroke_strong)
+            .bg(p.flyout)
+            .focus_trap("comment-dialog", &self.overlay_focus)
+            .role(Role::Dialog)
+            .aria_label("添加评论")
+            // 卡片内点击/按键不再冒泡到遮罩：否则点正文或按 Esc 都会误关。
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_comment(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("添加评论"),
+            )
+            .child(
+                div()
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .p(px(8.))
+                    .child(
+                        Textarea::new(&input)
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(crate::theme::font(FONT_SM))
+                            .h(px(96.)),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(4.))
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        widgets::button(p, "comment-cancel", "取消", ButtonKind::Secondary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.close_comment(cx)
+                            })),
+                    )
+                    .child(
+                        widgets::button(p, "comment-save", "保存", ButtonKind::Primary).on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| this.save_comment(cx)),
+                        ),
+                    ),
+            );
         div()
             .id("comment-overlay")
             .absolute()
@@ -289,75 +390,38 @@ impl OrbitApp {
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_comment(cx)))
-            .child(div().absolute().inset_0().bg(p.scrim).with_animation(
+            .child(dialog_scrim(
+                div().absolute().inset_0().bg(p.scrim),
+                leaving,
                 "comment-scrim-in",
-                Animation::new(motion::duration(motion::FAST)),
-                |scrim, delta| scrim.opacity(delta),
+                "comment-scrim-out",
             ))
-            .child(
-                div()
-                    .id("comment-card")
-                    .w(px(420.))
-                    .p(px(20.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .rounded(px(RADIUS_CARD))
-                    .border_1()
-                    .border_color(p.stroke_strong)
-                    .bg(p.flyout)
-                    .focus_trap("comment-dialog", &self.overlay_focus)
-                    .role(Role::Dialog)
-                    .aria_label("添加评论")
-                    // 卡片内点击/按键不再冒泡到遮罩：否则点正文或按 Esc 都会误关。
-                    .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                        if event.keystroke.key == "escape" {
-                            this.close_comment(cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_SM))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child("添加评论"),
+            .child({
+                let settle = motion::dialog_settle();
+                if leaving {
+                    card.with_animation(
+                        "comment-card-out",
+                        Animation::new(motion::duration(motion::FAST)),
+                        move |card, delta| {
+                            let scale = 1. - 0.04 * settle(delta);
+                            let opacity =
+                                1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
+                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                        },
                     )
-                    .child(
-                        div()
-                            .rounded(px(RADIUS))
-                            .border_1()
-                            .border_color(p.stroke)
-                            .p(px(8.))
-                            .child(
-                                Textarea::new(&input)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .text_size(crate::theme::font(FONT_SM))
-                                    .h(px(96.)),
-                            ),
+                } else {
+                    card.with_animation(
+                        "comment-card-in",
+                        Animation::new(motion::duration(motion::SLOW)),
+                        move |card, delta| {
+                            let scale = 1. - 0.04 * (1. - settle(delta));
+                            let opacity =
+                                (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
+                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                        },
                     )
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                widgets::button(p, "comment-cancel", "取消", ButtonKind::Secondary)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.close_comment(cx)
-                                    })),
-                            )
-                            .child(
-                                widgets::button(p, "comment-save", "保存", ButtonKind::Primary)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.save_comment(cx)
-                                    })),
-                            ),
-                    ),
-            )
+                }
+            })
             .into_any_element()
     }
     /// 关闭确认弹层：先播 167ms 退场（卡片淡出 + 下移 6px、遮罩淡出），再清空。
@@ -739,8 +803,7 @@ impl OrbitApp {
             .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.edit_project = None;
-                    cx.notify();
+                    this.close_project_edit(cx);
                     cx.stop_propagation();
                 }
             }))
@@ -887,8 +950,7 @@ impl OrbitApp {
                 .child(
                     widgets::button(p, "edit-project-cancel", "取消", ButtonKind::Secondary)
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.edit_project = None;
-                            cx.notify();
+                            this.close_project_edit(cx);
                         })),
                 )
                 .child(
@@ -900,6 +962,7 @@ impl OrbitApp {
                 ),
         );
 
+        let leaving = self.edit_project_leaving;
         div()
             .id("edit-project-overlay")
             .absolute()
@@ -908,24 +971,40 @@ impl OrbitApp {
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.edit_project = None;
-                cx.notify();
+                this.close_project_edit(cx);
             }))
-            .child(div().absolute().inset_0().bg(p.scrim).with_animation(
+            .child(dialog_scrim(
+                div().absolute().inset_0().bg(p.scrim),
+                leaving,
                 "edit-project-scrim-in",
-                Animation::new(motion::duration(motion::FAST)),
-                |scrim, delta| scrim.opacity(delta),
+                "edit-project-scrim-out",
             ))
-            .child(card.with_animation(
-                "edit-project-card-in",
-                Animation::new(motion::duration(motion::SLOW)),
-                |card, delta| {
-                    let settle = motion::dialog_settle();
-                    let scale = 1. - 0.04 * (1. - settle(delta));
-                    let opacity = (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
-                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                },
-            ))
+            .child({
+                let settle = motion::dialog_settle();
+                if leaving {
+                    card.with_animation(
+                        "edit-project-card-out",
+                        Animation::new(motion::duration(motion::FAST)),
+                        move |card, delta| {
+                            let scale = 1. - 0.04 * settle(delta);
+                            let opacity =
+                                1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
+                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                        },
+                    )
+                } else {
+                    card.with_animation(
+                        "edit-project-card-in",
+                        Animation::new(motion::duration(motion::SLOW)),
+                        move |card, delta| {
+                            let scale = 1. - 0.04 * (1. - settle(delta));
+                            let opacity =
+                                (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
+                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
+                        },
+                    )
+                }
+            })
             .into_any_element()
     }
 }

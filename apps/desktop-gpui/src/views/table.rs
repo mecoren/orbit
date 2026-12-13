@@ -31,10 +31,10 @@ use crate::ui::widgets;
 const HEADER_HEIGHT: f32 = 34.;
 /// 数据行高度：虚拟列表按此值写 `Size`，渲染行必须严格同高（Argus 行 36）。
 const ROW_HEIGHT: f32 = 30.;
-/// 勾选框边长（与列表/看板同款方角框）。
-const CHECKBOX_SIZE: f32 = 20.;
+/// 勾选框边长（与列表/看板同款方角框；Argus 通用 18）。
+const CHECKBOX_SIZE: f32 = 18.;
 
-/// 表头「标题」的左侧让位：行内勾选框 20 + gap 8，保证表头文字与行标题左沿对齐。
+/// 表头「标题」的左侧让位：行内勾选框 + gap 8，保证表头文字与行标题左沿对齐。
 const TITLE_INDENT: f32 = CHECKBOX_SIZE + SPACE_MD;
 
 /// 收藏星标色（yellow-400，与列表行同色）。
@@ -870,7 +870,7 @@ impl TableView {
         let app_menu = self.app.clone();
 
         let checkbox_border = if done {
-            p.muted
+            p.accent
         } else {
             theme::priority_color(priority as i32)
         };
@@ -893,6 +893,7 @@ impl TableView {
                 })
                 .cursor_pointer()
                 .role(Role::CheckBox)
+                .accessibility_id(SharedString::from(format!("task-checkbox-{task_id}")))
                 .aria_toggled(check_state.into())
                 .aria_label(check_label.clone())
                 .tab_index(0)
@@ -933,6 +934,7 @@ impl TableView {
                 .border_color(checkbox_border)
                 .cursor_pointer()
                 .role(Role::CheckBox)
+                .accessibility_id(SharedString::from(format!("task-checkbox-{task_id}")))
                 .aria_toggled(check_state.into())
                 .aria_label(check_label)
                 .tab_index(0)
@@ -952,8 +954,8 @@ impl TableView {
                 )
                 .when(done, |style| {
                     style
-                        .bg(p.muted)
-                        .child(widgets::glyph("icons/check.svg", 13.).text_color(p.background))
+                        .bg(p.accent)
+                        .child(widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent))
                 })
                 .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
                     cx.stop_propagation();

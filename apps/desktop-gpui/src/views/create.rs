@@ -113,6 +113,45 @@ fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
         .unwrap_or_else(|| chrono::Local::now().timestamp_millis() + 3_600_000)
 }
 
+/// 把某毫秒所在本地日期的 `hour:minute` 换成绝对毫秒（草稿截止相对档用）。
+fn local_hm_on(ms: i64, hour: u32, minute: u32) -> i64 {
+    use chrono::{Datelike as _, TimeZone as _};
+    let Some(dt) = chrono::Local.timestamp_millis_opt(ms).single() else {
+        return ms;
+    };
+    chrono::Local
+        .with_ymd_and_hms(dt.year(), dt.month(), dt.day(), hour, minute, 0)
+        .single()
+        .map(|at| at.timestamp_millis())
+        .unwrap_or(ms)
+}
+
+/// 草稿截止时间的相对提醒档（Tauri `buildReminderDueOptions` 同口径）：
+/// 截止当天 09:00、截止前 1 小时 / 30 分钟 / 15 分钟；同刻只保留首项。
+fn relative_reminder_options(due: Option<i64>) -> Vec<(String, i64)> {
+    let Some(due) = due else {
+        return Vec::new();
+    };
+    let mut options = vec![("截止当天 09:00".to_string(), local_hm_on(due, 9, 0))];
+    for (label, minutes) in [
+        ("截止前 1 小时", 60i64),
+        ("截止前 30 分钟", 30),
+        ("截止前 15 分钟", 15),
+    ] {
+        options.push((label.to_string(), due - minutes * 60_000));
+    }
+    let mut seen: Vec<i64> = Vec::new();
+    options.retain(|(_, at)| {
+        if seen.contains(at) {
+            false
+        } else {
+            seen.push(*at);
+            true
+        }
+    });
+    options
+}
+
 /// 截止/开始快捷档（「自定义…」打开完整日期时间选择器）：今天/明天/本周末 18:00 + 清除。
 fn quick_dates() -> Vec<(String, Option<i64>)> {
     vec![
@@ -1502,9 +1541,11 @@ impl CreateDrawer {
             .into_any_element()
     }
 
-    /// 草稿提醒：1 小时后 / 今晚 18:00 / 明早 09:00 / 不提醒。
+    /// 草稿提醒：截止相对档（有截止时间时）+ 1 小时后 / 今晚 18:00 / 明早 09:00 / 不提醒。
     fn render_reminder(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let now = chrono::Local::now().timestamp_millis();
+        let relative = relative_reminder_options(self.due_date);
+        let has_relative = !relative.is_empty();
         let options = [
             ("1 小时后", Some(now + 3_600_000)),
             ("今晚 18:00", Some(local_at(0, 18, 0))),
@@ -1519,6 +1560,21 @@ impl CreateDrawer {
         let constant_checked = self.reminder_constant;
         let app = self.app.clone();
         let menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
+            for (label, value) in relative.iter() {
+                let entity = entity.clone();
+                let label = label.clone();
+                let value = *value;
+                menu = menu.item(
+                    OrbitMenuItem::new(label)
+                        .checked(selected == Some(value))
+                        .on_click(move |_window, cx| {
+                            entity.update(cx, |this, cx| this.set_reminder(Some(value), cx));
+                        }),
+                );
+            }
+            if has_relative {
+                menu = menu.item(OrbitMenuItem::separator());
+            }
             for (label, value) in options {
                 let entity = entity.clone();
                 menu = menu.item(
@@ -1816,6 +1872,19 @@ mod tests {
         let dt = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
         assert_eq!(dt.weekday(), chrono::Weekday::Sat);
         assert_eq!(dt.format("%H:%M").to_string(), "18:00");
+    }
+
+    #[test]
+    fn relative_reminder_options_follow_due_offsets() {
+        let due = local_at(2, 18, 0);
+        let options = relative_reminder_options(Some(due));
+        assert_eq!(options.len(), 4);
+        assert_eq!(options[0].0, "截止当天 09:00");
+        assert_eq!(options[0].1, local_hm_on(due, 9, 0));
+        assert_eq!(options[1].1, due - 60 * 60_000);
+        assert_eq!(options[2].1, due - 30 * 60_000);
+        assert_eq!(options[3].1, due - 15 * 60_000);
+        assert!(relative_reminder_options(None).is_empty());
     }
 
     #[test]

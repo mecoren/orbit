@@ -35,6 +35,8 @@ fn main() {
         log::info!("orbit-gpui: another instance is running, activating it and exiting");
         return;
     };
+    // 先写一次心跳，主循环随后每 2s 刷新（UI 卡死时心跳停走，供第二实例判活）。
+    single_instance::heartbeat();
 
     gpui_kit::application()
         .with_assets(assets::OrbitAssets)

@@ -72,14 +72,14 @@
 | A-P1-2 | P1 | 命令面板/搜索/快捷键帮助无焦点圈定与 Dialog 语义；根层 Esc 不含命令面板 | 已修：`Role::Dialog` + `focus_trap`；帮助打开即转移焦点（`a2e07738`） |
 | A-P1-3 | P1 | 日期选择器日历仅鼠标可点 | 已修：方向键/Home/End/Enter + 跨月翻月（`a2e07738`） |
 | A-P1-4 | P1 | 表头提示"双击自动调整"实际重置默认宽 | 已修：按内容测量 fit（前 200 行，夹 min/max）（`a2e07738`） |
-| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | 登记：89 处 `row_frame` 调用点，整页视觉重构另立批次 |
+| A-P2-5 | P2 | 设置行为 44px 平铺行，非 Argus 68px 卡片行（图标+标题+说明） | ✅ 2026-12-13：行高 44→68；`label_cell` 统一为 20px 图标列 + 标题/说明两行，标题→图标/说明由 `setting_meta` 集中登记（约 90 项，未知标题回落齿轮）；`input_row`/`segmented_row` 53 处调用点自动继承；强调色/跟随系统强调色/同步账本三处手搓行补同源图标；平台能力 5 行差异清单移出 68px 行、改整宽 body 块（修复旧版跨行溢出）。 |
 | A-P2-6 | P2 | 快捷键帮助卡 `max_h(560)` 无滚动，内容多/大字号溢出 | 已修：正文 body 限高滚动（`a2e07738`） |
-| A-P2-7 | P2 | 帮助/评论/项目编辑弹层存在感动效不完整 | 登记：与确认弹层动效统一时整批处理 |
+| A-P2-7 | P2 | 帮助/评论/项目编辑弹层存在感动效不完整 | ✅ 2026-12-13：三弹层与确认弹层同口径（遮罩 167ms 入 / 100ms 出；卡面 96%→100% settle 入场、167ms 回缩退场、100ms 后卸载）；评论卡补卡面入场。 |
 | A-P2-8 | P2 | 标题栏缺 Argus 第 4 个「窗口置顶」钮 | 登记：gpui-pre 无 keep-on-top 公开 API，不能只画钮不实现 |
 | A-P2-9 | P2 | 分段控件纯图标项无 tooltip；缺换页 epoch 复位 | 登记 |
 | A-P2-10 | P2 | Toggle 未吞事件冒泡、开/关文案硬编码 | 登记：调用方自行挂 `on_click` 的 API 形态需先重构，避免吞掉开关自身动作 |
-| A-P2-11 | P2 | 占位文案未走 faint 自绘占位；聚焦底线位置偏移 | 登记：61 处 `InputState::new().placeholder` 调用点 |
-| A-P2-12 | P2 | 通用勾选框视觉与 Argus（18×18 accent 实底白勾）不符 | 登记：需先与 Tauri 列表勾选框规格共识，改动跨全部截图场景 |
+| A-P2-11 | P2 | 占位文案未走 faint 自绘占位；聚焦底线位置偏移 | ✅ 2026-12-13：主题 `muted_foreground` 取 `faint`（gpui-component 每帧把该 token 投影进 `InputEditorStyle`，逐 state 覆写会被冲掉）；61 处 `InputState::new().placeholder` 零改动统一。 |
+| A-P2-12 | P2 | 通用勾选框视觉与 Argus（18×18 accent 实底白勾）不符 | ✅ 2026-12-13：通用 18×18 / 4 圆角 / 2px 描边，完成态 accent 实底 + 白勾；表格 `CHECKBOX_SIZE`/`TITLE_INDENT` 同源跟随。 |
 | A-P2-13 | P2 | 缺不定量（扫掠）进度条 | 登记：当前无消费方 |
 | A-P2-14 | P2 | 表格列只有菜单，缺 Argus 列对话框（分组/拖拽/草稿） | 登记：信息架构取 Tauri，Tauri 亦无该对话框 |
 | A-P2-15 | P2 | Select 缺 compact/superseded/relisted/again 变体 | 登记：现调用点无需求 |
@@ -97,15 +97,15 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 | F-P1-1 | P1 | GPUI 无文件日志/panic hook/crash.log，打包后诊断日志卡永远空目录 | 已修：`logging.rs`（app_log.log 4MB×5 + crash.log 1MB×2）（`c0127314`） |
 | F-P1-2 | P1 | 冲突载荷损坏时仍允许「恢复」，可把无法校验版本写回 | 已修：`conflict_payload_broken` 禁展开/恢复，仅可忽略 + 用例（`c0127314`） |
 | F-P2-3 | P2 | 启动无空闲自动维护（WAL/附件/日志长期累积） | 已修：启动 15s 后 `db_maintenance_routine`（不 VACUUM）（`186b101e`） |
-| F-P2-4 | P2 | 快速添加/新建抽屉提醒缺「截止时/提前 1h·30m·15m」相对档 | 登记：详情已有同档，快加入口另批对齐 |
-| F-P2-5 | P2 | 「未分组」虚拟项不可拖拽排序/不持久化 | 登记：侧栏拖拽体系扩展 |
+| F-P2-4 | P2 | 快速添加/新建抽屉提醒缺「截止时/提前 1h·30m·15m」相对档 | ✅ 2026-12-13：`relative_reminder_options` 按草稿截止时间生成 4 档 + 同刻去重；`pure_logic` 覆盖 |
+| F-P2-5 | P2 | 「未分组」虚拟项不可拖拽排序/不持久化 | ✅ 2026-12-13：未分组并入项目可见序列，拖拽记录前驱项目 id 到 `settings.json.ungrouped_after`；`pure_logic` 覆盖插入/前驱 |
 | F-P2-6 | P2 | 日志清单按文件名排序、无上限、无修改时间 | 已修：mtime 倒序 + 20 条上限 + 时间列（`c0127314`） |
 | F-P2-7 | P2 | CSV/ICS 先整份读入内存再校验上限 | 已修：stat 预检（`c0127314`） |
 | F-P2-8 | P2 | settings.json 单文件损坏会重置 device_id（云同步身份） | 已修：坏档抢救 32 位 hex device_id + `.json.corrupt` 留档 + 用例（`c0127314`） |
-| F-P2-9 | P2 | 单实例无首实例卡死看门狗/心跳留痕 | 登记：依赖跨进程探针，另行设计 |
+| F-P2-9 | P2 | 单实例无首实例卡死看门狗/心跳留痕 | ✅ 2026-12-13：首实例 UI 主循环每 2s 写 `singleton.heartbeat`；第二实例读心跳，>15s 判卡死写 `app_log.log` warn 后再唤起；正常退出清理；`heartbeat_stale` 纯函数 + 用例。 |
 | F-P2-10 | P2 | 恢复预览不显示备份来源设备 | 已修：来源设备（device_name + id 前缀）（`c0127314`） |
-| F-P2-11 | P2 | 标题栏同步悬浮无上次/下次时间 | 登记：需把同步账本时间戳接入壳层状态 |
-| F-P2-12 | P2 | DEV 测试数据播种 UI 缺失 | 登记：DEV-only，release 无影响 |
+| F-P2-11 | P2 | 标题栏同步悬浮无上次/下次时间 | ✅ 2026-12-13：`apply_sync_record` 接 `last_synced_at`/`sync_interval`，tooltip 显示上次/下次；`logic::next_sync_at` 单测 |
+| F-P2-12 | P2 | DEV 测试数据播种 UI 缺失 | ✅ 2026-12-13：设置-诊断「测试数据（仅开发构建）」300 / 1,200 / 5,000 + 清除，走 core `dev_seed_api`（幂等）；release 编译期整段不出现。 |
 | F-P2-13 | P2 | 暗色模式未关闭 Mica（Tauri 亮开暗关） | 已修：主题切换同步窗口背景（`186b101e`） |
 
 ## 3. 阶段计划
@@ -167,3 +167,88 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 沿用 18ab §8/§12.3：CI `gpui-shell-unix` 失败用例需下一次 run 的 artifact；
 真实签名 Release 需 updater 私钥与已发布 `latest-gpui.json`；macOS/Linux 安装/IME/
 读屏/托盘/前台归属需真机；`views/matrix.rs` 等死代码按项目规则只登记不删除。
+
+## 7. 2026-12-13 优化计划表续批
+
+> 触发：用户要求按上一轮对比报告的「需要修改/优化的计划表」做全面优化处理。
+> 本批只动 GPUI 壳、探针、门禁与文档；Tauri 壳与 core 契约未改。
+
+| 计划项 | 状态 | 落地/证据 |
+| --- | --- | --- |
+| P0-1 跨平台 CI | 🟡 本机可改部分已落地，远端待跑 | `ci.yml` 的 `gpui-shell-unix` 补 `libxkbcommon-x11-dev` / `libxcb-randr0-dev` / `libxcb-xkb-dev` / `libasound2-dev` / `libpulse-dev`（对齐 WSL 实编链路）。仍须推送后看 ubuntu-22.04 job；本机 WSL 未完成 vendored OpenSSL 配置，不能伪造绿。 |
+| P0-2 签名 Release / 应用内升级 | ⛔ 宿主边界 | 无私钥、无已发布签名 `latest-gpui.json`；清单解析/验签/失败路径单测保留。 |
+| P1 无障碍 | 🟡 Windows 动作链路已证，跨平台读屏未验 | 复选框补稳定 `accessibility_id("task-checkbox-<id>")`（UIA `AutomationId`）；确认弹层关闭归还焦点；UIA 探针按 `AutomationId` 查库。复验：20 个复选框、`focusable=True`、`action_ok=True`、`db_action=True`；`TogglePattern` 后 UIA `toggle_state=missing` 是目标任务完成后行被重排/虚拟化移出可见窗，**不是 action dispatch 未到壳层**（debug 日志有 `UPDATE todo_tasks SET done = 1`）。NVDA/VoiceOver/Orca 实机仍缺。 |
+| P1 测试扩容 | 🟡 纯逻辑持续增长，e2e 未做 | `pure_logic` 99 → **103 passed**（未分组插入/前驱、同步下次时间、相对提醒、单实例心跳陈旧判定）；`ui_behavior` 4 例；无 Playwright 等价 e2e。 |
+| P1 UI P2 | ✅ 关闭 | 设置行高 44→68 + 图标/标题/说明列结构（`setting_meta` ~90 项集中映射；平台能力改整宽 body）；确认弹层焦点归还；通用勾选框 18×18 accent 实底白勾；61 处输入占位统一 faint；帮助/评论/项目编辑弹层与确认弹层统一 96%→100% 入场 + 167ms 退场。 |
+| P1 性能门禁 | ✅ 静态门禁入 CI | 新增 `perf-metrics/gpui-gate.mjs`：20k/50k/100k + 隐藏/唤醒 + 包体必须同时有 measured；阈值收紧为 20k ≤500ms、50k ≤600ms、p95 ≤2ms、WS 20k ≤110MB / 50k ≤150MB / 100k ≤180MB、隐藏 ≤120MB、唤醒 ≤100ms、exe ≤70MB、installer ≤20MB。CI `perf-gate` 已接；本机输出 `GPUI_GATE_OK（12 项）`。 |
+| P1 双壳偏好统一 | ✅ 共享镜像落地 | core 新增 `ui_preferences_api`（`ui_preferences.json`：键值合并写、`None` 删除、未知键保留、`updated_at` 防倒流、损坏隔离、原子写）。Tauri 侧 `ui_preferences_read/merge` 薄命令 + `main.tsx` 在主题/字体/React 挂载前 hydrate + 20 键白名单 300ms 镜像；GPUI `settings.rs` 同键单向映射（主题含自定义主题、字体档位、视图/排序/隐藏完成/日历口径、描述预览、提醒间隔、未分组、折叠段），load 按 mtime 对账、save 合并导出。首次迁移防覆盖：Tauri 无 `synced_at` 先导出不导入；GPUI 空主题/空 accent 不导出。已登记边界：GPUI 删光主题、清空可空字段不回传 Tauri。 |
+| P2 包体审计 | ✅ thin/fat A/B 完成，保留 thin | thin **60,856,832 B**（ws 104MB / private 99.4MB / p95 0.576ms）；fat **59,411,968 B（−2.37%）** 但 ws/private +10.5/+11.7MB（114.5/111.1MB，超 20k ≤110MB），按判据回退。`panic=abort` 因 GPUI `catch_unwind` 不可用，`opt-level=s` 牺牲帧时间不采纳。 |
+| P2 残余 P2 决策 | 🟡 大部分关闭 | 相对提醒、未分组拖拽/持久化、同步上次/下次、设置行高、焦点归还、单实例心跳/卡死留痕（`singleton.heartbeat` + 15s 阈值 + 日志）、DEV 播种 UI（设置-诊断，仅 debug）已关闭；表头列对话框 Tauri 亦无，不算 GPUI 缺口。 |
+| P2 跨壳 UI 入口门禁 | ✅ 设置分类 + 顶层路由 + 共享键已入 CI | 新增 `perf-metrics/ui-entry-parity.mjs`：Tauri `settingsCategories` 13 类 ↔ GPUI `SettingsSection` 13 分区（同步与备份拆两页、DEV 测试数据在诊断内均写明），Tauri 命令面板 5 条顶层路由 ↔ GPUI `Page`，双壳共享偏好 20 键同集；CI `perf-gate` 已接，`parity-report` 9/9。按钮级入口误报率高，未纳入。 |
+| P2 Tauri 去留决策 | ✅ 决策记录：保留至 GPUI 跨平台/签名闭环 | 维持 Tauri 作为 macOS/Linux 跨平台与签名更新链的回退壳；退出条件 = `gpui-shell-unix` 双平台 CI 绿 + 签名 GPUI Release（`vN-1→vN` 应用内升级）实测 + macOS/Linux 安装/IME/读屏/托盘验收。三项未闭环前不删除 Tauri、不做功能分叉；两壳共享 core 与数据目录。 |
+
+### 7.1 本批终验
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0（9.21s） |
+| `cargo fmt --check` | 退出码 0 |
+| `clippy --lib -- -D warnings` | 退出码 0（16.24s） |
+| `pure_logic` | **102 passed / 0 failed**（3.62s） |
+| `gpui-gate --gate` | `GPUI_GATE_OK（12 项）`：20k 275ms/92.8MB、50k 312.5ms/119.2MB、100k 155MB/0.4ms、p95 0.53ms、隐藏 91.8MB/46ms |
+| `gpui-parity` / `bridge-parity` / `audit-unbounded --gate` | 均退出码 0 |
+| UIA 探针（1k 数据集） | `checkboxes=20 focusable=True action_ok=True db_action=True`；目标行完成后从可见窗移出，UIA 状态不再可读 |
+| release | `target/release/orbit-gpui.exe` **60,782,592 B**（2026-12-13 14:03 重建） |
+
+### 7.3 续批终验（2026-12-13 15:00–17:05）
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0（末次 1m57s） |
+| `cargo fmt --check`（包级） | 退出码 0（`cargo fmt --all` 会重排 `crates/orbit-core` 既有非 fmt-clean 文件，已避免并恢复） |
+| `clippy --lib -- -D warnings` | 退出码 0（首次 27m17s 含 vendored OpenSSL 重建；末次 1m42s） |
+| `pure_logic` ×2 | **103 passed / 0 failed**（新增单实例心跳陈旧判定） |
+| `ui_behavior --features ui-test` | **4 passed / 0 failed** |
+| `geometry` ×2 | OK：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34 |
+| `gpui-parity` | 两侧共 128 项；Tauri 独有 31（白名单 31）；GPUI 独有 13（白名单 13）；`GPUI_PARITY_OK`（`dev_seed_api` 两条白名单因 GPUI 已接入而移除） |
+| `bridge-parity` / `audit-unbounded --gate` / `parity-report` / `gpui-gate` | 均退出码 0（0 命中 / 8/8 / `GPUI_GATE_OK（12 项）`） |
+| release | `target/release/orbit-gpui.exe` **60,809,216 B**（16:47，sha256 前 16 `1f1e1f159df7d04e`），`build --release --locked` 13m19s |
+| 截图目检 | `2026-12-13-plan2`：01 列表、04 表格、13 新建、16 设置、29 已完成（release）与 27 诊断 DEV 卡（debug）；勾选框 18 accent 实底白勾、占位 faint、DEV 卡 300/1,200/5,000 可见 |
+
+环境备注：本机遗留 9 个既有截图/UIA 批次的 `orbit-gpui.exe` 进程（13:24–14:06 启动，令牌受限，普通 `taskkill` 拒绝访问）。它们不持有单实例互斥量（可同时存在且新实例可启动），但锁住旧 exe 文件；本次通过改名旧 exe + 重新链接完成构建。后续清理这些进程需管理员权限。
+
+### 7.4 续批二（设置卡 / UI 入口门禁 / 包体 A/B，2026-12-13 18:00–19:30）
+
+| 检查 | 结果 |
+| --- | --- |
+| `check` / `fmt --check` | 0 / 0（设置行结构改动后复跑） |
+| `clippy --lib -- -D warnings` | 0（1m42s） |
+| `pure_logic` | **103 passed** |
+| 设置页截图 | `2026-12-13-plan3-settings-rows`：16 外观 / 17 数据 / 18 待办 / 20 安全 / 21 同步 / 22 备份（release）与 27 诊断 DEV 卡（debug）；图标+标题+说明列、平台能力整宽 body 无溢出 |
+| `ui-entry-parity` | `UI_ENTRY_PARITY_OK`：设置 13 类 → 13 分区；顶层路由 5 项；共享偏好键 20 |
+| `parity-report` | **9/9**（新增 ui-entry 项） |
+| thin LTO（保留） | **60,856,832 B**（sha256 前 16 `12765adb57c01165`）；20k 9 样本首帧中位 406ms、WS 中位 104MB、private 99.4MB、render p95 中位 0.576ms（3 个高负载样本 611/942ms 单列） |
+| fat LTO（回退） | **59,411,968 B**（−1,444,864 B / −2.37%）；20k 9 样本首帧中位 360ms、WS 中位 **114.5MB**、private 111.1MB、p95 0.485ms |
+| A/B 判据与结论 | 体积降 ≥2% 且首帧/p95 不劣化 >10% 才采纳；fat 体积达标，但 WS/private 稳定 +10.5/+11.7MB（超 20k ≤110MB 目标），**回退 thin** |
+| 不可用候选 | `panic=abort`：GPUI 用 `catch_unwind` 维持窗口存活，abort 会改变崩溃行为；`opt-level=s`：以帧时间换体积，不采纳 |
+
+### 7.5 双壳偏好镜像（2026-12-13 21:00–22:00）
+
+| 检查 | 结果 |
+| --- | --- |
+| core `ui_preferences_api` 单测 | **4 passed**（合并/未知键保留/删除/时间防倒流/损坏隔离） |
+| GPUI `pure_logic` | **106 passed**（新增 3 例：全字段 roundtrip、空主题不导出/非法视图、激活自定义主题导出 `custom`） |
+| Tauri vitest | `ui-preferences.test.ts` **4 passed**（首次导出不导入、共享更新导入、白名单收集、键集完整性）；全量 **839 passed** |
+| Playwright e2e | **86 passed**（2.9m；main.tsx hydrate 前置于首帧，修复旧 `createRoot` 重复挂载后全绿） |
+| `pnpm typecheck` | 0 |
+| Tauri 壳 `cargo check` | 0（复用 GPUI debug OpenSSL，2m21s） |
+| GPUI `clippy -D warnings` / `fmt` | 0 / 0 |
+| `ui-entry-parity` | `UI_ENTRY_PARITY_OK`（含 20 个共享键两侧同集） |
+| 迁移边界（有意） | Tauri 首次启用镜像（无 `synced_at`）先导出本地、不导入，避免覆盖既有主题；GPUI 空主题列表 / 空 accent / 空可空字段不导出，避免清掉另一壳已有值；GPUI 删光主题不回传 Tauri |
+
+### 7.2 仍未闭环（不宣称完成）
+
+- `gpui-shell-unix` 远端 CI 绿：需推送后看 artifact；本机 WSL 未完成 vendored OpenSSL 配置。
+- 签名 Release vN-1→vN、macOS/Linux 安装/IME/读屏/托盘/前台归属：宿主边界。
+- NVDA/VoiceOver/Orca 实机：Windows 只有 UIA 探针，不能代替读屏软件验收。
+- 包体进一步压缩：thin/fat A/B 已完成并保留 thin（§7.4）；`panic=abort` 因 GPUI 用 `catch_unwind` 保窗口不可用；`opt-level=s` 牺牲帧时间不采纳。

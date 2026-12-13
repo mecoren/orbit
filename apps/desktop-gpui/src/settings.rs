@@ -12,11 +12,13 @@
 //! 退出前 [`flush_pending`] 保证最后一次修改不丢；一次性写入（主题模式、
 //! 设备标识、详情宽度）仍可用 [`save`]。
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use orbit_core::api::ui_preferences_api;
 use serde::{Deserialize, Serialize};
 
 /// 外观与行为偏好的持久化结构（后续批次按需扩展字段，serde 默认值兜底）。
@@ -75,6 +77,9 @@ pub struct Settings {
     pub current_custom_theme_id: Option<String>,
     /// 侧栏展开宽度（150–320；None = 默认 184；A8）。
     pub sidebar_width: Option<f32>,
+    /// 「未分组」虚拟项在项目序列中的前驱项目 id（None = 最前；
+    /// 对齐 Tauri `todo_sidebar_ungrouped_after`）。
+    pub ungrouped_after: Option<i64>,
     /// 表格列宽（项目/标签/开始/截止/时长；None = 默认常量；A3）。
     pub table_column_widths: Option<Vec<f32>>,
     /// 表格列顺序（列 key 数组；缺省 = 项目/标签/开始/截止/时长）。
@@ -123,6 +128,7 @@ impl Default for Settings {
             custom_themes: Vec::new(),
             current_custom_theme_id: None,
             sidebar_width: None,
+            ungrouped_after: None,
             table_column_widths: None,
             table_column_order: None,
             table_hidden_columns: None,
@@ -162,6 +168,345 @@ pub fn settings_path() -> Option<PathBuf> {
     )
 }
 
+/// 双壳共享偏好键（与 Tauri `UI_PREFERENCE_KEYS` 一一对应）。
+///
+/// 键名统一取 Tauri localStorage 口径；GPUI 只映射自己认识的子集，其余键
+/// 由 core 的合并写入保留（另一壳的视图态）。
+pub const SHARED_KEYS: [&str; 20] = [
+    "theme_mode",
+    "color_palette",
+    "custom_palette_accent",
+    "font_family",
+    "font_size_level",
+    "font_weight_level",
+    "todo_view_mode",
+    "todo_sort_key",
+    "todo_sort_dir",
+    "todo_hide_done",
+    "todo_calendar_date_field",
+    "todo_capacity_budget_minutes",
+    "todo_constant_interval_default",
+    "todo_sidebar_ungrouped_after",
+    "todo_planned_collapsed",
+    "todo_section_collapsed",
+    "desc_preview_enabled",
+    "desc_preview_delay",
+    "color_theme_custom_themes",
+    "color_theme_current_custom_id",
+];
+
+/// 应用数据目录（settings.json 的上两级：`<data>/gpui/settings.json`）。
+fn shared_data_dir() -> Option<PathBuf> {
+    settings_path()?
+        .parent()?
+        .parent()
+        .map(std::path::Path::to_path_buf)
+}
+
+fn parse_bool_flag(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_u32_clamped(value: &str, max: u32) -> Option<u32> {
+    value.trim().parse::<u32>().ok().map(|v| v.min(max))
+}
+
+fn parse_i64_nonempty(value: &str) -> Option<i64> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    trimmed.parse::<i64>().ok()
+}
+
+/// GPUI Settings → 共享文件更新集（`None` 表示删除；本函数按「只覆盖、不删
+/// 未知/空值」策略：可空字段为空时**跳过**，避免首次迁移清掉 Tauri 已有值）。
+pub fn shared_values(settings: &Settings) -> BTreeMap<String, Option<String>> {
+    let mut values = BTreeMap::new();
+    values.insert("theme_mode".into(), Some(settings.theme_mode.clone()));
+    values.insert(
+        "font_size_level".into(),
+        Some(settings.font_size_level.to_string()),
+    );
+    values.insert(
+        "font_weight_level".into(),
+        Some(settings.font_weight_level.to_string()),
+    );
+    values.insert("todo_view_mode".into(), Some(settings.view_mode.clone()));
+    values.insert("todo_sort_key".into(), Some(settings.sort_key.clone()));
+    values.insert(
+        "todo_hide_done".into(),
+        Some(if settings.hide_done { "1" } else { "0" }.into()),
+    );
+    values.insert(
+        "todo_calendar_date_field".into(),
+        Some(settings.calendar_date_field.clone()),
+    );
+    values.insert(
+        "todo_constant_interval_default".into(),
+        Some(settings.constant_interval_ms.to_string()),
+    );
+    values.insert(
+        "desc_preview_enabled".into(),
+        Some(
+            if settings.desc_preview_enabled {
+                "1"
+            } else {
+                "0"
+            }
+            .into(),
+        ),
+    );
+    values.insert(
+        "desc_preview_delay".into(),
+        Some(settings.desc_preview_delay_ms.to_string()),
+    );
+    values.insert(
+        "todo_section_collapsed".into(),
+        serde_json::to_string(&settings.collapsed_sections).ok(),
+    );
+    if let Some(font) = &settings.font_family {
+        values.insert("font_family".into(), Some(font.clone()));
+    }
+    if let Some(dir) = &settings.sort_dir {
+        values.insert("todo_sort_dir".into(), Some(dir.clone()));
+    }
+    if let Some(capacity) = settings.capacity_minutes {
+        values.insert(
+            "todo_capacity_budget_minutes".into(),
+            Some(capacity.to_string()),
+        );
+    }
+    if let Some(after) = settings.ungrouped_after {
+        values.insert(
+            "todo_sidebar_ungrouped_after".into(),
+            Some(after.to_string()),
+        );
+    }
+    // 主题：GPUI 只有 custom / system / 默认亮暗三态；Tauri 预设色板
+    // （obsidian/deep-sea/...）无法无损映射，按亮暗默认落。当前激活自定义
+    // 主题时 Tauri 必须看到 color_palette=custom（它优先按主题 id 还原 accent）。
+    let active_theme = settings
+        .current_custom_theme_id
+        .as_ref()
+        .and_then(|id| settings.custom_themes.iter().find(|theme| &theme.id == id));
+    let (palette, accent) = if active_theme.is_some() || settings.accent_color.is_some() {
+        (
+            "custom",
+            settings
+                .accent_color
+                .clone()
+                .or_else(|| active_theme.map(|theme| theme.accent.clone())),
+        )
+    } else if settings.follow_system_accent {
+        ("system", None)
+    } else if settings.theme_mode == "dark" {
+        ("obsidian", None)
+    } else {
+        ("daylight", None)
+    };
+    values.insert("color_palette".into(), Some(palette.into()));
+    if let Some(accent) = accent {
+        values.insert("custom_palette_accent".into(), Some(accent));
+    }
+    // 主题列表只在非空时导出：GPUI 首次迁移空列表不能清掉 Tauri 已有主题；
+    // 代价是「在 GPUI 删光主题」不会同步到 Tauri（已登记）。
+    if !settings.custom_themes.is_empty()
+        && let Ok(json) = serde_json::to_string(&settings.custom_themes)
+    {
+        values.insert("color_theme_custom_themes".into(), Some(json));
+    }
+    if let Some(id) = &settings.current_custom_theme_id {
+        values.insert("color_theme_current_custom_id".into(), Some(id.clone()));
+    }
+    values
+}
+
+/// 共享文件值 → GPUI Settings（只读认识的键；缺键保留本地值）。
+pub fn apply_shared_values(settings: &mut Settings, values: &BTreeMap<String, String>) {
+    if let Some(value) = values.get("theme_mode")
+        && matches!(value.as_str(), "system" | "light" | "dark")
+    {
+        settings.theme_mode = value.clone();
+    }
+    if let Some(value) = values.get("font_family") {
+        settings.font_family = (!value.trim().is_empty()).then(|| value.clone());
+    }
+    if let Some(level) = values
+        .get("font_size_level")
+        .and_then(|value| parse_u32_clamped(value, 4))
+    {
+        settings.font_size_level = level;
+    }
+    if let Some(level) = values
+        .get("font_weight_level")
+        .and_then(|value| parse_u32_clamped(value, 4))
+    {
+        settings.font_weight_level = level;
+    }
+    if let Some(value) = values.get("todo_view_mode")
+        && matches!(
+            value.as_str(),
+            "list" | "kanban" | "calendar" | "table" | "matrix"
+        )
+    {
+        settings.view_mode = value.clone();
+    }
+    if let Some(value) = values.get("todo_sort_key")
+        && matches!(
+            value.as_str(),
+            "manual" | "due" | "start" | "priority" | "title" | "created"
+        )
+    {
+        settings.sort_key = value.clone();
+    }
+    if let Some(value) = values.get("todo_sort_dir") {
+        settings.sort_dir = match value.as_str() {
+            "asc" | "desc" => Some(value.clone()),
+            _ => None,
+        };
+    }
+    if let Some(value) = values
+        .get("todo_hide_done")
+        .and_then(|value| parse_bool_flag(value))
+    {
+        settings.hide_done = value;
+    }
+    if let Some(value) = values.get("todo_calendar_date_field")
+        && matches!(value.as_str(), "due" | "start")
+    {
+        settings.calendar_date_field = value.clone();
+    }
+    if let Some(capacity) = values
+        .get("todo_capacity_budget_minutes")
+        .and_then(|value| parse_i64_nonempty(value))
+    {
+        settings.capacity_minutes = (capacity > 0).then_some(capacity);
+    }
+    if let Some(interval) = values
+        .get("todo_constant_interval_default")
+        .and_then(|value| parse_i64_nonempty(value))
+        && interval > 0
+    {
+        settings.constant_interval_ms = interval;
+    }
+    if let Some(after) = values
+        .get("todo_sidebar_ungrouped_after")
+        .and_then(|value| parse_i64_nonempty(value))
+    {
+        settings.ungrouped_after = Some(after);
+    }
+    if let Some(value) = values
+        .get("desc_preview_enabled")
+        .and_then(|value| parse_bool_flag(value))
+    {
+        settings.desc_preview_enabled = value;
+    }
+    if let Some(delay) = values
+        .get("desc_preview_delay")
+        .and_then(|value| parse_u32_clamped(value, 10_000))
+    {
+        settings.desc_preview_delay_ms = delay;
+    }
+    if let Some(raw) = values.get("color_theme_custom_themes")
+        && let Ok(themes) = serde_json::from_str::<Vec<CustomTheme>>(raw)
+    {
+        settings.custom_themes = themes;
+    }
+    if let Some(id) = values.get("color_theme_current_custom_id") {
+        settings.current_custom_theme_id = (!id.trim().is_empty()).then(|| id.clone());
+    }
+    if let Some(palette) = values.get("color_palette") {
+        match palette.as_str() {
+            "custom" => {
+                settings.follow_system_accent = false;
+                if let Some(accent) = values.get("custom_palette_accent") {
+                    settings.accent_color = (!accent.trim().is_empty()).then(|| accent.clone());
+                }
+            }
+            "system" => {
+                settings.follow_system_accent = true;
+                settings.accent_color = None;
+            }
+            "obsidian" | "deep-sea" | "twilight" | "emerald-night" | "daylight" => {
+                settings.follow_system_accent = false;
+                settings.accent_color = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(raw) = values.get("todo_section_collapsed")
+        && let Ok(sections) = serde_json::from_str::<Vec<String>>(raw)
+    {
+        settings.collapsed_sections = sections;
+    }
+    if let Some(raw) = values.get("todo_planned_collapsed")
+        && let Ok(planned) = serde_json::from_str::<Vec<String>>(raw)
+    {
+        for section in planned {
+            if !settings.collapsed_sections.contains(&section) {
+                settings.collapsed_sections.push(section);
+            }
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn file_mtime_ms(path: &std::path::Path) -> i64 {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 把 GPUI 设置合并写入共享文件（失败只记日志；不阻断 UI）。
+fn export_shared(settings: &Settings) {
+    let Some(dir) = shared_data_dir() else {
+        return;
+    };
+    if let Err(error) = ui_preferences_api::merge(&dir, &shared_values(settings), now_ms()) {
+        log::warn!("写入共享 UI 偏好失败：{error}");
+    }
+}
+
+/// 启动时与共享文件对账：
+/// - settings.json 不存在或比共享文件旧 → 导入共享值（写回本地）；
+/// - 本地更新/共享缺失 → 导出本地值（首次迁移，合并保留 Tauri 已有键）。
+fn apply_shared_on_load(settings: &mut Settings) {
+    let Some(dir) = shared_data_dir() else {
+        return;
+    };
+    match ui_preferences_api::read(&dir) {
+        Ok(Some(preferences)) => {
+            let local_ms = settings_path()
+                .map(|path| file_mtime_ms(&path))
+                .unwrap_or(0);
+            if preferences.updated_at > local_ms {
+                apply_shared_values(settings, &preferences.values);
+                if let Err(error) = write_local(settings) {
+                    log::warn!("共享偏好导入后写回本地失败：{error}");
+                }
+            } else {
+                export_shared(settings);
+            }
+        }
+        Ok(None) => export_shared(settings),
+        Err(error) => log::warn!("读取共享 UI 偏好失败：{error}"),
+    }
+}
+
 /// 启动亮暗：`ORBIT_THEME=dark|light` 优先（截图/验收用），否则读设置。
 /// `system` 由调用方再用 `window.appearance()` 兜底。
 pub fn initial_dark() -> Option<bool> {
@@ -192,7 +537,7 @@ pub fn load() -> Settings {
     if let Some(settings) = current_slot().lock().ok().and_then(|guard| guard.clone()) {
         return settings;
     }
-    let parsed = {
+    let mut parsed = {
         let Some(path) = settings_path() else {
             return Settings::default();
         };
@@ -213,6 +558,7 @@ pub fn load() -> Settings {
             Err(_) => Settings::default(),
         }
     };
+    apply_shared_on_load(&mut parsed);
     cache_current(&parsed);
     parsed
 }
@@ -234,6 +580,13 @@ pub fn salvage_device_id(raw: &str) -> Option<String> {
 /// 原子写：先写临时文件再 rename，避免半截 JSON 破坏下次启动。
 pub fn save(settings: &Settings) -> std::io::Result<()> {
     cache_current(settings);
+    write_local(settings)?;
+    export_shared(settings);
+    Ok(())
+}
+
+/// 只写本地 settings.json（导入共享值后回写用，不再反向导出）。
+fn write_local(settings: &Settings) -> std::io::Result<()> {
     let Some(path) = settings_path() else {
         return Ok(());
     };

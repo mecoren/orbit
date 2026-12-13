@@ -140,7 +140,7 @@ $ok = 0
 $failed = 0
 foreach ($scenario in $scenarios) {
     if ($Only -ne "" -and -not $scenario.Name.StartsWith($Only)) { continue }
-    Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process orbit-gpui -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 700
     Remove-Item Env:\ORBIT_START_PAGE, Env:\ORBIT_START_VIEW, Env:\ORBIT_START_CAL_MODE, Env:\ORBIT_START_DRAWER, Env:\ORBIT_START_DETAIL, Env:\ORBIT_START_SETTINGS_SECTION, Env:\ORBIT_START_QUICK_VIEW, Env:\ORBIT_START_ARCHIVED_OPEN, Env:\ORBIT_START_ABOUT_TAB, Env:\ORBIT_START_MENU, Env:\ORBIT_START_TOOLTIP, Env:\ORBIT_START_TOAST, Env:\ORBIT_START_FOCUS, Env:\ORBIT_START_BATCH, Env:\ORBIT_START_CONFIRM, Env:\ORBIT_START_THEME_EDITOR, Env:\ORBIT_START_SYNC_LEDGER, Env:\ORBIT_START_TABLE_LAYOUT, Env:\ORBIT_START_COMPONENT_DETAIL, Env:\ORBIT_START_ACCENT_LOCKED, Env:\ORBIT_START_SELECT, Env:\ORBIT_START_TASK_MENU, Env:\ORBIT_START_TABLE_DRAG, Env:\ORBIT_START_TABLE_TIP, Env:\ORBIT_START_FONT_WEIGHT, Env:\ORBIT_START_TIMELINE_SCROLL, Env:\ORBIT_START_PALETTE, Env:\ORBIT_THEME -ErrorAction SilentlyContinue
     $env:ORBIT_DATA_DIR = $dataPath
