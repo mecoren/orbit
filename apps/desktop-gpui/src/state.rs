@@ -308,6 +308,8 @@ pub struct Prefs {
     pub kanban_group: crate::kanban_group::GroupBy,
     /// 侧栏展开宽度（150–320；None = 默认 184）。
     pub sidebar_width: Option<f32>,
+    /// 「未分组」虚拟项的前驱项目 id（None = 最前）。
+    pub ungrouped_after: Option<i64>,
     /// 表格列宽（项目/标签/开始/截止/时长；None = 默认常量）。
     pub table_column_widths: Option<Vec<f32>>,
     /// 表格列顺序（None = 默认顺序）。
@@ -326,6 +328,7 @@ impl Default for Prefs {
             sidebar_collapsed: None,
             kanban_group: crate::kanban_group::GroupBy::Project,
             sidebar_width: None,
+            ungrouped_after: None,
             table_column_widths: None,
             table_column_order: None,
             table_hidden_columns: None,
@@ -343,6 +346,7 @@ impl Prefs {
             sidebar_collapsed: settings.sidebar_collapsed,
             kanban_group: crate::kanban_group::GroupBy::from_key(&settings.kanban_group),
             sidebar_width: settings.sidebar_width,
+            ungrouped_after: settings.ungrouped_after,
             table_column_widths: settings.table_column_widths.clone(),
             table_column_order: settings.table_column_order.clone(),
             table_hidden_columns: settings.table_hidden_columns.clone(),
@@ -357,6 +361,7 @@ impl Prefs {
         settings.sidebar_collapsed = self.sidebar_collapsed;
         settings.kanban_group = self.kanban_group.key().to_string();
         settings.sidebar_width = self.sidebar_width;
+        settings.ungrouped_after = self.ungrouped_after;
         settings.table_column_widths = self.table_column_widths.clone();
         settings.table_column_order = self.table_column_order.clone();
         settings.table_hidden_columns = self.table_hidden_columns.clone();

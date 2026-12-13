@@ -204,11 +204,26 @@ impl OrbitApp {
 
         // 项目树：parent_uuid 嵌套（防环/孤儿回落由 project_tree 纯函数兜底），
         // 折叠集合按项目本地 id 存；展平结果按 (快照, 折叠集) 缓存。
-        for (project, depth, has_children, expanded) in self.sidebar_project_rows().iter() {
+        // 「未分组」是与项目同序列的虚拟项（Tauri `UNGROUPED_ID` 同口径）：
+        // 位置 = 前驱项目 id（None = 最前），可拖拽重排。
+        let project_rows = self.sidebar_project_rows();
+        let visible_project_ids: Vec<i64> = project_rows
+            .iter()
+            .map(|(project, ..)| project.id)
+            .collect();
+        let ungrouped_index =
+            crate::logic::ungrouped_insert_index(&visible_project_ids, self.prefs.ungrouped_after);
+        for (index, (project, depth, has_children, expanded)) in project_rows.iter().enumerate() {
+            if index == ungrouped_index {
+                children.push(self.ungrouped_row(&p, cx));
+            }
             if self.selection == Selection::Project(project.id) {
                 active_nav = Some(format!("project-{}", project.id));
             }
             children.push(self.project_tree_row(&p, project, *depth, *has_children, *expanded, cx));
+        }
+        if ungrouped_index >= project_rows.len() {
+            children.push(self.ungrouped_row(&p, cx));
         }
 
         if self.show_new_project {
@@ -244,55 +259,6 @@ impl OrbitApp {
                     .into_any_element(),
             );
         }
-
-        let ungrouped = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.ungrouped_undone)
-            .unwrap_or(0);
-        children.push(
-            shell::nav_row(
-                &p,
-                "nav-ungrouped",
-                "icons/inbox.svg",
-                "未分组",
-                Some(ungrouped),
-                self.selection == Selection::Ungrouped,
-                None,
-            )
-            .group("nav-ungrouped-group")
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.selection = Selection::Ungrouped;
-                this.active_filter = None;
-                this.page = Page::Todo;
-                this.selected_task = None;
-                this.sync_views(cx);
-                cx.notify();
-            }))
-            // Tauri 未分组行尾「分诊」入口：hover 才显形，不占常态行宽。
-            .child(
-                div()
-                    .id("nav-ungrouped-triage")
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(20.))
-                    .rounded(px(theme::RADIUS))
-                    .opacity(0.)
-                    .group_hover("nav-ungrouped-group", |style| style.opacity(1.))
-                    .role(Role::Button)
-                    .aria_label("分诊未分组")
-                    .cursor_pointer()
-                    .hover(|style| style.bg(p.hover_strong))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.open_triage(cx);
-                    }))
-                    .child(widgets::icon("icons/inbox.svg", 14., p.muted)),
-            )
-            .into_any_element(),
-        );
 
         // 已归档项目（Tauri `project-sidebar.tsx` 同款）：仅非空时渲染；
         // 默认收起，展开后行可选中读任务，行尾/右键可恢复。
@@ -451,6 +417,73 @@ impl OrbitApp {
             .child(footer)
             .when_some(nav_indicator, |sidebar, indicator| sidebar.child(indicator))
             .into_any_element()
+    }
+
+    /// 「未分组」虚拟项：与项目同序列渲染，可拖拽重排（前驱项目 id 落盘）。
+    fn ungrouped_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let ungrouped = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.ungrouped_undone)
+            .unwrap_or(0);
+        let mut row = shell::nav_row(
+            p,
+            "nav-ungrouped",
+            "icons/inbox.svg",
+            "未分组",
+            Some(ungrouped),
+            self.selection == Selection::Ungrouped,
+            None,
+        )
+        .group("nav-ungrouped-group")
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.selection = Selection::Ungrouped;
+            this.active_filter = None;
+            this.page = Page::Todo;
+            this.selected_task = None;
+            this.sync_views(cx);
+            cx.notify();
+        }))
+        .on_drag(UngroupedDrag, move |_, _, _, cx| {
+            cx.new(|_| CalendarDragPreview {
+                title: "未分组".to_string(),
+            })
+        });
+        if let Some(hover) = self.ungrouped_drag_hover {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .h(px(2.))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(p.accent)
+                    .when(hover.above, |style| style.top(px(0.)))
+                    .when(!hover.above, |style| style.bottom(px(0.))),
+            );
+        }
+        row.child(
+            div()
+                .id("nav-ungrouped-triage")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded(px(theme::RADIUS))
+                .opacity(0.)
+                .group_hover("nav-ungrouped-group", |style| style.opacity(1.))
+                .role(Role::Button)
+                .aria_label("分诊未分组")
+                .cursor_pointer()
+                .hover(|style| style.bg(p.hover_strong))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.open_triage(cx);
+                }))
+                .child(widgets::icon("icons/inbox.svg", 14., p.muted)),
+        )
+        .into_any_element()
     }
 
     /// 侧栏项目行（项目树）：深度缩进 + 折叠箭头 + 项目色文件夹 + 未完成计数。
@@ -644,6 +677,32 @@ impl OrbitApp {
                         this.drop_project(active, id, delta, cx);
                     });
                 }
+            })
+            .on_drag_move::<UngroupedDrag>({
+                let hover_entity = drag_entity.clone();
+                move |event: &DragMoveEvent<UngroupedDrag>, _window, cx| {
+                    let bounds = event.bounds;
+                    let above = event.event.position.y < bounds.origin.y + bounds.size.height / 2.;
+                    let _ = hover_entity.update(cx, |this, cx| {
+                        let hover = UngroupedDragHover { over_id: id, above };
+                        if this.ungrouped_drag_hover != Some(hover) {
+                            this.ungrouped_drag_hover = Some(hover);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .on_drop::<UngroupedDrag>({
+                let drop_entity = drag_entity.clone();
+                move |_drag: &UngroupedDrag, _window, cx| {
+                    let _ = drop_entity.update(cx, |this, cx| {
+                        let hover = this.ungrouped_drag_hover;
+                        this.ungrouped_drag_hover = None;
+                        if let Some(hover) = hover.filter(|hover| hover.over_id == id) {
+                            this.drop_ungrouped(id, hover.above, cx);
+                        }
+                    });
+                }
             });
         if let Some(hover) = self.project_drag_hover.filter(|hover| hover.over_id == id) {
             row = match hover.kind {
@@ -672,6 +731,22 @@ impl OrbitApp {
                         .when(!hover.above, |style| style.bottom(px(0.))),
                 ),
             };
+        }
+        if let Some(hover) = self
+            .ungrouped_drag_hover
+            .filter(|hover| hover.over_id == id)
+        {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .h(px(2.))
+                    .rounded(px(RADIUS_PILL))
+                    .bg(p.accent)
+                    .when(hover.above, |style| style.top(px(0.)))
+                    .when(!hover.above, |style| style.bottom(px(0.))),
+            );
         }
         row = row.on_mouse_down(
             MouseButton::Right,

@@ -1,4 +1,4 @@
-//! 设置页共享原语（A4）：分区卡标题/脚注、44px 设置行、标题列、只读信息行、
+//! 设置页共享原语（A4）：分区卡标题/脚注、68px 设置行、标题列、只读信息行、
 //! 分节小标题与空态行。
 //!
 //! 设置页各分区不再各自拼装行结构；间距/字号/分隔线口径集中在这里，
@@ -16,8 +16,8 @@ use super::widgets;
 
 /// 分区卡标题字号（任务规格 18；tokens 无 18 档）。
 pub(crate) const SECTION_TITLE_SIZE: f32 = 18.0;
-/// 设置行高（任务规格 44）。
-pub(crate) const ROW_HEIGHT: f32 = 44.0;
+/// 设置行高（Argus 设置卡片 68；2026-12-13 由 44 对齐）。
+pub(crate) const ROW_HEIGHT: f32 = 68.0;
 /// 行标题列宽。
 pub(crate) const LABEL_WIDTH: f32 = 132.0;
 
@@ -88,7 +88,7 @@ pub fn card_footer(p: &Palette, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// 44px 行容器（最后一行不画分隔线）。
+/// 68px 行容器（最后一行不画分隔线）。
 pub fn row_frame(p: &Palette, last: bool) -> Div {
     let mut row = div()
         .flex()

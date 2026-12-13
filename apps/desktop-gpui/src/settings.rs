@@ -75,6 +75,9 @@ pub struct Settings {
     pub current_custom_theme_id: Option<String>,
     /// 侧栏展开宽度（150–320；None = 默认 184；A8）。
     pub sidebar_width: Option<f32>,
+    /// 「未分组」虚拟项在项目序列中的前驱项目 id（None = 最前；
+    /// 对齐 Tauri `todo_sidebar_ungrouped_after`）。
+    pub ungrouped_after: Option<i64>,
     /// 表格列宽（项目/标签/开始/截止/时长；None = 默认常量；A3）。
     pub table_column_widths: Option<Vec<f32>>,
     /// 表格列顺序（列 key 数组；缺省 = 项目/标签/开始/截止/时长）。
@@ -123,6 +126,7 @@ impl Default for Settings {
             custom_themes: Vec::new(),
             current_custom_theme_id: None,
             sidebar_width: None,
+            ungrouped_after: None,
             table_column_widths: None,
             table_column_order: None,
             table_hidden_columns: None,

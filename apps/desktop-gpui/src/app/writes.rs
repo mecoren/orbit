@@ -1766,6 +1766,19 @@ impl OrbitApp {
         })
         .detach();
     }
+    /// 「未分组」虚拟项拖拽落位：只记录前驱项目 id（None = 最前），
+    /// 不参与项目 DFS 重编号；重启后按同一前驱恢复位置。
+    pub(super) fn drop_ungrouped(&mut self, over_id: i64, above: bool, cx: &mut Context<Self>) {
+        let rows = self.sidebar_project_rows();
+        let visible_ids: Vec<i64> = rows.iter().map(|(project, ..)| project.id).collect();
+        let Some(after) = crate::logic::ungrouped_predecessor(&visible_ids, over_id, above) else {
+            return;
+        };
+        self.prefs.ungrouped_after = after;
+        self.prefs.save();
+        cx.notify();
+    }
+
     /// 项目拖拽落库：全量 DFS 重编号 +（意图为嵌套/提升时）写父 uuid。
     ///
     /// 失败也要 reload：乐观视觉只存在于拖拽预览，真值收敛以服务端排序为准。

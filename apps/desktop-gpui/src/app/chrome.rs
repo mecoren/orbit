@@ -4,6 +4,16 @@
 
 use super::*;
 
+/// 标题栏同步 tooltip 的时间格式（本地时区，分钟精度）。
+fn format_sync_time(ms: i64) -> String {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|at| at.format("%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "未知时间".to_string())
+}
+
 impl OrbitApp {
     pub(super) fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
@@ -84,11 +94,27 @@ impl OrbitApp {
                     .as_ref()
                     .map_or_else(|| "正在同步…".to_string(), ToString::to_string)
             } else {
-                match &self.sync_badge {
+                let base = match &self.sync_badge {
                     Some(SyncBadge::Error(message)) => format!("同步失败：{message}"),
                     Some(SyncBadge::Success) => "上次同步成功".to_string(),
                     None if self.sync_configured => "云同步已配置".to_string(),
                     None => "云同步设置".to_string(),
+                };
+                if self.sync_configured {
+                    let last = self
+                        .sync_last_at
+                        .map(format_sync_time)
+                        .unwrap_or_else(|| "尚未同步".to_string());
+                    let next = if !self.sync_auto {
+                        "自动同步未开启".to_string()
+                    } else if let Some(next) = self.sync_next_at {
+                        format_sync_time(next)
+                    } else {
+                        format!("{} 分钟后（首次）", self.sync_interval_min)
+                    };
+                    format!("{base}\n上次：{last}\n下次：{next}")
+                } else {
+                    base
                 }
             };
             // 成功对勾（1.8s）替换云朵；失败红点常驻在云朵右上角（Tauri 同口径）。

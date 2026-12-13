@@ -2019,3 +2019,42 @@ fn salvage_device_id_reads_only_valid_hex_identity() {
         None
     );
 }
+
+#[test]
+fn ungrouped_insert_index_falls_back_to_front() {
+    let ids = [10, 20, 30];
+    assert_eq!(logic::ungrouped_insert_index(&ids, None), 0);
+    assert_eq!(logic::ungrouped_insert_index(&ids, Some(10)), 1);
+    assert_eq!(logic::ungrouped_insert_index(&ids, Some(30)), 3);
+    // 前驱被删除/折叠不可见 → 回退最前（Tauri visibleIds 同口径）。
+    assert_eq!(logic::ungrouped_insert_index(&ids, Some(99)), 0);
+    assert_eq!(logic::ungrouped_insert_index(&[], Some(10)), 0);
+}
+
+#[test]
+fn ungrouped_predecessor_respects_above_below() {
+    let ids = [10, 20, 30];
+    assert_eq!(logic::ungrouped_predecessor(&ids, 20, true), Some(Some(10)));
+    assert_eq!(
+        logic::ungrouped_predecessor(&ids, 20, false),
+        Some(Some(20))
+    );
+    assert_eq!(logic::ungrouped_predecessor(&ids, 10, true), Some(None));
+    assert_eq!(
+        logic::ungrouped_predecessor(&ids, 30, false),
+        Some(Some(30))
+    );
+    assert_eq!(logic::ungrouped_predecessor(&ids, 99, true), None);
+}
+
+#[test]
+fn next_sync_at_honors_auto_and_interval() {
+    assert_eq!(
+        logic::next_sync_at(Some(1_000), 30, true),
+        Some(1_000 + 30 * 60_000)
+    );
+    assert_eq!(logic::next_sync_at(None, 30, true), None);
+    assert_eq!(logic::next_sync_at(Some(1_000), 0, true), None);
+    assert_eq!(logic::next_sync_at(Some(1_000), 30, false), None);
+    assert_eq!(logic::next_sync_at(Some(0), 30, true), None);
+}
