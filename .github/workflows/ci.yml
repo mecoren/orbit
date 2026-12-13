@@ -106,6 +106,11 @@ jobs:
       - name: 跨壳能力一致性审计（Tauri ↔ GPUI）
         run: node perf-metrics/gpui-parity.mjs
 
+      # 跨壳 UI 入口：设置分类 + 顶层路由（按钮级清单误报率高，先锁稳定入口）。
+      # 新增/删除设置分区或顶层页面时，另一侧缺失即拦停。
+      - name: 跨壳 UI 入口一致性审计（Tauri ↔ GPUI）
+        run: node perf-metrics/ui-entry-parity.mjs
+
       # GPUI 真机探针依赖 Windows 交互桌面，不能在本 job 重跑；这里守基线：
       # 20k/50k/100k、隐藏/唤醒、包体必须同时有 measured，且不超收紧后的阈值。
       # 只留一个好看的 20k 数字、或把阈值改松而不改 measured，都会在这里拦停。
