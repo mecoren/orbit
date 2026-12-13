@@ -293,6 +293,13 @@ fn todo_card(s: &State, p: &Palette) -> El {
         retention_index,
         |s: &mut State, index| s.set_trash_retention(RETENTION_DAYS[index]),
     );
+    // 描述悬浮预览延迟档（Tauri DESC_PREVIEW_DELAY_CHOICES 同值）。
+    const PREVIEW_DELAYS: [i64; 5] = [300, 500, 800, 1500, 3000];
+    const PREVIEW_LABELS: [&str; 5] = ["0.3 秒", "0.5 秒", "0.8 秒", "1.5 秒", "3 秒"];
+    let preview_index = PREVIEW_DELAYS
+        .iter()
+        .position(|ms| *ms == s.desc_preview_delay_ms)
+        .unwrap_or(2);
     settings_card(
         p,
         "待办",
@@ -314,6 +321,36 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(p, "回收站保留", Some(segment)),
+            setting_row(
+                p,
+                "描述预览",
+                Some(toggle(
+                    p,
+                    "desc-preview",
+                    s.desc_preview_enabled,
+                    "描述悬浮预览",
+                    |s| {
+                        s.desc_preview_enabled = !s.desc_preview_enabled;
+                        s.desc_preview_open = false;
+                        state::save_prefs(s);
+                    },
+                )),
+            ),
+            setting_row(
+                p,
+                "预览延迟",
+                Some(widgets::segmented(
+                    p,
+                    "desc-preview-delay",
+                    &PREVIEW_LABELS,
+                    preview_index,
+                    |s: &mut State, index| {
+                        s.desc_preview_delay_ms = PREVIEW_DELAYS[index];
+                        s.desc_preview_open = false;
+                        state::save_prefs(s);
+                    },
+                )),
+            ),
             setting_row(
                 p,
                 "完成规则",

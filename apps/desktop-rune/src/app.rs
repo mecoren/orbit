@@ -107,6 +107,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.attachment_preview.is_some() {
         root = root.child(attachment_preview_overlay(s, &p));
     }
+    // 描述悬浮预览：贴着描述块左侧（详情栏在右），高度封顶 60% 视口可滚。
+    if s.desc_preview_open && !s.detail_desc_editing {
+        root = root.child(desc_preview_overlay(s, &p));
+    }
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }
@@ -688,6 +692,36 @@ fn attachment_preview_overlay(s: &State, p: &Palette) -> El {
                             .child(body),
                     ),
             ),
+        )
+}
+
+/// 描述悬浮预览浮层：贴描述块左侧，宽 400、高封顶 60% 视口（内部可滚）。
+fn desc_preview_overlay(s: &State, p: &Palette) -> El {
+    let Some(rect) = s.desc_rect.get() else {
+        return el().key("desc-preview-empty");
+    };
+    let card_w = 400.0f32.min((s.viewport_w - s.detail_width - 32.0).max(240.0));
+    let max_h = (s.viewport_h * 0.6).max(160.0);
+    let x = (rect[0] - card_w - 8.0).max(8.0);
+    let y = rect[1].min((s.viewport_h - max_h - 8.0).max(56.0));
+    el().key("desc-preview-overlay")
+        .absolute(x, y)
+        .w(card_w)
+        .max_h(max_h)
+        .radius(RADIUS_CARD)
+        .border(1.0, p.stroke_strong)
+        .fill(p.flyout)
+        .clip_rounded(RADIUS_CARD)
+        .scroll(rune::ScrollSpec::default())
+        .scroll_with_bar(p)
+        .child(
+            el().w_full()
+                .padding(SPACE_MD)
+                .child(crate::views::markdown::render(
+                    &s.detail_desc.text,
+                    p,
+                    theme::FONT_SM,
+                )),
         )
 }
 

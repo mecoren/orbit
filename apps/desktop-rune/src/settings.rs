@@ -26,6 +26,11 @@ pub struct Prefs {
     pub font_weight_level: Option<u8>,
     #[serde(default)]
     pub hide_completed: Option<bool>,
+    /// 详情描述悬浮预览：开关 + 防呆延迟（毫秒；默认开 + 800）。
+    #[serde(default)]
+    pub desc_preview_enabled: Option<bool>,
+    #[serde(default)]
+    pub desc_preview_delay_ms: Option<i64>,
     /// 每日容量预算（分钟；None = 未设，今日条只报已排量）。
     #[serde(default)]
     pub capacity_budget: Option<i64>,

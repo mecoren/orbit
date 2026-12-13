@@ -750,19 +750,32 @@ fn description(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                 .build(kit),
         );
     } else {
+        // 展示态封顶 256（Tauri max-h-64）并在块内滚动；停留满设置档后弹全量预览。
         section = section.child(
             el().key("detail-desc-preview")
                 .w_full()
-                .px(SPACE_SM)
-                .py(SPACE_XS)
+                .max_h(256.0)
                 .radius(RADIUS)
+                .clip_rounded(RADIUS)
+                .scroll(rune::ScrollSpec::default())
+                .scroll_with_bar(p)
                 .hover(p.hover)
+                .on_layout(|s: &mut State, rect: [f32; 4]| s.desc_rect.set(Some(rect)))
+                .on_hover_change(|s: &mut State, inside: bool, _: &mut rune::Tx| {
+                    s.set_desc_hover(inside)
+                })
                 .on_press(|s: &mut State| s.detail_desc_editing = true)
-                .child(crate::views::markdown::render(
-                    &s.detail_desc.text,
-                    p,
-                    theme::FONT_SM,
-                )),
+                .child(
+                    el().w_full()
+                        .px(SPACE_SM)
+                        .py(SPACE_XS)
+                        .on_layout(|s: &mut State, rect: [f32; 4]| s.desc_content_h.set(rect[3]))
+                        .child(crate::views::markdown::render(
+                            &s.detail_desc.text,
+                            p,
+                            theme::FONT_SM,
+                        )),
+                ),
         );
     }
     section

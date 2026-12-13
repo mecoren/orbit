@@ -643,6 +643,13 @@ pub struct State {
     pub viewport_h: f32,
     /// 最近一帧窗口外层宽度（Toast 宽度钳制用）。
     pub viewport_w: f32,
+    /// 描述悬浮预览：开关 / 延迟档 / 停留起点 / 已展开 / 内容高度与描述区块矩形。
+    pub desc_preview_enabled: bool,
+    pub desc_preview_delay_ms: i64,
+    pub desc_hover_since: Option<f64>,
+    pub desc_preview_open: bool,
+    pub desc_content_h: std::cell::Cell<f32>,
+    pub desc_rect: std::cell::Cell<Option<[f32; 4]>>,
     /// 时间轴纵向偏移（自绘滚动：0..24h 网格高 - 视口高）。
     pub timeline_scroll: f32,
     /// 时间轴块拖拽（None = 未拖）。
@@ -988,6 +995,12 @@ impl Default for State {
             anim_t: 0.0,
             viewport_h: 832.0,
             viewport_w: 1280.0,
+            desc_preview_enabled: true,
+            desc_preview_delay_ms: 800,
+            desc_hover_since: None,
+            desc_preview_open: false,
+            desc_content_h: std::cell::Cell::new(0.0),
+            desc_rect: std::cell::Cell::new(None),
             timeline_scroll: 0.0,
             timeline_drag: None,
             sidebar_root_rect: std::cell::Cell::new([0.0; 4]),
@@ -3893,7 +3906,38 @@ impl State {
         self.detail_activity_limit = 30;
         self.selected = Some(id);
         self.detail_open = true;
+        self.desc_hover_since = None;
+        self.desc_preview_open = false;
+        self.desc_content_h.set(0.0);
         self.load_detail(id);
+    }
+
+    /// 描述区块 hover 进出：进入记起点（防呆延迟后开预览），移出立即收起。
+    pub fn set_desc_hover(&mut self, inside: bool) {
+        if inside {
+            if self.desc_hover_since.is_none() {
+                self.desc_hover_since = Some(self.anim_t);
+            }
+        } else {
+            self.desc_hover_since = None;
+            self.desc_preview_open = false;
+        }
+    }
+
+    /// 每帧推进：停留满延迟且内容确有溢出才开全量预览（对齐 Tauri 300–3000ms 档）。
+    pub fn tick_desc_preview(&mut self) -> bool {
+        let Some(since) = self.desc_hover_since else {
+            return false;
+        };
+        if self.desc_preview_open || !self.desc_preview_enabled {
+            return false;
+        }
+        let elapsed_ms = (self.anim_t - since) * 1000.0;
+        if elapsed_ms >= self.desc_preview_delay_ms as f64 && self.desc_content_h.get() > 257.0 {
+            self.desc_preview_open = true;
+            return true;
+        }
+        elapsed_ms < self.desc_preview_delay_ms as f64
     }
 
     /// 详情装载结果应用：非编辑态同步描述文本（列表模型不带 description）。
@@ -8594,6 +8638,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
     s.calendar_date_field = prefs.calendar_date_field.unwrap_or(0).min(1);
+    s.desc_preview_enabled = prefs.desc_preview_enabled.unwrap_or(true);
+    s.desc_preview_delay_ms = prefs.desc_preview_delay_ms.unwrap_or(800).clamp(0, 60_000);
     s.capacity_input = TextEdit::new(
         prefs
             .capacity_budget
@@ -8687,6 +8733,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         && let Some((width, _)) = window.outer_size()
     {
         s.viewport_w = width;
+    }
+    // 描述悬浮预览：停留满延迟才开（防呆），期间每帧续 poll。
+    if s.tick_desc_preview() {
+        tx.request_poll();
+        changed = true;
     }
     // 加载期连续动画（环形 spinner）：每帧重提交。
     if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {
@@ -8974,6 +9025,8 @@ pub fn save_prefs(s: &State) {
     prefs.hide_completed = Some(s.hide_completed);
     prefs.sidebar_collapsed = Some(s.sidebar_collapsed);
     prefs.capacity_budget = logic::parse_capacity_budget(&s.capacity_input.text);
+    prefs.desc_preview_enabled = Some(s.desc_preview_enabled);
+    prefs.desc_preview_delay_ms = Some(s.desc_preview_delay_ms);
     crate::settings::save(&s.data_dir, &prefs);
 }
 
