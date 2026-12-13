@@ -243,6 +243,9 @@ Ctrl+A 全选、表格列筛选/合计/当前列导出、触屏长按多选。
 | `pnpm typecheck` | 0 |
 | Tauri 壳 `cargo check` | 0（复用 GPUI debug OpenSSL，2m21s） |
 | GPUI `clippy -D warnings` / `fmt` | 0 / 0 |
+| GPUI 实机往返（临时数据目录） | 共享写入 `theme_mode=dark / font_size_level=3 / todo_view_mode=table` → 启动后 `gpui/settings.json` **IMPORT 读回同值**；反向预置本地 `light/2/kanban`、无共享 → 启动后 `ui_preferences.json` **EXPORT 写出同值**（脚本退出 0） |
+| `geometry` ×2（含偏好 release） | OK：1280×832 / 48/32/31/184/348/30/30/34 |
+| 最终 release | **60,911,104 B**（22:02，sha256 前 16 `88ea9ac18a7c4fdf`；较 A/B 基线 +54,272 B，来自偏好镜像代码） |
 | `ui-entry-parity` | `UI_ENTRY_PARITY_OK`（含 20 个共享键两侧同集） |
 | 迁移边界（有意） | Tauri 首次启用镜像（无 `synced_at`）先导出本地、不导入，避免覆盖既有主题；GPUI 空主题列表 / 空 accent / 空可空字段不导出，避免清掉另一壳已有值；GPUI 删光主题不回传 Tauri |
 
