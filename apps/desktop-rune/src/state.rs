@@ -5057,6 +5057,7 @@ impl State {
     /// 详情重复编辑器打开/收起：按任务八列反推草稿（周档掩码恰为工作日时落「工作日」）。
     pub fn open_repeat_editor(&mut self) {
         if !self.detail_repeat_open {
+            self.create_repeat_open = false; // 两个入口互斥，避免共用草稿串写
             let current = self
                 .detail_data
                 .as_ref()
@@ -5087,6 +5088,7 @@ impl State {
             return;
         }
         self.apply_repeat_draft(self.create_repeat);
+        self.detail_repeat_open = false; // 两个入口互斥，避免共用草稿串写
         self.repeat_target = 1;
         self.create_repeat_open = true;
     }

@@ -129,7 +129,7 @@ pub fn desktop_spec() -> AppSpec<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbit_core::models::business::{TodoProject, TodoTaskListItem};
+    use orbit_core::models::business::{TodoLabel, TodoProject, TodoTaskListItem};
     use rune::{Env, Runtime};
 
     fn task_item(id: i64, title: &str, done: i32) -> TodoTaskListItem {
@@ -227,6 +227,36 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.state.sidebar_collapsed);
         assert!(rt.find("sidebar-rail").is_some());
+    }
+
+    #[test]
+    fn quick_add_resolves_project_and_label_ids_from_snapshot() {
+        let mut rt = boot();
+        rt.state.snapshot = Some(crate::service::Snapshot {
+            projects: vec![project(7, "u7", "工作", None)],
+            labels: vec![TodoLabel {
+                id: 10,
+                uuid: "l10".to_string(),
+                title: "家人".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 1_000,
+                updated_at: 1_000,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..Default::default()
+        });
+        rt.update(|s, _| s.quick_add = rune::TextEdit::new("开会 #工作 @家人"));
+        let chips = rt.state.qa_chips();
+        assert!(
+            chips.iter().any(|(key, _)| key == "project:7"),
+            "项目应按快照解析为 id: {chips:?}"
+        );
+        assert!(
+            chips.iter().any(|(key, _)| key == "label:家人"),
+            "标签 chip: {chips:?}"
+        );
     }
 
     #[test]
