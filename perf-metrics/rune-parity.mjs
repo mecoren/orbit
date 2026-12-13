@@ -136,6 +136,9 @@ const TAURI_ONLY = new Map([
   ["holiday_api::fetch_holiday_year", "Rune 用 fetch_holiday_range（三年预取含单年）"],
   ["holiday_api::cancel_holiday_range_fetch", "Rune 更新走一次 await + busy 遮罩，无独立取消入口（core 通道保留）"],
   ["holiday_api::subscribe_holiday_progress", "Tauri 事件流专用；Rune 取数在 service 内 await"],
+  // —— 双壳 UI 偏好镜像：Tauri localStorage ↔ GPUI settings.json（Rune 不参与）——
+  ["ui_preferences_api::read", "Rune 偏好全量在自身 settings.json；镜像口径仅 Tauri↔GPUI（ui-entry-parity 校验 20 键同集）"],
+  ["ui_preferences_api::merge", "同上（GPUI 直连 core 读写，Rune 无 localStorage 载体）"],
 ]);
 
 /**
