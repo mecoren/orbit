@@ -891,6 +891,8 @@ pub struct State {
     pub snapshot: Option<Snapshot>,
     /// 快照代际：每次装入新快照递增，派生缓存（`base_refs`）据此失效。
     pub snapshot_gen: u64,
+    /// 今日条聚合缓存（快照代际, 聚合）；逐帧全扫退化为快照变更时一次。
+    pub today_load_cache: Option<(u64, logic::TodayLoad)>,
     /// 未过滤基线行（`Arc<str>` 标题/状态，克隆只做引用计数）。
     base_refs: Vec<TaskRef>,
     base_gen: u64,
@@ -1166,6 +1168,7 @@ impl Default for State {
             exit_sync: false,
             snapshot: None,
             snapshot_gen: 0,
+            today_load_cache: None,
             base_refs: Vec::new(),
             base_gen: u64::MAX,
             base_key: (0, 0, 0, 0),
@@ -1668,6 +1671,11 @@ impl State {
 
     /// 装入快照并推进代际（派生缓存由此失效）。
     fn install_snapshot(&mut self, snapshot: Snapshot) {
+        // 今日条聚合随快照代际缓存一次（50k 行下逐帧全扫会成为渲染热点）。
+        self.today_load_cache = Some((
+            self.snapshot_gen.wrapping_add(1),
+            logic::today_load(&snapshot.tasks),
+        ));
         self.snapshot = Some(snapshot);
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
     }

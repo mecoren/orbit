@@ -2079,7 +2079,11 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
 /// 两项皆空且未设预算时整条不占位；预算输入即时生效，退出时落偏好文件。
 fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
     let snapshot = s.snapshot.as_ref()?;
-    let load = logic::today_load(&snapshot.tasks);
+    // 今日条聚合按快照代际取缓存（50k 行逐帧全扫会拖慢首帧与滚动）。
+    let load = match &s.today_load_cache {
+        Some((generation, cached)) if *generation == s.snapshot_gen => cached.clone(),
+        _ => logic::today_load(&snapshot.tasks),
+    };
     let budget = logic::parse_capacity_budget(&s.capacity_input.text);
     if load.done_today == 0 && load.load_minutes == 0 && budget.is_none() {
         return None;

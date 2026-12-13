@@ -101,7 +101,7 @@ pub fn parse_capacity_budget(raw: &str) -> Option<i64> {
 }
 
 /// 今日条聚合：本地日界内完成数 + 今日排程量（今日截止未完成任务的时长和）。
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TodayLoad {
     pub done_today: usize,
     pub load_minutes: i64,
