@@ -682,9 +682,70 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
+        // 重复行展开完整编辑器（与详情同源；键带 create- 前缀避免同屏重键）。
+        let (x, y) = rt.find("create-repeat").expect("repeat row");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find("create-repeat-editor").is_some(),
+            "重复编辑器应展开"
+        );
+        assert!(rt.find("create-repeat-mode-2").is_some());
+        let (x, y) = rt.find("create-repeat").expect("repeat row");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find("create-repeat-editor").is_none(),
+            "重复编辑器应收起"
+        );
+
         rt.update(|s, _| s.close_create());
         rt.frame(0.0);
         assert!(rt.find("create-drawer").is_none());
+    }
+
+    #[test]
+    fn create_repeat_draft_maps_workday_to_weekly_columns() {
+        let mut rt = boot();
+        rt.update(|s, tx| s.open_create(tx));
+        rt.update(|s, _| {
+            s.toggle_create_repeat();
+            s.set_repeat_draft_mode(3); // 工作日
+            s.save_repeat_draft();
+        });
+        let columns = rt.state.create_repeat.columns();
+        assert_eq!((columns.mode, columns.weekdays), (2, 0b0011111));
+        assert_eq!(rt.state.create_repeat.summary(), "工作日");
+        assert!(!rt.state.create_repeat_open, "保存后应收起编辑器");
+
+        // 再次展开载入草稿 → 切到每月第 N 个周X → 收敛单 bit。
+        rt.update(|s, _| {
+            s.toggle_create_repeat();
+            s.set_repeat_draft_mode(4);
+            s.set_repeat_month_mode(1);
+            s.toggle_repeat_weekday(2);
+            s.set_repeat_nth_week(6);
+        });
+        let (slot, month_mode, weekdays, nth) = (
+            rt.state.repeat_draft_mode,
+            rt.state.repeat_draft_month_mode,
+            rt.state.repeat_draft_weekdays,
+            rt.state.repeat_draft_nth_week,
+        );
+        assert_eq!((slot, month_mode, weekdays, nth), (4, 1, 1 << 2, 6));
+        rt.update(|s, _| s.save_repeat_draft());
+        let columns = rt.state.create_repeat.columns();
+        assert_eq!(
+            (
+                columns.mode,
+                columns.weekdays,
+                columns.month_mode,
+                columns.nth_week
+            ),
+            (3, 1 << 2, 1, 6)
+        );
     }
 
     /// 项目树：parent_uuid 嵌套 + 折叠隐藏子树 + 归档分区。

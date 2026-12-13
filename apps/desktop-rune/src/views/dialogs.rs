@@ -1295,8 +1295,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             .unwrap_or_else(|| "未分组".to_string()),
         None => "未分组".to_string(),
     };
-    let repeat_label =
-        ["不重复", "每天", "每周", "工作日", "每月", "每年"][s.create_repeat.clamp(0, 5) as usize];
+    let repeat_label = s.create_repeat.summary();
 
     let mut priorities = row().gap(SPACE_XS);
     for value in 0..6i32 {
@@ -1576,7 +1575,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             "重复",
             el().key("create-repeat")
                 .role("button")
-                .label(repeat_label)
+                .label(repeat_label.clone())
                 .h(26.0)
                 .px(SPACE_MD)
                 .center()
@@ -1584,13 +1583,20 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .border(1.0, p.stroke)
                 .fill(p.control)
                 .hover(p.hover)
-                .on_press(|s: &mut State| s.create_repeat = (s.create_repeat + 1) % 6)
+                .on_press(|s: &mut State| s.toggle_create_repeat())
                 .child(
                     text(repeat_label)
                         .font(theme::style(theme::TEXT_XS))
                         .color(p.ink),
                 ),
         ))
+        .child({
+            if s.create_repeat_open {
+                crate::views::detail::repeat_editor(s, p, kit, "create-", "create-repeat-editor")
+            } else {
+                el().key("create-repeat-editor-mount")
+            }
+        })
         .child(text_field(p, kit, "标签", labels))
         .child(
             TextArea::new(&s.create_subtasks)

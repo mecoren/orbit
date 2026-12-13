@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### Rune 桌面壳 R15-2：新建抽屉完整重复编辑器（apps/desktop-rune，2026-12-14）
+
+- 新建任务抽屉的「重复」从 6 档循环按钮改为与详情同源的完整编辑器：模式六档、
+  每 N 天/周/月/年、星期多选、工作日、每月第 N 个周X、按完成日推进、结束日期/
+  剩余次数；关闭抽屉草稿判脏，展开/收起不丢配置。
+- 新建提交一次写全 `repeat_end_type/end_param/from_done/month_mode/nth_week`；
+  详情行摘要改为完整口径（含间隔、第 N 个周X、结束条件）。
+
 ### Rune 桌面壳 R15-1：快速输入 NLP v2（apps/desktop-rune，2026-12-14）
 
 - 新增 `src/quick_input.rs`：逐条移植 Tauri `parse-quick-input.ts` 全语法——日期

@@ -1755,5 +1755,6 @@ Oracle（逐条举证）：
 
 | 批次 | 提交 | 内容 |
 | --- | --- | --- |
-| R15-1 NLP v2 | （本批） | 新增 `src/quick_input.rs`（Tauri 解析器逐条移植，含时长/重复/时刻守卫）；共享向量 54 条全过；快速添加 chip 与落库接通 `duration_minutes`/`repeat_*`；`RepeatDraft`/`RepeatColumns` 纯函数（修复 UI 六档直写 core 模式导致「工作日」落成月重复的错位） |
+| R15-1 NLP v2 | `c95815a` | 新增 `src/quick_input.rs`（Tauri 解析器逐条移植，含时长/重复/时刻守卫）；共享向量 54 条全过；快速添加 chip 与落库接通 `duration_minutes`/`repeat_*`；`RepeatDraft`/`RepeatColumns` 纯函数（修复 UI 六档直写 core 模式导致「工作日」落成月重复的错位） |
+| R15-2 新建重复编辑器 | （本批） | 新建抽屉接入与详情同源的完整编辑器（`repeat_target` 分流、`create-` 键前缀）；提交走 `columns()` 八列（结束条件/按完成日/月第 N 个周X）；详情行摘要改完整口径；新增抽屉展开/收敛测试 |
 

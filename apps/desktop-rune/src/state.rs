@@ -765,7 +765,10 @@ pub struct State {
     pub create_priority: i32,
     pub create_project: Option<i64>,
     pub create_labels: HashSet<i64>,
-    pub create_repeat: i32,
+    /// 新建抽屉重复草稿（与详情编辑器共用六档轴；落库经 `columns()` 收敛）。
+    pub create_repeat: logic::RepeatDraft,
+    /// 新建抽屉重复编辑器展开态。
+    pub create_repeat_open: bool,
     pub create_subtasks: TextEdit,
     /// 状态档：0 待办 / 1 进行中 / 2 已完成（新建即完成是合法场景）。
     pub create_status: u8,
@@ -827,6 +830,8 @@ pub struct State {
     pub detail_labels_open: bool,
     /// 详情重复规则编辑器与关联任务搜索。
     pub detail_repeat_open: bool,
+    /// 重复编辑器写回目标：0 详情 / 1 新建抽屉。
+    pub repeat_target: u8,
     pub repeat_draft_mode: i32,
     pub repeat_draft_after: i64,
     pub repeat_draft_weekdays: i32,
@@ -1161,7 +1166,8 @@ impl Default for State {
             create_priority: 0,
             create_project: None,
             create_labels: HashSet::new(),
-            create_repeat: 0,
+            create_repeat: logic::RepeatDraft::default(),
+            create_repeat_open: false,
             create_subtasks: TextEdit::new(""),
             create_status: 0,
             create_start: TextEdit::new(""),
@@ -1213,6 +1219,7 @@ impl Default for State {
             repeat_draft_from_done: false,
             repeat_draft_month_mode: 0,
             repeat_draft_nth_week: 0,
+            repeat_target: 0,
             repeat_end_input: TextEdit::new(""),
             relation_input: TextEdit::new(""),
             detail_activity_limit: 30,
@@ -2452,7 +2459,8 @@ impl State {
         self.create_priority = 0;
         self.create_project = self.project_filter.flatten();
         self.create_labels.clear();
-        self.create_repeat = 0;
+        self.create_repeat = logic::RepeatDraft::default();
+        self.create_repeat_open = false;
         self.create_subtasks = TextEdit::new("");
         self.create_status = 0;
         self.create_start = TextEdit::new("");
@@ -2510,7 +2518,7 @@ impl State {
             || !self.create_subtasks.text.trim().is_empty()
             || self.create_priority != 0
             || self.create_status != 0
-            || self.create_repeat != 0
+            || self.create_repeat != logic::RepeatDraft::default()
             || self.create_my_day
             || self.create_reminder.is_some()
             || !self.create_labels.is_empty()
@@ -2560,12 +2568,8 @@ impl State {
             .then(|| logic::day_start(logic::local_today_zero()));
         let remind_at = self.create_reminder;
         let reminder_constant = self.create_reminder_constant;
-        // 重复档位：0 无 / 1 每天 / 2 每周 / 3 工作日 / 4 每月 / 5 每年。
-        let mut preset = (0, 1, 0);
-        for _ in 0..self.create_repeat.clamp(0, 5) {
-            preset = logic::next_repeat_preset(preset);
-        }
-        let (mode, after, weekdays) = preset;
+        // UI 六档 → core 五模式（工作日 = 每周 + 工作日掩码；月第 N 个周X 收窄单 bit）。
+        let repeat = self.create_repeat.columns();
         let labels: Vec<i64> = self.create_labels.iter().copied().collect();
         let subtasks: Vec<String> = self
             .create_subtasks
@@ -2585,9 +2589,14 @@ impl State {
             done_at: done.then(logic::now_ms),
             due_date: due,
             start_date: start,
-            repeat_mode: Some(mode),
-            repeat_after: Some(after),
-            repeat_weekdays: Some(weekdays),
+            repeat_mode: Some(repeat.mode),
+            repeat_after: Some(repeat.after),
+            repeat_weekdays: Some(repeat.weekdays),
+            repeat_end_type: Some(repeat.end_type),
+            repeat_end_param: Some(repeat.end_param),
+            repeat_from_done: Some(repeat.from_done),
+            repeat_month_mode: Some(repeat.month_mode),
+            repeat_nth_week: Some(repeat.nth_week),
             duration_minutes: duration,
             my_day_date: my_day,
             ..Default::default()
@@ -5041,32 +5050,53 @@ impl State {
     // ── 重复规则结构化编辑 ──────────────────────────────────────────────────
 
     /// 点击「重复」属性：把当前规则装入草稿并就地展开编辑器。
+    /// 详情重复编辑器打开/收起：按任务八列反推草稿（周档掩码恰为工作日时落「工作日」）。
     pub fn open_repeat_editor(&mut self) {
-        let current = self
-            .detail_data
-            .as_ref()
-            .and_then(|d| d.detail.as_ref())
-            .map(|d| {
-                (
-                    d.task.repeat_mode,
-                    d.task.repeat_after,
-                    d.task.repeat_weekdays,
-                    d.task.repeat_end_type,
-                    d.task.repeat_end_param,
-                    d.task.repeat_from_done != 0,
-                    d.task.repeat_month_mode,
-                    d.task.repeat_nth_week,
-                )
-            })
-            .unwrap_or((0, 1, 0, 0, 0, false, 0, 0));
-        self.repeat_draft_mode = current.0;
-        self.repeat_draft_after = current.1.max(1);
-        self.repeat_draft_weekdays = current.2;
-        self.repeat_draft_end_type = current.3.clamp(0, 2);
-        self.repeat_draft_end_param = current.4.max(0);
-        self.repeat_draft_from_done = current.5;
-        self.repeat_draft_month_mode = current.6.clamp(0, 1);
-        self.repeat_draft_nth_week = current.7.clamp(0, 6);
+        if !self.detail_repeat_open {
+            let current = self
+                .detail_data
+                .as_ref()
+                .and_then(|d| d.detail.as_ref())
+                .map(|d| {
+                    logic::RepeatDraft::from_columns(
+                        d.task.repeat_mode,
+                        d.task.repeat_after,
+                        d.task.repeat_weekdays,
+                        d.task.repeat_end_type,
+                        d.task.repeat_end_param,
+                        d.task.repeat_from_done,
+                        d.task.repeat_month_mode,
+                        d.task.repeat_nth_week,
+                    )
+                })
+                .unwrap_or_default();
+            self.apply_repeat_draft(current);
+            self.repeat_target = 0;
+        }
+        self.detail_repeat_open = !self.detail_repeat_open;
+    }
+
+    /// 新建抽屉重复编辑器展开/收起（展开时把抽屉草稿载入共用编辑态）。
+    pub fn toggle_create_repeat(&mut self) {
+        if self.create_repeat_open {
+            self.create_repeat_open = false;
+            return;
+        }
+        self.apply_repeat_draft(self.create_repeat);
+        self.repeat_target = 1;
+        self.create_repeat_open = true;
+    }
+
+    /// 草稿载入编辑器工作字段（结束日期输入同步格式化）。
+    fn apply_repeat_draft(&mut self, draft: logic::RepeatDraft) {
+        self.repeat_draft_mode = draft.slot.clamp(0, 5);
+        self.repeat_draft_after = draft.after.max(1);
+        self.repeat_draft_weekdays = draft.weekdays;
+        self.repeat_draft_end_type = draft.end_type.clamp(0, 2);
+        self.repeat_draft_end_param = draft.end_param.max(0);
+        self.repeat_draft_from_done = draft.from_done;
+        self.repeat_draft_month_mode = draft.month_mode.clamp(0, 1);
+        self.repeat_draft_nth_week = draft.nth_week.clamp(0, 6);
         self.repeat_end_input = TextEdit::new(
             if self.repeat_draft_end_type == 1 && self.repeat_draft_end_param > 0 {
                 logic::format_local_date(self.repeat_draft_end_param)
@@ -5074,7 +5104,15 @@ impl State {
                 String::new()
             },
         );
-        self.detail_repeat_open = !self.detail_repeat_open;
+    }
+
+    /// 编辑器收起（详情/新建按写回目标分流）。
+    pub fn close_repeat_editor(&mut self) {
+        if self.repeat_target == 1 {
+            self.create_repeat_open = false;
+        } else {
+            self.detail_repeat_open = false;
+        }
     }
 
     pub fn set_repeat_draft_mode(&mut self, mode: i32) {
@@ -5134,56 +5172,57 @@ impl State {
         self.repeat_draft_nth_week = nth.clamp(1, 6);
     }
 
-    /// 保存重复草稿：无档位时 mode=0；每周至少选一天。
+    /// 保存重复草稿：新建目标写回抽屉草稿，详情目标一次性落库（八列收敛）。
     pub fn save_repeat_draft(&mut self) {
+        let mut draft = logic::RepeatDraft {
+            slot: self.repeat_draft_mode,
+            after: self.repeat_draft_after.max(1),
+            weekdays: self.repeat_draft_weekdays,
+            end_type: self.repeat_draft_end_type,
+            end_param: self.repeat_draft_end_param,
+            from_done: self.repeat_draft_from_done,
+            month_mode: self.repeat_draft_month_mode,
+            nth_week: self.repeat_draft_nth_week,
+        };
+        // 日期型结束条件解析到当天末刻；解析失败回落「永不」。
+        if draft.end_type == 1 {
+            match logic::parse_local_date(self.repeat_end_input.text.trim()) {
+                Some(day) => draft.end_param = day + 86_400_000 - 1,
+                None => {
+                    draft.end_type = 0;
+                    draft.end_param = 0;
+                }
+            }
+        }
+        if draft.slot <= 0 {
+            draft.end_type = 0;
+            draft.end_param = 0;
+        }
+        if self.repeat_target == 1 {
+            self.create_repeat = draft;
+            self.create_repeat_open = false;
+            return;
+        }
         let Some(id) = self.selected else {
             return;
         };
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        let mode = self.repeat_draft_mode;
-        let after = self.repeat_draft_after.max(1);
-        let mut weekdays = self.repeat_draft_weekdays;
-        if mode == 0 {
-            weekdays = 0;
-        } else if mode == 3 && weekdays == 0 {
-            weekdays = 0b0011111; // 无选择时默认工作日（周一至周五）。
-        }
-        // 结束条件：日期型把输入框解析到当天结束（本地 23:59:59.999），解析失败回落永不。
-        let mut end_type = self.repeat_draft_end_type;
-        let mut end_param = 0;
-        if mode != 0 {
-            match end_type {
-                1 => {
-                    let raw = self.repeat_end_input.text.trim();
-                    match logic::parse_local_date(raw) {
-                        Some(day) => end_param = day + 86_400_000 - 1,
-                        None => end_type = 0,
-                    }
-                }
-                2 => end_param = self.repeat_draft_end_param.max(1),
-                _ => end_type = 0,
-            }
-        } else {
-            end_type = 0;
-        }
-        // 月重复：按第 N 个周X 时只保留掩码最低位；按日号时掩码与第 N 归零。
-        let (month_mode, nth, weekdays) = if mode == 4 {
-            if self.repeat_draft_month_mode == 1 && weekdays != 0 {
-                let single = weekdays.isolate_lowest_one();
-                (1, self.repeat_draft_nth_week.clamp(1, 6), single)
-            } else {
-                (0, 0, 0)
-            }
-        } else {
-            (0, 0, weekdays)
-        };
-        let from_done = i32::from(self.repeat_draft_from_done);
         self.detail_repeat_open = false;
+        let columns = draft.columns();
         self.spawn_detail_write(async move {
             service::set_repeat(
-                &pool, id, mode, after, weekdays, end_type, end_param, from_done, month_mode, nth,
+                &pool,
+                id,
+                columns.mode,
+                columns.after,
+                columns.weekdays,
+                columns.end_type,
+                columns.end_param,
+                columns.from_done,
+                columns.month_mode,
+                columns.nth_week,
             )
             .await
         });
@@ -8413,7 +8452,8 @@ impl State {
         self.create_priority = 0;
         self.create_project = self.project_filter.flatten();
         self.create_labels.clear();
-        self.create_repeat = 0;
+        self.create_repeat = logic::RepeatDraft::default();
+        self.create_repeat_open = false;
         self.create_subtasks = TextEdit::new("");
         self.create_open = true;
     }
