@@ -92,6 +92,7 @@ fun showTextInputSheet(
     initial: String,
     placeholder: String,
     multiline: Boolean = false,
+    password: Boolean = false,
     onSave: (String) -> Unit,
 ) {
     overlay.show {
@@ -107,6 +108,7 @@ fun showTextInputSheet(
                 minLines = if (multiline) 4 else 1,
                 maxLines = if (multiline) 8 else 1,
                 focusRequester = focus,
+                password = password,
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

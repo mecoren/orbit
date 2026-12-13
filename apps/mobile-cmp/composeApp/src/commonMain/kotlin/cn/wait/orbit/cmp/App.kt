@@ -203,6 +203,15 @@ private fun OrbitRoot(repo: OrbitRepository) {
             state.canGoBack -> state.back()
         }
     }
+
+    // 自动备份：进程内 60s tick（应用被杀不执行，下次打开补做）。
+    LaunchedEffect(state) {
+        while (true) {
+            delay(60_000)
+            runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
+                .onSuccess { message -> if (message != null) state.showToast(message) }
+        }
+    }
 }
 
 @Composable

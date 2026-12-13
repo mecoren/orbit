@@ -247,6 +247,26 @@ data class HolidayEntry(
     val isOffDay: Boolean,
 )
 
+/**
+ * 自动备份偏好（对齐 Flutter BackupPrefs 的核心字段）。
+ *
+ * scheduleType：off / hourly / daily / weekly / monthly / yearly；
+ * weekday 0=周日；dayOfMonth 1–28；nextBackupAt 为毫秒时间戳。
+ */
+@Serializable
+data class BackupPrefs(
+    val enabled: Boolean = false,
+    val scheduleType: String = "daily",
+    val hour: Int = 3,
+    val minute: Int = 0,
+    val weekday: Int = 0,
+    val dayOfMonth: Int = 1,
+    val month: Int = 1,
+    val keepLatest: Boolean = false,
+    val lastBackupAt: Long = 0L,
+    val nextBackupAt: Long = 0L,
+)
+
 @Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -269,6 +289,7 @@ data class AppSettings(
     val startWeekOnMonday: Boolean = true,
     val masterAuth: MasterAuth = MasterAuth(),
     val syncConfig: SyncConfig = SyncConfig(),
+    val backup: BackupPrefs = BackupPrefs(),
     val holidayAutoEnabled: Boolean = true,
 )
 

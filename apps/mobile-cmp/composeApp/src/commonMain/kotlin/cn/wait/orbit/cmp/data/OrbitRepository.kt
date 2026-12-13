@@ -823,6 +823,17 @@ class OrbitRepository(
 
     fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
 
+    /**
+     * 自动备份载荷：本机加密开启时输出与主库同格式的加密信封
+     * （主密码可解密），否则返回 null 由调用方回退明文 JSON。
+     */
+    fun exportEncryptedJson(): String? {
+        val key = secretKey ?: return null
+        val currentSalt = salt ?: return null
+        val cipher = OrbitCrypto.encrypt(key, exportJson().encodeToByteArray())
+        return EncryptedPayload.encode(currentSalt, iterations, cipher)
+    }
+
     /** 云同步载荷：剥离本机通知轨迹与冲突留档（两者都不进同步白名单）。 */
     fun exportSyncJson(): String =
         json.encodeToString(
