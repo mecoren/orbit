@@ -1,0 +1,21 @@
+package cn.wait.orbit.cmp.data
+
+import android.content.Context
+
+/** Application context 由 MainActivity 在 setContent 之前注入。 */
+object AndroidAppContext {
+    lateinit var context: Context
+}
+
+private class AndroidOrbitStorage : OrbitStorage {
+    private val prefs by lazy {
+        AndroidAppContext.context.getSharedPreferences("orbit_cmp", Context.MODE_PRIVATE)
+    }
+
+    override fun read(): String? = prefs.getString("data", null)
+    override fun write(text: String) {
+        prefs.edit().putString("data", text).apply()
+    }
+}
+
+actual fun createOrbitStorage(): OrbitStorage = AndroidOrbitStorage()
