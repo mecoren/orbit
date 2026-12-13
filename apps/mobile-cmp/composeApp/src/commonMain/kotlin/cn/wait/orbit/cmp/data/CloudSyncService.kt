@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.crypto.b64
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.SyncConfig
 import io.ktor.client.HttpClient
@@ -67,7 +68,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
             val remote = download(client, config, key)
             val merged = if (remote != null) {
                 val remoteData = json.decodeFromString(OrbitData.serializer(), remote)
-                repo.mergeFromRemote(remoteData)
+                repo.mergeFromRemote(remoteData, baselineDay(config))
                 "已合并远端数据"
             } else {
                 "远端无数据，已创建"
@@ -103,7 +104,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
         val client = cn.wait.orbit.cmp.core.net.createHttpClient()
         try {
             val remote = download(client, config, key) ?: return "远端没有同步数据"
-            repo.mergeFromRemote(json.decodeFromString(OrbitData.serializer(), remote))
+            repo.mergeFromRemote(json.decodeFromString(OrbitData.serializer(), remote), baselineDay(config))
             val now = Clock.System.now().toEpochMilliseconds()
             repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
             return "已拉取并合并远端数据"
@@ -153,5 +154,9 @@ class CloudSyncService(private val repo: OrbitRepository) {
     companion object {
         private val MKCOL = HttpMethod("MKCOL")
         private val SYNC_SALT = "orbit-sync-v1".encodeToByteArray()
+
+        /** 上次同步时刻 → 本地日序号；0 = 从未同步（不判真并发）。 */
+        private fun baselineDay(config: SyncConfig): Int? =
+            config.lastSyncAt.takeIf { it > 0 }?.let { epochDayOfMillis(it) }
     }
 }

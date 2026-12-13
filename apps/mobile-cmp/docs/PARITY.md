@@ -19,6 +19,7 @@
 | 今日横向 TodayStrip | ✅ | 40dp 固定条：今日已达成 N 项 + 今日已排/预算（超载/偏紧分档）+ 每日容量编辑；三空自隐藏；今天与各任务列表均挂载 |
 | 保存筛选器绝对日期 | ✅ | 截止区间左闭右开（due_from / due_until）+ 创建/完成下限；表单内联月历选日、区间与「N 天内」互斥 |
 | 周回顾向导 | ✅ | 三步（逾期/无日期/停滞，可重叠）+ 行内今天/明天/下周/动一动/跳过 + 逾期整组顺延；列表 ⋮ 与回顾中心「开始回顾」双入口 |
+| 同步冲突记录页 | ✅ | 真并发（双方都在上次同步后修改）留档，500 条上限；列表/差异展开/恢复败方/忽略/清空；留档不进云同步 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
@@ -36,7 +37,6 @@
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | S3 / 阿里云 OSS 同步 | ⛔ | 仅 WebDAV；SigV4 / OSS 签名与分桶未实现 |
-| 同步冲突记录页 | ⛔ | 合并策略为 updatedAt 较新胜出，无逐字段冲突 UI |
 | 自动备份调度 | ⛔ | 仅手动导出/同步 |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 | ⛔ | `PlatformFileIO` / `ReminderPlatform` iOS 为空实现 |
@@ -75,7 +75,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 51/51
+./gradlew :composeApp:desktopTest        # 55/55
 ./gradlew :androidApp:assembleDebug      # APK 15MB
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check

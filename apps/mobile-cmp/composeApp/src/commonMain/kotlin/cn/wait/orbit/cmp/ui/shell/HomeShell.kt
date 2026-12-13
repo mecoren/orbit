@@ -33,6 +33,7 @@ import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
 import cn.wait.orbit.cmp.ui.screens.ReviewCenterScreen
 import cn.wait.orbit.cmp.ui.screens.SavedFiltersScreen
 import cn.wait.orbit.cmp.ui.screens.SearchScreen
+import cn.wait.orbit.cmp.ui.screens.SyncConflictsScreen
 import cn.wait.orbit.cmp.ui.screens.TriageScreen
 import cn.wait.orbit.cmp.ui.screens.SettingsScreen
 import cn.wait.orbit.cmp.ui.screens.SidebarScreen
@@ -103,6 +104,7 @@ fun HomeShell(state: OrbitAppState) {
                 Screen.SavedFilters -> SavedFiltersScreen(state)
                 Screen.Triage -> TriageScreen(state)
                 Screen.SyncSettings -> SyncSettingsScreen(state)
+                Screen.SyncConflicts -> SyncConflictsScreen(state)
                 Screen.Backup -> BackupScreen(state)
                 is Screen.TaskList -> TaskListScreen(state, screen.spec)
                 is Screen.Detail -> DetailScreen(state, screen.taskId)

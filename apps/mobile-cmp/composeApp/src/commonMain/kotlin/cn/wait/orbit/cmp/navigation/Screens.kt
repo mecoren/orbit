@@ -21,6 +21,7 @@ sealed interface Screen {
     data object SavedFilters : Screen
     data object Triage : Screen
     data object SyncSettings : Screen
+    data object SyncConflicts : Screen
     data object Backup : Screen
     data class TaskList(val spec: TaskListSpec) : Screen
     data class Detail(val taskId: Long) : Screen

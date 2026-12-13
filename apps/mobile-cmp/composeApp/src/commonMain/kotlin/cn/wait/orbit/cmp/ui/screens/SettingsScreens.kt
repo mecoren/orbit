@@ -143,6 +143,14 @@ fun SettingsScreen(state: OrbitAppState) {
                         )
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(
+                            OrbitIconName.layers2,
+                            "冲突记录",
+                            subtitle = "同步并发修改的本地留档",
+                            onClick = { state.navigate(Screen.SyncConflicts) },
+                            trailing = state.repo.countConflicts("unresolved").takeIf { it > 0 }?.let { "$it 条" },
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
                             OrbitIconName.fileText,
                             "备份与恢复",
                             subtitle = "JSON 全量 / CSV / ICS",

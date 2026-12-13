@@ -185,6 +185,8 @@ data class Project(
     val reviewIntervalDays: Int? = null,
     val reviewLastAt: Int? = null,
     val reviewSnoozeUntil: Int? = null,
+    /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
+    val updatedAt: Int = 0,
 )
 
 @Serializable
@@ -260,6 +262,30 @@ data class AppSettings(
     val holidayAutoEnabled: Boolean = true,
 )
 
+/**
+ * 同步冲突留档（对齐 Flutter sync_conflicts）：只记真并发（双方都在上次
+ * 同步后修改过）；删除/复活裁决不留档。纯本地表，不进云同步。
+ */
+@Serializable
+data class SyncConflict(
+    val id: Long,
+    val tableName: String,
+    val recordUuid: String,
+    val recordTitle: String,
+    /** lww = 更新时间较新者胜；tie_version = 同刻裁决。 */
+    val decision: String,
+    val loserSide: String,
+    val winnerSide: String,
+    val loserPayload: String,
+    val winnerPayload: String,
+    val loserUpdatedAt: Int,
+    val winnerUpdatedAt: Int,
+    /** unresolved | restored | dismissed。 */
+    val resolution: String = "unresolved",
+    val createdAt: Long,
+    val resolvedAt: Long? = null,
+)
+
 @Serializable
 data class OrbitData(
     val tasks: List<Task> = emptyList(),
@@ -270,6 +296,7 @@ data class OrbitData(
     val savedFilters: List<SavedFilter> = emptyList(),
     val holidays: List<HolidayEntry> = emptyList(),
     val notificationLog: List<NotificationLogEntry> = emptyList(),
+    val syncConflicts: List<SyncConflict> = emptyList(),
     val nextId: Long = 1L,
 )
 

@@ -21,6 +21,7 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Subtask
+import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskStatus
@@ -528,6 +529,7 @@ class OrbitRepository(
     fun createProject(title: String, hexColor: String, parentId: Long? = null): Long {
         var next = data.nextId
         val id = next++
+        val today = todayLocal().epochDay()
         val project = Project(
             id = id,
             uuid = "project-$id-${Clock.System.now().toEpochMilliseconds()}",
@@ -535,13 +537,19 @@ class OrbitRepository(
             hexColor = hexColor,
             sortOrder = (data.projects.maxOfOrNull { it.sortOrder } ?: -1) + 1,
             parentId = parentId,
+            updatedAt = today,
         )
         mutate { it.copy(projects = it.projects + project, nextId = next) }
         return id
     }
 
     fun updateProject(id: Long, block: (Project) -> Project) {
-        mutate { d -> d.copy(projects = d.projects.map { if (it.id == id) block(it) else it }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(projects = d.projects.map {
+                if (it.id == id) block(it).copy(updatedAt = today) else it
+            })
+        }
     }
 
     fun archiveProject(id: Long) = updateProject(id) { it.copy(archived = true) }
@@ -815,9 +823,12 @@ class OrbitRepository(
 
     fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
 
-    /** 云同步载荷：剥离本机通知轨迹（Flutter notification_log 不进同步白名单）。 */
+    /** 云同步载荷：剥离本机通知轨迹与冲突留档（两者都不进同步白名单）。 */
     fun exportSyncJson(): String =
-        json.encodeToString(OrbitData.serializer(), data.copy(notificationLog = emptyList()))
+        json.encodeToString(
+            OrbitData.serializer(),
+            data.copy(notificationLog = emptyList(), syncConflicts = emptyList()),
+        )
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
     fun importJson(text: String): Int {
@@ -984,29 +995,182 @@ class OrbitRepository(
 
     /**
      * 云同步合并：按 uuid 并集、较新 updatedAt 胜出；删除墓碑保留。
+     *
+     * baselineDay 非空时（上次同步的本地日）记录「双方都在 baseline 之后
+     * 修改过」的真并发冲突，供冲突记录页恢复败方版本；删除/复活裁决不留档。
      * settings 保留本机（凭据/外观不跨设备覆盖）。
      */
-    fun mergeFromRemote(remote: OrbitData) {
-        fun <T> merge(local: List<T>, remoteList: List<T>, key: (T) -> String, stamp: (T) -> Int): List<T> {
+    fun mergeFromRemote(remote: OrbitData, baselineDay: Int? = null) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        var next = maxOf(data.nextId, remote.nextId)
+        val recorded = mutableListOf<SyncConflict>()
+
+        fun <T> merge(
+            table: String,
+            localList: List<T>,
+            remoteList: List<T>,
+            key: (T) -> String,
+            stamp: (T) -> Int,
+            deleted: (T) -> Boolean,
+            title: (T) -> String,
+            encode: (T) -> String,
+        ): List<T> {
             val map = LinkedHashMap<String, T>()
-            local.forEach { map[key(it)] = it }
-            remoteList.forEach { r ->
-                val current = map[key(r)]
-                if (current == null || stamp(r) >= stamp(current)) map[key(r)] = r
+            localList.forEach { map[key(it)] = it }
+            remoteList.forEach { incoming ->
+                val current = map[key(incoming)]
+                if (current == null) {
+                    map[key(incoming)] = incoming
+                    return@forEach
+                }
+                val localStamp = stamp(current)
+                val remoteStamp = stamp(incoming)
+                val remoteWins = remoteStamp >= localStamp
+                val winner = if (remoteWins) incoming else current
+                val loser = if (remoteWins) current else incoming
+                val needsRecord = baselineDay != null && !deleted(current) && !deleted(incoming) &&
+                    localStamp > baselineDay && remoteStamp > baselineDay && localStamp != remoteStamp
+                if (needsRecord &&
+                    data.syncConflicts.none {
+                        it.resolution == "unresolved" && it.tableName == table && it.recordUuid == key(current) &&
+                            it.loserUpdatedAt == minOf(localStamp, remoteStamp) &&
+                            it.winnerUpdatedAt == maxOf(localStamp, remoteStamp)
+                    } &&
+                    recorded.none { it.tableName == table && it.recordUuid == key(current) }
+                ) {
+                    recorded += SyncConflict(
+                        id = next++,
+                        tableName = table,
+                        recordUuid = key(current),
+                        recordTitle = title(winner).take(80),
+                        decision = "lww",
+                        loserSide = if (remoteWins) "local" else "remote",
+                        winnerSide = if (remoteWins) "remote" else "local",
+                        loserPayload = encode(loser),
+                        winnerPayload = encode(winner),
+                        loserUpdatedAt = minOf(localStamp, remoteStamp),
+                        winnerUpdatedAt = maxOf(localStamp, remoteStamp),
+                        createdAt = now,
+                    )
+                }
+                map[key(incoming)] = winner
             }
             return map.values.toList()
         }
-        val mergedTasks = merge(data.tasks, remote.tasks, { it.uuid }, { it.updatedAt })
-        val mergedProjects = merge(data.projects, remote.projects, { it.uuid }, { 0 })
+
+        val mergedTasks = merge(
+            table = "task",
+            localList = data.tasks,
+            remoteList = remote.tasks,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { it.deletedAt != null },
+            title = { it.title },
+            encode = { json.encodeToString(Task.serializer(), it) },
+        )
+        val mergedProjects = merge(
+            table = "project",
+            localList = data.projects,
+            remoteList = remote.projects,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.title },
+            encode = { json.encodeToString(Project.serializer(), it) },
+        )
         val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id }).maxOrNull() ?: 0L
         data = data.copy(
             tasks = mergedTasks,
             projects = mergedProjects,
             labels = if (remote.labels.isNotEmpty()) remote.labels else data.labels,
             savedFilters = if (remote.savedFilters.isNotEmpty()) remote.savedFilters else data.savedFilters,
-            nextId = maxOf(data.nextId, remote.nextId, maxId + 1),
+            syncConflicts = (recorded + data.syncConflicts).take(CONFLICT_LIMIT),
+            nextId = maxOf(next, maxId + 1),
         )
         persist()
+    }
+
+    // ── 同步冲突记录（本地留档，不进云同步） ─────────────
+
+    fun listConflicts(resolution: String?, limit: Int = 200): List<SyncConflict> =
+        data.syncConflicts.asSequence()
+            .filter { resolution == null || it.resolution == resolution }
+            .sortedByDescending { it.createdAt }
+            .take(limit.coerceIn(1, CONFLICT_LIMIT))
+            .toList()
+
+    fun countConflicts(resolution: String?): Int =
+        data.syncConflicts.count { resolution == null || it.resolution == resolution }
+
+    /** 恢复败方整体版本（跳过 id/uuid/created/deleted 元字段），version/updatedAt 前进。 */
+    fun restoreConflict(id: Long, now: Long = Clock.System.now().toEpochMilliseconds()): Boolean {
+        val conflict = data.syncConflicts.firstOrNull { it.id == id && it.resolution == "unresolved" } ?: return false
+        val today = todayLocal().epochDay()
+        when (conflict.tableName) {
+            "task" -> {
+                val local = data.tasks.firstOrNull { it.uuid == conflict.recordUuid } ?: return false
+                val loser = runCatching {
+                    json.decodeFromString(Task.serializer(), conflict.loserPayload)
+                }.getOrNull() ?: return false
+                val restored = loser.copy(
+                    id = local.id,
+                    uuid = local.uuid,
+                    createdAt = local.createdAt,
+                    deletedAt = local.deletedAt,
+                    updatedAt = today,
+                )
+                mutate { d ->
+                    d.copy(
+                        tasks = d.tasks.map { if (it.id == local.id) restored else it },
+                        syncConflicts = d.syncConflicts.map {
+                            if (it.id == id) it.copy(resolution = "restored", resolvedAt = now) else it
+                        },
+                    )
+                }
+            }
+            "project" -> {
+                val local = data.projects.firstOrNull { it.uuid == conflict.recordUuid } ?: return false
+                val loser = runCatching {
+                    json.decodeFromString(Project.serializer(), conflict.loserPayload)
+                }.getOrNull() ?: return false
+                val restored = loser.copy(
+                    id = local.id,
+                    uuid = local.uuid,
+                    sortOrder = local.sortOrder,
+                    updatedAt = today,
+                )
+                mutate { d ->
+                    d.copy(
+                        projects = d.projects.map { if (it.id == local.id) restored else it },
+                        syncConflicts = d.syncConflicts.map {
+                            if (it.id == id) it.copy(resolution = "restored", resolvedAt = now) else it
+                        },
+                    )
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    fun dismissConflict(id: Long, now: Long = Clock.System.now().toEpochMilliseconds()): Boolean {
+        if (data.syncConflicts.none { it.id == id && it.resolution == "unresolved" }) return false
+        mutate { d ->
+            d.copy(syncConflicts = d.syncConflicts.map {
+                if (it.id == id) it.copy(resolution = "dismissed", resolvedAt = now) else it
+            })
+        }
+        return true
+    }
+
+    fun clearConflicts(resolution: String? = null): Int {
+        val count = countConflicts(resolution)
+        if (count > 0) {
+            mutate { d ->
+                d.copy(syncConflicts = d.syncConflicts.filterNot { resolution == null || it.resolution == resolution })
+            }
+        }
+        return count
     }
 
     // ── 节假日缓存 ────────────────────────────────────────
@@ -1033,6 +1197,9 @@ class OrbitRepository(
     companion object {
         /** 通知轨迹本地上限（超出丢弃最旧）。 */
         const val NOTIFICATION_LOG_LIMIT = 500
+
+        /** 同步冲突留档上限（超出丢弃最旧）。 */
+        const val CONFLICT_LIMIT = 500
 
         /** 不构造仓库即可判断磁盘是否加密（启动门控用）。 */
         fun isEncrypted(storage: OrbitStorage): Boolean =
