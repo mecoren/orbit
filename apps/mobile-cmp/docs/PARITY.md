@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第三轮端到端清零）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第四轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -37,13 +37,25 @@
 | Android 真机验收 | ✅ | Pixel_9_Pro_XL 模拟器：安装/启动/今天/设置/清单/看板/表格截图，无崩溃 |
 | 桌面截图 | ✅ | 锁屏下用离屏 Compose 渲染（15 张），不依赖桌面会话 |
 
+| 快速添加工具栏 | ✅ | 8 档快捷操作可配置（工具栏/更多两段）；任意日期与提醒、多图、模板预填、全屏完整表单；NLP 兼容 `!1-!5`/今晚/明晚/上午下午 X点/半小时/每周X |
+| 详情字段补齐 | ✅ | 开始日期/预计时长/进度/完成时间/重复星期/完成后顺延；提醒任意时刻；活动流展开全部 |
+| 子任务树 | ✅ | parentId DFS 缩进渲染，加子级/提顶层/转独立任务/级联删除；孤儿与成环兜底 |
+| 批量操作 | ✅ | 完成/删除/优先级/改期/移项目/加标签/状态/我的一天/收藏，单次 mutation 落盘并整体撤销 |
+| 列表筛选 | ✅ | 状态（待办/进行中/已完成）+ 优先级 + 全量标签芯片；逾期组整组顺延 |
+| 诊断 / 存储清理 | ✅ | 存储规模/计数/附件体积/进程内存只读采样；通知历史/节假日缓存/自动备份（保留 3 份）清理 |
+| 更新日志 / 开源页 | ✅ | 版本列表→明细、组件列表→详情、许可全文；版本取构建期 BuildInfo（不再写死 0.1.0） |
+| Android 快捷方式 / 分享 / 摘要 | ✅ | 启动器三档、ACTION_SEND 文本/图片、每日摘要六档闹钟 + 开机恢复 |
+| 性能治理 | ✅ | 后台单飞合并落盘、派生索引缓存、单遍计数、搜索防抖、附件上限与缩略降采样、冲突留档剥离附件 |
+| 发版硬化 | ✅ | release 先跑测试；签名四件硬门禁 + apksigner；APK/AAB/MSI + SHA256SUMS 同 `vX.Y.Z` Release |
+
 ## 二、仍存差距
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
-| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | `PlatformFileIO` / `ReminderPlatform` / `BackupStore` / `BiometricVault` iOS 为空实现 |
+| iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
 | 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
+| 弹层容器 | 🟡 | 保留自绘浮起卡（左右下 16 留白、28 圆角）+ 库内 folmeSpring 动效；未改用 Miuix `OverlayBottomSheet`（单槽 Overlay 语义与 30+ 嵌套选择器需整体重构，登记为后续专项） |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 
 ## 三、交互与数据
@@ -77,14 +89,14 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 66/66
+./gradlew :composeApp:desktopTest        # 88/88
 ./gradlew :androidApp:assembleDebug      # APK 16.4MB
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check
 node scripts/parity-check.mjs
 ```
 
-> 结论：上一轮列出的功能差距已全部关闭或给出明确边界（S3/OSS、冲突页、自动备份、周回顾、
-> 绝对日期、通知历史、TodayStrip、附件预览、周/议程/时间轴）。剩余项集中在 iOS 平台能力
-> （本机无 macOS 运行时）与 Kotlin 本地仓库替代 FRB Rust 核心的架构边界；核心日常工作流
-> 与发版链路可完整使用。
+> 结论：第四轮把快速添加工具栏/完整表单、详情字段与子任务树、批量操作/状态筛选/逾期顺延、
+> 诊断/存储清理/关于族、Android 快捷方式/分享/摘要与发版硬门禁落地；剩余项只有 iOS 平台
+> 能力（本机无 macOS 运行时）与 Kotlin 本地仓库替代 FRB Rust 核心的架构边界，另有弹层容器
+> 未改用 Miuix OverlayBottomSheet 的登记项。核心日常工作流与发版链路可完整使用。

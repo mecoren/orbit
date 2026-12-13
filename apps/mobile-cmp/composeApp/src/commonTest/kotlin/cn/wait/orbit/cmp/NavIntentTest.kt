@@ -25,6 +25,19 @@ class NavIntentTest {
     }
 
     @Test
+    fun shortcutAndShareIntentsRoundTrip() {
+        PendingNavigation.emit(NavIntent.Shortcut("search"))
+        assertEquals(NavIntent.Shortcut("search"), PendingNavigation.intents.value)
+        PendingNavigation.emit(NavIntent.ShareText("分享一段文字"))
+        assertEquals(NavIntent.ShareText("分享一段文字"), PendingNavigation.intents.value)
+        PendingNavigation.emit(NavIntent.ShareImage("a.png", "image/png", "QUJD"))
+        assertEquals(
+            NavIntent.ShareImage("a.png", "image/png", "QUJD"),
+            PendingNavigation.intents.value,
+        )
+    }
+
+    @Test
     fun reminderActionCarriesReminderId() {
         PendingNavigation.emit(NavIntent.ReminderAction(7, "snooze", 9))
         val value = PendingNavigation.intents.value as NavIntent.ReminderAction

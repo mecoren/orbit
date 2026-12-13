@@ -229,12 +229,12 @@ fun QuickAddSheet(
             minLines = 1,
             maxLines = 4,
         )
+        // 只预览「从输入里解析到、且工具栏尚未显式选择」的值，避免与工具栏胶囊重复。
         val parsedBits = buildList {
-            (draft.dueDate ?: parsed.dueDate)?.let { add(cn.wait.orbit.cmp.core.time.dueDateText(it, draft.dueTime ?: parsed.dueTime) ?: "") }
-            (if (draft.priority != 0) draft.priority else parsed.priority)?.let { add("P$it") }
-            (draft.projectId ?: parsed.projectId)?.let { pid -> state.repo.project(pid)?.let { add(it.title) } }
-            if (draft.repeatDays > 0 || parsed.repeatDays > 0) add(cn.wait.orbit.cmp.ui.components.repeatText(draft.repeatDays.takeIf { it > 0 } ?: parsed.repeatDays))
-            if (draft.reminderAt != null) add("提醒 " + formatReminderAt(draft.reminderAt!!))
+            if (draft.dueDate == null) parsed.dueDate?.let { add(cn.wait.orbit.cmp.core.time.dueDateText(it, parsed.dueTime) ?: "") }
+            if (draft.priority == 0) parsed.priority?.let { add("P$it") }
+            if (draft.projectId == null) parsed.projectId?.let { pid -> state.repo.project(pid)?.let { add(it.title) } }
+            if (draft.repeatDays == 0 && parsed.repeatDays > 0) add(cn.wait.orbit.cmp.ui.components.repeatText(parsed.repeatDays))
         }.filter { it.isNotBlank() }
         if (parsedBits.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -267,7 +267,7 @@ fun QuickAddSheet(
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(
-                    OrbitIconName.arrowUpDown,
+                    OrbitIconName.send,
                     if (draft.title.isNotBlank()) Color.White else colors.deactivatedText,
                     size = 18.dp,
                 )

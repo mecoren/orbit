@@ -57,9 +57,9 @@ fun DiagnosticsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     var refresh by remember { mutableIntStateOf(0) }
     val data = state.repo.data
+    // 用仓库快照重新序列化取体积：与当前内存数据一致，且不另开存储句柄。
     val storageBytes = remember(refresh, data) {
-        runCatching { cn.wait.orbit.cmp.data.createOrbitStorage().read()?.encodeToByteArray()?.size?.toLong() ?: 0L }
-            .getOrDefault(0L)
+        runCatching { state.repo.exportJson().encodeToByteArray().size.toLong() }.getOrDefault(0L)
     }
     val attachmentBytes = remember(data) { data.tasks.sumOf { task -> task.attachments.sumOf { it.size } } }
     val attachmentCount = remember(data) { data.tasks.sumOf { it.attachments.size } }
