@@ -106,6 +106,12 @@ jobs:
       - name: 跨壳能力一致性审计（Tauri ↔ GPUI）
         run: node perf-metrics/gpui-parity.mjs
 
+      # GPUI 真机探针依赖 Windows 交互桌面，不能在本 job 重跑；这里守基线：
+      # 20k/50k/100k、隐藏/唤醒、包体必须同时有 measured，且不超收紧后的阈值。
+      # 只留一个好看的 20k 数字、或把阈值改松而不改 measured，都会在这里拦停。
+      - name: GPUI 性能基线门禁
+        run: node perf-metrics/gpui-gate.mjs --gate
+
       # GPUI 对齐度报告：版本单一源 / CI 双平台 job / 三平台发布与安装冒烟 /
       # NSIS 卸载保留数据 / 应用内更新清单与公钥同源 / 文档索引。
       # 这些锚点被单独改动时不会让任何测试变红，只会在发版时才暴露（18ab §5）。
@@ -271,8 +277,9 @@ jobs:
           sudo apt-get install -y \
             pkg-config libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
             libdbus-1-dev libssl-dev \
-            libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-xkb-dev libasound2-dev libpulse-dev \
             libfontconfig1-dev
 
       - uses: dtolnay/rust-toolchain@1.100.0
