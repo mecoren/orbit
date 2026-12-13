@@ -27,4 +27,5 @@ pub mod toast;
 pub mod toggle;
 pub mod tokens;
 pub mod tooltip;
+pub mod wheel;
 pub mod widgets;

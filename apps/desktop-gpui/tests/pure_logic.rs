@@ -2170,3 +2170,60 @@ fn shared_preferences_export_active_custom_theme_as_custom_palette() {
         Some(&Some("#abcdef".to_string()))
     );
 }
+
+// ---------------------------------------------------------------------------
+// 日历滚轮步进（Tauri shared/wheel-nav.ts 同口径）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn wheel_threshold_accumulates_and_reverses() {
+    use orbit_gpui::ui::wheel::{STEP_THRESHOLD_PX, consume};
+    assert_eq!(consume(0., 10., STEP_THRESHOLD_PX), (false, 0, 10.));
+    assert_eq!(consume(10., 14., STEP_THRESHOLD_PX), (true, 1, 0.));
+    assert_eq!(consume(0., -30., STEP_THRESHOLD_PX), (true, -1, -6.));
+    // +10 后反向 8：新的反向手势，不是 +2。
+    assert_eq!(consume(10., -8., STEP_THRESHOLD_PX), (false, 0, -8.));
+    assert_eq!(consume(-8., -20., STEP_THRESHOLD_PX), (true, -1, -4.));
+    // 单次超大位移只吐一步，余量留给后续事件。
+    let (fire, dir, rest) = consume(0., 100., STEP_THRESHOLD_PX);
+    assert!(fire);
+    assert_eq!(dir, 1);
+    assert_eq!(rest, 76.);
+}
+
+#[test]
+fn wheel_units_follow_tauri() {
+    use orbit_gpui::ui::wheel::{DeltaUnit, delta_px};
+    assert_eq!(delta_px(DeltaUnit::Pixels, 0., 30.), 30.);
+    assert_eq!(delta_px(DeltaUnit::Lines, 0., -1.), -16.);
+    assert_eq!(delta_px(DeltaUnit::Pages, 0., 1.), 320.);
+    assert_eq!(delta_px(DeltaUnit::Pixels, 40., 0.), 40., "纵轴为 0 取横轴");
+}
+
+#[test]
+fn wheel_leading_and_trailing_throttle() {
+    use orbit_gpui::ui::wheel::{Outcome, WheelPager};
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut pager = WheelPager::default();
+    assert_eq!(pager.input(30., t0), Outcome::Step(1), "冷却期外立即翻档");
+    assert_eq!(
+        pager.input(30., at(50)),
+        Outcome::Deferred(Duration::from_millis(100))
+    );
+    assert_eq!(
+        pager.input(30., at(80)),
+        Outcome::Deferred(Duration::from_millis(70))
+    );
+    assert_eq!(pager.flush(at(150)), 2, "冷却期内累积的步数一次结算");
+    assert_eq!(
+        pager.input(30., at(301)),
+        Outcome::Step(1),
+        "尾随结算后的下一次冷却期满才立即翻档"
+    );
+    let mut idle = WheelPager::default();
+    assert_eq!(idle.input(10., t0), Outcome::Step(0));
+    assert_eq!(idle.input(10., at(1)), Outcome::Step(0));
+    assert_eq!(idle.flush(at(500)), 0);
+}

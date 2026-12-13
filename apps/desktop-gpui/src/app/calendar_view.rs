@@ -6,6 +6,77 @@
 use super::*;
 
 impl OrbitApp {
+    /// 日历滚轮输入：24px 累积 + 150ms 前后沿节流（Tauri `wheel-nav.ts` 同口径）。
+    ///
+    /// 滚轮一律接管（即使未过阈值），否则页面会跟着滚动；尾随步数由一次性任务
+    /// 在冷却期满结算，150ms 内切档时仍写回事件发生时所在的视图。
+    fn calendar_wheel_input(
+        &mut self,
+        event: &ScrollEvent,
+        target: CalendarWheelTarget,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::wheel::{DeltaUnit, Outcome};
+        let (unit, x, y) = match event.delta {
+            ScrollDelta::Pixels(point) => {
+                (DeltaUnit::Pixels, f32::from(point.x), f32::from(point.y))
+            }
+            ScrollDelta::Lines(point) => (DeltaUnit::Lines, point.x, point.y),
+            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
+            ScrollDelta::Pages(point) => (DeltaUnit::Pages, point.x, point.y),
+        };
+        let delta = crate::ui::wheel::delta_px(unit, x, y);
+        if delta.abs() < 0.5 {
+            return;
+        }
+        cx.stop_propagation();
+        self.calendar_wheel_target = target;
+        match self.calendar_wheel.input(delta, std::time::Instant::now()) {
+            Outcome::Step(0) => {}
+            Outcome::Step(steps) => self.apply_calendar_wheel(steps, target, cx),
+            Outcome::Deferred(after) => {
+                if self.calendar_wheel_task.is_none() {
+                    self.calendar_wheel_task = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(after).await;
+                        this.update(cx, |this, cx| {
+                            this.calendar_wheel_task = None;
+                            let steps = this.calendar_wheel.flush(std::time::Instant::now());
+                            if steps != 0 {
+                                let target = this.calendar_wheel_target;
+                                this.apply_calendar_wheel(steps, target, cx);
+                            }
+                        })
+                        .ok();
+                    }));
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// 应用滚轮步数（n 可为负；月/年为月步进，周为周步进）。
+    fn apply_calendar_wheel(
+        &mut self,
+        steps: i32,
+        target: CalendarWheelTarget,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            CalendarWheelTarget::Month => {
+                self.calendar_month = shift_month(self.calendar_month, steps);
+            }
+            CalendarWheelTarget::Week => {
+                let today = date_utils::start_of_day(self.now_ms());
+                let current = self.calendar_day.unwrap_or(today);
+                self.calendar_day = Some(current + steps as i64 * 7 * DAY_MS);
+            }
+            CalendarWheelTarget::Year => {
+                self.calendar_month = shift_month(self.calendar_month, steps * 12);
+            }
+        }
+        cx.notify();
+    }
+
     /// 日历入口：按密度档分派到月 / 周 / 时间轴 / 年 / 议程。
     pub(super) fn calendar_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let card = match self.calendar_sub_mode {
@@ -438,19 +509,7 @@ impl OrbitApp {
                     .id("calendar-scroll")
                     .overflow_y_scroll()
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        let delta = match event.delta {
-                            ScrollDelta::Pixels(point) => f32::from(point.y),
-                            ScrollDelta::Lines(point) => point.y,
-                            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
-                            ScrollDelta::Pages(point) => point.y,
-                        };
-                        if delta.abs() < 0.5 {
-                            return;
-                        }
-                        this.calendar_month =
-                            shift_month(this.calendar_month, if delta > 0. { 1 } else { -1 });
-                        cx.stop_propagation();
-                        cx.notify();
+                        this.calendar_wheel_input(event, CalendarWheelTarget::Month, cx);
                     }))
                     .p(px(12.))
                     .child(grid),
@@ -690,21 +749,7 @@ impl OrbitApp {
                     .min_h_0()
                     .p(px(8.))
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        let delta = match event.delta {
-                            ScrollDelta::Pixels(point) => f32::from(point.y),
-                            ScrollDelta::Lines(point) => point.y,
-                            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
-                            ScrollDelta::Pages(point) => point.y,
-                        };
-                        if delta.abs() < 0.5 {
-                            return;
-                        }
-                        let today = date_utils::start_of_day(this.now_ms());
-                        let current = this.calendar_day.unwrap_or(today);
-                        this.calendar_day =
-                            Some(current + if delta > 0. { 7 } else { -7 } * DAY_MS);
-                        cx.stop_propagation();
-                        cx.notify();
+                        this.calendar_wheel_input(event, CalendarWheelTarget::Week, cx);
                     }))
                     .child(columns),
             );
@@ -1593,19 +1638,7 @@ impl OrbitApp {
                     .id("calendar-year-scroll")
                     .overflow_y_scroll()
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        let delta = match event.delta {
-                            ScrollDelta::Pixels(point) => f32::from(point.y),
-                            ScrollDelta::Lines(point) => point.y,
-                            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
-                            ScrollDelta::Pages(point) => point.y,
-                        };
-                        if delta.abs() < 0.5 {
-                            return;
-                        }
-                        this.calendar_month =
-                            shift_month(this.calendar_month, if delta > 0. { 12 } else { -12 });
-                        cx.stop_propagation();
-                        cx.notify();
+                        this.calendar_wheel_input(event, CalendarWheelTarget::Year, cx);
                     }))
                     .p(px(12.))
                     .child(rows),

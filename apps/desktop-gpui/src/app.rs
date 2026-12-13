@@ -257,6 +257,14 @@ enum CalendarSubMode {
     Agenda,
 }
 
+/// 日历滚轮尾随结算的目标视图（150ms 冷却内切档时仍结算到原视图）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CalendarWheelTarget {
+    Month,
+    Week,
+    Year,
+}
+
 impl CalendarSubMode {
     const ALL: [CalendarSubMode; 5] = [
         CalendarSubMode::Month,
@@ -828,6 +836,12 @@ pub struct OrbitApp {
     calendar_day: Option<i64>,
     /// 日历密度档（月/周/时间轴/年/议程）。
     calendar_sub_mode: CalendarSubMode,
+    /// 日历滚轮步进（月/周/年共用 24px 阈值 + 150ms 前后沿节流）。
+    calendar_wheel: crate::ui::wheel::WheelPager,
+    /// 冷却期尾随结算任务（存在时不再重复调度）。
+    calendar_wheel_task: Option<Task<()>>,
+    /// 尾随步数的目标视图。
+    calendar_wheel_target: CalendarWheelTarget,
     /// 日历日期口径（按截止/按开始）；持久化到 settings.json。
     calendar_date_field: CalendarDateField,
     /// 时间轴跨度（1/3/7/14 天，对标 React TIMELINE_SPANS）。
@@ -1398,6 +1412,9 @@ impl OrbitApp {
             calendar_month: month_start(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_day: Some(date_utils::start_of_day(Local::now().timestamp_millis())),
             calendar_sub_mode,
+            calendar_wheel: crate::ui::wheel::WheelPager::default(),
+            calendar_wheel_task: None,
+            calendar_wheel_target: CalendarWheelTarget::Month,
             calendar_date_field: CalendarDateField::from_key(&settings.calendar_date_field),
             calendar_span: 7,
             timeline_scroll,
