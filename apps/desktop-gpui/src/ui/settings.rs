@@ -139,7 +139,7 @@ pub fn label_cell(p: &Palette, title: impl Into<SharedString>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(widgets::icon(icon, 16., p.muted)),
+                .child(widgets::icon(icon, 20., p.ink)),
         )
         .child(column)
 }

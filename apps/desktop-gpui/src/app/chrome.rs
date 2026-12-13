@@ -68,10 +68,17 @@ impl OrbitApp {
             field = field.child(crate::ui::field::search_hint(&p, "Ctrl+F"));
         }
         // 聚焦 2px / 过滤 1px 强调底线；空闲画 1px control_edge（Argus 搜索框口径）。
+        // 底线画在「无 border 的外层」上（Argus layout.rs 1013-1019）：框自己的
+        // border 会盖住内部 bottom_0 的线，聚焦底线只剩 1px 可见。空闲态
+        // control_edge 仍贴框内下缘（bottom -1）盖住 1px 描边。
+        if !self.search_focused && !filled {
+            field = field.child(crate::ui::field::control_edge(&p));
+        }
+        let mut outer = div().relative().h(px(32.)).w(px(width)).child(field);
         if self.search_focused {
-            field = field.child(crate::ui::field::accent_edge(&p));
+            outer = outer.child(crate::ui::field::accent_edge(&p));
         } else if filled {
-            field = field.child(
+            outer = outer.child(
                 div()
                     .absolute()
                     .left(px(1.))
@@ -80,9 +87,8 @@ impl OrbitApp {
                     .h(px(1.))
                     .bg(p.accent),
             );
-        } else {
-            field = field.child(crate::ui::field::control_edge(&p));
         }
+        let field = outer;
 
         let mut actions = div().flex().items_center().gap(px(2.)).pr(px(4.));
         {
@@ -222,14 +228,15 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .pl(px(12.))
+                    // Argus layout.rs 853-868：标题行 pl12 + 品牌块 pl4，字 14px
+                    // 常规字重（不是 semibold）。
+                    .pl(px(16.))
                     .w(px(theme::NAV_WIDTH))
                     .window_control_area(WindowControlArea::Drag)
                     .child(img(APP_ICON).size(px(24.)).flex_shrink_0())
                     .child(
                         div()
                             .text_size(crate::theme::font(FONT_MD))
-                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("循迹"),
                     ),
@@ -407,11 +414,9 @@ impl OrbitApp {
         let entity = cx.entity().downgrade();
         let trigger_bounds = crate::ui::menu::trigger_bounds();
         let slot = trigger_bounds.clone();
-        let button = Button::new("page-more")
-            .ghost()
-            .compact()
-            .rounded(px(theme::RADIUS))
-            .icon(widgets::icon(icons::MORE, 16., p.ink))
+        // Argus `tool_face`：32 方形、1px stroke、控件面 + 底缘强边；菜单贴
+        // 触发钮右下展开（`Side::Below`），不是无面 ghost。
+        let button = widgets::toolbar_icon_button(&p, "page-more", icons::MORE)
             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let items = this.page_more_items(&p, entity.clone());
@@ -429,7 +434,7 @@ impl OrbitApp {
                 );
                 host.update(cx, |host, cx| {
                     host.open_with_rebuild(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_below_right(&trigger_bounds, window),
                         items,
                         rebuild,
                         window,

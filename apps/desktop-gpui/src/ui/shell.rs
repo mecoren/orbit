@@ -17,8 +17,8 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_MD, SPACE_SM,
-    WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_SM, WEIGHT_MEDIUM,
+    WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
 
@@ -326,10 +326,10 @@ pub fn nav_row(
         .relative()
         .flex()
         .items_center()
-        .gap(px(SPACE_MD))
+        .gap(px(SPACE_LG))
         .h(px(36.))
         .mx(px(theme::NAV_INSET))
-        .px(px(SPACE_MD))
+        .px(px(SPACE_LG))
         .rounded(px(RADIUS))
         .bg(bg)
         .text_color(fg)
