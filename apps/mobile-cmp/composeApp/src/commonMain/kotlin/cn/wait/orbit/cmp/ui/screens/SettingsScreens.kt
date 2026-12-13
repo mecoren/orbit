@@ -106,6 +106,22 @@ fun SettingsScreen(state: OrbitAppState) {
                             onClick = { state.navigate(Screen.QuickActions) },
                             trailing = null,
                         )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.barChart3,
+                            "诊断",
+                            subtitle = "本地存储规模与运行时读数（只读）",
+                            onClick = { state.navigate(Screen.Diagnostics) },
+                            trailing = null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.archive,
+                            "存储清理",
+                            subtitle = "通知历史 / 节假日缓存 / 自动备份",
+                            onClick = { state.navigate(Screen.StorageCleanup) },
+                            trailing = null,
+                        )
                     }
                 }
             }
@@ -303,7 +319,7 @@ fun SettingsScreen(state: OrbitAppState) {
                 Column {
                     OrbitSectionLabel("关于", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
                     OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                        OrbitActionRow(OrbitIconName.settings, "关于循迹", subtitle = "版本 0.1.0 · Compose Multiplatform", onClick = { state.navigate(Screen.About) }, trailing = null)
+                        OrbitActionRow(OrbitIconName.settings, "关于循迹", subtitle = "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} · Compose Multiplatform", onClick = { state.navigate(Screen.About) }, trailing = null)
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(OrbitIconName.bell, "通知历史", subtitle = "查看提醒与通知记录", onClick = { state.navigate(Screen.NotificationHistory) }, trailing = null)
                     }
@@ -711,7 +727,11 @@ fun AboutScreen(state: OrbitAppState) {
                         }
                         Spacer(Modifier.padding(top = 10.dp))
                         Text("循迹 Orbit", color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("版本 0.1.0 · Compose Multiplatform", color = colors.secondaryText, fontSize = 12.sp)
+                        Text(
+                            "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} (${cn.wait.orbit.cmp.BuildInfo.VERSION_CODE}) · Compose Multiplatform",
+                            color = colors.secondaryText,
+                            fontSize = 12.sp,
+                        )
                         Spacer(Modifier.padding(top = 6.dp))
                         Text(
                             "本地优先的待办管理：项目 / 任务 / 子任务 / 标签 / 提醒，无账号、无遥测。",
@@ -724,37 +744,15 @@ fun AboutScreen(state: OrbitAppState) {
             item(key = "rows") {
                 OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
                     OrbitActionRow(OrbitIconName.fileText, "更新日志", onClick = {
-                        overlay.show {
-                            OrbitSheet(title = "更新日志", onDismiss = overlay::dismiss) {
-                                Text("v0.1.0 · 2026-12-13", color = colors.titleText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.padding(top = 6.dp))
-                                Text(
-                                    "首个 Compose Multiplatform 版本：今天 / 清单 / 日历 / 四象限 / 统计 / 搜索 / 回收站 / 设置，任务详情与快速添加，全部本地持久化。",
-                                    color = colors.secondaryText,
-                                    fontSize = 13.sp,
-                                )
-                            }
-                        }
-                    }, trailing = null)
+                        state.navigate(Screen.Changelog)
+                    }, trailing = "v${cn.wait.orbit.cmp.BuildInfo.VERSION}")
                     OrbitDivider(Modifier.padding(start = 48.dp))
                     OrbitActionRow(OrbitIconName.layers2, "开源组件", onClick = {
-                        overlay.show {
-                            OrbitSheet(title = "开源组件", onDismiss = overlay::dismiss) {
-                                listOf(
-                                    "Compose Multiplatform 1.12.2" to "Apache-2.0 · JetBrains",
-                                    "Miuix UI 0.9.4" to "Apache-2.0 · compose-miuix-ui",
-                                    "Kotlin 2.4.21" to "Apache-2.0 · JetBrains",
-                                    "kotlinx.serialization 1.13.0" to "Apache-2.0",
-                                    "kotlinx-datetime 0.8.0" to "Apache-2.0",
-                                    "Lucide Icons" to "ISC · lucide",
-                                ).forEach { (name, license) ->
-                                    Column(Modifier.padding(vertical = 6.dp)) {
-                                        Text(name, color = colors.bodyText, fontSize = 14.sp)
-                                        Text(license, color = colors.secondaryText, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                        }
+                        state.navigate(Screen.OssComponents)
+                    }, trailing = "${cn.wait.orbit.cmp.data.AboutContent.components.size} 项")
+                    OrbitDivider(Modifier.padding(start = 48.dp))
+                    OrbitActionRow(OrbitIconName.settings, "开源许可", onClick = {
+                        state.navigate(Screen.Licenses)
                     }, trailing = null)
                     OrbitDivider(Modifier.padding(start = 48.dp))
                     OrbitActionRow(OrbitIconName.settings, "隐私说明", onClick = {

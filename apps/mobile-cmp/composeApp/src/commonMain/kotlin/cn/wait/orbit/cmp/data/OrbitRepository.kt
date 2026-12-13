@@ -1371,6 +1371,11 @@ class OrbitRepository(
     fun holidayYears(): List<Int> =
         data.holidays.mapNotNull { it.date.take(4).toIntOrNull() }.distinct().sorted()
 
+    /** 清空节假日缓存（内置 2025-2026 会继续兜底，联网缓存可重新拉取）。 */
+    fun clearHolidays() {
+        mutate { it.copy(holidays = emptyList()) }
+    }
+
     fun saveHolidays(entries: List<cn.wait.orbit.cmp.data.model.HolidayEntry>) {
         if (entries.isEmpty()) return
         val map = LinkedHashMap<String, cn.wait.orbit.cmp.data.model.HolidayEntry>()

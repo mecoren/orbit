@@ -30,6 +30,10 @@ const screens = {
   '保存筛选器': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt',
   '收件箱分诊': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TriageScreen.kt',
   '云同步/备份': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt',
+  '关于/更新日志/开源': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/AboutScreens.kt',
+  '诊断/存储清理': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/OpsScreens.kt',
+  '快速添加': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt',
+  '快速操作模型': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/QuickActions.kt',
 };
 for (const [name, path] of Object.entries(screens)) {
   check(`页面：${name}`, existsSync(join(appRoot, path)), path);
@@ -85,11 +89,23 @@ check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
 check('桌面打包版本一致', desktopGradle.includes(`packageVersion = "${pkg.version}"`));
+const buildInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/BuildInfo.kt');
+check('构建期版本常量一致', buildInfo.includes(`VERSION = "${pkg.version}"`), '运行 sync-version.mjs');
+const aboutContent = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/AboutContent.kt');
+check('关于页日志头版本一致', aboutContent.includes(`version = "${pkg.version}"`));
+const coreChangelog = readFileSync(join(repo, 'crates/orbit-core/src/models/changelog/data.rs'), 'utf8');
+check('core 日志含当前版本', coreChangelog.includes(`"${pkg.version}"`));
+check('关于页无写死版本 0.1.0', !read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('版本 0.1.0'));
 
 // 6. 单测与文档存在
 check('单测文件', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/OrbitLogicTest.kt')));
 check('对标表', existsSync(join(appRoot, 'docs/PARITY.md')));
 check('发版流程', existsSync(join(appRoot, 'docs/RELEASE.md')));
+check('实施计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-14.md')));
+const settingsSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+for (const label of ['编辑操作', '诊断', '存储清理', '更新日志', '开源组件', '开源许可']) {
+  check(`设置入口：${label}`, settingsSource.includes(label));
+}
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'

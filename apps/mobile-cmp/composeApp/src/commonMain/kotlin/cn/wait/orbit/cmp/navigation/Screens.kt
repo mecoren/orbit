@@ -20,7 +20,15 @@ sealed interface Screen {
     data object Templates : Screen
     data object NavModules : Screen
     data object QuickActions : Screen
+    data object Diagnostics : Screen
+    data object StorageCleanup : Screen
     data object About : Screen
+    data object Changelog : Screen
+    data class ChangelogDetail(val version: String) : Screen
+    data object OssComponents : Screen
+    data class OssDetail(val name: String) : Screen
+    data object Licenses : Screen
+    data class LicenseDetail(val spdx: String) : Screen
     data object NotificationHistory : Screen
     data object SavedFilters : Screen
     data object Triage : Screen
