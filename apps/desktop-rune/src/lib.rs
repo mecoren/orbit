@@ -9,6 +9,7 @@ pub mod keystore;
 pub mod logic;
 pub mod lunar;
 pub mod notify;
+pub mod quick_input;
 pub mod scheduled_toast;
 pub mod service;
 pub mod settings;
@@ -225,6 +226,32 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.state.sidebar_collapsed);
         assert!(rt.find("sidebar-rail").is_some());
+    }
+
+    #[test]
+    fn quick_add_parses_duration_and_repeat_chips() {
+        let mut rt = boot();
+        rt.update(|s, _| {
+            s.quick_add = rune::TextEdit::new("开会 30分钟 每周五 14:30");
+        });
+        let chips = rt.state.qa_chips();
+        assert!(
+            chips
+                .iter()
+                .any(|(key, label)| key == "duration:30" && label == "时长 30m"),
+            "缺时长 chip: {chips:?}"
+        );
+        assert!(
+            chips
+                .iter()
+                .any(|(key, label)| key.starts_with("repeat:") && label == "每周五"),
+            "缺重复 chip: {chips:?}"
+        );
+        // 点掉重复 chip 后不再出现（改规则键变才重现）。
+        rt.update(|s, _| s.dismiss_qa_chip("repeat:2/1/16".to_string()));
+        let chips = rt.state.qa_chips();
+        assert!(!chips.iter().any(|(key, _)| key.starts_with("repeat:")));
+        assert!(chips.iter().any(|(key, _)| key == "duration:30"));
     }
 
     #[test]

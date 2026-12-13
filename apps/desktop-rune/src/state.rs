@@ -526,6 +526,14 @@ pub enum ToastAction {
 }
 
 /// 快速添加合并结果（`qa_effective`）：NLP 显式 token 优先，chip 取消项已剔除。
+/// 快速添加解析候选（项目/标签 id+标题）。
+type QaCandidates = (Vec<(i64, String)>, Vec<(i64, String)>);
+
+/// 快速添加 chip 的重复取消键（改规则后键变，chip 自动重现）。
+fn repeat_dismiss_key(mode: i32, after: i64, weekdays: i32) -> String {
+    format!("repeat:{mode}/{after}/{weekdays}")
+}
+
 struct QaEffective {
     due: Option<i64>,
     priority: i32,
@@ -533,6 +541,8 @@ struct QaEffective {
     project_name: Option<String>,
     labels: Vec<String>,
     reminder: Option<i64>,
+    duration: Option<i64>,
+    repeat: Option<crate::quick_input::ParsedRepeat>,
 }
 
 /// 日期选择弹层写回目标（详情截止/开始、新建截止、快速添加）。
@@ -3830,6 +3840,23 @@ impl State {
         self.spawn_write(async move { service::delete_task(&pool, id).await });
     }
 
+    /// 快速添加解析候选（项目/标签 id + 标题；量级 ≤ 数百，逐键克隆可接受）。
+    fn qa_candidates(&self) -> QaCandidates {
+        match &self.snapshot {
+            Some(snap) => (
+                snap.projects
+                    .iter()
+                    .map(|project| (project.id, project.title.clone()))
+                    .collect(),
+                snap.labels
+                    .iter()
+                    .map(|label| (label.id, label.title.clone()))
+                    .collect(),
+            ),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
     /// 快速添加：解析日期/优先级/项目，回车创建。
     /// 快速添加的合并结果：NLP 显式 token 优先于工具条选择；已取消的 chip 不参与提交。
     fn qa_effective(&self, parsed: &logic::QuickParse) -> QaEffective {
@@ -3845,8 +3872,10 @@ impl State {
         if priority > 0 && self.qa_dismissed.contains(&format!("priority:{priority}")) {
             priority = 0;
         }
-        // `#项目` 命中已有项目按 id；未命中保留标题，提交时内联新建。
-        let parsed_project_id = parsed.project.as_ref().and_then(|name| {
+        // `#项目` 命中已有项目按 id（解析器已做精确→前缀匹配）；未命中保留标题，
+        // 提交时内联新建。
+        let parsed_project_id = parsed.project_id.or_else(|| {
+            let name = parsed.project.as_ref()?;
             self.snapshot
                 .as_ref()?
                 .projects
@@ -3881,6 +3910,14 @@ impl State {
         let reminder = self
             .qa_reminder
             .filter(|remind_at| !self.qa_dismissed.contains(&format!("reminder:{remind_at}")));
+        let duration = parsed
+            .duration_minutes
+            .filter(|minutes| !self.qa_dismissed.contains(&format!("duration:{minutes}")));
+        let repeat = parsed.repeat.filter(|rule| {
+            !self
+                .qa_dismissed
+                .contains(&repeat_dismiss_key(rule.mode, rule.after, rule.weekdays))
+        });
         QaEffective {
             due,
             priority,
@@ -3888,6 +3925,8 @@ impl State {
             project_name,
             labels,
             reminder,
+            duration,
+            repeat,
         }
     }
 
@@ -3899,7 +3938,8 @@ impl State {
         if raw.is_empty() {
             return Vec::new();
         }
-        let parsed = logic::parse_quick(raw, logic::local_today_zero());
+        let (projects, labels) = self.qa_candidates();
+        let parsed = logic::parse_quick_with(raw, logic::local_today_zero(), &projects, &labels);
         let effective = self.qa_effective(&parsed);
         let mut chips = Vec::new();
         if let Some(due) = effective.due {
@@ -3929,6 +3969,28 @@ impl State {
             chips.push((
                 format!("label:{}", effective.labels.join(",")),
                 effective.labels.join("、"),
+            ));
+        }
+        if let Some(minutes) = effective.duration {
+            chips.push((
+                format!("duration:{minutes}"),
+                format!("时长 {}", logic::duration_label(Some(minutes))),
+            ));
+        }
+        if let Some(rule) = effective.repeat {
+            chips.push((
+                repeat_dismiss_key(rule.mode, rule.after, rule.weekdays),
+                logic::RepeatDraft::from_columns(
+                    rule.mode,
+                    rule.after,
+                    rule.weekdays,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                .summary(),
             ));
         }
         if let Some(remind_at) = effective.reminder {
@@ -4177,7 +4239,8 @@ impl State {
             return;
         };
         let today = logic::local_today_zero();
-        let parsed = logic::parse_quick(&raw, today);
+        let (projects, labels) = self.qa_candidates();
+        let parsed = logic::parse_quick_with(&raw, today, &projects, &labels);
         let effective = self.qa_effective(&parsed);
         let title = if parsed.title.is_empty() {
             raw
@@ -4204,14 +4267,31 @@ impl State {
                     _ => None,
                 },
             };
-            let task_id = service::create_task_full(
-                &pool,
+            let mut input = orbit_core::models::business::TodoTaskCreateInput {
                 title,
-                effective.due,
-                effective.priority,
+                due_date: effective.due,
+                priority: Some(effective.priority.clamp(0, 5)),
                 project_id,
-            )
-            .await?;
+                duration_minutes: effective.duration,
+                ..Default::default()
+            };
+            if let Some(rule) = effective.repeat {
+                let columns = logic::RepeatDraft::from_columns(
+                    rule.mode,
+                    rule.after,
+                    rule.weekdays,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                .columns();
+                input.repeat_mode = Some(columns.mode);
+                input.repeat_after = Some(columns.after);
+                input.repeat_weekdays = Some(columns.weekdays);
+            }
+            let task_id = service::create_task_input(&pool, input).await?;
             for label in effective.labels {
                 let label_id = service::ensure_label(&pool, &label).await?;
                 service::toggle_task_label(&pool, task_id, label_id, false).await?;

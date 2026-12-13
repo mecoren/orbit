@@ -25,6 +25,19 @@
 
 ## [Unreleased]
 
+### Rune 桌面壳 R15-1：快速输入 NLP v2（apps/desktop-rune，2026-12-14）
+
+- 新增 `src/quick_input.rs`：逐条移植 Tauri `parse-quick-input.ts` 全语法——日期
+  （今天/明天/后天/大后天/今晚/明晚/周X/下周X/M月D日）、时刻（HH:mm 含全角冒号、
+  时段词+X点(半)、X点半/点钟、今晚明晚X点）、**时长**（N小时/N分钟/Nh/N小时M分钟/
+  半小时）、**重复**（每天/每周X/每周/每月X号/每月）、优先级、项目、标签；
+  长词优先/命中互斥/未命中保原文，双端共享向量 54 条全部通过。
+- 快速添加接通时长与重复：chip 可取消、落库写 `duration_minutes` 与
+  `repeat_mode/after/weekdays`；`#项目`/`@标签` 未命中保留内联创建扩展。
+- 新增 `logic::RepeatDraft`/`RepeatColumns` 纯函数：UI 六档（无/每天/每周/工作日/
+  每月/每年）与 core 五模式显式收敛——修正「工作日」被当 core mode 3（按月）写库
+  的错位；摘要含间隔、月第 N 个周X、结束条件与按完成日。
+
 ### Rune 桌面壳 R14：全量收尾——搜索/命令面板、功能长尾与热路径（apps/desktop-rune，2026-12-14）
 
 - **上游**：Rune/rune-kit 与五个 patch 升到 `dev` `861363b`（77 commits：虚拟列表

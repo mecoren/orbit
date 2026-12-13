@@ -3086,6 +3086,7 @@ dependencies = [
  "minisign-verify",
  "notify-rust",
  "orbit-core",
+ "regex",
  "reqwest",
  "rune",
  "rune-kit",
