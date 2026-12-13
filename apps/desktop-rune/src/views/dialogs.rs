@@ -96,6 +96,46 @@ pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
     modal_root(p, "danger-modal", |s| s.cancel_danger(), card)
 }
 
+/// 新建抽屉草稿保护：「放弃这份草稿？」（Tauri task-create-drawer 同口径）。
+pub(crate) fn discard_create_modal(_s: &State, p: &Palette) -> El {
+    let card = col()
+        .key("create-discard-card")
+        .w(420.0)
+        .gap(SPACE_MD)
+        .padding(SPACE_XL)
+        .child(
+            text("放弃这份草稿？")
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.ink),
+        )
+        .child(
+            text("已填写的标题、描述、日期、标签等不会保存。")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(widgets::action_button(
+                    p,
+                    "create-keep",
+                    "继续编辑",
+                    false,
+                    |s: &mut State| s.keep_create(),
+                ))
+                .child(widgets::action_button(
+                    p,
+                    "create-discard",
+                    "放弃草稿",
+                    true,
+                    |s: &mut State| s.discard_create(),
+                )),
+        );
+    modal_root(p, "create-discard", State::keep_create, card)
+}
+
 pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
         .role("dialog")

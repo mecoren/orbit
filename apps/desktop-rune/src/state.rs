@@ -702,6 +702,12 @@ pub struct State {
     pub password: TextEdit,
     /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务 + 状态/开始/时长/提醒。
     pub create_open: bool,
+    /// 关闭时草稿非空 → 弹「放弃草稿？」确认。
+    pub create_discard: bool,
+    /// 打开时视图默认预填的日期/时长快照（与当前值不同才算用户改动）。
+    pub create_initial_due: String,
+    pub create_initial_start: String,
+    pub create_initial_duration: String,
     pub create_title: TextEdit,
     pub create_desc: TextEdit,
     pub create_due: TextEdit,
@@ -1060,6 +1066,10 @@ impl Default for State {
             qa_dismissed: HashSet::new(),
             password: TextEdit::new(""),
             create_open: false,
+            create_discard: false,
+            create_initial_due: String::new(),
+            create_initial_start: String::new(),
+            create_initial_duration: String::new(),
             create_title: TextEdit::new(""),
             create_desc: TextEdit::new(""),
             create_due: TextEdit::new(""),
@@ -2096,12 +2106,50 @@ impl State {
                 _ => {}
             }
         }
+        self.create_initial_due = self.create_due.text.clone();
+        self.create_initial_start = self.create_start.text.clone();
+        self.create_initial_duration = self.create_duration.text.clone();
         self.create_open = true;
+        self.create_discard = false;
         tx.focus("create-title", false);
         tx.request_poll();
     }
 
+    /// 关闭新建抽屉：有草稿时先弹「放弃草稿」确认（Tauri 同口径）。
     pub fn close_create(&mut self) {
+        if self.create_dirty() {
+            self.create_discard = true;
+            return;
+        }
+        self.create_open = false;
+        self.create_discard = false;
+    }
+
+    /// 草稿判脏：任一用户可填字段非默认即算（标题/描述/日期/优先级/标签/提醒/重复/子任务等）。
+    pub fn create_dirty(&self) -> bool {
+        !self.create_title.text.trim().is_empty()
+            || !self.create_desc.text.trim().is_empty()
+            || (self.create_due.text != self.create_initial_due
+                && !self.create_due.text.trim().is_empty())
+            || (self.create_start.text != self.create_initial_start
+                && !self.create_start.text.trim().is_empty())
+            || (self.create_duration.text != self.create_initial_duration
+                && !self.create_duration.text.trim().is_empty())
+            || !self.create_subtasks.text.trim().is_empty()
+            || self.create_priority != 0
+            || self.create_status != 0
+            || self.create_repeat != 0
+            || self.create_my_day
+            || self.create_reminder.is_some()
+            || !self.create_labels.is_empty()
+    }
+
+    pub fn keep_create(&mut self) {
+        self.create_discard = false;
+    }
+
+    pub fn discard_create(&mut self) {
+        self.create_discard = false;
         self.create_open = false;
     }
 
@@ -8636,6 +8684,18 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if s.shortcut_help_open {
         if ev.key == Key::Escape || matches!(&ev.key, Key::Text(text) if text == "?") {
             s.shortcut_help_open = false;
+        }
+        return true;
+    }
+    if s.create_discard {
+        if ev.key == Key::Escape {
+            s.keep_create();
+        }
+        return true;
+    }
+    if s.danger.is_some() {
+        if ev.key == Key::Escape {
+            s.cancel_danger();
         }
         return true;
     }

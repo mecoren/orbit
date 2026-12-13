@@ -98,6 +98,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.danger.is_some() {
         modal_layers.push(views::dialogs::danger_modal(s, &p));
     }
+    if s.create_discard {
+        modal_layers.push(views::dialogs::discard_create_modal(s, &p));
+    }
     root = root.child(
         el().key("modal-layer-host")
             .absolute(0.0, 0.0)
