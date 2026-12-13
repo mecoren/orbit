@@ -629,6 +629,16 @@ type TimelineCacheEntry = (i64, i64, usize);
 
 pub struct State {
     pub theme_mode: ThemeMode,
+    /// 自定义主题列表与当前激活项（强调色 + 基底亮暗）。
+    pub custom_themes: Vec<crate::settings::CustomTheme>,
+    pub custom_theme_id: Option<String>,
+    /// 自定义主题编辑器。
+    pub theme_editor_open: bool,
+    pub theme_editor_id: Option<String>,
+    pub theme_editor_name: TextEdit,
+    pub theme_editor_accent: String,
+    pub theme_editor_dark: bool,
+    pub theme_editor_confirm_delete: bool,
     /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
     pub font_scale_level: u8,
     pub font_weight_level: u8,
@@ -1021,6 +1031,14 @@ impl Default for State {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
+            custom_themes: Vec::new(),
+            custom_theme_id: None,
+            theme_editor_open: false,
+            theme_editor_id: None,
+            theme_editor_name: TextEdit::new(""),
+            theme_editor_accent: "#3b82f6".to_string(),
+            theme_editor_dark: false,
+            theme_editor_confirm_delete: false,
             font_scale_level: 1,
             font_weight_level: 1,
             page: Page::Todo,
@@ -1306,15 +1324,149 @@ impl Default for State {
             saved_window_size: None,
             saved_layout_fingerprint: None,
             autostart: false,
-            kit_light: theme::build_kit(false),
-            kit_dark: theme::build_kit(true),
+            kit_light: theme::build_kit(false, None),
+            kit_dark: theme::build_kit(true, None),
         }
     }
 }
 
 impl State {
     pub fn palette(&self, system_dark: bool) -> Palette {
-        Palette::of(self.theme_mode.resolve(system_dark))
+        Palette::of(self.theme_mode.resolve(system_dark)).with_accent(self.active_accent_hex())
+    }
+
+    /// 当前生效的自定义主题（None = 预设亮/暗）。
+    pub fn active_custom_theme(&self) -> Option<&crate::settings::CustomTheme> {
+        let id = self.custom_theme_id.as_deref()?;
+        self.custom_themes.iter().find(|theme| theme.id == id)
+    }
+
+    fn active_accent_hex(&self) -> Option<u32> {
+        self.active_custom_theme()
+            .and_then(|theme| theme::parse_hex_u32(&theme.accent))
+    }
+
+    /// 重建两套 kit（自定义强调色同时覆盖输入框/弹层语义色）。
+    fn rebuild_kits(&mut self) {
+        let accent = self.active_accent_hex();
+        self.kit_light = theme::build_kit(false, accent);
+        self.kit_dark = theme::build_kit(true, accent);
+    }
+
+    /// 应用自定义主题：基底亮暗随主题、强调色覆盖、落盘。
+    pub fn apply_custom_theme(&mut self, id: &str) {
+        let Some(theme) = self.custom_themes.iter().find(|theme| theme.id == id) else {
+            return;
+        };
+        self.theme_mode = if theme.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        self.custom_theme_id = Some(id.to_string());
+        self.rebuild_kits();
+        save_prefs(self);
+    }
+
+    pub fn clear_custom_theme(&mut self) {
+        if self.custom_theme_id.take().is_some() {
+            self.rebuild_kits();
+            save_prefs(self);
+        }
+    }
+
+    pub fn open_theme_editor(&mut self, id: Option<String>, tx: &mut rune::Tx) {
+        match id.as_deref().and_then(|id| {
+            self.custom_themes
+                .iter()
+                .find(|theme| theme.id == id)
+                .cloned()
+        }) {
+            Some(theme) => {
+                self.theme_editor_id = Some(theme.id);
+                self.theme_editor_name = TextEdit::new(theme.name);
+                self.theme_editor_accent = theme.accent;
+                self.theme_editor_dark = theme.dark;
+            }
+            None => {
+                self.theme_editor_id = None;
+                self.theme_editor_name = TextEdit::new("");
+                self.theme_editor_accent = "#3b82f6".to_string();
+                self.theme_editor_dark = self.theme_mode.resolve(false);
+            }
+        }
+        self.theme_editor_open = true;
+        self.theme_editor_confirm_delete = false;
+        tx.focus("theme-name", false);
+        tx.request_poll();
+    }
+
+    pub fn close_theme_editor(&mut self) {
+        self.theme_editor_open = false;
+        self.theme_editor_confirm_delete = false;
+    }
+
+    pub fn save_theme_editor(&mut self) {
+        let name = self.theme_editor_name.text.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let accent = if self.theme_editor_accent.starts_with('#') {
+            self.theme_editor_accent.clone()
+        } else {
+            format!("#{}", self.theme_editor_accent)
+        };
+        match self.theme_editor_id.clone() {
+            Some(id) => {
+                if let Some(theme) = self.custom_themes.iter_mut().find(|theme| theme.id == id) {
+                    theme.name = name;
+                    theme.accent = accent;
+                    theme.dark = self.theme_editor_dark;
+                }
+            }
+            None => {
+                let id = format!(
+                    "custom-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_millis())
+                        .unwrap_or(0)
+                );
+                self.custom_themes.push(crate::settings::CustomTheme {
+                    id: id.clone(),
+                    name,
+                    accent,
+                    dark: self.theme_editor_dark,
+                });
+                self.custom_theme_id = Some(id);
+                self.theme_mode = if self.theme_editor_dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+            }
+        }
+        self.theme_editor_open = false;
+        self.theme_editor_confirm_delete = false;
+        self.rebuild_kits();
+        save_prefs(self);
+    }
+
+    pub fn delete_theme_editor(&mut self) {
+        if !self.theme_editor_confirm_delete {
+            self.theme_editor_confirm_delete = true;
+            return;
+        }
+        if let Some(id) = self.theme_editor_id.take() {
+            self.custom_themes.retain(|theme| theme.id != id);
+            if self.custom_theme_id.as_deref() == Some(id.as_str()) {
+                self.custom_theme_id = None;
+            }
+        }
+        self.theme_editor_open = false;
+        self.theme_editor_confirm_delete = false;
+        self.rebuild_kits();
+        save_prefs(self);
     }
 
     pub fn kit(&self, dark: bool) -> &rune_kit::Kit {
@@ -8851,6 +9003,12 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         return true;
     }
+    if s.theme_editor_open {
+        if ev.key == Key::Escape {
+            s.close_theme_editor();
+        }
+        return true;
+    }
     if s.batch_labels_open {
         if ev.key == Key::Escape {
             s.close_batch_labels();
@@ -9099,6 +9257,11 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.data_dir = dir.clone();
     let prefs = crate::settings::load(&dir);
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
+    s.custom_themes = prefs.custom_themes.unwrap_or_default();
+    s.custom_theme_id = prefs
+        .custom_theme_id
+        .filter(|id| s.custom_themes.iter().any(|theme| &theme.id == id));
+    s.rebuild_kits();
     s.font_scale_level = prefs.font_scale_level.unwrap_or(1).min(4);
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
@@ -9530,6 +9693,8 @@ pub fn save_prefs(s: &State) {
     prefs.capacity_budget = logic::parse_capacity_budget(&s.capacity_input.text);
     prefs.desc_preview_enabled = Some(s.desc_preview_enabled);
     prefs.desc_preview_delay_ms = Some(s.desc_preview_delay_ms);
+    prefs.custom_themes = Some(s.custom_themes.clone());
+    prefs.custom_theme_id = s.custom_theme_id.clone();
     crate::settings::save(&s.data_dir, &prefs);
 }
 

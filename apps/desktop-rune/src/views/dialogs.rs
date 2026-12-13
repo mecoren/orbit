@@ -136,6 +136,125 @@ pub(crate) fn discard_create_modal(_s: &State, p: &Palette) -> El {
     modal_root(p, "create-discard", State::keep_create, card)
 }
 
+/// 自定义主题编辑器：名称 + 基底亮暗 + 强调色（12 色板，与标签同源）。
+pub(crate) fn theme_editor_modal(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let mut swatches = row().gap(SPACE_SM);
+    for (name, hex) in SWATCHES {
+        let on = s.theme_editor_accent.eq_ignore_ascii_case(hex);
+        let hex_owned = hex.to_string();
+        swatches = swatches.child(
+            el().key(format!("theme-color-{name}"))
+                .role("button")
+                .label(name)
+                .size(32.0, 32.0)
+                .radius(16.0)
+                .border(2.0, if on { p.ink } else { p.stroke })
+                .fill(parse_hex(hex, p.accent))
+                .on_press(move |s: &mut State| s.theme_editor_accent = hex_owned.clone()),
+        );
+    }
+    let mut actions = row().w_full().gap(SPACE_MD).center_y();
+    if s.theme_editor_id.is_some() {
+        actions = actions.child(action_button(
+            p,
+            "theme-delete",
+            if s.theme_editor_confirm_delete {
+                "确认删除"
+            } else {
+                "删除主题"
+            },
+            false,
+            |s: &mut State| s.delete_theme_editor(),
+        ));
+    }
+    actions = actions
+        .child(el().grow(1.0))
+        .child(action_button(p, "theme-cancel", "取消", false, |s| {
+            s.close_theme_editor()
+        }))
+        .child(action_button(p, "theme-save", "保存", true, |s| {
+            s.save_theme_editor()
+        }));
+    let card = col()
+        .key("theme-editor-card")
+        .w(520.0)
+        .gap(SPACE_LG)
+        .padding(SPACE_XXL)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text(if s.theme_editor_id.is_some() {
+                        "编辑自定义主题"
+                    } else {
+                        "新增自定义主题"
+                    })
+                    .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                    .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            TextInput::new(&s.theme_editor_name)
+                .placeholder("主题名称")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.theme_editor_name)
+                .on_submit(|s: &mut State, _| s.save_theme_editor())
+                .build(kit)
+                .key("theme-name"),
+        )
+        .child(widgets::segmented(
+            p,
+            "theme-base-segment",
+            &["浅色基底", "深色基底"],
+            usize::from(s.theme_editor_dark),
+            |s: &mut State, index| s.theme_editor_dark = index == 1,
+        ))
+        .child(
+            text("强调色")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        )
+        .child(swatches)
+        .child(
+            row()
+                .key("theme-preview")
+                .w_full()
+                .h(40.0)
+                .px(SPACE_MD)
+                .gap(SPACE_SM)
+                .center_y()
+                .radius(RADIUS)
+                .fill(p.control)
+                .border(1.0, p.stroke)
+                .child(
+                    el().size(10.0, 10.0)
+                        .radius(5.0)
+                        .fill(parse_hex(&s.theme_editor_accent, p.accent)),
+                )
+                .child(
+                    text("强调色预览：勾选 / 选中态 / 按钮")
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(widgets::checkbox(
+                    p,
+                    "theme-preview-check",
+                    true,
+                    "预览勾选",
+                    None,
+                    |_: &mut State| {},
+                )),
+        )
+        .child(actions);
+    modal_root(p, "theme-editor", State::close_theme_editor, card)
+}
+
 pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
         .role("dialog")

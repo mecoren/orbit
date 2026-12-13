@@ -196,10 +196,12 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 2 => ThemeMode::Dark,
                 _ => ThemeMode::System,
             };
+            // 手动切换预设档即退出自定义主题（强调色回到主题基线）。
+            s.clear_custom_theme();
             state::save_prefs(s);
         },
     );
-    settings_card(
+    let mut card = settings_card(
         p,
         "外观",
         "主题与界面密度",
@@ -269,7 +271,105 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 ),
             ),
         ],
-    )
+    );
+    card = card.child(custom_theme_rows(s, p));
+    card
+}
+
+/// 外观页「自定义主题」区：列表点选即应用，行尾编辑；新增/编辑走弹层。
+fn custom_theme_rows(s: &State, p: &Palette) -> El {
+    let mut list = col().key("custom-themes").w_full().gap(0.0);
+    for theme in &s.custom_themes {
+        let id = theme.id.clone();
+        let edit_id = id.clone();
+        let active = s.custom_theme_id.as_deref() == Some(theme.id.as_str());
+        let accent = crate::views::dialogs::parse_hex(&theme.accent, p.accent);
+        list = list.child(
+            row()
+                .key(format!("theme-row-{id}"))
+                .w_full()
+                .h(40.0)
+                .px(SPACE_XL)
+                .gap(SPACE_MD)
+                .center_y()
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.apply_custom_theme(&id))
+                .child(el().size(12.0, 12.0).radius(6.0).fill(accent))
+                .child(
+                    text(theme.name.clone())
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink),
+                )
+                .child(
+                    text(if theme.dark { "深色" } else { "浅色" })
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.faint),
+                )
+                .child(el().grow(1.0))
+                .child(if active {
+                    icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.accent)
+                } else {
+                    el()
+                })
+                .child(
+                    el().key(format!("theme-edit-{edit_id}"))
+                        .role("button")
+                        .label("编辑主题")
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.open_theme_editor(Some(edit_id.clone()), tx)
+                        })
+                        .child(icon(&icons::SQUARE_PEN, ICON_XS).color(p.muted)),
+                ),
+        );
+    }
+    let mut section = col()
+        .key("custom-theme-section")
+        .w_full()
+        .gap(0.0)
+        .child(
+            row()
+                .w_full()
+                .h(36.0)
+                .px(SPACE_XL)
+                .center_y()
+                .child(
+                    text("自定义主题")
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.muted),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    el().key("theme-add")
+                        .role("button")
+                        .label("新增自定义主题")
+                        .h(24.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_theme_editor(None, tx))
+                        .child(
+                            text("+ 新增")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.accent),
+                        ),
+                ),
+        )
+        .child(list);
+    if s.custom_themes.is_empty() {
+        section = section.child(
+            text("在预设亮/暗之上叠加自定义强调色")
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.faint)
+                .px(SPACE_XL)
+                .pb(SPACE_MD),
+        );
+    }
+    section
 }
 
 // ── 待办 ────────────────────────────────────────────────────────────────────

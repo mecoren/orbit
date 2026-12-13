@@ -17,7 +17,7 @@ use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
-    let p = Palette::of(dark);
+    let p = s.palette(cx.system_dark());
     // 桌面口径：tooltip 用主题色底 + 白字（AGENTS「悬浮提示统一主题色底白字」）。
     cx.help_look(
         rune::HelpLook::system(dark)
@@ -94,6 +94,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.date_picker.open {
         modal_layers.push(views::date_picker::overlay(s, &p));
+    }
+    if s.theme_editor_open {
+        modal_layers.push(views::dialogs::theme_editor_modal(s, &p, dark));
     }
     if s.danger.is_some() {
         modal_layers.push(views::dialogs::danger_modal(s, &p));
