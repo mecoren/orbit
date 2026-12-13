@@ -106,14 +106,17 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
 | 单测 | `:composeApp:desktopTest` **66/66 通过**（日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3 签名与假服务/自动备份排期/日历分组与时间轴/农历/节假日/WebDAV 假服务/通知历史/附件预览/每日容量/周回顾/离屏 UI/性能/解锁门） |
-| Android | `:androidApp:assembleDebug` 成功，APK 16.4MB（含 S3/自动备份/指纹）；`assembleRelease` R8 2.1MB；模拟器 Pixel_9_Pro_XL 真机级截图 |
-| 桌面 | `:desktopApp:createDistributable` 成功；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
-| UI 验收 | 离屏 15 张 + Android 模拟器 8 张：今天/清单/日历/统计/设置/详情/看板/表格/分诊/快速添加 |
-| 交互链路 | 左滑完成、快速添加 NLP、看板/表格切换、分诊空态均自动化断言 |
+| Android | `:androidApp:assembleDebug` 成功，APK **16.9MB**（含 S3/自动备份/指纹）；`assembleRelease` R8 **3.2MB**（未签名）；模拟器 Pixel_9_Pro_XL 真机级截图 |
+| 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
+| UI 验收 | 离屏 **16 张**（今天/清单/日历四档/统计/设置/外观/备份自动备份/云同步 S3/详情/看板/表格/分诊/快速添加）+ Android 模拟器 8 张 |
+| 交互链路 | 左滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关均自动化断言 |
+| 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验 |
+| 自动备份 | 六档排期纯函数断言 + 加密信封恢复（主密码）；本机产出备份文件并从列表恢复 |
+| 生物识别 | Android BiometricPrompt + Keystore 编译/打包通过；真机指纹待人工验收 |
 | Android 加密 | 模拟器实测：开启加密 → 重启出现解锁门 → 错误密码提示 → 正确密码进入 |
 | Android 提醒 | `dumpsys alarm` 确认 `cn.wait.orbit.cmp/.core.platform.ReminderReceiver` RTC_WAKEUP 已注册 |
 | 20k 性能 | 过滤排序 15–19ms / 统计 15–17ms / JSON 30–39ms / 堆 27MB |
 
-> 结论：本版本已把上一轮列出的功能差距全部落地（看板/表格/筛选器/分诊/加密/WebDAV 同步/
-> 备份导入导出/提醒/附件/农历/节假日/左滑/拖拽）。仍存的小差距（S3/OSS 适配、冲突记录页、
-> iOS 本地验证）在 `docs/PARITY.md` 逐条标注。
+> 结论：本轮把上一轮列出的功能差距全部落地（通知历史/附件预览/TodayStrip/绝对日期/周回顾/
+> 冲突页/S3-OSS/自动备份/周-议程-时间轴/指纹解锁）。剩余项只有 iOS 平台能力（本机无 macOS
+> 运行时）与 Kotlin 本地仓库替代 FRB Rust 核心的架构边界，见 `docs/PARITY.md`。

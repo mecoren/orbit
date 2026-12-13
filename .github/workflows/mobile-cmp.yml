@@ -55,6 +55,9 @@ jobs:
       - name: Android debug APK
         run: ./gradlew :androidApp:assembleDebug --console=plain
 
+      - name: Android release APK（R8 规则校验，不签名）
+        run: ./gradlew :androidApp:assembleRelease --console=plain
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

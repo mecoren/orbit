@@ -30,8 +30,8 @@
 
 | Job | 内容 | 失败即拦停 |
 | --- | --- | --- |
-| mobile-cmp / build-test | `desktopTest`（26 例纯逻辑/仓库） | 版本漂移、逻辑回归 |
-| mobile-cmp / build-test | `assembleDebug` | Android 运行期依赖/元数据不兼容 |
+| mobile-cmp / build-test | `desktopTest`（66 例：纯逻辑/仓库/同步/UI） | 版本漂移、逻辑回归 |
+| mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
 | mobile-cmp / build-test | `parity-check.mjs` | NavModule/QuickView 功能面被删 |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |
 | 上传产物 | `composeApp-debug.apk` | 供真机验收 |
@@ -70,8 +70,8 @@
 ## 5. 发布检查单
 
 - [ ] `sync-version.mjs --check` 通过；`versionCode` 单调递增
-- [ ] `desktopTest`、`parity-check`、`assembleDebug` 全绿
-- [ ] Debug APK 真机冒烟：今天勾选→撤销、快速添加 NLP、日历选日、详情改期、回收站恢复
+- [ ] `desktopTest`、`parity-check`、`assembleDebug`、`assembleRelease` 全绿
+- [ ] Debug APK 真机冒烟：今天勾选→撤销、快速添加 NLP、日历四档切换、详情改期、回收站恢复、通知历史、自动备份、S3/WebDAV 测试连接、指纹解锁（Android）
 - [ ] `docs/PARITY.md` 差距表更新（新做/回退项）
 - [ ] `CHANGELOG.md` 与 `data.rs` 两份日志同版本
 - [ ] tag 名 = 清单版本；Release 附 APK/AAB 与校验和
@@ -88,8 +88,14 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（40 例）、`androidApp:assembleDebug/Release`、
-`desktopApp:packageMsi`、Android 模拟器冒烟。
+37.1）。验证：`desktopTest`（66 例）、`androidApp:assembleDebug/Release`、
+`desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
+Android 指纹解锁依赖 `androidx.biometric:1.1.0` + `androidx.fragment:1.7.1`（`OrbitActivity`
+继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
+Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚未暴露
+`compileSdkMinor`；应用壳按 37.1 编译，`gradle.properties` 用
+`android.experimental.disableCompileSdkChecks=true` 关闭库侧元数据检查（否则 release
+变体的 `checkAndroidMainAarMetadata` 会拦停）。
 
 **MSI 中文控制台注意**：jpackage 解析 WiX `light.exe -?` 的中文输出会乱码并报
 "version ?? required 3.0"。用 `chcp 65001` 的批处理调用 jpackage 即可（本机已验证，

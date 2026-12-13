@@ -11,6 +11,9 @@ plugins {
 kotlin {
     android {
         namespace = "cn.wait.orbit.cmp.shared"
+        // Compose 1.13 依赖声明 minCompileSdk=37.1，但 AGP 9 的 KMP 库 DSL
+        // 尚未暴露 compileSdkMinor；应用壳已按 37.1 编译，库侧关闭该元数据检查
+        // （gradle.properties: android.experimental.disableCompileSdkChecks）。
         compileSdk = 37
         minSdk = 26
     }
