@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,8 +49,8 @@ import top.yukonga.miuix.kmp.basic.Text
 fun MatrixScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val tasks = state.repo.activeTasks
-    val grouped = groupEisenhower(tasks)
-    val open = tasks.count { !it.done }
+    val grouped = remember(tasks) { groupEisenhower(tasks) }
+    val open = remember(tasks) { tasks.count { !it.done } }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "四象限",

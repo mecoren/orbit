@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_new_task_short">新建任务</string>
+    <string name="shortcut_new_task_long">新建任务（快速添加）</string>
+    <string name="shortcut_today_short">今天</string>
+    <string name="shortcut_today_long">打开今天</string>
+    <string name="shortcut_search_short">搜索</string>
+    <string name="shortcut_search_long">搜索任务</string>
+</resources>

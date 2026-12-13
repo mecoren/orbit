@@ -6,6 +6,7 @@ import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.firstDayOffsetOfMonth
 import cn.wait.orbit.cmp.core.time.relativeText
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.data.EisenhowerQuadrant
 import cn.wait.orbit.cmp.data.OrbitRepository
@@ -152,12 +153,13 @@ class QuickParseTest {
 }
 
 class TaskQueryTest {
-    private val today = LocalDate(2026, 12, 13).epochDay()
+    // 视图分组依赖真实「今天」，固定日期会在跨天后假红。
+    private val today = todayLocal().epochDay()
     private val tasks = listOf(
         task(1, "逾期", dueDate = today - 1, priority = 4),
         task(2, "今天高", dueDate = today, priority = 3),
         task(3, "今天低", dueDate = today, priority = 1),
-        task(4, "未来", dueDate = today + 5),
+        task(4, "未来", dueDate = today + 10),
         task(5, "无日期"),
         task(6, "已完成", dueDate = today, done = true),
         task(7, "项目 A", dueDate = today, projectId = 9),

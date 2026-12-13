@@ -116,6 +116,21 @@ data class Activity(
 )
 
 /**
+ * 通知历史（本地轨迹，对应 Flutter notification_log）。
+ *
+ * kind 与 Flutter 同口径：reminder_due / snooze / complete / boot_skip。
+ * 本表不进云同步：CloudSyncService 上传前会剥离，避免轨迹跨设备扩散。
+ */
+@Serializable
+data class NotificationLogEntry(
+    val id: Long,
+    val kind: String,
+    val taskId: Long,
+    val taskTitle: String,
+    val createdAt: Long,
+)
+
+/**
  * 任务聚合实体（对应 Flutter TodoTask + 详情五路子集合的内嵌形态）。
  *
  * 审计字段保留软删语义（deletedAt 非空 = 回收站）；日期一律 epochDay，
@@ -170,6 +185,8 @@ data class Project(
     val reviewIntervalDays: Int? = null,
     val reviewLastAt: Int? = null,
     val reviewSnoozeUntil: Int? = null,
+    /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
+    val updatedAt: Int = 0,
 )
 
 @Serializable
@@ -194,15 +211,25 @@ data class TaskTemplate(
 @Serializable
 data class SyncConfig(
     val enabled: Boolean = false,
+    /** webdav | s3（S3 兼容含阿里云 OSS，按 endpoint 推断 service）。 */
+    val protocol: String = "webdav",
     val serverUrl: String = "",
     val username: String = "",
     val password: String = "",
+    /** S3：endpoint 复用 serverUrl，bucket/region/ak/sk 独立。 */
+    val bucket: String = "",
+    val region: String = "",
+    val accessKey: String = "",
+    val secretKey: String = "",
+    val sessionToken: String = "",
     /** 同步口令（与 WebDAV 密码分离；用于 AES-GCM 派生）。 */
     val syncPassword: String = "",
     val remotePath: String = "orbit/orbit-sync.enc",
     val lastSyncAt: Long = 0L,
     val lastError: String? = null,
-)
+) {
+    val isS3: Boolean get() = protocol.equals("s3", ignoreCase = true)
+}
 
 /** 主密码派生：仅存 salt 与 PBKDF2 校验串，绝不落明文。 */
 @Serializable
@@ -220,6 +247,26 @@ data class HolidayEntry(
     val isOffDay: Boolean,
 )
 
+/**
+ * 自动备份偏好（对齐 Flutter BackupPrefs 的核心字段）。
+ *
+ * scheduleType：off / hourly / daily / weekly / monthly / yearly；
+ * weekday 0=周日；dayOfMonth 1–28；nextBackupAt 为毫秒时间戳。
+ */
+@Serializable
+data class BackupPrefs(
+    val enabled: Boolean = false,
+    val scheduleType: String = "daily",
+    val hour: Int = 3,
+    val minute: Int = 0,
+    val weekday: Int = 0,
+    val dayOfMonth: Int = 1,
+    val month: Int = 1,
+    val keepLatest: Boolean = false,
+    val lastBackupAt: Long = 0L,
+    val nextBackupAt: Long = 0L,
+)
+
 @Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -234,11 +281,43 @@ data class AppSettings(
     val digestEnabled: Boolean = false,
     val digestHour: Int = 9,
     val digestMinute: Int = 0,
+    /** 到期提醒总开关（关闭后只记历史、不弹窗；对齐 Flutter reminder_enabled）。 */
+    val notificationEnabled: Boolean = true,
+    /** 每日容量预算（分钟；null/≤0 = 未设，不做超载判定）。 */
+    val capacityBudgetMinutes: Int? = 480,
     val reminderIntervalMs: Long = 5 * 60 * 1000L,
     val startWeekOnMonday: Boolean = true,
     val masterAuth: MasterAuth = MasterAuth(),
     val syncConfig: SyncConfig = SyncConfig(),
+    val backup: BackupPrefs = BackupPrefs(),
     val holidayAutoEnabled: Boolean = true,
+    /** 快速添加工具栏档位（字符串名，未知档解析时补进「更多」）。 */
+    val quickActionsEnabled: List<String> = listOf("DUE", "REMINDER", "PRIORITY", "LABEL", "PROJECT"),
+    val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),
+)
+
+/**
+ * 同步冲突留档（对齐 Flutter sync_conflicts）：只记真并发（双方都在上次
+ * 同步后修改过）；删除/复活裁决不留档。纯本地表，不进云同步。
+ */
+@Serializable
+data class SyncConflict(
+    val id: Long,
+    val tableName: String,
+    val recordUuid: String,
+    val recordTitle: String,
+    /** lww = 更新时间较新者胜；tie_version = 同刻裁决。 */
+    val decision: String,
+    val loserSide: String,
+    val winnerSide: String,
+    val loserPayload: String,
+    val winnerPayload: String,
+    val loserUpdatedAt: Int,
+    val winnerUpdatedAt: Int,
+    /** unresolved | restored | dismissed。 */
+    val resolution: String = "unresolved",
+    val createdAt: Long,
+    val resolvedAt: Long? = null,
 )
 
 @Serializable
@@ -250,6 +329,8 @@ data class OrbitData(
     val settings: AppSettings = AppSettings(),
     val savedFilters: List<SavedFilter> = emptyList(),
     val holidays: List<HolidayEntry> = emptyList(),
+    val notificationLog: List<NotificationLogEntry> = emptyList(),
+    val syncConflicts: List<SyncConflict> = emptyList(),
     val nextId: Long = 1L,
 )
 
@@ -271,6 +352,11 @@ data class TaskFilterConditions(
     val favoriteOnly: Boolean = false,
     val myDayOnly: Boolean = false,
     val dueWithinDays: Int? = null,
+    /** 绝对日期区间（本地零点毫秒；due_from 含 / due_until 不含，对齐 Flutter）。 */
+    val dueFromMs: Long? = null,
+    val dueUntilMs: Long? = null,
+    val createdFromMs: Long? = null,
+    val doneFromMs: Long? = null,
     val includeNoDate: Boolean = true,
     val hasReminder: Boolean = false,
     val hasAttachment: Boolean = false,
@@ -294,6 +380,7 @@ data class TaskListOptions(
     val sortDirection: SortDirection = SortDirection.ASC,
     val priorityFilter: Set<Int> = emptySet(),
     val labelFilter: Set<Long> = emptySet(),
+    val statusFilter: Set<TaskStatus> = emptySet(),
     val keyword: String = "",
 )
 
@@ -305,6 +392,12 @@ data class TaskDraft(
     val priority: Int = 0,
     val dueDate: Int? = null,
     val dueTime: Int? = null,
+    val startDate: Int? = null,
+    val durationMinutes: Int? = null,
+    val percentDone: Int = 0,
+    val repeatDays: Int = 0,
+    val repeatWeekdays: Int = 0,
+    val repeatFromDone: Boolean = false,
     val myDay: Boolean = false,
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),

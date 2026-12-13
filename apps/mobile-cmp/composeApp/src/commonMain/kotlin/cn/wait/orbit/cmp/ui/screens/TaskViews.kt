@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,7 +101,7 @@ fun TaskBoardView(
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors
-    val columns = boardColumns(tasks, groupBy, state)
+    val columns = remember(tasks, groupBy, state.repo.data) { boardColumns(tasks, groupBy, state) }
     Row(
         modifier = modifier
             .fillMaxSize()

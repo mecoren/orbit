@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -65,6 +67,12 @@ fun SidebarScreen(state: OrbitAppState) {
     val quickViews = QuickView.entries
     val projects = state.repo.sortedProjects()
     val archived = state.repo.archivedProjects
+    val activeTasks = state.repo.activeTasks
+    val counts = remember(activeTasks, today) {
+        TaskQuery.countAll(quickViews, activeTasks, today.epochDay())
+    }
+    val triageCount = remember(activeTasks) { activeTasks.count { it.projectId == null && !it.done } }
+    val reviewCount = remember(state.repo.data) { state.repo.projectsDueForReview().size }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
@@ -89,7 +97,7 @@ fun SidebarScreen(state: OrbitAppState) {
                     quickViews.forEachIndexed { index, view ->
                         QuickViewRow(
                             view = view,
-                            count = TaskQuery.countFor(view, state.repo.activeTasks),
+                            count = counts[view] ?: 0,
                             onClick = {
                                 state.openTaskList(
                                     TaskListSpec(
@@ -124,7 +132,7 @@ fun SidebarScreen(state: OrbitAppState) {
                     OrbitActionRow(
                         icon = OrbitIconName.listTodo,
                         title = "收件箱分诊",
-                        subtitle = "${state.repo.activeTasks.count { it.projectId == null && !it.done }} 项待分诊",
+                        subtitle = "$triageCount 项待分诊",
                         onClick = { state.navigate(Screen.Triage) },
                         trailing = null,
                     )
@@ -132,8 +140,7 @@ fun SidebarScreen(state: OrbitAppState) {
                     OrbitActionRow(
                         icon = OrbitIconName.calendarCheck,
                         title = "项目回顾",
-                        subtitle = if (state.repo.projectsDueForReview().isEmpty()) null else
-                            "${state.repo.projectsDueForReview().size} 个项目待回顾",
+                        subtitle = if (reviewCount == 0) null else "$reviewCount 个项目待回顾",
                         onClick = { state.navigate(Screen.ReviewCenter()) },
                         trailing = null,
                     )

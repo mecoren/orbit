@@ -50,6 +50,9 @@ pub struct Prefs {
     /// 每日容量预算（分钟；None = 未设，今日条只报已排量）。
     #[serde(default)]
     pub capacity_budget: Option<i64>,
+    /// 首次收进托盘的系统提示是否已展示（只提示一次）。
+    #[serde(default)]
+    pub tray_hint_shown: Option<bool>,
     /// 日历周起始：0 = 周一，1 = 周日。
     #[serde(default)]
     pub calendar_week_start: Option<u8>,

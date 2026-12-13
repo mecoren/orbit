@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val settings = state.repo.settings
     val scope = rememberCoroutineScope()
     val holidayService = remember { HolidayService() }
+    var bioTick by remember { mutableStateOf(0) }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "设置", subtitle = "循迹 · 本地优先")
         LazyColumn(
@@ -96,6 +98,30 @@ fun SettingsScreen(state: OrbitAppState) {
                         OrbitActionRow(OrbitIconName.fileText, "任务模板", subtitle = "${state.repo.templates.size} 个模板", onClick = { state.navigate(Screen.Templates) }, trailing = null)
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(OrbitIconName.layoutGrid, "功能模块", subtitle = "底栏与「更多」的模块顺序", onClick = { state.navigate(Screen.NavModules) }, trailing = null)
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.arrowUpDown,
+                            "编辑操作",
+                            subtitle = "快速添加工具栏与「更多」的档位顺序",
+                            onClick = { state.navigate(Screen.QuickActions) },
+                            trailing = null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.barChart3,
+                            "诊断",
+                            subtitle = "本地存储规模与运行时读数（只读）",
+                            onClick = { state.navigate(Screen.Diagnostics) },
+                            trailing = null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.archive,
+                            "存储清理",
+                            subtitle = "通知历史 / 节假日缓存 / 自动备份",
+                            onClick = { state.navigate(Screen.StorageCleanup) },
+                            trailing = null,
+                        )
                     }
                 }
             }
@@ -117,6 +143,38 @@ fun SettingsScreen(state: OrbitAppState) {
                         )
                         if (state.repo.encrypted) {
                             OrbitDivider(Modifier.padding(start = 48.dp))
+                            val bioOn = remember(bioTick) {
+                                cn.wait.orbit.cmp.core.platform.BiometricVault.isEnabled()
+                            }
+                            if (cn.wait.orbit.cmp.core.platform.BiometricVault.hardwareAvailable) {
+                                OrbitActionRow(
+                                    OrbitIconName.checkCircle2,
+                                    "指纹解锁",
+                                    subtitle = if (bioOn) "已开启 · 启动时可用指纹代替主密码" else "使用系统指纹快速解锁",
+                                    onClick = {
+                                        if (bioOn) {
+                                            showConfirm(overlay, "关闭指纹解锁", "关闭后启动时只能输入主密码。", "关闭", true) {
+                                                cn.wait.orbit.cmp.core.platform.BiometricVault.disable()
+                                                bioTick += 1
+                                                state.showToast("已关闭指纹解锁")
+                                            }
+                                        } else {
+                                            showTextInputSheet(overlay, "开启指纹解锁", "", "主密码", password = true) { password ->
+                                                if (!state.repo.verifyPassword(password)) {
+                                                    state.showToast("主密码错误")
+                                                } else if (cn.wait.orbit.cmp.core.platform.BiometricVault.enable(password)) {
+                                                    bioTick += 1
+                                                    state.showToast("已开启指纹解锁")
+                                                } else {
+                                                    state.showToast("此设备不支持指纹")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    trailing = if (bioOn) "已开启" else "开启",
+                                )
+                                OrbitDivider(Modifier.padding(start = 48.dp))
+                            }
                             OrbitActionRow(
                                 OrbitIconName.x,
                                 "关闭本机加密",
@@ -139,6 +197,14 @@ fun SettingsScreen(state: OrbitAppState) {
                             subtitle = "WebDAV · 端到端加密（AES-256-GCM）",
                             onClick = { state.navigate(Screen.SyncSettings) },
                             trailing = if (state.repo.settings.syncConfig.lastSyncAt > 0) "已同步" else null,
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.layers2,
+                            "冲突记录",
+                            subtitle = "同步并发修改的本地留档",
+                            onClick = { state.navigate(Screen.SyncConflicts) },
+                            trailing = state.repo.countConflicts("unresolved").takeIf { it > 0 }?.let { "$it 条" },
                         )
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(
@@ -253,9 +319,25 @@ fun SettingsScreen(state: OrbitAppState) {
                 Column {
                     OrbitSectionLabel("关于", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
                     OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
-                        OrbitActionRow(OrbitIconName.settings, "关于循迹", subtitle = "版本 0.1.0 · Compose Multiplatform", onClick = { state.navigate(Screen.About) }, trailing = null)
+                        OrbitActionRow(OrbitIconName.settings, "关于循迹", subtitle = "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} · Compose Multiplatform", onClick = { state.navigate(Screen.About) }, trailing = null)
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(OrbitIconName.bell, "通知历史", subtitle = "查看提醒与通知记录", onClick = { state.navigate(Screen.NotificationHistory) }, trailing = null)
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(OrbitIconName.sun, "每日摘要", subtitle = if (state.repo.settings.digestEnabled) "每天 ${two(state.repo.settings.digestHour)}:${two(state.repo.settings.digestMinute)} 提醒查看今天" else "关闭", onClick = {
+                            val times = listOf(null, 8, 9, 12, 18, 21)
+                            val labels = listOf("关闭", "08:00", "09:00", "12:00", "18:00", "21:00")
+                            val current = if (state.repo.settings.digestEnabled) times.indexOf(state.repo.settings.digestHour) else 0
+                            showSelectSheet(overlay, "每日摘要", labels, current.coerceAtLeast(0)) { index ->
+                                val hour = times[index]
+                                state.repo.updateSettings {
+                                    it.copy(
+                                        digestEnabled = hour != null,
+                                        digestHour = hour ?: it.digestHour,
+                                    )
+                                }
+                                state.showToast(if (hour == null) "已关闭每日摘要" else "每日摘要：${two(hour)}:00")
+                            }
+                        }, trailing = null)
                     }
                 }
             }
@@ -661,7 +743,11 @@ fun AboutScreen(state: OrbitAppState) {
                         }
                         Spacer(Modifier.padding(top = 10.dp))
                         Text("循迹 Orbit", color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("版本 0.1.0 · Compose Multiplatform", color = colors.secondaryText, fontSize = 12.sp)
+                        Text(
+                            "版本 ${cn.wait.orbit.cmp.BuildInfo.VERSION} (${cn.wait.orbit.cmp.BuildInfo.VERSION_CODE}) · Compose Multiplatform",
+                            color = colors.secondaryText,
+                            fontSize = 12.sp,
+                        )
                         Spacer(Modifier.padding(top = 6.dp))
                         Text(
                             "本地优先的待办管理：项目 / 任务 / 子任务 / 标签 / 提醒，无账号、无遥测。",
@@ -674,37 +760,15 @@ fun AboutScreen(state: OrbitAppState) {
             item(key = "rows") {
                 OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
                     OrbitActionRow(OrbitIconName.fileText, "更新日志", onClick = {
-                        overlay.show {
-                            OrbitSheet(title = "更新日志", onDismiss = overlay::dismiss) {
-                                Text("v0.1.0 · 2026-12-13", color = colors.titleText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.padding(top = 6.dp))
-                                Text(
-                                    "首个 Compose Multiplatform 版本：今天 / 清单 / 日历 / 四象限 / 统计 / 搜索 / 回收站 / 设置，任务详情与快速添加，全部本地持久化。",
-                                    color = colors.secondaryText,
-                                    fontSize = 13.sp,
-                                )
-                            }
-                        }
-                    }, trailing = null)
+                        state.navigate(Screen.Changelog)
+                    }, trailing = "v${cn.wait.orbit.cmp.BuildInfo.VERSION}")
                     OrbitDivider(Modifier.padding(start = 48.dp))
                     OrbitActionRow(OrbitIconName.layers2, "开源组件", onClick = {
-                        overlay.show {
-                            OrbitSheet(title = "开源组件", onDismiss = overlay::dismiss) {
-                                listOf(
-                                    "Compose Multiplatform 1.12.2" to "Apache-2.0 · JetBrains",
-                                    "Miuix UI 0.9.4" to "Apache-2.0 · compose-miuix-ui",
-                                    "Kotlin 2.4.21" to "Apache-2.0 · JetBrains",
-                                    "kotlinx.serialization 1.13.0" to "Apache-2.0",
-                                    "kotlinx-datetime 0.8.0" to "Apache-2.0",
-                                    "Lucide Icons" to "ISC · lucide",
-                                ).forEach { (name, license) ->
-                                    Column(Modifier.padding(vertical = 6.dp)) {
-                                        Text(name, color = colors.bodyText, fontSize = 14.sp)
-                                        Text(license, color = colors.secondaryText, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                        }
+                        state.navigate(Screen.OssComponents)
+                    }, trailing = "${cn.wait.orbit.cmp.data.AboutContent.components.size} 项")
+                    OrbitDivider(Modifier.padding(start = 48.dp))
+                    OrbitActionRow(OrbitIconName.settings, "开源许可", onClick = {
+                        state.navigate(Screen.Licenses)
                     }, trailing = null)
                     OrbitDivider(Modifier.padding(start = 48.dp))
                     OrbitActionRow(OrbitIconName.settings, "隐私说明", onClick = {
@@ -716,47 +780,160 @@ fun AboutScreen(state: OrbitAppState) {
     }
 }
 
-/** 通知历史：当前列出待触发提醒（系统调度尚未接入）。 */
+/** 通知历史：本地轨迹（到期/推迟/完成/跳过）+ 类型筛选 + 分页 + 清空 + 提醒总开关。 */
 @Composable
 fun NotificationHistoryScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    val reminders = state.repo.activeTasks
-        .flatMap { task -> task.reminders.map { task to it } }
-        .filter { (_, reminder) -> reminder.remindAt > 0 }
-        .sortedBy { it.second.remindAt }
+    val overlay = LocalOverlay.current
+    var kind by remember { mutableStateOf<String?>(null) }
+    var limit by remember { mutableStateOf(50) }
+
+    // 进入页面时导入 Android 后台广播写入的轨迹（取出即清空）。
+    LaunchedEffect(Unit) {
+        cn.wait.orbit.cmp.core.platform.ReminderPlatform.consumeFiredLogs().forEach {
+            state.repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
+        }
+    }
+
+    val rows = state.repo.notificationLog(kind, limit)
+    val total = state.repo.notificationLogCount()
+    val enabled = state.repo.settings.notificationEnabled
+    val kinds = listOf(
+        null to "全部",
+        "reminder_due" to "到期",
+        "snooze" to "推迟",
+        "complete" to "完成",
+        "boot_skip" to "跳过",
+    )
+
     Column(modifier = Modifier.fillMaxSize()) {
-        OrbitPageHeader(title = "通知历史", subtitle = "${reminders.size} 条提醒记录", onBack = { state.back() })
+        OrbitPageHeader(
+            title = "通知历史",
+            subtitle = "$total 条本地记录 · 不同步",
+            onBack = { state.back() },
+            actions = {
+                if (total > 0) {
+                    OrbitIconButton(OrbitIconName.trash2, "清空通知历史", onClick = {
+                        showConfirm(overlay, "清空通知历史", "将删除全部本地通知历史（不同步，不可恢复）。", "清空", true) {
+                            val count = state.repo.clearNotificationLog()
+                            state.showToast("已清空 $count 条")
+                        }
+                    })
+                }
+            },
+        )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (reminders.isEmpty()) {
-                item { OrbitEmptyState(OrbitIconName.bell, "还没有提醒", "在任务详情里添加提醒时间") }
-            }
-            reminders.forEach { (task, reminder) ->
-                item(key = reminder.id) {
-                    OrbitCardBox(
-                        padding = PaddingValues(14.dp),
-                        onClick = { state.openTask(task.id) },
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OrbitIcon(OrbitIconName.bell, colors.accent, size = 18.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(task.title, color = colors.bodyText, fontSize = 14.sp)
-                                Text(
-                                    cn.wait.orbit.cmp.core.time.dueDateText(task.dueDate, task.dueTime) ?: "无截止日期",
-                                    color = colors.secondaryText,
-                                    fontSize = 11.sp,
+            item(key = "switch") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("到期提醒", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("关闭后仅记历史，不弹窗", color = colors.secondaryText, fontSize = 11.sp)
+                        }
+                        top.yukonga.miuix.kmp.basic.Switch(checked = enabled, onCheckedChange = { value ->
+                            state.repo.updateSettings { it.copy(notificationEnabled = value) }
+                            if (value) {
+                                val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+                                cn.wait.orbit.cmp.core.platform.ReminderPlatform.rescheduleAll(
+                                    state.repo.activeTasks.flatMap { task ->
+                                        task.reminders.filter { !it.notified && it.remindAt > now }.map {
+                                            cn.wait.orbit.cmp.core.platform.ReminderSchedule(
+                                                it.id, task.id, it.remindAt, task.title, "提醒时间到",
+                                            )
+                                        }
+                                    },
                                 )
+                            } else {
+                                cn.wait.orbit.cmp.core.platform.ReminderPlatform.cancelAll()
                             }
+                            state.showToast(if (value) "提醒已开启" else "提醒已关闭（仅记历史）")
+                        })
+                    }
+                }
+            }
+            item(key = "filter") {
+                OrbitCardBox {
+                    OrbitSectionLabel("类型")
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        kinds.forEach { (value, label) ->
+                            OrbitChip(label, kind == value, onClick = {
+                                kind = value
+                                limit = 50
+                            })
                         }
                     }
                 }
             }
+            if (rows.isEmpty()) {
+                item(key = "empty") {
+                    OrbitEmptyState(
+                        OrbitIconName.bell,
+                        "暂无通知历史",
+                        "到期提醒触发后会记录在这里；关闭提醒后仍会留痕",
+                    )
+                }
+            }
+            rows.forEach { entry ->
+                item(key = "log-${entry.id}") {
+                    OrbitCardBox(
+                        padding = PaddingValues(12.dp),
+                        background = colors.surfaceSecondary,
+                        border = false,
+                        onClick = {
+                            if (entry.taskId > 0 && state.repo.task(entry.taskId) != null) state.openTask(entry.taskId)
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.surface)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(notificationKindLabel(entry.kind), color = colors.secondaryText, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                entry.taskTitle,
+                                color = colors.bodyText,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            cn.wait.orbit.cmp.core.time.formatReminderAt(entry.createdAt),
+                            color = colors.secondaryText,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+            if (rows.size >= limit && limit < 200) {
+                item(key = "more") {
+                    OrbitTonalButton("加载更多", onClick = { limit = (limit + 50).coerceAtMost(200) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
     }
+}
+
+private fun notificationKindLabel(kind: String): String = when (kind) {
+    "reminder_due" -> "到期"
+    "snooze" -> "推迟"
+    "complete" -> "完成"
+    "boot_skip" -> "跳过"
+    else -> kind
 }
 
 private enum class PasswordMode { ENABLE, CHANGE, DISABLE }
@@ -837,6 +1014,9 @@ private fun showMasterPasswordSheet(
                             busy = false
                             result.onSuccess { ok ->
                                 if (ok) {
+                                    if (mode != PasswordMode.ENABLE) {
+                                        cn.wait.orbit.cmp.core.platform.BiometricVault.disable()
+                                    }
                                     overlay.dismiss()
                                     state.showToast(
                                         when (mode) {
@@ -859,3 +1039,130 @@ private fun showMasterPasswordSheet(
         }
     }
 }
+
+
+/**
+ * 编辑操作（快速添加快捷档配置）：预览行 + 工具栏/更多两张卡。
+ *
+ * 对齐 Flutter `/settings/quick-actions` 的信息结构；交互用上移/下移与
+ * 跨段按钮完成同样的排序/换段（拖拽手势见 docs/PARITY 登记项）。
+ */
+@Composable
+fun QuickActionsScreen(state: OrbitAppState) {
+    val colors = OrbitTheme.colors
+    val (enabled, hidden) = state.repo.quickActions()
+
+    fun persist(on: List<cn.wait.orbit.cmp.data.QuickActionId>, off: List<cn.wait.orbit.cmp.data.QuickActionId>) {
+        state.repo.setQuickActions(on, off)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OrbitPageHeader(
+            title = "编辑操作",
+            subtitle = "快速添加工具栏 · 点开即见 ${enabled.size} 档",
+            onBack = { state.back() },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "preview") {
+                OrbitCardBox {
+                    Text("预览", color = colors.secondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        enabled.forEach { id ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                OrbitIcon(id.icon, colors.accent, size = 22.dp)
+                                Spacer(Modifier.height(4.dp))
+                                Text(id.label, color = colors.secondaryText, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "「更多」里的档位收进面板右侧 ⋯ 菜单，不占工具栏宽度。",
+                        color = colors.deactivatedText,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            item(key = "enabled-label") { OrbitSectionLabel("工具栏") }
+            item(key = "enabled") {
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    enabled.forEachIndexed { index, id ->
+                        QuickActionPrefRow(
+                            id = id,
+                            canUp = index > 0,
+                            canDown = index < enabled.lastIndex,
+                            moveLabel = "收进更多",
+                            onUp = { persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, index, index - 1), hidden) },
+                            onDown = { persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, index, index + 1), hidden) },
+                            onMove = {
+                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, false, enabled, hidden)
+                                persist(on, off)
+                            },
+                        )
+                        if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 48.dp))
+                    }
+                    if (enabled.isEmpty()) {
+                        Text("暂无直显档位，全部收在「更多」", color = colors.deactivatedText, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+            item(key = "hidden-label") { OrbitSectionLabel("更多") }
+            item(key = "hidden") {
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    hidden.forEachIndexed { index, id ->
+                        QuickActionPrefRow(
+                            id = id,
+                            canUp = index > 0,
+                            canDown = index < hidden.lastIndex,
+                            moveLabel = "放回工具栏",
+                            onUp = { persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, index, index - 1)) },
+                            onDown = { persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, index, index + 1)) },
+                            onMove = {
+                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, true, enabled, hidden)
+                                persist(on, off)
+                            },
+                        )
+                        if (index != hidden.lastIndex) OrbitDivider(Modifier.padding(start = 48.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionPrefRow(
+    id: cn.wait.orbit.cmp.data.QuickActionId,
+    canUp: Boolean,
+    canDown: Boolean,
+    moveLabel: String,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onMove: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitIcon(id.icon, colors.iconText, size = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(id.label, color = colors.bodyText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (canUp) OrbitChip("上移", false, onClick = onUp)
+        if (canDown) {
+            Spacer(Modifier.width(6.dp))
+            OrbitChip("下移", false, onClick = onDown)
+        }
+        Spacer(Modifier.width(6.dp))
+        OrbitChip(moveLabel, false, onClick = onMove)
+    }
+}
+
+
+/** 两位数时间格式（摘要文案）。 */
+private fun two(value: Int): String = value.toString().padStart(2, '0')

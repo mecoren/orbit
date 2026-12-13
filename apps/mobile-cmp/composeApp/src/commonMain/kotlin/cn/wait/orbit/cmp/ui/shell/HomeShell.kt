@@ -21,18 +21,28 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.screens.AboutScreen
+import cn.wait.orbit.cmp.ui.screens.ChangelogDetailScreen
+import cn.wait.orbit.cmp.ui.screens.ChangelogScreen
+import cn.wait.orbit.cmp.ui.screens.LicenseDetailScreen
+import cn.wait.orbit.cmp.ui.screens.LicenseListScreen
+import cn.wait.orbit.cmp.ui.screens.OssComponentsScreen
+import cn.wait.orbit.cmp.ui.screens.OssDetailScreen
 import cn.wait.orbit.cmp.ui.screens.AppearanceScreen
 import cn.wait.orbit.cmp.ui.screens.BackupScreen
 import cn.wait.orbit.cmp.ui.screens.CalendarScreen
 import cn.wait.orbit.cmp.ui.screens.DetailScreen
+import cn.wait.orbit.cmp.ui.screens.DiagnosticsScreen
+import cn.wait.orbit.cmp.ui.screens.StorageCleanupScreen
 import cn.wait.orbit.cmp.ui.screens.LabelManagerScreen
 import cn.wait.orbit.cmp.ui.screens.MatrixScreen
 import cn.wait.orbit.cmp.ui.screens.NavModulesScreen
+import cn.wait.orbit.cmp.ui.screens.QuickActionsScreen
 import cn.wait.orbit.cmp.ui.screens.NotificationHistoryScreen
 import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
 import cn.wait.orbit.cmp.ui.screens.ReviewCenterScreen
 import cn.wait.orbit.cmp.ui.screens.SavedFiltersScreen
 import cn.wait.orbit.cmp.ui.screens.SearchScreen
+import cn.wait.orbit.cmp.ui.screens.SyncConflictsScreen
 import cn.wait.orbit.cmp.ui.screens.TriageScreen
 import cn.wait.orbit.cmp.ui.screens.SettingsScreen
 import cn.wait.orbit.cmp.ui.screens.SidebarScreen
@@ -61,7 +71,8 @@ import top.yukonga.miuix.kmp.basic.Text
 fun HomeShell(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val current = state.currentScreen
-    val showChrome = current !is Screen.Detail
+    // 底栏/FAB 只留模块根页与页签栈内页面；设置子页与详情全屏（对齐 Flutter 根级推入）。
+    val showChrome = current.showsModuleChrome()
 
     Scaffold(
         containerColor = OrbitTheme.colors.background,
@@ -98,11 +109,21 @@ fun HomeShell(state: OrbitAppState) {
                 Screen.Labels -> LabelManagerScreen(state)
                 Screen.Templates -> TemplateManagerScreen(state)
                 Screen.NavModules -> NavModulesScreen(state)
+                Screen.QuickActions -> QuickActionsScreen(state)
+                Screen.Diagnostics -> DiagnosticsScreen(state)
+                Screen.StorageCleanup -> StorageCleanupScreen(state)
                 Screen.About -> AboutScreen(state)
+                Screen.Changelog -> ChangelogScreen(state)
+                is Screen.ChangelogDetail -> ChangelogDetailScreen(state, screen.version)
+                Screen.OssComponents -> OssComponentsScreen(state)
+                is Screen.OssDetail -> OssDetailScreen(state, screen.name)
+                Screen.Licenses -> LicenseListScreen(state)
+                is Screen.LicenseDetail -> LicenseDetailScreen(state, screen.spdx)
                 Screen.NotificationHistory -> NotificationHistoryScreen(state)
                 Screen.SavedFilters -> SavedFiltersScreen(state)
                 Screen.Triage -> TriageScreen(state)
                 Screen.SyncSettings -> SyncSettingsScreen(state)
+                Screen.SyncConflicts -> SyncConflictsScreen(state)
                 Screen.Backup -> BackupScreen(state)
                 is Screen.TaskList -> TaskListScreen(state, screen.spec)
                 is Screen.Detail -> DetailScreen(state, screen.taskId)
@@ -114,13 +135,28 @@ fun HomeShell(state: OrbitAppState) {
     }
 }
 
+/**
+ * 底栏显示口径：八个模块首页与页签栈内页面显示；设置族子页、关于族与
+ * 详情等根级全屏页隐藏（对齐 Flutter 根级推入路由）。
+ */
+private fun Screen.showsModuleChrome(): Boolean = when (this) {
+    Screen.Today, Screen.Sidebar, Screen.Calendar, Screen.Matrix, Screen.Stats,
+    Screen.Search, Screen.Trash, Screen.Settings, Screen.SavedFilters, Screen.Triage,
+    is Screen.TaskList, is Screen.ProjectEdit, is Screen.YearOverview, is Screen.ReviewCenter -> true
+    else -> false
+}
+
 @Composable
 private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
     val colors = OrbitTheme.colors
-    val todayCount = state.repo.activeTasks.count { task ->
-        !task.done && task.dueDate != null &&
-            task.dueDate <= cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
-    }
+    val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
+    val todayCount = androidx.compose.runtime.remember(state.repo.data) {
+        androidx.compose.runtime.derivedStateOf {
+            state.repo.activeTasks.count { task ->
+                !task.done && task.dueDate != null && task.dueDate <= today
+            }
+        }
+    }.value
     NavigationBar(showDivider = true) {
         state.bottomModules.forEach { module ->
             NavigationBarItem(

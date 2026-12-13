@@ -201,7 +201,6 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
                     "周回顾完成：清单已收拢",
                     None,
                     crate::state::ToastKind::Success,
-                    4.0,
                 );
                 s.finish_weekly_review()
             })

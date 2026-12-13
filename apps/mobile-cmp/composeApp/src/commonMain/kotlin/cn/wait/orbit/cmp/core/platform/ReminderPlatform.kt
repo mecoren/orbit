@@ -11,6 +11,14 @@ data class ReminderSchedule(
     val body: String,
 )
 
+/** 后台已触发的提醒轨迹（Android 广播接收器无法打开仓库，先落本地，启动时导入）。 */
+@Serializable
+data class FiredReminderLog(
+    val taskId: Long,
+    val title: String,
+    val atMillis: Long,
+)
+
 /**
  * 系统提醒调度端口。
  *
@@ -23,4 +31,10 @@ expect object ReminderPlatform {
     fun schedule(item: ReminderSchedule)
     fun cancel(reminderId: Long)
     fun rescheduleAll(items: List<ReminderSchedule>)
+
+    /** 取走后台已触发轨迹（取出即清空）；无系统通知的端恒为空。 */
+    fun consumeFiredLogs(): List<FiredReminderLog>
+
+    /** 关闭提醒总开关时撤销全部闹钟并清空本地闹钟表。 */
+    fun cancelAll()
 }

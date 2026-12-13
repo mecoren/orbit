@@ -25,9 +25,13 @@ pub struct TaskRef {
     pub title: std::sync::Arc<str>,
     pub done: bool,
     pub due: Option<i64>,
+    /// 截止文案（今天/明天/M月D日/周X），按快照重建日的「今日」预计算。
+    pub due_text: std::sync::Arc<str>,
     pub start: Option<i64>,
     pub done_at: Option<i64>,
     pub my_day: Option<i64>,
+    /// 是否「我的一天 = 今天」（按快照重建日预计算，行内不再取 chrono）。
+    pub my_day_today: bool,
     pub project: Option<i64>,
     pub priority: i32,
     pub favorite: bool,
@@ -51,9 +55,11 @@ impl TaskRef {
             title: std::sync::Arc::from(task.title.as_str()),
             done: task.done != 0,
             due: task.due_date,
+            due_text: std::sync::Arc::from(""),
             start: task.start_date,
             done_at: task.done_at,
             my_day: task.my_day_date,
+            my_day_today: false,
             project: task.project_id,
             priority: task.priority,
             favorite: task.is_favorite != 0,
@@ -1243,9 +1249,11 @@ mod tests {
             title: format!("t{id}").into(),
             done,
             due,
+            due_text: "—".into(),
             start: None,
             done_at: None,
             my_day: None,
+            my_day_today: false,
             project: None,
             priority: 0,
             favorite: false,
@@ -1636,206 +1644,72 @@ mod tests {
     }
 }
 
-/// 快速添加解析结果。
+/// 快速添加解析结果（NLP v2；语法与共享向量见 `crate::quick_input`）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuickParse {
     pub title: String,
-    /// 本地 18:00（与 GPUI 快速添加菜单一致）。
+    /// 日期 token 无显式时刻时归一本地 18:00（与 GPUI 快速添加菜单一致）。
     pub due: Option<i64>,
+    /// due 的时刻是否来自显式时刻 token（真时不再套 18:00）。
+    pub due_has_time: bool,
     pub priority: i32,
+    /// 命中项目标题（未命中且走内联创建扩展时为原词）。
     pub project: Option<String>,
-    /// `@标签`（可出现多个，去重；写路径按标题解析或新建后挂载）。
+    pub project_id: Option<i64>,
+    /// `@标签` 标题（多个去重；写路径按标题解析或新建后挂载）。
     pub labels: Vec<String>,
+    pub label_ids: Vec<i64>,
+    /// 预计时长（分钟）。
+    pub duration_minutes: Option<i64>,
+    /// 重复规则（`todo_tasks.repeat_*` 三列子集）。
+    pub repeat: Option<crate::quick_input::ParsedRepeat>,
 }
 
-/// 解析快速添加（与 GPUI `quick_add.rs` 同语义的常用子集）：
-/// 日期 `今天/明天/后天/大后天/今晚/明晚/周X/下周X/M月D日`、
-/// 时刻 `HH:mm/N点/N点半/下午N点`、时长/重复暂不识别（原样保留）、
-/// 优先级 `!1..5`、项目 `#名称`、标签 `@名称`（多个去重）；其余为标题。
+/// 解析快速添加（NLP v2，逐条移植 Tauri `parse-quick-input.ts`；共享向量见
+/// `crate::quick_input` 的测试）。无候选表版本保留内联创建语义：未命中的
+/// `#项目` / `@标签` 也剥离并回传名称。
 pub fn parse_quick(raw: &str, today: i64) -> QuickParse {
-    let today_start = day_start(today);
-    let now = now_ms();
+    parse_quick_with(raw, today, &[], &[])
+}
+
+/// 带项目/标签候选表的解析：命中回传 id（精确优先、其次前缀，与 Tauri 同口径）。
+pub fn parse_quick_with(
+    raw: &str,
+    today: i64,
+    projects: &[(i64, String)],
+    labels: &[(i64, String)],
+) -> QuickParse {
     let today_date = Local
-        .timestamp_millis_opt(today_start)
+        .timestamp_millis_opt(day_start(today))
         .single()
         .map(|dt| dt.date_naive())
         .unwrap_or_else(|| Local::now().date_naive());
-    let current_weekday = today_date.weekday().num_days_from_monday() as i64;
-
-    let mut out = QuickParse::default();
-    let mut day_offset: Option<i64> = None;
-    let mut clock: Option<(u32, u32)> = None;
-    let mut words: Vec<&str> = Vec::new();
-
-    for token in raw.split_whitespace() {
-        if let Some(level) = token.strip_prefix('!')
-            && let Ok(level) = level.parse::<i32>()
-        {
-            out.priority = level.clamp(0, 5);
-            continue;
-        }
-        if let Some(project) = token.strip_prefix('#')
-            && !project.is_empty()
-        {
-            out.project = Some(project.to_string());
-            continue;
-        }
-        if let Some(label) = token.strip_prefix('@')
-            && !label.is_empty()
-        {
-            if !out.labels.iter().any(|existing| existing == label) {
-                out.labels.push(label.to_string());
-            }
-            continue;
-        }
-        match token {
-            "今天" | "today" | "Today" => {
-                day_offset = Some(0);
-                continue;
-            }
-            "明天" | "tomorrow" | "Tomorrow" => {
-                day_offset = Some(1);
-                continue;
-            }
-            "后天" => {
-                day_offset = Some(2);
-                continue;
-            }
-            "大后天" => {
-                day_offset = Some(3);
-                continue;
-            }
-            "今晚" => {
-                day_offset = Some(0);
-                clock = Some((18, 0));
-                continue;
-            }
-            "明晚" => {
-                day_offset = Some(1);
-                clock = Some((18, 0));
-                continue;
-            }
-            _ => {}
-        }
-        if let Some(weekday) = parse_weekday(token) {
-            let mut delta = (weekday as i64 - current_weekday).rem_euclid(7);
-            if delta == 0 {
-                delta = 7;
-            }
-            day_offset = Some(delta);
-            continue;
-        }
-        if let Some(weekday) = parse_next_week_weekday(token) {
-            let delta = 7 - current_weekday + weekday as i64;
-            day_offset = Some(delta);
-            continue;
-        }
-        if let Some((month, day)) = parse_month_day(token) {
-            if let Some(date) = NaiveDate::from_ymd_opt(today_date.year(), month, day) {
-                let target = if date < today_date {
-                    NaiveDate::from_ymd_opt(today_date.year() + 1, month, day).unwrap_or(date)
-                } else {
-                    date
-                };
-                day_offset = Some((target - today_date).num_days());
-            }
-            continue;
-        }
-        if let Some((hour, minute)) = parse_clock(token) {
-            clock = Some((hour, minute));
-            continue;
-        }
-        words.push(token);
-    }
-
-    let due = if let Some(offset) = day_offset {
-        let (hour, minute) = clock.unwrap_or((18, 0));
-        Some(today_start + offset * 86_400_000 + hour as i64 * 3_600_000 + minute as i64 * 60_000)
-    } else if let Some((hour, minute)) = clock {
-        let candidate = today_start + hour as i64 * 3_600_000 + minute as i64 * 60_000;
-        Some(if candidate <= now {
-            candidate + 86_400_000
-        } else {
-            candidate
-        })
-    } else {
-        None
+    // 注入日期 + 当前墙钟：跨日与「纯时刻已过顺延明日」都按真实时刻判定。
+    let now = today_date.and_time(Local::now().time());
+    let parsed = crate::quick_input::parse(
+        raw,
+        &crate::quick_input::QuickContext {
+            projects,
+            labels,
+            now,
+            resolve_unknown: true,
+        },
+    );
+    let due = match parsed.due {
+        Some(ms) if !parsed.due_has_time => Some(day_start(ms) + 18 * 3_600_000),
+        other => other,
     };
-    out.due = due;
-    out.title = words.join(" ");
-    out
-}
-
-/// `M月D日` / `M月D号`（今年已过则顺延一年）。
-fn parse_month_day(token: &str) -> Option<(u32, u32)> {
-    let body = token
-        .strip_suffix('日')
-        .or_else(|| token.strip_suffix('号'))?;
-    let (month, day) = body.split_once('月')?;
-    Some((month.parse().ok()?, day.parse().ok()?))
-}
-
-/// `下周X` / `下星期X` / `下礼拜X`（下周一为首周的对应日）。
-fn parse_next_week_weekday(token: &str) -> Option<u32> {
-    let body = token
-        .strip_prefix("下周")
-        .or_else(|| token.strip_prefix("下星期"))
-        .or_else(|| token.strip_prefix("下礼拜"))?;
-    parse_weekday(&format!("周{body}"))
-}
-
-/// 时刻 token：`HH:mm`、`N点` / `N点半` / `N点钟`（可带 凌晨/早上/上午/中午/下午/傍晚/晚上
-/// 前缀；午后词把 1..6 点转 13..18）。
-fn parse_clock(token: &str) -> Option<(u32, u32)> {
-    if let Some((hour, minute)) = token.split_once(':').or_else(|| token.split_once('：')) {
-        let hour: u32 = hour.parse().ok()?;
-        let minute: u32 = minute.parse().ok()?;
-        if hour < 24 && minute < 60 {
-            return Some((hour, minute));
-        }
-        return None;
-    }
-    let (prefix_hour, rest) = [
-        "凌晨", "清晨", "早上", "上午", "中午", "下午", "傍晚", "晚上",
-    ]
-    .iter()
-    .find_map(|prefix| token.strip_prefix(prefix).map(|rest| (*prefix, rest)))
-    .unwrap_or(("", token));
-    let (number, suffix) = rest
-        .strip_suffix("点半")
-        .map(|n| (n, 30))
-        .or_else(|| rest.strip_suffix("点钟").map(|n| (n, 0)))
-        .or_else(|| rest.strip_suffix('点').map(|n| (n, 0)))?;
-    let mut hour: u32 = number.parse().ok()?;
-    if hour > 24 {
-        return None;
-    }
-    let pm = matches!(prefix_hour, "下午" | "傍晚" | "晚上");
-    if pm && (1..=11).contains(&hour) {
-        hour += 12;
-    }
-    if prefix_hour == "中午" && (1..=2).contains(&hour) {
-        hour += 12;
-    }
-    if hour >= 24 {
-        return None;
-    }
-    Some((hour, suffix))
-}
-
-fn parse_weekday(token: &str) -> Option<u32> {
-    let body = token
-        .strip_prefix('周')
-        .or_else(|| token.strip_prefix("星期"))?;
-    match body {
-        "一" => Some(0),
-        "二" => Some(1),
-        "三" => Some(2),
-        "四" => Some(3),
-        "五" => Some(4),
-        "六" => Some(5),
-        "日" | "天" => Some(6),
-        _ => None,
+    QuickParse {
+        title: parsed.title,
+        due,
+        due_has_time: parsed.due_has_time,
+        priority: parsed.priority,
+        project: parsed.project_name,
+        project_id: parsed.project_id,
+        labels: parsed.label_names,
+        label_ids: parsed.label_ids,
+        duration_minutes: parsed.duration_minutes,
+        repeat: parsed.repeat,
     }
 }
 
@@ -1901,6 +1775,90 @@ mod quick_tests {
         assert_eq!(p.title, "随手记");
         assert_eq!(p.due, None);
         assert_eq!(p.priority, 0);
+    }
+
+    #[test]
+    fn quick_parse_keeps_duration_and_repeat() {
+        let p = parse_quick("开会 明天 30分钟 每周五 14:30", today());
+        assert_eq!(p.title, "开会");
+        assert_eq!(p.duration_minutes, Some(30));
+        assert!(p.due_has_time);
+        let repeat = p.repeat.expect("repeat");
+        assert_eq!(
+            (repeat.mode, repeat.after, repeat.weekdays),
+            (2, 1, 0b010000)
+        );
+    }
+}
+
+#[cfg(test)]
+mod repeat_draft_tests {
+    use super::*;
+
+    #[test]
+    fn slots_map_to_core_columns() {
+        // UI 六档 → core 五模式：工作日是 weekly + 掩码，不是 core mode 3。
+        let workday = RepeatDraft {
+            slot: 3,
+            ..Default::default()
+        };
+        let columns = workday.columns();
+        assert_eq!((columns.mode, columns.weekdays), (2, 0b0011111));
+        assert_eq!(workday.summary(), "工作日");
+
+        assert_eq!(
+            RepeatDraft {
+                slot: 4,
+                ..Default::default()
+            }
+            .columns()
+            .mode,
+            3
+        );
+        assert_eq!(
+            RepeatDraft {
+                slot: 5,
+                ..Default::default()
+            }
+            .columns()
+            .mode,
+            4
+        );
+        assert_eq!(RepeatDraft::default().columns().mode, 0);
+
+        // 反推：core weekly + 工作日掩码落回「工作日」档。
+        let back = RepeatDraft::from_columns(2, 1, 0b0011111, 0, 0, 0, 0, 0);
+        assert_eq!(back.slot, 3);
+    }
+
+    #[test]
+    fn monthly_nth_keeps_single_weekday_and_end_condition() {
+        let draft = RepeatDraft {
+            slot: 4,
+            month_mode: 1,
+            weekdays: 0b001010,
+            nth_week: 6,
+            end_type: 2,
+            end_param: 3,
+            from_done: true,
+            ..Default::default()
+        };
+        let columns = draft.columns();
+        assert_eq!(
+            (columns.mode, columns.weekdays, columns.nth_week),
+            (3, 0b000010, 6)
+        );
+        assert_eq!(draft.summary(), "每月最后一个周二（按完成日，剩 3 次）");
+
+        // 收敛只取最低位；周期间隔 2 出现在摘要。
+        let draft = RepeatDraft {
+            slot: 2,
+            after: 2,
+            weekdays: 0b0010101,
+            ..Default::default()
+        };
+        assert_eq!(draft.summary(), "每 2 周一三五");
+        assert_eq!(draft.columns().weekdays, 0b0010101);
     }
 }
 
@@ -2049,6 +2007,68 @@ pub fn reminder_presets(
         .collect()
 }
 
+/// 活动明细 → 「字段 A→B · …」摘要（core `detail.changes`，最多三条；对齐 GPUI
+/// `activity_changes`）。
+pub fn activity_changes(detail: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(detail).ok()?;
+    let changes = value.get("changes")?.as_array()?;
+    if changes.is_empty() {
+        return None;
+    }
+    let field_label = |field: &str| -> String {
+        match field {
+            "title" => "标题",
+            "description" => "描述",
+            "project_id" => "项目",
+            "priority" => "优先级",
+            "status" => "状态",
+            "done" => "完成",
+            "done_at" => "完成时间",
+            "due_date" => "截止",
+            "start_date" => "开始",
+            "percent_done" => "进度",
+            "is_favorite" => "收藏",
+            "my_day_date" => "我的一天",
+            "duration_minutes" => "时长",
+            "position" => "排序",
+            "is_deleted" => "删除",
+            other => other,
+        }
+        .to_string()
+    };
+    let shorten = |value: &serde_json::Value| -> String {
+        if value.is_null() {
+            return "空".to_string();
+        }
+        let text = value
+            .as_str()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| value.to_string());
+        let mut chars = text.chars();
+        let head: String = chars.by_ref().take(18).collect();
+        if chars.next().is_some() {
+            format!("{head}…")
+        } else {
+            head
+        }
+    };
+    let parts: Vec<String> = changes
+        .iter()
+        .take(3)
+        .map(|change| {
+            let field = field_label(change.get("field").and_then(|v| v.as_str()).unwrap_or(""));
+            let from = shorten(change.get("from").unwrap_or(&serde_json::Value::Null));
+            let to = shorten(change.get("to").unwrap_or(&serde_json::Value::Null));
+            format!("{field} {from}→{to}")
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
+    }
+}
+
 /// 相对时间：刚刚 / N 分钟前 / N 小时前 / M月d日。
 pub fn format_relative(ms: i64, now: i64) -> String {
     let delta = now.saturating_sub(ms);
@@ -2099,6 +2119,246 @@ pub fn repeat_label(mode: i32, weekdays: i32) -> &'static str {
         4 => "每年",
         _ => "不重复",
     }
+}
+
+/// 重复编辑器 UI 档位（详情与新建抽屉共用；与 core 模式不是同一根轴）。
+pub const REPEAT_SLOTS: [&str; 6] = ["无", "每天", "每周", "工作日", "每月", "每年"];
+
+/// 重复规则草稿：UI 六档 + 高级字段。落库前经 [`RepeatDraft::columns`] 收敛成
+/// core 三列（`repeat_mode` 0/1/2/3/4 与 `repeat_weekdays` 掩码）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RepeatDraft {
+    /// UI 档位：0 无 1 每天 2 每周 3 工作日 4 每月 5 每年。
+    pub slot: i32,
+    /// 间隔数（≥1）。
+    pub after: i64,
+    /// 星期掩码 bit0=周一 … bit6=周日（每周/工作日；月「第 N 个周X」复用单 bit）。
+    pub weekdays: i32,
+    /// 结束条件：0 永不 / 1 按日期 / 2 按次数。
+    pub end_type: i32,
+    /// 结束参数（日期为本地毫秒末刻；次数为剩余次数）。
+    pub end_param: i64,
+    /// 从完成日推进。
+    pub from_done: bool,
+    /// 月重复语义：0 按日号 / 1 第 N 个周X。
+    pub month_mode: i32,
+    /// 第 N 个（1-5）/ 最后一个（6）。
+    pub nth_week: i32,
+}
+
+impl Default for RepeatDraft {
+    fn default() -> Self {
+        Self {
+            slot: 0,
+            after: 1,
+            weekdays: 0,
+            end_type: 0,
+            end_param: 0,
+            from_done: false,
+            month_mode: 0,
+            nth_week: 0,
+        }
+    }
+}
+
+/// 写库形态（`TodoTaskCreateInput` / `update_todo_task` 的 repeat 八列）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepeatColumns {
+    pub mode: i32,
+    pub after: i64,
+    pub weekdays: i32,
+    pub end_type: i32,
+    pub end_param: i64,
+    pub from_done: i32,
+    pub month_mode: i32,
+    pub nth_week: i32,
+}
+
+impl RepeatDraft {
+    /// 从 core 八列反推草稿（编辑已有任务）：周档掩码恰为工作日时落「工作日」档。
+    // 八列就是 core 表的镜像，拆成结构只会多一层搬运。
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_columns(
+        mode: i32,
+        after: i64,
+        weekdays: i32,
+        end_type: i32,
+        end_param: i64,
+        from_done: i32,
+        month_mode: i32,
+        nth_week: i32,
+    ) -> Self {
+        let slot = match mode {
+            1 => 1,
+            2 if weekdays == 0b0011111 => 3,
+            2 => 2,
+            3 => 4,
+            4 => 5,
+            _ => 0,
+        };
+        Self {
+            slot,
+            after: after.max(1),
+            weekdays,
+            end_type: end_type.clamp(0, 2),
+            end_param,
+            from_done: from_done != 0,
+            month_mode: month_mode.clamp(0, 1),
+            nth_week: nth_week.clamp(0, 6),
+        }
+    }
+
+    /// 无重复档位。
+    pub fn is_none(&self) -> bool {
+        self.slot == 0
+    }
+
+    /// 收敛为写库八列；`end_type=1` 的日期参数由调用方先解析成毫秒末刻
+    /// （解析失败置 `end_param=0` 即回落「永不」）。
+    pub fn columns(&self) -> RepeatColumns {
+        let mut out = RepeatColumns {
+            mode: 0,
+            after: 1,
+            weekdays: 0,
+            end_type: 0,
+            end_param: 0,
+            from_done: 0,
+            month_mode: 0,
+            nth_week: 0,
+        };
+        if self.slot <= 0 {
+            return out;
+        }
+        out.after = self.after.max(1);
+        out.from_done = i32::from(self.from_done);
+        match self.slot {
+            1 => out.mode = 1,
+            2 => {
+                out.mode = 2;
+                out.weekdays = self.weekdays & 0b111_1111;
+            }
+            3 => {
+                out.mode = 2;
+                let mask = self.weekdays & 0b111_1111;
+                out.weekdays = if mask == 0 { 0b0011111 } else { mask };
+            }
+            4 => {
+                out.mode = 3;
+                if self.month_mode == 1 && self.weekdays & 0b111_1111 != 0 {
+                    out.month_mode = 1;
+                    out.nth_week = self.nth_week.clamp(1, 6);
+                    out.weekdays = self.weekdays & self.weekdays.wrapping_neg(); // 只留最低位
+                }
+            }
+            _ => out.mode = 4,
+        }
+        match self.end_type {
+            1 if self.end_param > 0 => {
+                out.end_type = 1;
+                out.end_param = self.end_param;
+            }
+            2 => {
+                out.end_type = 2;
+                out.end_param = self.end_param.max(1);
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// 中文摘要（详情行 / 新建抽屉 / 快速添加 chip 共用；与 Tauri `repeatLabel` 同口径）。
+    pub fn summary(&self) -> String {
+        if self.slot <= 0 {
+            return "不重复".to_string();
+        }
+        let n = self.after.max(1);
+        let base = match self.slot {
+            1 => {
+                if n == 1 {
+                    "每天".to_string()
+                } else {
+                    format!("每 {n} 天")
+                }
+            }
+            2 | 3 => {
+                let mask = if self.slot == 3 && self.weekdays & 0b111_1111 == 0 {
+                    0b0011111
+                } else {
+                    self.weekdays & 0b111_1111
+                };
+                if self.slot == 3 && mask == 0b0011111 {
+                    "工作日".to_string()
+                } else {
+                    let names = weekday_mask_label(mask);
+                    if names.is_empty() {
+                        if n == 1 {
+                            "每周".to_string()
+                        } else {
+                            format!("每 {n} 周")
+                        }
+                    } else if n == 1 {
+                        format!("每周{names}")
+                    } else {
+                        format!("每 {n} 周{names}")
+                    }
+                }
+            }
+            4 => {
+                let nth = (self.month_mode == 1 && self.weekdays & 0b111_1111 != 0).then(|| {
+                    let bit = (0..7)
+                        .find(|bit| self.weekdays & (1 << bit) != 0)
+                        .unwrap_or(0);
+                    let weekday = ["一", "二", "三", "四", "五", "六", "日"][bit];
+                    let nth = match self.nth_week.clamp(1, 6) {
+                        1 => "第 1 个",
+                        2 => "第 2 个",
+                        3 => "第 3 个",
+                        4 => "第 4 个",
+                        5 => "第 5 个",
+                        _ => "最后一个",
+                    };
+                    (nth, weekday)
+                });
+                match nth {
+                    Some((nth, weekday)) if n == 1 => format!("每月{nth}周{weekday}"),
+                    Some((nth, weekday)) => format!("每 {n} 个月{nth}周{weekday}"),
+                    None if n == 1 => "每月".to_string(),
+                    None => format!("每 {n} 个月"),
+                }
+            }
+            _ => {
+                if n == 1 {
+                    "每年".to_string()
+                } else {
+                    format!("每 {n} 年")
+                }
+            }
+        };
+        let mut suffix = Vec::new();
+        if self.from_done {
+            suffix.push("按完成日".to_string());
+        }
+        if self.end_type == 2 && self.end_param > 0 {
+            suffix.push(format!("剩 {} 次", self.end_param.max(1)));
+        }
+        if self.end_type == 1 && self.end_param > 0 {
+            suffix.push(format!("至 {}", format_local_date(self.end_param)));
+        }
+        if suffix.is_empty() {
+            base
+        } else {
+            format!("{base}（{}）", suffix.join("，"))
+        }
+    }
+}
+
+/// 星期掩码 → 「一三五」式紧凑标签（bit0=周一）。
+fn weekday_mask_label(mask: i32) -> String {
+    let names = ["一", "二", "三", "四", "五", "六", "日"];
+    (0..7)
+        .filter(|bit| mask & (1 << bit) != 0)
+        .map(|bit| names[bit])
+        .collect()
 }
 
 /// 排程偏好的分钟数 → `HH:MM`（规划今天弹层初值）。
@@ -2376,9 +2636,11 @@ mod r9_logic_tests {
             title: std::sync::Arc::from("t"),
             done,
             due: None,
+            due_text: "—".into(),
             start: None,
             done_at: None,
             my_day: None,
+            my_day_today: false,
             project: None,
             priority: 0,
             favorite: false,
@@ -2617,5 +2879,21 @@ mod r9_logic_tests {
             day + 86_400_000 + eighteen
         );
         assert_eq!(due_on_day(None, day), day + eighteen);
+    }
+
+    /// 活动明细 diff：解析 core `detail.changes` 并截断（最多 3 条、值 18 字）。
+    #[test]
+    fn activity_changes_parses_and_truncates() {
+        let detail = r#"{"fields":["title","priority"],"changes":[
+            {"field":"title","from":"旧标题","to":"新标题"},
+            {"field":"priority","from":1,"to":4}
+        ]}"#;
+        let summary = activity_changes(detail).expect("changes");
+        assert_eq!(summary, "标题 旧标题→新标题 · 优先级 1→4");
+        assert!(activity_changes("{}").is_none());
+        assert!(activity_changes("not json").is_none());
+        let long = r#"{"changes":[{"field":"description","from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","to":null}]}"#;
+        let summary = activity_changes(long).expect("long");
+        assert_eq!(summary, "描述 aaaaaaaaaaaaaaaaaa…→空");
     }
 }

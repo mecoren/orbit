@@ -21,34 +21,64 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Subtask
+import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 /**
- * 本地仓库：全部写路径同步更新不可变快照并落盘。
+ * 本地仓库：全部写路径同步更新不可变快照，落盘可写成后台单飞（生产）或
+ * 同步（测试）。
  *
  * 页面永远通过本类读数据（Compose state 自动订阅），不直接持有集合；
- * 软删 = deletedAt 非空（回收站），物理删除只发生在 purge 路径。每次
- * 变更保存整份 JSON —— 当前数据规模（千级任务）下单次 < 5ms，换取
- * 崩溃后零丢失与可测试性。
+ * 软删 = deletedAt 非空（回收站），物理删除只发生在 purge 路径。
+ * 生产装配（`asyncPersist = true`）把整份 JSON 编码 + AES 加密 + 写文件
+ * 全部移到后台线程，并用「代次 + 互斥」合并同批多次变更，避免高频勾选
+ * 在 UI 线程反复全量序列化；测试与显式导入路径保持同步落盘以便断言。
  */
+/** 附件上限（整库 JSON + base64 内嵌口径；Flutter 的独立附件表另算）。 */
+object AttachmentLimits {
+    const val MAX_PER_TASK = 20
+    const val MAX_BYTES_PER_TASK = 25L * 1024 * 1024
+
+    fun canAdd(currentCount: Int, currentBytes: Long, incomingBytes: Long): Boolean =
+        currentCount < MAX_PER_TASK && currentBytes + incomingBytes <= MAX_BYTES_PER_TASK
+}
+
 class RepositoryLockedException : Exception("仓库已加密，需要主密码")
 class WrongPasswordException : Exception("主密码错误")
 
 class OrbitRepository(
     private val storage: OrbitStorage,
     password: String? = null,
+    /** 启动门控已读出的原文；传入可省一次整库读取。 */
+    private val initialRaw: String? = null,
+    /** 生产传 true：mutation 只更新内存快照，后台合并落盘。 */
+    private val asyncPersist: Boolean = false,
 ) {
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val writeMutex = Mutex()
+
+    /** 主线程每次 mutation 自增；后台按代次判断是否已有更新的快照写过。 */
+    private var generation = 0L
+    private var writtenGeneration = 0L
 
     private val initialPassword: String? = password
     private var secretKey: ByteArray? = null
@@ -62,7 +92,7 @@ class OrbitRepository(
     val encrypted: Boolean get() = secretKey != null
 
     private fun load(): OrbitData {
-        val raw = runCatching { storage.read() }.getOrNull()
+        val raw = initialRaw ?: runCatching { storage.read() }.getOrNull()
         if (EncryptedPayload.isEncrypted(raw)) {
             val pwd = initialPassword ?: throw RepositoryLockedException()
             val envelope = EncryptedPayload.decode(raw!!)
@@ -92,6 +122,40 @@ class OrbitRepository(
             runCatching { storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher)) }
         } else {
             runCatching { storage.write(plain) }
+        }
+    }
+
+    /**
+     * 写路径落盘：生产走后台单飞合并（同批多次 mutation 只写最后一次快照），
+     * 测试与显式同步路径直接写盘。
+     */
+    private fun schedulePersist() {
+        if (!asyncPersist) {
+            persist(data)
+            return
+        }
+        val target = ++generation
+        saveScope.launch {
+            // 16ms 合批窗：同一帧/同一次批量操作内的多次 mutation 只落最后一次。
+            delay(16)
+            writeMutex.withLock {
+                // 排队期间已有更晚代次落盘 → 本次快照已被覆盖，跳过。
+                if (target <= writtenGeneration) return@withLock
+                persist(data)
+                writtenGeneration = target
+            }
+        }
+    }
+
+    /** 等待所有排队的后台落盘完成（测试 / 退出前显式收口用）。 */
+    suspend fun flush() {
+        if (!asyncPersist) return
+        val target = generation
+        writeMutex.withLock {
+            if (writtenGeneration < target) {
+                persist(data)
+                writtenGeneration = target
+            }
         }
     }
 
@@ -153,16 +217,62 @@ class OrbitRepository(
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
         data = block(data)
-        persist()
+        schedulePersist()
     }
 
     /** 撤销用：整体恢复变更前快照（列表结构共享，成本极低）。 */
     fun restore(snapshot: OrbitData) {
         data = snapshot
-        persist()
+        schedulePersist()
     }
 
     // ── 读 ────────────────────────────────────────────────
+
+    // 派生索引按快照身份缓存：一次 mutation 生成新 OrbitData，下一次读重建一次；
+    // 避免每个页面每帧 filter/associate 整表（侧栏 8 视图 + 项目计数曾是 O(n²)）。
+    private var cachedFor: OrbitData? = null
+    private var cachedActiveTasks: List<Task> = emptyList()
+    private var cachedTrashTasks: List<Task> = emptyList()
+    private var cachedActiveProjects: List<Project> = emptyList()
+    private var cachedArchivedProjects: List<Project> = emptyList()
+    private var cachedSortedProjects: List<Project> = emptyList()
+    private var cachedTaskById: Map<Long, Task> = emptyMap()
+    private var cachedProjectById: Map<Long, Project> = emptyMap()
+    private var cachedLabelById: Map<Long, Label> = emptyMap()
+    private var cachedOpenCounts: Map<Long, Int> = emptyMap()
+    private var cachedProjectTotals: Map<Long, Int> = emptyMap()
+    private var cachedAllOpen: Int = 0
+
+    private fun ensureCaches() {
+        val current = data
+        if (cachedFor === current) return
+        cachedFor = current
+        cachedActiveTasks = current.tasks.filter { !it.inTrash }
+        cachedTrashTasks = current.tasks.filter { it.inTrash }
+        cachedActiveProjects = current.projects.filter { !it.archived }
+        cachedArchivedProjects = current.projects.filter { it.archived }
+        cachedSortedProjects = current.projects
+            .filter { !it.archived }
+            .sortedWith(compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder })
+        cachedTaskById = current.tasks.associateBy { it.id }
+        cachedProjectById = current.projects.associateBy { it.id }
+        cachedLabelById = current.labels.associateBy { it.id }
+        val open = HashMap<Long, Int>()
+        val totals = HashMap<Long, Int>()
+        var allOpen = 0
+        for (task in current.tasks) {
+            if (task.inTrash) continue
+            val pid = task.projectId ?: continue
+            totals[pid] = (totals[pid] ?: 0) + 1
+            if (!task.done) {
+                open[pid] = (open[pid] ?: 0) + 1
+                allOpen++
+            }
+        }
+        cachedOpenCounts = open
+        cachedProjectTotals = totals
+        cachedAllOpen = allOpen
+    }
 
     val tasks: List<Task> get() = data.tasks
     val projects: List<Project> get() = data.projects
@@ -170,29 +280,25 @@ class OrbitRepository(
     val templates: List<TaskTemplate> get() = data.templates
     val settings: AppSettings get() = data.settings
 
-    val activeTasks: List<Task> get() = data.tasks.filter { !it.inTrash }
-    val trashTasks: List<Task> get() = data.tasks.filter { it.inTrash }
-    val activeProjects: List<Project> get() = data.projects.filter { !it.archived }
-    val archivedProjects: List<Project> get() = data.projects.filter { it.archived }
+    val activeTasks: List<Task> get() { ensureCaches(); return cachedActiveTasks }
+    val trashTasks: List<Task> get() { ensureCaches(); return cachedTrashTasks }
+    val activeProjects: List<Project> get() { ensureCaches(); return cachedActiveProjects }
+    val archivedProjects: List<Project> get() { ensureCaches(); return cachedArchivedProjects }
 
-    fun task(id: Long): Task? = data.tasks.firstOrNull { it.id == id }
-    fun project(id: Long?): Project? = id?.let { pid -> data.projects.firstOrNull { it.id == pid } }
-    fun label(id: Long): Label? = data.labels.firstOrNull { it.id == id }
+    fun task(id: Long): Task? { ensureCaches(); return cachedTaskById[id] }
+    fun project(id: Long?): Project? { if (id == null) return null; ensureCaches(); return cachedProjectById[id] }
+    fun label(id: Long): Label? { ensureCaches(); return cachedLabelById[id] }
     fun labelsOf(task: Task): List<Label> = task.labelIds.mapNotNull(::label)
     fun subtaskProgress(task: Task): Pair<Int, Int> =
         task.subtasks.count { it.done } to task.subtasks.size
 
-    fun openCount(projectId: Long): Int =
-        data.tasks.count { !it.inTrash && !it.done && it.projectId == projectId }
+    fun openCount(projectId: Long): Int { ensureCaches(); return cachedOpenCounts[projectId] ?: 0 }
 
-    fun allOpenTaskCount(): Int = data.tasks.count { !it.inTrash && !it.done }
+    fun allOpenTaskCount(): Int { ensureCaches(); return cachedAllOpen }
 
-    fun projectTaskCount(projectId: Long): Int =
-        data.tasks.count { !it.inTrash && it.projectId == projectId }
+    fun projectTaskCount(projectId: Long): Int { ensureCaches(); return cachedProjectTotals[projectId] ?: 0 }
 
-    fun sortedProjects(): List<Project> = data.projects
-        .filter { !it.archived }
-        .sortedWith(compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder })
+    fun sortedProjects(): List<Project> { ensureCaches(); return cachedSortedProjects }
 
     // ── 任务写 ─────────────────────────────────────────────
 
@@ -214,6 +320,12 @@ class OrbitRepository(
             priority = draft.priority.coerceIn(0, 5),
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
+            startDate = draft.startDate,
+            durationMinutes = draft.durationMinutes,
+            percentDone = draft.percentDone.coerceIn(0, 100),
+            repeatDays = draft.repeatDays,
+            repeatWeekdays = draft.repeatWeekdays,
+            repeatFromDone = draft.repeatFromDone,
             myDayDate = if (draft.myDay) today else null,
             labelIds = draft.labelIds,
             subtasks = subtasks,
@@ -230,6 +342,22 @@ class OrbitRepository(
             )
         }
         return taskId
+    }
+
+    /** 批量写：一次 mutation 落全部选中任务（撤销为单次快照回滚）。 */
+    fun batchUpdate(ids: Collection<Long>, block: (Task) -> Task) {
+        if (ids.isEmpty()) return
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id in ids) block(task).copy(updatedAt = today) else task
+            })
+        }
+    }
+
+    /** 批量顺延到指定日：保留时刻，清掉逾期状态。 */
+    fun batchPostpone(ids: Collection<Long>, toDay: Int) {
+        batchUpdate(ids) { it.copy(dueDate = toDay) }
     }
 
     fun updateTask(id: Long, activityDetail: String? = null, block: (Task) -> Task) {
@@ -286,9 +414,12 @@ class OrbitRepository(
             activities = task.activities + Activity(now, "done", "完成了任务", now),
         )
         var nextId = data.nextId
-        val spawned = if (task.repeatDays > 0) {
-            val base = if (task.repeatFromDone) today else (task.dueDate ?: today)
-            val nextDue = base + task.repeatDays
+        val nextDue = nextRepeatDue(
+            base = if (task.repeatFromDone) today else (task.dueDate ?: today),
+            repeatDays = task.repeatDays,
+            repeatWeekdays = task.repeatWeekdays,
+        )
+        val spawned = if (nextDue != null) {
             val id2 = nextId++
             completed.copy(
                 id = id2,
@@ -432,21 +563,42 @@ class OrbitRepository(
 
     // ── 子任务 / 评论 / 提醒 ───────────────────────────────
 
-    fun addSubtask(taskId: Long, title: String) {
+    fun addSubtask(taskId: Long, title: String, parentId: Long? = null) {
         if (title.isBlank()) return
         var next = data.nextId
         val id = next++
         mutate { d ->
             d.copy(
                 tasks = d.tasks.map {
-                    if (it.id == taskId) it.copy(
-                        subtasks = it.subtasks + Subtask(id, title.trim(), position = it.subtasks.size),
-                        percentDone = percentOf(it.subtasks + Subtask(id, title.trim())),
-                    ) else it
+                    if (it.id == taskId) {
+                        val added = Subtask(id, title.trim(), position = it.subtasks.size, parentId = parentId)
+                        it.copy(
+                            subtasks = it.subtasks + added,
+                            percentDone = percentOf(it.subtasks + added),
+                        )
+                    } else it
                 },
                 nextId = next,
             )
         }
+    }
+
+    /** 子任务提到顶层（清除 parentId，保留顺序）。 */
+    fun liftSubtask(taskId: Long, subtaskId: Long) {
+        updateTask(taskId) { task ->
+            task.copy(subtasks = task.subtasks.map { if (it.id == subtaskId) it.copy(parentId = null) else it })
+        }
+    }
+
+    /** 子任务转为独立任务：新建同标题任务并把该子任务摘出（其子级提升为顶层）。 */
+    fun promoteSubtask(taskId: Long, subtaskId: Long): Long? {
+        val target = task(taskId) ?: return null
+        val subtask = target.subtasks.firstOrNull { it.id == subtaskId } ?: return null
+        val newId = createTask(TaskDraft(title = subtask.title, projectId = target.projectId, dueDate = target.dueDate))
+        updateTask(taskId) { task ->
+            task.copy(subtasks = task.subtasks.filterNot { it.id == subtaskId }.map { if (it.parentId == subtaskId) it.copy(parentId = null) else it })
+        }
+        return newId
     }
 
     fun toggleSubtask(taskId: Long, subtaskId: Long) {
@@ -466,7 +618,13 @@ class OrbitRepository(
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task
                 else {
-                    val subs = task.subtasks.filterNot { it.id == subtaskId }
+                    // 级联删除子树（Flutter 删除确认会提示「其下 N 个子任务一并删除」）。
+                    val toRemove = mutableSetOf(subtaskId)
+                    var grown = true
+                    while (grown) {
+                        grown = task.subtasks.any { it.parentId in toRemove && toRemove.add(it.id) }
+                    }
+                    val subs = task.subtasks.filterNot { it.id in toRemove }
                     task.copy(subtasks = subs, percentDone = percentOf(subs))
                 }
             })
@@ -528,6 +686,7 @@ class OrbitRepository(
     fun createProject(title: String, hexColor: String, parentId: Long? = null): Long {
         var next = data.nextId
         val id = next++
+        val today = todayLocal().epochDay()
         val project = Project(
             id = id,
             uuid = "project-$id-${Clock.System.now().toEpochMilliseconds()}",
@@ -535,13 +694,19 @@ class OrbitRepository(
             hexColor = hexColor,
             sortOrder = (data.projects.maxOfOrNull { it.sortOrder } ?: -1) + 1,
             parentId = parentId,
+            updatedAt = today,
         )
         mutate { it.copy(projects = it.projects + project, nextId = next) }
         return id
     }
 
     fun updateProject(id: Long, block: (Project) -> Project) {
-        mutate { d -> d.copy(projects = d.projects.map { if (it.id == id) block(it) else it }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(projects = d.projects.map {
+                if (it.id == id) block(it).copy(updatedAt = today) else it
+            })
+        }
     }
 
     fun archiveProject(id: Long) = updateProject(id) { it.copy(archived = true) }
@@ -642,6 +807,15 @@ class OrbitRepository(
         mutate { it.copy(settings = block(it.settings)) }
     }
 
+    /** 快速添加工具栏/更多两段档位（本机偏好；解析容错见 [QuickActions.read]）。 */
+    fun quickActions(): Pair<List<QuickActionId>, List<QuickActionId>> =
+        QuickActions.read(settings.quickActionsEnabled, settings.quickActionsHidden)
+
+    fun setQuickActions(enabled: List<QuickActionId>, hidden: List<QuickActionId>) {
+        val (on, off) = QuickActions.encode(enabled, hidden)
+        updateSettings { it.copy(quickActionsEnabled = on, quickActionsHidden = off) }
+    }
+
     data class SearchResult(
         val tasks: List<Task>,
         val projects: List<Project>,
@@ -664,7 +838,17 @@ class OrbitRepository(
 
     // ── 附件 ──────────────────────────────────────────────
 
-    fun addAttachment(taskId: Long, fileName: String, mimeType: String, dataBase64: String) {
+    /**
+     * 添加附件。整库 JSON + base64 内嵌的口径下必须有硬上限：单任务 20 个 /
+     * 25MB（Flutter 为 20 个 / 50MB，但 Flutter 附件在独立文件表，不复制整库）。
+     * 超限返回 false，由调用方给出可读提示。
+     */
+    fun addAttachment(taskId: Long, fileName: String, mimeType: String, dataBase64: String): Boolean {
+        val target = task(taskId) ?: return false
+        val incoming = (dataBase64.length * 3L) / 4L
+        if (!AttachmentLimits.canAdd(target.attachments.size, target.attachments.sumOf { it.size }, incoming)) {
+            return false
+        }
         var next = data.nextId
         val id = next++
         val now = Clock.System.now().toEpochMilliseconds()
@@ -687,6 +871,7 @@ class OrbitRepository(
                 nextId = next,
             )
         }
+        return true
     }
 
     fun deleteAttachment(taskId: Long, attachmentId: Long) {
@@ -745,7 +930,44 @@ class OrbitRepository(
             })
         }
         val title = task(taskId)?.title ?: "任务提醒"
+        logNotification("snooze", taskId, title)
         ReminderPlatform.schedule(ReminderSchedule(reminderId, taskId, at, title, "提醒时间到"))
+    }
+
+    // ── 通知历史（本地轨迹，不进云同步） ──────────────────
+
+    /** 追加一条通知轨迹；保留最近 [NOTIFICATION_LOG_LIMIT] 条防无界增长。 */
+    fun logNotification(
+        kind: String,
+        taskId: Long,
+        taskTitle: String,
+        at: Long = Clock.System.now().toEpochMilliseconds(),
+    ) {
+        var next = data.nextId
+        val entry = cn.wait.orbit.cmp.data.model.NotificationLogEntry(next++, kind, taskId, taskTitle, at)
+        mutate {
+            it.copy(
+                notificationLog = (listOf(entry) + it.notificationLog).take(NOTIFICATION_LOG_LIMIT),
+                nextId = next,
+            )
+        }
+    }
+
+    /** 通知历史（倒序）；kind 为 null 表示全部。 */
+    fun notificationLog(kind: String?, limit: Int): List<cn.wait.orbit.cmp.data.model.NotificationLogEntry> =
+        data.notificationLog
+            .asSequence()
+            .filter { kind == null || it.kind == kind }
+            .sortedByDescending { it.createdAt }
+            .take(limit.coerceIn(1, 200))
+            .toList()
+
+    fun notificationLogCount(): Int = data.notificationLog.size
+
+    fun clearNotificationLog(): Int {
+        val count = data.notificationLog.size
+        if (count > 0) mutate { it.copy(notificationLog = emptyList()) }
+        return count
     }
 
     // ── 保存筛选器 ────────────────────────────────────────
@@ -777,6 +999,24 @@ class OrbitRepository(
     // ── 导入 / 导出 / 备份 ────────────────────────────────
 
     fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
+
+    /**
+     * 自动备份载荷：本机加密开启时输出与主库同格式的加密信封
+     * （主密码可解密），否则返回 null 由调用方回退明文 JSON。
+     */
+    fun exportEncryptedJson(): String? {
+        val key = secretKey ?: return null
+        val currentSalt = salt ?: return null
+        val cipher = OrbitCrypto.encrypt(key, exportJson().encodeToByteArray())
+        return EncryptedPayload.encode(currentSalt, iterations, cipher)
+    }
+
+    /** 云同步载荷：剥离本机通知轨迹与冲突留档（两者都不进同步白名单）。 */
+    fun exportSyncJson(): String =
+        json.encodeToString(
+            OrbitData.serializer(),
+            data.copy(notificationLog = emptyList(), syncConflicts = emptyList()),
+        )
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
     fun importJson(text: String): Int {
@@ -943,29 +1183,184 @@ class OrbitRepository(
 
     /**
      * 云同步合并：按 uuid 并集、较新 updatedAt 胜出；删除墓碑保留。
+     *
+     * baselineDay 非空时（上次同步的本地日）记录「双方都在 baseline 之后
+     * 修改过」的真并发冲突，供冲突记录页恢复败方版本；删除/复活裁决不留档。
      * settings 保留本机（凭据/外观不跨设备覆盖）。
      */
-    fun mergeFromRemote(remote: OrbitData) {
-        fun <T> merge(local: List<T>, remoteList: List<T>, key: (T) -> String, stamp: (T) -> Int): List<T> {
+    fun mergeFromRemote(remote: OrbitData, baselineDay: Int? = null) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        var next = maxOf(data.nextId, remote.nextId)
+        val recorded = mutableListOf<SyncConflict>()
+
+        fun <T> merge(
+            table: String,
+            localList: List<T>,
+            remoteList: List<T>,
+            key: (T) -> String,
+            stamp: (T) -> Int,
+            deleted: (T) -> Boolean,
+            title: (T) -> String,
+            encode: (T) -> String,
+        ): List<T> {
             val map = LinkedHashMap<String, T>()
-            local.forEach { map[key(it)] = it }
-            remoteList.forEach { r ->
-                val current = map[key(r)]
-                if (current == null || stamp(r) >= stamp(current)) map[key(r)] = r
+            localList.forEach { map[key(it)] = it }
+            remoteList.forEach { incoming ->
+                val current = map[key(incoming)]
+                if (current == null) {
+                    map[key(incoming)] = incoming
+                    return@forEach
+                }
+                val localStamp = stamp(current)
+                val remoteStamp = stamp(incoming)
+                val remoteWins = remoteStamp >= localStamp
+                val winner = if (remoteWins) incoming else current
+                val loser = if (remoteWins) current else incoming
+                val needsRecord = baselineDay != null && !deleted(current) && !deleted(incoming) &&
+                    localStamp > baselineDay && remoteStamp > baselineDay && localStamp != remoteStamp
+                if (needsRecord &&
+                    data.syncConflicts.none {
+                        it.resolution == "unresolved" && it.tableName == table && it.recordUuid == key(current) &&
+                            it.loserUpdatedAt == minOf(localStamp, remoteStamp) &&
+                            it.winnerUpdatedAt == maxOf(localStamp, remoteStamp)
+                    } &&
+                    recorded.none { it.tableName == table && it.recordUuid == key(current) }
+                ) {
+                    recorded += SyncConflict(
+                        id = next++,
+                        tableName = table,
+                        recordUuid = key(current),
+                        recordTitle = title(winner).take(80),
+                        decision = "lww",
+                        loserSide = if (remoteWins) "local" else "remote",
+                        winnerSide = if (remoteWins) "remote" else "local",
+                        loserPayload = encode(loser),
+                        winnerPayload = encode(winner),
+                        loserUpdatedAt = minOf(localStamp, remoteStamp),
+                        winnerUpdatedAt = maxOf(localStamp, remoteStamp),
+                        createdAt = now,
+                    )
+                }
+                map[key(incoming)] = winner
             }
             return map.values.toList()
         }
-        val mergedTasks = merge(data.tasks, remote.tasks, { it.uuid }, { it.updatedAt })
-        val mergedProjects = merge(data.projects, remote.projects, { it.uuid }, { 0 })
+
+        val mergedTasks = merge(
+            table = "task",
+            localList = data.tasks,
+            remoteList = remote.tasks,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { it.deletedAt != null },
+            title = { it.title },
+            // 冲突留档剥离附件二进制：base64 整任务复制会在 500 条上限下吃光内存，
+            // 恢复败方时保留本机当前附件（Flutter 的附件在独立表，同样不随版本回滚）。
+            encode = { json.encodeToString(Task.serializer(), it.copy(attachments = emptyList())) },
+        )
+        val mergedProjects = merge(
+            table = "project",
+            localList = data.projects,
+            remoteList = remote.projects,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.title },
+            encode = { json.encodeToString(Project.serializer(), it) },
+        )
         val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id }).maxOrNull() ?: 0L
         data = data.copy(
             tasks = mergedTasks,
             projects = mergedProjects,
             labels = if (remote.labels.isNotEmpty()) remote.labels else data.labels,
             savedFilters = if (remote.savedFilters.isNotEmpty()) remote.savedFilters else data.savedFilters,
-            nextId = maxOf(data.nextId, remote.nextId, maxId + 1),
+            syncConflicts = (recorded + data.syncConflicts).take(CONFLICT_LIMIT),
+            nextId = maxOf(next, maxId + 1),
         )
         persist()
+    }
+
+    // ── 同步冲突记录（本地留档，不进云同步） ─────────────
+
+    fun listConflicts(resolution: String?, limit: Int = 200): List<SyncConflict> =
+        data.syncConflicts.asSequence()
+            .filter { resolution == null || it.resolution == resolution }
+            .sortedByDescending { it.createdAt }
+            .take(limit.coerceIn(1, CONFLICT_LIMIT))
+            .toList()
+
+    fun countConflicts(resolution: String?): Int =
+        data.syncConflicts.count { resolution == null || it.resolution == resolution }
+
+    /** 恢复败方整体版本（跳过 id/uuid/created/deleted 元字段），version/updatedAt 前进。 */
+    fun restoreConflict(id: Long, now: Long = Clock.System.now().toEpochMilliseconds()): Boolean {
+        val conflict = data.syncConflicts.firstOrNull { it.id == id && it.resolution == "unresolved" } ?: return false
+        val today = todayLocal().epochDay()
+        when (conflict.tableName) {
+            "task" -> {
+                val local = data.tasks.firstOrNull { it.uuid == conflict.recordUuid } ?: return false
+                val loser = runCatching {
+                    json.decodeFromString(Task.serializer(), conflict.loserPayload)
+                }.getOrNull() ?: return false
+                val restored = loser.copy(
+                    id = local.id,
+                    uuid = local.uuid,
+                    createdAt = local.createdAt,
+                    deletedAt = local.deletedAt,
+                    updatedAt = today,
+                )
+                mutate { d ->
+                    d.copy(
+                        tasks = d.tasks.map { if (it.id == local.id) restored else it },
+                        syncConflicts = d.syncConflicts.map {
+                            if (it.id == id) it.copy(resolution = "restored", resolvedAt = now) else it
+                        },
+                    )
+                }
+            }
+            "project" -> {
+                val local = data.projects.firstOrNull { it.uuid == conflict.recordUuid } ?: return false
+                val loser = runCatching {
+                    json.decodeFromString(Project.serializer(), conflict.loserPayload)
+                }.getOrNull() ?: return false
+                val restored = loser.copy(
+                    id = local.id,
+                    uuid = local.uuid,
+                    sortOrder = local.sortOrder,
+                    updatedAt = today,
+                )
+                mutate { d ->
+                    d.copy(
+                        projects = d.projects.map { if (it.id == local.id) restored else it },
+                        syncConflicts = d.syncConflicts.map {
+                            if (it.id == id) it.copy(resolution = "restored", resolvedAt = now) else it
+                        },
+                    )
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    fun dismissConflict(id: Long, now: Long = Clock.System.now().toEpochMilliseconds()): Boolean {
+        if (data.syncConflicts.none { it.id == id && it.resolution == "unresolved" }) return false
+        mutate { d ->
+            d.copy(syncConflicts = d.syncConflicts.map {
+                if (it.id == id) it.copy(resolution = "dismissed", resolvedAt = now) else it
+            })
+        }
+        return true
+    }
+
+    fun clearConflicts(resolution: String? = null): Int {
+        val count = countConflicts(resolution)
+        if (count > 0) {
+            mutate { d ->
+                d.copy(syncConflicts = d.syncConflicts.filterNot { resolution == null || it.resolution == resolution })
+            }
+        }
+        return count
     }
 
     // ── 节假日缓存 ────────────────────────────────────────
@@ -975,6 +1370,11 @@ class OrbitRepository(
 
     fun holidayYears(): List<Int> =
         data.holidays.mapNotNull { it.date.take(4).toIntOrNull() }.distinct().sorted()
+
+    /** 清空节假日缓存（内置 2025-2026 会继续兜底，联网缓存可重新拉取）。 */
+    fun clearHolidays() {
+        mutate { it.copy(holidays = emptyList()) }
+    }
 
     fun saveHolidays(entries: List<cn.wait.orbit.cmp.data.model.HolidayEntry>) {
         if (entries.isEmpty()) return
@@ -990,8 +1390,17 @@ class OrbitRepository(
     }
 
     companion object {
+        /** 通知轨迹本地上限（超出丢弃最旧）。 */
+        const val NOTIFICATION_LOG_LIMIT = 500
+
+        /** 同步冲突留档上限（超出丢弃最旧）。 */
+        const val CONFLICT_LIMIT = 500
+
         /** 不构造仓库即可判断磁盘是否加密（启动门控用）。 */
         fun isEncrypted(storage: OrbitStorage): Boolean =
-            EncryptedPayload.isEncrypted(runCatching { storage.read() }.getOrNull())
+            isEncrypted(runCatching { storage.read() }.getOrNull())
+
+        /** 已持有原文时直接判断，避免启动门控重复整库读取。 */
+        fun isEncrypted(raw: String?): Boolean = EncryptedPayload.isEncrypted(raw)
     }
 }

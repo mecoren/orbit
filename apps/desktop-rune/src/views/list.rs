@@ -356,6 +356,8 @@ fn column_header(p: &Palette) -> El {
 
 fn list_body(s: &State, p: &Palette) -> El {
     let p = *p;
+    // 帧级时钟：可见行共用一次当前毫秒（截止文案已按快照预计算）。
+    let now = logic::now_ms();
     let rows = col()
         .key("list-rows")
         .w_full()
@@ -365,7 +367,7 @@ fn list_body(s: &State, p: &Palette) -> El {
             s.rows.len(),
             ROW_HEIGHT,
             |s: &State, i| row_key(s, i),
-            move |s: &State, i| build_row(s, i, &p),
+            move |s: &State, i| build_row(s, i, &p, now),
         )
         // 行表未变时跳过全行 key 重算（50k 下每次 view 提交省 5 万次 format）。
         .virtual_rows_version(s.rows_gen)
@@ -461,7 +463,7 @@ fn row_key<'a>(s: &'a State, i: usize) -> Cow<'a, str> {
     }
 }
 
-fn build_row(s: &State, i: usize, p: &Palette) -> El {
+fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
     match &s.rows[i] {
         ListRow::Header {
             key,
@@ -469,7 +471,7 @@ fn build_row(s: &State, i: usize, p: &Palette) -> El {
             count,
             kind,
         } => header_row(p, key, title, *count, *kind),
-        ListRow::Task(idx) => task_row(s, *idx, p),
+        ListRow::Task(idx) => task_row(s, *idx, p, now),
     }
 }
 
@@ -535,12 +537,12 @@ fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKin
     head
 }
 
-fn task_row(s: &State, idx: usize, p: &Palette) -> El {
+fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let task = &s.task_refs[idx];
     let id = task.id;
     let done = task.done;
-    let today = logic::local_today_zero();
-    let (due_text, overdue) = logic::due_label(task.due, today, logic::now_ms());
+    let due_text = &*task.due_text;
+    let overdue = task.due.is_some_and(|due| due < now);
     let title_color = if done { p.faint } else { p.ink };
     let selected = s.selected == Some(id);
 
@@ -757,7 +759,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
             ),
     );
 
-    let my_day = task.my_day == Some(today);
+    let my_day = task.my_day_today;
     r = r.child(
         row()
             .key("row-actions")

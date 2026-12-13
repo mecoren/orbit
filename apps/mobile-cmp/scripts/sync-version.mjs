@@ -17,6 +17,7 @@ const versionCode = buildMatch ? Number(buildMatch[1]) : 1;
 
 const androidPath = join(appRoot, 'androidApp/build.gradle.kts');
 const desktopPath = join(appRoot, 'desktopApp/build.gradle.kts');
+const buildInfoPath = join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/BuildInfo.kt');
 const androidSource = readFileSync(androidPath, 'utf8');
 const desktopSource = readFileSync(desktopPath, 'utf8');
 
@@ -25,9 +26,18 @@ const nextAndroid = androidSource
   .replace(/versionName = "[^"]*"/, `versionName = "${version}"`);
 const nextDesktop = desktopSource
   .replace(/packageVersion = "[^"]*"/, `packageVersion = "${version}"`);
+const buildInfoSource = `// 构建期版本常量：由 scripts/sync-version.mjs 从 apps/desktop/package.json 生成，勿手改。
+package cn.wait.orbit.cmp
+
+object BuildInfo {
+    const val VERSION = "${version}"
+    const val VERSION_CODE = ${versionCode}
+}
+`;
 
 if (check) {
-  const ok = nextAndroid === androidSource && nextDesktop === desktopSource;
+  const currentBuildInfo = readFileSync(buildInfoPath, 'utf8');
+  const ok = nextAndroid === androidSource && nextDesktop === desktopSource && currentBuildInfo === buildInfoSource;
   console.log(ok
     ? `VERSION_SYNC_OK ${version} (${versionCode})`
     : `VERSION_SYNC_FAIL 期望 ${version} (${versionCode})；运行 node scripts/sync-version.mjs 修复`);
@@ -36,4 +46,5 @@ if (check) {
 
 writeFileSync(androidPath, nextAndroid);
 writeFileSync(desktopPath, nextDesktop);
-console.log(`VERSION_SYNC_OK ${version} (${versionCode}) → androidApp / desktopApp`);
+writeFileSync(buildInfoPath, buildInfoSource);
+console.log(`VERSION_SYNC_OK ${version} (${versionCode}) → androidApp / desktopApp / BuildInfo`);

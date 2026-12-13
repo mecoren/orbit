@@ -201,7 +201,17 @@ fn properties(
     let project_name = project
         .map(|p| p.title.clone())
         .unwrap_or_else(|| "未分组".to_string());
-    let repeat = logic::repeat_label(task.repeat_mode, task.repeat_weekdays);
+    let repeat = logic::RepeatDraft::from_columns(
+        task.repeat_mode,
+        task.repeat_after,
+        task.repeat_weekdays,
+        task.repeat_end_type,
+        task.repeat_end_param,
+        task.repeat_from_done,
+        task.repeat_month_mode,
+        task.repeat_nth_week,
+    )
+    .summary();
     let status_text = match task.status.as_str() {
         "doing" => "进行中",
         "done" => "已完成",
@@ -404,7 +414,7 @@ fn properties(
             p,
             &icons::REPEAT,
             "重复",
-            repeat,
+            &repeat,
             if task.repeat_mode > 0 {
                 p.accent
             } else {
@@ -430,21 +440,30 @@ fn properties(
         box_ = box_.child(list);
     }
     if s.detail_repeat_open {
-        box_ = box_.child(repeat_editor(s, p, kit));
+        box_ = box_.child(repeat_editor(s, p, kit, "", "detail-repeat-editor"));
     }
     box_
 }
 
 /// 结构化重复编辑器：6 档模式 + 间隔 + 每周星期选择。
-fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
+///
+/// `prefix` 给键加前缀（详情为空保持既有键；新建抽屉传 `create-` 避免同屏重键），
+/// `editor_key` 是容器键。两个入口共用同一套草稿字段与 [`State::save_repeat_draft`]。
+pub fn repeat_editor(
+    s: &State,
+    p: &Palette,
+    kit: &rune_kit::Kit,
+    prefix: &str,
+    editor_key: &str,
+) -> El {
     let mode = s.repeat_draft_mode.clamp(0, 5);
     let modes = ["无", "每天", "每周", "工作日", "每月", "每年"];
-    let mut segment = row().key("repeat-mode").w_full().gap(2.0);
+    let mut segment = row().key(format!("{prefix}repeat-mode")).w_full().gap(2.0);
     for (index, label) in modes.iter().enumerate() {
         let value = index as i32;
         let active = mode == value;
         segment = segment.child(
-            el().key(format!("repeat-mode-{index}"))
+            el().key(format!("{prefix}repeat-mode-{index}"))
                 .role("button")
                 .label(format!("重复{label}"))
                 .checked(active)
@@ -464,20 +483,23 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
         );
     }
     let mut editor = col()
-        .key("detail-repeat-editor")
+        .key(editor_key.to_string())
         .w_full()
         .gap(SPACE_SM)
         .pt(SPACE_SM)
         .child(segment);
     if mode == 2 || mode == 3 || (mode == 4 && s.repeat_draft_month_mode == 1) {
-        let mut weekdays = row().key("repeat-weekdays").w_full().gap(2.0);
+        let mut weekdays = row()
+            .key(format!("{prefix}repeat-weekdays"))
+            .w_full()
+            .gap(2.0);
         for (bit, label) in ["一", "二", "三", "四", "五", "六", "日"]
             .iter()
             .enumerate()
         {
             let active = s.repeat_draft_weekdays & (1 << bit) != 0;
             weekdays = weekdays.child(
-                el().key(format!("repeat-weekday-{bit}"))
+                el().key(format!("{prefix}repeat-weekday-{bit}"))
                     .role("button")
                     .label(format!("周{label}"))
                     .checked(active)
@@ -509,7 +531,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                 )
                 .child(widgets::segmented(
                     p,
-                    "repeat-month-mode",
+                    format!("{prefix}repeat-month-mode"),
                     &["按日号", "按第 N 个周X"],
                     s.repeat_draft_month_mode as usize,
                     |s: &mut State, index| s.set_repeat_month_mode(index as i32),
@@ -529,7 +551,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                     )
                     .child(widgets::segmented(
                         p,
-                        "repeat-nth",
+                        format!("{prefix}repeat-nth"),
                         &["一", "二", "三", "四", "五", "最后"],
                         nth_index,
                         |s: &mut State, index| s.set_repeat_nth_week(index as i32 + 1),
@@ -548,18 +570,24 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                             .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.muted),
                     )
-                    .child(small_action(p, "repeat-minus", "−", |s: &mut State| {
-                        s.adjust_repeat_after(-1)
-                    }))
+                    .child(small_action(
+                        p,
+                        format!("{prefix}repeat-minus"),
+                        "−",
+                        |s: &mut State| s.adjust_repeat_after(-1),
+                    ))
                     .child(
                         text(s.repeat_draft_after.to_string())
                             .font(theme::style(theme::TEXT_SMALL))
                             .color(p.ink)
                             .w(28.0),
                     )
-                    .child(small_action(p, "repeat-plus", "＋", |s: &mut State| {
-                        s.adjust_repeat_after(1)
-                    }))
+                    .child(small_action(
+                        p,
+                        format!("{prefix}repeat-plus"),
+                        "＋",
+                        |s: &mut State| s.adjust_repeat_after(1),
+                    ))
                     .child(
                         text(match mode {
                             1 => "天",
@@ -575,7 +603,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
             .child({
                 let active = s.repeat_draft_from_done;
                 row().gap(SPACE_SM).center_y().child(
-                    el().key("repeat-from-done")
+                    el().key(format!("{prefix}repeat-from-done"))
                         .role("button")
                         .label("按完成日推进")
                         .checked(active)
@@ -597,7 +625,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
             })
             .child(
                 row()
-                    .key("repeat-end")
+                    .key(format!("{prefix}repeat-end"))
                     .gap(SPACE_SM)
                     .center_y()
                     .child(
@@ -607,7 +635,7 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                     )
                     .child(widgets::segmented(
                         p,
-                        "repeat-end-type",
+                        format!("{prefix}repeat-end-type"),
                         &["永不", "按日期", "按次数"],
                         s.repeat_draft_end_type.clamp(0, 2) as usize,
                         |s: &mut State, index| s.set_repeat_end_type(index as i32),
@@ -636,18 +664,24 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                                 .font(theme::style(theme::TEXT_CAPTION))
                                 .color(p.muted),
                         )
-                        .child(small_action(p, "repeat-end-minus", "−", |s| {
-                            s.adjust_repeat_end_param(-1)
-                        }))
+                        .child(small_action(
+                            p,
+                            format!("{prefix}repeat-end-minus"),
+                            "−",
+                            |s| s.adjust_repeat_end_param(-1),
+                        ))
                         .child(
                             text(s.repeat_draft_end_param.max(1).to_string())
                                 .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.ink)
                                 .w(28.0),
                         )
-                        .child(small_action(p, "repeat-end-plus", "＋", |s| {
-                            s.adjust_repeat_end_param(1)
-                        }))
+                        .child(small_action(
+                            p,
+                            format!("{prefix}repeat-end-plus"),
+                            "＋",
+                            |s| s.adjust_repeat_end_param(1),
+                        ))
                         .child(
                             text("次")
                                 .font(theme::style(theme::TEXT_CAPTION))
@@ -661,13 +695,18 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
             row()
                 .gap(SPACE_SM)
                 .justify_end()
-                .child(small_action(p, "repeat-off", "清除", |s: &mut State| {
-                    s.set_repeat_draft_mode(0);
-                    s.save_repeat_draft();
-                }))
                 .child(small_action(
                     p,
-                    "repeat-save",
+                    format!("{prefix}repeat-off"),
+                    "清除",
+                    |s: &mut State| {
+                        s.set_repeat_draft_mode(0);
+                        s.save_repeat_draft();
+                    },
+                ))
+                .child(small_action(
+                    p,
+                    format!("{prefix}repeat-save"),
                     "保存重复",
                     |s: &mut State| s.save_repeat_draft(),
                 )),
@@ -675,9 +714,9 @@ fn repeat_editor(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
     } else {
         editor = editor.child(row().justify_end().child(small_action(
             p,
-            "repeat-clear",
+            format!("{prefix}repeat-clear"),
             "关闭",
-            |s| s.detail_repeat_open = false,
+            |s| s.close_repeat_editor(),
         )));
     }
     editor
@@ -1468,45 +1507,64 @@ fn attachments_section(s: &State, p: &Palette) -> El {
                     .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
             })
             .unwrap_or_else(|| icon(&icons::PAPERCLIP, ICON_XS).color(p.muted));
-        list = list.child(
-            row()
-                .key(format!("detail-attachment-{link_id}"))
-                .w_full()
-                .h(28.0)
-                .px(SPACE_SM)
-                .gap(SPACE_SM)
-                .center_y()
-                .radius(RADIUS)
-                .hover(p.hover)
-                .on_press(move |s: &mut State| {
-                    if is_image && s.attachment_thumbs.contains_key(&hash) {
-                        s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
-                    } else {
-                        s.open_attachment(hash.clone(), name.clone());
-                    }
-                })
-                .child(leading)
-                .child(
-                    text(item.original_name.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink)
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .child(
-                    text(format_bytes(item.size_bytes))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(widgets::icon_button_small(
-                    p,
-                    format!("attachment-del-{link_id}"),
-                    &icons::X,
-                    "移除附件",
-                    false,
-                    move |s: &mut State| s.remove_attachment(link_id),
-                )),
-        );
+        let mut entry = row()
+            .key(format!("detail-attachment-{link_id}"))
+            .w_full()
+            .h(28.0)
+            .px(SPACE_SM)
+            .gap(SPACE_SM)
+            .center_y()
+            .radius(RADIUS)
+            .hover(p.hover)
+            .on_press(move |s: &mut State| {
+                if is_image && s.attachment_thumbs.contains_key(&hash) {
+                    s.open_attachment_preview(preview_hash.clone(), preview_name.clone());
+                } else {
+                    s.open_attachment(hash.clone(), name.clone());
+                }
+            })
+            .child(leading)
+            .child(
+                text(item.original_name.clone())
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.ink)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(
+                text(format_bytes(item.size_bytes))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            );
+        // 未缓存（云端未落地）的附件行给「立即同步」入口（GPUI 同语义）。
+        if item.is_local_cached == 0 {
+            entry = entry.child(
+                el().key(format!("attachment-sync-{link_id}"))
+                    .role("button")
+                    .label("立即同步")
+                    .help("立即从云端拉取该附件")
+                    .h(20.0)
+                    .px(SPACE_XS)
+                    .center()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .on_press(|s: &mut State| s.run_sync_now())
+                    .child(
+                        text("立即同步")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.accent),
+                    ),
+            );
+        }
+        entry = entry.child(widgets::icon_button_small(
+            p,
+            format!("attachment-del-{link_id}"),
+            &icons::X,
+            "移除附件",
+            false,
+            move |s: &mut State| s.remove_attachment(link_id),
+        ));
+        list = list.child(entry);
     }
     if attachments.is_empty() {
         list = list.child(
@@ -1630,27 +1688,40 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
     let now = chrono::Local::now().timestamp_millis();
     let mut list = col().key("detail-activity").w_full().gap(2.0);
     let rows = data.map(|d| d.activity.as_slice()).unwrap_or(&[]);
-    for item in rows.iter().take(10) {
-        list = list.child(
-            row()
-                .key(format!("activity-{}", item.id))
-                .w_full()
-                .h(22.0)
-                .gap(SPACE_SM)
-                .center_y()
-                .child(
-                    text(activity_label(&item.action))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.muted)
-                        .w(72.0),
-                )
-                .child(
-                    text(logic::format_relative(item.created_at, now))
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint)
-                        .grow(1.0),
-                ),
-        );
+    for item in rows {
+        let changes = logic::activity_changes(&item.detail);
+        let mut entry = col()
+            .key(format!("activity-{}", item.id))
+            .w_full()
+            .gap(1.0)
+            .py(SPACE_XXS)
+            .child(
+                row()
+                    .w_full()
+                    .h(20.0)
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(
+                        text(activity_label(&item.action))
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(p.muted)
+                            .grow(1.0),
+                    )
+                    .child(
+                        text(logic::format_relative(item.created_at, now))
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.faint),
+                    ),
+            );
+        if let Some(summary) = changes {
+            entry = entry.child(
+                text(summary)
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint)
+                    .truncate(),
+            );
+        }
+        list = list.child(entry);
     }
     if rows.is_empty() {
         list = list.child(
@@ -1743,11 +1814,11 @@ fn prop_row(
 
 fn small_action(
     p: &Palette,
-    key: &'static str,
+    key: impl Into<String>,
     label: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label)
         .h(24.0)

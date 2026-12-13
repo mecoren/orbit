@@ -39,6 +39,7 @@ enum class OrbitIconName {
     plus,
     repeat,
     search,
+    send,
     settings,
     squareCheck,
     star,
@@ -215,6 +216,10 @@ internal val OrbitIconPaths: Map<OrbitIconName, List<String>> = mapOf(
     OrbitIconName.search to listOf(
         "m21 21-4.34-4.34",
         "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0",
+    ),
+    OrbitIconName.send to listOf(
+        "m22 2-7 20-4-9-9-4Z",
+        "M22 2 11 13",
     ),
     OrbitIconName.settings to listOf(
         "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",

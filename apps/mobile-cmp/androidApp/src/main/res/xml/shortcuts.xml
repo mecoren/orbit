@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动器长按快捷方式：原生只声明动作 id，语义与落点在共享层 PendingNavigation。 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="new_task"
+        android:shortcutLongLabel="@string/shortcut_new_task_long"
+        android:shortcutShortLabel="@string/shortcut_new_task_short">
+        <intent
+            android:action="cn.wait.orbit.cmp.action.SHORTCUT"
+            android:targetClass="cn.wait.orbit.cmp.MainActivity"
+            android:targetPackage="cn.wait.orbit.cmp">
+            <extra android:name="orbit_shortcut" android:value="new_task" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="today"
+        android:shortcutLongLabel="@string/shortcut_today_long"
+        android:shortcutShortLabel="@string/shortcut_today_short">
+        <intent
+            android:action="cn.wait.orbit.cmp.action.SHORTCUT"
+            android:targetClass="cn.wait.orbit.cmp.MainActivity"
+            android:targetPackage="cn.wait.orbit.cmp">
+            <extra android:name="orbit_shortcut" android:value="today" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="search"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutShortLabel="@string/shortcut_search_short">
+        <intent
+            android:action="cn.wait.orbit.cmp.action.SHORTCUT"
+            android:targetClass="cn.wait.orbit.cmp.MainActivity"
+            android:targetPackage="cn.wait.orbit.cmp">
+            <extra android:name="orbit_shortcut" android:value="search" />
+        </intent>
+    </shortcut>
+</shortcuts>

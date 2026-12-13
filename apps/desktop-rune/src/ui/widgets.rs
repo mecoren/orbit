@@ -142,15 +142,22 @@ pub fn icon_button_small<S: 'static>(
 
 /// 标题栏工具钮（Argus `tool_face`）：32×32、1px 描边、`control` 底、底缘 1px
 /// `control_edge`；hover `control_hover`、选中仅图标转强调色。
-pub fn toolbar_icon_button<S: 'static>(
+pub fn toolbar_icon_button(
     p: &Palette,
-    key: impl Into<String>,
+    key: &'static str,
     ic: &'static Icon,
     name: &'static str,
     active: bool,
-    on_press: impl Fn(&mut S) + 'static,
+    pose: Option<crate::icon_motion::Pose>,
+    on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
-    el().key(key.into())
+    // 指针进入播一次 Argus 同款图标动作；rest 时按原样绘制（不建变换层）。
+    let glyph = icon(ic, ICON_MD).color(if active { p.accent } else { p.ink });
+    let glyph = match pose {
+        Some(pose) => glyph.transform_matrix(pose.matrix()),
+        None => glyph,
+    };
+    el().key(key)
         .role("button")
         .label(name)
         .help(name)
@@ -163,12 +170,16 @@ pub fn toolbar_icon_button<S: 'static>(
         .hover(p.control_hover)
         .press(p.press)
         .hover_group()
-        .on_press(on_press)
-        .child(
-            icon(ic, ICON_MD)
-                .color(if active { p.accent } else { p.ink })
-                .group_scale(1.12),
+        .on_hover_change(
+            move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
+                if hovered {
+                    s.start_icon_play(key, crate::icon_motion::Motion::of(key));
+                    tx.request_poll();
+                }
+            },
         )
+        .on_press(on_press)
+        .child(glyph)
         .child(
             el().absolute(0.0, CONTROL_HEIGHT - 1.0)
                 .w_full()

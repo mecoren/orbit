@@ -86,6 +86,10 @@ docs/config-snapshot.json
 # Rune 本地离线开发配置（路径指向本机 checkout，不入库）
 apps/desktop-rune/.cargo/local.toml
 
+# Rune 官方工具链 release/校验构建目录（构建产物，不入库）
+apps/desktop-rune/target-official/
+apps/desktop-rune/target-check/
+
 # 例外：vendored cc-rs 的源码模块目录名恰为 target/（不是构建目录）。
 !apps/desktop-rune/vendor/cc/src/target/
 !apps/desktop-rune/vendor/cc/src/target/**

@@ -126,10 +126,6 @@ const TAURI_ONLY = new Map([
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；Rune 无 IPC 层"],
   ["cloud_sync_api::result_to_json", "同上"],
   ["csv_import_api::import_limits", "Rune 本地文件选择后 check_import_bytes 自校验"],
-  ["csv_import_api::start_csv_import_job", "Rune 同步导入（service::import_csv，UI busy 态）"],
-  ["csv_import_api::csv_import_job_status", "同上（无作业表）"],
-  ["csv_import_api::csv_import_job_cancel", "同上"],
-  ["csv_import_api::csv_import_job_drop", "同上"],
   ["dev_seed_api::seed_demo_data", "开发辅助命令；Rune 无 seed example"],
   ["dev_seed_api::clear_demo_data", "同上"],
   ["holiday_api::is_holiday_on", "Rune 日历一次取全年 holiday_map，按日查表"],
@@ -156,6 +152,10 @@ const RUNE_ONLY = new Map([
   ["ics_import_api::map_ics_rows", "Rune ICS 导入落库映射（Tauri 走 ics_export_cmd 对侧）"],
   ["trash_api::get_trash_retention_days", "Rune 回收站保留档位（Tauri trash_meta 的字段子集）"],
   ["csv_import_api::check_import_bytes", "Rune 本地文件选择后自校验字节上限"],
+  [
+    "digest_api::parse_hhmm",
+    "Rune 摘要时刻输入框直接复用 core HH:mm 解析；Tauri 由前端 TS 解析后调 set_digest_prefs",
+  ],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);

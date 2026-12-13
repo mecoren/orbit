@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -32,6 +33,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextStyle
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitColors
@@ -56,8 +60,15 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 
 /** 十六进制色值（#RRGGBB）→ Compose Color。 */
 fun hexColor(hex: String): Color {
@@ -112,19 +123,15 @@ fun OrbitPageHeader(
             Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
         if (progress != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(colors.divider),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .height(2.dp)
-                        .background(colors.accent),
-                )
-            }
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                progress = progress.coerceIn(0f, 1f),
+                height = 2.dp,
+                colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                    foregroundColor = colors.accent,
+                    backgroundColor = colors.divider,
+                ),
+            )
         }
     }
 }
@@ -138,12 +145,11 @@ fun OrbitIconButton(
     tint: Color = OrbitTheme.colors.iconText,
     size: Dp = OrbitDimens.iconSizeLg,
 ) {
-    Box(
-        modifier = modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    IconButton(
+        onClick = onClick,
+        modifier = modifier,
+        minWidth = 48.dp,
+        minHeight = 48.dp,
     ) {
         OrbitIcon(icon, tint, size = size, contentDescription = contentDescription)
     }
@@ -184,12 +190,7 @@ fun OrbitSectionLabel(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun OrbitDivider(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(OrbitTheme.colors.divider),
-    )
+    HorizontalDivider(modifier = modifier, thickness = 1.dp, color = OrbitTheme.colors.divider)
 }
 
 @Composable
@@ -242,43 +243,33 @@ fun OrbitCheckbox(
 ) {
     val colors = OrbitTheme.colors
     val ring = Priority.ringColor(priority)?.let(::hexColor)
-    val shape = RoundedCornerShape(5.dp)
+    val shape = RoundedCornerShape(7.dp)
     Box(
         modifier = modifier
-            .size(44.dp)
-            .clickable(enabled = enabled, onClick = onClick),
+            .size(48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = { onClick() },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
-                .size(OrbitDimens.taskCheckboxSize)
-                .clip(shape)
-                .background(
-                    when {
-                        !checked -> Color.Transparent
-                        priority <= 0 -> colors.deactivatedText.copy(alpha = 0.55f)
-                        else -> colors.deactivatedText.copy(alpha = 0.55f)
-                    },
-                )
-                .border(
-                    width = 1.5.dp,
-                    color = when {
-                        checked -> Color.Transparent
-                        ring != null -> ring
-                        else -> colors.iconText.copy(alpha = 0.55f)
-                    },
-                    shape = shape,
-                ),
-            contentAlignment = Alignment.Center,
+            modifier = if (ring != null) {
+                Modifier
+                    .size(30.dp)
+                    .border(1.5.dp, ring, shape)
+                    .padding(2.dp)
+            } else {
+                Modifier
+            },
         ) {
-            if (checked) {
-                OrbitIcon(
-                    OrbitIconName.check,
-                    Color.White,
-                    size = 14.dp,
-                    strokeWidth = 3f,
-                )
-            }
+            Checkbox(
+                state = if (checked) ToggleableState.On else ToggleableState.Off,
+                onClick = null,
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
 }
@@ -379,39 +370,30 @@ fun OrbitTextField(
     password: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(OrbitShapes.medium)
-            .background(colors.surfaceSecondary)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(8.dp))
-        }
-        Box(modifier = Modifier.weight(1f)) {
-            if (value.isEmpty()) {
-                Text(placeholder, color = colors.deactivatedText, fontSize = 15.sp, maxLines = 1)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = if (focusRequester != null) Modifier.fillMaxWidth().focusRequester(focusRequester) else Modifier.fillMaxWidth(),
-                textStyle = TextStyle(color = colors.titleText, fontSize = 15.sp),
-                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-                singleLine = singleLine,
-                minLines = minLines,
-                maxLines = maxLines,
-                cursorBrush = SolidColor(colors.accent),
-            )
-        }
-        if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
-            trailing()
-        }
-    }
+    // 内部换 Miuix TextField：焦点边框/标签动画/IME 内边距/清除钮全部走库内实现。
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth().then(
+            if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+        ),
+        insideMargin = DpSize(14.dp, 12.dp),
+        colors = TextFieldDefaults.textFieldColors(
+            backgroundColor = colors.surfaceSecondary,
+            labelColor = colors.secondaryText,
+            borderColor = colors.accent,
+        ),
+        cornerRadius = OrbitShapes.radiusMedium.dp,
+        label = placeholder,
+        useLabelAsPlaceholder = true,
+        textStyle = TextStyle(color = colors.titleText, fontSize = 15.sp),
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        leadingIcon = leading,
+        trailingIcon = trailing,
+    )
 }
 
 @Composable

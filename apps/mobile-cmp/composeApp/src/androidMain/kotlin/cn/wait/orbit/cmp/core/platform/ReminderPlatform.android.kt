@@ -61,6 +61,13 @@ actual object ReminderPlatform {
     actual fun rescheduleAll(items: List<ReminderSchedule>) {
         items.forEach { schedule(it) }
     }
+
+    actual fun consumeFiredLogs(): List<FiredReminderLog> = ReminderLogStore.drain()
+
+    actual fun cancelAll() {
+        ReminderAlarmStore.all().forEach { cancel(it.reminderId) }
+        ReminderAlarmStore.clear()
+    }
 }
 
 /** 闹钟表：应用被杀/重启后由 BootReceiver 恢复。 */
@@ -89,7 +96,43 @@ object ReminderAlarmStore {
         save(all().filterNot { it.reminderId == reminderId })
     }
 
+    fun clear() {
+        prefs().edit().remove(KEY).apply()
+    }
+
     private val ListSerializer = kotlinx.serialization.builtins.ListSerializer(ReminderSchedule.serializer())
+}
+
+/**
+ * 后台已触发提醒轨迹：广播接收器只写 SharedPreferences（不打开加密仓库），
+ * 应用启动或进入通知历史页时由 ReminderPlatform.consumeFiredLogs 取走导入。
+ */
+object ReminderLogStore {
+    private const val PREFS = "orbit_reminder_fired"
+    private const val KEY = "items"
+    private const val LIMIT = 200
+    private val json = Json { ignoreUnknownKeys = true }
+    private val serializer = kotlinx.serialization.builtins.ListSerializer(FiredReminderLog.serializer())
+
+    private fun prefs(context: Context = AndroidAppContext.context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun append(context: Context, taskId: Long, title: String, atMillis: Long) {
+        val items = runCatching {
+            json.decodeFromString(serializer, prefs(context).getString(KEY, "[]").orEmpty())
+        }.getOrElse { emptyList() }
+        val next = (items + FiredReminderLog(taskId, title, atMillis)).takeLast(LIMIT)
+        prefs(context).edit().putString(KEY, json.encodeToString(serializer, next)).apply()
+    }
+
+    fun drain(context: Context = AndroidAppContext.context): List<FiredReminderLog> {
+        val raw = prefs(context).getString(KEY, "[]").orEmpty()
+        if (raw == "[]" || raw.isBlank()) return emptyList()
+        prefs(context).edit().remove(KEY).apply()
+        return runCatching {
+            json.decodeFromString(serializer, raw)
+        }.getOrElse { emptyList() }
+    }
 }
 
 object ReminderNotifications {
@@ -122,6 +165,16 @@ object ReminderNotifications {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        fun actionIntent(action: String): PendingIntent = PendingIntent.getActivity(
+            context,
+            reminderId.toInt() * 10 + action.hashCode(),
+            Intent().setClassName(context.packageName, "cn.wait.orbit.cmp.MainActivity")
+                .putExtra("task_id", taskId)
+                .putExtra("reminder_id", reminderId)
+                .putExtra("notification_action", action)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
@@ -129,6 +182,8 @@ object ReminderNotifications {
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(0, "完成", actionIntent("complete"))
+            .addAction(0, "稍后 1 小时", actionIntent("snooze"))
             .build()
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .notify(reminderId.toInt(), notification)
@@ -142,6 +197,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: "任务提醒"
         val body = intent.getStringExtra("body") ?: "提醒时间到"
         ReminderNotifications.notify(context.applicationContext, reminderId, taskId, title, body)
+        ReminderLogStore.append(context.applicationContext, taskId, title, System.currentTimeMillis())
         ReminderAlarmStore.remove(reminderId)
     }
 }
@@ -156,5 +212,6 @@ class BootReceiver : BroadcastReceiver() {
         ReminderAlarmStore.all(context.applicationContext)
             .filter { it.atMillis > now }
             .forEach { ReminderPlatform.schedule(it) }
+        runCatching { DigestPlatform.rescheduleFromPrefs(context.applicationContext) }
     }
 }

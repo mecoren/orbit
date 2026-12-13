@@ -5,10 +5,12 @@
 
 pub mod app;
 pub mod aumid;
+pub mod icon_motion;
 pub mod keystore;
 pub mod logic;
 pub mod lunar;
 pub mod notify;
+pub mod quick_input;
 pub mod scheduled_toast;
 pub mod service;
 pub mod settings;
@@ -57,6 +59,13 @@ pub fn on_close_request(s: &mut State, _tx: &mut rune::Tx) -> rune::CloseRespons
     if !TRAY_AVAILABLE.load(Ordering::Relaxed) {
         EXIT_SYNC_REQUEST.store(true, Ordering::SeqCst);
         return rune::CloseResponse::Defer;
+    }
+    // 首次收进托盘：系统通知说明后台运行，只提示一次（落 rune_settings.json）。
+    let mut prefs = crate::settings::load(&s.data_dir);
+    if !prefs.tray_hint_shown.unwrap_or(false) {
+        crate::notify::notify_tray_hint();
+        prefs.tray_hint_shown = Some(true);
+        crate::settings::save(&s.data_dir, &prefs);
     }
     if let Some(window) = WINDOW.get() {
         window.hide();
@@ -120,7 +129,7 @@ pub fn desktop_spec() -> AppSpec<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbit_core::models::business::{TodoProject, TodoTaskListItem};
+    use orbit_core::models::business::{TodoLabel, TodoProject, TodoTaskListItem};
     use rune::{Env, Runtime};
 
     fn task_item(id: i64, title: &str, done: i32) -> TodoTaskListItem {
@@ -221,6 +230,77 @@ mod tests {
     }
 
     #[test]
+    fn quick_add_resolves_project_and_label_ids_from_snapshot() {
+        let mut rt = boot();
+        rt.state.snapshot = Some(crate::service::Snapshot {
+            projects: vec![project(7, "u7", "工作", None)],
+            labels: vec![TodoLabel {
+                id: 10,
+                uuid: "l10".to_string(),
+                title: "家人".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 1_000,
+                updated_at: 1_000,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..Default::default()
+        });
+        rt.update(|s, _| s.quick_add = rune::TextEdit::new("开会 #工作 @家人"));
+        let chips = rt.state.qa_chips();
+        assert!(
+            chips.iter().any(|(key, _)| key == "project:7"),
+            "项目应按快照解析为 id: {chips:?}"
+        );
+        assert!(
+            chips.iter().any(|(key, _)| key == "label:家人"),
+            "标签 chip: {chips:?}"
+        );
+    }
+
+    #[test]
+    fn icon_motion_plays_once_then_rests() {
+        let mut rt = boot();
+        rt.state.anim_t = 10.0;
+        rt.state
+            .start_icon_play("theme", crate::icon_motion::Motion::Swing(180.0));
+        assert!(rt.state.icon_pose("theme").is_some(), "进入时应处于播放中");
+        assert!(rt.state.tick_icon_motions(), "播放中应续帧");
+        // Swing 460ms：到期即静止，且 poll 不再续帧（静止后零开销）。
+        rt.state.anim_t = 10.46;
+        assert!(rt.state.icon_pose("theme").is_none());
+        assert!(!rt.state.tick_icon_motions());
+        assert!(rt.state.icon_plays.is_empty(), "结束条目应被清掉");
+    }
+
+    #[test]
+    fn quick_add_parses_duration_and_repeat_chips() {
+        let mut rt = boot();
+        rt.update(|s, _| {
+            s.quick_add = rune::TextEdit::new("开会 30分钟 每周五 14:30");
+        });
+        let chips = rt.state.qa_chips();
+        assert!(
+            chips
+                .iter()
+                .any(|(key, label)| key == "duration:30" && label == "时长 30m"),
+            "缺时长 chip: {chips:?}"
+        );
+        assert!(
+            chips
+                .iter()
+                .any(|(key, label)| key.starts_with("repeat:") && label == "每周五"),
+            "缺重复 chip: {chips:?}"
+        );
+        // 点掉重复 chip 后不再出现（改规则键变才重现）。
+        rt.update(|s, _| s.dismiss_qa_chip("repeat:2/1/16".to_string()));
+        let chips = rt.state.qa_chips();
+        assert!(!chips.iter().any(|(key, _)| key.starts_with("repeat:")));
+        assert!(chips.iter().any(|(key, _)| key == "duration:30"));
+    }
+
+    #[test]
     fn quick_view_click_updates_state() {
         let mut rt = boot();
         let (x, y) = rt.find("quick-week").expect("week row");
@@ -289,7 +369,6 @@ mod tests {
                 "提醒：批量操作",
                 Some(task.id),
                 crate::state::ToastKind::Info,
-                8.0,
             );
         });
         rt.frame(0.0);
@@ -357,8 +436,32 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("search-card").is_some(), "search card");
         assert!(rt.find("search-scrim").is_some(), "scrim");
+        // GPUI 1:1 几何：输入行 / 分隔线 / 结果区 / 底栏齐全。
+        assert!(rt.find("search-input-row").is_some(), "input row");
+        assert!(rt.find("search-overlay-input").is_some(), "overlay input");
+        assert!(rt.find("search-footer").is_some(), "footer");
         assert_eq!(crate::state::COMMANDS.len(), 28);
         assert!(rt.state.palette_rows().len() <= 28);
+    }
+
+    /// Ctrl+K 空态浮层：没有结果也保留卡片（输入占位 + 底栏结果 0）。
+    #[test]
+    fn global_search_forced_open_renders_empty_card() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.search_forced = true;
+        state.search_open = true;
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-card").is_some(), "empty card");
+        assert!(rt.find("search-status").is_some(), "status row");
+        assert!(rt.find("search-footer").is_some(), "footer");
+        // 清空关键字不收起强制浮层；Esc 关闭后恢复。
+        rt.state.update_search();
+        assert!(rt.state.search_open, "forced stays open");
+        rt.state.close_search();
+        assert!(!rt.state.search_open && !rt.state.search_forced);
     }
 
     /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
@@ -382,7 +485,7 @@ mod tests {
             (7, "setting-命令面板"),
             (8, "template-list"),
             (9, "conflict-filter-pending"),
-            (10, "digest-hour-segment"),
+            (10, "digest-time-input"),
             (11, "setting-数据库体积"),
             (12, "setting-版本"),
         ];
@@ -625,9 +728,70 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
+        // 重复行展开完整编辑器（与详情同源；键带 create- 前缀避免同屏重键）。
+        let (x, y) = rt.find("create-repeat").expect("repeat row");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find("create-repeat-editor").is_some(),
+            "重复编辑器应展开"
+        );
+        assert!(rt.find("create-repeat-mode-2").is_some());
+        let (x, y) = rt.find("create-repeat").expect("repeat row");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find("create-repeat-editor").is_none(),
+            "重复编辑器应收起"
+        );
+
         rt.update(|s, _| s.close_create());
         rt.frame(0.0);
         assert!(rt.find("create-drawer").is_none());
+    }
+
+    #[test]
+    fn create_repeat_draft_maps_workday_to_weekly_columns() {
+        let mut rt = boot();
+        rt.update(|s, tx| s.open_create(tx));
+        rt.update(|s, _| {
+            s.toggle_create_repeat();
+            s.set_repeat_draft_mode(3); // 工作日
+            s.save_repeat_draft();
+        });
+        let columns = rt.state.create_repeat.columns();
+        assert_eq!((columns.mode, columns.weekdays), (2, 0b0011111));
+        assert_eq!(rt.state.create_repeat.summary(), "工作日");
+        assert!(!rt.state.create_repeat_open, "保存后应收起编辑器");
+
+        // 再次展开载入草稿 → 切到每月第 N 个周X → 收敛单 bit。
+        rt.update(|s, _| {
+            s.toggle_create_repeat();
+            s.set_repeat_draft_mode(4);
+            s.set_repeat_month_mode(1);
+            s.toggle_repeat_weekday(2);
+            s.set_repeat_nth_week(6);
+        });
+        let (slot, month_mode, weekdays, nth) = (
+            rt.state.repeat_draft_mode,
+            rt.state.repeat_draft_month_mode,
+            rt.state.repeat_draft_weekdays,
+            rt.state.repeat_draft_nth_week,
+        );
+        assert_eq!((slot, month_mode, weekdays, nth), (4, 1, 1 << 2, 6));
+        rt.update(|s, _| s.save_repeat_draft());
+        let columns = rt.state.create_repeat.columns();
+        assert_eq!(
+            (
+                columns.mode,
+                columns.weekdays,
+                columns.month_mode,
+                columns.nth_week
+            ),
+            (3, 1 << 2, 1, 6)
+        );
     }
 
     /// 项目树：parent_uuid 嵌套 + 折叠隐藏子树 + 归档分区。
@@ -742,6 +906,10 @@ mod tests {
             }),
             busy: false,
             error: None,
+            job_id: None,
+            processed: 0,
+            total: None,
+            cancelling: false,
         };
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
@@ -1717,7 +1885,7 @@ mod tests {
 
     /// 命令面板：最近任务排在全部命令之后；查询同时过滤命令与最近任务。
     #[test]
-    fn palette_appends_recent_tasks_after_commands() {
+    fn palette_pins_recent_tasks_and_groups_commands() {
         let mut state = State::default();
         state.palette_recent = vec![(7, "跑步".to_string()), (9, "读书".to_string())];
         state.palette_query = rune::TextEdit::new("跑");
@@ -1728,10 +1896,23 @@ mod tests {
         state.palette_query = rune::TextEdit::new("");
         let rows = state.palette_rows();
         assert_eq!(rows.len(), crate::state::COMMANDS.len() + 2);
-        assert!(matches!(
-            rows[crate::state::COMMANDS.len()],
-            crate::state::PaletteHit::Recent(7)
-        ));
+        // 最近任务置顶（此前落在所有命令之后）。
+        assert!(matches!(rows[0], crate::state::PaletteHit::Recent(7)));
+        assert!(matches!(rows[1], crate::state::PaletteHit::Recent(9)));
+        // 命令按组连续：动作（新建任务）先于视图，再页面、设置与导航。
+        let first_command = match rows[2] {
+            crate::state::PaletteHit::Command(idx) => idx,
+            _ => panic!("第三条应为命令"),
+        };
+        assert_eq!(crate::state::COMMANDS[first_command].0, "新建任务");
+        let mut last_group = 0u8;
+        for hit in &rows[2..] {
+            if let crate::state::PaletteHit::Command(idx) = hit {
+                let group = crate::state::COMMANDS[*idx].2;
+                assert!(group >= last_group, "命令分组必须按 0→3 连续");
+                last_group = group;
+            }
+        }
     }
 
     /// 彻底删除到期：只认当前代次；撤销/新一笔产生的旧定时器直接丢弃。
@@ -1760,5 +1941,75 @@ mod tests {
         state.anim_t = 15.0;
         state.confirm_danger();
         assert!(state.danger.is_none(), "满 5 秒后应消费确认");
+    }
+
+    /// 日期选择器时分可键入：clamp 到 0–23 / 0–59，步进与文本双向同步。
+    #[test]
+    fn date_picker_time_typing_clamps_and_syncs() {
+        let mut state = State::default();
+        state.date_picker.hour_text = rune::TextEdit::new("25");
+        state.date_picker_hour_typed();
+        assert_eq!(state.date_picker.hour, 23);
+        state.date_picker.minute_text = rune::TextEdit::new("99");
+        state.date_picker_minute_typed();
+        assert_eq!(state.date_picker.minute, 59);
+        state.date_picker_sync_time_text();
+        assert_eq!(state.date_picker.hour_text.text, "23");
+        assert_eq!(state.date_picker.minute_text.text, "59");
+        // 步进同时刷新文本（23 +1 跨日归零）。
+        state.date_picker_hour(1);
+        assert_eq!(state.date_picker.hour, 0);
+        assert_eq!(state.date_picker.hour_text.text, "00");
+    }
+
+    /// 轻提示默认 5s 停留；同步历史四档 key 与默认值。
+    #[test]
+    fn toast_defaults_and_sync_scope_keys() {
+        let mut state = State::default();
+        state.push_toast("默认停留", None, crate::state::ToastKind::Info);
+        let toast = state.toasts.last().expect("toast");
+        let remaining = toast.until - crate::state::now_seconds();
+        assert!(
+            (4.8..=5.2).contains(&remaining),
+            "默认停留应约 5s，实际 {remaining}"
+        );
+        assert_eq!(state.sync_history_scope_key(), "all");
+        for (index, key) in [(1, "incremental"), (2, "push_only"), (3, "pull_only")] {
+            state.sync_history_scope = index;
+            assert_eq!(state.sync_history_scope_key(), key);
+        }
+        assert!(state.export_exclude_deleted);
+    }
+
+    /// 托盘首次提示标记随 rune_settings.json 往返。
+    #[test]
+    fn tray_hint_pref_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("orbit-rune-tray-hint-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut prefs = crate::settings::load(&dir);
+        assert!(!prefs.tray_hint_shown.unwrap_or(false));
+        prefs.tray_hint_shown = Some(true);
+        crate::settings::save(&dir, &prefs);
+        assert_eq!(crate::settings::load(&dir).tray_hint_shown, Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 折叠 rail 列出全部项目（不再截断前 4 个）且中段可滚动。
+    #[test]
+    fn rail_scroll_lists_all_projects() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.sidebar_collapsed = true;
+        let projects: Vec<TodoProject> = (1..=6)
+            .map(|id| project(id, &format!("uuid-{id}"), &format!("项目{id}"), None))
+            .collect();
+        state.snapshot = Some(crate::service::Snapshot {
+            projects,
+            ..Default::default()
+        });
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("rail-scroll").is_some(), "rail scroll");
+        assert!(rt.find("rail-project-6").is_some(), "第 6 个项目应可达");
     }
 }

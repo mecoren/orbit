@@ -78,8 +78,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     let Some(snap) = &s.snapshot else {
         return empty(p);
     };
-    let today = logic::local_today_zero();
-    let today_end = logic::day_start(today) + 86_400_000;
+    let now = logic::now_ms();
     let groups = cached_groups(s, snap, p);
 
     let group_keys: std::rc::Rc<Vec<String>> =
@@ -101,7 +100,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 s,
                 p,
                 task,
-                today_end,
+                now,
                 group_keys.clone(),
                 column_index,
             ));
@@ -397,14 +396,13 @@ fn board_card(
     s: &State,
     p: &Palette,
     task: &logic::TaskRef,
-    today_end: i64,
+    now: i64,
     group_keys: std::rc::Rc<Vec<String>>,
     column_index: usize,
 ) -> El {
     let id = task.id;
-    let (due_text, overdue) =
-        logic::due_label(task.due, logic::local_today_zero(), logic::now_ms());
-    let _ = today_end;
+    let due_text = &*task.due_text;
+    let overdue = task.due.is_some_and(|due| due < now);
     let labels = s
         .snapshot
         .as_ref()

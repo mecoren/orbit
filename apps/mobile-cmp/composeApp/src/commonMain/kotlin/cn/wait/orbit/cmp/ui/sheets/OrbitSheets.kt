@@ -37,9 +37,11 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.data.QuickParse
+import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.NavModule
-import cn.wait.orbit.cmp.data.model.Task
+import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
@@ -92,6 +94,7 @@ fun showTextInputSheet(
     initial: String,
     placeholder: String,
     multiline: Boolean = false,
+    password: Boolean = false,
     onSave: (String) -> Unit,
 ) {
     overlay.show {
@@ -107,6 +110,7 @@ fun showTextInputSheet(
                 minLines = if (multiline) 4 else 1,
                 maxLines = if (multiline) 8 else 1,
                 focusRequester = focus,
+                password = password,
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -443,154 +447,153 @@ fun showTaskActions(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
     }
 }
 
-// ── 快速添加 ─────────────────────────────────────────────
 
-/**
- * 底部快速添加：输入即解析「明天 / P3 / #项目 / @标签」，下方常驻
- * 日期 / 优先级 / 项目 / 标签四行可改，创建后走撤销快照。
- */
-fun showQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
-    val defaults = state.quickAddDefaults()
+/** 批量操作菜单（多选状态下的「更多」）。 */
+fun showBatchActions(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    ids: Set<Long>,
+    onApplied: () -> Unit,
+) {
+    if (ids.isEmpty()) return
     overlay.show {
-        val today = todayLocal()
-        var text by remember { mutableStateOf("") }
-        var dueDate by remember { mutableStateOf(defaults.dueDate) }
-        var dueTime by remember { mutableStateOf<Int?>(null) }
-        var priority by remember { mutableStateOf(0) }
-        var projectId by remember { mutableStateOf(defaults.projectId) }
-        var labelIds by remember { mutableStateOf(emptyList<Long>()) }
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        val parsed = QuickParse.parse(text, today, state.repo.projects, state.repo.labels)
-        OrbitSheet(title = "新建任务", onDismiss = overlay::dismiss, subtitle = "试试「明天 15:00 P3 #工作 @重要」") {
-            OrbitTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = "准备做什么？",
-                focusRequester = focus,
-            )
-            if (parsed.dueDate != null || parsed.priority != null || parsed.projectId != null || parsed.labelIds.isNotEmpty() || parsed.repeatDays > 0) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    parsed.dueDate?.let { OrbitChip(dueDateText(it, null) ?: "", true, onClick = {}) }
-                    parsed.priority?.let { OrbitChip("P$it", true, onClick = {}) }
-                    parsed.projectId?.let { pid -> OrbitChip(state.repo.project(pid)?.title ?: "", true, onClick = {}) }
-                    if (parsed.repeatDays > 0) OrbitChip(cn.wait.orbit.cmp.ui.components.repeatText(parsed.repeatDays), true, onClick = {})
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("日期", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OrbitChip("今天", dueDate == today.epochDay(), onClick = { dueDate = today.epochDay() })
-                OrbitChip("明天", dueDate == today.epochDay() + 1, onClick = { dueDate = today.epochDay() + 1 })
-                OrbitChip("下周", dueDate == today.epochDay() + 7, onClick = { dueDate = today.epochDay() + 7 })
-                OrbitChip(if (dueDate == null) "无日期" else "清除", dueDate == null, onClick = { dueDate = null; dueTime = null })
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("优先级", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (0..5).forEach { level ->
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(if (priority == level) hexColor(Priority.color(level)) else hexColor(Priority.color(level)).copy(alpha = 0.18f))
-                            .clickable { priority = level },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            if (level == 0) "无" else "P$level",
-                            color = if (priority == level) Color.White else hexColor(Priority.color(level)),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+        val today = todayLocal().epochDay()
+        OrbitSheet(title = "批量操作 · ${ids.size} 项", onDismiss = overlay::dismiss) {
+            OrbitActionRow(OrbitIconName.flag, "设置优先级", onClick = {
+                showPriorityPicker(overlay, 0) { p ->
+                    state.undoable("已更新 ${ids.size} 项优先级") {
+                        state.repo.batchUpdate(ids) { it.copy(priority = p) }
                     }
+                    onApplied()
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("项目", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OrbitChip("无项目", projectId == null, onClick = { projectId = null })
-                state.repo.activeProjects.take(4).forEach { project ->
-                    OrbitChip(project.title, projectId == project.id, onClick = { projectId = project.id }, dotColor = hexColor(project.hexColor))
-                }
-            }
-            if (state.repo.labels.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text("标签", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.repo.labels.take(4).forEach { label ->
-                        OrbitChip(
-                            label.title,
-                            label.id in labelIds,
-                            onClick = { labelIds = if (label.id in labelIds) labelIds - label.id else labelIds + label.id },
-                            dotColor = hexColor(label.hexColor),
-                        )
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.calendar, "改期", onClick = {
+                showDatePicker(overlay, today, null) { day, time ->
+                    state.undoable("已改期 ${ids.size} 项") {
+                        state.repo.batchUpdate(ids) { it.copy(dueDate = day, dueTime = time) }
                     }
+                    onApplied()
                 }
-            }
-            Spacer(Modifier.height(16.dp))
-            OrbitPrimaryButton(
-                "创建任务",
-                onClick = {
-                    val finalTitle = parsed.title
-                    val id = state.undoable("已创建任务") {
-                        state.repo.createTask(
-                            TaskDraft(
-                                title = finalTitle,
-                                projectId = projectId ?: parsed.projectId,
-                                priority = if (priority != 0) priority else (parsed.priority ?: 0),
-                                dueDate = dueDate ?: parsed.dueDate,
-                                dueTime = dueTime ?: parsed.dueTime,
-                                myDay = defaults.myDay,
-                                labelIds = if (labelIds.isEmpty()) parsed.labelIds else labelIds,
-                                reminderAt = null,
-                            ),
-                        )
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.folder, "移动到项目", onClick = {
+                showProjectPicker(state, overlay, null) { pid ->
+                    state.undoable("已移动 ${ids.size} 项") {
+                        state.repo.batchUpdate(ids) { it.copy(projectId = pid) }
                     }
-                    if (parsed.repeatDays > 0) state.repo.setRepeat(id, parsed.repeatDays)
-                    overlay.dismiss()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = text.isNotBlank(),
-            )
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.tag, "添加标签", onClick = {
+                showLabelMultiPicker(state, overlay, emptySet()) { picked ->
+                    if (picked.isNotEmpty()) {
+                        state.undoable("已为 ${ids.size} 项添加标签") {
+                            state.repo.batchUpdate(ids) { it.copy(labelIds = (it.labelIds + picked).distinct()) }
+                        }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.checkCircle2, "设置状态", onClick = {
+                val statuses = TaskStatus.entries.toList()
+                showSelectSheet(overlay, "状态", statuses.map { statusLabel(it) }, 0) { index ->
+                    state.undoable("已更新 ${ids.size} 项状态") {
+                        state.repo.batchUpdate(ids) { it.copy(status = statuses[index]) }
+                    }
+                    onApplied()
+                }
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.sun, "加入我的一天", onClick = {
+                state.undoable("已加入我的一天") {
+                    state.repo.batchUpdate(ids) { it.copy(myDayDate = today) }
+                }
+                onApplied()
+            }, trailing = null)
+            OrbitActionRow(OrbitIconName.star, "收藏", onClick = {
+                state.undoable("已收藏 ${ids.size} 项") {
+                    state.repo.batchUpdate(ids) { it.copy(favorite = true) }
+                }
+                onApplied()
+            }, trailing = null)
         }
     }
 }
 
-/** FAB 长按：从模板新建。 */
-fun showTemplatesForQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
+/** 通用标签多选（批量操作 / 表单共用）。 */
+fun showLabelMultiPicker(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    initial: Set<Long>,
+    onDone: (Set<Long>) -> Unit,
+) {
     overlay.show {
-        OrbitSheet(title = "从模板新建", onDismiss = overlay::dismiss) {
-            if (state.repo.templates.isEmpty()) {
-                Text(
-                    "还没有模板。可在「设置 → 任务模板」创建常用任务的模板。",
-                    color = OrbitTheme.colors.secondaryText,
-                    fontSize = 13.sp,
+        val selected = initial.toMutableSet()
+        OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
+            if (state.repo.labels.isEmpty()) {
+                Text("还没有标签，可在「设置 → 标签管理」新建", color = OrbitTheme.colors.secondaryText, fontSize = 13.sp)
+            }
+            state.repo.labels.forEach { label ->
+                OrbitActionRow(
+                    icon = OrbitIconName.tag,
+                    title = label.title,
+                    onClick = { if (label.id in selected) selected -= label.id else selected += label.id },
+                    trailing = if (label.id in selected) "✓" else null,
+                    iconTint = hexColor(label.hexColor),
                 )
-                Spacer(Modifier.height(12.dp))
-                OrbitTonalButton("去创建模板", onClick = {
-                    overlay.dismiss()
-                    state.selectModule(NavModule.SETTINGS)
-                    state.navigate(Screen.Templates)
-                }, modifier = Modifier.fillMaxWidth())
-            } else {
-                state.repo.templates.forEach { template ->
-                    OrbitActionRow(
-                        icon = OrbitIconName.fileText,
-                        title = template.name,
-                        subtitle = template.title,
-                        onClick = {
-                            state.undoable("已从模板创建任务") { state.repo.applyTemplate(template.id) }
-                            overlay.dismiss()
-                        },
-                        trailing = null,
-                    )
+            }
+            Spacer(Modifier.height(12.dp))
+            OrbitPrimaryButton("应用", onClick = {
+                onDone(selected.toSet())
+                overlay.dismiss()
+            }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+
+/**
+ * 重复规则：不重复/每天/每周/每月 + 星期多选 + 完成后顺延。
+ * 返回 (repeatDays, repeatWeekdays, repeatFromDone)；全清 = 关闭重复。
+ */
+fun showRepeatPicker(
+    overlay: OrbitOverlayState,
+    currentDays: Int,
+    currentWeekdays: Int,
+    currentFromDone: Boolean,
+    onPick: (days: Int, weekdays: Int, fromDone: Boolean) -> Unit,
+) {
+    overlay.show {
+        var days by remember { mutableStateOf(currentDays) }
+        var weekdays by remember { mutableStateOf(currentWeekdays) }
+        var fromDone by remember { mutableStateOf(currentFromDone) }
+        OrbitSheet(title = "重复", onDismiss = overlay::dismiss) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "不重复", 1 to "每天", 7 to "每周", 30 to "每月").forEach { (d, label) ->
+                    OrbitChip(label, days == d, onClick = {
+                        days = d
+                        if (d != 7) weekdays = 0
+                    })
                 }
+            }
+            if (days == 7) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("一", "二", "三", "四", "五", "六", "日").forEachIndexed { index, label ->
+                        val bit = 1 shl index
+                        OrbitChip(label, weekdays and bit != 0, onClick = {
+                            weekdays = weekdays xor bit
+                        })
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            OrbitChip("完成后顺延", fromDone, onClick = { fromDone = !fromDone })
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton("确定", onClick = {
+                    onPick(days, weekdays, fromDone)
+                    overlay.dismiss()
+                }, modifier = Modifier.weight(1f))
             }
         }
     }

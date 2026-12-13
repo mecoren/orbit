@@ -1295,8 +1295,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             .unwrap_or_else(|| "未分组".to_string()),
         None => "未分组".to_string(),
     };
-    let repeat_label =
-        ["不重复", "每天", "每周", "工作日", "每月", "每年"][s.create_repeat.clamp(0, 5) as usize];
+    let repeat_label = s.create_repeat.summary();
 
     let mut priorities = row().gap(SPACE_XS);
     for value in 0..6i32 {
@@ -1368,24 +1367,21 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         );
     }
 
-    let card = col()
-        .key("create-drawer-card")
-        .w(560.0)
-        .h_full()
-        .padding(SPACE_XXL)
-        .gap(SPACE_LG)
+    let header = row()
+        .gap(SPACE_MD)
+        .center_y()
         .child(
-            row()
-                .gap(SPACE_MD)
-                .center_y()
-                .child(
-                    text("新建任务")
-                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
-                        .color(p.ink),
-                )
-                .child(el().grow(1.0))
-                .child(widgets::kbd(p, "Esc")),
+            text("新建任务")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
         )
+        .child(el().grow(1.0))
+        .child(widgets::kbd(p, "Esc"));
+    // 表单区独立滚动：重复编辑器展开后内容超窗高，底部「创建」必须仍可达。
+    let body = col()
+        .key("create-body")
+        .w_full()
+        .gap(SPACE_LG)
         .child(
             TextInput::new(&s.create_title)
                 .placeholder("任务标题")
@@ -1576,7 +1572,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
             "重复",
             el().key("create-repeat")
                 .role("button")
-                .label(repeat_label)
+                .label(repeat_label.clone())
                 .h(26.0)
                 .px(SPACE_MD)
                 .center()
@@ -1584,13 +1580,20 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .border(1.0, p.stroke)
                 .fill(p.control)
                 .hover(p.hover)
-                .on_press(|s: &mut State| s.create_repeat = (s.create_repeat + 1) % 6)
+                .on_press(|s: &mut State| s.toggle_create_repeat())
                 .child(
                     text(repeat_label)
                         .font(theme::style(theme::TEXT_XS))
                         .color(p.ink),
                 ),
         ))
+        .child({
+            if s.create_repeat_open {
+                crate::views::detail::repeat_editor(s, p, kit, "create-", "create-repeat-editor")
+            } else {
+                el().key("create-repeat-editor-mount")
+            }
+        })
         .child(text_field(p, kit, "标签", labels))
         .child(
             TextArea::new(&s.create_subtasks)
@@ -1600,19 +1603,26 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                 .on_edit(|s: &mut State| &mut s.create_subtasks)
                 .build(kit)
                 .key("create-subtasks"),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(SPACE_MD)
-                .justify_end()
-                .child(action_button(p, "create-cancel", "取消", false, |s| {
-                    s.close_create()
-                }))
-                .child(action_button(p, "create-submit", "创建", true, |s| {
-                    s.submit_create()
-                })),
         );
+    let footer = row()
+        .w_full()
+        .gap(SPACE_MD)
+        .justify_end()
+        .child(action_button(p, "create-cancel", "取消", false, |s| {
+            s.close_create()
+        }))
+        .child(action_button(p, "create-submit", "创建", true, |s| {
+            s.submit_create()
+        }));
+    let card = col()
+        .key("create-drawer-card")
+        .w(560.0)
+        .h_full()
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(header)
+        .child(widgets::scroll_with_bar(p, body).grow(1.0).min_h(0.0))
+        .child(footer);
     drawer_root(p, "create-drawer", State::close_create, card)
 }
 
@@ -1757,26 +1767,50 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .child(body)
                 .scroll_with_bar(p),
         )
-        .child(
-            row()
+        .child({
+            let progress = if state.cancelling {
+                "正在取消…".to_string()
+            } else if state.busy {
+                match state.total {
+                    Some(total) => format!("已处理 {} / {} 行", state.processed, total),
+                    None => format!("已处理 {} 行", state.processed),
+                }
+            } else {
+                String::new()
+            };
+            let mut footer = row()
                 .w_full()
                 .gap(SPACE_MD)
-                .justify_end()
-                .child(action_button(p, "csv-cancel", "取消", false, |s| {
-                    s.close_csv_import()
-                }))
-                .child(action_button(
+                .center_y()
+                .child(el().grow(1.0))
+                .child(
+                    text(progress)
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                );
+            if state.busy {
+                footer = footer.child(action_button(
                     p,
-                    "csv-confirm",
-                    if state.busy {
-                        "导入中…"
+                    "csv-cancel-job",
+                    if state.cancelling {
+                        "正在取消…"
                     } else {
-                        "确认导入"
+                        "取消导入"
                     },
-                    true,
-                    |s| s.execute_csv_import(),
-                )),
-        );
+                    false,
+                    |s| s.cancel_csv_import(),
+                ));
+            } else {
+                footer = footer
+                    .child(action_button(p, "csv-cancel", "取消", false, |s| {
+                        s.close_csv_import()
+                    }))
+                    .child(action_button(p, "csv-confirm", "确认导入", true, |s| {
+                        s.execute_csv_import()
+                    }));
+            }
+            footer
+        });
     modal_root(p, "csv-import-modal", State::close_csv_import, card)
 }
 

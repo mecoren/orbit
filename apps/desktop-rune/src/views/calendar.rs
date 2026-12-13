@@ -385,6 +385,9 @@ fn day_panel(s: &State, p: &Palette) -> El {
                 .radius(RADIUS)
                 .hover(p.hover)
                 .on_press(move |s: &mut State| s.open_detail(id))
+                .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+                    s.open_task_menu(id, press, tx);
+                })
                 .child(el().size(6.0, 6.0).radius(3.0).fill(if done {
                     p.faint
                 } else {
@@ -822,6 +825,9 @@ fn agenda_task_row(s: &State, p: &Palette, idx: usize) -> El {
         .radius(RADIUS)
         .hover(p.hover)
         .on_press(move |s: &mut State| s.open_detail(id))
+        .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+            s.open_task_menu(id, press, tx);
+        })
         .child(widgets::checkbox(
             p,
             format!("agenda-check-{id}"),

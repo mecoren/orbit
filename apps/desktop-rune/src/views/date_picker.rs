@@ -5,6 +5,7 @@
 
 use chrono::{Datelike, Local, TimeZone};
 use rune::{El, col, el, icon, row, text};
+use rune_kit::TextInput;
 
 use crate::logic;
 use crate::state::{DateTarget, State};
@@ -121,7 +122,7 @@ fn time_step(
         .child(icon(ic, ICON_SM).color(p.muted))
 }
 
-pub fn overlay(s: &State, p: &Palette) -> El {
+pub fn overlay(s: &State, p: &Palette, dark: bool) -> El {
     let picker = &s.date_picker;
     let month = Local
         .timestamp_millis_opt(picker.month)
@@ -172,11 +173,21 @@ pub fn overlay(s: &State, p: &Palette) -> El {
             |s: &mut State| s.date_picker_hour(-1),
         ))
         .child(
-            el().w(52.0).center().child(
-                text(format!("{:02} 时", picker.hour))
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.ink),
-            ),
+            // 时可键入（GPUI `hour_input`：44 宽，键入 clamp 0–23）。
+            TextInput::new(&picker.hour_text)
+                .plain()
+                .width(Some(44.0))
+                .height(30.0)
+                .on_edit(|s: &mut State| &mut s.date_picker.hour_text)
+                .on_change(|s: &mut State, _| s.date_picker_hour_typed())
+                .on_submit(|s: &mut State, _| s.date_picker_sync_time_text())
+                .build(s.kit(dark))
+                .key("picker-hour-input"),
+        )
+        .child(
+            text("时")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted),
         )
         .child(time_step(
             p,
@@ -186,11 +197,21 @@ pub fn overlay(s: &State, p: &Palette) -> El {
             |s: &mut State| s.date_picker_hour(1),
         ))
         .child(
-            el().w(52.0).center().child(
-                text(format!("{:02} 分", picker.minute))
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.ink),
-            ),
+            // 分可键入（GPUI `minute_input`：键入 clamp 0–59）。
+            TextInput::new(&picker.minute_text)
+                .plain()
+                .width(Some(44.0))
+                .height(30.0)
+                .on_edit(|s: &mut State| &mut s.date_picker.minute_text)
+                .on_change(|s: &mut State, _| s.date_picker_minute_typed())
+                .on_submit(|s: &mut State, _| s.date_picker_sync_time_text())
+                .build(s.kit(dark))
+                .key("picker-minute-input"),
+        )
+        .child(
+            text("分")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted),
         )
         .child(time_step(
             p,

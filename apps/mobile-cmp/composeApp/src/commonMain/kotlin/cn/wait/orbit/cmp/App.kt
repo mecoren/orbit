@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,8 +32,14 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
 import cn.wait.orbit.cmp.data.model.ThemeMode
+import cn.wait.orbit.cmp.core.platform.BiometricVault
+import cn.wait.orbit.cmp.core.platform.DigestPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.navigation.NavIntent
+import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.ui.sheets.PendingImage
+import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.navigation.PendingNavigation
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -40,6 +47,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitOverlayHost
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
+import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.OrbitToastHost
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.shell.HomeShell
@@ -64,15 +72,48 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
         return
     }
     val storage = remember(storageOverride) { storageOverride ?: createOrbitStorage() }
-    val encrypted = remember(storage) { OrbitRepository.isEncrypted(storage) }
+    // 启动门控只读一次原文：加密判断与仓库构造共用，避免整库重复读取。
+    val raw = remember(storage) { runCatching { storage.read() }.getOrNull() }
+    val encrypted = remember(raw) { OrbitRepository.isEncrypted(raw) }
     var unlockedRepo by remember { mutableStateOf<OrbitRepository?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val plainRepo = remember(storage, encrypted) {
-        if (encrypted) null else runCatching { OrbitRepository(storage) }.getOrNull()
+        if (encrypted) null else runCatching {
+            OrbitRepository(storage, initialRaw = raw, asyncPersist = true)
+        }.getOrNull()
     }
+    val bioEnabled = remember(encrypted) { encrypted && BiometricVault.isEnabled() }
     val active = unlockedRepo ?: plainRepo
+
+    val submit: (String) -> Unit = { password ->
+        if (password.isNotBlank() && !busy) {
+            busy = true
+            error = null
+            scope.launch {
+                val result = withContext(Dispatchers.Default) {
+                    runCatching {
+                        OrbitRepository(
+                            storage,
+                            password,
+                            initialRaw = raw,
+                            asyncPersist = true,
+                        )
+                    }
+                }
+                busy = false
+                result.onSuccess { unlockedRepo = it }
+                    .onFailure {
+                        error = if (it is cn.wait.orbit.cmp.data.WrongPasswordException) {
+                            "主密码错误，请重试"
+                        } else {
+                            it.message ?: "解锁失败"
+                        }
+                    }
+            }
+        }
+    }
 
     if (active != null) {
         OrbitRoot(active)
@@ -81,23 +122,13 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
             UnlockGate(
                 busy = busy,
                 error = error,
-                onSubmit = { password ->
-                    if (password.isNotBlank() && !busy) {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            val result = withContext(Dispatchers.Default) {
-                                runCatching { OrbitRepository(storage, password) }
-                            }
-                            busy = false
-                            result.onSuccess { unlockedRepo = it }
-                                .onFailure {
-                                    error = if (it is cn.wait.orbit.cmp.data.WrongPasswordException) {
-                                        "主密码错误，请重试"
-                                    } else {
-                                        it.message ?: "解锁失败"
-                                    }
-                                }
+                biometricEnabled = bioEnabled,
+                onSubmit = submit,
+                onBiometric = {
+                    BiometricVault.authenticate { ok ->
+                        if (ok) {
+                            val stored = BiometricVault.password()
+                            if (stored != null) submit(stored) else error = "指纹密钥已失效，请用主密码"
                         }
                     }
                 },
@@ -139,26 +170,70 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    LaunchedEffect(state) {
-        PendingNavigation.taskId?.let {
-            state.openTask(it)
-            PendingNavigation.taskId = null
-        }
-        val now = Clock.System.now().toEpochMilliseconds()
-        ReminderPlatform.rescheduleAll(
-            repo.activeTasks.flatMap { task ->
-                task.reminders.filter { !it.notified && it.remindAt > now }.map {
-                    ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+    // 通知点击 / 通知动作：StateFlow 持续收集，冷启动与热进程一致生效。
+    val navIntent by PendingNavigation.intents.collectAsState()
+    LaunchedEffect(navIntent) {
+        when (val intent = navIntent) {
+            is NavIntent.OpenTask -> state.openTask(intent.taskId)
+            is NavIntent.ReminderAction -> when (intent.action) {
+                "complete" -> {
+                    val result = repo.toggleDone(intent.taskId)
+                    if (result?.nowDone == true) {
+                        repo.logNotification("complete", intent.taskId, result.task.title)
+                    }
+                    state.showToast("已完成")
                 }
-            },
-        )
+                "snooze" -> intent.reminderId?.let { reminderId ->
+                    repo.snoozeReminder(intent.taskId, reminderId, 60)
+                    state.showToast("已稍后 1 小时")
+                }
+            }
+            is NavIntent.Shortcut -> when (intent.action) {
+                "new_task" -> showQuickAdd(state, overlay)
+                "search" -> state.selectModule(NavModule.SEARCH)
+                else -> state.selectModule(NavModule.TODAY)
+            }
+            is NavIntent.ShareText -> showQuickAdd(state, overlay, initialTitle = intent.text)
+            is NavIntent.ShareImage -> showQuickAdd(
+                state,
+                overlay,
+                initialImage = PendingImage(intent.fileName, intent.mimeType, intent.base64, 0),
+            )
+            null -> Unit
+        }
+        if (navIntent != null) PendingNavigation.consume()
+    }
+
+    LaunchedEffect(settings.digestEnabled, settings.digestHour, settings.digestMinute) {
+        DigestPlatform.schedule(settings.digestEnabled, settings.digestHour, settings.digestMinute)
+    }
+
+    LaunchedEffect(state) {
+        // 应用被杀期间由 AlarmManager 触发的提醒：先导入本地轨迹再排后续闹钟。
+        ReminderPlatform.consumeFiredLogs().forEach {
+            repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
+        }
+        if (repo.settings.notificationEnabled) {
+            val now = Clock.System.now().toEpochMilliseconds()
+            ReminderPlatform.rescheduleAll(
+                repo.activeTasks.flatMap { task ->
+                    task.reminders.filter { !it.notified && it.remindAt > now }.map {
+                        ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+                    }
+                },
+            )
+        } else {
+            ReminderPlatform.cancelAll()
+        }
         if (!ReminderPlatform.showsSystemNotifications) {
             while (true) {
                 delay(30_000)
-                val due = repo.dueReminders(Clock.System.now().toEpochMilliseconds())
+                val now = Clock.System.now().toEpochMilliseconds()
+                val due = repo.dueReminders(now)
                 due.forEach { (task, reminder) ->
-                    state.showToast("提醒：${task.title}")
-                    repo.markReminderNotified(task.id, reminder.id)
+                    if (repo.settings.notificationEnabled) state.showToast("提醒：${task.title}")
+                    repo.logNotification("reminder_due", task.id, task.title, now)
+                    repo.markReminderNotified(task.id, reminder.id, now)
                 }
             }
         }
@@ -170,10 +245,25 @@ private fun OrbitRoot(repo: OrbitRepository) {
             state.canGoBack -> state.back()
         }
     }
+
+    // 自动备份：进程内 60s tick（应用被杀不执行，下次打开补做）。
+    LaunchedEffect(state) {
+        while (true) {
+            delay(60_000)
+            runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
+                .onSuccess { message -> if (message != null) state.showToast(message) }
+        }
+    }
 }
 
 @Composable
-private fun UnlockGate(busy: Boolean, error: String?, onSubmit: (String) -> Unit) {
+private fun UnlockGate(
+    busy: Boolean,
+    error: String?,
+    biometricEnabled: Boolean,
+    onSubmit: (String) -> Unit,
+    onBiometric: () -> Unit,
+) {
     val colors = OrbitTheme.colors
     var password by remember { mutableStateOf("") }
     Column(
@@ -215,5 +305,13 @@ private fun UnlockGate(busy: Boolean, error: String?, onSubmit: (String) -> Unit
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy && password.isNotBlank(),
         )
+        if (biometricEnabled) {
+            Spacer(Modifier.height(10.dp))
+            OrbitTonalButton(
+                "指纹解锁",
+                onClick = onBiometric,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

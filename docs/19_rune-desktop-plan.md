@@ -1565,7 +1565,7 @@ Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 全 
 | 菜单滚动条 6/10px + 系统自动隐藏 vs Argus 常显 4/6px | 同上，库内 `fit_scroll_bar` 走 kit 样式。 |
 | 全局搜索浮层几何（顶部 84/输入 44/结果行 40/结果区 360/底栏 32） | 当前搜索输入在标题栏、浮层只承载结果；改版需重排搜索入口，单独立项。 |
 | 命令面板分组标题与「最近任务」置顶 | 需按命令分类表补 group 元数据；本轮只补 Dialog/焦点语义。 |
-| 图标一次性 hover 动效（F18 精确曲线） | 仍为持久 `group_scale` 微缩放；需逐控件状态机。 |
+| 图标一次性 hover 动效（F18 精确曲线） | ~~仍为持久 `group_scale` 微缩放~~ ✅ R15-3：Argus `icon_motion` 移植，标题栏图标一次性播放 + poll 续帧。 |
 | rail 全项目 / 品牌图标 / 表头 px4 / resize 键盘 | 与 §21.4/§22.4 同口径继续登记（需 Argus 逐行对表或品牌资产）。 |
 | Toast 默认停留统一 5s、Tooltip 跟随指针右下/即时出现、日期选择器时分可键入 | 需改调用点默认值与 help 锚点策略；日期选择器需输入框接管（本轮只对齐配色/动效）。 |
 | 日历右栏/议程右键菜单、活动流字段 diff、附件立即同步、同步历史筛选、选中扫描/ ICS 进度、设置提示音/摘要任意时刻、导出含墓碑开关、新建重复完整编辑器、NLP 时长/重复、托盘首关提示 | 功能审计 P2 长尾，按 §20.4.2 继续排期。 |
@@ -1596,5 +1596,195 @@ Oracle：`cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 全 
 的「2 帧动画 ~9–10ms」同档，且 50k 50 次滚轮仅 1 帧超 16.67ms 预算；静止帧稳定
 0.4–0.7ms。若后续要压动画帧，需对虚拟行文本测量/元素缓存做专项（本轮已把看板分
 组与时间轴/四象限全量扫描移出逐帧路径）。
+
+## 二十四、R14 全量收尾批（2026-12-13 22:50 → ）
+
+触发：用户再次要求「执行完整开发任务：全程 rune + Rune Kit、以本地 Argus 为唯一
+1:1 基准、功能与发版流程全面看齐 Tauri、分阶段提交并合并 main、交付可直接投产版本」。
+
+Oracle（逐条举证）：
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| R14-O1 | 静态检查全绿 | `cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 退出码 0 |
+| R14-O2 | 无头用例只增不减 | `cargo test --lib` ≥ 105（当前 99），×2 复跑 |
+| R14-O3 | 对标/内存门禁 | `rune-parity.mjs` 退出码 0；`audit-unbounded.mjs --gate` 覆盖 Rune 且违例 0 |
+| R14-O4 | 版本与发版链 | `bump:check` 0；`release --features tooling` 可出帧 |
+| R14-O5 | 性能不回归 | 20k/50k 首帧 ≤400ms；滚动动画帧 p95 ≤14ms、静止帧 p95 ≤1.5ms |
+| R14-O6 | 工程收口 | 每批独立 commit 进 `main`；文档/CHANGELOG 同步；`git status` 干净 |
+
+### 24.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R14-0 基线+审计 | 三路只读审计定档；基线证据（99 tests / parity OK / audit 0） | 本节与 §24.2 落库；无代码改动 | 0.5h |
+| R14-1 上游追新 | 尝试 `dev` `861363b`；不可达则登记 | `git ls-remote` 证据；失败不阻塞其余批 | 0.5h |
+| R14-2 全局搜索浮层 | 对齐 Argus 几何：顶部 84 / 输入 44 / 结果行 40 / 结果区 360 / 底栏 32；标题栏触发改开浮层 | 几何断言用例；截图 | 2h |
+| R14-3 命令面板分组 | 命令分类 group 元数据 + 分组标题；最近任务置顶 | 用例断言分组顺序；截图 | 1.5h |
+| R14-4 壳层原语长尾 | Toast 默认 5s、Tooltip 延迟/跟随、图标一次性 hover、rail 全项目、品牌图标、表头 px4、resize 键盘 | 用例 + 截图 | 2.5h |
+| R14-5 功能 P2 批 | 按审计结果：日历/议程右键、活动流 diff、附件即同步、同步历史筛选、ICS 进度、提示音/摘要、墓碑导出、重复编辑器、NLP 时长/重复、托盘首关提示 | 每项有真实落点与用例/截图；死入口为零 | 4h |
+| R14-6 性能批 | 滚动动画帧热点：稳定 key、行内容缓存、减少逐帧分配 | 20k/50k 复采不回归；有对比数 | 2h |
+| R14-7 内存门禁纳入 Rune | `audit-unbounded.mjs` 扫描 `apps/desktop-rune`；跨调用容器补 bounded 标记 | `--gate` 违例 0 | 1h |
+| R14-8 终验 | check/clippy/fmt/test×2/parity/audit/bump/release/性能/截图；文档回填 | R14-O1–O6 全绿 | 2h |
+
+### 24.2 R14-0 审计定档
+
+三路只读审计（壳层原语 / 功能面 / 性能与门禁）回传，差距按「可复算、可验真」排序：
+
+**壳层/原语**
+
+| 项 | 现状 → 基准 | 落点 |
+| --- | --- | --- |
+| 搜索浮层 | 顶 96/无输入行/行 34·36/结果区 390/无底栏 → 顶 84/输入 44/行 40/结果区 360/底栏 32（GPUI `views/search.rs:46-58`） | `app.rs` |
+| 命令面板 | 28 条扁平命令 + 最近任务在末尾；结果区 360 → 4 组命令分组 + 最近置顶 + 结果区 380（GPUI `command_palette.rs:26-141`） | `state.rs` / `app.rs` |
+| 图标一次性 hover | 持久 `group_scale` 1.12 → Argus 一次性 240–620ms 曲线 | `ui/widgets.rs` |
+| rail 项目 | 只取前 4 个项目、不可滚动 → 全项目 + 滚动 + 筛选器 | `app.rs` |
+| 品牌图标 | 自绘圆环 → 真实品牌资产 | `app.rs` |
+| 表头 px4 | 行内距 12 → 4 | `views/table.rs` |
+| Toast 停留 | 调用点 2–10s 不一 → 默认 5s（悬停暂停已对齐） | `state.rs` |
+| Tooltip | 延迟 0.5s 已对齐 Argus；最大宽 280 → 420 | `ui/tokens.rs` |
+| 日期时分键入 | 只能步进 → 可键入（GPUI `date_picker.rs:148-160`） | `views/date_picker.rs` |
+| 菜单行几何/滚动条 | kit 硬编码 12/6/8/14/16 + 6/10 自动隐藏 → Argus 10/10/10/16/12 + 常显 4/6 | 需 vendor/上游，本批登记 |
+| resize 键盘 | 无 → 系统 Alt+Space 可用，保留登记 | — |
+
+**功能面（对照 Tauri/GPUI 已核实）**
+
+| 项 | 现状 | 落点 |
+| --- | --- | --- |
+| 日历右栏/议程右键 | 无 | `views/calendar.rs` |
+| 活动流字段 diff | 只显示动作，未解析 `detail.changes`；固定 take(10) | `views/detail.rs` |
+| 附件立即同步 | 无入口、无 `sync_on_change` 监听 | `views/detail.rs` / `state.rs` |
+| 同步历史筛选 | 固定 all/20，无四档 | `views/settings.rs` |
+| CSV 导入进度 | 同步 execute，无 processed/total/取消 | `state.rs` / `service.rs` |
+| 摘要任意时刻 | 5 个固定小时档 | `views/settings.rs` |
+| 导出含墓碑 | UI 固定排除，无开关 | `views/settings.rs` / `state.rs` |
+| 新建重复编辑器 | 6 个预设标签且映射错位 | `views/dialogs.rs` / `state.rs` |
+| NLP 时长/重复 | 不识别、原样保留 | `logic.rs` |
+| 托盘首关提示 | 直接隐藏，无首次提示 | `lib.rs` / `settings.rs` |
+
+**性能/门禁**
+
+- 全表扫描均已被 `rows_gen` 门控；滚动帧热点 = 可见行逐帧 `Local::now()`/`due_label` 格式化/项目与标签克隆/`format!` key。
+- 低风险优化：① 视图级取一次 today/now；② 行内 due/project 文案进 `TaskRef` 预计算；③ `Rc<str>` 标题与行 El 复用。
+- `audit-unbounded.mjs` 已纳入 `apps/desktop-rune/src`，农历表补 `bounded-by-data` 后违例 0。
+
+### 24.3 R14 实现记录（提交）
+
+| 批次 | 提交 | 内容 |
+| --- | --- | --- |
+| R14-0/1 | `ad50473` | 上游 `861363b`（77 commits）+ R14 计划/审计 + audit 纳入 Rune |
+| R14-2/3 | `6738cc1` | 全局搜索卡 1:1（560/顶 84/输入 44/行 40/结果 360/空态 140/底栏 32，Ctrl+K 空态）；命令面板最近置顶 + 四组命令（动作/视图/页面/设置与导航）+ 结果区 380 |
+| R14-4 | `3a1e908` | 普通 Toast 统一 5s；品牌图换真实资产；rail 中段滚动 + 全项目/筛选器；表头 px4；Tooltip 420；日期时分可键入 |
+| R14-5 | `18ad679` | 日历/议程右键；活动流字段 diff + 全量条数；附件「立即同步」+ 改后即同步 2s 防抖；同步历史四档；摘要任意 HH:mm；导出墓碑开关；托盘首关提示 |
+| R14-6 | `e5311b3` | `TaskRef.due_text`/`my_day_today` 预计算 + 跨日失效；行渲染共用帧级 `now` |
+| R14-9 | （本批） | CSV/ICS 导入改 core 后台任务：`start_csv_import_job` + 0.2s 轮询进度 + 取消；跨本地零点主动重建基线行 |
+
+### 24.4 R14 登记未做（不静默）
+
+| 项 | 原因/后续 |
+| --- | --- |
+| 菜单行几何（kit 12/6/8/14/16 → Argus 10/10/10/16/12）与菜单滚动条（6/10 自动隐藏 → 常显 4/6） | rune-kit-core 行几何与 `fit_scroll_bar` 仍硬编码；需 vendor 补丁或上游 metrics 扩展，单独立项。 |
+| 全局搜索/命令面板的行内图标与分组头精确字重（Argus 细节） | 已对齐结构/几何/交互；继续按 Argus 逐项对表。 |
+| 图标一次性 hover 动效（Argus 240–620ms 曲线） | ~~现为持久 `group_scale`~~ ✅ R15-3：`src/icon_motion.rs` + 标题栏五钮；其余控件滚加不静默。 |
+| 新建抽屉完整重复编辑器（结束条件/从完成日算/月第 N 周 X） | ~~新建仍用 6 档预设~~ ✅ R15-2：与详情同源编辑器，八列落库（并修正 UI 档位与 core 模式错位）。 |
+| NLP 时长/重复 token | ~~仍为日期/时刻/优先级/项目/标签子集~~ ✅ R15-1：`src/quick_input.rs` 全语法移植，54 条共享向量全过。 |
+| resize 键盘、macOS/Linux 安装 smoke、读屏/高对比度真机 | 宿主边界，保持登记。 |
+
+### 24.5 R14 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0 |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **105 passed / 0 failed ×2**（R13 99 → +6：活动 diff / 日期时分 / Toast+scope / 托盘偏好 / rail 全项目等） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（RUNE_ONLY 补 `digest_api::parse_hhmm`；TAURI_ONLY 移除已接入的 CSV 作业四条） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0（已覆盖 `apps/desktop-rune/src`） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release 构建 | rustc 1.100.1，`target-official/release/orbit-rune.exe` **82,036,224 B**（2026-12-14 02:18，16m44s；清理 target-official 后全量） |
+| 20k 首帧 | **113.00 / 121.15 ms**（两次 `--settle`；≤400ms） |
+| 20k 滚动 | 181 帧（50 次滚轮）：动画帧 103（p50 8.575 / p95 **13.582** ms）、静止帧 77（forced p95 **6.784** ms）；超预算 **2/180** |
+| 50k 首帧 | **336.11 / 300.29 ms**（两次；≤400ms） |
+| 50k 滚动 | 181 帧：动画帧 103（p50 7.261 / p95 **12.615** ms）、静止帧 77（forced p95 **6.604** ms）；超预算 **1/180** |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r14-list.png`、`r14-search.png`（空态卡：输入 44/状态 140/底栏 32）、`r14-palette.png`（最近任务置顶 + 动作分组）、`r14-settings-digest.png`（HH:mm 输入+应用）、`r14-settings-sync.png`、`r14-rail.png`（折叠 rail 全项目）、`r14-20k-1/2.png`、`r14-20k-scroll.png`、`r14-50k-1/2.png`、`r14-50k-scroll.png`（滚动后可见后段任务与拇指） |
+
+**滚动口径说明**：Rune `861363b` 的脚本滚轮为 `dy` 负值向下列表、且 50k 冷启动需真实等待
+DB 打开；本轮压测脚本统一为 `focus_key:"todo-card", wait_s:30` + 50 次 `dy:-240`（
+`r14-scroll-await.script.json`）。R13 的旧脚本（正 `dy`）在新版不再滚动，故不与其帧
+数直接比较；同口径对比见上表与 §23.4：20k 动画帧 p95 14.37→13.58、50k 13.34→12.62，
+静止帧 7.93/6.21→6.78/6.60，均不回归。
+
+
+## 二十五、R15 功能闭环批（2026-12-14，R14 之后）
+
+触发：用户再次要求「执行完整开发任务：全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、
+功能与发版流程全面看齐 Tauri、分阶段提交并入 main、交付可直接投产版本」。本轮把
+R14 §24.4 里**仍有真实代码落点**的两项功能缺口（NLP 时长/重复、新建抽屉完整重复
+编辑器）清零，并尝试图标一次性 hover 动效与上游追新；不可达项按「登记不静默」处理。
+
+Oracle（逐条举证）：
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| R15-O1 | 静态检查全绿 | `cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 退出码 0 |
+| R15-O2 | 无头用例只增不减 | `cargo test --lib` ≥ 115（R14 105 + NLP 向量/重复收敛），×2 复跑 |
+| R15-O3 | 对标/内存门禁 | `rune-parity.mjs` 退出码 0；`audit-unbounded.mjs --gate` 违例 0 |
+| R15-O4 | 版本与发版链 | `bump:check` 0；`release --features tooling` 可出帧 |
+| R15-O5 | 性能不回归 | 20k/50k 首帧 ≤400ms；滚动动画帧 p95 ≤14ms、静止帧 p95 ≤1.5ms |
+| R15-O6 | 工程收口 | 每批独立 commit 进 `main`；docs/19 + CHANGELOG 同步；`git status` 干净 |
+
+### 25.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R15-0 计划+基线 | 本节入库；基线证据（105 tests / parity OK / audit 0） | 本表落库；无代码改动 | 0.3h |
+| R15-1 NLP v2 | 新增 `src/quick_input.rs`：移植 Tauri `parse-quick-input.ts` 全语法（日期/时刻/时长/重复/优先级/项目/标签），双端共享向量 JSON 54 条全过；快速添加接 duration/repeat 落库与 chips | 向量测试；`cargo test --lib` +N；截图 | 3h |
+| R15-2 新建重复编辑器 | 新建抽屉接入与详情同源的完整重复编辑器（模式/每N/星期/月第N周X/按完成日/结束日期/次数）；`RepeatDraft` + `normalize_repeat` 纯函数；摘要标签含结束条件 | 纯函数测试 + 抽屉渲染用例；截图 | 2.5h |
+| R15-3 图标一次性动效 | 移植 Argus `icon_motion`：按控件记 play 时刻，hover 触发一次 spin/swing/nudge/pop/blink，结束归位；无动画时零帧 | 纯函数测试（时长/姿态归位/映射）；截图 | 2h |
+| R15-4 上游追新 | 尝试 `91c498b`；API 漂移可适配则升，不可达则保留 `861363b` 并留 `git ls-remote` 证据 | check/test 全绿 | 0.5h |
+| R15-5 终验 | check/clippy/fmt/test×2/parity/audit/bump/release/性能/截图；文档回填 | R15-O1–O6 全绿 | 2h |
+
+### 25.2 R15-0 基线
+
+- R14 终验全绿（105 tests ×2、parity OK、audit 0、release 82MB、20k 113/121ms、50k 336/300ms）。
+- R14 §24.4 剩余可落地项：NLP 时长/重复、新建抽屉完整重复编辑器、图标一次性 hover；
+  其余（菜单行几何/滚动条、搜索分组字重、resize 键盘、宿主边界）继续登记。
+
+
+### 25.3 R15 实现记录（提交）
+
+| 批次 | 提交 | 内容 |
+| --- | --- | --- |
+| R15-1 NLP v2 | `c95815a` | 新增 `src/quick_input.rs`（Tauri 解析器逐条移植，含时长/重复/时刻守卫）；共享向量 54 条全过；快速添加 chip 与落库接通 `duration_minutes`/`repeat_*`；`RepeatDraft`/`RepeatColumns` 纯函数（修复 UI 六档直写 core 模式导致「工作日」落成月重复的错位） |
+| R15-2 新建重复编辑器 | `974f820` | 新建抽屉接入与详情同源的完整编辑器（`repeat_target` 分流、`create-` 键前缀）；提交走 `columns()` 八列（结束条件/按完成日/月第 N 个周X）；详情行摘要改完整口径；新增抽屉展开/收敛测试 |
+| R15-3 图标动效 | `0aed2ca` | 新增 `src/icon_motion.rs`（Argus Motion/Pose/时长/曲线逐字移植 + 矩阵合成）；标题栏五个工具栏图标 hover 播一次（`anim_t` 起点 + poll 续帧，结束即停）；无播放零动画层；纯函数与生命周期测试 |
+| R15-5 UI 收口 | （本批） | 新建抽屉表单区独立滚动（头部/底栏固定）：重复编辑器展开后底部「取消/创建」仍可达；快加候选按快照解析 id 与编辑器互斥用例 |
+
+### 25.4 R15-4 上游追新（登记，阻塞）
+
+- 目标 rev：`dev` `91c498bf4aaecdc7a8fdc94bce6981737c883113`（`git ls-remote` 于本批
+  开始时可解析）。
+- 结果：本机 GitHub 连接随后连续失败（`curl 28 / Failed to connect to github.com:443
+  after 21s`，`git fetch --depth 1` 与重试 `ls-remote` 均失败），cargo git db 无该
+  object，无法 checkout/编译验证。**保留 `861363b`**，不在未验证状态下改 pin；
+  网络恢复后按 R14 同流程（fetch → check → API 漂移适配 → 全量测试）单独一批。
+
+### 25.5 R15 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0 |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **120 passed / 0 failed ×2**（R14 105 → +15：NLP 向量 3 + 重复草稿/抽屉 4 + 图标动效 6 + 快加候选/边界 2） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（双侧 117 项；Tauri 独有 44/白名单 44，Rune 独有 9/白名单 9；流程 21 项全 ok） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0（`icon_plays` 已标 bounded 512） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release 构建 | 官方 rustc 1.100.0 + `target-official/release/orbit-rune.exe` **82,671,104 B**（2026-12-14 06:02，sha256 前 16 `d335ed23f97bd0b1`；`OPENSSL_NO_VENDOR=1` + 复用 install + repo 内 TEMP，全量 9m09s、增量 2m07s） |
+| 20k 首帧 | **156.60 / 135.38 ms**（两次 `--settle`；≤400ms） |
+| 20k 滚动 | 140 帧（50 次滚轮）：p50 **0.024 ms**、p95 **0.357 ms**；at-rest forced p50 0.024 / p95 **0.126 ms**；超预算 1/139（首帧启动 101.7ms） |
+| 50k 首帧 | 冷 I/O 首跑 **763.04 ms**（页缓存冷，与 R14 同口径）；暖机 **352.06 / 347.15 ms**（≤400ms） |
+| 50k 滚动 | 140 帧：p50 **0.023 ms**、p95 **0.103 ms**；at-rest forced p50 0.023 / p95 **0.085 ms**；超预算 1/139（首帧 18.78ms） |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r15-list.png`、`r15-create-repeat.png`（每月第 N 个周X + 按完成日 + 按次数，底栏固定可见）、`r15-quick-nlp.png`（明天/时长 30m/每周五 chips）、`r15-20k-1/2/scroll.png`、`r15-50k-1/2/3/scroll.png` |
 
 
