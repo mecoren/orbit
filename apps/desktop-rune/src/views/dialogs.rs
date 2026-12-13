@@ -33,6 +33,69 @@ pub const SWATCHES: [(&str, &str); 12] = [
 const LABEL_SHEET_WIDTH: f32 = 480.0;
 const FILTER_SHEET_WIDTH: f32 = 520.0;
 
+/// 不可逆操作 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）：
+/// 确认钮在倒计时走完前禁用，文案随剩余秒数变化。
+pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
+    let Some(danger) = &s.danger else {
+        return el().key("danger-empty");
+    };
+    let remaining = s.danger_remaining();
+    let confirm_label = if remaining > 0 {
+        format!("请阅读后果（{remaining}s）")
+    } else {
+        danger.confirm_label.to_string()
+    };
+    let confirm = el()
+        .key("danger-confirm")
+        .role("button")
+        .label(confirm_label.clone())
+        .help(confirm_label.clone())
+        .focusable(remaining == 0)
+        .disabled(remaining > 0)
+        .h(CONTROL_HEIGHT)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(if remaining > 0 { p.control } else { p.danger })
+        .border(1.0, if remaining > 0 { p.stroke } else { NONE })
+        .on_press(|s: &mut State| s.confirm_danger())
+        .child(
+            text(confirm_label)
+                .font(theme::style(theme::TEXT_UI))
+                .color(if remaining > 0 { p.faint } else { p.on_danger }),
+        );
+    let card = col()
+        .key("danger-card")
+        .w(420.0)
+        .gap(SPACE_LG)
+        .padding(SPACE_XL)
+        .child(
+            text(danger.title.clone())
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.ink),
+        )
+        .child(
+            text(danger.message.clone())
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(widgets::action_button(
+                    p,
+                    "danger-cancel",
+                    "取消",
+                    false,
+                    |s: &mut State| s.cancel_danger(),
+                ))
+                .child(confirm),
+        );
+    modal_root(p, "danger-modal", |s| s.cancel_danger(), card)
+}
+
 pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
         .role("dialog")

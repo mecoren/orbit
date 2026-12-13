@@ -608,6 +608,18 @@ pub enum AgendaEntry {
     Task(usize),
 }
 
+/// 不可逆操作的 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）。
+#[derive(Clone, Debug)]
+pub struct DangerConfirm {
+    /// 执行动作：`restore` / `rekey` / `upgrade` / `orphans`。
+    pub kind: &'static str,
+    pub title: String,
+    pub message: String,
+    pub confirm_label: &'static str,
+    /// 弹层打开时刻（秒）；确认钮在 5 秒倒计时走完前禁用。
+    pub since: f64,
+}
+
 pub struct State {
     pub theme_mode: ThemeMode,
     /// 字号档位（0=小 … 4=超大；默认 1）与字重档位（0=细 … 4=粗体；默认 1）。
@@ -714,6 +726,8 @@ pub struct State {
     pub project_color: String,
     pub project_parent_uuid: Option<String>,
     pub project_confirm_delete: bool,
+    /// 不可逆操作 5 秒冷静期弹层（None = 未开）。
+    pub danger: Option<DangerConfirm>,
     /// 当前项目作用域（含全部后代；空集 = 未分组）。
     pub project_scope: Option<HashSet<i64>>,
     /// 项目回顾中心。
@@ -1056,6 +1070,7 @@ impl Default for State {
             project_color: "#3b82f6".to_string(),
             project_parent_uuid: None,
             project_confirm_delete: false,
+            danger: None,
             project_scope: None,
             review_open: false,
             review_message: None,
@@ -5106,6 +5121,55 @@ impl State {
         });
     }
 
+    /// 打开 5 秒冷静期确认（不可逆/覆盖类操作统一入口）。
+    pub fn ask_danger(
+        &mut self,
+        kind: &'static str,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        confirm_label: &'static str,
+    ) {
+        self.danger = Some(DangerConfirm {
+            kind,
+            title: title.into(),
+            message: message.into(),
+            confirm_label,
+            since: self.anim_t,
+        });
+    }
+
+    pub fn cancel_danger(&mut self) {
+        self.danger = None;
+    }
+
+    /// 冷静期剩余秒数（5 档；0 = 可确认）。
+    pub fn danger_remaining(&self) -> i64 {
+        let Some(danger) = &self.danger else {
+            return 0;
+        };
+        (5.0 - (self.anim_t - danger.since)).ceil().max(0.0) as i64
+    }
+
+    /// 冷静期走完后执行；动作按 kind 分派到既有写路径。
+    pub fn confirm_danger(&mut self) {
+        let Some(danger) = self.danger.take() else {
+            return;
+        };
+        match danger.kind {
+            "restore" => self.confirm_restore(),
+            "rekey" => {
+                self.sync_rekey_confirm = false;
+                self.rekey_cloud();
+            }
+            "upgrade" => {
+                self.sync_upgrade_confirm = false;
+                self.upgrade_sync_v2();
+            }
+            "orphans" => self.delete_cloud_orphans(),
+            _ => {}
+        }
+    }
+
     /// 确认恢复：本地/云端按来源分流；成功后重载快照。
     pub fn confirm_restore(&mut self) {
         let Some(pending) = self.pending_restore.take() else {
@@ -8755,6 +8819,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     }
     // 描述悬浮预览：停留满延迟才开（防呆），期间每帧续 poll。
     if s.tick_desc_preview() {
+        tx.request_poll();
+        changed = true;
+    }
+    // 安静期弹层倒计时：未走完时每帧续 poll（按钮文案随剩余秒数刷新）。
+    if s.danger.is_some() && s.danger_remaining() > 0 {
         tx.request_poll();
         changed = true;
     }

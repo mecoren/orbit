@@ -1192,7 +1192,14 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             "sync-upgrade-confirm",
                             "确认升级",
                             true,
-                            |s: &mut State| s.upgrade_sync_v2(),
+                            |s: &mut State| {
+                                s.ask_danger(
+                                    "upgrade",
+                                    "升级同步密钥 v2",
+                                    "升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。",
+                                    "确认升级",
+                                )
+                            },
                         )),
                 ),
         );
@@ -1227,7 +1234,14 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             "sync-rekey-confirm",
                             "确认重置云端",
                             false,
-                            |s: &mut State| s.rekey_cloud(),
+                            |s: &mut State| {
+                                s.ask_danger(
+                                    "rekey",
+                                    "以本机为准重置云端",
+                                    "将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。",
+                                    "确认重置云端",
+                                )
+                            },
                         )),
                 ),
         );
@@ -1786,7 +1800,14 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                                 "确认恢复"
                             },
                             true,
-                            |s| s.confirm_restore(),
+                            |s| {
+                                s.ask_danger(
+                                    "restore",
+                                    "恢复备份",
+                                    "将用备份内容覆盖本机现有数据；恢复前建议先导出当前数据。",
+                                    "确认恢复",
+                                )
+                            },
                         )),
                 ),
         );
@@ -2487,7 +2508,14 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             "扫描"
         },
         if orphan_count > 0 {
-            |s: &mut State| s.delete_cloud_orphans()
+            |s: &mut State| {
+                s.ask_danger(
+                    "orphans",
+                    "删除云端孤儿附件",
+                    "将删除云端同步清单已不再引用、且超过最小年龄的附件对象；不可恢复。",
+                    "删除孤儿附件",
+                )
+            }
         } else {
             |s: &mut State| s.scan_cloud_orphans()
         },

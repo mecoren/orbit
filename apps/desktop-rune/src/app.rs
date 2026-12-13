@@ -95,6 +95,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.date_picker.open {
         modal_layers.push(views::date_picker::overlay(s, &p));
     }
+    if s.danger.is_some() {
+        modal_layers.push(views::dialogs::danger_modal(s, &p));
+    }
     root = root.child(
         el().key("modal-layer-host")
             .absolute(0.0, 0.0)
