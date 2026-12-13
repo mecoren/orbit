@@ -787,6 +787,7 @@ pub fn review_center(s: &State, p: &Palette) -> El {
             90 => "每季度".to_string(),
             other => format!("每 {other} 天"),
         };
+        let review_title = title.clone();
         list = list.child(
             row()
                 .key(format!("review-{id}"))
@@ -817,6 +818,13 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                             .color(p.faint),
                         ),
                 )
+                .child(action_button(
+                    p,
+                    "review-start",
+                    "开始回顾",
+                    false,
+                    move |s| s.open_project_review(id, review_title.clone()),
+                ))
                 .child(action_button(
                     p,
                     "review-snooze",
@@ -1183,6 +1191,112 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                         })
                         .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
                 ),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "状态",
+            widgets::segmented(
+                p,
+                "create-status",
+                &["待办", "进行中", "已完成"],
+                s.create_status.min(2) as usize,
+                |s: &mut State, index| s.create_status = index.min(2) as u8,
+            ),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "开始",
+            row()
+                .grow(1.0)
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    TextInput::new(&s.create_start)
+                        .placeholder("YYYY-MM-DD HH:mm（可空）")
+                        .width(None)
+                        .height(28.0)
+                        .on_edit(|s: &mut State| &mut s.create_start)
+                        .build(kit)
+                        .grow(1.0)
+                        .key("create-start"),
+                )
+                .child(
+                    el().key("create-start-pick")
+                        .role("button")
+                        .label("选择开始日期和时间")
+                        .help("选择日期和时间")
+                        .size(26.0, 26.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State| {
+                            let initial =
+                                crate::logic::parse_local_datetime(s.create_start.text.trim());
+                            s.open_date_picker(crate::state::DateTarget::CreateStart, initial);
+                        })
+                        .child(icon(&icons::CALENDAR_DAYS, ICON_SM).color(p.muted)),
+                ),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "预计时长",
+            row().grow(1.0).gap(SPACE_SM).center_y().child(
+                TextInput::new(&s.create_duration)
+                    .placeholder("分钟（可空）")
+                    .width(None)
+                    .height(28.0)
+                    .on_edit(|s: &mut State| &mut s.create_duration)
+                    .build(kit)
+                    .grow(1.0)
+                    .key("create-duration"),
+            ),
+        ))
+        .child(text_field(
+            p,
+            kit,
+            "提醒",
+            row()
+                .grow(1.0)
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    el().key("create-reminder")
+                        .role("button")
+                        .label(match s.create_reminder {
+                            Some(at) => crate::logic::format_local_datetime(at),
+                            None => "添加提醒".to_string(),
+                        })
+                        .h(26.0)
+                        .px(SPACE_MD)
+                        .radius(RADIUS)
+                        .border(1.0, p.stroke)
+                        .fill(p.control)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                            s.open_create_reminder_menu(tx)
+                        })
+                        .child(icon(&icons::BELL, ICON_XS).color(p.muted))
+                        .child(
+                            text(match s.create_reminder {
+                                Some(at) => crate::logic::format_local_datetime(at),
+                                None => "添加提醒".to_string(),
+                            })
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(p.ink),
+                        ),
+                )
+                .child(widgets::toggle(
+                    p,
+                    "create-reminder-constant",
+                    s.create_reminder_constant,
+                    "持续提醒",
+                    |s: &mut State| {
+                        s.create_reminder_constant = !s.create_reminder_constant;
+                    },
+                )),
         ))
         .child(text_field(p, kit, "优先级", priorities))
         .child(text_field(

@@ -89,6 +89,10 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             "超过 7 天没动过的任务——碰一下表示「还在关注」，或跳过",
         ),
     };
+    let heading = match &review.project {
+        Some((_, name)) => format!("{name} · 回顾"),
+        None => "周回顾".to_string(),
+    };
     let mut steps = row().gap(SPACE_XS);
     for index in 0..3u8 {
         let active = index == step;
@@ -199,7 +203,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
                     crate::state::ToastKind::Success,
                     4.0,
                 );
-                s.close_weekly_review()
+                s.finish_weekly_review()
             })
         });
 
@@ -208,7 +212,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(title(p, format!("周回顾 · {step_title}")))
+                .child(title(p, format!("{heading} · {step_title}")))
                 .child(el().grow(1.0))
                 .child(
                     text(format!("{} / 3", step + 1))
@@ -651,20 +655,41 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
                 )));
             } else {
                 body = body.child(
-                    row()
+                    col()
+                        .w_full()
                         .gap(SPACE_MD)
-                        .child(action(p, "triage-project", "指派项目…", false, |s| {
-                            s.triage.picking_project = true
-                        }))
-                        .child(action(p, "triage-today", "今天到期", true, |s| {
-                            s.triage_due_today()
-                        }))
-                        .child(action(p, "triage-skip", "跳过", false, |s| {
-                            s.triage_skip()
-                        }))
-                        .child(action(p, "triage-delete", "删除", false, |s| {
-                            s.triage_delete()
-                        })),
+                        .child(
+                            row()
+                                .gap(SPACE_MD)
+                                .child(action(p, "triage-project", "指派项目…", false, |s| {
+                                    s.triage.picking_project = true
+                                }))
+                                .child(action(p, "triage-today", "今天", true, |s| {
+                                    s.triage_due_today()
+                                }))
+                                .child(action(p, "triage-tomorrow", "明天", false, |s| {
+                                    s.triage_due_tomorrow()
+                                }))
+                                .child(action(p, "triage-clear-due", "清日期", false, |s| {
+                                    s.triage_clear_due()
+                                })),
+                        )
+                        .child(
+                            row()
+                                .gap(SPACE_MD)
+                                .child(action(p, "triage-priority", "优先级", false, |s| {
+                                    s.triage_cycle_priority()
+                                }))
+                                .child(action(p, "triage-undo", "撤销", false, |s| {
+                                    s.triage_undo()
+                                }))
+                                .child(action(p, "triage-skip", "跳过", false, |s| {
+                                    s.triage_skip()
+                                }))
+                                .child(action(p, "triage-delete", "删除", false, |s| {
+                                    s.triage_delete()
+                                })),
+                        ),
                 );
             }
         }
@@ -688,7 +713,7 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
         .child(title(p, "分诊 · 未分组任务"))
         .child(hint(
             p,
-            "一次只看一条：指派到项目、定为今天到期，或先跳过。",
+            "一次只看一条：指派项目、排今天/明天（18:00）、清日期、循环优先级，或跳过；撤销回退上一步。",
         ))
         .child(body)
         .child(row().w_full().justify_end().child(action(

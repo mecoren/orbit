@@ -3,7 +3,7 @@
 //! 业务数据经 `service` 异步装载，`poll` 消费 `Msg` 后重建行表；页面只读状态，
 //! 写路径统一走 `State` 上的命令式方法（与 GPUI `OrbitApp` 同名动作对齐）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 
 use chrono::{Local, TimeZone, Timelike};
@@ -369,6 +369,8 @@ pub struct WeeklyReviewState {
     pub buckets: logic::WeeklyReviewBuckets,
     pub handled: HashSet<i64>,
     pub message: Option<String>,
+    /// 从项目回顾中心发起时的项目（id + 标题）：清单只取该项目，走完标记已回顾。
+    pub project: Option<(i64, String)>,
 }
 
 /// 「规划今天」预览：core 排程结果 + 勾选应用 + 排程偏好编辑。
@@ -392,7 +394,23 @@ pub struct PlanDayState {
     pub include_overdue: bool,
 }
 
-/// 分诊：未分组任务逐条处置（指派项目 / 今天到期 / 跳过 / 删除）。
+/// 分诊字段动作的撤销记录（删除不进此栈，走 5 秒撤销提示通道）。
+pub struct TriageUndo {
+    pub task_id: i64,
+    /// 动作发生时该卡在队列里的位置（撤销后原样插回）。
+    pub position: usize,
+    /// 该动作是否已把卡片移出队列（归属动作 = true，字段修正 = false）。
+    pub removed: bool,
+    pub kind: TriageUndoKind,
+}
+
+pub enum TriageUndoKind {
+    Due(Option<i64>),
+    Project(Option<i64>),
+    Priority(i32),
+}
+
+/// 分诊：未分组任务逐条处置（指派项目 / 今天·明天 / 清日期 / 优先级 / 跳过 / 删除）。
 #[derive(Default)]
 pub struct TriageState {
     pub open: bool,
@@ -402,6 +420,8 @@ pub struct TriageState {
     pub skipped: usize,
     pub picking_project: bool,
     pub message: Option<String>,
+    /// 字段/归属动作撤销栈（LIFO；跳过与删除不入栈）。
+    pub undo: Vec<TriageUndo>,
 }
 
 /// 模板结构化编辑器（设置「模板」分区内联展开）。
@@ -478,6 +498,7 @@ pub enum DateTarget {
     DetailDue,
     DetailStart,
     CreateDue,
+    CreateStart,
     QuickAdd,
 }
 
@@ -600,6 +621,8 @@ pub struct State {
     /// 自绘滚动拇指拖拽（索引, 起始偏移像素）。
     pub virtual_thumb_drag: Option<(u8, f32)>,
     pub quick_add: TextEdit,
+    /// 每日容量预算输入（分钟；空/非法 = 未设，今日条只报已排量）。
+    pub capacity_input: TextEdit,
     /// 快速添加工具条（日期/提醒/优先级/项目）：NLP 显式 token 优先于这里的值。
     pub qa_due: Option<i64>,
     pub qa_reminder: Option<i64>,
@@ -608,7 +631,7 @@ pub struct State {
     /// 已取消的解析 chip（键带解析值，改词后自动重新出现）。
     pub qa_dismissed: HashSet<String>,
     pub password: TextEdit,
-    /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务。
+    /// 完整新建抽屉：标题/描述/日期/优先级/项目/标签/重复/子任务 + 状态/开始/时长/提醒。
     pub create_open: bool,
     pub create_title: TextEdit,
     pub create_desc: TextEdit,
@@ -618,6 +641,18 @@ pub struct State {
     pub create_labels: HashSet<i64>,
     pub create_repeat: i32,
     pub create_subtasks: TextEdit,
+    /// 状态档：0 待办 / 1 进行中 / 2 已完成（新建即完成是合法场景）。
+    pub create_status: u8,
+    /// 开始日期输入（YYYY-MM-DD[ HH:mm]；空 = 不设）。
+    pub create_start: TextEdit,
+    /// 预计时长（分钟；空/非法 = 不设）。
+    pub create_duration: TextEdit,
+    /// 我的一天标记（在「我的一天」视图新建时默认打上）。
+    pub create_my_day: bool,
+    /// 单条提醒绝对时间（新建态一条足够；None = 不提醒）。
+    pub create_reminder: Option<i64>,
+    /// 提醒是否持续（未完成则按间隔重复）。
+    pub create_reminder_constant: bool,
     /// 侧栏项目树折叠与项目编辑器。
     pub collapsed_projects: HashSet<i64>,
     pub project_editor_open: bool,
@@ -693,6 +728,12 @@ pub struct State {
     pub sync_timeout: i64,
     pub sync_skip_tls: bool,
     pub sync_auto_sync: bool,
+    /// 定时同步间隔（分钟；0 = 关）。
+    pub sync_interval: i64,
+    /// 数据变更后立即同步（与定时同步互补）。
+    pub sync_on_change: bool,
+    /// 请求超时输入（秒，保存时解析，非法值回落 30）。
+    pub sync_timeout_input: TextEdit,
     pub sync_upload_cloud: bool,
     /// 同步密钥换密 / 恢复面板（密钥包导入、rekey、v1→v2 升级）。
     pub sync_old_password: TextEdit,
@@ -778,7 +819,7 @@ pub struct State {
     pub last_digest_day: Option<i64>,
     pub table_sort: TableSort,
     pub table_sort_desc: bool,
-    /// 快捷筛选：0 全部 / 1 未完成 / 2 已完成；优先级与标签为精确匹配。
+    /// 快捷筛选位集：1 待办 / 2 进行中 / 4 已完成，可连选；0 或三项全选 = 不过滤。
     pub status_filter: u8,
     pub priority_filter: Option<i32>,
     pub label_filter: Option<i64>,
@@ -911,6 +952,7 @@ impl Default for State {
             table_visible: (0, 0),
             virtual_thumb_drag: None,
             quick_add: TextEdit::new(""),
+            capacity_input: TextEdit::new(""),
             qa_due: None,
             qa_reminder: None,
             qa_priority: None,
@@ -926,6 +968,12 @@ impl Default for State {
             create_labels: HashSet::new(),
             create_repeat: 0,
             create_subtasks: TextEdit::new(""),
+            create_status: 0,
+            create_start: TextEdit::new(""),
+            create_duration: TextEdit::new(""),
+            create_my_day: false,
+            create_reminder: None,
+            create_reminder_constant: false,
             collapsed_projects: HashSet::new(),
             project_editor_open: false,
             project_edit_id: None,
@@ -985,6 +1033,9 @@ impl Default for State {
             sync_timeout: 30,
             sync_skip_tls: false,
             sync_auto_sync: false,
+            sync_interval: 30,
+            sync_on_change: false,
+            sync_timeout_input: TextEdit::new("30"),
             sync_upload_cloud: false,
             sync_old_password: TextEdit::new(""),
             sync_new_password: TextEdit::new(""),
@@ -1208,10 +1259,8 @@ impl State {
             });
         }
         // 工具栏快捷筛选（状态/优先级/标签），与排序同域、不写库。
-        match self.status_filter {
-            1 => refs.retain(|task| !task.done),
-            2 => refs.retain(|task| task.done),
-            _ => {}
+        if self.status_filter != 0 {
+            refs.retain(|task| self.status_filter & logic::status_bit(task) != 0);
         }
         if let Some(priority) = self.priority_filter {
             refs.retain(|task| task.priority == priority);
@@ -1820,6 +1869,9 @@ impl State {
             DateTarget::CreateDue => {
                 self.create_due = TextEdit::new(logic::format_local_datetime(value));
             }
+            DateTarget::CreateStart => {
+                self.create_start = TextEdit::new(logic::format_local_datetime(value));
+            }
             DateTarget::QuickAdd => {
                 self.qa_due = Some(value);
                 self.qa_dismissed.remove(&format!("due:{value}"));
@@ -1841,11 +1893,15 @@ impl State {
                 self.set_start_from_input();
             }
             DateTarget::CreateDue => self.create_due = TextEdit::new(""),
+            DateTarget::CreateStart => self.create_start = TextEdit::new(""),
             DateTarget::QuickAdd => self.qa_due = None,
         }
     }
 
     /// 完整新建抽屉：所有视图共用（Ctrl+N / 动作行「新建」）。
+    ///
+    /// 视图默认（Tauri `openCreateForm` 同口径）：今日/近 7 天截止归一 18:00、
+    /// 「我的一天」打当天标记、日历页取选中日为开始日期；其余留空。
     pub fn open_create(&mut self, tx: &mut rune::Tx) {
         self.create_title = TextEdit::new("");
         self.create_desc = TextEdit::new("");
@@ -1855,6 +1911,30 @@ impl State {
         self.create_labels.clear();
         self.create_repeat = 0;
         self.create_subtasks = TextEdit::new("");
+        self.create_status = 0;
+        self.create_start = TextEdit::new("");
+        self.create_duration = TextEdit::new("");
+        self.create_my_day = false;
+        self.create_reminder = None;
+        self.create_reminder_constant = false;
+        if self.view_mode == ViewMode::Calendar {
+            if let Some(day) = self.calendar_selected_day {
+                self.create_start = TextEdit::new(logic::format_local_date(day));
+            }
+        } else {
+            match self.quick {
+                QuickView::Today => {
+                    self.create_due =
+                        TextEdit::new(logic::format_local_datetime(logic::due_at_local(0, 18)));
+                }
+                QuickView::Week => {
+                    self.create_due =
+                        TextEdit::new(logic::format_local_datetime(logic::next_monday_due()));
+                }
+                QuickView::MyDay => self.create_my_day = true,
+                _ => {}
+            }
+        }
         self.create_open = true;
         tx.focus("create-title", false);
         tx.request_poll();
@@ -1880,6 +1960,25 @@ impl State {
         };
         let description = self.create_desc.text.trim().to_string();
         let due = logic::parse_local_datetime(self.create_due.text.trim());
+        let start = logic::parse_local_datetime(self.create_start.text.trim());
+        let duration = self
+            .create_duration
+            .text
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|minutes| *minutes > 0);
+        let status = match self.create_status {
+            1 => "doing",
+            2 => "done",
+            _ => "pending",
+        };
+        let done = self.create_status == 2;
+        let my_day = self
+            .create_my_day
+            .then(|| logic::day_start(logic::local_today_zero()));
+        let remind_at = self.create_reminder;
+        let reminder_constant = self.create_reminder_constant;
         // 重复档位：0 无 / 1 每天 / 2 每周 / 3 工作日 / 4 每月 / 5 每年。
         let mut preset = (0, 1, 0);
         for _ in 0..self.create_repeat.clamp(0, 5) {
@@ -1900,10 +1999,16 @@ impl State {
             description: (!description.is_empty()).then_some(description),
             project_id: self.create_project,
             priority: Some(self.create_priority.clamp(0, 5)),
+            status: Some(status.to_string()),
+            done: done.then_some(1),
+            done_at: done.then(logic::now_ms),
             due_date: due,
+            start_date: start,
             repeat_mode: Some(mode),
             repeat_after: Some(after),
             repeat_weekdays: Some(weekdays),
+            duration_minutes: duration,
+            my_day_date: my_day,
             ..Default::default()
         };
         self.create_open = false;
@@ -1917,8 +2022,65 @@ impl State {
             for subtask in subtasks {
                 service::create_subtask(&pool, id, subtask).await?;
             }
+            if let Some(at) = remind_at {
+                service::create_reminder_full(&pool, id, at, reminder_constant).await?;
+            }
             Ok(())
         });
+    }
+
+    /// 新建抽屉提醒档位：不提醒 / 截止时 / 提前 1 小时 / 提前 1 天 / 1 小时后 /
+    /// 明天 9:00；持续提醒作为独立开关随行保留。
+    pub fn open_create_reminder_menu(&mut self, tx: &mut rune::Tx) {
+        let due = logic::parse_local_datetime(self.create_due.text.trim());
+        let now = logic::now_ms();
+        let mut menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("reminder:none", "不提醒").checked(self.create_reminder.is_none()),
+        );
+        let add = |id: &str, label: &str, at: Option<i64>, menu: rune::PopupMenu| match at {
+            Some(at) => {
+                menu.item(rune::PopupItem::new(id, label).checked(self.create_reminder == Some(at)))
+            }
+            None => menu,
+        };
+        menu = add("reminder:due", "截止时", due.filter(|at| *at > now), menu);
+        menu = add(
+            "reminder:1h-before",
+            "提前 1 小时",
+            due.map(|at| at - 3_600_000).filter(|at| *at > now),
+            menu,
+        );
+        menu = add(
+            "reminder:1d-before",
+            "提前 1 天",
+            due.map(|at| at - 86_400_000).filter(|at| *at > now),
+            menu,
+        );
+        let in_hour = now + 3_600_000;
+        menu = add("reminder:1h", "1 小时后", Some(in_hour), menu);
+        let tomorrow = logic::due_at_local(1, 9);
+        menu = add("reminder:tomorrow", "明天 9:00", Some(tomorrow), menu);
+        tx.popup_menu(
+            menu,
+            "create-reminder",
+            |s: &mut State, picked, _| match picked {
+                Some("reminder:none") => s.create_reminder = None,
+                Some("reminder:due") => {
+                    s.create_reminder = logic::parse_local_datetime(s.create_due.text.trim());
+                }
+                Some("reminder:1h-before") => {
+                    s.create_reminder = logic::parse_local_datetime(s.create_due.text.trim())
+                        .map(|at| at - 3_600_000);
+                }
+                Some("reminder:1d-before") => {
+                    s.create_reminder = logic::parse_local_datetime(s.create_due.text.trim())
+                        .map(|at| at - 86_400_000);
+                }
+                Some("reminder:1h") => s.create_reminder = Some(logic::now_ms() + 3_600_000),
+                Some("reminder:tomorrow") => s.create_reminder = Some(logic::due_at_local(1, 9)),
+                _ => {}
+            },
+        );
     }
 
     /// 新建抽屉的「项目」选择菜单（锚在按钮上，应用内浮层）。
@@ -2547,7 +2709,69 @@ impl State {
             buckets,
             handled: HashSet::new(),
             message: None,
+            project: None,
         };
+    }
+
+    /// 项目回顾：只归集该项目（含子项目）的任务，走完向导时标记 `review_last_at`。
+    pub fn open_project_review(&mut self, project_id: i64, title: String) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let scope = self.project_scope_of(project_id);
+        let tasks: Vec<orbit_core::models::business::TodoTaskListItem> = snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.project_id.is_some_and(|id| scope.contains(&id)))
+            .cloned()
+            .collect();
+        let buckets = logic::collect_weekly_review(&tasks, logic::now_ms());
+        self.weekly_review = WeeklyReviewState {
+            open: true,
+            step: 0,
+            buckets,
+            handled: HashSet::new(),
+            message: None,
+            project: Some((project_id, title)),
+        };
+    }
+
+    /// 某项目及其全部后代的 id 集合（项目作用域同侧栏口径；父子关系走 uuid）。
+    fn project_scope_of(&self, project_id: i64) -> HashSet<i64> {
+        let mut scope = HashSet::from([project_id]);
+        let Some(snapshot) = &self.snapshot else {
+            return scope;
+        };
+        let parent_ids: HashMap<&str, i64> = snapshot
+            .projects
+            .iter()
+            .map(|project| (project.uuid.as_str(), project.id))
+            .collect();
+        loop {
+            let mut changed = false;
+            for project in &snapshot.projects {
+                if let Some(parent_uuid) = project.parent_uuid.as_deref()
+                    && let Some(parent_id) = parent_ids.get(parent_uuid)
+                    && scope.contains(parent_id)
+                    && scope.insert(project.id)
+                {
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        scope
+    }
+
+    /// 向导走完：项目回顾顺手标记已回顾（Tauri `onFinish` 同口径）。
+    pub fn finish_weekly_review(&mut self) {
+        let project = self.weekly_review.project.clone();
+        self.close_weekly_review();
+        if let Some((id, _)) = project {
+            self.mark_project_reviewed(id);
+        }
     }
 
     pub fn close_weekly_review(&mut self) {
@@ -2797,6 +3021,13 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let previous = self.task(id).and_then(|task| task.project_id);
+        self.triage.undo.push(TriageUndo {
+            task_id: id,
+            position: 0,
+            removed: true,
+            kind: TriageUndoKind::Project(previous),
+        });
         self.triage.queue.remove(0);
         self.triage.handled += 1;
         self.triage.picking_project = false;
@@ -2804,16 +3035,108 @@ impl State {
     }
 
     pub fn triage_due_today(&mut self) {
+        self.triage_due_at(0);
+    }
+
+    pub fn triage_due_tomorrow(&mut self) {
+        self.triage_due_at(1);
+    }
+
+    /// 排期（今天/明天，18:00 口径）：归属动作，出队；撤销时原样插回队首。
+    fn triage_due_at(&mut self, day_offset: i64) {
         let Some(&id) = self.triage.queue.first() else {
             return;
         };
-        let due = logic::due_at_local(0, 18);
+        let due = logic::due_at_local(day_offset, 18);
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let previous = self.task(id).and_then(|task| task.due_date);
+        self.triage.undo.push(TriageUndo {
+            task_id: id,
+            position: 0,
+            removed: true,
+            kind: TriageUndoKind::Due(previous),
+        });
         self.triage.queue.remove(0);
         self.triage.handled += 1;
         self.spawn_write(async move { service::set_due(&pool, id, Some(due)).await });
+    }
+
+    /// 清日期：字段修正（不出队——去掉过期日期后仍需决定归属），可撤销。
+    pub fn triage_clear_due(&mut self) {
+        let Some(&id) = self.triage.queue.first() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let previous = self.task(id).and_then(|task| task.due_date);
+        if previous.is_none() {
+            self.triage.message = Some("该任务没有截止日期".to_string());
+            return;
+        }
+        self.triage.undo.push(TriageUndo {
+            task_id: id,
+            position: 0,
+            removed: false,
+            kind: TriageUndoKind::Due(previous),
+        });
+        self.triage.message = Some("已清除截止日期".to_string());
+        self.spawn_write(async move { service::set_due(&pool, id, None).await });
+    }
+
+    /// 优先级循环（无 → 高 → 紧急 → 无）：字段修正，不出队，可撤销。
+    pub fn triage_cycle_priority(&mut self) {
+        let Some(&id) = self.triage.queue.first() else {
+            return;
+        };
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let current = self.task(id).map(|task| task.priority).unwrap_or(0);
+        let next = match current {
+            0 => 3,
+            3 => 4,
+            _ => 0,
+        };
+        self.triage.undo.push(TriageUndo {
+            task_id: id,
+            position: 0,
+            removed: false,
+            kind: TriageUndoKind::Priority(current),
+        });
+        self.triage.message = Some(format!(
+            "优先级 → {}",
+            logic::PRIORITY_LABELS[next as usize]
+        ));
+        self.spawn_write(async move { service::set_priority(&pool, id, next).await });
+    }
+
+    /// 撤销最近一次字段/归属动作：字段直接回滚，归属动作把卡片插回原位置并回退计数。
+    /// 删除不走本栈（走底部 5 秒撤销提示，`last_deleted` 通道）。
+    pub fn triage_undo(&mut self) {
+        let Some(undo) = self.triage.undo.pop() else {
+            self.triage.message = Some("没有可撤销的动作".to_string());
+            return;
+        };
+        if undo.removed {
+            let position = undo.position.min(self.triage.queue.len());
+            self.triage.queue.insert(position, undo.task_id);
+            self.triage.handled = self.triage.handled.saturating_sub(1);
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let id = undo.task_id;
+        self.triage.message = Some("已撤销上一步".to_string());
+        self.spawn_write(async move {
+            match undo.kind {
+                TriageUndoKind::Due(value) => service::set_due(&pool, id, value).await,
+                TriageUndoKind::Project(value) => service::set_project(&pool, id, value).await,
+                TriageUndoKind::Priority(value) => service::set_priority(&pool, id, value).await,
+            }
+        });
     }
 
     pub fn triage_skip(&mut self) {
@@ -2831,8 +3154,14 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let title = self
+            .task(id)
+            .map(|task| task.title.to_string())
+            .unwrap_or_default();
         self.triage.queue.remove(0);
         self.triage.handled += 1;
+        // 删软删：底部撤销提示（与列表删除同通道），不进 Backspace 栈。
+        self.last_deleted = Some((id, title));
         self.spawn_write(async move { service::delete_task(&pool, id).await });
     }
 
@@ -3092,9 +3421,19 @@ impl State {
             .item(rune::PopupItem::new("dir:asc", "升序").checked(!self.table_sort_desc))
             .item(rune::PopupItem::new("dir:desc", "降序").checked(self.table_sort_desc));
         let status_menu = rune::PopupMenu::new()
-            .item(rune::PopupItem::new("status:0", "全部").checked(self.status_filter == 0))
-            .item(rune::PopupItem::new("status:1", "未完成").checked(self.status_filter == 1))
-            .item(rune::PopupItem::new("status:2", "已完成").checked(self.status_filter == 2));
+            .item(rune::PopupItem::new("status:none", "全部").checked(self.status_filter == 0))
+            .item(
+                rune::PopupItem::new("status:open", "未完成").checked(self.status_filter & 3 == 3),
+            )
+            .item(
+                rune::PopupItem::new("status:pending", "待办").checked(self.status_filter & 1 != 0),
+            )
+            .item(
+                rune::PopupItem::new("status:doing", "进行中").checked(self.status_filter & 2 != 0),
+            )
+            .item(
+                rune::PopupItem::new("status:done", "已完成").checked(self.status_filter & 4 != 0),
+            );
         let mut priority_menu = rune::PopupMenu::new().item(
             rune::PopupItem::new("priority:all", "全部").checked(self.priority_filter.is_none()),
         );
@@ -3124,7 +3463,7 @@ impl State {
             .submenu("标签", label_menu)
             .separator()
             .item(rune::PopupItem::new("filters:reset", "清除筛选"));
-        tx.popup_menu(menu, "sort-filter", |s: &mut State, picked, _| {
+        tx.popup_menu(menu, "sort-filter", |s: &mut State, picked, tx| {
             let Some(id) = picked else { return };
             if let Some(label) = id.strip_prefix("sort:")
                 && let Some(key) = TableSort::ALL.into_iter().find(|key| key.label() == label)
@@ -3135,7 +3474,20 @@ impl State {
             } else if id == "dir:desc" {
                 s.table_sort_desc = true;
             } else if let Some(status) = id.strip_prefix("status:") {
-                s.status_filter = status.parse().unwrap_or(0).min(2);
+                // 状态档可连选：点击后原地重开同一菜单；三项全选归零（等同「全部」）。
+                match status {
+                    "none" => s.status_filter = 0,
+                    "open" => s.status_filter ^= 3,
+                    "pending" => s.status_filter ^= 1,
+                    "doing" => s.status_filter ^= 2,
+                    "done" => s.status_filter ^= 4,
+                    _ => {}
+                }
+                if s.status_filter == 7 {
+                    s.status_filter = 0;
+                }
+                s.rebuild_rows();
+                return s.open_sort_filter_menu(tx);
             } else if let Some(priority) = id.strip_prefix("priority:") {
                 s.priority_filter = priority.parse::<i32>().ok();
             } else if let Some(label) = id.strip_prefix("label:") {
@@ -4587,16 +4939,27 @@ impl State {
         let path = self.sync_path.text.trim().to_string();
         let username = self.sync_user.text.trim().to_string();
         let password = self.sync_password.text.clone();
-        let timeout = self.sync_timeout;
+        // 超时输入非法时回落 30s；间隔取档位值（分钟，0 关）。
+        let timeout = self
+            .sync_timeout_input
+            .text
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(30)
+            .clamp(5, 300);
+        self.sync_timeout = timeout;
+        self.sync_timeout_input = TextEdit::new(timeout.to_string());
         let skip_tls = self.sync_skip_tls;
         let auto = self.sync_auto_sync;
+        let interval = self.sync_interval.max(0);
+        let on_change = self.sync_on_change;
         let Some(pool) = self.pool.clone() else {
             return;
         };
         self.spawn_settings_write(async move {
             service::save_sync_form(
                 &pool, protocol, endpoint, bucket, region, path, username, password, timeout,
-                skip_tls, auto,
+                skip_tls, auto, interval, on_change,
             )
             .await?;
             Ok("同步配置已保存".to_string())
@@ -5813,7 +6176,9 @@ impl State {
     }
 
     /// 从模板新建任务（payload 的 title/notes/priority/due_offset_days/subtasks）。
-    pub fn apply_template(&mut self, template_id: i64) {
+    /// 套用模板：payload 预填新建抽屉（Tauri `openCreateFormFromTemplate` 同口径），
+    /// 由用户确认后再建任务；不再跳过表单直接落库。
+    pub fn apply_template(&mut self, template_id: i64, tx: &mut rune::Tx) {
         let Some(template) = self
             .snapshot
             .as_ref()
@@ -5832,7 +6197,8 @@ impl State {
         let notes = payload
             .get("notes")
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            .unwrap_or("")
+            .to_string();
         let priority = payload
             .get("priority")
             .and_then(|v| v.as_i64())
@@ -5847,26 +6213,16 @@ impl State {
                     .collect()
             })
             .unwrap_or_default();
-        let Some(pool) = self.pool.clone() else {
-            return;
-        };
-        let due = due_offset.map(|days| {
-            logic::day_start(logic::local_today_zero()) + days * 86_400_000 + 18 * 3_600_000
-        });
-        let project = self.project_filter.flatten();
-        self.spawn_write(async move {
-            let task_id = service::create_task_full(&pool, title, due, priority, project).await?;
-            if let Some(notes) = notes {
-                service::update_task_text(&pool, task_id, String::new(), Some(notes))
-                    .await
-                    .ok();
-            }
-            for subtask in subtasks {
-                service::create_subtask(&pool, task_id, subtask).await?;
-            }
-            Ok(())
-        });
-        self.settings_message = Some((true, format!("已从模板「{}」新建任务", template.name)));
+        self.open_create(tx);
+        self.create_title = TextEdit::new(title);
+        self.create_desc = TextEdit::new(notes);
+        self.create_priority = priority.clamp(0, 5);
+        if let Some(days) = due_offset {
+            let due =
+                logic::day_start(logic::local_today_zero()) + days * 86_400_000 + 18 * 3_600_000;
+            self.create_due = TextEdit::new(logic::format_local_datetime(due));
+        }
+        self.create_subtasks = TextEdit::new(subtasks.join("\n"));
     }
 
     /// 动作行「模板」：挑一个模板直接新建任务（无模板时给建模板入口）。
@@ -5890,25 +6246,29 @@ impl State {
         if !templates.is_empty() {
             menu = menu.item(rune::PopupItem::new("manage", "管理模板…"));
         }
-        tx.popup_menu(menu, "templates", |s: &mut State, picked, _| match picked {
-            Some("new") => {
-                s.page = Page::Settings;
-                s.settings_section = 8;
-                s.open_template_editor(None);
-            }
-            Some("manage") => {
-                s.page = Page::Settings;
-                s.settings_section = 8;
-            }
-            Some(id) => {
-                if let Some(id) = id.strip_prefix("tpl:")
-                    && let Ok(id) = id.parse::<i64>()
-                {
-                    s.apply_template(id);
+        tx.popup_menu(
+            menu,
+            "templates",
+            |s: &mut State, picked, tx| match picked {
+                Some("new") => {
+                    s.page = Page::Settings;
+                    s.settings_section = 8;
+                    s.open_template_editor(None);
                 }
-            }
-            None => {}
-        });
+                Some("manage") => {
+                    s.page = Page::Settings;
+                    s.settings_section = 8;
+                }
+                Some(id) => {
+                    if let Some(id) = id.strip_prefix("tpl:")
+                        && let Ok(id) = id.parse::<i64>()
+                    {
+                        s.apply_template(id, tx);
+                    }
+                }
+                None => {}
+            },
+        );
     }
 
     /// 动作行「更多」：视图/隐藏已完成/多选与页面入口（锚在按钮下方）。
@@ -7342,6 +7702,9 @@ impl State {
             self.sync_timeout = config.timeout;
             self.sync_skip_tls = config.skip_tls_verify != 0;
             self.sync_auto_sync = config.is_auto_sync != 0;
+            self.sync_interval = config.sync_interval.max(0);
+            self.sync_on_change = config.sync_on_change != 0;
+            self.sync_timeout_input = TextEdit::new(config.timeout.to_string());
         }
         if self.backup_time_input.text.is_empty() {
             self.backup_time_input = TextEdit::new(data.backup_prefs.schedule_time.clone());
@@ -7814,6 +8177,13 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
     s.calendar_date_field = prefs.calendar_date_field.unwrap_or(0).min(1);
+    s.capacity_input = TextEdit::new(
+        prefs
+            .capacity_budget
+            .filter(|minutes| *minutes > 0)
+            .map(|minutes| minutes.to_string())
+            .unwrap_or_default(),
+    );
     if let Some(key) = prefs.view_mode.as_deref()
         && let Some(mode) = ViewMode::ALL.iter().find(|mode| mode.key() == key)
     {
@@ -8181,6 +8551,7 @@ pub fn save_prefs(s: &State) {
     prefs.font_weight_level = Some(s.font_weight_level);
     prefs.hide_completed = Some(s.hide_completed);
     prefs.sidebar_collapsed = Some(s.sidebar_collapsed);
+    prefs.capacity_budget = logic::parse_capacity_budget(&s.capacity_input.text);
     crate::settings::save(&s.data_dir, &prefs);
 }
 

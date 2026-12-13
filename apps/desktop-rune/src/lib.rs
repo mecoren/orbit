@@ -1200,7 +1200,7 @@ mod tests {
         state.rebuild_rows();
         assert_eq!(state.visible_task_indices(), &[0, 1, 2]);
         let generation = state.rows_gen;
-        state.status_filter = 2;
+        state.status_filter = 4;
         state.rebuild_rows();
         // 索引域 = 预过滤后的 task_refs 位置（任务 3 变成唯一元素）。
         assert_eq!(state.visible_task_indices(), &[0], "已完成筛选");
@@ -1239,7 +1239,7 @@ mod tests {
         state.status_filter = 1;
         state.rebuild_rows();
         assert_eq!(ids(&state), vec![2, 1], "未完成筛选");
-        state.status_filter = 2;
+        state.status_filter = 4;
         state.rebuild_rows();
         assert_eq!(ids(&state), vec![3], "已完成筛选");
         state.status_filter = 0;

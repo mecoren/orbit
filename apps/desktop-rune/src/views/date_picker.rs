@@ -21,6 +21,7 @@ fn target_title(target: DateTarget) -> &'static str {
         DateTarget::DetailDue => "截止日期",
         DateTarget::DetailStart => "开始日期",
         DateTarget::CreateDue => "新建截止",
+        DateTarget::CreateStart => "新建开始",
         DateTarget::QuickAdd => "快速添加截止",
     }
 }

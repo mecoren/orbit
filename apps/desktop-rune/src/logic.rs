@@ -70,6 +70,128 @@ impl TaskRef {
     }
 }
 
+/// 状态位集映射：done 兼容 `done=1` 与 `status='done'`；`doing` 单独成档，
+/// 未知 status 回落待办（与 core `status_in` 的派生谓词同口径）。
+pub fn status_bit(task: &TaskRef) -> u8 {
+    if task.done || task.status.as_ref() == "done" {
+        4
+    } else if task.status.as_ref() == "doing" {
+        2
+    } else {
+        1
+    }
+}
+
+/// 定时同步间隔档位（分钟：10/30/60/120/360）：存量非档位值映射最近档。
+pub fn sync_interval_index(minutes: i64) -> usize {
+    const STEPS: [i64; 5] = [10, 30, 60, 120, 360];
+    STEPS
+        .iter()
+        .position(|step| *step >= minutes.max(0))
+        .unwrap_or(STEPS.len() - 1)
+}
+
+/// 每日容量预算输入：空/非法/非正 = 未设；上限 24 小时（1440 分钟）。
+pub fn parse_capacity_budget(raw: &str) -> Option<i64> {
+    raw.trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|minutes| *minutes > 0)
+        .map(|minutes| minutes.min(1440))
+}
+
+/// 今日条聚合：本地日界内完成数 + 今日排程量（今日截止未完成任务的时长和）。
+#[derive(Debug, PartialEq, Eq)]
+pub struct TodayLoad {
+    pub done_today: usize,
+    pub load_minutes: i64,
+}
+
+/// 今日条数据（Tauri `today-strip` 同口径）：逾期任务不计入排程量。
+pub fn today_load(tasks: &[TodoTaskListItem]) -> TodayLoad {
+    let day_begin = day_start(local_today_zero());
+    let day_end = day_begin + 86_400_000;
+    let mut done_today = 0;
+    let mut load_minutes = 0;
+    for task in tasks {
+        if task.done != 0
+            && task
+                .done_at
+                .is_some_and(|done_at| done_at >= day_begin && done_at < day_end)
+        {
+            done_today += 1;
+        }
+        if task.done != 0 {
+            continue;
+        }
+        if let Some(due) = task.due_date
+            && due >= day_begin
+            && due < day_end
+            && let Some(minutes) = task.duration_minutes
+            && minutes > 0
+        {
+            load_minutes += minutes;
+        }
+    }
+    TodayLoad {
+        done_today,
+        load_minutes,
+    }
+}
+
+/// 容量档：充足 / 偏紧（≥80%）/ 超载（≥100%）/ 未设预算。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapacityLevel {
+    Unknown,
+    Ok,
+    Tight,
+    Over,
+}
+
+pub fn capacity_status(load_minutes: i64, budget: Option<i64>) -> (CapacityLevel, i64) {
+    let Some(budget) = budget.filter(|minutes| *minutes > 0) else {
+        return (CapacityLevel::Unknown, 0);
+    };
+    if load_minutes >= budget {
+        return (CapacityLevel::Over, (load_minutes - budget).max(0));
+    }
+    if load_minutes as f64 / budget as f64 >= 0.8 {
+        (CapacityLevel::Tight, 0)
+    } else {
+        (CapacityLevel::Ok, 0)
+    }
+}
+
+/// 分钟 → 短文案（480→"8h"，510→"8h30m"，45→"45m"；负值归 0m）。
+pub fn format_minutes_short(minutes: i64) -> String {
+    let total = minutes.max(0);
+    let hours = total / 60;
+    let rest = total % 60;
+    if hours == 0 {
+        format!("{rest}m")
+    } else if rest == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h{rest}m")
+    }
+}
+
+/// 容量提示文案（与 Tauri `capacityHint` 同一措辞）。
+pub fn capacity_hint(load_minutes: i64, budget: Option<i64>) -> String {
+    let load = format_minutes_short(load_minutes);
+    match capacity_status(load_minutes, budget) {
+        (CapacityLevel::Unknown, _) => format!("今日已排 {load}"),
+        (CapacityLevel::Over, over_by) if over_by > 0 => {
+            format!("今日已排 {load} · 超出 {}", format_minutes_short(over_by))
+        }
+        (CapacityLevel::Over, _) => format!("今日已排 {load} · 已排满"),
+        _ => format!(
+            "今日已排 {load} / 预算 {}",
+            format_minutes_short(budget.unwrap_or(0))
+        ),
+    }
+}
+
 /// 保存筛选器条件（`todo_saved_filters.conditions` 的 14 个白名单键）。
 ///
 /// 与 GPUI `logic::SavedFilterConditions` 同语义：缺键 = 不过滤；条件应用在
@@ -2094,5 +2216,127 @@ mod r9_logic_tests {
         assert_eq!(parse_hhmm("24:01"), None);
         assert_eq!(parse_hhmm("9:60"), None);
         assert_eq!(parse_hhmm("noon"), None);
+    }
+
+    /// 状态位集：done 兼容 done 标志与 status='done'，doing 单列，未知状态回落待办。
+    #[test]
+    fn status_bit_maps_three_states() {
+        let task = |done: bool, status: &str| TaskRef {
+            idx: 0,
+            row_idx: 0,
+            id: 1,
+            title: std::sync::Arc::from("t"),
+            done,
+            due: None,
+            start: None,
+            done_at: None,
+            my_day: None,
+            project: None,
+            priority: 0,
+            favorite: false,
+            position: 0.0,
+            duration_minutes: None,
+            status: std::sync::Arc::from(status),
+            created_at: 0,
+            percent_done: 0.0,
+            repeat_mode: 0,
+            has_description: false,
+        };
+        assert_eq!(status_bit(&task(false, "pending")), 1);
+        assert_eq!(status_bit(&task(false, "doing")), 2);
+        assert_eq!(
+            status_bit(&task(true, "pending")),
+            4,
+            "done 标志优先于 status"
+        );
+        assert_eq!(status_bit(&task(false, "done")), 4);
+        assert_eq!(status_bit(&task(false, "unknown")), 1, "未知状态回落待办");
+        // 位集组合：待办 + 进行中 = 未完成档。
+        let set = status_bit(&task(false, "pending")) | status_bit(&task(false, "doing"));
+        assert_eq!(set, 3);
+    }
+
+    /// 定时同步间隔档位：存量值映射最近档，超上限落最大档。
+    #[test]
+    fn sync_interval_index_maps_to_nearest_step() {
+        assert_eq!(sync_interval_index(0), 0);
+        assert_eq!(sync_interval_index(10), 0);
+        assert_eq!(sync_interval_index(11), 1);
+        assert_eq!(sync_interval_index(30), 1);
+        assert_eq!(sync_interval_index(120), 3);
+        assert_eq!(sync_interval_index(360), 4);
+        assert_eq!(sync_interval_index(10_000), 4);
+    }
+
+    fn item(
+        done: i32,
+        done_at: Option<i64>,
+        due: Option<i64>,
+        duration: Option<i64>,
+    ) -> TodoTaskListItem {
+        TodoTaskListItem {
+            id: 1,
+            title: "t".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: if done == 1 { "done" } else { "pending" }.to_string(),
+            done,
+            done_at,
+            due_date: due,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: 0.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: duration,
+            is_deleted: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// 今日条：今日完成计数（本地日界）+ 今日截止未完成任务的时长和；逾期不计。
+    #[test]
+    fn today_load_aggregates_done_and_scheduled_minutes() {
+        let day = day_start(local_today_zero());
+        let tasks = vec![
+            item(1, Some(day + 3_600_000), None, None),
+            item(1, Some(day - 1), None, None), // 昨天完成，不计
+            item(0, None, Some(day + 40_000_000), Some(90)),
+            item(0, None, Some(day - 40_000_000), Some(120)), // 逾期，不计
+            item(0, None, Some(day + 40_000_000), None),      // 无时长，不计
+        ];
+        let load = today_load(&tasks);
+        assert_eq!(load.done_today, 1);
+        assert_eq!(load.load_minutes, 90);
+    }
+
+    /// 容量档：未设预算 → unknown；≥80% 偏紧；≥100% 超载并给超出量。
+    #[test]
+    fn capacity_status_three_levels() {
+        assert_eq!(capacity_status(300, None), (CapacityLevel::Unknown, 0));
+        assert_eq!(capacity_status(300, Some(0)), (CapacityLevel::Unknown, 0));
+        assert_eq!(capacity_status(300, Some(480)), (CapacityLevel::Ok, 0));
+        assert_eq!(capacity_status(384, Some(480)), (CapacityLevel::Tight, 0));
+        assert_eq!(capacity_status(480, Some(480)), (CapacityLevel::Over, 0));
+        assert_eq!(capacity_status(510, Some(480)), (CapacityLevel::Over, 30));
+        assert_eq!(format_minutes_short(480), "8h");
+        assert_eq!(format_minutes_short(510), "8h30m");
+        assert_eq!(format_minutes_short(45), "45m");
+        assert_eq!(capacity_hint(540, Some(480)), "今日已排 9h · 超出 1h");
+        assert_eq!(capacity_hint(480, Some(480)), "今日已排 8h · 已排满");
+        assert_eq!(capacity_hint(300, None), "今日已排 5h");
+    }
+
+    /// 预算输入解析：空/0/非法 = 未设；上限 1440。
+    #[test]
+    fn capacity_budget_parsing() {
+        assert_eq!(parse_capacity_budget(""), None);
+        assert_eq!(parse_capacity_budget("0"), None);
+        assert_eq!(parse_capacity_budget("abc"), None);
+        assert_eq!(parse_capacity_budget("480"), Some(480));
+        assert_eq!(parse_capacity_budget(" 9999 "), Some(1440));
     }
 }

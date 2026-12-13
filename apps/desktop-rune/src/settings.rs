@@ -26,6 +26,9 @@ pub struct Prefs {
     pub font_weight_level: Option<u8>,
     #[serde(default)]
     pub hide_completed: Option<bool>,
+    /// 每日容量预算（分钟；None = 未设，今日条只报已排量）。
+    #[serde(default)]
+    pub capacity_budget: Option<i64>,
     /// 日历周起始：0 = 周一，1 = 周日。
     #[serde(default)]
     pub calendar_week_start: Option<u8>,

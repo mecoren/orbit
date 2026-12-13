@@ -19,6 +19,35 @@ pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
 }
 
+/// 开关原语：40×20 轨道 + 12px 拇指；关闭态透明底 + muted 描边。
+pub fn toggle<S: 'static>(
+    p: &Palette,
+    key: &'static str,
+    on: bool,
+    label: &'static str,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    el().key(key)
+        .role("switch")
+        .label(label)
+        .checked(on)
+        .focusable(true)
+        .w(40.0)
+        .h(20.0)
+        .radius(10.0)
+        .fill(if on { p.accent } else { NONE })
+        .border(1.0, if on { p.accent } else { p.muted })
+        .motion(rune::Spring::new(0.167, 0.0))
+        .on_press(on_press)
+        .child(
+            el().absolute(if on { 24.0 } else { 4.0 }, 4.0)
+                .size(12.0, 12.0)
+                .radius(6.0)
+                .fill(if on { p.on_accent } else { p.muted })
+                .shadow(1.0, 3.0, p.stroke),
+        )
+}
+
 /// 工具栏图标钮：32×32、圆角 4、图标 16；hover/press 走 `control_hover`/`press`。
 pub fn icon_button<S: 'static>(
     p: &Palette,

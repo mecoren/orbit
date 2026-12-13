@@ -492,7 +492,28 @@ fn empty(p: &Palette) -> El {
                     &icons::COLUMNS_3,
                     "还没有任务",
                     "创建任务后，看板会按所选维度分列。",
-                )),
+                ))
+                .child(
+                    el().key("board-empty-create")
+                        .role("button")
+                        .label("新建任务")
+                        .help("新建任务")
+                        .h(28.0)
+                        .px(SPACE_LG)
+                        .center()
+                        .radius(RADIUS)
+                        .fill(p.accent)
+                        .hover(Color {
+                            a: 0.88,
+                            ..p.accent
+                        })
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create(tx))
+                        .child(
+                            text("新建任务")
+                                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                                .color(p.on_accent),
+                        ),
+                ),
         )
 }
 

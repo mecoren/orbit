@@ -1061,12 +1061,22 @@ pub async fn create_reminder(
     task_id: i64,
     remind_at: i64,
 ) -> Result<(), String> {
+    create_reminder_full(pool, task_id, remind_at, false).await
+}
+
+/// 单条提醒（新建抽屉/详情共用）：`is_constant` = 未完成则按 5 分钟间隔重复。
+pub async fn create_reminder_full(
+    pool: &SqlitePool,
+    task_id: i64,
+    remind_at: i64,
+    is_constant: bool,
+) -> Result<(), String> {
     business_api::create_todo_reminder(
         pool,
         &orbit_core::models::business::TodoReminderCreateInput {
             task_id,
             remind_at,
-            is_constant: 0,
+            is_constant: i32::from(is_constant),
             constant_interval_ms: 300_000,
         },
     )
@@ -2671,6 +2681,8 @@ pub async fn save_sync_form(
     timeout_secs: i64,
     skip_tls_verify: bool,
     auto_sync: bool,
+    sync_interval: i64,
+    sync_on_change: bool,
 ) -> Result<(), String> {
     let existing = sync_config_record(pool).await?;
     let input = orbit_core::models::sync_config::SyncConfigSaveInput {
@@ -2701,14 +2713,8 @@ pub async fn save_sync_form(
         is_encrypted: 1,
         is_active: 1,
         is_auto_sync: i64::from(auto_sync),
-        sync_interval: existing
-            .as_ref()
-            .map(|record| record.sync_interval)
-            .unwrap_or(300),
-        sync_on_change: existing
-            .as_ref()
-            .map(|record| record.sync_on_change)
-            .unwrap_or(0),
+        sync_interval: sync_interval.max(0),
+        sync_on_change: i64::from(sync_on_change),
         concurrent_reqs: existing
             .as_ref()
             .map(|record| record.concurrent_reqs)

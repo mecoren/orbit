@@ -802,16 +802,67 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         ),
         setting_row(
             p,
-            "自动同步",
+            "定时同步",
             Some(toggle(
                 p,
                 "sync-auto",
                 s.sync_auto_sync,
-                "自动同步",
+                "定时同步",
                 |s| {
                     s.sync_auto_sync = !s.sync_auto_sync;
                 },
             )),
+        ),
+        setting_row(
+            p,
+            "同步间隔",
+            Some(widgets::segmented(
+                p,
+                "sync-interval",
+                &["10 分", "30 分", "60 分", "2 小时", "6 小时"],
+                logic::sync_interval_index(s.sync_interval),
+                |s: &mut State, index| {
+                    s.sync_interval = [10i64, 30, 60, 120, 360][index.min(4)];
+                },
+            )),
+        ),
+        setting_row(
+            p,
+            "修改后立即同步",
+            Some(
+                row()
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(toggle(
+                        p,
+                        "sync-on-change",
+                        s.sync_on_change,
+                        "修改后立即同步",
+                        |s| {
+                            s.sync_on_change = !s.sync_on_change;
+                        },
+                    ))
+                    .child(
+                        text(if s.sync_on_change {
+                            "编辑/删除任务后约 5 秒自动推送"
+                        } else {
+                            "仅按定时或手动同步"
+                        })
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                    ),
+            ),
+        ),
+        text_field_row(
+            p,
+            "请求超时（秒）",
+            TextInput::new(&s.sync_timeout_input)
+                .placeholder("5–300")
+                .width(None)
+                .height(32.0)
+                .on_edit(|s: &mut State| &mut s.sync_timeout_input)
+                .build(kit)
+                .key("sync-timeout"),
         ),
         text_field_row(
             p,
@@ -2036,12 +2087,12 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
                 ));
         } else {
             row_ = row_
-                .child(action_button(
+                .child(action_button_tx(
                     p,
                     "template-apply",
                     "新建任务",
                     false,
-                    move |s| s.apply_template(id),
+                    move |s, tx| s.apply_template(id, tx),
                 ))
                 .child(action_button(
                     p,
@@ -2965,25 +3016,7 @@ fn toggle(
     label: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    el().key(key)
-        .role("switch")
-        .label(label)
-        .checked(on)
-        .focusable(true)
-        .w(40.0)
-        .h(20.0)
-        .radius(10.0)
-        .fill(if on { p.accent } else { NONE })
-        .border(1.0, if on { p.accent } else { p.muted })
-        .motion(rune::Spring::new(0.167, 0.0))
-        .on_press(on_press)
-        .child(
-            el().absolute(if on { 24.0 } else { 4.0 }, 4.0)
-                .size(12.0, 12.0)
-                .radius(6.0)
-                .fill(if on { p.on_accent } else { p.muted })
-                .shadow(1.0, 3.0, p.stroke),
-        )
+    widgets::toggle(p, key, on, label, on_press)
 }
 
 fn format_size(bytes: i64) -> String {

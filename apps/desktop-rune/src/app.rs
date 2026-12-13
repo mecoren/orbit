@@ -2057,7 +2057,67 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
                 .child(bar),
         );
     }
+    if let Some(strip) = today_strip(s, p, dark) {
+        page = page.child(strip);
+    }
     page.child(content)
+}
+
+/// 今日上下文条（G2 正反馈 + G4 容量）：今日已达成 N 项 / 已排 X（预算 Y）。
+/// 两项皆空且未设预算时整条不占位；预算输入即时生效，退出时落偏好文件。
+fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
+    let snapshot = s.snapshot.as_ref()?;
+    let load = logic::today_load(&snapshot.tasks);
+    let budget = logic::parse_capacity_budget(&s.capacity_input.text);
+    if load.done_today == 0 && load.load_minutes == 0 && budget.is_none() {
+        return None;
+    }
+    let (level, _) = logic::capacity_status(load.load_minutes, budget);
+    let hint_color = match level {
+        logic::CapacityLevel::Over => p.danger,
+        logic::CapacityLevel::Tight => p.warn,
+        _ => p.muted,
+    };
+    let kit = s.kit(dark);
+    Some(
+        row()
+            .key("today-strip")
+            .w_full()
+            .px(SPACE_LG)
+            .py(SPACE_XS)
+            .gap(SPACE_MD)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(
+                icon(&icons::CIRCLE_CHECK, ICON_SM).color(if load.done_today > 0 {
+                    p.ok
+                } else {
+                    p.faint
+                }),
+            )
+            .child(
+                text(format!("今日已达成 {} 项", load.done_today))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(if load.done_today > 0 { p.ok } else { p.muted }),
+            )
+            .child(widgets::v_divider(p))
+            .child(icon(&icons::CLOCK, ICON_SM).color(hint_color))
+            .child(
+                text(logic::capacity_hint(load.load_minutes, budget))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(hint_color),
+            )
+            .child(el().grow(1.0))
+            .child(
+                TextInput::new(&s.capacity_input)
+                    .placeholder("容量预算(分钟)")
+                    .width(Some(120.0))
+                    .height(24.0)
+                    .on_edit(|s: &mut State| &mut s.capacity_input)
+                    .build(kit)
+                    .key("capacity-budget"),
+            ),
+    )
 }
 
 fn page_action_bar(s: &State, p: &Palette) -> El {
