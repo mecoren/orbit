@@ -5998,23 +5998,38 @@ impl SettingsPage {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
+                    .items_center()
+                    .gap(px(SPACE_MD))
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
-                            .child("跟随系统强调色"),
+                            .w(px(20.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(widgets::icon("icons/palette.svg", 16., p.muted)),
                     )
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(if accent_locked {
-                                "已选择自选强调色/自定义主题，系统强调色不生效"
-                            } else {
-                                "取 Windows 个性化强调色（Argus 同口径）"
-                            }),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child("跟随系统强调色"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(if accent_locked {
+                                        "已选择自选强调色/自定义主题，系统强调色不生效"
+                                    } else {
+                                        "取 Windows 个性化强调色（Argus 同口径）"
+                                    }),
+                            ),
                     ),
             )
             .child(
@@ -6056,10 +6071,37 @@ impl SettingsPage {
                 .border_color(p.stroke)
                 .child(
                     div()
-                        .w(px(120.))
-                        .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.muted)
-                        .child("强调色"),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .child(
+                            div()
+                                .w(px(20.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(widgets::icon("icons/palette.svg", 16., p.muted)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(crate::theme::font(FONT_SM))
+                                        .text_color(p.ink)
+                                        .child("强调色"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(crate::theme::font(FONT_XS))
+                                        .text_color(p.muted)
+                                        .child("按钮、选中态与图表的主色"),
+                                ),
+                        ),
                 )
                 .child(
                     div()
@@ -6392,23 +6434,36 @@ impl SettingsPage {
                 ),
             )
             // 平台能力透明化：非 Windows 的单实例/托盘/关机提醒/热键/强调色
-            // 存在能力差异，不能静默降级（P0-3 验收项）。
+            // 存在能力差异，不能静默降级（P0-3 验收项）。差异清单是 5 行正文，
+            // 不能塞进 68px 行里（会溢到相邻行），单独作为整宽 body 块。
             .child(
                 row_frame(p, false).child(label_cell(p, "平台能力")).child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.))
+                        .justify_end()
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
-                        .child("单实例：三平台（Windows 命名互斥量 / Linux·macOS Unix socket）")
-                        .child("关闭到托盘：Windows 为真隐藏；macOS/Linux 退化为最小化（Dock/任务栏仍保留）")
-                        .child("关机提醒：Windows 走系统计划通知；macOS/Linux 仅在应用运行时提醒")
-                        .child(crate::hotkey::platform_support_note())
-                        .child("跟随系统强调色：仅 Windows（WinRT UISettings）"),
+                        .child("跨平台差异见下"),
                 ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .px(px(SPACE_XL))
+                    .pb(px(SPACE_MD))
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child("单实例：三平台（Windows 命名互斥量 / Linux·macOS Unix socket）")
+                    .child(
+                        "关闭到托盘：Windows 为真隐藏；macOS/Linux 退化为最小化（Dock/任务栏仍保留）",
+                    )
+                    .child("关机提醒：Windows 走系统计划通知；macOS/Linux 仅在应用运行时提醒")
+                    .child(crate::hotkey::platform_support_note())
+                    .child("跟随系统强调色：仅 Windows（WinRT UISettings）"),
             )
             .child(
                 row_frame(p, false).child(label_cell(p, "附件缓存")).child(
@@ -7431,25 +7486,7 @@ impl SettingsPage {
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_ledger(cx)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_MD))
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(FONT_XS))
-                                .text_color(p.ink)
-                                .child("同步账本"),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(FONT_TINY))
-                                .text_color(p.muted)
-                                .child("桶指纹与水位线（排障用）"),
-                        ),
-                )
+                .child(label_cell(p, "同步账本"))
                 .child(widgets::glyph(
                     if ledger_open {
                         icons::CHEVRON_DOWN
