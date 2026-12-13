@@ -5,6 +5,7 @@ import android.content.Context
 /** Application context 由 MainActivity 在 setContent 之前注入。 */
 object AndroidAppContext {
     lateinit var context: Context
+    fun isInitialized(): Boolean = this::context.isInitialized
 }
 
 private class AndroidOrbitStorage : OrbitStorage {
