@@ -5963,22 +5963,46 @@ impl State {
         });
     }
 
+    /// 选择备份文件（原生打开对话框）：选中即走预览，确认后才覆盖。
+    pub fn pick_backup_file(&mut self, tx: &mut rune::Tx) {
+        tx.open_file(
+            rune::FileDialogOptions {
+                title: "选择备份文件".into(),
+                filters: vec![(
+                    "Orbit 备份".into(),
+                    vec!["orfullsync".into(), "waitfullsync".into(), "orsync".into()],
+                )],
+                ..Default::default()
+            },
+            |s: &mut State, result, _| match result {
+                Ok(Some(path)) => {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "备份文件".to_string());
+                    s.backup_path = TextEdit::new(path.to_string_lossy().into_owned());
+                    s.preview_local_backup(path, name);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    s.settings_message = Some((false, format!("打开文件失败：{error}")));
+                }
+            },
+        );
+    }
+
     pub fn import_backup(&mut self) {
         let path = self.backup_path.text.trim().to_string();
         if path.is_empty() {
             self.settings_message = Some((false, "请填写备份文件路径".to_string()));
             return;
         }
-        let Some(pool) = self.pool.clone() else {
-            return;
-        };
-        let data_dir = self.data_dir.clone();
-        self.spawn_settings_write(async move {
-            let (ok, failed) =
-                service::backup_import(&pool, &data_dir, std::path::Path::new(&path), false)
-                    .await?;
-            Ok(format!("备份恢复完成：成功 {ok} 表 / 失败 {failed}"))
-        });
+        let label = std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "备份文件".to_string());
+        // 手输路径也先解密预览，确认后才覆盖（与列表/云端恢复同口径）。
+        self.preview_local_backup(std::path::PathBuf::from(path), label);
     }
 
     pub fn delete_backup(&mut self, path: String) {

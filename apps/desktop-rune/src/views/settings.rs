@@ -1389,13 +1389,24 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
             .px(SPACE_XL)
             .py(SPACE_LG)
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-            .child(row().gap(SPACE_MD).child(action_button(
-                p,
-                "backup-import",
-                "从路径恢复",
-                false,
-                |s: &mut State| s.import_backup(),
-            ))),
+            .child(
+                row()
+                    .gap(SPACE_MD)
+                    .child(action_button_tx(
+                        p,
+                        "backup-pick",
+                        "选择备份文件…",
+                        false,
+                        |s: &mut State, tx: &mut rune::Tx| s.pick_backup_file(tx),
+                    ))
+                    .child(action_button(
+                        p,
+                        "backup-import",
+                        "从路径恢复",
+                        false,
+                        |s: &mut State| s.import_backup(),
+                    )),
+            ),
     );
     card.child(
         col()
