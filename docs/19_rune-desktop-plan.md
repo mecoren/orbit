@@ -1395,7 +1395,7 @@ rune/rune-kit/winit/sctk-adwaita/parley_engine/wgpu-hal/naga 七个 git source �
 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0（`field_undo` 30 条 LIFO 已带 `// bounded:`） |
 | release 构建 | `cargo build --release --features tooling --offline` 0；`orbit-rune.exe` **79,663,104 B**（2026-12-13 13:01） |
 | 20k 首帧 | **109.14 / 67.95 ms**（852 instances；R10 中位 103.09 同档，≤400ms） |
-| 50k 首帧 | **413.68 ms** 冷 I/O / **217.36 ms** 暖机（857 instances；≤400ms） |
+| 50k 首帧 | **234.80 / 250.85 ms**（暖机两跑，858 instances；另有一次页缓存冷 I/O 413.68 ms，属冷启非回归）；≤400ms |
 | 50k 滚动 | 157 帧（50 次滚轮）；p50 **0.218 ms**、p95 **0.374 ms**、p99 1.725 ms；over budget 1/156（首个启动帧）；at-rest forced p50 0.151 / p95 **0.247 ms**；1389 layout nodes / 625 glyphs |
 | 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r11-list.png`（今日条）、`r11-settings.png`（同步开关/间隔/超时）、`r11-create.png`（状态/开始/时长/提醒）、`r11-20k*.png`、`r11-50k*.png`、`r11-50k-scroll*.png` |
 
