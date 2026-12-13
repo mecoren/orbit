@@ -1715,3 +1715,38 @@ DB 打开；本轮压测脚本统一为 `focus_key:"todo-card", wait_s:30` + 50 
 静止帧 7.93/6.21→6.78/6.60，均不回归。
 
 
+## 二十五、R15 功能闭环批（2026-12-14，R14 之后）
+
+触发：用户再次要求「执行完整开发任务：全程 rune + Rune Kit、以 Argus 为唯一 1:1 基准、
+功能与发版流程全面看齐 Tauri、分阶段提交并入 main、交付可直接投产版本」。本轮把
+R14 §24.4 里**仍有真实代码落点**的两项功能缺口（NLP 时长/重复、新建抽屉完整重复
+编辑器）清零，并尝试图标一次性 hover 动效与上游追新；不可达项按「登记不静默」处理。
+
+Oracle（逐条举证）：
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| R15-O1 | 静态检查全绿 | `cargo check --all-targets` / `clippy -D warnings` / `fmt --check` 退出码 0 |
+| R15-O2 | 无头用例只增不减 | `cargo test --lib` ≥ 115（R14 105 + NLP 向量/重复收敛），×2 复跑 |
+| R15-O3 | 对标/内存门禁 | `rune-parity.mjs` 退出码 0；`audit-unbounded.mjs --gate` 违例 0 |
+| R15-O4 | 版本与发版链 | `bump:check` 0；`release --features tooling` 可出帧 |
+| R15-O5 | 性能不回归 | 20k/50k 首帧 ≤400ms；滚动动画帧 p95 ≤14ms、静止帧 p95 ≤1.5ms |
+| R15-O6 | 工程收口 | 每批独立 commit 进 `main`；docs/19 + CHANGELOG 同步；`git status` 干净 |
+
+### 25.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R15-0 计划+基线 | 本节入库；基线证据（105 tests / parity OK / audit 0） | 本表落库；无代码改动 | 0.3h |
+| R15-1 NLP v2 | 新增 `src/quick_input.rs`：移植 Tauri `parse-quick-input.ts` 全语法（日期/时刻/时长/重复/优先级/项目/标签），双端共享向量 JSON 54 条全过；快速添加接 duration/repeat 落库与 chips | 向量测试；`cargo test --lib` +N；截图 | 3h |
+| R15-2 新建重复编辑器 | 新建抽屉接入与详情同源的完整重复编辑器（模式/每N/星期/月第N周X/按完成日/结束日期/次数）；`RepeatDraft` + `normalize_repeat` 纯函数；摘要标签含结束条件 | 纯函数测试 + 抽屉渲染用例；截图 | 2.5h |
+| R15-3 图标一次性动效 | 移植 Argus `icon_motion`：按控件记 play 时刻，hover 触发一次 spin/swing/nudge/pop/blink，结束归位；无动画时零帧 | 纯函数测试（时长/姿态归位/映射）；截图 | 2h |
+| R15-4 上游追新 | 尝试 `91c498b`；API 漂移可适配则升，不可达则保留 `861363b` 并留 `git ls-remote` 证据 | check/test 全绿 | 0.5h |
+| R15-5 终验 | check/clippy/fmt/test×2/parity/audit/bump/release/性能/截图；文档回填 | R15-O1–O6 全绿 | 2h |
+
+### 25.2 R15-0 基线
+
+- R14 终验全绿（105 tests ×2、parity OK、audit 0、release 82MB、20k 113/121ms、50k 336/300ms）。
+- R14 §24.4 剩余可落地项：NLP 时长/重复、新建抽屉完整重复编辑器、图标一次性 hover；
+  其余（菜单行几何/滚动条、搜索分组字重、resize 键盘、宿主边界）继续登记。
+
