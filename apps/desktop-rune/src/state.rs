@@ -745,6 +745,9 @@ pub struct State {
     pub detail_desc_editing: bool,
     /// 详情面板的关联输入与按需装载结果。
     pub subtask_input: TextEdit,
+    /// 新建子任务的目标父级（uuid + 显示名；None = 顶层）。
+    pub subtask_parent_uuid: Option<String>,
+    pub subtask_parent_label: String,
     /// 子任务行内重命名：编辑中的 id 与草稿（Enter 提交 / Esc 取消）。
     pub subtask_edit_id: Option<i64>,
     pub subtask_edit_input: TextEdit,
@@ -1087,6 +1090,8 @@ impl Default for State {
             detail_desc: TextEdit::new(""),
             detail_desc_editing: false,
             subtask_input: TextEdit::new(""),
+            subtask_parent_uuid: None,
+            subtask_parent_label: String::new(),
             subtask_edit_id: None,
             subtask_edit_input: TextEdit::new(""),
             comment_input: TextEdit::new(""),
@@ -4026,6 +4031,8 @@ impl State {
         self.detail_desc = TextEdit::new(description);
         self.detail_desc_editing = false;
         self.subtask_input = TextEdit::new("");
+        self.subtask_parent_uuid = None;
+        self.subtask_parent_label = String::new();
         self.comment_input = TextEdit::new("");
         self.label_input = TextEdit::new("");
         self.reminder_input = TextEdit::new("");
@@ -4240,9 +4247,79 @@ impl State {
         let Some(task_id) = self.selected else {
             return;
         };
+        let parent = self.subtask_parent_uuid.clone();
         self.subtask_input = TextEdit::new("");
-        self.spawn_detail_write(
-            async move { service::create_subtask(&pool, task_id, title).await },
+        self.spawn_detail_write(async move {
+            service::create_subtask_under(&pool, task_id, title, parent).await
+        });
+    }
+
+    /// 进入「添加到某子任务下」模式：清空输入并聚焦底部子任务输入。
+    pub fn begin_subtask_child(&mut self, parent_uuid: String, title: &str, tx: &mut rune::Tx) {
+        self.subtask_parent_uuid = Some(parent_uuid);
+        self.subtask_parent_label = title.to_string();
+        self.subtask_input = TextEdit::new("");
+        tx.focus("subtask-add-input", false);
+        tx.request_poll();
+    }
+
+    pub fn clear_subtask_parent(&mut self) {
+        self.subtask_parent_uuid = None;
+        self.subtask_parent_label = String::new();
+    }
+
+    /// 上移一级：挂到当前父的父下（父为顶层时 Some(None) 语义）。
+    pub fn move_subtask_up(&mut self, id: i64, grandparent_uuid: Option<String>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move {
+            service::set_subtask_parent(&pool, id, grandparent_uuid).await
+        });
+    }
+
+    /// 子任务转为独立任务（core 建新任务 + 清子任务行）。
+    pub fn promote_subtask(&mut self, id: i64) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn_detail_write(async move {
+            service::promote_subtask(&pool, id).await?;
+            Ok(())
+        });
+        self.push_toast("已转为独立任务", None, ToastKind::Success, 2.5);
+    }
+
+    /// 子任务行「⋯」菜单：添加子级 / 上移一级 / 转为独立任务 / 删除。
+    pub fn open_subtask_menu(
+        &mut self,
+        id: i64,
+        parent_uuid: Option<String>,
+        grandparent_uuid: Option<String>,
+        title: String,
+        tx: &mut rune::Tx,
+    ) {
+        let mut menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("subtask:child", "添加子级"))
+            .item(rune::PopupItem::new("subtask:promote", "转为独立任务"));
+        if parent_uuid.is_some() {
+            menu = menu.item(rune::PopupItem::new("subtask:up", "上移一级"));
+        }
+        menu = menu.item(rune::PopupItem::new("subtask:delete", "删除"));
+        tx.popup_menu(
+            menu,
+            format!("subtask-menu-{id}"),
+            move |s: &mut State, picked, tx| match picked {
+                Some("subtask:child") => {
+                    if let Some(parent) = parent_uuid.clone() {
+                        s.begin_subtask_child(parent, &title, tx);
+                    }
+                }
+                Some("subtask:up") => s.move_subtask_up(id, grandparent_uuid.clone()),
+                Some("subtask:promote") => s.promote_subtask(id),
+                Some("subtask:delete") => s.delete_subtask(id),
+                _ => {}
+            },
         );
     }
 

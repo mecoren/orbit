@@ -1037,6 +1037,49 @@ pub async fn create_subtask(pool: &SqlitePool, task_id: i64, title: String) -> R
     .map_err(|e| e.to_string())
 }
 
+/// 在指定父级子任务下新建（同任务内多层嵌套；环与跨任务由 core 校验）。
+pub async fn create_subtask_under(
+    pool: &SqlitePool,
+    task_id: i64,
+    title: String,
+    parent_uuid: Option<String>,
+) -> Result<(), String> {
+    business_api::create_todo_subtask(
+        pool,
+        &orbit_core::models::business::TodoSubtaskCreateInput {
+            task_id,
+            title,
+            position: None,
+            parent_uuid,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 子任务改挂父级：Some(None) 提到顶层、Some(Some(uuid)) 挂父下。
+pub async fn set_subtask_parent(
+    pool: &SqlitePool,
+    id: i64,
+    parent_uuid: Option<String>,
+) -> Result<(), String> {
+    business_api::update_todo_subtask(
+        pool,
+        id,
+        &orbit_core::models::business::TodoSubtaskUpdateInput {
+            title: None,
+            done: None,
+            done_at: None,
+            position: None,
+            parent_uuid: Some(parent_uuid),
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 pub async fn toggle_subtask(pool: &SqlitePool, id: i64, done: bool) -> Result<(), String> {
     // core 统一入口：更新子任务并重算父任务 percent_done（壳层不复制该规则）。
     orbit_core::api::todo_api::toggle_todo_subtask_done(pool, id, done)

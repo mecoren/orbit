@@ -1010,6 +1010,43 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
     section
 }
 
+/// 子任务树 DFS 拍平（父 uuid 缺失/悬空按顶层，环兜底深度上限 64）。
+fn flatten_subtasks(
+    items: &[orbit_core::models::business::TodoSubtask],
+) -> Vec<(&orbit_core::models::business::TodoSubtask, usize)> {
+    use std::collections::{HashMap, HashSet};
+    let known: HashSet<&str> = items.iter().map(|item| item.uuid.as_str()).collect();
+    let mut children: HashMap<&str, Vec<&orbit_core::models::business::TodoSubtask>> =
+        HashMap::new();
+    for item in items {
+        let parent = item
+            .parent_uuid
+            .as_deref()
+            .filter(|parent| known.contains(parent))
+            .unwrap_or("");
+        children.entry(parent).or_default().push(item);
+    }
+    fn walk<'a>(
+        map: &HashMap<&str, Vec<&'a orbit_core::models::business::TodoSubtask>>,
+        key: &str,
+        depth: usize,
+        out: &mut Vec<(&'a orbit_core::models::business::TodoSubtask, usize)>,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        if let Some(list) = map.get(key) {
+            for item in list {
+                out.push((item, depth));
+                walk(map, &item.uuid, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&children, "", 0, &mut out);
+    out
+}
+
 fn subtasks_section(
     s: &State,
     p: &Palette,
@@ -1018,14 +1055,24 @@ fn subtasks_section(
 ) -> El {
     let done = detail.subtasks.iter().filter(|t| t.done != 0).count();
     let mut list = col().key("detail-subtasks").w_full().gap(2.0);
-    for item in &detail.subtasks {
+    for (item, depth) in flatten_subtasks(&detail.subtasks) {
         let id = item.id;
         let is_done = item.done != 0;
         let editing = s.subtask_edit_id == Some(id);
+        let title_text = item.title.clone();
+        let parent_uuid = item.parent_uuid.clone();
+        let grandparent_uuid = parent_uuid.as_ref().and_then(|parent| {
+            detail
+                .subtasks
+                .iter()
+                .find(|candidate| &candidate.uuid == parent)
+                .and_then(|candidate| candidate.parent_uuid.clone())
+        });
         let mut line = row()
             .key(format!("detail-subtask-{id}"))
             .w_full()
             .h(28.0)
+            .pl(SPACE_SM + depth as f32 * 14.0)
             .gap(SPACE_SM)
             .center_y()
             .child(widgets::checkbox(
@@ -1048,7 +1095,7 @@ fn subtasks_section(
                     .build(kit),
             );
         } else {
-            let title = item.title.clone();
+            let title = title_text.clone();
             line = line.child(
                 text(item.title.clone())
                     .font(theme::style(theme::TEXT_SMALL))
@@ -1058,14 +1105,26 @@ fn subtasks_section(
                     .on_press(move |s: &mut State| s.begin_subtask_edit(id, &title)),
             );
         }
-        list = list.child(line.child(widgets::icon_button_small(
-            p,
-            format!("subtask-del-{id}"),
-            &icons::X,
-            "删除子任务",
-            false,
-            move |s: &mut State| s.delete_subtask(id),
-        )));
+        line = line.child(
+            el().key(format!("subtask-menu-{id}"))
+                .role("button")
+                .label("子任务操作")
+                .size(24.0, 24.0)
+                .center()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                    s.open_subtask_menu(
+                        id,
+                        parent_uuid.clone(),
+                        grandparent_uuid.clone(),
+                        title_text.clone(),
+                        tx,
+                    )
+                })
+                .child(icon(&icons::ELLIPSIS, ICON_XS).color(p.muted)),
+        );
+        list = list.child(line);
     }
     if detail.subtasks.is_empty() {
         list = list.child(
@@ -1075,6 +1134,30 @@ fn subtasks_section(
                 .pl(SPACE_XS),
         );
     }
+    // 目标父级提示条（「添加到某子任务下」期间常驻，可原位取消）。
+    let parent_hint = if let Some(parent) = &s.subtask_parent_uuid {
+        let _ = parent;
+        row()
+            .key("subtask-parent-hint")
+            .w_full()
+            .h(24.0)
+            .gap(SPACE_XS)
+            .center_y()
+            .child(
+                text(format!("将添加到「{}」下", s.subtask_parent_label))
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.accent),
+            )
+            .child(el().grow(1.0))
+            .child(
+                text("取消")
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.muted)
+                    .on_press(|s: &mut State| s.clear_subtask_parent()),
+            )
+    } else {
+        el()
+    };
     col()
         .key("detail-subtasks-section")
         .w_full()
@@ -1086,15 +1169,21 @@ fn subtasks_section(
                 .color(p.faint),
         )
         .child(list)
+        .child(parent_hint)
         .child(
             TextInput::new(&s.subtask_input)
-                .placeholder("添加子任务，回车确认")
+                .placeholder(if s.subtask_parent_uuid.is_some() {
+                    "添加子任务，回车确认（挂到上级下）"
+                } else {
+                    "添加子任务，回车确认"
+                })
                 .plain()
                 .width(None)
                 .height(26.0)
                 .on_edit(|s: &mut State| &mut s.subtask_input)
                 .on_submit(|s: &mut State, _| s.add_subtask())
-                .build(kit),
+                .build(kit)
+                .key("subtask-add-input"),
         )
 }
 
@@ -1731,5 +1820,46 @@ fn format_bytes(bytes: i64) -> String {
         format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
         format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbit_core::models::business::TodoSubtask;
+
+    fn sub(id: i64, uuid: &str, parent: Option<&str>) -> TodoSubtask {
+        TodoSubtask {
+            id,
+            uuid: uuid.into(),
+            task_id: 1,
+            title: format!("s{id}"),
+            done: 0,
+            done_at: None,
+            position: 0.0,
+            parent_uuid: parent.map(str::to_string),
+            is_deleted: 0,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+            version: 1,
+        }
+    }
+
+    /// 子任务树 DFS：父子缩进、悬空父按顶层、根按输入顺序。
+    #[test]
+    fn flatten_subtasks_orders_by_tree_depth() {
+        let items = vec![
+            sub(1, "a", None),
+            sub(2, "b", Some("a")),
+            sub(3, "c", Some("b")),
+            sub(4, "d", None),
+            sub(5, "e", Some("missing")),
+        ];
+        let ids: Vec<(i64, usize)> = flatten_subtasks(&items)
+            .iter()
+            .map(|(item, depth)| (item.id, *depth))
+            .collect();
+        assert_eq!(ids, vec![(1, 0), (2, 1), (3, 2), (4, 0), (5, 0)]);
     }
 }
