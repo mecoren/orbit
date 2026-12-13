@@ -1,5 +1,5 @@
 // 壳层与列表：标题栏、侧栏、视图头、任务行/分组、空态、轻提示宿主。
-import { appInfo, signal, Text, View } from "nsh";
+import { appInfo, signal, Text, View, windowSize } from "nsh";
 import { TitleBar } from "nsh/base";
 import {
   Badge,
@@ -9,10 +9,14 @@ import {
   DropdownMenuItem,
   Dialog,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
   FloatingActionButton,
   Icon,
   IconButton,
   MiuixText,
+  NavigationBar,
+  NavigationBarItem,
   NavigationRail,
   NavigationRailItem,
   ScrollArea,
@@ -67,6 +71,14 @@ const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Co
   { key: "inbox", label: "收件箱", icon: "Email", countKey: "inbox" },
   { key: "all", label: "全部任务", icon: "All", countKey: "undone" },
   { key: "favorite", label: "收藏", icon: "Favorites", countKey: "favorite" },
+];
+
+const BOTTOM_ITEMS: { key: ViewKey; label: string; icon: string; countKey?: keyof Counts }[] = [
+  { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
+  { key: "today", label: "今天", icon: "Schedule", countKey: "today" },
+  { key: "inbox", label: "收件箱", icon: "Email", countKey: "inbox" },
+  { key: "all", label: "全部任务", icon: "All", countKey: "undone" },
+  { key: "settings", label: "设置", icon: "Settings" },
 ];
 
 type Counts = {
@@ -152,18 +164,32 @@ function SidebarSection(props: { title: string; action?: () => void; actionLabel
 }
 
 /**
+ * 官方三档响应式断点（`AdaptiveUtils.kt`，nsh-miuix `responsive.rs` 同源）：
+ * ≥840 显示侧栏（≥1200 自动展开，840–1199 图标栏），<840 隐藏侧栏改底部 `NavigationBar`。
+ */
+export function railVisible(): boolean {
+  return windowSize().width >= 840;
+}
+
+/** ≥1200 才允许展开侧栏（`EXPAND_RAIL_WIDTH`）；以下宽度强制图标栏。 */
+export function railExpanded(): boolean {
+  return windowSize().width >= 1200;
+}
+
+/**
  * 官方 NavigationRail（docked Original 档，glass=false）：智能视图 + 项目/标签树 + 底部入口。
- * 折叠态走库内 64 宽图标栏（胶囊行 + 小字标签）；项目/标签树是业务数据，不进导航目标集。
+ * 宽度 <1200 时强制折叠为图标栏（官方 `shouldExpandNavigationRail`），折叠钮只在可展开档出现。
  */
 export function Sidebar() {
+  const collapsed = () => sidebarCollapsed() || !railExpanded();
   return (
     <NavigationRail
       glass={false}
       collapsedWidth={64}
-      collapsed={sidebarCollapsed()}
+      collapsed={collapsed()}
       header={
         <View class="w-full h-[40px] flex-row items-center gap-[8px]">
-          <If when={sidebarCollapsed()}>
+          <If when={collapsed() && railExpanded()}>
             <View class="flex-1 items-center">
               <IconButton
                 icon="SidebarExpand"
@@ -174,7 +200,7 @@ export function Sidebar() {
               />
             </View>
           </If>
-          <If when={!sidebarCollapsed()}>
+          <If when={!collapsed()}>
             <View class="w-[22px] h-[22px] rounded-[7px] bg-primary items-center justify-center">
               <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
             </View>
@@ -228,7 +254,7 @@ export function Sidebar() {
         )}
       </Each>
 
-      <If when={!sidebarCollapsed()}>
+      <If when={!collapsed()}>
         <ScrollArea class="flex-1 min-h-0">
           <View class="pb-[8px] flex-col gap-[2px]">
             <SidebarSection
@@ -267,6 +293,29 @@ export function Sidebar() {
         </ScrollArea>
       </If>
     </NavigationRail>
+  );
+}
+
+/** <840 官方底部导航：五个常驻目的地；其余视图与项目/标签走页头「更多」的窄窗补位条目。 */
+export function BottomNav() {
+  return (
+    <NavigationBar displayMode="iconWithSelectedLabel">
+      <Each of={BOTTOM_ITEMS} key={(item) => item.key}>
+        {(item) => (
+          <NavigationBarItem
+            label={item().label}
+            icon={item().icon as never}
+            selected={view() === item().key}
+            badge={
+              item().countKey != null && counts()[item().countKey!] > 0 ? (
+                <Badge variant="secondary" text={String(counts()[item().countKey!])} />
+              ) : undefined
+            }
+            onPress={() => selectView(item().key)}
+          />
+        )}
+      </Each>
+    </NavigationBar>
   );
 }
 
@@ -357,12 +406,14 @@ export function ViewHeader() {
               >
                 显示已完成
               </DropdownMenuItem>
-              <DropdownMenuItem
-                checked={sidebarCollapsed()}
-                onSelect={() => sidebarCollapsed.update((v) => !v)}
-              >
-                折叠侧栏
-              </DropdownMenuItem>
+              <If when={railExpanded()}>
+                <DropdownMenuItem
+                  checked={sidebarCollapsed()}
+                  onSelect={() => sidebarCollapsed.update((v) => !v)}
+                >
+                  折叠侧栏
+                </DropdownMenuItem>
+              </If>
               <DropdownMenuSeparator />
               <DropdownMenuItem checked={layout() === "list"} onSelect={() => layout.set("list")}>
                 列表
@@ -385,6 +436,42 @@ export function ViewHeader() {
               >
                 四象限
               </DropdownMenuItem>
+              {/* 窄窗（<840）侧栏隐藏：视图与项目/标签导航在此补位，宽窗不重复。 */}
+              <If when={!railVisible()}>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => selectView("week")}>最近 7 天</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => selectView("favorite")}>收藏</DropdownMenuItem>
+                <DropdownMenuSub
+                  trigger={<DropdownMenuSubTrigger icon="Folder">项目</DropdownMenuSubTrigger>}
+                >
+                  <Each of={projects()} key={(project) => project.id}>
+                    {(project) => (
+                      <DropdownMenuItem onSelect={() => selectView("project", project().id)}>
+                        {project().title}
+                      </DropdownMenuItem>
+                    )}
+                  </Each>
+                  <If when={projects().length === 0}>
+                    <DropdownMenuItem disabled>还没有项目</DropdownMenuItem>
+                  </If>
+                </DropdownMenuSub>
+                <DropdownMenuSub
+                  trigger={<DropdownMenuSubTrigger icon="Tags">标签</DropdownMenuSubTrigger>}
+                >
+                  <Each of={labels()} key={(label) => label.id}>
+                    {(label) => (
+                      <DropdownMenuItem
+                        onSelect={() => selectView("label", null, label().id)}
+                      >
+                        {label().title}
+                      </DropdownMenuItem>
+                    )}
+                  </Each>
+                  <If when={labels().length === 0}>
+                    <DropdownMenuItem disabled>还没有标签</DropdownMenuItem>
+                  </If>
+                </DropdownMenuSub>
+              </If>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => selectView("stats")}>统计</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => selectView("trash")}>回收站</DropdownMenuItem>

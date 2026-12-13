@@ -17,7 +17,9 @@ import {
 } from "./app/store";
 import { readableOnColor } from "./app/format";
 import {
+  BottomNav,
   NewTaskFab,
+  railVisible,
   Sidebar,
   TaskList,
   Titlebar,
@@ -119,8 +121,10 @@ function App() {
 
       <If when={phase() === "ready"}>
         <Scaffold
-          showNavigationRail
+          showNavigationRail={railVisible()}
           navigationRail={<Sidebar />}
+          bottomBar={<BottomNav />}
+          showBottomBar={!railVisible()}
           floatingActionButton={<NewTaskFab />}
           snackbar={<ToastHost />}
         >

@@ -156,6 +156,30 @@ test("switches the appearance theme from the official tab row", async () => {
   });
 });
 
+test("adapts the shell across the three official width tiers", async () => {
+  // 1280：≥1200 侧栏展开，项目/标签树与折叠钮可见。
+  const wide = await open("./App.tsx", { width: 1280, height: 832 });
+  await wide.waitFor("label:折叠侧栏");
+  expect(wide.texts()).toContain("项目");
+  expect(wide.texts()).toContain("标签");
+
+  // 960：840–1199 强制折叠为官方图标栏，项目/标签树收起，导航目标仍可按。
+  const medium = await open("./App.tsx", { width: 960, height: 832 });
+  await medium.waitFor("label:更多操作");
+  expect(medium.texts()).not.toContain("项目");
+  expect(medium.accessibility("label:折叠侧栏")).toBeNull();
+  await medium.press("label:统计");
+  await medium.waitFor("text:完成热力图", { timeout: 15000 });
+
+  // 600：<840 侧栏隐藏，导航改由底部官方 NavigationBar 承担（图标 + 选中项文字）。
+  const narrow = await open("./App.tsx", { width: 600, height: 832 });
+  await narrow.waitFor("role:tab[全部任务]");
+  expect(narrow.accessibility("role:tab[设置]")).not.toBeNull();
+  expect(narrow.accessibility("role:button[统计]")).toBeNull();
+  await narrow.press("label:设置");
+  await narrow.waitFor("text:外观", { timeout: 15000 });
+});
+
 test("adds a constant reminder from the detail panel", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("text:全部任务");
