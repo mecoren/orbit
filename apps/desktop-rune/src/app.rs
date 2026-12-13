@@ -1390,6 +1390,7 @@ fn titlebar(
                             "配置同步"
                         },
                         sync_configured,
+                        s.icon_pose("sync"),
                         |s: &mut State| {
                             if s.settings_data
                                 .as_ref()
@@ -1410,6 +1411,7 @@ fn titlebar(
                     &icons::REFRESH_CW,
                     "刷新",
                     false,
+                    s.icon_pose("refresh"),
                     |s: &mut State| s.reload(),
                 ))
                 .child(widgets::toolbar_icon_button(
@@ -1418,6 +1420,7 @@ fn titlebar(
                     theme_icon,
                     s.theme_mode.label(),
                     s.theme_mode != ThemeMode::System,
+                    s.icon_pose("theme"),
                     |s: &mut State| {
                         s.theme_mode = s.theme_mode.cycle();
                         state::save_prefs(s);
@@ -1433,6 +1436,7 @@ fn titlebar(
                         "置顶窗口"
                     },
                     s.window_pinned,
+                    s.icon_pose("window-pin"),
                     |s: &mut State| s.toggle_window_pinned(),
                 ))
                 .child(widgets::toolbar_icon_button(
@@ -1445,6 +1449,7 @@ fn titlebar(
                         "折叠侧栏"
                     },
                     s.sidebar_collapsed,
+                    s.icon_pose("sidebar-toggle"),
                     |s: &mut State| {
                         s.sidebar_collapsed = !s.sidebar_collapsed;
                         state::save_prefs(s);

@@ -697,6 +697,9 @@ pub struct State {
     pub keyword_pending: Option<std::time::Instant>,
     /// 单调动画秒（spinner 等连续动画的相位源；poll 每帧更新）。
     pub anim_t: f64,
+    /// 图标一次性 hover 动效（控件键 → 播放起点；空 = 零动画开销）。
+    // bounded: 512 条上限，超出清空（与 Argus `IconMotions` 同策略）
+    pub icon_plays: std::collections::HashMap<String, crate::icon_motion::IconPlay>,
     /// 最近一帧窗口外层高度（时间轴等定高滚动区用；poll 更新）。
     pub viewport_h: f32,
     /// 最近一帧窗口外层宽度（Toast 宽度钳制用）。
@@ -1109,6 +1112,7 @@ impl Default for State {
             search_pending: None,
             keyword_pending: None,
             anim_t: 0.0,
+            icon_plays: std::collections::HashMap::new(),
             viewport_h: 832.0,
             viewport_w: 1280.0,
             desc_preview_enabled: true,
@@ -9727,10 +9731,48 @@ pub fn setup(s: &mut State, waker: Waker) {
     });
 }
 
+impl State {
+    /// 启动一次图标动效（指针进入控件时；再次进入重新计时）。
+    pub fn start_icon_play(&mut self, key: &str, motion: crate::icon_motion::Motion) {
+        if self.icon_plays.len() > 512 && !self.icon_plays.contains_key(key) {
+            self.icon_plays.clear();
+        }
+        self.icon_plays.insert(
+            key.to_string(),
+            crate::icon_motion::IconPlay {
+                motion,
+                since: self.anim_t,
+            },
+        );
+    }
+
+    /// 当前帧的图标姿态；没有播放在跑返回 None（按静止绘制，不建动画层）。
+    pub fn icon_pose(&self, key: &str) -> Option<crate::icon_motion::Pose> {
+        let play = self.icon_plays.get(key)?;
+        let t = play.motion.played(Some(play.since), self.anim_t)?;
+        Some(play.motion.pose(t))
+    }
+
+    /// poll 用：还有播放在跑 → 续帧；已结束的条目顺手清掉。
+    pub fn tick_icon_motions(&mut self) -> bool {
+        if self.icon_plays.is_empty() {
+            return false;
+        }
+        self.icon_plays
+            .retain(|_, play| play.motion.played(Some(play.since), self.anim_t).is_some());
+        !self.icon_plays.is_empty()
+    }
+}
+
 /// 每帧消费后台消息；返回 true 时 Rune 会重新提交视图。
 pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     s.anim_t = t;
+    // 图标 hover 动效：播放在跑时续帧，播完自动停（静止后零开销）。
+    if s.tick_icon_motions() {
+        tx.request_poll();
+        changed = true;
+    }
     if let Some(window) = crate::WINDOW.get()
         && let Some((_, height)) = window.outer_size()
     {

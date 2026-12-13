@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod aumid;
+pub mod icon_motion;
 pub mod keystore;
 pub mod logic;
 pub mod lunar;
@@ -226,6 +227,21 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.state.sidebar_collapsed);
         assert!(rt.find("sidebar-rail").is_some());
+    }
+
+    #[test]
+    fn icon_motion_plays_once_then_rests() {
+        let mut rt = boot();
+        rt.state.anim_t = 10.0;
+        rt.state
+            .start_icon_play("theme", crate::icon_motion::Motion::Swing(180.0));
+        assert!(rt.state.icon_pose("theme").is_some(), "进入时应处于播放中");
+        assert!(rt.state.tick_icon_motions(), "播放中应续帧");
+        // Swing 460ms：到期即静止，且 poll 不再续帧（静止后零开销）。
+        rt.state.anim_t = 10.46;
+        assert!(rt.state.icon_pose("theme").is_none());
+        assert!(!rt.state.tick_icon_motions());
+        assert!(rt.state.icon_plays.is_empty(), "结束条目应被清掉");
     }
 
     #[test]
