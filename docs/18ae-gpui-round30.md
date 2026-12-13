@@ -80,11 +80,43 @@
 | S4 | 状态栏高度随字号档 | `status_height()` 默认仍 31（geometry 不漂移），缩放档按 Argus 公式增长 | 0.5h |
 | S5 | 节假日逐日清单 | 按年展开、首年默认展开、休/班徽标与名称；`list_holidays` 现有 API | 1.5h |
 | S6 | 节假日范围进度/取消 | 四阶段文案与百分比纯函数 + 广播订阅 + 进度行/取消钮；结束后刷新清单 | 1.5h |
-| S7 | 终验 | D-O1–D-O5 全绿 + 20k 性能探针不回归 + 截图目检 | 2h |
+| S7 | 终验 | D-O1–D-O5 全绿 + 20k 性能探针不回归 + 截图目检（新增 `ORBIT_START_PROJECT_EDIT` 探针场景 64，验证回顾五档） | 2h |
 | S8 | 收口 | 18ae/CHANGELOG/AGENTS/账本；每批独立 commit | 0.7h |
 
 ## 4. 落地记录
 
 | 批次 | 提交 | 内容 | 验证 |
 | --- | --- | --- | --- |
-| S0 | 待填 | 基线 + 计划 | check 0 / pure_logic 106 / geometry 0 / parity 9/9 |
+| S0 | `ac4c1a42` | 基线 + 计划 | check 0 / pure_logic 106 / geometry 0 / parity 9/9 |
+| S1 | `48528eb0` | 日历滚轮 24px 累积 + 150ms 前后沿节流（月/周/年） | check/clippy/fmt 0；pure_logic 109（+3） |
+| S2 | `4e3d72d1` | 项目回顾「每天」档（项目编辑 + 回顾中心） | check/fmt 0；五档 420 卡宽不溢出 |
+| S3 | `4e9d964b` | 同步明文 HTTP 警告行 | check/fmt 0 |
+| S4 | `4032d810` | 状态栏高度随字号档（默认仍 31） | pure_logic 109；geometry ×1 OK |
+| S5 | `9a6ff017` | 节假日逐日清单（年折叠 + 休/班徽标） | check/fmt 0；pure_logic 110 |
+| S6 | `b799a4ba` | 节假日范围进度/取消/收起（核心广播订阅） | check/clippy/fmt 0；pure_logic 111 |
+| S6 门禁 | `8cfed49b` | gpui-parity 白名单移除旧条目 | `GPUI_PARITY_OK`（131 项·30/13）；report 9/9 |
+| S7 探针 | `34c77c96` | `ORBIT_START_PROJECT_EDIT=1` + 截图场景 64 | 真机 2264×1468 五档不溢出 |
+| S7 终验 | 本文档 | check/clippy/fmt/pure_logic/geometry/parity/release/截图/性能 | 全部通过（见 §5） |
+
+## 5. 终验证据
+
+终验 HEAD 为 §4 全部提交之后的文档提交；release 构建于 2026-12-14 05:xx。
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0（24.11s） |
+| `clippy --lib -- -D warnings` | 退出码 0（10.08s） |
+| `cargo fmt --check`（包级） | 退出码 0 |
+| `pure_logic` ×2 | **111 passed / 0 failed**（1.15s / 1.16s） |
+| `ui_behavior --features ui-test` | **4 passed / 0 failed** |
+| `geometry` ×2 | OK ×2：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34（状态栏默认档仍 31） |
+| `gpui-parity` | 两侧 131 项；Tauri 独有 30（白名单 30）；GPUI 独有 13（白名单 13）；`GPUI_PARITY_OK` |
+| `ui-entry-parity` / `audit-unbounded` / `parity-report` | `UI_ENTRY_PARITY_OK` / 0 命中 0 组 / `PARITY_REPORT_OK（9/9）` |
+| release | `target/release/orbit-gpui.exe` **61,021,696 B**（sha256 前 16 `F1A5DEBEDBBB3D04`），`build --release --locked` 10m49s；源码 mtime 05:12 < exe 05:23 |
+| 截图 | **64/64 ok** → `docs/screenshots/gpui/2026-12-14-round30`（2264×1468，168 DPI，Settle 6000ms）；新增 64-project-edit，重点目检 19（节假日清单：2027 年 34 条、1月1日[休]元旦、1月31日[班]春节前补班）与 64（五档横排） |
+| 20k 性能（`gpui20k`，3 runs） | 首帧 **673 / 1045 / 911ms**；WS 105.2 / 103.7 / 104.3MB；ws_late 104.6 / 103.7 / 104.0MB；空闲 CPU 0.016 / 0.016 / 0；滚动 CPU 0.156 / 0.438 / 1.797s |
+
+同环境 A/B（round-29 旧 exe `target/tmp/orbit-gpui-round29.exe`，同 fixture 3 runs）：
+首帧 799 / 675 / 1281ms；WS 125 / 92.8 / 94.4MB；滚动 CPU 1.156 / 0.688 / 0.719s。
+两版首帧/内存/滚动波动区间重叠，本轮 UI 改动对 20k 稳态无可归因回归；首帧绝对值高于
+18ad 的 288–406ms 是当前机器负载（qemu/java 并发），非代码变化。

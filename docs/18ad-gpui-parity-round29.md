@@ -65,7 +65,7 @@
 | A29-9 | P3 | 菜单未在窗口失焦/改尺寸时关闭（Argus `menus.rs:810-827`） | 登记。 |
 | A29-10 | P3 | 子菜单不跟随父菜单滚动（Argus `menus.rs:75-103/1148-1161`） | 登记。 |
 | A29-11 | P3 | 选择浮层把焦点移到宿主，触发钮丢失焦点环（Argus 保持触发钮焦点） | 登记：现实现为键盘可用性（Esc/↑↓）服务，改动需同步重做键盘路径。 |
-| A29-12 | P3 | 状态栏固定 31px，不随字号档增长（Argus `layout.rs:1701-1708`） | 登记。 |
+| A29-12 | P3 | 状态栏固定 31px，不随字号档增长（Argus `layout.rs:1701-1708`） | ✅ 30 轮（G30-4）：`status_height()` 默认 31、放大档按 12×1.4 增长。 |
 | A29-13 | P3 | 进度线轨道 stroke + 胶囊圆角（Argus `dialogs.rs:943-951` accent 16% + r2） | ✅ `e1fd1abd`。 |
 | A29-14 | P3 | 可排序表头 hover 把文字染 ink（Argus `tables/delegate.rs:580-631` 只换底） | ✅ `e1fd1abd`。 |
 | A29-15 | P3 | 遮罩退场 100ms 且从满不透明重启（Argus `dialogs/scrim.rs` 167ms 双向、从当前值反向） | 部分登记：时长/反向属同一 presence 批次（A29-8），不单独改。 |
@@ -83,13 +83,13 @@
 | T29-2 | P2 | 启用/清除主密码后 Tauri 有「立即重启」（`security-section.tsx:242,163`）；GPUI 只提示「请重启」（`settings.rs:3426,3460`），迁移后连接池已关，需手动重启 | 登记：需 detached relaunch（等旧进程释放单实例互斥量再起新进程），本轮不引入进程级舞蹈。 |
 | T29-3 | P3 | DEV 测试数据播种/清空无 Tauri 的两段危险确认（`test-data-section.tsx:261`） | 登记（仅 debug 构建）。 |
 | T29-4 | P3 | 托盘「快速添加」Tauri 聚焦行内快加条（`tray.rs:38`），GPUI 打开新建抽屉（`tray.rs:116`） | 登记：涉及跨页焦点定位。 |
-| T29-5 | P3 | 月/周日历无滚轮翻页（Tauri `calendar-view.tsx:735,838`） | 登记。 |
-| T29-6 | P3 | 统计热力图格子无日期/完成数悬停提示（Tauri `heatmap-calendar.tsx:257`） | 登记：需给 371 格挂提示源，先做按日缓存再挂。 |
-| T29-7 | P3 | 描述悬浮预览只在列表行图标（`task_row.rs:218`），详情面板无（Tauri `task-detail-drawer.tsx:1367`） | 登记。 |
-| T29-8 | P3 | 节假日缓存只显示年计数，无逐日清单/抓取范围进度（Tauri `calendar-section.tsx:318,357`） | 登记。 |
-| T29-9 | P3 | 项目回顾节奏缺「每天」档（Tauri `project-review.ts:11`） | 登记：现有 4 档横排已占满卡宽，加档需先改下拉形态。 |
-| T29-10 | P3 | 保存 `http://` 同步地址无凭据明文警告（Tauri `sync-section.tsx:240`） | 登记。 |
-| T29-11 | P3 | 首次关闭到托盘无一次性提示（`tray_hint_shown` 字段已在，无 UI 路径） | 登记。 |
+| T29-5 | P3 | 月/周日历无滚轮翻页（Tauri `calendar-view.tsx:735,838`） | ✅ 30 轮（G30-1）：三视图统一 24px 累积 + 150ms 前后沿节流。 |
+| T29-6 | P3 | 统计热力图格子无日期/完成数悬停提示（Tauri `heatmap-calendar.tsx:257`） | ✅ 30 轮复核：`views/stats.rs` 已逐格 `tooltip::trigger`（登记过时）。 |
+| T29-7 | P3 | 描述悬浮预览只在列表行图标（`task_row.rs:218`），详情面板无（Tauri `task-detail-drawer.tsx:1367`） | ✅ 30 轮复核：详情描述全量内联渲染、无 max-h 截断前提，登记为不采纳。 |
+| T29-8 | P3 | 节假日缓存只显示年计数，无逐日清单/抓取范围进度（Tauri `calendar-section.tsx:318,357`） | ✅ 30 轮（G30-5/G30-6）：逐日清单 + 四阶段进度/取消/收起。 |
+| T29-9 | P3 | 项目回顾节奏缺「每天」档（Tauri `project-review.ts:11`） | ✅ 30 轮（G30-2）：五档横排实测未溢出，回顾中心快捷档同步。 |
+| T29-10 | P3 | 保存 `http://` 同步地址无凭据明文警告（Tauri `sync-section.tsx:240`） | ✅ 30 轮（G30-3）：保存后危险色警告行，https/断开清除。 |
+| T29-11 | P3 | 首次关闭到托盘无一次性提示（`tray_hint_shown` 字段已在，无 UI 路径） | ✅ 30 轮复核：`main.rs` 已落盘并 `notify_tray_hint()`（登记过时）。 |
 | T29-12 | P3 | 托盘退出时 Tauri 显示阻塞同步遮罩（`App.tsx:81`），GPUI 只有 transient notice | 登记。 |
 
 ### 2.4 发版 / CI / 安装 / 更新链

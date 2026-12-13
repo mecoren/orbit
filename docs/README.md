@@ -98,6 +98,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [18ab_GPUI全面替代判据审计.md](18ab-gpui-total-replacement-audit.md) | 2026-12-12：用户 8 条「真正对齐」判据逐条盘点——100k 硬截断解除与描述搜索修复、隐藏 5 分钟/唤醒/心跳实测、Windows UIA 与 IME 实测、Tauri A/B、安装器宿主边界与 CI 现状 |
 | [18ac_GPUI对标检查报告与第28轮收口.md](18ac-gpui-parity-cycle-report.md) | 2026-12-13：第 28 轮——三路审计定档、P0/P1 清零、对齐度自动化校验机制与全量终验 |
 | [18ad_GPUI第29轮对标收口.md](18ad-gpui-parity-round29.md) | 2026-12-13/14：第 29 轮——标题栏窗口置顶钮（Win32 + 持久化 + 探针）、分段图标 tooltip/换页 epoch、Argus 原语几何 11 项修复与 Tauri 功能面 12 项复核登记 |
+| [18ae_GPUI第30轮收口.md](18ae-gpui-round30.md) | 2026-12-14：第 30 轮——日历滚轮 24px/150ms 口径、项目回顾「每天」档、明文 HTTP 警告、状态栏字号自适应、节假日逐日清单与范围进度；热力图提示/托盘提示复核关闭 |
 | [19_Rune桌面壳计划.md](19_rune-desktop-plan.md) | 2026-12-11：`apps/desktop-rune` 用 Rune + Rune Kit 复刻桌面端——完成判据 R-O1–R-O8、架构决策 R1–R11、P0–P8 阶段计划、R2 全量端口与 R3 收口批（保存筛选器/标签/模板/数据/冲突/热键/通知/看板拖拽/表格列显隐）、R4 四路审计增量批（事件泵/调度器/keyring/应用内菜单/滚动条/新建抽屉/项目树/键盘/回顾中心/轻提示栈）、功能面/几何/色板基线、依赖源兜底与差异登记 |
 | [20_GPUI上游维护与升级策略.md](20_gpui上游维护与升级策略.md) | 2026-12-12：GPUI 三件（gpui-kit / gpui-pre / gpui-pre-windows）锁版、vendor 补丁账本、升级十步、安全响应与回滚取证 |
 | [21_NSH桌面壳计划.md](21_nsh-desktop-plan.md) | 2026-12-12：`apps/desktop-nsh` 用 Native Shell 0.9 + nsh-miuix 0.1.5 复刻桌面端——完成判据 N-O1–N-O8、数据桥 JSON 路由、布局映射、功能对照与差异登记 |
