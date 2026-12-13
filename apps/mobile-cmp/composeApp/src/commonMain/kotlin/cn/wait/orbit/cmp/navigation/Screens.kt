@@ -1,6 +1,9 @@
 package cn.wait.orbit.cmp.navigation
 
 import cn.wait.orbit.cmp.data.model.TaskListSpec
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** 页面清单：所有页面都是不可变对象，作为每页签名参与栈管理。 */
 sealed interface Screen {
@@ -30,13 +33,29 @@ sealed interface Screen {
     data class ReviewCenter(val projectId: Long? = null) : Screen
 }
 
-/** 通知点击等外部入口：待消费的任务 id（由 Activity 写入）。 */
-object PendingNavigation {
-    var taskId: Long? = null
+/**
+ * 外部导航意图（通知点击 / 通知动作 / 快捷方式）。
+ *
+ * 用 StateFlow 而不是普通 var：Activity 在进程存活时的 `onNewIntent` 写入
+ * 必须触发已组合的 UI 重组；普通 var 只在首帧消费，热进程点击会失效。
+ */
+sealed interface NavIntent {
+    data class OpenTask(val taskId: Long) : NavIntent
+    data class ReminderAction(val taskId: Long, val action: String, val reminderId: Long? = null) : NavIntent
+}
 
-    /** 通知动作：complete / snooze（由通知按钮写入，解锁后消费）。 */
-    var pendingAction: String? = null
-    var pendingReminderId: Long? = null
+/** 通知点击等外部入口：由 Activity 写入，根装配持续收集并消费。 */
+object PendingNavigation {
+    private val _intents = MutableStateFlow<NavIntent?>(null)
+    val intents: StateFlow<NavIntent?> = _intents.asStateFlow()
+
+    fun emit(intent: NavIntent) {
+        _intents.value = intent
+    }
+
+    fun consume() {
+        _intents.value = null
+    }
 }
 
 /** 全局快速添加的默认语境（由当前页面推导）。 */

@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import cn.wait.orbit.cmp.navigation.NavIntent
 import cn.wait.orbit.cmp.navigation.PendingNavigation
 import cn.wait.orbit.cmp.core.io.AndroidFileIO
 import cn.wait.orbit.cmp.data.AndroidAppContext
@@ -50,11 +51,13 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        intent?.getLongExtra("task_id", 0L)?.takeIf { it > 0 }?.let { PendingNavigation.taskId = it }
-        intent?.getStringExtra("notification_action")?.let { action ->
-            PendingNavigation.pendingAction = action
-            PendingNavigation.pendingReminderId =
-                intent.getLongExtra("reminder_id", 0L).takeIf { it > 0 }
+        val taskId = intent?.getLongExtra("task_id", 0L)?.takeIf { it > 0 }
+        val action = intent?.getStringExtra("notification_action")
+        val reminderId = intent?.getLongExtra("reminder_id", 0L)?.takeIf { it > 0 }
+        when {
+            taskId != null && action != null ->
+                PendingNavigation.emit(NavIntent.ReminderAction(taskId, action, reminderId))
+            taskId != null -> PendingNavigation.emit(NavIntent.OpenTask(taskId))
         }
     }
 }

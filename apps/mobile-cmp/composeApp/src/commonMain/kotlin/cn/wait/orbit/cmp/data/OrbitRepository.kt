@@ -28,15 +28,23 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
 /**
- * 本地仓库：全部写路径同步更新不可变快照并落盘。
+ * 本地仓库：全部写路径同步更新不可变快照，落盘可写成后台单飞（生产）或
+ * 同步（测试）。
  *
  * 页面永远通过本类读数据（Compose state 自动订阅），不直接持有集合；
- * 软删 = deletedAt 非空（回收站），物理删除只发生在 purge 路径。每次
- * 变更保存整份 JSON —— 当前数据规模（千级任务）下单次 < 5ms，换取
- * 崩溃后零丢失与可测试性。
+ * 软删 = deletedAt 非空（回收站），物理删除只发生在 purge 路径。
+ * 生产装配（`asyncPersist = true`）把整份 JSON 编码 + AES 加密 + 写文件
+ * 全部移到后台线程，并用「代次 + 互斥」合并同批多次变更，避免高频勾选
+ * 在 UI 线程反复全量序列化；测试与显式导入路径保持同步落盘以便断言。
  */
 class RepositoryLockedException : Exception("仓库已加密，需要主密码")
 class WrongPasswordException : Exception("主密码错误")
@@ -44,12 +52,23 @@ class WrongPasswordException : Exception("主密码错误")
 class OrbitRepository(
     private val storage: OrbitStorage,
     password: String? = null,
+    /** 启动门控已读出的原文；传入可省一次整库读取。 */
+    private val initialRaw: String? = null,
+    /** 生产传 true：mutation 只更新内存快照，后台合并落盘。 */
+    private val asyncPersist: Boolean = false,
 ) {
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val writeMutex = Mutex()
+
+    /** 主线程每次 mutation 自增；后台按代次判断是否已有更新的快照写过。 */
+    private var generation = 0L
+    private var writtenGeneration = 0L
 
     private val initialPassword: String? = password
     private var secretKey: ByteArray? = null
@@ -63,7 +82,7 @@ class OrbitRepository(
     val encrypted: Boolean get() = secretKey != null
 
     private fun load(): OrbitData {
-        val raw = runCatching { storage.read() }.getOrNull()
+        val raw = initialRaw ?: runCatching { storage.read() }.getOrNull()
         if (EncryptedPayload.isEncrypted(raw)) {
             val pwd = initialPassword ?: throw RepositoryLockedException()
             val envelope = EncryptedPayload.decode(raw!!)
@@ -93,6 +112,38 @@ class OrbitRepository(
             runCatching { storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher)) }
         } else {
             runCatching { storage.write(plain) }
+        }
+    }
+
+    /**
+     * 写路径落盘：生产走后台单飞合并（同批多次 mutation 只写最后一次快照），
+     * 测试与显式同步路径直接写盘。
+     */
+    private fun schedulePersist() {
+        if (!asyncPersist) {
+            persist(data)
+            return
+        }
+        val target = ++generation
+        saveScope.launch {
+            writeMutex.withLock {
+                // 排队期间已有更晚代次落盘 → 本次快照已被覆盖，跳过。
+                if (target <= writtenGeneration) return@withLock
+                persist(data)
+                writtenGeneration = target
+            }
+        }
+    }
+
+    /** 等待所有排队的后台落盘完成（测试 / 退出前显式收口用）。 */
+    suspend fun flush() {
+        if (!asyncPersist) return
+        val target = generation
+        writeMutex.withLock {
+            if (writtenGeneration < target) {
+                persist(data)
+                writtenGeneration = target
+            }
         }
     }
 
@@ -154,13 +205,13 @@ class OrbitRepository(
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
         data = block(data)
-        persist()
+        schedulePersist()
     }
 
     /** 撤销用：整体恢复变更前快照（列表结构共享，成本极低）。 */
     fun restore(snapshot: OrbitData) {
         data = snapshot
-        persist()
+        schedulePersist()
     }
 
     // ── 读 ────────────────────────────────────────────────
@@ -1214,6 +1265,9 @@ class OrbitRepository(
 
         /** 不构造仓库即可判断磁盘是否加密（启动门控用）。 */
         fun isEncrypted(storage: OrbitStorage): Boolean =
-            EncryptedPayload.isEncrypted(runCatching { storage.read() }.getOrNull())
+            isEncrypted(runCatching { storage.read() }.getOrNull())
+
+        /** 已持有原文时直接判断，避免启动门控重复整库读取。 */
+        fun isEncrypted(raw: String?): Boolean = EncryptedPayload.isEncrypted(raw)
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import cn.wait.orbit.cmp.data.model.ThemeMode
 import cn.wait.orbit.cmp.core.platform.BiometricVault
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.navigation.NavIntent
 import cn.wait.orbit.cmp.navigation.PendingNavigation
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -66,13 +68,17 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
         return
     }
     val storage = remember(storageOverride) { storageOverride ?: createOrbitStorage() }
-    val encrypted = remember(storage) { OrbitRepository.isEncrypted(storage) }
+    // 启动门控只读一次原文：加密判断与仓库构造共用，避免整库重复读取。
+    val raw = remember(storage) { runCatching { storage.read() }.getOrNull() }
+    val encrypted = remember(raw) { OrbitRepository.isEncrypted(raw) }
     var unlockedRepo by remember { mutableStateOf<OrbitRepository?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val plainRepo = remember(storage, encrypted) {
-        if (encrypted) null else runCatching { OrbitRepository(storage) }.getOrNull()
+        if (encrypted) null else runCatching {
+            OrbitRepository(storage, initialRaw = raw, asyncPersist = true)
+        }.getOrNull()
     }
     val bioEnabled = remember(encrypted) { encrypted && BiometricVault.isEnabled() }
     val active = unlockedRepo ?: plainRepo
@@ -83,7 +89,14 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
             error = null
             scope.launch {
                 val result = withContext(Dispatchers.Default) {
-                    runCatching { OrbitRepository(storage, password) }
+                    runCatching {
+                        OrbitRepository(
+                            storage,
+                            password,
+                            initialRaw = raw,
+                            asyncPersist = true,
+                        )
+                    }
                 }
                 busy = false
                 result.onSuccess { unlockedRepo = it }
@@ -153,34 +166,30 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    LaunchedEffect(state) {
-        val pendingAction = PendingNavigation.pendingAction
-        val pendingTaskId = PendingNavigation.taskId
-        if (pendingAction != null && pendingTaskId != null) {
-            when (pendingAction) {
+    // 通知点击 / 通知动作：StateFlow 持续收集，冷启动与热进程一致生效。
+    val navIntent by PendingNavigation.intents.collectAsState()
+    LaunchedEffect(navIntent) {
+        when (val intent = navIntent) {
+            is NavIntent.OpenTask -> state.openTask(intent.taskId)
+            is NavIntent.ReminderAction -> when (intent.action) {
                 "complete" -> {
-                    val result = repo.toggleDone(pendingTaskId)
+                    val result = repo.toggleDone(intent.taskId)
                     if (result?.nowDone == true) {
-                        repo.logNotification("complete", pendingTaskId, result.task.title)
+                        repo.logNotification("complete", intent.taskId, result.task.title)
                     }
                     state.showToast("已完成")
                 }
-                "snooze" -> {
-                    PendingNavigation.pendingReminderId?.let { reminderId ->
-                        repo.snoozeReminder(pendingTaskId, reminderId, 60)
-                        state.showToast("已稍后 1 小时")
-                    }
+                "snooze" -> intent.reminderId?.let { reminderId ->
+                    repo.snoozeReminder(intent.taskId, reminderId, 60)
+                    state.showToast("已稍后 1 小时")
                 }
             }
-            PendingNavigation.pendingAction = null
-            PendingNavigation.pendingReminderId = null
-            PendingNavigation.taskId = null
-        } else {
-            PendingNavigation.taskId?.let {
-                state.openTask(it)
-                PendingNavigation.taskId = null
-            }
+            null -> Unit
         }
+        if (navIntent != null) PendingNavigation.consume()
+    }
+
+    LaunchedEffect(state) {
         // 应用被杀期间由 AlarmManager 触发的提醒：先导入本地轨迹再排后续闹钟。
         ReminderPlatform.consumeFiredLogs().forEach {
             repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
