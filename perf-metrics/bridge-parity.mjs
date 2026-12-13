@@ -66,6 +66,9 @@ const DESKTOP_ONLY = new Map([
   // —— 桌面工具/度量 ——
   ["perf_first_screen_mark", "桌面专有：冷启动 marker（移动端用 adb am start -W）"],
   ["log_overview", "桌面专有：日志文件入口（移动端日志走 logcat，无文件目录）"],
+  // —— 桌面双壳偏好镜像：Tauri localStorage ↔ GPUI settings.json ——
+  ["ui_preferences_read", "桌面专有：移动端偏好走 SharedPreferences，不参与桌面双壳镜像"],
+  ["ui_preferences_merge", "同上"],
   // —— 结构体/常量误匹配（正则扫到 `commands::xxx::Type` 形态，非命令）——
   ["APP_IDENTIFIER", "常量非命令"],
   ["PendingDbKey", "类型非命令"],
