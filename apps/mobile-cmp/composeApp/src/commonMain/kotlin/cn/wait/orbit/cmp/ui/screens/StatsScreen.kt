@@ -56,7 +56,9 @@ fun StatsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
     var year by remember { mutableStateOf(today.year) }
-    val summary = StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
+    val summary = remember(state.repo.data, year) {
+        StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(

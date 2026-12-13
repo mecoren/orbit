@@ -21,7 +21,12 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
  */
 object TaskQuery {
 
-    fun matchesSpec(task: Task, spec: TaskListSpec, projectIds: Set<Long>): Boolean {
+    fun matchesSpec(
+        task: Task,
+        spec: TaskListSpec,
+        projectIds: Set<Long>,
+        today: Int = todayLocal().epochDay(),
+    ): Boolean {
         if (task.inTrash) return false
         if (spec.projectId != null) {
             if (task.projectId != spec.projectId) return false
@@ -29,7 +34,6 @@ object TaskQuery {
             if (task.projectId != null && task.projectId in projectIds) return false
         }
         val view = spec.quickView ?: return true
-        val today = todayLocal().epochDay()
         return when (view) {
             QuickView.MY_DAY -> !task.done && task.myDayDate == today
             QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
@@ -47,8 +51,8 @@ object TaskQuery {
     fun filter(tasks: List<Task>, spec: TaskListSpec, options: TaskListOptions, projectIds: Set<Long>): List<Task> {
         val today = todayLocal().epochDay()
         return tasks.asSequence()
-            .filter { matchesSpec(it, spec, projectIds) }
-            .filter { spec.conditions == null || matchesConditions(it, spec.conditions) }
+            .filter { matchesSpec(it, spec, projectIds, today) }
+            .filter { spec.conditions == null || matchesConditions(it, spec.conditions, today) }
             .filter { task ->
                 when {
                     spec.quickView == QuickView.DONE -> true
@@ -89,8 +93,7 @@ object TaskQuery {
     }
 
     /** 今天视图分两段：逾期 / 今天（含无日期但「我的一天」）。 */
-    fun splitToday(tasks: List<Task>): Pair<List<Task>, List<Task>> {
-        val today = todayLocal().epochDay()
+    fun splitToday(tasks: List<Task>, today: Int = todayLocal().epochDay()): Pair<List<Task>, List<Task>> {
         val overdue = tasks.filter { !it.done && it.dueDate != null && it.dueDate < today }
         val todayTasks = tasks.filter {
             !it.done && ((it.dueDate != null && it.dueDate >= today) || it.myDayDate == today)
@@ -99,8 +102,11 @@ object TaskQuery {
     }
 
     /** 保存筛选器 / 高级筛选条件匹配（全部维度 AND）。 */
-    fun matchesConditions(task: Task, c: cn.wait.orbit.cmp.data.model.TaskFilterConditions): Boolean {
-        val today = todayLocal().epochDay()
+    fun matchesConditions(
+        task: Task,
+        c: cn.wait.orbit.cmp.data.model.TaskFilterConditions,
+        today: Int = todayLocal().epochDay(),
+    ): Boolean {
         if (task.inTrash) return false
         if (c.keyword.isNotBlank() && !task.title.contains(c.keyword, true) &&
             task.description?.contains(c.keyword, true) != true) return false
@@ -138,8 +144,7 @@ object TaskQuery {
         return true
     }
 
-    fun countFor(view: QuickView, tasks: List<Task>): Int {
-        val today = todayLocal().epochDay()
+    fun countFor(view: QuickView, tasks: List<Task>, today: Int = todayLocal().epochDay()): Int {
         return tasks.count { task ->
             if (task.inTrash) return@count false
             when (view) {
@@ -154,6 +159,29 @@ object TaskQuery {
                 QuickView.NO_DATE -> !task.done && task.dueDate == null
             }
         }
+    }
+
+    /** 侧栏九视图计数：一次遍历同时累计（替代 9 次全量扫描）。 */
+    fun countAll(views: List<QuickView>, tasks: List<Task>, today: Int = todayLocal().epochDay()): Map<QuickView, Int> {
+        val counts = views.associateWith { 0 }.toMutableMap()
+        for (task in tasks) {
+            if (task.inTrash) continue
+            for (view in views) {
+                val hit = when (view) {
+                    QuickView.MY_DAY -> !task.done && task.myDayDate == today
+                    QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
+                    QuickView.UPCOMING -> !task.done && task.dueDate != null && task.dueDate > today
+                    QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null && task.dueDate in today..(today + 6)
+                    QuickView.ALL -> true
+                    QuickView.OPEN -> !task.done
+                    QuickView.DONE -> task.status == TaskStatus.DONE
+                    QuickView.FAVORITE -> !task.done && task.favorite
+                    QuickView.NO_DATE -> !task.done && task.dueDate == null
+                }
+                if (hit) counts[view] = counts.getValue(view) + 1
+            }
+        }
+        return counts
     }
 }
 

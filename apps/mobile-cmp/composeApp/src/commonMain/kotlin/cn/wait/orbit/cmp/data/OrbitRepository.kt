@@ -46,6 +46,15 @@ import kotlinx.serialization.json.Json
  * 全部移到后台线程，并用「代次 + 互斥」合并同批多次变更，避免高频勾选
  * 在 UI 线程反复全量序列化；测试与显式导入路径保持同步落盘以便断言。
  */
+/** 附件上限（整库 JSON + base64 内嵌口径；Flutter 的独立附件表另算）。 */
+object AttachmentLimits {
+    const val MAX_PER_TASK = 20
+    const val MAX_BYTES_PER_TASK = 25L * 1024 * 1024
+
+    fun canAdd(currentCount: Int, currentBytes: Long, incomingBytes: Long): Boolean =
+        currentCount < MAX_PER_TASK && currentBytes + incomingBytes <= MAX_BYTES_PER_TASK
+}
+
 class RepositoryLockedException : Exception("仓库已加密，需要主密码")
 class WrongPasswordException : Exception("主密码错误")
 
@@ -216,35 +225,77 @@ class OrbitRepository(
 
     // ── 读 ────────────────────────────────────────────────
 
+    // 派生索引按快照身份缓存：一次 mutation 生成新 OrbitData，下一次读重建一次；
+    // 避免每个页面每帧 filter/associate 整表（侧栏 8 视图 + 项目计数曾是 O(n²)）。
+    private var cachedFor: OrbitData? = null
+    private var cachedActiveTasks: List<Task> = emptyList()
+    private var cachedTrashTasks: List<Task> = emptyList()
+    private var cachedActiveProjects: List<Project> = emptyList()
+    private var cachedArchivedProjects: List<Project> = emptyList()
+    private var cachedSortedProjects: List<Project> = emptyList()
+    private var cachedTaskById: Map<Long, Task> = emptyMap()
+    private var cachedProjectById: Map<Long, Project> = emptyMap()
+    private var cachedLabelById: Map<Long, Label> = emptyMap()
+    private var cachedOpenCounts: Map<Long, Int> = emptyMap()
+    private var cachedProjectTotals: Map<Long, Int> = emptyMap()
+    private var cachedAllOpen: Int = 0
+
+    private fun ensureCaches() {
+        val current = data
+        if (cachedFor === current) return
+        cachedFor = current
+        cachedActiveTasks = current.tasks.filter { !it.inTrash }
+        cachedTrashTasks = current.tasks.filter { it.inTrash }
+        cachedActiveProjects = current.projects.filter { !it.archived }
+        cachedArchivedProjects = current.projects.filter { it.archived }
+        cachedSortedProjects = current.projects
+            .filter { !it.archived }
+            .sortedWith(compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder })
+        cachedTaskById = current.tasks.associateBy { it.id }
+        cachedProjectById = current.projects.associateBy { it.id }
+        cachedLabelById = current.labels.associateBy { it.id }
+        val open = HashMap<Long, Int>()
+        val totals = HashMap<Long, Int>()
+        var allOpen = 0
+        for (task in current.tasks) {
+            if (task.inTrash) continue
+            val pid = task.projectId ?: continue
+            totals[pid] = (totals[pid] ?: 0) + 1
+            if (!task.done) {
+                open[pid] = (open[pid] ?: 0) + 1
+                allOpen++
+            }
+        }
+        cachedOpenCounts = open
+        cachedProjectTotals = totals
+        cachedAllOpen = allOpen
+    }
+
     val tasks: List<Task> get() = data.tasks
     val projects: List<Project> get() = data.projects
     val labels: List<Label> get() = data.labels
     val templates: List<TaskTemplate> get() = data.templates
     val settings: AppSettings get() = data.settings
 
-    val activeTasks: List<Task> get() = data.tasks.filter { !it.inTrash }
-    val trashTasks: List<Task> get() = data.tasks.filter { it.inTrash }
-    val activeProjects: List<Project> get() = data.projects.filter { !it.archived }
-    val archivedProjects: List<Project> get() = data.projects.filter { it.archived }
+    val activeTasks: List<Task> get() { ensureCaches(); return cachedActiveTasks }
+    val trashTasks: List<Task> get() { ensureCaches(); return cachedTrashTasks }
+    val activeProjects: List<Project> get() { ensureCaches(); return cachedActiveProjects }
+    val archivedProjects: List<Project> get() { ensureCaches(); return cachedArchivedProjects }
 
-    fun task(id: Long): Task? = data.tasks.firstOrNull { it.id == id }
-    fun project(id: Long?): Project? = id?.let { pid -> data.projects.firstOrNull { it.id == pid } }
-    fun label(id: Long): Label? = data.labels.firstOrNull { it.id == id }
+    fun task(id: Long): Task? { ensureCaches(); return cachedTaskById[id] }
+    fun project(id: Long?): Project? { if (id == null) return null; ensureCaches(); return cachedProjectById[id] }
+    fun label(id: Long): Label? { ensureCaches(); return cachedLabelById[id] }
     fun labelsOf(task: Task): List<Label> = task.labelIds.mapNotNull(::label)
     fun subtaskProgress(task: Task): Pair<Int, Int> =
         task.subtasks.count { it.done } to task.subtasks.size
 
-    fun openCount(projectId: Long): Int =
-        data.tasks.count { !it.inTrash && !it.done && it.projectId == projectId }
+    fun openCount(projectId: Long): Int { ensureCaches(); return cachedOpenCounts[projectId] ?: 0 }
 
-    fun allOpenTaskCount(): Int = data.tasks.count { !it.inTrash && !it.done }
+    fun allOpenTaskCount(): Int { ensureCaches(); return cachedAllOpen }
 
-    fun projectTaskCount(projectId: Long): Int =
-        data.tasks.count { !it.inTrash && it.projectId == projectId }
+    fun projectTaskCount(projectId: Long): Int { ensureCaches(); return cachedProjectTotals[projectId] ?: 0 }
 
-    fun sortedProjects(): List<Project> = data.projects
-        .filter { !it.archived }
-        .sortedWith(compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder })
+    fun sortedProjects(): List<Project> { ensureCaches(); return cachedSortedProjects }
 
     // ── 任务写 ─────────────────────────────────────────────
 
@@ -723,7 +774,17 @@ class OrbitRepository(
 
     // ── 附件 ──────────────────────────────────────────────
 
-    fun addAttachment(taskId: Long, fileName: String, mimeType: String, dataBase64: String) {
+    /**
+     * 添加附件。整库 JSON + base64 内嵌的口径下必须有硬上限：单任务 20 个 /
+     * 25MB（Flutter 为 20 个 / 50MB，但 Flutter 附件在独立文件表，不复制整库）。
+     * 超限返回 false，由调用方给出可读提示。
+     */
+    fun addAttachment(taskId: Long, fileName: String, mimeType: String, dataBase64: String): Boolean {
+        val target = task(taskId) ?: return false
+        val incoming = (dataBase64.length * 3L) / 4L
+        if (!AttachmentLimits.canAdd(target.attachments.size, target.attachments.sumOf { it.size }, incoming)) {
+            return false
+        }
         var next = data.nextId
         val id = next++
         val now = Clock.System.now().toEpochMilliseconds()
@@ -746,6 +807,7 @@ class OrbitRepository(
                 nextId = next,
             )
         }
+        return true
     }
 
     fun deleteAttachment(taskId: Long, attachmentId: Long) {
@@ -1128,7 +1190,9 @@ class OrbitRepository(
             stamp = { it.updatedAt },
             deleted = { it.deletedAt != null },
             title = { it.title },
-            encode = { json.encodeToString(Task.serializer(), it) },
+            // 冲突留档剥离附件二进制：base64 整任务复制会在 500 条上限下吃光内存，
+            // 恢复败方时保留本机当前附件（Flutter 的附件在独立表，同样不随版本回滚）。
+            encode = { json.encodeToString(Task.serializer(), it.copy(attachments = emptyList())) },
         )
         val mergedProjects = merge(
             table = "project",

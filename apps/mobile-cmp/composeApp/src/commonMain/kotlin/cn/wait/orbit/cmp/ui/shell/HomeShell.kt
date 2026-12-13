@@ -119,10 +119,14 @@ fun HomeShell(state: OrbitAppState) {
 @Composable
 private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
     val colors = OrbitTheme.colors
-    val todayCount = state.repo.activeTasks.count { task ->
-        !task.done && task.dueDate != null &&
-            task.dueDate <= cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
-    }
+    val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
+    val todayCount = androidx.compose.runtime.remember(state.repo.data) {
+        androidx.compose.runtime.derivedStateOf {
+            state.repo.activeTasks.count { task ->
+                !task.done && task.dueDate != null && task.dueDate <= today
+            }
+        }
+    }.value
     NavigationBar(showDivider = true) {
         state.bottomModules.forEach { module ->
             NavigationBarItem(

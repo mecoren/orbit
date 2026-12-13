@@ -271,8 +271,11 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                         state.showToast("附件超过 5MB，暂不支持")
                                     } else {
                                         val name = fileName ?: "附件"
-                                        state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
-                                        state.showToast("已添加附件：$name")
+                                        val ok = state.repo.addAttachment(taskId, name, mimeTypeOf(name), bytes.b64())
+                                        state.showToast(
+                                            if (ok) "已添加附件：$name"
+                                            else "附件超限：单任务最多 20 个 / 25MB",
+                                        )
                                     }
                                 }
                             }
@@ -438,7 +441,7 @@ private fun AttachmentThumb(attachment: Attachment) {
     val isImage = attachment.mimeType.startsWith("image/")
     val bitmap = if (isImage && attachment.size <= 1_000_000) {
         remember(attachment.id) {
-            decodeImageBitmap(attachment.dataBase64.unb64())
+            decodeImageBitmap(attachment.dataBase64.unb64(), maxDimension = 128)
         }
     } else {
         null

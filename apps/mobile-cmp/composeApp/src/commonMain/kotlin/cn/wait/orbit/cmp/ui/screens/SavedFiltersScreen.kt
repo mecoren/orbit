@@ -62,6 +62,13 @@ import top.yukonga.miuix.kmp.basic.Text
 /** 保存筛选器：列表 + 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
 @Composable
 fun SavedFiltersScreen(state: OrbitAppState) {
+    val filterCounts = remember(state.repo.data) {
+        val active = state.repo.activeTasks
+        state.repo.data.savedFilters.associate { filter ->
+            filter.id to active.count { TaskQuery.matchesConditions(it, filter.conditions) }
+        }
+    }
+
     val overlay = LocalOverlay.current
     val filters = state.repo.data.savedFilters
     Column(modifier = Modifier.fillMaxSize()) {
@@ -109,7 +116,7 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                 )
                             }
                             Text(
-                                "${state.repo.activeTasks.count { TaskQuery.matchesConditions(it, filter.conditions) }} 项",
+                                "${filterCounts[filter.id] ?: 0} 项",
                                 color = OrbitTheme.colors.secondaryText,
                                 fontSize = 12.sp,
                             )

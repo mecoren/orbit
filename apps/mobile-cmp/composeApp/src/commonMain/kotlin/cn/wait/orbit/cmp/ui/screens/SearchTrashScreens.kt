@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 全局搜索：任务 / 项目 / 评论三段结果，空关键词显示提示。 */
@@ -55,7 +57,17 @@ fun SearchScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     var query by remember { mutableStateOf("") }
-    val result = remember(query, state.repo.data) { state.repo.search(query) }
+    // 250ms 防抖：逐键全表扫描（标题/描述/评论）会在 20k 任务下阻塞输入。
+    var debounced by remember { mutableStateOf("") }
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            debounced = ""
+        } else {
+            delay(250)
+            debounced = query
+        }
+    }
+    val result = remember(debounced, state.repo.data) { state.repo.search(debounced) }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "搜索", subtitle = "任务 · 项目 · 评论")
         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -84,13 +96,21 @@ fun SearchScreen(state: OrbitAppState) {
                     item(key = "tasks-label") { OrbitSectionLabel("任务 ${result.tasks.size}") }
                     item(key = "tasks") {
                         OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
-                            result.tasks.forEach { task ->
+                            result.tasks.take(50).forEach { task ->
                                 TaskRow(
                                     task = task,
                                     repo = state.repo,
                                     onToggle = { state.completeTaskWithUndo(task.id) },
                                     onOpen = { state.openTask(task.id) },
                                     onLongPress = { showTaskActions(state, overlay, task.id) },
+                                )
+                            }
+                            if (result.tasks.size > 50) {
+                                Text(
+                                    "还有 ${result.tasks.size - 50} 条，输入更精确的关键词继续缩小",
+                                    color = colors.secondaryText,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                 )
                             }
                         }

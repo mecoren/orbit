@@ -96,10 +96,13 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
     var dragOffset by remember { mutableStateOf(0f) }
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
-    val projectIds = state.repo.projects.map { it.id }.toSet()
-    val filtered = TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
-    val groups = TaskGrouping.group(filtered)
-    val openCount = filtered.count { !it.done }
+    val snapshot = state.repo.data
+    val projectIds = remember(snapshot) { state.repo.projects.map { it.id }.toSet() }
+    val filtered = remember(snapshot, spec, options) {
+        TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
+    }
+    val groups = remember(filtered) { TaskGrouping.group(filtered) }
+    val openCount = remember(filtered) { filtered.count { !it.done } }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (selectionMode) {
