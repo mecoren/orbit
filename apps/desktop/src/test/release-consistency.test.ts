@@ -81,6 +81,12 @@ describe("发版一致性", () => {
     expect(version).toBe(sourceVersion);
   });
 
+  it("NSH 壳 nsh.json 与源一致（version/build → latest-nsh.json 比较基准）", () => {
+    const manifest = JSON.parse(read(path.join(ROOT, "apps/desktop-nsh/nsh.json")));
+    expect(manifest.version).toBe(sourceVersion);
+    expect(Number(manifest.build)).toBeGreaterThan(0);
+  });
+
   it("根 Cargo.toml workspace.package 与源一致（orbit-core / orbit-flutter）", () => {
     const version = cargoSectionVersion(read(path.join(ROOT, "Cargo.toml")), "[workspace.package]");
     expect(version).toBe(sourceVersion);

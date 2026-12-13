@@ -14,6 +14,7 @@
     "test:rust": "cargo test --workspace",
     "bump": "node scripts/bump-version.mjs",
     "bump:check": "node scripts/bump-version.mjs --check",
+    "nsh:parity": "node perf-metrics/nsh-parity.mjs",
     "keystore:android": "node scripts/generate-android-keystore.mjs",
     "frb": "node scripts/frb-codegen.mjs",
     "fmt": "cargo fmt --all && cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --all",

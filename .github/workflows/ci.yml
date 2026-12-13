@@ -125,6 +125,19 @@ jobs:
           name: rune-parity-report
           path: rune-parity-report.md
 
+      # 跨壳能力一致性：Tauri 桌面壳 vs NSH 桌面壳（core API 差集 + 发版链路）。
+      # 与 rune-parity 同判据；NSH 的 UI 侧能力走 JSON 路由，Rust 侧仍是
+      # `module_api::fn` 调用点，静态扫描口径一致。见 docs/21 §9.2。
+      - name: 跨壳能力与流程对标审计（Tauri ↔ NSH）
+        run: node perf-metrics/nsh-parity.mjs --report nsh-parity-report.md
+
+      - name: 上传 NSH 对标报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nsh-parity-report
+          path: nsh-parity-report.md
+
       # 开源组件归属：core 的 data.rs 是桌面/移动「关于 → 开源组件」页的唯一数据源。
       # 新增依赖忘登记不会让任何测试变红，只会让许可证归属静默缺项（2026-11-25 盘查：
       # 清单漏了 npm 18 条、Rust 31 条）。这里按四个 Cargo.toml + package.json +
@@ -361,6 +374,44 @@ jobs:
 
       - name: 单元测试
         run: cargo test --lib
+
+  nsh-shell:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: apps/desktop-nsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-nsh
+
+      # vendored OpenSSL（SQLCipher）需要 Perl 与 NASM；runner 默认 PATH 只含部分目录。
+      - name: 准备 Strawberry Perl / NASM
+        shell: pwsh
+        run: |
+          foreach ($p in @("C:\Strawberry\perl\bin", "C:\Strawberry\c\bin", "C:\Program Files\NASM")) {
+            if (Test-Path $p) { $p | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          }
+
+      - name: 安装 nsh CLI 与 Windows 宿主
+        run: |
+          cargo install nsh-cli --version 0.9.0 --locked
+          cargo install nsh-windows-host --version 0.9.0 --locked
+          cargo install nsh-windows-app --version 0.9.0 --locked
+
+      - name: 版本门禁（apps/desktop/package.json 单一真源）
+        run: node scripts/sync-version.mjs --check
+
+      - name: 类型检查（TSX + ext crate）
+        run: nsh check .
+
+      - name: 无头回归（全新临时数据目录）
+        run: node scripts/test.mjs
 
   flutter-mobile:
     runs-on: ubuntu-latest

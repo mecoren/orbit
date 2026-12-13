@@ -27,6 +27,8 @@ const FILES = {
   gpuiCargo: "apps/desktop-gpui/Cargo.toml",
   // Rune 壳同理：关于页版本与 latest-rune.json 的更新比较基准都取 CARGO_PKG_VERSION
   runeCargo: "apps/desktop-rune/Cargo.toml",
+  // NSH 壳清单：version/build 是 nsh 包与 latest-nsh.json 的更新比较基准
+  nshManifest: "apps/desktop-nsh/nsh.json",
   rootCargo: "Cargo.toml",
   pubspec: "apps/mobile/pubspec.yaml",
 };
@@ -99,12 +101,13 @@ function writePubspecVersion(text, version, build) {
   return text.replace(/^version:\s*\d+\.\d+\.\d+\+\d+\s*$/m, `version: ${version}+${build}`);
 }
 
-/** 汇总七处清单 + 四个 lock 的实际版本，供 --check 与升版后复核共用 */
+/** 汇总八处清单 + 四个 lock 的实际版本，供 --check 与升版后复核共用 */
 function collectVersions() {
   const tauriConf = JSON.parse(read(FILES.tauriConf));
   const desktopCargo = read(FILES.desktopCargo);
   const gpuiCargo = read(FILES.gpuiCargo);
   const runeCargo = read(FILES.runeCargo);
+  const nshManifest = JSON.parse(read(FILES.nshManifest));
   const rootCargo = read(FILES.rootCargo);
   const pubspec = readPubspecVersion(read(FILES.pubspec));
 
@@ -123,6 +126,7 @@ function collectVersions() {
       label: "apps/desktop-rune/Cargo.toml [package]",
       version: readCargoVersion(runeCargo, "[package]"),
     },
+    { label: "apps/desktop-nsh/nsh.json", version: nshManifest.version, build: nshManifest.build },
     { label: "Cargo.toml [workspace.package]", version: readCargoVersion(rootCargo, "[workspace.package]") },
     { label: "apps/mobile/pubspec.yaml", version: pubspec?.version ?? null, build: pubspec?.build ?? null },
   ];
@@ -188,6 +192,10 @@ function bump(next) {
   write(FILES.desktopCargo, writeCargoVersion(read(FILES.desktopCargo), "[package]", next));
   write(FILES.gpuiCargo, writeCargoVersion(read(FILES.gpuiCargo), "[package]", next));
   write(FILES.runeCargo, writeCargoVersion(read(FILES.runeCargo), "[package]", next));
+  const nsh = JSON.parse(read(FILES.nshManifest));
+  nsh.version = next;
+  nsh.build = nextBuild;
+  write(FILES.nshManifest, `${JSON.stringify(nsh, null, 2)}\n`);
   write(FILES.rootCargo, writeCargoVersion(read(FILES.rootCargo), "[workspace.package]", next));
   write(FILES.pubspec, writePubspecVersion(pubspecText, next, nextBuild));
 

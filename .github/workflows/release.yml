@@ -79,8 +79,12 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      - name: 版本一致性（六处清单 + 三个 Cargo.lock）
+      - name: 版本一致性（八处清单 + 四个 Cargo.lock）
         run: node scripts/bump-version.mjs --check
+
+      - name: NSH 清单版本与源一致（apps/desktop-nsh/nsh.json）
+        run: |
+          node -e "const a=require('./apps/desktop/package.json').version; const b=require('./apps/desktop-nsh/nsh.json').version; if(a!==b){ console.error('nsh.json '+b+' != '+a); process.exit(1); } console.log('NSH manifest '+a);"
 
       - name: tag 与版本号一致
         if: github.event_name == 'push'
@@ -103,6 +107,17 @@ jobs:
             echo "配置：Settings → Secrets → TAURI_SIGNING_PRIVATE_KEY（私钥内容）"
             echo "      + TAURI_SIGNING_PRIVATE_KEY_PASSWORD（口令），公钥写入 tauri.conf.json 的 plugins.updater.pubkey。"
             exit 1
+          fi
+
+      - name: NSH 更新签名就位（可缺省）
+        env:
+          NSH_UPDATER_SECRET: ${{ secrets.NSH_UPDATER_SECRET }}
+        run: |
+          if [ -z "${NSH_UPDATER_SECRET:-}" ]; then
+            echo "::warning::未配置 Secrets.NSH_UPDATER_SECRET——latest-nsh.json 将以未签名形式发布；"
+            echo "应用内更新需 nsh.json 的 updater.publicKey（nsh keygen 的 .pub）与该私钥同源。见 docs/08。"
+          else
+            echo "NSH 更新签名 Secrets 就位。"
           fi
 
       - name: Android 发布签名就位
@@ -135,7 +150,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --locked
-          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock apps/desktop-rune/Cargo.lock; do
+          for lock in Cargo.lock apps/desktop/src-tauri/Cargo.lock apps/desktop-gpui/Cargo.lock apps/desktop-rune/Cargo.lock apps/desktop-nsh/ext/orbit-native/Cargo.lock; do
             echo "--- audit ${lock} ---"
             cargo audit --file "$(pwd)/${lock}"
           done
@@ -856,6 +871,112 @@ jobs:
   # 先 `{os}-{arch}-{installer}`（nsis/msi/app/appimage/deb），命中不到回落 `{os}-{arch}`，
   # 故同一产物写两份键（带后缀 + 基础键）才能覆盖不同安装方式的存量客户端。
   # ────────────────────────────────────────────────────────────────────────
+  # ────────────────────────────────────────────────────────────────────────
+  # NSH 桌面壳（apps/desktop-nsh）：nsh 0.9 package → 产物冒烟 → 独立更新清单
+  # latest-nsh.json。与 Tauri/GPUI/Rune 同构的独立发布通道：不复用 latest.json
+  # （Tauri 清单），资产名由 nsh update-manifest 的 <name>-<version>-<platform>
+  # 约定生成。应用内更新需 nsh.json 的 updater.publicKey 与 NSH_UPDATER_SECRET，
+  # 未配置时清单仍发布（激活签名链只差密钥，见 docs/08）。
+  # ────────────────────────────────────────────────────────────────────────
+  nsh-windows:
+    name: nsh windows package
+    needs: [audit, ci]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: windows-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-nsh
+
+      - name: 安装 nsh CLI 与 Windows 宿主
+        run: |
+          cargo install nsh-cli --version 0.9.0 --locked
+          cargo install nsh-windows-host --version 0.9.0 --locked
+          cargo install nsh-windows-app --version 0.9.0 --locked
+
+      - name: 版本门禁（apps/desktop/package.json 单一真源）
+        run: node apps/desktop-nsh/scripts/sync-version.mjs --check
+
+      - name: 打包（nsh package）
+        working-directory: apps/desktop-nsh
+        run: nsh package . --target windows
+
+      - name: 产物启动冒烟
+        run: node apps/desktop-nsh/scripts/smoke-packaged.mjs
+
+      - name: 上传 NSH 产物
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="apps/desktop-nsh/.nsh/out/Orbit.zip"
+          test -s "$ZIP"
+          gh release upload "${GITHUB_REF_NAME}" "$ZIP" --clobber
+
+  publish-nsh-manifest:
+    name: 生成 NSH 更新清单 latest-nsh.json
+    needs: [nsh-windows]
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 安装 nsh CLI
+        run: cargo install nsh-cli --version 0.9.0 --locked
+
+      - name: 合成并上传 latest-nsh.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NSH_UPDATER_SECRET: ${{ secrets.NSH_UPDATER_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER=$(node -p "require('./apps/desktop/package.json').version")
+          ASSET="Orbit-${VER}-windows-x86_64.zip"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          TMP=$(mktemp -d)
+          gh release download "$TAG" --pattern "Orbit.zip" --dir "$TMP"
+          mv "$TMP/Orbit.zip" "$TMP/$ASSET"
+          KEY_ARGS=()
+          if [ -n "${NSH_UPDATER_SECRET:-}" ]; then
+            printf '%s' "$NSH_UPDATER_SECRET" > "$TMP/nsh.secret"
+            KEY_ARGS=(--key "$TMP/nsh.secret")
+          else
+            echo "::warning::未配置 NSH_UPDATER_SECRET：latest-nsh.json 未签名（应用内更新待密钥就位）"
+          fi
+          NOTES=$(mktemp)
+          echo '更多细节见 CHANGELOG.md（仓库根目录）。' > "$NOTES"
+          nsh update-manifest "$TMP/$ASSET" --entry apps/desktop-nsh --out "$TMP" --base-url "$BASE" --notes "$NOTES" "${KEY_ARGS[@]}"
+          test -s "$TMP/latest.json"
+          mv "$TMP/latest.json" latest-nsh.json
+          gh release upload "$TAG" latest-nsh.json --clobber
+          # nsh 的签名查找固定在清单同目录的 latest.json.sig（resolve(manifest_url, SIGNATURE)）；
+          # 清单改名 latest-nsh.json 后签名仍叫 latest.json.sig，必须一起上传。
+          if [ -f "$TMP/latest.json.sig" ]; then
+            gh release upload "$TAG" "$TMP/latest.json.sig" --clobber
+          fi
+
   publish-updater-manifest:
     name: 生成更新清单 latest.json
     needs: [desktop]
@@ -1001,6 +1122,11 @@ jobs:
                 # Rune 独立清单由 publish-rune-manifest 读取该签名；同理保留，
                 # 否则并发/重跑时清单合成会因签名资产缺失而 404。
                 echo "保留 Rune 签名资产 ${aname}（供 latest-rune.json 使用）"
+                ;;
+              latest.json.sig)
+                # NSH 清单 latest-nsh.json 的签名查找固定为同目录 latest.json.sig
+                # （nsh_updater::resolve(manifest_url, SIGNATURE)），不能随收尾清理。
+                echo "保留 NSH 清单签名资产 ${aname}（供 latest-nsh.json 使用）"
                 ;;
               *.sig)
                 if gh api -X DELETE "${API}/releases/assets/${ASSET_ID[$aname]}" >/dev/null; then
