@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -97,6 +99,20 @@ class OrbitUiSmokeTest {
         onNodeWithText("任务详情").assertExists()
         onNodeWithText("子任务").assertExists()
         capture("06-detail")
+
+        // 快速添加链路：FAB → NLP（日期/时刻/优先级）→ 创建 → 今天列表可见
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("新建任务").performClick()
+        waitForIdle()
+        onNode(hasSetTextAction()).performTextInput("今天 15:00 P3 开周会")
+        waitForIdle()
+        onNodeWithText("创建任务").performClick()
+        waitForIdle()
+        onAllNodesWithText("开周会")[0].assertExists()
+        val created = repo.activeTasks.firstOrNull { it.title == "开周会" }
+        assertTrue(created != null && created.priority == 3 && created.dueTime == 15 * 60)
+        capture("07-quick-add")
     }
 
     private fun ComposeUiTest.capture(name: String) {
