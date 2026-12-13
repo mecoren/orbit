@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -44,6 +45,7 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.navigation.ToastState
+import top.yukonga.miuix.kmp.anim.folmeSpring
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -79,8 +81,8 @@ fun OrbitOverlayHost(state: OrbitOverlayState) {
 
     AnimatedVisibility(
         visible = shown != null,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(100)),
     ) {
         Box(
             modifier = Modifier
@@ -107,8 +109,15 @@ fun OrbitOverlayHost(state: OrbitOverlayState) {
             ) {
                 AnimatedVisibility(
                     visible = shown != null,
-                    enter = slideInVertically(initialOffsetY = { it / 4 }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it / 4 }) + fadeOut(),
+                    // 与库内 OverlayBottomSheet 同一条 folme 弹簧（damping 0.9 / response 0.38s）。
+                    enter = slideInVertically(
+                        animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
+                        initialOffsetY = { it / 4 },
+                    ) + fadeIn(tween(120)),
+                    exit = slideOutVertically(
+                        animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
+                        targetOffsetY = { it / 4 },
+                    ) + fadeOut(tween(100)),
                 ) {
                     lastContent?.invoke()
                 }
@@ -131,8 +140,14 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
     }
     AnimatedVisibility(
         visible = toast != null,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        enter = slideInVertically(
+            animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
+            initialOffsetY = { -it },
+        ) + fadeIn(tween(120)),
+        exit = slideOutVertically(
+            animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
+            targetOffsetY = { -it },
+        ) + fadeOut(tween(100)),
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
