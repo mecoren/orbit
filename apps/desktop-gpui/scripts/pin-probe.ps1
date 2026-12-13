@@ -7,6 +7,13 @@
 # 坐标按 GetClientRect + GetDpiForWindow 计算（脚本先 P/Invoke Per-Monitor V2，
 # 否则 150% 缩放下 SetCursorPos 会被系统按 96 DPI 虚拟化，点偏到工具栏）。
 # Window keep-on-top probe (mouse at computed caption slot): HWND topmost bit + settings.json.
+#
+# 用法：powershell -ExecutionPolicy Bypass -File scripts/pin-probe.ps1 `
+#          [-Exe target/release/orbit-gpui.exe] [-DataDir target/tmp/pin-probe-data]
+param(
+    [string]$Exe = "target/debug/orbit-gpui.exe",
+    [string]$DataDir = "pin-verify-data"
+)
 $ErrorActionPreference = "Stop"
 Add-Type @"
 using System;
@@ -32,6 +39,8 @@ public class PinProbe2 {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr extra);
@@ -52,20 +61,26 @@ public class PinProbe2 {
     public static string ClickCaptionPin(IntPtr hwnd) {
         var rect = new RECT(); GetClientRect(hwnd, out rect);
         float scale = GetDpiForWindow(hwnd) / 96.0f;
-        var p = new POINT();
-        p.X = rect.Right - (int)((3 * 46 + 23) * scale);
-        p.Y = (int)(16 * scale);
+        int x = rect.Right - (int)((3 * 46 + 23) * scale);
+        int y = (int)(16 * scale);
+        // Raise within the non-topmost band and focus, then post the click directly:
+        // screen-level mouse_event can land on whatever window happens to be on top
+        // in a busy desktop (CI/parallel sessions), which made the probe flaky.
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010);
+        SetForegroundWindow(hwnd);
+        var p = new POINT(); p.X = x; p.Y = y;
         ClientToScreen(hwnd, ref p);
         SetCursorPos(p.X, p.Y);
-        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+        IntPtr lparam = (IntPtr)((y << 16) | (x & 0xffff));
+        PostMessage(hwnd, 0x0201, (IntPtr)1, lparam);
+        PostMessage(hwnd, 0x0202, IntPtr.Zero, lparam);
         return string.Format("click {0},{1} client={2}x{3} dpi={4}", p.X, p.Y, rect.Right, rect.Bottom, GetDpiForWindow(hwnd));
     }
 }
 "@
 
-$exe = (Resolve-Path "target/debug/orbit-gpui.exe").Path
-$data = Join-Path (Resolve-Path "target/tmp").Path "pin-verify-data"
+$exe = (Resolve-Path $Exe).Path
+$data = if ([System.IO.Path]::IsPathRooted($DataDir)) { $DataDir } else { Join-Path (Resolve-Path "target/tmp").Path $DataDir }
 Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 $env:ORBIT_DATA_DIR = $data
@@ -110,7 +125,11 @@ Start-Sleep -Milliseconds 900
 Check "click -> HWND topmost" ([PinProbe2]::Topmost($h))
 Check "settings always_on_top=true" ((Read-Setting) -eq $true)
 Stop-Process -Id $p.Id -Force
-Start-Sleep -Milliseconds 900
+for ($i = 0; $i -lt 50; $i++) {
+    if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 100
+}
+Start-Sleep -Milliseconds 1200
 
 Write-Host "launch 2 (restore)"; [Console]::Out.Flush()
 ($p, $h) = Launch
