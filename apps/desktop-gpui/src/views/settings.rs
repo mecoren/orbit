@@ -38,7 +38,7 @@ use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::settings::{
     LABEL_WIDTH, ROW_HEIGHT, SECTION_TITLE_SIZE, card_footer, card_header, card_header_with_badge,
-    empty_row, info_row, label_cell, message_line, row_frame, section_subtitle,
+    empty_row, info_row, label_cell, message_line, row_frame, section_subtitle, warning_line,
 };
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -461,6 +461,8 @@ pub struct SettingsPage {
     timeout_input: Entity<InputState>,
     session_input: Entity<InputState>,
     sync_message: Option<String>,
+    /// 明文 HTTP 安全警告（保存成功后常驻；改用 https/断开时清除）。
+    sync_warning: Option<String>,
     /// 手动同步在途：150ms 轮询 core 进度并刷新文案。
     sync_running: bool,
     /// 增量同步历史（最近 20 条）。
@@ -692,6 +694,7 @@ impl SettingsPage {
             record: None,
             sync_status: (false, false),
             sync_message: None,
+            sync_warning: None,
             sync_running: false,
             sync_history: Vec::new(),
             sync_change_open: false,
@@ -2350,6 +2353,9 @@ impl SettingsPage {
             history_keep_count: 5,
             notify_progress: 1,
         };
+        // Tauri `sync-section.tsx`：明文 HTTP 不拦截（局域网自建 WebDAV 是真实用法），
+        // 但保存后必须让用户知道凭据会以同网段可嗅探的方式传输。
+        let plain_http = input.endpoint.to_ascii_lowercase().starts_with("http://");
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let saved = handle
@@ -2361,6 +2367,11 @@ impl SettingsPage {
                     this.engine_choice = record.protocol.clone();
                     this.record = Some(record);
                     this.sync_message = Some("同步配置已保存".into());
+                    this.sync_warning = plain_http.then(|| {
+                        "当前使用明文 HTTP：账号与密码会以明文经过网络，同网段可被嗅探。\
+                         建议改用 https://；自建局域网服务请确认网络可信。"
+                            .to_string()
+                    });
                 }
                 Err(error) => this.sync_message = Some(error),
             })
@@ -2596,6 +2607,7 @@ impl SettingsPage {
                     Ok(()) => {
                         this.record = None;
                         this.confirm_disconnect = false;
+                        this.sync_warning = None;
                         this.sync_message = Some("已断开云同步：本地与云端数据均保留".into());
                         this.sync_status = this
                             .crypto
@@ -8252,6 +8264,9 @@ impl SettingsPage {
         }
         if let Some(message) = &self.sync_message {
             card = card.child(message_line(p, message));
+        }
+        if let Some(warning) = &self.sync_warning {
+            card = card.child(warning_line(p, warning));
         }
         card.into_any_element()
     }

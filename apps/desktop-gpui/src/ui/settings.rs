@@ -295,6 +295,21 @@ pub fn message_line(p: &Palette, message: &str) -> Div {
         .child(message.to_string())
 }
 
+/// 危险色提示行（明文 HTTP 等安全警告；与 Tauri toast.warning 同语义，
+/// 常驻到配置被重新保存/断开）。
+pub fn warning_line(p: &Palette, message: &str) -> Div {
+    div()
+        .px(px(SPACE_LG))
+        .pb(px(SPACE_MD))
+        .flex()
+        .items_start()
+        .gap(px(SPACE_SM))
+        .text_size(crate::theme::font(FONT_XS))
+        .text_color(p.danger)
+        .child(widgets::icon("icons/triangle-alert.svg", 13., p.danger))
+        .child(div().flex_1().min_w_0().child(message.to_string()))
+}
+
 /// 分区内小节标题（如「同步历史」「远端数据桶」）。
 pub fn section_subtitle(p: &Palette, text: &'static str) -> Div {
     div()
