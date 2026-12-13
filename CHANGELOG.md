@@ -25,6 +25,26 @@
 
 ## [Unreleased]
 
+### 原生组件收口与官方响应式：NSH 桌面壳第 11 轮（apps/desktop-nsh，2026-12-13）
+
+- **侧栏导航**：手搓行改官方 `NavigationRail` + `NavigationRailItem`（`Badge` 角标、
+  header 折叠钮），项目/标签树按业务行保留色点语义。
+- **外观页**：主题三档手搓按钮组改官方 `TabRow` + `Tab`；新增「界面缩放」
+  `SliderPreference`（80–110%，keyPoint 吸附，`ThemeScope.globalScale` 弹簧跟随，
+  松手落盘 `orbit_ui_scale`）；新增强调色 `ColorPalette`（7×12 网格 + HEX + 预览）
+  写入 `ThemeScope.tokens.primary/on-primary`（`readableOnColor` 按相对亮度选字色），
+  偏好键 `orbit_accent`，可一键重置跟随主题。
+- **响应式三档**（对齐 nsh-miuix `responsive.rs` / `AdaptiveUtils.kt`）：≥1200 展开侧栏、
+  840–1199 强制图标栏、<840 隐藏侧栏改底部官方 `NavigationBar`（我的一天/今天/收件箱/
+  全部任务/设置，`iconWithSelectedLabel` + 角标）；窄窗在页头「更多」补位最近 7 天 /
+  收藏 / 项目·标签子菜单（`DropdownMenuSub`），折叠钮只在可展开档出现。
+- **功能补齐**：提醒行「推迟」10/30/60 分钟（core `reminder.snooze`）；附件可点开预览
+  （`attachment.read` → `data:` URL 交 `Image`，非图片与解码失败各有提示）；重复规则补
+  结束条件（永不/按日期/按次数 + 7/30/90/365 天后 + 3/5/10/20 次）；新建项目/标签与
+  设置改色统一走官方 `ColorPalette`。
+- **验证**：`nsh check` 0；无头用例 12 → 17（外观主题、三档响应式、提醒推迟、附件预览、
+  重复结束、项目色板 HEX 行）全绿；`nsh-parity` 功能与流程门禁保持 0。
+
 ### Rune 桌面壳 R11：功能 P1 清零与壳层原语对齐（apps/desktop-rune，2026-12-13）
 
 - **上游**：Rune / Rune Kit 升 `a75c68a`（DX12 SIMD32 字形、缓存 backdrop filter、

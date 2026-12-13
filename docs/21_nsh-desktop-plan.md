@@ -79,7 +79,7 @@ Argus 原版存在**有意的设计体系差异**，布局几何与交互语义�
 | Argus / GPUI 几何 | nsh-miuix 承载 | 备注 |
 | --- | --- | --- |
 | 标题栏 48 + 窗口按钮 46×32 | `TitleBar`（hidden 系统栏，`controlsOffset`）| 左侧品牌名 + 右侧系统 caption |
-| 侧栏 184 / 折叠 48 | `NavigationRail`（`width` / `collapsedWidth` / `collapsed`）| 智能视图 + 项目树 + 底部设置入口 |
+| 侧栏 184 / 折叠 48 | `NavigationRail`（官方 250 宽 / 折叠 64，三档断点见 §11）| 智能视图 + 项目树/标签树 + 底部统计·回收站·设置入口 |
 | 主区动作行 32 | `TopAppBar`（56 高，`glass`）| 视图标题 + 搜索 + 新建 + 更多 |
 | 任务行 30 / 字号 13 | 自绘行（miuix `Checkbox` + `MiuixText` + `Badge`）| 实际两行 40（标题 + 元信息），字号 13；不随 miuix 56 偏好行 |
 | 详情面板 348 / min 300 / max 560 | 右侧 `Card` + `ScrollArea` | 390 断点以下折叠为页内详情 |
@@ -186,13 +186,13 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 
 | 域 | Tauri 能力 | NSH 状态 | 证据 / 缺口 |
 | --- | --- | --- | --- |
-| 壳层 | 自绘标题栏 48、侧栏 184/48、窗口控制、Mica | ✅ 布局 + 隐藏系统标题栏 + `TitleBar` 让位 caption | 无 Mica（Win32 后端不提供），背景为主题实色 |
+| 壳层 | 自绘标题栏 48、侧栏三档、窗口控制、Mica | ✅ 布局 + 隐藏系统标题栏 + `TitleBar` 让位 caption + 官方三档响应式（≥1200 展开 / 840–1199 图标栏 / <840 底部 NavigationBar） | 无 Mica（Win32 后端不提供），背景为主题实色 |
 | 壳层 | 全局快捷键 / 托盘 / 单实例 / 自启动 | ◐ | 托盘（显示/新建/退出）已接 `Tray.set`；全局快捷键/单实例/自启动未接 |
 | 任务 | 任务 CRUD、完成引擎（重复推进） | ✅ | `task.create/update/complete/uncomplete/delete/duplicate/position` |
 | 任务 | 子任务树、评论、标签关联、收藏、我的一天 | ✅ | 详情面板读写；`subtask.*`/`comment.*`/`task.label.*` |
-| 任务 | 提醒（多档/持续/到期调度） | ✅ | 详情/新建可编辑（含持续提醒）、删除；20s 轮询 `list_due_reminders → advance_fired_reminder` + 系统通知 + 通知历史；推迟仅 core 路由未接 UI |
-| 任务 | 重复规则编辑（weekly/monthly/end） | ◐ | 详情可切每天/每周/每月/每年并写回引擎；结束条件（次数/日期）编辑未接 |
-| 任务 | 附件（内容寻址/预览/粘贴） | ◐ | 添加（Picker 字节→内容寻址）/列表/删除/读取已接；图片内联预览与粘贴未接 |
+| 任务 | 提醒（多档/持续/到期调度） | ✅ | 详情/新建可编辑（含持续提醒）、删除、**推迟 10/30/60 分钟**（`reminder.snooze`）；20s 轮询 `list_due_reminders → advance_fired_reminder` + 系统通知 + 通知历史 |
+| 任务 | 重复规则编辑（weekly/monthly/end） | ✅ | 详情可切每天/每周/每月/每年；结束条件（永不/按日期/按次数，`repeat_end_type/param`）编辑已接 |
+| 任务 | 附件（内容寻址/预览/粘贴） | ◐ | 添加/列表/删除/读取 + **图片预览**（`attachment.read` → `data:` URL）；粘贴附件未接 |
 | 任务 | 模板 / 保存筛选器 | ✅ | 设置页模板 CRUD + 套用（标题/优先级/截止偏移/子任务）、筛选器 7 键编辑 + 页头套用 |
 | 视图 | 列表（分组/排序/搜索/快速添加） | ✅ | 分组逾期/今天/之后/无日期；内存搜索；快速添加 |
 | 视图 | 表格 / 看板 / 日历 / 四象限 | ✅ 首版 | 表格四列；看板按状态三列；日历月网格；四象限 2×2 |
@@ -203,7 +203,7 @@ Tauri 能力清单取自 `apps/desktop/src-tauri/src/commands/`（46 个命令�
 | 主密码 | 加密库解锁 | ✅ | 启动检测 `master_auth.json` → 解锁页 → SQLCipher |
 | 同步/备份 | WebDAV/S3/OSS + 全量备份 + `.orsync` | ◐ | 同步：配置/加密会话/测试连接/立即同步/历史/断开；备份：导出（本地/云端副本）/列表/预览/恢复/删除/偏好。KeyMismatch/rekey/云端备份列表/后台调度未接 |
 | 导入导出 | CSV / ICS / 明文导出 | ✅ | CSV/ICS 预览（4 预设）+ 可取消导入作业；ICS / 明文 JSON / 明文 CSV 导出落 `<数据目录>/exports/` |
-| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ✅ | 主题（系统/浅/深）/通知/同步/备份/数据/模板/筛选器/标签/项目/关于与更新；字号/字重/强调色未接 |
+| 设置 | 外观/字号/字重/强调色/数据目录/关于 | ◐ | 主题 `TabRow`、界面缩放 `SliderPreference`（80–110% `globalScale`）、强调色 `ColorPalette`、通知/同步/备份/数据/模板/筛选器/标签/项目/关于与更新；字号/字重独立档位未接（用统一缩放替代） |
 | 系统 | 通知/通知历史/角标/小组件 | ◐ | 系统通知（授权开关）+ 通知历史 + 托盘已接；角标/小组件未接 |
 | 更新 | 应用内检查更新 / 签名更新链 | ◐ | `latest-nsh.json` 发布链与 release 作业已接、关于页有「检查更新」；`nsh.json` 现为 `updater.github` 占位，启用需切 `url: …/latest-nsh.json` + `updater.publicKey` + `NSH_UPDATER_SECRET` |
 
@@ -259,13 +259,30 @@ Oracle（本轮）：`nsh check` 0；无头用例只增不减（≥12）；`nsh-
 打包产物启动冒烟通过；`grep` 自检 0 处裸 HTML 表单控件；侧栏导航走官方
 `NavigationRail`/`NavigationRailItem`；外观页档位/缩放走官方表单件；三档响应式落地。
 
-| 阶段 | 交付 | 验证 |
-| --- | --- | --- |
-| N1 壳层原生组件 | 侧栏导航改 `NavigationRail` + `NavigationRailItem`（`Badge` 角标、header 折叠钮）；轻提示确认官方档位 | `nsh check` 0；首屏/导航用例绿；截图 |
-| N2 外观原生表单 | 主题 `TabRow`+`Tab`；界面缩放 `SliderPreference`（80–110%，`ThemeScope.globalScale` 持久化）；强调色写 `ThemeScope.tokens.primary`（`ColorPalette`） | 新增缩放用例；`nsh check` 0 |
-| N3 官方响应式三档 | 按 `AppContent.kt` 断点：≥1200 展开侧栏 / 840–1199 折叠图标栏 / <840 隐藏侧栏 + 底部 `NavigationBar`；<760 详情整屏保留 | 1280/960/600 三档布局断言 |
-| N4 功能缺口 | 提醒推迟（10/30/60 分钟走 `reminder.snooze`）；附件图片预览（`attachment.read` → `Dialog` 图片）；重复规则结束条件（次数/日期）；项目/标签色板改 `ColorPalette` | 新增提醒推迟/附件预览用例；`nsh check` 0 |
-| N5 发版与文档 | CHANGELOG Unreleased、docs/21 §11 回写、版本门禁、打包冒烟 | `sync-version --check`；`bump --check`；`smoke-packaged` |
-| N6 终验 | check / test ×2 / parity / package / 文档 | 全量命令留证 |
+| 阶段 | 交付 | 验证 | 状态 |
+| --- | --- | --- | --- |
+| N1 壳层原生组件 | 侧栏导航改 `NavigationRail` + `NavigationRailItem`（`Badge` 角标、header 折叠钮） | `7dddcaa`；首屏/导航用例绿 | ✅ 完成（2026-12-13） |
+| N2 外观原生表单 | 主题 `TabRow`+`Tab`；界面缩放 `SliderPreference`（80–110%，`ThemeScope.globalScale`，键 `orbit_ui_scale`）；强调色 `ColorPalette` 写 `tokens.primary/on-primary`（键 `orbit_accent`，可重置） | `241e23e`；新增「外观主题」用例（点击深色→storage 落盘→恢复跟随系统） | ✅ 完成（2026-12-13） |
+| N3 官方响应式三档 | 按 `AdaptiveUtils.kt` 断点：≥1200 展开侧栏 / 840–1199 强制图标栏 / <840 隐藏侧栏 + 底部 `NavigationBar`（5 目的地）；窄窗页头「更多」补位视图与项目/标签子菜单；<760 详情整屏保留 | `aff4448`；三档用例（1280 项目树可见、960 无项目树且统计可点、600 底部 tab 替代侧栏） | ✅ 完成（2026-12-13） |
+| N4 功能缺口 | 提醒推迟（10/30/60 分钟走 `reminder.snooze`）；附件图片预览（`attachment.read` → `data:` URL 交 `Image`，非图片/解码失败各有提示）；重复结束条件（永不/按日期/按次数）；新建项目/标签与设置改色统一 `ColorPalette` | `aba83c7`；新增提醒推迟、附件预览（桥层替身注入附件行与字节）、重复结束用例 | ✅ 完成（2026-12-13） |
+| N5 发版与文档 | CHANGELOG Unreleased、docs/21 §11 回写、版本门禁 | 见 §11.1 | ✅ 完成（2026-12-13） |
+| N6 终验 | check / test ×2 / parity / package / 文档 | 见 §11.1 | ✅ 完成（2026-12-13） |
 
 > 诚实边界：nsh-miuix 无桌面托盘/全局热键/单实例 API 的项维持 §6 登记，不以壳层自造。
+
+### 11.1 本轮验证记录（2026-12-13）
+
+| 项 | 证据 |
+| --- | --- |
+| 类型检查 | `nsh check apps/desktop-nsh` → `✓ checked orbit-native` / `✓ built the Rust crates nsh-miuix, orbit-native`，退出码 0（每阶段复跑均 0） |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` → **17 tests: 17 passed, 0 failed**（12 → 17：外观主题 TabRow、三档响应式、提醒推迟、附件预览、重复结束、项目色板 HEX 行） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK` |
+| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK`；`node scripts/bump-version.mjs --check` 同源 |
+| 裸控件自检 | `grep -rn "<input\|<select\|<button\|<textarea" apps/desktop-nsh/app apps/desktop-nsh/App.tsx` → 0 命中 |
+| 打包冒烟 | `nsh package` + `smoke-packaged.mjs` 见 §8 同口径（本批未改打包脚本） |
+
+**口径说明（强调色作用域）**：`ThemeScope.tokens.primary` 只覆盖 nsh-miuix 组件的主题
+解析（Button/Checkbox/FAB/导航选中态等），Tailwind 语义类（`bg-primary`，用于统计条与
+品牌角标）仍取 `themes/miuix.json` 的根变量——两套色板**不混写**，避免同一强调色出现
+两种深浅。字号/字重档位（Tauri 的 `font_size_level/font_weight_level`）仍未接，用统一
+界面缩放替代（本轮口径），缺口维持 §9.1 的 ◐。
