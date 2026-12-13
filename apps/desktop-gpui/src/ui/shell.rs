@@ -194,6 +194,7 @@ pub fn caption_pin(palette: &Palette, on_top: bool) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(palette.ink)
         .role(Role::Button)
+        .accessibility_id("caption-on-top")
         .aria_label(if on_top {
             "取消窗口置顶"
         } else {
