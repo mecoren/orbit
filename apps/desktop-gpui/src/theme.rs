@@ -187,8 +187,21 @@ pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
 /// 页签栏：32 高 + 下方 6 间距（Argus `layout.rs:1928-1940`）。
 pub const TAB_BAR_HEIGHT: f32 = 32.;
 pub const TAB_BAR_GAP: f32 = 6.;
-/// 状态栏：Argus 规格 24。
+/// 状态栏：Argus 规格 24（默认字号档下 6 + 17 + 8 = 31）。
 pub const STATUS_HEIGHT: f32 = 31.;
+
+/// 状态栏行高随字号档增长（Argus `layout.rs:1701-1708` 的 `17 + text_growth(12,1.4)`）。
+///
+/// 默认档精确等于 [`STATUS_HEIGHT`]（几何探针不漂移）；放大档下 12px 状态文字
+/// 不再被 17px 固定行高裁切。
+pub fn status_height() -> Pixels {
+    px(status_height_for(font_scale()))
+}
+
+/// 状态栏高度的纯公式（`scale` = 字号档缩放），供单测与几何探针复用。
+pub fn status_height_for(scale: f32) -> f32 {
+    STATUS_HEIGHT + (12. * scale - 12.) * 1.4
+}
 
 /// 侧导航（可选模式）：默认 184 / 折叠 48 / 区间 150–320 / 内缩 4 / 键盘步进 16。
 pub const NAV_WIDTH: f32 = 184.;

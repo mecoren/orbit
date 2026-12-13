@@ -773,7 +773,7 @@ impl OrbitApp {
             ));
 
         div()
-            .h(px(theme::STATUS_HEIGHT))
+            .h(theme::status_height())
             .w_full()
             .flex()
             .items_center()

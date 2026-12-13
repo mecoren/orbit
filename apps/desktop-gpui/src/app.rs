@@ -4035,7 +4035,7 @@ impl Render for OrbitApp {
                 first_frame_ms,
                 theme::TOOLBAR_HEIGHT,
                 theme::TAB_BAR_HEIGHT,
-                theme::STATUS_HEIGHT,
+                f32::from(theme::status_height()),
                 theme::NAV_WIDTH,
                 theme::DETAILS_WIDTH,
                 ROW_HEIGHT,
@@ -4402,7 +4402,7 @@ impl Render for OrbitApp {
                 };
                 // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
                 // 无投影；pl12/pr8/py10、gap10、13px、图标 16；进 250ms 上移淡入。
-                let base_bottom = theme::STATUS_HEIGHT + 9.;
+                let base_bottom = f32::from(theme::status_height()) + 9.;
                 root_children.push(
                     div()
                         .absolute()

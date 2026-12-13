@@ -1003,6 +1003,12 @@ fn high_contrast_palette_meets_wcag_aaa_for_text() {
 fn argus_source_geometry_constants() {
     // 18j 口径：共享组件几何取 Argus 源码逻辑值。
     assert_eq!(theme::STATUS_HEIGHT, 31.);
+    assert_eq!(theme::status_height_for(1.0), 31., "默认字号档不漂移");
+    assert_eq!(
+        theme::status_height_for(1.25),
+        35.2,
+        "放大档按 12px×1.4 行高增长"
+    );
     assert_eq!(tokens::ROW_HEIGHT, 30.);
     assert_eq!(tokens::TABLE_HEADER_HEIGHT, 34.);
     assert_eq!(tokens::GROUP_HEADER_HEIGHT, 30.);
