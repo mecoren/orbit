@@ -98,6 +98,14 @@ fun SettingsScreen(state: OrbitAppState) {
                         OrbitActionRow(OrbitIconName.fileText, "任务模板", subtitle = "${state.repo.templates.size} 个模板", onClick = { state.navigate(Screen.Templates) }, trailing = null)
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(OrbitIconName.layoutGrid, "功能模块", subtitle = "底栏与「更多」的模块顺序", onClick = { state.navigate(Screen.NavModules) }, trailing = null)
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.arrowUpDown,
+                            "编辑操作",
+                            subtitle = "快速添加工具栏与「更多」的档位顺序",
+                            onClick = { state.navigate(Screen.QuickActions) },
+                            trailing = null,
+                        )
                     }
                 }
             }
@@ -1015,5 +1023,128 @@ private fun showMasterPasswordSheet(
                 danger = mode == PasswordMode.DISABLE,
             )
         }
+    }
+}
+
+
+/**
+ * 编辑操作（快速添加快捷档配置）：预览行 + 工具栏/更多两张卡。
+ *
+ * 对齐 Flutter `/settings/quick-actions` 的信息结构；交互用上移/下移与
+ * 跨段按钮完成同样的排序/换段（拖拽手势见 docs/PARITY 登记项）。
+ */
+@Composable
+fun QuickActionsScreen(state: OrbitAppState) {
+    val colors = OrbitTheme.colors
+    val (enabled, hidden) = state.repo.quickActions()
+
+    fun persist(on: List<cn.wait.orbit.cmp.data.QuickActionId>, off: List<cn.wait.orbit.cmp.data.QuickActionId>) {
+        state.repo.setQuickActions(on, off)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OrbitPageHeader(
+            title = "编辑操作",
+            subtitle = "快速添加工具栏 · 点开即见 ${enabled.size} 档",
+            onBack = { state.back() },
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "preview") {
+                OrbitCardBox {
+                    Text("预览", color = colors.secondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        enabled.forEach { id ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                OrbitIcon(id.icon, colors.accent, size = 22.dp)
+                                Spacer(Modifier.height(4.dp))
+                                Text(id.label, color = colors.secondaryText, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "「更多」里的档位收进面板右侧 ⋯ 菜单，不占工具栏宽度。",
+                        color = colors.deactivatedText,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            item(key = "enabled-label") { OrbitSectionLabel("工具栏") }
+            item(key = "enabled") {
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    enabled.forEachIndexed { index, id ->
+                        QuickActionPrefRow(
+                            id = id,
+                            canUp = index > 0,
+                            canDown = index < enabled.lastIndex,
+                            moveLabel = "收进更多",
+                            onUp = { persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, index, index - 1), hidden) },
+                            onDown = { persist(cn.wait.orbit.cmp.data.QuickActions.reorderWithin(enabled, index, index + 1), hidden) },
+                            onMove = {
+                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, false, enabled, hidden)
+                                persist(on, off)
+                            },
+                        )
+                        if (index != enabled.lastIndex) OrbitDivider(Modifier.padding(start = 48.dp))
+                    }
+                    if (enabled.isEmpty()) {
+                        Text("暂无直显档位，全部收在「更多」", color = colors.deactivatedText, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+            item(key = "hidden-label") { OrbitSectionLabel("更多") }
+            item(key = "hidden") {
+                OrbitCardBox(padding = PaddingValues(vertical = 2.dp)) {
+                    hidden.forEachIndexed { index, id ->
+                        QuickActionPrefRow(
+                            id = id,
+                            canUp = index > 0,
+                            canDown = index < hidden.lastIndex,
+                            moveLabel = "放回工具栏",
+                            onUp = { persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, index, index - 1)) },
+                            onDown = { persist(enabled, cn.wait.orbit.cmp.data.QuickActions.reorderWithin(hidden, index, index + 1)) },
+                            onMove = {
+                                val (on, off) = cn.wait.orbit.cmp.data.QuickActions.move(id, true, enabled, hidden)
+                                persist(on, off)
+                            },
+                        )
+                        if (index != hidden.lastIndex) OrbitDivider(Modifier.padding(start = 48.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionPrefRow(
+    id: cn.wait.orbit.cmp.data.QuickActionId,
+    canUp: Boolean,
+    canDown: Boolean,
+    moveLabel: String,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onMove: () -> Unit,
+) {
+    val colors = OrbitTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OrbitIcon(id.icon, colors.iconText, size = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(id.label, color = colors.bodyText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (canUp) OrbitChip("上移", false, onClick = onUp)
+        if (canDown) {
+            Spacer(Modifier.width(6.dp))
+            OrbitChip("下移", false, onClick = onDown)
+        }
+        Spacer(Modifier.width(6.dp))
+        OrbitChip(moveLabel, false, onClick = onMove)
     }
 }

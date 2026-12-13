@@ -28,6 +28,7 @@ import cn.wait.orbit.cmp.ui.screens.DetailScreen
 import cn.wait.orbit.cmp.ui.screens.LabelManagerScreen
 import cn.wait.orbit.cmp.ui.screens.MatrixScreen
 import cn.wait.orbit.cmp.ui.screens.NavModulesScreen
+import cn.wait.orbit.cmp.ui.screens.QuickActionsScreen
 import cn.wait.orbit.cmp.ui.screens.NotificationHistoryScreen
 import cn.wait.orbit.cmp.ui.screens.ProjectEditScreen
 import cn.wait.orbit.cmp.ui.screens.ReviewCenterScreen
@@ -99,6 +100,7 @@ fun HomeShell(state: OrbitAppState) {
                 Screen.Labels -> LabelManagerScreen(state)
                 Screen.Templates -> TemplateManagerScreen(state)
                 Screen.NavModules -> NavModulesScreen(state)
+                Screen.QuickActions -> QuickActionsScreen(state)
                 Screen.About -> AboutScreen(state)
                 Screen.NotificationHistory -> NotificationHistoryScreen(state)
                 Screen.SavedFilters -> SavedFiltersScreen(state)

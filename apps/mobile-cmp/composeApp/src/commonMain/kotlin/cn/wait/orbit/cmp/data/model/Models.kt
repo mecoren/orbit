@@ -291,6 +291,9 @@ data class AppSettings(
     val syncConfig: SyncConfig = SyncConfig(),
     val backup: BackupPrefs = BackupPrefs(),
     val holidayAutoEnabled: Boolean = true,
+    /** 快速添加工具栏档位（字符串名，未知档解析时补进「更多」）。 */
+    val quickActionsEnabled: List<String> = listOf("DUE", "REMINDER", "PRIORITY", "LABEL", "PROJECT"),
+    val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),
 )
 
 /**
@@ -388,6 +391,12 @@ data class TaskDraft(
     val priority: Int = 0,
     val dueDate: Int? = null,
     val dueTime: Int? = null,
+    val startDate: Int? = null,
+    val durationMinutes: Int? = null,
+    val percentDone: Int = 0,
+    val repeatDays: Int = 0,
+    val repeatWeekdays: Int = 0,
+    val repeatFromDone: Boolean = false,
     val myDay: Boolean = false,
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),

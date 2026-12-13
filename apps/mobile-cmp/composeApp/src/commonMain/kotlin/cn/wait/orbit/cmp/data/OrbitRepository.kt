@@ -31,6 +31,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -135,6 +136,8 @@ class OrbitRepository(
         }
         val target = ++generation
         saveScope.launch {
+            // 16ms 合批窗：同一帧/同一次批量操作内的多次 mutation 只落最后一次。
+            delay(16)
             writeMutex.withLock {
                 // 排队期间已有更晚代次落盘 → 本次快照已被覆盖，跳过。
                 if (target <= writtenGeneration) return@withLock
@@ -317,6 +320,12 @@ class OrbitRepository(
             priority = draft.priority.coerceIn(0, 5),
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
+            startDate = draft.startDate,
+            durationMinutes = draft.durationMinutes,
+            percentDone = draft.percentDone.coerceIn(0, 100),
+            repeatDays = draft.repeatDays,
+            repeatWeekdays = draft.repeatWeekdays,
+            repeatFromDone = draft.repeatFromDone,
             myDayDate = if (draft.myDay) today else null,
             labelIds = draft.labelIds,
             subtasks = subtasks,
@@ -389,9 +398,12 @@ class OrbitRepository(
             activities = task.activities + Activity(now, "done", "完成了任务", now),
         )
         var nextId = data.nextId
-        val spawned = if (task.repeatDays > 0) {
-            val base = if (task.repeatFromDone) today else (task.dueDate ?: today)
-            val nextDue = base + task.repeatDays
+        val nextDue = nextRepeatDue(
+            base = if (task.repeatFromDone) today else (task.dueDate ?: today),
+            repeatDays = task.repeatDays,
+            repeatWeekdays = task.repeatWeekdays,
+        )
+        val spawned = if (nextDue != null) {
             val id2 = nextId++
             completed.copy(
                 id = id2,
@@ -750,6 +762,15 @@ class OrbitRepository(
 
     fun updateSettings(block: (AppSettings) -> AppSettings) {
         mutate { it.copy(settings = block(it.settings)) }
+    }
+
+    /** 快速添加工具栏/更多两段档位（本机偏好；解析容错见 [QuickActions.read]）。 */
+    fun quickActions(): Pair<List<QuickActionId>, List<QuickActionId>> =
+        QuickActions.read(settings.quickActionsEnabled, settings.quickActionsHidden)
+
+    fun setQuickActions(enabled: List<QuickActionId>, hidden: List<QuickActionId>) {
+        val (on, off) = QuickActions.encode(enabled, hidden)
+        updateSettings { it.copy(quickActionsEnabled = on, quickActionsHidden = off) }
     }
 
     data class SearchResult(

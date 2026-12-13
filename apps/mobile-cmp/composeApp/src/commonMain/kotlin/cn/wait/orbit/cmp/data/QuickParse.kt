@@ -13,6 +13,8 @@ data class ParsedQuickInput(
     val projectId: Long? = null,
     val labelIds: List<Long> = emptyList(),
     val repeatDays: Int = 0,
+    val repeatWeekdays: Int = 0,
+    val durationMinutes: Int? = null,
 )
 
 /**
@@ -56,17 +58,67 @@ object QuickParse {
             }
         }
 
-        // 优先级
-        Regex("(?i)(?<![A-Za-z])P([1-5])(?![0-9])").find(text)?.let { match ->
+        // 优先级：Flutter 口径 !1-!5；P1-P5 保留为兼容别名
+        Regex("(?i)(?:P|!)([1-5])(?![0-9])").find(text)?.let { match ->
             priority = match.groupValues[1].toInt()
             text = text.replace(match.value, " ")
         }
 
-        // 重复
-        listOf("每天" to 1, "每周" to 7, "每月" to 30).forEach { (word, days) ->
-            if (text.contains(word)) {
-                repeatDays = days
-                text = text.replace(word, " ")
+        // 时长（半小时 / 30分钟 / 1.5小时）
+        var duration: Int? = null
+        if (text.contains("半小时")) {
+            duration = 30
+            text = text.replace("半小时", " ")
+        } else {
+            Regex("(\\d+(?:\\.\\d+)?)\\s*(小时|h|分钟|min)", RegexOption.IGNORE_CASE).find(text)?.let { match ->
+                val value = match.groupValues[1].toDoubleOrNull()
+                if (value != null) {
+                    duration = (if (match.groupValues[2].lowercase().startsWith("h") || match.groupValues[2] == "小时") value * 60 else value).toInt()
+                    text = text.replace(match.value, " ")
+                }
+            }
+        }
+
+        // 重复：每周X → 7 天 + 星期掩码；再落每天/每周/每月
+        var weekdays = 0
+        Regex("每周([一二三四五六日天])").find(text)?.let { match ->
+            val char = match.groupValues[1]
+            val index = listOf("一", "二", "三", "四", "五", "六", "日", "天").indexOf(char)
+            weekdays = 1 shl (if (index == 7) 6 else index)
+            repeatDays = 7
+            text = text.replace(match.value, " ")
+        }
+        if (repeatDays == 0) {
+            listOf("每天" to 1, "每周" to 7, "每月" to 30).forEach { (word, days) ->
+                if (text.contains(word)) {
+                    repeatDays = days
+                    text = text.replace(word, " ")
+                }
+            }
+        }
+
+        // 今晚/明晚 → 20:00（与 Flutter 口语档一致）
+        if (text.contains("今晚")) {
+            due = today.epochDay()
+            dueTime = 20 * 60
+            text = text.replace("今晚", " ")
+        } else if (text.contains("明晚")) {
+            due = today.epochDay() + 1
+            dueTime = 20 * 60
+            text = text.replace("明晚", " ")
+        } else {
+            // 上午/下午/晚上 X点
+            Regex("(上午|下午|晚上|中午|早上)(\\d{1,2})点").find(text)?.let { match ->
+                val hour = match.groupValues[2].toInt()
+                if (hour in 0..23) {
+                    dueTime = when (match.groupValues[1]) {
+                        "下午" -> (if (hour < 12) hour + 12 else hour) * 60
+                        "晚上" -> (if (hour < 12) hour + 12 else hour) * 60
+                        "中午" -> (if (hour < 12) hour + 12 else hour) * 60
+                        else -> hour * 60
+                    }
+                    text = text.replace(match.value, " ")
+                }
             }
         }
 
@@ -143,6 +195,8 @@ object QuickParse {
             projectId = projectId,
             labelIds = labelIds,
             repeatDays = repeatDays,
+            repeatWeekdays = weekdays,
+            durationMinutes = duration,
         )
     }
 }

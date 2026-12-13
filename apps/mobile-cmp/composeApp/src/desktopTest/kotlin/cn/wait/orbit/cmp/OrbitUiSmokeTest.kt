@@ -196,7 +196,7 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNode(hasSetTextAction()).performTextInput("今天 15:00 P3 开周会")
         waitForIdle()
-        onNodeWithText("创建任务").performClick()
+        onNodeWithContentDescription("创建任务").performClick()
         waitForIdle()
         onNodeWithText("视图").performClick()
         waitForIdle()

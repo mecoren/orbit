@@ -19,6 +19,7 @@ sealed interface Screen {
     data object Labels : Screen
     data object Templates : Screen
     data object NavModules : Screen
+    data object QuickActions : Screen
     data object About : Screen
     data object NotificationHistory : Screen
     data object SavedFilters : Screen
