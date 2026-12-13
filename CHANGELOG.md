@@ -25,6 +25,25 @@
 
 ## [Unreleased]
 
+### 优化：GPUI 计划表续批（apps/desktop-gpui，2026-12-13）
+
+- **勾选框视觉**：通用勾选框按 Argus 收口为 18×18 / 4 圆角 / 2px 描边，完成态
+  accent 实底 + 白勾（原 20×20 弱化灰）；表格视图 `CHECKBOX_SIZE` 与
+  `TITLE_INDENT` 同源跟随，列表/表格切换行首不再跳。
+- **输入占位统一 faint**：gpui-component 每次渲染都把主题 `muted_foreground` 投影进
+  `InputEditorStyle`，逐 state 覆写会被冲掉；主题映射改取 `faint`，61 处
+  `InputState::new().placeholder(...)` 零改动统一落地 Argus 占位观感。
+- **页内弹层动效统一**：帮助、评论、项目编辑三个弹层与确认弹层同口径——遮罩
+  167ms 淡入 / 100ms 淡出，卡面 96%→100% settle 入场、167ms 回缩退场，退场
+  100ms 后卸载；评论卡补上此前缺失的卡面入场。
+- **单实例心跳/看门狗留痕**：首实例 UI 主循环每 2s 写 `singleton.heartbeat`，第二
+  实例启动时读心跳，超过 15s 判定首实例可能卡死并在 `app_log.log` 留 warn 后再
+  尝试唤起；正常退出清理心跳；`single_instance::heartbeat_stale` 纯函数 + 用例。
+- **DEV 测试数据 UI**：设置-诊断分区新增「测试数据（仅开发构建）」：300 / 1,200 /
+  5,000 三档 + 清除，走 core `dev_seed_api`（幂等、先清上一批、不碰手工数据），
+  release 构建整段不编译。
+- 测试：`pure_logic` 102 → **103 passed**（新增心跳陈旧判定）。
+
 ### 优化：GPUI 对齐计划表落地（apps/desktop-gpui，2026-12-13）
 
 - **快速添加相对提醒**：新建抽屉有截止时间时补「截止当天 09:00 / 截止前 1h·30m·15m」
