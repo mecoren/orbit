@@ -75,21 +75,30 @@ pub fn field(palette: &Palette, content: impl IntoElement, kind: FieldKind, focu
             face = face
                 .border_1()
                 .border_color(palette.stroke)
-                .bg(palette.on_card(palette.control));
-            // Argus widgets.rs 847-880：聚焦态底部换 2px accent_edge。
+                // Argus widgets.rs 858：直接吃半透明 `control_face`（与按钮同源），
+                // 不预先压到卡片层上，否则同屏输入框比按钮更深。
+                .bg(palette.control);
             if focused {
-                face = face.child(accent_edge(palette));
+                // Argus widgets.rs 875-879：框自己画 border，底部强调线画在
+                // 「无 border 的外层」上（bottom_0）才能盖住框的 1px 描边；
+                // 挂在框内部 bottom(-1) 时下半截会被 border 盖掉只剩 1px。
+                div()
+                    .relative()
+                    .h(px(height))
+                    .child(face)
+                    .child(accent_edge(palette))
             } else {
-                face = face.child(control_edge(palette));
+                face.child(control_edge(palette))
             }
         }
         FieldKind::Bare => {
             if focused {
-                face = face.child(focus_ring(palette));
+                face.child(focus_ring(palette))
+            } else {
+                face
             }
         }
     }
-    face
 }
 
 /// 底部强边（`control_edge`）：覆盖在 1px 描边之上的 1px 线。
@@ -103,13 +112,14 @@ pub fn control_edge(palette: &Palette) -> Div {
         .bg(palette.control_edge)
 }
 
-/// 聚焦强调底线：2px，左右各让 3px（Fluent 输入框同口径）。
+/// 聚焦强调底线：2px，左右各让 3px（Fluent 输入框同口径；画在外层无 border
+/// 容器上，bottom_0 盖住框的 1px 描边）。
 pub fn accent_edge(palette: &Palette) -> Div {
     div()
         .absolute()
         .left(px(3.))
         .right(px(3.))
-        .bottom(px(-1.))
+        .bottom_0()
         .h(px(2.))
         .bg(palette.accent)
 }

@@ -409,7 +409,7 @@ impl OrbitApp {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(px(4.))
                     .pt(px(8.))
                     .pb(px(8.))
                     .children(children),

@@ -269,7 +269,10 @@ impl MenuItems {
 #[derive(Clone, Copy)]
 pub enum MenuAnchor {
     Point(Point<Pixels>),
+    /// 触发钮矩形：菜单贴其左下展开（Argus `Side::Under`）。
     Bounds(Bounds<Pixels>),
+    /// 触发钮矩形：菜单贴其右下展开（Argus `Side::Below`，页签栏「⋯」同款）。
+    BoundsBelowRight(Bounds<Pixels>),
 }
 
 /// 触发钮 bounds 捕获槽：配合 `.on_prepaint(...)` 让菜单锚在该控件下沿。
@@ -286,6 +289,21 @@ pub fn trigger_anchor(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnch
     slot.get()
         .map(MenuAnchor::Bounds)
         .unwrap_or_else(|| MenuAnchor::Point(window.mouse_position()))
+}
+
+/// 同 [`trigger_anchor`]，菜单贴触发钮右下角展开（Argus `Side::Below`）。
+pub fn trigger_anchor_below_right(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnchor {
+    slot.get()
+        .map(MenuAnchor::BoundsBelowRight)
+        .unwrap_or_else(|| MenuAnchor::Point(window.mouse_position()))
+}
+
+/// 锚点对应的触发钮矩形（SHUT_CLICK 判定两种 Bounds 同源）。
+fn anchor_bounds(anchor: MenuAnchor) -> Option<Bounds<Pixels>> {
+    match anchor {
+        MenuAnchor::Bounds(bounds) | MenuAnchor::BoundsBelowRight(bounds) => Some(bounds),
+        MenuAnchor::Point(_) => None,
+    }
 }
 
 /// 菜单布局（卡尺寸 + 每行在卡内的 y 起点）。
@@ -371,6 +389,11 @@ fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -
         MenuAnchor::Bounds(bounds) => (
             bounds.origin.x,
             // Argus `open_anchored`：控件下沿 +4 展开，不压住触发钮。
+            bounds.origin.y + bounds.size.height + px(4.),
+        ),
+        MenuAnchor::BoundsBelowRight(bounds) => (
+            // Argus `Side::Below`：贴触发钮右下，菜单朝右下方展开。
+            bounds.origin.x + bounds.size.width,
             bounds.origin.y + bounds.size.height + px(4.),
         ),
     };
@@ -561,15 +584,12 @@ impl MenuHost {
         // SHUT_CLICK：刚被这次点击关掉的菜单不再同一锚点重开。
         // 只对控件锚点（Bounds）生效；右键 Point 锚点在不同行上应正常开新菜单。
         if let Some((point, at)) = self.shut {
-            let in_anchor = match anchor {
-                MenuAnchor::Point(_) => false,
-                MenuAnchor::Bounds(bounds) => {
-                    point.x >= bounds.origin.x
-                        && point.x <= bounds.origin.x + bounds.size.width
-                        && point.y >= bounds.origin.y
-                        && point.y <= bounds.origin.y + bounds.size.height
-                }
-            };
+            let in_anchor = anchor_bounds(anchor).is_some_and(|bounds| {
+                point.x >= bounds.origin.x
+                    && point.x <= bounds.origin.x + bounds.size.width
+                    && point.y >= bounds.origin.y
+                    && point.y <= bounds.origin.y + bounds.size.height
+            });
             if at.elapsed() < Duration::from_secs(1) && in_anchor {
                 self.shut = None;
                 return;
@@ -1399,15 +1419,12 @@ impl Render for MenuHost {
                     // 仅当这次按下落在旧菜单自己的触发钮上才记 SHUT（Argus
                     // menus.rs 487-494）：点另一个触发钮时应只关旧菜单，并在
                     // 同一次点击打开新菜单；无条件记 SHUT 会把新菜单吞掉。
-                    let own_trigger = match state.anchor {
-                        MenuAnchor::Bounds(bounds) => {
-                            event.position.x >= bounds.origin.x
-                                && event.position.x <= bounds.origin.x + bounds.size.width
-                                && event.position.y >= bounds.origin.y
-                                && event.position.y <= bounds.origin.y + bounds.size.height
-                        }
-                        MenuAnchor::Point(_) => false,
-                    };
+                    let own_trigger = anchor_bounds(state.anchor).is_some_and(|bounds| {
+                        event.position.x >= bounds.origin.x
+                            && event.position.x <= bounds.origin.x + bounds.size.width
+                            && event.position.y >= bounds.origin.y
+                            && event.position.y <= bounds.origin.y + bounds.size.height
+                    });
                     if own_trigger {
                         this.shut = Some((event.position, std::time::Instant::now()));
                     }

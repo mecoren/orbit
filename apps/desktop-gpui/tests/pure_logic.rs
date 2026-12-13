@@ -1539,6 +1539,7 @@ fn settings_custom_theme_and_table_layout_roundtrip() {
         "due".into(),
     ]);
     settings.table_hidden_columns = Some(vec!["labels".into()]);
+    settings.always_on_top = true;
     let json = serde_json::to_string(&settings).unwrap();
     let back: Settings = serde_json::from_str(&json).unwrap();
     assert_eq!(back.custom_themes, settings.custom_themes);
@@ -1547,6 +1548,7 @@ fn settings_custom_theme_and_table_layout_roundtrip() {
     assert_eq!(back.table_column_widths, settings.table_column_widths);
     assert_eq!(back.table_column_order, settings.table_column_order);
     assert_eq!(back.table_hidden_columns, settings.table_hidden_columns);
+    assert!(back.always_on_top, "窗口置顶需随 settings.json 往返");
 }
 
 #[test]

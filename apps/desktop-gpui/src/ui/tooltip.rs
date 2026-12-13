@@ -188,16 +188,17 @@ impl Render for TooltipHost {
             wrapped_lines
         };
         let height = lines * (4. / 3. * 12.) + 8.;
-        // 真实悬停：以指针右下 (1,1) 为锚，右/下越界翻到另一侧（Argus
-        // `window.rs` 4469-4499 同口径）；截图探针的合成锚点沿用居中/上方。
+        // 真实悬停：gpui 把提示视图放在指针 +(1,1)，Argus 的提示卡自带 m3
+        // （12px）边距，因此可见卡面离指针 12px；右/下越界翻到另一侧。
         let (x, y) = if let Some(mouse) = state.pointer {
-            let mut x = mouse.x + px(1.);
-            let mut y = mouse.y + px(1.);
+            let gap = px(12.);
+            let mut x = mouse.x + gap;
+            let mut y = mouse.y + gap;
             if x + px(width) > viewport.width - px(12.) {
-                x = mouse.x - px(width) - px(1.);
+                x = mouse.x - px(width) - gap;
             }
             if y + px(height) > viewport.height - px(12.) {
-                y = mouse.y - px(height) - px(1.);
+                y = mouse.y - px(height) - gap;
             }
             (x.max(px(12.)), y.max(px(12.)))
         } else {

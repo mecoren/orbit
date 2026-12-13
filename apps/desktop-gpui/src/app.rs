@@ -639,6 +639,8 @@ enum SyncBadge {
 pub struct OrbitApp {
     dark: bool,
     theme_mode: String,
+    /// 窗口置顶（标题栏第 4 钮；Argus `alwaysOnTop` 同语义，落盘 settings.json）。
+    on_top: bool,
     /// 描述悬浮预览（本机偏好；设置页改动经 `TodoPrefsChanged` 即时生效）。
     desc_preview_enabled: bool,
     desc_preview_delay_ms: u64,
@@ -1275,6 +1277,7 @@ impl OrbitApp {
         let mut this = Self {
             dark,
             theme_mode: settings.theme_mode.clone(),
+            on_top: settings.always_on_top,
             desc_preview_enabled: settings.desc_preview_enabled,
             desc_preview_delay_ms: u64::from(settings.desc_preview_delay_ms),
             capacity_minutes: settings.capacity_minutes,
@@ -1782,6 +1785,8 @@ impl OrbitApp {
                 cx.notify();
             }));
 
+        // 置顶是窗口级状态，启动即恢复（Argus frontend.rs 启动路径同口径）。
+        crate::window_pin::apply(window, this.on_top);
         this
     }
 

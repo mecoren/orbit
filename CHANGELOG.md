@@ -108,6 +108,27 @@
   `bounded-by-data`，违例 0）；`rune-parity` 增补 Rune 独有 `digest_api::parse_hhmm`
   白名单；无头用例 99 → 105。
 
+### GPUI 桌面壳第 29 轮：置顶钮、分段控件与原语几何（apps/desktop-gpui，2026-12-14）
+
+- **标题栏置顶（Argus 1:1）**：补第 4 个窗口按钮——`window_pin.rs` 走 Win32
+  `SetWindowPos(HWND_TOPMOST/NOTOPMOST)`（NOMOVE/NOSIZE/NOACTIVATE），与 Argus
+  `keep_on_top` 同路径；46×32 pin 图标，开启转强调色，`aria_toggled` +
+  `accessibility_id("caption-on-top")`；`settings.always_on_top` 落盘并在启动恢复，
+  非 Windows 宿主不画钮。新增 `scripts/pin-probe.ps1` 真机取证（启动非置顶→点击→
+  `WS_EX_TOPMOST`→落盘→重启恢复→再点取消），168 DPI 实测 `PIN_PROBE_OK`。
+- **分段控件**：纯图标选项按自身无障碍标签挂 500ms tooltip（图标不自明）；新增
+  `segments_at_epoch`，视图模式分段接页面序号——命令面板/快捷键在离页期间改选中，
+  回页首帧直接落位，不再从旧位置滑入；页内点选仍保留 250ms 滑动。
+- **原语几何对齐 Argus**：侧导航 icon-label 间距与内边距 8→12、项目间距 2→4；设置行
+  图标 16 muted→20 ink；品牌字去 semibold、左距 16；输入框/搜索框聚焦 2px 强调底线
+  移到无 border 外层（不再被描边盖掉下半截），输入框底直接吃半透明 control（与按钮
+  同源）；页签「⋯」改 32 方形 tool_face，菜单新增右下锚点（`Side::Below`）；提示卡
+  离指针 12px；进度线轨道 accent 16% + r2；可排序表头 hover 只换底不染字。
+- **审计登记（不宣称完成）**：表格行级 Tab 停靠（需先做表级 roving focus）、
+  弹层「入场未播完即关闭」姿态接续、菜单失焦/滚动跟随、选择浮层焦点归属、状态栏
+  字号自适应；Tauri 功能面残余：云端孤儿附件逐项删除、主密码迁移后一键重启、
+  DEV 播种确认、日历滚轮、热力图提示等 12 项列入 `docs/18ad` §2.3。
+
 ### Rune 桌面壳 R13：三路审计收口——P0/P1、性能与自定义主题（apps/desktop-rune，2026-12-13）
 
 - **功能 P0**：项目编辑器新增「回顾周期」五档（关闭/每周/双周/每月/每季度），新建项目

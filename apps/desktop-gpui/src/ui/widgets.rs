@@ -469,19 +469,19 @@ pub fn priority_dot(color: Hsla) -> Div {
     div().size(px(6.)).rounded(px(RADIUS_PILL)).bg(color)
 }
 
-/// 进度线：高 3、圆角 999、底为 stroke，前景为强调色。
+/// 进度线：高 3、圆角 2、底为 16% 强调色，前景为强调色（Argus dialogs.rs 943-951）。
 pub fn progress(palette: &Palette, ratio: f32) -> Div {
     let ratio = ratio.clamp(0., 1.);
     div()
         .h(px(3.))
         .w_full()
-        .rounded(px(RADIUS_PILL))
-        .bg(palette.stroke)
+        .rounded(px(2.))
+        .bg(palette.accent.opacity(0.16))
         .child(
             div()
                 .h(px(3.))
                 .w(relative(ratio))
-                .rounded(px(RADIUS_PILL))
+                .rounded(px(2.))
                 .bg(palette.accent),
         )
 }
@@ -664,6 +664,7 @@ pub mod icons {
     pub const SORT: &str = "icons/arrow-up-down.svg";
     pub const REFRESH: &str = "icons/refresh-cw.svg";
     pub const MINUS: &str = "icons/minus.svg";
+    pub const PIN: &str = "icons/pin.svg";
     pub const WRAP: &str = "icons/text-wrap.svg";
     pub const PANEL: &str = "icons/panel-left.svg";
     pub const INBOX: &str = "icons/inbox.svg";

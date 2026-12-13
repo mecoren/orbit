@@ -17,8 +17,8 @@ use gpui_kit::*;
 use crate::theme::{self, Palette};
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_MD, SPACE_SM,
-    WEIGHT_MEDIUM, WEIGHT_SEMIBOLD,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, RADIUS, RADIUS_PILL, SPACE_LG, SPACE_SM, WEIGHT_MEDIUM,
+    WEIGHT_SEMIBOLD,
 };
 use super::widgets::{self, icons};
 
@@ -124,8 +124,9 @@ pub fn nav_indicator(palette: &Palette, label: &str) -> Option<AnyElement> {
 /// 窗口右上三枚按钮（46×32）：拖动/最大化/最小化/关闭交给系统命中测试。
 ///
 /// Argus caption.rs 58-90：48 高列内三键顶对齐（32 高），下方 16px 留给
-/// flex_grow 拖拽带（不是垂直居中）。
-pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
+/// flex_grow 拖拽带（不是垂直居中）。`leading` 为置顶钮（第 4 钮，客户端
+/// 普通控件，不参与 caption 命中测试）。
+pub fn caption_buttons(palette: &Palette, maximized: bool, leading: Option<AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -135,6 +136,7 @@ pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
             div()
                 .flex()
                 .items_center()
+                .when_some(leading, |row, element| row.child(element))
                 .child(window_control(
                     "caption-min",
                     icons::MINUS,
@@ -170,6 +172,43 @@ pub fn caption_buttons(palette: &Palette, maximized: bool) -> Div {
                 .w_full()
                 .window_control_area(WindowControlArea::Drag),
         )
+}
+
+/// 窗口置顶按钮（Argus caption.rs 第 4 钮）：46×32，pin 图标。
+///
+/// 开启时图标取强调色（Argus「Kept on top, the pin is filled with the
+/// accent」）；点击回调与 tooltip 由标题栏调用点挂——本原语只负责外观与几何，
+/// 并吞掉按下事件（普通客户端控件，不能落进拖动区）。
+pub fn caption_pin(palette: &Palette, on_top: bool) -> Stateful<Div> {
+    let hover_bg = palette.control_hover;
+    let press_bg = palette.press;
+    let ink = palette.ink;
+    let icon_color = if on_top { palette.accent } else { palette.ink };
+    div()
+        .id("caption-pin")
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(theme::CAPTION_BUTTON_WIDTH))
+        .h(px(theme::CAPTION_BUTTON_HEIGHT))
+        .cursor_pointer()
+        .text_color(palette.ink)
+        .role(Role::Button)
+        .accessibility_id("caption-on-top")
+        .aria_label(if on_top {
+            "取消窗口置顶"
+        } else {
+            "窗口置顶"
+        })
+        .aria_toggled(if on_top {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .hover(move |style| style.bg(hover_bg).text_color(ink))
+        .active(move |style| style.bg(press_bg).text_color(ink))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(widgets::icon(widgets::icons::PIN, 16., icon_color))
 }
 
 fn window_control(
@@ -287,10 +326,10 @@ pub fn nav_row(
         .relative()
         .flex()
         .items_center()
-        .gap(px(SPACE_MD))
+        .gap(px(SPACE_LG))
         .h(px(36.))
         .mx(px(theme::NAV_INSET))
-        .px(px(SPACE_MD))
+        .px(px(SPACE_LG))
         .rounded(px(RADIUS))
         .bg(bg)
         .text_color(fg)

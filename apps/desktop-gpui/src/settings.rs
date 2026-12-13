@@ -65,6 +65,8 @@ pub struct Settings {
     pub accent_color: Option<String>,
     /// 跟随 Windows 系统强调色（默认开启；自选强调色/自定义主题优先）。
     pub follow_system_accent: bool,
+    /// 窗口置顶（Argus `caption::KEEP_ON_TOP` = `alwaysOnTop`；启动时恢复）。
+    pub always_on_top: bool,
     /// 退出前自动同步一次（需已配置云同步；默认开启）。
     pub sync_on_exit: bool,
     /// 每日容量预算（分钟；None = 未设，只报今日已排量）。
@@ -122,6 +124,7 @@ impl Default for Settings {
             calendar_date_field: "due".into(),
             accent_color: None,
             follow_system_accent: true,
+            always_on_top: false,
             sync_on_exit: true,
             capacity_minutes: None,
             tray_hint_shown: false,
@@ -673,6 +676,15 @@ pub fn save_theme_mode(mode: &str) {
     settings.theme_mode = mode.to_string();
     if let Err(err) = save(&settings) {
         log::warn!("保存外观偏好失败：{err}");
+    }
+}
+
+/// 只改窗口置顶并落盘（标题栏第 4 钮；与 Argus `keep_on_top` 同键名语义）。
+pub fn save_always_on_top(on: bool) {
+    let mut settings = load();
+    settings.always_on_top = on;
+    if let Err(err) = save(&settings) {
+        log::warn!("保存窗口置顶失败：{err}");
     }
 }
 

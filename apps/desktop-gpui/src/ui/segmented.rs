@@ -91,28 +91,47 @@ impl SegmentItem {
 /// 渲染分段控件。`on_click` 收到被点选项的下标（0 起）。
 ///
 /// 调用点必须在 `&mut Window` 可用的渲染函数里调用（滑块用到 keyed transition）。
-pub fn segments(
+/// `cx` 取实体的 `Context`：纯图标选项要挂 tooltip（Argus `widgets.rs` 同口径）。
+pub fn segments<T: 'static>(
     palette: &Palette,
     id: &'static str,
     items: &[SegmentItem],
     on_click: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
     window: &mut Window,
-    cx: &mut App,
+    cx: &mut Context<T>,
 ) -> Stateful<Div> {
+    segments_at_epoch(palette, id, items, on_click, 0, window, cx)
+}
+
+/// 同 [`segments`]，带换页 epoch：epoch 变化时胶囊直接落位、不播滑移动画。
+///
+/// Argus `widgets.rs::segments` 用 `page_epoch` 做同一件事——离开页面期间
+/// 选中项可能被命令面板/快捷键改掉，回页首帧应从新位置出现，而不是从旧
+/// 位置滑过去。页面内的点击切换不改 epoch，仍保留 250ms 滑动。
+pub fn segments_at_epoch<T: 'static>(
+    palette: &Palette,
+    id: &'static str,
+    items: &[SegmentItem],
+    on_click: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
+    epoch: u64,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let key = |suffix: &str| SharedString::from(format!("{id}@{epoch}::{suffix}"));
     let selected = items.iter().position(|item| item.selected).unwrap_or(0);
     let widths: Vec<f32> = items.iter().map(|item| item.width(window, cx)).collect();
     let prefix: f32 = widths[..selected].iter().sum::<f32>() + selected as f32 * GAP;
     let target_x = TRACK_PAD + prefix;
     let target_width = widths.get(selected).copied().unwrap_or(ICON_OPTION_WIDTH);
     let x = gpui_kit::base::motion::transition(
-        (id, "pill-x"),
+        key("pill-x"),
         target_x,
         motion::transition_slow(),
         window,
         cx,
     );
     let pill_width = gpui_kit::base::motion::transition(
-        (id, "pill-width"),
+        key("pill-width"),
         target_width,
         motion::transition_slow(),
         window,
@@ -200,7 +219,19 @@ pub fn segments(
             option = option.child(text.clone());
         }
         option = widgets::keyboard_focus(option, palette.accent);
-        track = track.child(option);
+        // Argus：纯图标选项以自身无障碍标签出 tooltip（图标不自明）。
+        if item.text.is_none() {
+            track = track.child(crate::ui::tooltip::trigger_styled(
+                SharedString::from(format!("tip-seg-{id}-{index}")),
+                item.label.clone(),
+                None,
+                |inner| inner.flex_shrink_0(),
+                option,
+                cx,
+            ));
+        } else {
+            track = track.child(option);
+        }
     }
 
     track
