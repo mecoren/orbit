@@ -131,6 +131,7 @@ UI 入口）。本轮未改发布链，无新增缺口；18ac §2.1 的 P0/P1 �
 | `clippy --lib -- -D warnings` | 退出码 0（末次 7.1s 增量） |
 | `cargo fmt --check`（包级） | 退出码 0 |
 | `pure_logic` ×2 | **106 passed / 0 failed**（1.04s / 1.42s） |
+| `ui_behavior --features ui-test` | **4 passed / 0 failed**（菜单 Esc/键盘导航/子菜单/按钮激活；`MenuAnchor::BoundsBelowRight` 改动后复跑） |
 | `geometry` ×2 | OK：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34 |
 | `gpui-parity` | 两侧共 130 项；Tauri 独有 31（白名单 31）；GPUI 独有 13（白名单 13）；`GPUI_PARITY_OK` |
 | `ui-entry-parity` | `UI_ENTRY_PARITY_OK`（设置 13 类 → 13 分区；顶层路由 5；共享键 20） |
