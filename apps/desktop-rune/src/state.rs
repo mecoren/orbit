@@ -394,6 +394,35 @@ pub struct PlanDayState {
     pub include_overdue: bool,
 }
 
+/// 字段级撤销一条（Ctrl+Z）：记录任务字段的旧值，撤销时原样写回。
+pub enum FieldUndo {
+    Due {
+        task_id: i64,
+        previous: Option<i64>,
+    },
+    Start {
+        task_id: i64,
+        previous: Option<i64>,
+    },
+    Priority {
+        task_id: i64,
+        previous: i32,
+    },
+    Done {
+        task_id: i64,
+        previous_done: bool,
+        previous_done_at: Option<i64>,
+    },
+    Favorite {
+        task_id: i64,
+        previous: bool,
+    },
+    MyDay {
+        task_id: i64,
+        previous: Option<i64>,
+    },
+}
+
 /// 分诊字段动作的撤销记录（删除不进此栈，走 5 秒撤销提示通道）。
 pub struct TriageUndo {
     pub task_id: i64,
@@ -847,6 +876,8 @@ pub struct State {
     /// 回收站单行彻底删除的行内确认（行 id）。
     pub purge_confirm: Option<i64>,
     pub last_deleted: Option<(i64, String)>,
+    // bounded: 30 条 LIFO（字段级撤销，超出丢最旧）
+    pub field_undo: Vec<FieldUndo>,
     pub collapsed: HashSet<String>,
 
     pub boot: Boot,
@@ -1126,6 +1157,7 @@ impl Default for State {
             trash_confirm: false,
             purge_confirm: None,
             last_deleted: None,
+            field_undo: Vec::new(),
             collapsed: HashSet::new(),
             boot: Boot::Checking,
             write_gen: Arc::new(AtomicU64::new(0)),
@@ -1660,6 +1692,12 @@ impl State {
             return;
         };
         let done = self.task(id).map(|t| t.done != 0).unwrap_or(false);
+        let previous_done_at = self.task(id).and_then(|t| t.done_at);
+        self.push_field_undo(FieldUndo::Done {
+            task_id: id,
+            previous_done: done,
+            previous_done_at,
+        });
         if let Some(task) = self.task_mut(id) {
             task.done = if done { 0 } else { 1 };
             task.done_at = if done {
@@ -1686,6 +1724,10 @@ impl State {
             return;
         };
         let next = self.task(id).map(|t| t.is_favorite == 0).unwrap_or(true);
+        self.push_field_undo(FieldUndo::Favorite {
+            task_id: id,
+            previous: !next,
+        });
         if let Some(task) = self.task_mut(id) {
             task.is_favorite = if next { 1 } else { 0 };
         }
@@ -1698,7 +1740,12 @@ impl State {
             return;
         };
         let today = logic::local_today_zero();
-        let next = self.task(id).and_then(|t| t.my_day_date) != Some(today);
+        let previous = self.task(id).and_then(|t| t.my_day_date);
+        let next = previous != Some(today);
+        self.push_field_undo(FieldUndo::MyDay {
+            task_id: id,
+            previous,
+        });
         if let Some(task) = self.task_mut(id) {
             task.my_day_date = if next { Some(today) } else { None };
         }
@@ -1724,6 +1771,11 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let previous = self.task(id).map(|t| t.priority).unwrap_or(0);
+        self.push_field_undo(FieldUndo::Priority {
+            task_id: id,
+            previous,
+        });
         if let Some(task) = self.task_mut(id) {
             task.priority = priority;
         }
@@ -1735,6 +1787,11 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let previous = self.task(id).and_then(|t| t.due_date);
+        self.push_field_undo(FieldUndo::Due {
+            task_id: id,
+            previous,
+        });
         if let Some(task) = self.task_mut(id) {
             task.due_date = due;
         }
@@ -1747,6 +1804,11 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let previous = self.task(id).and_then(|t| t.start_date);
+        self.push_field_undo(FieldUndo::Start {
+            task_id: id,
+            previous,
+        });
         if let Some(task) = self.task_mut(id) {
             task.start_date = start;
         }
@@ -3567,6 +3629,78 @@ impl State {
             return;
         };
         self.spawn_write(async move { service::restore_task(&pool, id).await });
+    }
+
+    /// 记录一条字段级撤销（30 条 LIFO，超出丢最旧）。
+    pub(crate) fn push_field_undo(&mut self, undo: FieldUndo) {
+        self.field_undo.push(undo);
+        if self.field_undo.len() > 30 {
+            self.field_undo.remove(0);
+        }
+    }
+
+    /// 字段级撤销（Ctrl+Z 优先于删除撤销）：弹栈并原样写回；返回是否有可撤销项。
+    pub fn undo_field(&mut self) -> bool {
+        let Some(pool) = self.pool.clone() else {
+            return false;
+        };
+        let Some(undo) = self.field_undo.pop() else {
+            return false;
+        };
+        match undo {
+            FieldUndo::Due { task_id, previous } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.due_date = previous;
+                }
+                self.spawn_write(async move { service::set_due(&pool, task_id, previous).await });
+            }
+            FieldUndo::Start { task_id, previous } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.start_date = previous;
+                }
+                self.spawn_write(async move { service::set_start(&pool, task_id, previous).await });
+            }
+            FieldUndo::Priority { task_id, previous } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.priority = previous;
+                }
+                self.spawn_write(
+                    async move { service::set_priority(&pool, task_id, previous).await },
+                );
+            }
+            FieldUndo::Done {
+                task_id,
+                previous_done,
+                previous_done_at,
+            } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.done = i32::from(previous_done);
+                    task.done_at = previous_done_at;
+                }
+                self.spawn_write(async move {
+                    service::restore_completion(&pool, task_id, previous_done, previous_done_at)
+                        .await
+                });
+            }
+            FieldUndo::Favorite { task_id, previous } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.is_favorite = i32::from(previous);
+                }
+                self.spawn_write(
+                    async move { service::set_favorite(&pool, task_id, previous).await },
+                );
+            }
+            FieldUndo::MyDay { task_id, previous } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.my_day_date = previous;
+                }
+                let include = previous.is_some();
+                self.spawn_write(async move { service::set_my_day(&pool, task_id, include).await });
+            }
+        }
+        self.rebuild_rows();
+        self.push_toast("已撤销上一步", None, ToastKind::Info, 2.0);
+        true
     }
 
     pub fn restore_trash(&mut self, id: i64) {
@@ -8113,7 +8247,9 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             true
         }
         Key::Command('z') => {
-            if s.last_deleted.is_some() {
+            if s.undo_field() {
+                true
+            } else if s.last_deleted.is_some() {
                 s.undo_delete();
                 true
             } else {

@@ -1697,4 +1697,21 @@ mod tests {
             "跨 section 应换位：project_y={project_y} quick_y={quick_y}"
         );
     }
+
+    /// 字段级撤销栈有界：30 条 LIFO，超出丢最旧。
+    #[test]
+    fn field_undo_stack_capped_at_thirty() {
+        let mut state = State::default();
+        for task_id in 0..35 {
+            state.push_field_undo(crate::state::FieldUndo::Priority {
+                task_id,
+                previous: 0,
+            });
+        }
+        assert_eq!(state.field_undo.len(), 30);
+        match &state.field_undo[0] {
+            crate::state::FieldUndo::Priority { task_id, .. } => assert_eq!(*task_id, 5),
+            _ => panic!("栈内类型错误"),
+        }
+    }
 }

@@ -542,6 +542,25 @@ pub async fn uncomplete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 字段级撤销：直接恢复完成态与完成时间（不走重复引擎，不派生下一期）。
+pub async fn restore_completion(
+    pool: &SqlitePool,
+    id: i64,
+    done: bool,
+    done_at: Option<i64>,
+) -> Result<(), String> {
+    let input = TodoTaskUpdateInput {
+        status: Some(if done { "done" } else { "pending" }.to_string()),
+        done: Some(i32::from(done)),
+        done_at: Some(done_at),
+        ..empty_task_update()
+    };
+    business_api::update_todo_task(pool, id, &input)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub async fn create_task(
     pool: &SqlitePool,
     title: String,

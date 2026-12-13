@@ -2386,7 +2386,7 @@ fn shortcut_help_modal(p: &Palette) -> El {
         ("Ctrl+K", "命令面板"),
         ("Ctrl+P", "命令面板"),
         ("Ctrl+F", "搜索"),
-        ("Ctrl+Z", "撤销删除"),
+        ("Ctrl+Z", "撤销字段修改 / 删除"),
         ("Ctrl+1..8", "快捷视图"),
         ("Ctrl+Tab", "切换主视图"),
         ("Ctrl+Shift+M", "多选模式"),
