@@ -45,5 +45,6 @@ pub mod todo_cmd;
 pub mod trash_cmd;
 pub mod trash_scheduler;
 pub mod tray;
+pub mod ui_preferences_cmd;
 pub mod webview_low_power;
 pub mod window_recycler;

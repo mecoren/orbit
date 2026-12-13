@@ -10,11 +10,13 @@ use orbit_gpui::kanban_group;
 use orbit_gpui::logic;
 use orbit_gpui::project_tree;
 use orbit_gpui::quick_add;
+use orbit_gpui::settings as gpui_settings;
 use orbit_gpui::single_instance;
 use orbit_gpui::state;
 use orbit_gpui::stats_data;
 use orbit_gpui::theme;
 use orbit_gpui::ui::tokens;
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 
 // 以下四例原在 logic.rs 的 #[cfg(test)]。CI 不再编译 lib test（gpui 宏展开
@@ -2068,4 +2070,101 @@ fn heartbeat_staleness_respects_threshold_and_clock_skew() {
     // 时钟回拨/未来时间戳不误报。
     assert!(!single_instance::heartbeat_stale(5_000, 10_000, 5_000));
     assert!(!single_instance::heartbeat_stale(0, 0, 5_000));
+}
+
+#[test]
+fn shared_preferences_roundtrip_keeps_ui_fields() {
+    let source = gpui_settings::Settings {
+        theme_mode: "dark".into(),
+        font_family: Some("Microsoft YaHei".into()),
+        font_size_level: 3,
+        font_weight_level: 4,
+        view_mode: "table".into(),
+        sort_key: "due".into(),
+        sort_dir: Some("desc".into()),
+        hide_done: false,
+        calendar_date_field: "start".into(),
+        capacity_minutes: Some(90),
+        constant_interval_ms: 600_000,
+        ungrouped_after: Some(42),
+        desc_preview_enabled: false,
+        desc_preview_delay_ms: 1_500,
+        collapsed_sections: vec!["overdue".into()],
+        accent_color: Some("#123456".into()),
+        follow_system_accent: false,
+        custom_themes: vec![gpui_settings::CustomTheme {
+            id: "t1".into(),
+            name: "海".into(),
+            accent: "#123456".into(),
+            mode: "dark".into(),
+        }],
+        current_custom_theme_id: Some("t1".into()),
+        ..Default::default()
+    };
+    let updates = gpui_settings::shared_values(&source);
+    let values: BTreeMap<String, String> = updates
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    let mut target = gpui_settings::Settings::default();
+    gpui_settings::apply_shared_values(&mut target, &values);
+    assert_eq!(target.theme_mode, "dark");
+    assert_eq!(target.font_family.as_deref(), Some("Microsoft YaHei"));
+    assert_eq!(target.font_size_level, 3);
+    assert_eq!(target.font_weight_level, 4);
+    assert_eq!(target.view_mode, "table");
+    assert_eq!(target.sort_key, "due");
+    assert_eq!(target.sort_dir.as_deref(), Some("desc"));
+    assert!(!target.hide_done);
+    assert_eq!(target.calendar_date_field, "start");
+    assert_eq!(target.capacity_minutes, Some(90));
+    assert_eq!(target.constant_interval_ms, 600_000);
+    assert_eq!(target.ungrouped_after, Some(42));
+    assert!(!target.desc_preview_enabled);
+    assert_eq!(target.desc_preview_delay_ms, 1_500);
+    assert_eq!(target.collapsed_sections, vec!["overdue".to_string()]);
+    assert_eq!(target.accent_color.as_deref(), Some("#123456"));
+    assert!(!target.follow_system_accent);
+    assert_eq!(target.custom_themes.len(), 1);
+    assert_eq!(target.current_custom_theme_id.as_deref(), Some("t1"));
+}
+
+#[test]
+fn shared_preferences_omit_empty_themes_and_ignore_invalid_view() {
+    let updates = gpui_settings::shared_values(&gpui_settings::Settings::default());
+    assert!(!updates.contains_key("color_theme_custom_themes"));
+    assert!(!updates.contains_key("color_theme_current_custom_id"));
+    let mut target = gpui_settings::Settings::default();
+    let mut values = BTreeMap::new();
+    values.insert("todo_view_mode".to_string(), "bogus".to_string());
+    values.insert("font_size_level".to_string(), "99".to_string());
+    gpui_settings::apply_shared_values(&mut target, &values);
+    assert_eq!(target.view_mode, "list", "非法视图保留本地默认");
+    assert_eq!(target.font_size_level, 4, "档位夹到 0..=4");
+}
+
+#[test]
+fn shared_preferences_export_active_custom_theme_as_custom_palette() {
+    let settings = gpui_settings::Settings {
+        accent_color: None,
+        follow_system_accent: true,
+        current_custom_theme_id: Some("t1".into()),
+        custom_themes: vec![gpui_settings::CustomTheme {
+            id: "t1".into(),
+            name: "海".into(),
+            accent: "#abcdef".into(),
+            mode: "dark".into(),
+        }],
+        ..Default::default()
+    };
+    let updates = gpui_settings::shared_values(&settings);
+    assert_eq!(
+        updates.get("color_palette"),
+        Some(&Some("custom".to_string())),
+        "激活自定义主题时 Tauri 必须走 custom 色板"
+    );
+    assert_eq!(
+        updates.get("custom_palette_accent"),
+        Some(&Some("#abcdef".to_string()))
+    );
 }

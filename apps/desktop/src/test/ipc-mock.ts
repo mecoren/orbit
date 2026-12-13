@@ -2786,6 +2786,22 @@ const commands: Record<string, (args: any, ctx: Ctx) => unknown> = {
     }
     return stats;
   },
+
+  // ---- 双壳 UI 偏好镜像（浏览器 mock 无跨壳语义：读回 null，写入回显）----
+  ui_preferences_read: () => null,
+  ui_preferences_merge: ({
+    values,
+  }: {
+    values?: Record<string, string | null>;
+  }) => ({
+    version: 1,
+    updated_at: Date.now(),
+    values: Object.fromEntries(
+      Object.entries(values ?? {}).filter(
+        (entry): entry is [string, string] => entry[1] != null,
+      ),
+    ),
+  }),
 };
 
 /** 分页切片（对齐 Rust generic_repo::list：page_size 缺省/0→20，page 1 起，offset=(page-1)*page_size） */

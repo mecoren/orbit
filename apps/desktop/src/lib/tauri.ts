@@ -2031,3 +2031,21 @@ export interface OssComponent {
 /** 全部开源组件（只读静态数据；默认顺序 = 前端 → Rust → Flutter） */
 export const ossComponents = () =>
   invoke<OssComponent[]>("oss_components");
+
+// ========== 双壳 UI 偏好镜像（Tauri localStorage ↔ GPUI settings.json） ==========
+
+/** 共享偏好镜像（镜像 orbit_core::api::ui_preferences_api::UiPreferences） */
+export interface UiPreferences {
+  version: number;
+  updated_at: number;
+  /** localStorage 键 → 原始字符串；未知键保留 */
+  values: Record<string, string>;
+}
+
+/** 读取共享镜像（不存在/损坏时为 null，前端按本地 localStorage 继续） */
+export const uiPreferencesRead = () =>
+  invoke<UiPreferences | null>("ui_preferences_read");
+
+/** 合并写入（null = 删除该键；其余键原样保留） */
+export const uiPreferencesMerge = (values: Record<string, string | null>) =>
+  invoke<UiPreferences>("ui_preferences_merge", { values });

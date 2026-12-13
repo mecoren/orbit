@@ -136,6 +136,29 @@ for (const route of tauriRoutes) {
   }
 }
 
+// 双壳共享偏好键：Tauri `UI_PREFERENCE_KEYS` 与 GPUI `SHARED_KEYS` 必须同集
+// （集合比较，顺序不限）；新增/改名一侧漏改即拦停。
+const tauriPrefKeys = parseStringArray(
+  read("apps/desktop/src/lib/ui-preferences.ts"),
+  /export const UI_PREFERENCE_KEYS = \[([\s\S]*?)\] as const;/,
+  "UI_PREFERENCE_KEYS",
+);
+const gpuiPrefKeys = parseStringArray(
+  read("apps/desktop-gpui/src/settings.rs"),
+  /pub const SHARED_KEYS: \[&str; \d+\] = \[([\s\S]*?)\];/,
+  "SHARED_KEYS",
+);
+if (tauriPrefKeys.length === 0) problems.push("未解析到 Tauri UI_PREFERENCE_KEYS");
+if (gpuiPrefKeys.length === 0) problems.push("未解析到 GPUI SHARED_KEYS");
+const tauriPrefSet = new Set(tauriPrefKeys);
+const gpuiPrefSet = new Set(gpuiPrefKeys);
+for (const key of tauriPrefSet) {
+  if (!gpuiPrefSet.has(key)) problems.push(`共享偏好键 GPUI 缺失：${key}`);
+}
+for (const key of gpuiPrefSet) {
+  if (!tauriPrefSet.has(key)) problems.push(`共享偏好键 Tauri 缺失：${key}`);
+}
+
 if (problems.length > 0) {
   for (const problem of problems) console.error(`::error::${problem}`);
   console.error("\n修复：接上缺失入口，或在 perf-metrics/ui-entry-parity.mjs 的 MAP 写明等价关系。");
@@ -143,5 +166,14 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → ${gpuiSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项）`,
+  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → ${gpuiSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项；共享偏好键 ${tauriPrefKeys.length}）`,
 );
+
+function parseStringArray(source, pattern, label) {
+  const match = source.match(pattern);
+  if (!match) {
+    console.error(`::error::无法解析 ${label}`);
+    return [];
+  }
+  return [...match[1].matchAll(/"([^"]+)"/g)].map((item) => item[1]);
+}
