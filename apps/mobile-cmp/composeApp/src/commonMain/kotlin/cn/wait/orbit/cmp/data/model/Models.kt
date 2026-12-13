@@ -211,15 +211,25 @@ data class TaskTemplate(
 @Serializable
 data class SyncConfig(
     val enabled: Boolean = false,
+    /** webdav | s3（S3 兼容含阿里云 OSS，按 endpoint 推断 service）。 */
+    val protocol: String = "webdav",
     val serverUrl: String = "",
     val username: String = "",
     val password: String = "",
+    /** S3：endpoint 复用 serverUrl，bucket/region/ak/sk 独立。 */
+    val bucket: String = "",
+    val region: String = "",
+    val accessKey: String = "",
+    val secretKey: String = "",
+    val sessionToken: String = "",
     /** 同步口令（与 WebDAV 密码分离；用于 AES-GCM 派生）。 */
     val syncPassword: String = "",
     val remotePath: String = "orbit/orbit-sync.enc",
     val lastSyncAt: Long = 0L,
     val lastError: String? = null,
-)
+) {
+    val isS3: Boolean get() = protocol.equals("s3", ignoreCase = true)
+}
 
 /** 主密码派生：仅存 salt 与 PBKDF2 校验串，绝不落明文。 */
 @Serializable

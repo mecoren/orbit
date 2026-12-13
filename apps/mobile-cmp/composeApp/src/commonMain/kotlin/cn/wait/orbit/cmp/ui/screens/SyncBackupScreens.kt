@@ -30,6 +30,7 @@ import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
@@ -72,7 +73,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "云同步",
-            subtitle = "WebDAV · AES-256-GCM 端到端加密",
+            subtitle = if (config.isS3) "S3 / OSS · AES-256-GCM 端到端加密" else "WebDAV · AES-256-GCM 端到端加密",
             onBack = { state.back() },
         )
         LazyColumn(
@@ -82,15 +83,34 @@ fun SyncSettingsScreen(state: OrbitAppState) {
         ) {
             item(key = "fields") {
                 OrbitCardBox {
-                    Text("服务器", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OrbitChip("WebDAV", !config.isS3, onClick = { save(config.copy(protocol = "webdav")) })
+                        OrbitChip("S3 / OSS", config.isS3, onClick = { save(config.copy(protocol = "s3")) })
+                    }
                     Spacer(Modifier.height(8.dp))
-                    OrbitTextField(config.serverUrl, { save(config.copy(serverUrl = it)) }, "https://dav.example.com/dav/")
+                    OrbitTextField(
+                        config.serverUrl,
+                        { save(config.copy(serverUrl = it)) },
+                        if (config.isS3) "Endpoint（如 https://s3.us-east-1.amazonaws.com）" else "https://dav.example.com/dav/",
+                    )
                     Spacer(Modifier.height(8.dp))
-                    OrbitTextField(config.username, { save(config.copy(username = it)) }, "用户名")
+                    if (config.isS3) {
+                        OrbitTextField(config.bucket, { save(config.copy(bucket = it)) }, "存储桶 / Bucket")
+                        Spacer(Modifier.height(8.dp))
+                        OrbitTextField(config.region, { save(config.copy(region = it)) }, "Region（如 us-east-1 / oss-cn-hangzhou）")
+                        Spacer(Modifier.height(8.dp))
+                        OrbitTextField(config.accessKey, { save(config.copy(accessKey = it)) }, "Access Key")
+                        Spacer(Modifier.height(8.dp))
+                        OrbitTextField(config.secretKey, { save(config.copy(secretKey = it)) }, "Secret Key", password = true)
+                        Spacer(Modifier.height(8.dp))
+                        OrbitTextField(config.sessionToken, { save(config.copy(sessionToken = it)) }, "会话令牌（STS，可选）", password = true)
+                    } else {
+                        OrbitTextField(config.username, { save(config.copy(username = it)) }, "用户名")
+                        Spacer(Modifier.height(8.dp))
+                        OrbitTextField(config.password, { save(config.copy(password = it)) }, "WebDAV 密码", password = true)
+                    }
                     Spacer(Modifier.height(8.dp))
-                    OrbitTextField(config.password, { save(config.copy(password = it)) }, "WebDAV 密码", password = true)
-                    Spacer(Modifier.height(8.dp))
-                    OrbitTextField(config.remotePath, { save(config.copy(remotePath = it)) }, "远端路径")
+                    OrbitTextField(config.remotePath, { save(config.copy(remotePath = it)) }, "远端路径 / 对象键")
                     Spacer(Modifier.height(12.dp))
                     Text("同步口令（独立于 WebDAV 密码）", color = colors.secondaryText, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
@@ -112,7 +132,11 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                             if (busy) "处理中…" else "立即同步",
                             onClick = { run { service.sync(config) } },
                             modifier = Modifier.weight(1f),
-                            enabled = !busy && config.serverUrl.isNotBlank() && config.syncPassword.isNotBlank(),
+                            enabled = !busy && config.serverUrl.isNotBlank() && config.syncPassword.isNotBlank() &&
+                                (!config.isS3 || (
+                                    config.bucket.isNotBlank() && config.region.isNotBlank() &&
+                                        config.accessKey.isNotBlank() && config.secretKey.isNotBlank()
+                                    )),
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -142,7 +166,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
             item(key = "note") {
                 OrbitCardBox {
                     Text(
-                        "协议：单个加密文件（先按 uuid 合并远端快照再整体上传，删除墓碑随快照同步）。S3 / 阿里云 OSS 适配与冲突记录页尚未接入。",
+                        "协议：WebDAV 或 S3 兼容对象存储（阿里云 OSS 自动使用 oss 签名域）单文件加密同步；先按 uuid 合并远端快照再整体上传，删除墓碑随快照同步。冲突记录见设置「冲突记录」。",
                         color = colors.deactivatedText,
                         fontSize = 11.sp,
                     )
