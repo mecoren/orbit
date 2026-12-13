@@ -45,6 +45,8 @@ pub struct Snapshot {
     pub myday: i64,
     pub planned: i64,
     pub projects: Vec<TodoProject>,
+    /// 项目 id → `projects` 下标（行内项目名 O(1) 解析，不逐行线性扫项目表）。
+    pub project_index: std::collections::HashMap<i64, usize>,
     pub archived_projects: Vec<TodoProject>,
     pub labels: Vec<TodoLabel>,
     pub templates: Vec<TodoTemplate>,
@@ -197,6 +199,8 @@ pub enum Msg {
         generation: u64,
         result: Box<orbit_core::api::business_api::GlobalSearchResult>,
     },
+    /// 彻底删除撤销窗口到期（代次匹配才提交）。
+    PurgeDeadline(u64),
     /// 到期提醒 / 每日摘要轮询结果。
     Notifications(NotificationPoll),
     /// 同步冲突记录装载完成。
@@ -490,6 +494,11 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         favorite,
         myday,
         planned,
+        project_index: projects
+            .iter()
+            .enumerate()
+            .map(|(index, project)| (project.id, index))
+            .collect(),
         projects,
         archived_projects,
         labels,
@@ -1035,6 +1044,49 @@ pub async fn create_subtask(pool: &SqlitePool, task_id: i64, title: String) -> R
     .map_err(|e| e.to_string())
 }
 
+/// 在指定父级子任务下新建（同任务内多层嵌套；环与跨任务由 core 校验）。
+pub async fn create_subtask_under(
+    pool: &SqlitePool,
+    task_id: i64,
+    title: String,
+    parent_uuid: Option<String>,
+) -> Result<(), String> {
+    business_api::create_todo_subtask(
+        pool,
+        &orbit_core::models::business::TodoSubtaskCreateInput {
+            task_id,
+            title,
+            position: None,
+            parent_uuid,
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// 子任务改挂父级：Some(None) 提到顶层、Some(Some(uuid)) 挂父下。
+pub async fn set_subtask_parent(
+    pool: &SqlitePool,
+    id: i64,
+    parent_uuid: Option<String>,
+) -> Result<(), String> {
+    business_api::update_todo_subtask(
+        pool,
+        id,
+        &orbit_core::models::business::TodoSubtaskUpdateInput {
+            title: None,
+            done: None,
+            done_at: None,
+            position: None,
+            parent_uuid: Some(parent_uuid),
+        },
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 pub async fn toggle_subtask(pool: &SqlitePool, id: i64, done: bool) -> Result<(), String> {
     // core 统一入口：更新子任务并重算父任务 percent_done（壳层不复制该规则）。
     orbit_core::api::todo_api::toggle_todo_subtask_done(pool, id, done)
@@ -1558,6 +1610,18 @@ pub async fn purge_task(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 按 id 批量彻底删除（撤销窗口结束后的延迟提交；单事务语义由 core 逐条维护）。
+pub async fn purge_ids(pool: &SqlitePool, ids: Vec<i64>) -> Result<u64, String> {
+    let mut purged = 0u64;
+    for id in ids {
+        orbit_core::api::trash_api::purge_todo_task(pool, id)
+            .await
+            .map_err(|error| error.to_string())?;
+        purged += 1;
+    }
+    Ok(purged)
+}
+
 pub async fn purge_all(pool: &SqlitePool) -> Result<u64, String> {
     orbit_core::api::trash_api::purge_all_trashed_tasks(pool)
         .await
@@ -1570,6 +1634,60 @@ static SYNC_CRYPTO: std::sync::Mutex<
     Option<(PathBuf, orbit_core::sync_crypto::SyncCryptoService)>,
 > = std::sync::Mutex::new(None);
 static SYNC_ENGINE: OnceLock<orbit_core::cloud_sync::engine::SyncEngine> = OnceLock::new();
+
+/// 同步进度快照：单槽覆盖（bounded：进程内只保留最新一条，不累积）。
+static SYNC_PROGRESS: std::sync::Mutex<Option<SyncProgressView>> = std::sync::Mutex::new(None);
+
+/// 标题栏同步徽标读取的进度视图（文案/百分比/是否进行中）。
+#[derive(Clone, Debug)]
+pub struct SyncProgressView {
+    pub text: String,
+    pub percent: u32,
+    pub running: bool,
+}
+
+/// 把 core 的 `SyncProgress` 事件折叠成 UI 单行状态；同步主流程不感知壳层。
+struct RuneProgressSender;
+
+impl orbit_core::cloud_sync::progress::ProgressSender for RuneProgressSender {
+    fn send(&self, progress: orbit_core::cloud_sync::progress::SyncProgress) {
+        use orbit_core::cloud_sync::progress::SyncProgress;
+        let running = !matches!(
+            progress,
+            SyncProgress::Done { .. } | SyncProgress::Error { .. }
+        );
+        let view = SyncProgressView {
+            text: progress.display_text(),
+            percent: progress.percent(),
+            running,
+        };
+        if let Ok(mut slot) = SYNC_PROGRESS.lock() {
+            *slot = Some(view);
+        }
+    }
+}
+
+/// 最近一条同步进度（None = 本轮尚未开始/已清空）。
+pub fn sync_progress() -> Option<SyncProgressView> {
+    SYNC_PROGRESS
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().cloned())
+}
+
+/// 新一轮同步前清空徽标，避免上一轮的「同步完成」短暂残留。
+pub fn reset_sync_progress() {
+    if let Ok(mut slot) = SYNC_PROGRESS.lock() {
+        *slot = None;
+    }
+}
+
+/// 请求取消进行中的同步；无引擎/无进行中任务返回 false。
+pub fn request_sync_cancel() -> bool {
+    SYNC_ENGINE
+        .get()
+        .is_some_and(|engine| engine.request_cancel())
+}
 
 /// 进程内同步加密服务单例（Data Key 内存态必须跨命令存活）。
 ///
@@ -1596,10 +1714,11 @@ pub fn sync_engine(
     if let Some(engine) = SYNC_ENGINE.get() {
         return Ok(engine.clone());
     }
-    let engine = orbit_core::api::cloud_sync_api::create_engine_noop(
+    let engine = orbit_core::api::cloud_sync_api::create_engine(
         pool.clone(),
         sync_crypto(data_dir),
         data_dir,
+        std::sync::Arc::new(RuneProgressSender),
     );
     Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
 }
@@ -2902,6 +3021,46 @@ mod tests {
         assert_eq!(detail.comments.len(), 1);
         assert_eq!(detail.reminders.len(), 1);
         assert_eq!(detail.labels.len(), 1);
+
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 彻底删除的延迟提交：只删指定 id，其余墓碑保留；空列表是 no-op。
+    #[test]
+    fn purge_ids_only_removes_listed_trash_rows() {
+        let dir = unique_dir("purge");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let create = |title: &str| {
+            rt.block_on(business_api::create_todo_task(
+                &pool,
+                &TodoTaskCreateInput {
+                    title: title.to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("task")
+        };
+        let first = create("待彻底删除");
+        let second = create("保留墓碑");
+        rt.block_on(business_api::delete_todo_task(&pool, first.id))
+            .expect("soft delete first");
+        rt.block_on(business_api::delete_todo_task(&pool, second.id))
+            .expect("soft delete second");
+        assert_eq!(rt.block_on(load_trash(&pool)).expect("trash").len(), 2);
+
+        assert_eq!(rt.block_on(purge_ids(&pool, vec![])).expect("noop"), 0);
+        assert_eq!(
+            rt.block_on(purge_ids(&pool, vec![first.id]))
+                .expect("purge"),
+            1
+        );
+        let left = rt.block_on(load_trash(&pool)).expect("trash after");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, second.id);
 
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);

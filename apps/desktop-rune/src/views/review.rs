@@ -14,7 +14,7 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 use super::dialogs::modal_root;
 
@@ -230,7 +230,8 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .max_h(360.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         );
     let card = if let Some(message) = &review.message {
         card.child(
@@ -373,7 +374,8 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(300.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(slots),
+                .child(slots)
+                .scroll_with_bar(p),
         );
         if !plan.unscheduled.is_empty() {
             let mut unscheduled = col().key("plan-unscheduled").w_full();
@@ -644,7 +646,8 @@ pub fn triage_modal(s: &State, p: &Palette) -> El {
                         .w_full()
                         .max_h(260.0)
                         .scroll(rune::ScrollSpec::default())
-                        .child(projects),
+                        .child(projects)
+                        .scroll_with_bar(p),
                 );
                 body = body.child(row().gap(SPACE_MD).child(action(
                     p,

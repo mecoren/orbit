@@ -297,6 +297,24 @@ impl Palette {
         }
     }
 
+    /// 自定义主题强调色覆盖：accent/selection/on_accent 三者同源重算，
+    /// 其余层级色仍取 Argus 亮暗基线（R13 自定义主题）。
+    pub fn with_accent(mut self, accent: Option<u32>) -> Self {
+        if let Some(hex) = accent {
+            self.accent = rgb(hex);
+            self.selection = rgb(hex);
+            let luminance = 0.2126 * srgb_decode(channel(hex, 16))
+                + 0.7152 * srgb_decode(channel(hex, 8))
+                + 0.0722 * srgb_decode(channel(hex, 0));
+            self.on_accent = if luminance > 0.45 {
+                rgb(0x1b1c22)
+            } else {
+                rgb(0xffffff)
+            };
+        }
+        self
+    }
+
     /// 控件面上的强调选中底：`mix(control, accent, .15)`。
     pub fn accent_on_control(&self) -> Color {
         mix(self.control, self.accent, 0.15)
@@ -354,8 +372,17 @@ impl Palette {
 /// 用 Orbit/Argus 令牌覆盖 `Kit::neutral` 的语义色，供 rune-kit 输入框/浮层使用。
 ///
 /// 只覆写组件真正读取的字段；`Kit` 的阴影/动效沿用 Rune 的解析弹簧（R9）。
-pub fn build_kit(dark: bool) -> rune_kit::Kit {
-    let p = Palette::of(dark);
+/// `#RRGGBB` / `RRGGBB` → `0xRRGGBB`（自定义主题配色解析）。
+pub fn parse_hex_u32(hex: &str) -> Option<u32> {
+    let raw = hex.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(raw, 16).ok()
+}
+
+pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
+    let p = Palette::of(dark).with_accent(accent);
     let mut k = rune_kit::Kit::neutral(dark);
     let card = p.card();
     k.c.page = p.background;
@@ -426,6 +453,16 @@ pub fn build_kit(dark: bool) -> rune_kit::Kit {
         lg: 8.0,
         xl: 10.0,
     };
+    // 输入框按 Argus Boxed 字段面：32 高、px10、4 圆角（kit 默认 28/px8/r8，
+    // 与设置页外层框叠加会成双重框；R13 收口为单一 32 高字段面）。
+    k.metrics.field = Some(rune_kit::FieldMetrics {
+        height: 32.0,
+        large_height: 32.0,
+        padding_x: 10.0,
+        radius: 4.0,
+        focus_width: 1.0,
+        focus_offset: -1.0,
+    });
     // 应用内菜单行：Argus `.menu-item` 30 高、4 圆角（库默认 28 / sm）。
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
         height: 30.0,
@@ -439,4 +476,29 @@ pub fn build_kit(dark: bool) -> rune_kit::Kit {
     k.elevation.md.clear();
     k.c.std_border = p.stroke_strong;
     k
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 自定义强调色覆盖 accent/selection/on_accent，且解析容错。
+    #[test]
+    fn custom_accent_overrides_palette() {
+        assert_eq!(parse_hex_u32("#3b82f6"), Some(0x3b82f6));
+        assert_eq!(parse_hex_u32("3b82f6"), Some(0x3b82f6));
+        assert_eq!(parse_hex_u32("#fff"), None);
+        let p = Palette::of(true).with_accent(Some(0x3b82f6));
+        assert_eq!(p.accent, rgb(0x3b82f6));
+        assert_eq!(p.selection, rgb(0x3b82f6));
+        // 亮色强调色配深字，深色强调色配白字。
+        assert_eq!(
+            Palette::of(true).with_accent(Some(0xf5d90a)).on_accent,
+            rgb(0x1b1c22)
+        );
+        assert_eq!(
+            Palette::of(true).with_accent(Some(0x1d4ed8)).on_accent,
+            rgb(0xffffff)
+        );
+    }
 }

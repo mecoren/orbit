@@ -128,10 +128,10 @@ fn init_logging() {
     }
 }
 
-/// 全局热键处理：唤起主窗并聚焦快速添加输入框。
-fn focus_quick_add(_s: &mut State, tx: &mut rune::Tx) {
+/// 全局热键处理：唤起主窗；列表视图聚焦快加框，其余视图开新建抽屉。
+fn focus_quick_add(s: &mut State, tx: &mut rune::Tx) {
     orbit_rune::focus_main_window();
-    tx.focus("quick-add-input", false);
+    s.open_quick_add(tx);
     tx.request_poll();
 }
 

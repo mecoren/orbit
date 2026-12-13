@@ -1,0 +1,110 @@
+package cn.wait.orbit.cmp.core.time
+
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.Month
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/**
+ * 本地时区日期工具。
+ *
+ * kotlinx-datetime 0.8 起 epochDay 为 Long、Month/DayOfWeek 不再暴露
+ * number/isoDayNumber；这里统一收口成 Int epochDay 与 1 基序号扩展，
+ * 全项目按本地日界分桶（不用 UTC 毫秒天）。
+ */
+fun todayLocal(): LocalDate = Clock.System.now()
+    .toLocalDateTime(TimeZone.currentSystemDefault())
+    .date
+
+fun nowLocalDateTime(): LocalDateTime = Clock.System.now()
+    .toLocalDateTime(TimeZone.currentSystemDefault())
+
+fun dateFromEpochDay(day: Int): LocalDate = LocalDate.fromEpochDays(day.toLong())
+
+fun LocalDate.epochDay(): Int = toEpochDays().toInt()
+
+/** 月份 1..12（kotlinx 0.8 移除了 Month.number）。 */
+val Month.number: Int get() = ordinal + 1
+
+/** 周一=1 … 周日=7（kotlinx 0.8 移除了 DayOfWeek.isoDayNumber）。 */
+val DayOfWeek.isoDayNumber: Int get() = ordinal + 1
+
+val LocalDate.monthNumber: Int get() = month.number
+
+/** 「12月13日」；跨年场景由调用方决定是否带年份。 */
+fun LocalDate.monthDayText(): String = "${month.number}月${day}日"
+
+fun LocalDate.fullDateText(): String = "${year}年${month.number}月${day}日"
+
+fun LocalDate.weekdayText(): String = when (dayOfWeek.isoDayNumber) {
+    1 -> "周一"
+    2 -> "周二"
+    3 -> "周三"
+    4 -> "周四"
+    5 -> "周五"
+    6 -> "周六"
+    else -> "周日"
+}
+
+fun LocalDate.weekdayShort(): String = weekdayText().removePrefix("周")
+
+/** 相对日期文案（对齐 Flutter formatDueShort 的口语化口径）。 */
+fun LocalDate.relativeText(today: LocalDate = todayLocal()): String {
+    val diff = epochDay() - today.epochDay()
+    return when (diff) {
+        0 -> "今天"
+        1 -> "明天"
+        2 -> "后天"
+        -1 -> "昨天"
+        -2 -> "前天"
+        else -> if (year == today.year) {
+            if (diff in 3..6) weekdayText() else monthDayText()
+        } else {
+            "${year}年${monthDayText()}"
+        }
+    }
+}
+
+/** 截止文案：今天/明天+时刻；逾期日期保持绝对日期不显示「昨天」以免误导。 */
+fun dueDateText(epochDay: Int?, dueTime: Int?, today: LocalDate = todayLocal()): String? {
+    if (epochDay == null) return null
+    val date = dateFromEpochDay(epochDay)
+    val base = if (epochDay < today.epochDay()) date.monthDayText() else date.relativeText(today)
+    return if (dueTime != null) "$base ${formatMinutes(dueTime)}" else base
+}
+
+fun formatMinutes(minutes: Int): String {
+    val h = minutes / 60
+    val m = minutes % 60
+    return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
+}
+
+/** 提醒时间戳 → 本地「M月d日 HH:mm」。 */
+fun formatReminderAt(epochMillis: Long): String {
+    val dt = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+    val h = dt.hour.toString().padStart(2, '0')
+    val m = dt.minute.toString().padStart(2, '0')
+    return "${dt.month.number}月${dt.day}日 $h:$m"
+}
+
+fun daysInMonth(year: Int, month: Int): Int {
+    val first = LocalDate(year, month, 1)
+    return if (month == 12) 31 else (LocalDate(year, month + 1, 1).epochDay() - first.epochDay())
+}
+
+/** 月历首格偏移（周一为 0）。 */
+fun firstDayOffsetOfMonth(year: Int, month: Int): Int {
+    return LocalDate(year, month, 1).dayOfWeek.isoDayNumber - 1
+}
+
+fun monthTitle(year: Int, month: Int): String = "${year}年${month}月"
+
+fun LocalDate.startOfWeek(): LocalDate {
+    val offset = dayOfWeek.isoDayNumber - 1
+    return LocalDate.fromEpochDays((toEpochDays() - offset).toLong())
+}

@@ -122,7 +122,6 @@ const TAURI_ONLY = new Map([
   ["cloud_sync_api::push_only", "Rune 手动/自动/启动同步统一走 sync_now"],
   ["cloud_sync_api::pull_then_push", "同上"],
   ["cloud_sync_api::force_sync", "同上"],
-  ["cloud_sync_api::create_engine", "Rune 连接测试用 create_engine_noop，真实引擎由 service 装配"],
   ["cloud_sync_api::get_state", "Rune 同步状态在 State 内（进度/取消/结果），无 IPC 查询"],
   ["cloud_sync_api::state_to_json", "Tauri 事件 payload 序列化；Rune 无 IPC 层"],
   ["cloud_sync_api::result_to_json", "同上"],
@@ -147,7 +146,6 @@ const TAURI_ONLY = new Map([
  */
 const RUNE_ONLY = new Map([
   ["business_api::find_todo_task_label", "Rune 标签筛选按 (task,label) 查关系，Tauri 由前端传 id"],
-  ["cloud_sync_api::create_engine_noop", "Rune 连接测试不建真实引擎（Tauri 走 create_engine）"],
   ["full_sync_backup_api::engine_config_from_record", "Rune 同步/备份服务装配内部使用"],
   ["full_sync_backup_api::list_backups", "Rune 备份页直接列本地备份（Tauri 走 full_sync_cmd 另一入口）"],
   ["full_sync_backup_api::peek_backup_preview_from_path", "Rune 恢复前预览（Tauri 同能力在 full_sync_cmd）"],

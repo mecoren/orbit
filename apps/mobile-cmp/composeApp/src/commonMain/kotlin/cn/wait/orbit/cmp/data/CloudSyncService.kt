@@ -1,0 +1,157 @@
+package cn.wait.orbit.cmp.data
+
+import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
+import cn.wait.orbit.cmp.core.crypto.b64
+import cn.wait.orbit.cmp.data.model.OrbitData
+import cn.wait.orbit.cmp.data.model.SyncConfig
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.contentType
+import kotlin.time.Clock
+import kotlinx.serialization.json.Json
+
+/**
+ * WebDAV 云同步（端到端加密）。
+ *
+ * 协议：单个文件 `orbit/orbit-sync.enc`，内容为
+ * AES-256-GCM(PBKDF2(同步口令, 固定域盐, 210k), 全量 JSON)。
+ * 同步 = 先按 uuid 合并远端（较新 updatedAt 胜出），再整体上传；
+ * 删除墓碑随 JSON 一起同步。S3/OSS 与冲突记录未在本端实现（见 PARITY）。
+ */
+class CloudSyncService(private val repo: OrbitRepository) {
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private fun syncKey(password: String): ByteArray =
+        OrbitCrypto.deriveKey(password, SYNC_SALT, OrbitCrypto.SYNC_ITERATIONS)
+
+    private fun remoteUrl(config: SyncConfig): String =
+        config.serverUrl.trimEnd('/') + "/" + config.remotePath.trimStart('/')
+
+    private fun authHeader(config: SyncConfig): String =
+        "Basic " + "${config.username}:${config.password}".encodeToByteArray().b64()
+
+    private suspend fun HttpClient.requestWithAuth(config: SyncConfig, method: HttpMethod, url: String) =
+        request(url) {
+            this.method = method
+            header(HttpHeaders.Authorization, authHeader(config))
+        }
+
+    /** 只读探针：401/403 认证失败；404 表示可达但远端还没有数据。 */
+    suspend fun testConnection(config: SyncConfig): String {
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            val response = client.requestWithAuth(config, HttpMethod.Get, remoteUrl(config))
+            return when (response.status.value) {
+                200, 207 -> "连接成功 · 远端已有同步数据"
+                404 -> "连接成功 · 远端尚无同步数据"
+                401, 403 -> error("认证失败（用户名或密码错误）")
+                else -> error("连接失败：HTTP ${response.status.value}")
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    suspend fun sync(config: SyncConfig): String {
+        val key = syncKey(config.syncPassword)
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            ensureCollections(client, config)
+            val remote = download(client, config, key)
+            val merged = if (remote != null) {
+                val remoteData = json.decodeFromString(OrbitData.serializer(), remote)
+                repo.mergeFromRemote(remoteData)
+                "已合并远端数据"
+            } else {
+                "远端无数据，已创建"
+            }
+            upload(client, config, key)
+            val now = Clock.System.now().toEpochMilliseconds()
+            repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
+            return "$merged · 上传 ${repo.data.tasks.size} 项任务"
+        } catch (e: Throwable) {
+            repo.updateSettings { it.copy(syncConfig = config.copy(lastError = e.message ?: "同步失败")) }
+            throw e
+        } finally {
+            client.close()
+        }
+    }
+
+    suspend fun pushOnly(config: SyncConfig): String {
+        val key = syncKey(config.syncPassword)
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            ensureCollections(client, config)
+            upload(client, config, key)
+            val now = Clock.System.now().toEpochMilliseconds()
+            repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
+            return "已上传 ${repo.data.tasks.size} 项任务"
+        } finally {
+            client.close()
+        }
+    }
+
+    suspend fun pullOnly(config: SyncConfig): String {
+        val key = syncKey(config.syncPassword)
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            val remote = download(client, config, key) ?: return "远端没有同步数据"
+            repo.mergeFromRemote(json.decodeFromString(OrbitData.serializer(), remote))
+            val now = Clock.System.now().toEpochMilliseconds()
+            repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
+            return "已拉取并合并远端数据"
+        } finally {
+            client.close()
+        }
+    }
+
+    private suspend fun ensureCollections(client: HttpClient, config: SyncConfig) {
+        // 逐级 MKCOL；已存在（405/301/409）或不支持 MKCOL 都不拦，PUT 时再报真实错误。
+        val segments = config.remotePath.trim('/').split('/').dropLast(1)
+        var base = config.serverUrl.trimEnd('/')
+        segments.forEach { segment ->
+            base += "/$segment"
+            client.requestWithAuth(config, MKCOL, base)
+        }
+    }
+
+    private suspend fun download(client: HttpClient, config: SyncConfig, key: ByteArray): String? {
+        val response = client.requestWithAuth(config, HttpMethod.Get, remoteUrl(config))
+        return when (response.status.value) {
+            200 -> {
+                val bytes = response.bodyAsBytes()
+                kotlin.runCatching { OrbitCrypto.decrypt(key, bytes).decodeToString() }
+                    .getOrElse { error("同步口令错误或远端文件损坏") }
+            }
+            404 -> null
+            401, 403 -> error("认证失败（用户名或密码错误）")
+            else -> error("下载失败：HTTP ${response.status.value}")
+        }
+    }
+
+    private suspend fun upload(client: HttpClient, config: SyncConfig, key: ByteArray) {
+        val plain = repo.exportJson().encodeToByteArray()
+        val cipher = OrbitCrypto.encrypt(key, plain)
+        val response = client.request(remoteUrl(config)) {
+            method = HttpMethod.Put
+            header(HttpHeaders.Authorization, authHeader(config))
+            contentType(ContentType.Application.OctetStream)
+            setBody(cipher)
+        }
+        if (response.status.value !in 200..299 && response.status.value != 204) {
+            error("上传失败：HTTP ${response.status.value}")
+        }
+    }
+
+    companion object {
+        private val MKCOL = HttpMethod("MKCOL")
+        private val SYNC_SALT = "orbit-sync-v1".encodeToByteArray()
+    }
+}

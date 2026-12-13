@@ -12,8 +12,8 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets;
 use crate::ui::widgets::NONE;
+use crate::ui::widgets::{self, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let Some(snapshot) = &s.snapshot else {
@@ -33,11 +33,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     let overview = stats.map(|data| &data.overview);
     let streak = stats.map(|data| &data.streak);
 
-    let overdue = snapshot
-        .tasks
-        .iter()
-        .filter(|t| t.done == 0 && t.due_date.is_some_and(|d| d < today_end))
-        .count() as i64;
+    let overdue = s.overdue_count(today_end);
     let total = overview.map(|o| o.total).unwrap_or(snapshot.all);
     let done = overview.map(|o| o.done).unwrap_or(snapshot.done);
     let rate = if total == 0 {
@@ -253,33 +249,30 @@ pub fn render(s: &State, p: &Palette) -> El {
             );
         }
     } else {
-        let max_project = snapshot
-            .projects
-            .iter()
-            .map(|proj| {
-                snapshot
-                    .tasks
-                    .iter()
-                    .filter(|t| t.project_id == Some(proj.id))
-                    .count()
-            })
+        // 兜底聚合一次扫描：项目 id → (总数, 已完成)，不再 P×n 三遍。
+        let mut totals: std::collections::HashMap<i64, (i64, i64)> =
+            std::collections::HashMap::new();
+        for task in &snapshot.tasks {
+            let Some(project_id) = task.project_id else {
+                continue;
+            };
+            let entry = totals.entry(project_id).or_insert((0, 0));
+            entry.0 += 1;
+            if task.done != 0 {
+                entry.1 += 1;
+            }
+        }
+        let max_project = totals
+            .values()
+            .map(|(total, _)| *total)
             .max()
             .unwrap_or(1)
             .max(1);
         for (i, proj) in snapshot.projects.iter().enumerate() {
-            let total = snapshot
-                .tasks
-                .iter()
-                .filter(|t| t.project_id == Some(proj.id))
-                .count();
+            let (total, done) = totals.get(&proj.id).copied().unwrap_or((0, 0));
             if total == 0 {
                 continue;
             }
-            let done = snapshot
-                .tasks
-                .iter()
-                .filter(|t| t.project_id == Some(proj.id) && t.done != 0)
-                .count();
             let done_ratio = done as f32 / max_project as f32;
             let open_ratio = (total - done) as f32 / max_project as f32;
             let rest_ratio = 1.0 - (total as f32 / max_project as f32);
@@ -323,8 +316,19 @@ pub fn render(s: &State, p: &Palette) -> El {
         }
     }
 
-    // 优先级分布：core by_priority（未完成数）。
+    // 优先级分布：core by_priority（未完成数）；聚合未到时一次扫描兜底。
     let mut priority_rows = col().key("stats-priority").w_full().gap(SPACE_SM);
+    let fallback_priority = if stats.is_none() {
+        let mut counts = [0i64; 6];
+        for task in &snapshot.tasks {
+            if task.done == 0 && (1..=5).contains(&task.priority) {
+                counts[task.priority as usize] += 1;
+            }
+        }
+        Some(counts)
+    } else {
+        None
+    };
     let priority_counts: Vec<(i32, i64)> = (1..=5)
         .map(|prio| {
             let count = stats
@@ -334,13 +338,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .find(|row| row.priority == prio as i64)
                 })
                 .map(|row| row.pending_count)
-                .unwrap_or_else(|| {
-                    snapshot
-                        .tasks
-                        .iter()
-                        .filter(|t| t.done == 0 && t.priority == prio)
-                        .count() as i64
-                });
+                .or_else(|| fallback_priority.map(|counts| counts[prio as usize]))
+                .unwrap_or(0);
             (prio, count)
         })
         .collect();
@@ -379,6 +378,62 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .radius(3.0)
                         .clip_rounded(3.0)
                         .child(el().grow(ratio.max(0.002)).h_full().fill(color))
+                        .child(el().grow(1.0 - ratio).h_full().fill(NONE)),
+                )
+                .child(
+                    text(count.to_string())
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .w(34.0),
+                ),
+        );
+    }
+
+    // 星期分布：core `by_weekday`（周一..周日，已完成计数）；首帧回退按快照
+    // done_at 桶一次并按行表代际缓存，避免 50k 行逐帧重扫。
+    let weekday_counts: [i64; 7] = if let Some(data) = stats {
+        let mut counts = [0i64; 7];
+        for dist in &data.by_weekday {
+            if (0..7).contains(&dist.weekday) {
+                counts[dist.weekday as usize] = dist.done_count;
+            }
+        }
+        counts
+    } else {
+        let stale = s.stats_weekday_cache.borrow().0 != s.rows_gen;
+        if stale {
+            let counts =
+                logic::weekday_counts(snapshot.tasks.iter().filter_map(|task| task.done_at));
+            *s.stats_weekday_cache.borrow_mut() = (s.rows_gen, counts);
+            counts
+        } else {
+            s.stats_weekday_cache.borrow().1
+        }
+    };
+    let weekday_max = weekday_counts.iter().copied().max().unwrap_or(0).max(1);
+    let mut weekday_rows = col().key("stats-weekday").w_full().gap(SPACE_SM);
+    for (index, count) in weekday_counts.iter().enumerate() {
+        let ratio = *count as f32 / weekday_max as f32;
+        weekday_rows = weekday_rows.child(
+            row()
+                .key(format!("stats-weekday-{index}"))
+                .w_full()
+                .h(22.0)
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text(["周一", "周二", "周三", "周四", "周五", "周六", "周日"][index])
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.muted)
+                        .w(90.0),
+                )
+                .child(
+                    row()
+                        .grow(1.0)
+                        .h(6.0)
+                        .radius(3.0)
+                        .clip_rounded(3.0)
+                        .child(el().grow(ratio.max(0.002)).h_full().fill(p.accent))
                         .child(el().grow(1.0 - ratio).h_full().fill(NONE)),
                 )
                 .child(
@@ -534,7 +589,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                 col().w_full().gap(SPACE_MD).child(year_row).child(heat),
             ))
             .child(section_card(p, "优先级分布", priority_rows))
-            .child(section_card(p, "项目分布", project_rows)),
+            .child(section_card(p, "项目分布", project_rows))
+            .child(section_card(p, "星期分布（已完成）", weekday_rows)),
     )
 }
 
@@ -571,7 +627,8 @@ fn page(p: &Palette, content: El) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .px(SPACE_XXXL)
                 .py(SPACE_XL)
-                .child(content),
+                .child(content)
+                .scroll_with_bar(p),
         )
 }
 

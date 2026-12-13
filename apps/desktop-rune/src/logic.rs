@@ -35,6 +35,7 @@ pub struct TaskRef {
     pub duration_minutes: Option<i64>,
     pub status: std::sync::Arc<str>,
     pub created_at: i64,
+    pub updated_at: i64,
     pub percent_done: f64,
     pub repeat_mode: i32,
     /// 是否有描述（避免为行内图标克隆整段文本）。
@@ -60,6 +61,7 @@ impl TaskRef {
             duration_minutes: task.duration_minutes,
             status: std::sync::Arc::from(task.status.as_str()),
             created_at: task.created_at,
+            updated_at: task.updated_at,
             percent_done: task.percent_done,
             repeat_mode: task.repeat_mode,
             has_description: task
@@ -513,6 +515,18 @@ pub fn next_monday_due() -> i64 {
     let weekday = Local::now().date_naive().weekday().num_days_from_monday() as i64;
     let offset = 7 - weekday;
     due_at_local(offset, 18)
+}
+
+/// 批量改期：把截止时刻挪到目标日，保留原时刻；零点/无截止按 18:00 归一口径。
+///
+/// 与 Tauri `batchDuePresetDate` + `rescheduleDue` 同语义：`target_zero` 为目标日
+/// 本地零点，返回值为目标日的毫秒时间戳。
+pub fn due_on_day(current: Option<i64>, target_zero: i64) -> i64 {
+    let time_of_day = current
+        .map(|due| due - day_start(due))
+        .filter(|offset| *offset > 0)
+        .unwrap_or(18 * 3_600_000);
+    target_zero + time_of_day
 }
 
 pub fn now_ms() -> i64 {
@@ -1084,6 +1098,139 @@ pub fn apply_collapsed(rows: &[ListRow], collapsed: &HashSet<String>) -> Vec<Lis
     out
 }
 
+/// 按完成时间桶出「周一..周日」7 档计数（本地时区口径，与 core `by_weekday` 同序）。
+/// 首帧回退用：快照里没有预聚合时避免逐 frame 重扫 50k 行。
+pub fn weekday_counts<I: IntoIterator<Item = i64>>(done_at_ms: I) -> [i64; 7] {
+    let mut counts = [0i64; 7];
+    for done_at in done_at_ms {
+        if done_at <= 0 {
+            continue;
+        }
+        let weekday = chrono::Local
+            .timestamp_millis_opt(done_at)
+            .single()
+            .map(|dt| dt.weekday().num_days_from_monday() as usize)
+            .unwrap_or(0);
+        counts[weekday.min(6)] += 1;
+    }
+    counts
+}
+
+/// 命令面板「最近任务」：过滤软删 / 空标题，按 `updated_at` 降序取前 N
+/// （与 Tauri `command-palette.tsx` 同口径：updated_at desc, slice 5）。
+pub fn recent_tasks(
+    tasks: &[orbit_core::models::business::TodoTaskListItem],
+    limit: usize,
+) -> Vec<(i64, String)> {
+    let mut rows: Vec<(i64, i64, &str)> = tasks
+        .iter()
+        .filter(|task| task.is_deleted == 0 && !task.title.trim().is_empty())
+        .map(|task| (task.id, task.updated_at, task.title.as_str()))
+        .collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    rows.into_iter()
+        .take(limit)
+        .map(|(id, _, title)| (id, title.to_string()))
+        .collect()
+}
+
+/// 项目父级候选：排除自身与全部后代（防成环），显示名带祖先路径
+/// （"父 / 子"）避免同名歧义；与 Tauri `parentFolderCandidates` +
+/// `buildFolderPathLabels` 同口径。孤儿父 uuid 按顶层处理，顺序沿用输入。
+pub fn parent_folder_candidates(
+    projects: &[orbit_core::models::business::TodoProject],
+    self_uuid: Option<&str>,
+) -> Vec<(String, String)> {
+    use std::collections::{HashMap, HashSet};
+
+    fn parent_of(project: &orbit_core::models::business::TodoProject) -> Option<&str> {
+        project
+            .parent_uuid
+            .as_deref()
+            .filter(|uuid| !uuid.is_empty())
+    }
+
+    let uuids: HashSet<&str> = projects
+        .iter()
+        .map(|project| project.uuid.as_str())
+        .collect();
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for project in projects {
+        if let Some(parent) = parent_of(project).filter(|uuid| uuids.contains(uuid)) {
+            children
+                .entry(parent)
+                .or_default()
+                .push(project.uuid.as_str());
+        }
+    }
+
+    let mut excluded: HashSet<&str> = HashSet::new();
+    if let Some(root) = self_uuid {
+        let mut stack = vec![root];
+        while let Some(uuid) = stack.pop() {
+            if !excluded.insert(uuid) {
+                continue;
+            }
+            if let Some(kids) = children.get(uuid) {
+                stack.extend(kids.iter().copied());
+            }
+        }
+    }
+
+    // 路径标签：从顶层做起 DFS；已访问集合同时兜底存量数据成环。
+    let titles: HashMap<&str, &str> = projects
+        .iter()
+        .map(|project| (project.uuid.as_str(), project.title.as_str()))
+        .collect();
+    let mut labels: HashMap<&str, String> = HashMap::new();
+    let mut visited: HashSet<&str> = HashSet::new();
+    let roots: Vec<&str> = projects
+        .iter()
+        .filter(|project| {
+            parent_of(project)
+                .filter(|uuid| uuids.contains(uuid))
+                .is_none()
+        })
+        .map(|project| project.uuid.as_str())
+        .collect();
+    let mut stack: Vec<(&str, String)> = roots
+        .iter()
+        .rev()
+        .map(|uuid| (*uuid, String::new()))
+        .collect();
+    while let Some((uuid, prefix)) = stack.pop() {
+        if !visited.insert(uuid) {
+            continue;
+        }
+        let Some(title) = titles.get(uuid) else {
+            continue;
+        };
+        let label = if prefix.is_empty() {
+            (*title).to_string()
+        } else {
+            format!("{prefix} / {title}")
+        };
+        labels.insert(uuid, label.clone());
+        if let Some(kids) = children.get(uuid) {
+            for kid in kids.iter().rev() {
+                stack.push((kid, label.clone()));
+            }
+        }
+    }
+
+    projects
+        .iter()
+        .filter(|project| !excluded.contains(project.uuid.as_str()))
+        .map(|project| {
+            let label = labels
+                .get(project.uuid.as_str())
+                .cloned()
+                .unwrap_or_else(|| project.title.clone());
+            (project.uuid.clone(), label)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1106,6 +1253,7 @@ mod tests {
             duration_minutes: None,
             status: "pending".into(),
             created_at: 0,
+            updated_at: 0,
             percent_done: 0.0,
             repeat_mode: 0,
             has_description: false,
@@ -2238,6 +2386,7 @@ mod r9_logic_tests {
             duration_minutes: None,
             status: std::sync::Arc::from(status),
             created_at: 0,
+            updated_at: 0,
             percent_done: 0.0,
             repeat_mode: 0,
             has_description: false,
@@ -2338,5 +2487,135 @@ mod r9_logic_tests {
         assert_eq!(parse_capacity_budget("abc"), None);
         assert_eq!(parse_capacity_budget("480"), Some(480));
         assert_eq!(parse_capacity_budget(" 9999 "), Some(1440));
+    }
+
+    fn folder_project(
+        id: i64,
+        uuid: &str,
+        title: &str,
+        parent: Option<&str>,
+    ) -> orbit_core::models::business::TodoProject {
+        orbit_core::models::business::TodoProject {
+            id,
+            uuid: uuid.to_string(),
+            title: title.to_string(),
+            description: None,
+            hex_color: "#3B82F6".to_string(),
+            sort_order: id as f64,
+            parent_uuid: parent.map(str::to_string),
+            review_interval_days: None,
+            review_last_at: None,
+            review_snooze_until: None,
+            is_archived: 0,
+            is_deleted: 0,
+            created_at: 0,
+            updated_at: 0,
+            deleted_at: None,
+            version: 1,
+        }
+    }
+
+    /// 上级候选：编辑 A 时排除 A 与其孙辈；路径标签带祖先；孤儿按顶层。
+    #[test]
+    fn parent_candidates_exclude_self_and_descendants() {
+        let projects = vec![
+            folder_project(1, "a", "工作", None),
+            folder_project(2, "b", "项目", Some("a")),
+            folder_project(3, "c", "子项", Some("b")),
+            folder_project(4, "d", "生活", None),
+            folder_project(5, "e", "孤儿", Some("missing")),
+        ];
+        let edit_a = parent_folder_candidates(&projects, Some("a"));
+        let uuids: Vec<&str> = edit_a.iter().map(|(uuid, _)| uuid.as_str()).collect();
+        assert_eq!(uuids, ["d", "e"]);
+        assert_eq!(edit_a[0].1, "生活");
+        assert_eq!(edit_a[1].1, "孤儿");
+
+        let new_project = parent_folder_candidates(&projects, None);
+        assert_eq!(new_project.len(), 5);
+        assert_eq!(new_project[1].1, "工作 / 项目");
+        assert_eq!(new_project[2].1, "工作 / 项目 / 子项");
+    }
+
+    /// 存量环不应死循环：环内节点退回标题作标签，候选照常返回。
+    #[test]
+    fn parent_candidates_survive_existing_cycle() {
+        let projects = vec![
+            folder_project(1, "a", "A", Some("b")),
+            folder_project(2, "b", "B", Some("a")),
+        ];
+        let candidates = parent_folder_candidates(&projects, Some("a"));
+        // A 与 B 互为祖先/后代，全部排除（不允许把环接得更深）。
+        assert!(candidates.is_empty());
+    }
+
+    fn recent_item(id: i64, title: &str, updated_at: i64, deleted: i32) -> TodoTaskListItem {
+        let mut row = item(0, None, None, None);
+        row.id = id;
+        row.title = title.to_string();
+        row.updated_at = updated_at;
+        row.is_deleted = deleted;
+        row
+    }
+
+    /// 星期分布：本地时区周一..周日七档；0 / 负值（未完成）跳过。
+    #[test]
+    fn weekday_counts_buckets_local_weekdays() {
+        let monday = chrono::Local
+            .with_ymd_and_hms(2024, 1, 1, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let sunday = chrono::Local
+            .with_ymd_and_hms(2024, 1, 7, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let next_monday = chrono::Local
+            .with_ymd_and_hms(2024, 1, 8, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(
+            weekday_counts([monday, sunday, next_monday, 0, -1]),
+            [2, 0, 0, 0, 0, 0, 1]
+        );
+    }
+
+    /// 最近任务：过滤软删/空标题，updated_at 降序；同刻按 id 升序保证稳定。
+    #[test]
+    fn recent_tasks_filter_sort_and_limit() {
+        let tasks = vec![
+            recent_item(1, "旧", 100, 0),
+            recent_item(2, "新", 300, 0),
+            recent_item(3, "已删", 999, 1),
+            recent_item(4, "   ", 500, 0),
+            recent_item(5, "并列", 100, 0),
+        ];
+        let all = recent_tasks(&tasks, 5);
+        assert_eq!(
+            all,
+            vec![
+                (2, "新".to_string()),
+                (1, "旧".to_string()),
+                (5, "并列".to_string())
+            ]
+        );
+        assert_eq!(recent_tasks(&tasks, 1), vec![(2, "新".to_string())]);
+    }
+
+    /// 批量改期：保留原时刻；零点/无截止归 18:00。
+    #[test]
+    fn due_on_day_keeps_time_or_normalizes() {
+        use chrono::TimeZone;
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 14, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let nine = 9 * 3_600_000;
+        let eighteen = 18 * 3_600_000;
+        assert_eq!(due_on_day(Some(day + nine), day), day + nine);
+        assert_eq!(
+            due_on_day(Some(day), day + 86_400_000),
+            day + 86_400_000 + eighteen
+        );
+        assert_eq!(due_on_day(None, day), day + eighteen);
     }
 }

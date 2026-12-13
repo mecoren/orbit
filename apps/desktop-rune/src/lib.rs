@@ -1714,4 +1714,51 @@ mod tests {
             _ => panic!("栈内类型错误"),
         }
     }
+
+    /// 命令面板：最近任务排在全部命令之后；查询同时过滤命令与最近任务。
+    #[test]
+    fn palette_appends_recent_tasks_after_commands() {
+        let mut state = State::default();
+        state.palette_recent = vec![(7, "跑步".to_string()), (9, "读书".to_string())];
+        state.palette_query = rune::TextEdit::new("跑");
+        let rows = state.palette_rows();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], crate::state::PaletteHit::Recent(7)));
+
+        state.palette_query = rune::TextEdit::new("");
+        let rows = state.palette_rows();
+        assert_eq!(rows.len(), crate::state::COMMANDS.len() + 2);
+        assert!(matches!(
+            rows[crate::state::COMMANDS.len()],
+            crate::state::PaletteHit::Recent(7)
+        ));
+    }
+
+    /// 彻底删除到期：只认当前代次；撤销/新一笔产生的旧定时器直接丢弃。
+    #[test]
+    fn purge_deadline_ignores_stale_generation() {
+        let mut state = State::default();
+        state.pending_purge = Some(crate::state::PendingPurge {
+            ids: vec![1],
+            generation: 3,
+        });
+        state.purge_deadline(2);
+        assert!(state.pending_purge.is_some());
+        state.purge_deadline(3);
+        assert!(state.pending_purge.is_none());
+    }
+
+    /// 不可逆操作冷静期：倒计时未满时确认无效（UI 绕过也兜底）。
+    #[test]
+    fn danger_confirm_requires_full_countdown() {
+        let mut state = State::default();
+        state.anim_t = 10.0;
+        state.ask_danger("rekey", "标题", "正文", "确认");
+        state.anim_t = 12.5;
+        state.confirm_danger();
+        assert!(state.danger.is_some(), "倒计时未满不得执行");
+        state.anim_t = 15.0;
+        state.confirm_danger();
+        assert!(state.danger.is_none(), "满 5 秒后应消费确认");
+    }
 }

@@ -32,12 +32,34 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             .grow(1.0)
             .min_h(0.0)
             .center()
+            .gap(SPACE_MD)
             .child(widgets::empty_state(
                 p,
                 &icons::INBOX,
                 "没有符合条件的任务",
                 "用上方输入框快速添加，或点「新建」填写日期、标签等字段。",
             ))
+            .child(
+                el().key("todo-empty-create")
+                    .role("button")
+                    .label("新建任务")
+                    .help("新建任务")
+                    .h(28.0)
+                    .px(SPACE_LG)
+                    .center()
+                    .radius(RADIUS)
+                    .fill(p.accent)
+                    .hover(Color {
+                        a: 0.88,
+                        ..p.accent
+                    })
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create(tx))
+                    .child(
+                        text("新建任务")
+                            .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                            .color(p.on_accent),
+                    ),
+            )
     } else {
         list_body(s, p)
     })
@@ -213,6 +235,9 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
     if !s.multi_mode {
         return None;
     }
+    // 动态标签：全部已完成 → 「未完成」，全部已收藏 → 「取消收藏」（Tauri 列工具条同口径）。
+    let all_done = s.multi_all_done();
+    let all_favorite = s.multi_all_favorite();
     let bar = row()
         .key("batch-bar")
         .w_full()
@@ -231,8 +256,14 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
         .child(batch_button(
             p,
             "batch-complete",
-            "完成",
-            |s: &mut State| s.batch_complete(),
+            if all_done { "未完成" } else { "完成" },
+            move |s: &mut State| {
+                if all_done {
+                    s.batch_uncomplete();
+                } else {
+                    s.batch_complete();
+                }
+            },
         ))
         .child(batch_button(
             p,
@@ -240,11 +271,27 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
             "我的一天",
             |s: &mut State| s.batch_my_day(),
         ))
+        .child(batch_button(
+            p,
+            "batch-favorite",
+            if all_favorite {
+                "取消收藏"
+            } else {
+                "收藏"
+            },
+            move |s: &mut State| s.batch_favorite(!all_favorite),
+        ))
         .child(batch_button_tx(
             p,
             "batch-priority-btn",
             "优先级",
             |s: &mut State, tx: &mut rune::Tx| s.open_batch_priority_menu(tx),
+        ))
+        .child(batch_button_tx(
+            p,
+            "batch-due-btn",
+            "改期",
+            |s: &mut State, tx: &mut rune::Tx| s.open_batch_due_menu(tx),
         ))
         .child(batch_button_tx(
             p,
@@ -596,13 +643,7 @@ fn task_row(s: &State, idx: usize, p: &Palette) -> El {
         );
     }
 
-    let project = task.project.and_then(|pid| {
-        s.snapshot
-            .as_ref()?
-            .projects
-            .iter()
-            .find(|proj| proj.id == pid)
-    });
+    let project = task.project.and_then(|pid| s.project_of(pid));
 
     let mut r = row()
         .key(format!("task-{id}"))

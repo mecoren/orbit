@@ -1,0 +1,183 @@
+package cn.wait.orbit.cmp
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.SeedData
+import cn.wait.orbit.cmp.data.model.OrbitData
+import kotlinx.serialization.json.Json
+import org.junit.Test
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.test.assertTrue
+
+private class UiMemoryStorage : OrbitStorage {
+    private var text: String? = Json.encodeToString(OrbitData.serializer(), SeedData.build())
+
+    override fun read(): String? = text
+    override fun write(text: String) {
+        this.text = text
+    }
+}
+
+/**
+ * 离屏 UI 冒烟：不依赖锁屏桌面也能验证真实 Compose 渲染、底部导航与页面切换。
+ * 截图落 docs/screenshots（gitignore），作为本机视觉证据。
+ */
+@OptIn(ExperimentalTestApi::class)
+class OrbitUiSmokeTest {
+
+    @Test
+    fun rendersAndNavigatesAllModules() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
+        val repo = OrbitRepository(UiMemoryStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+
+        // 今天：页头 + 逾期/今天分段 + 种子任务
+        onAllNodesWithText("今天")[0].assertExists()
+        onAllNodesWithText("逾期")[0].assertExists()
+        onAllNodesWithText("写移动端对齐方案")[0].assertExists()
+        capture("01-today")
+
+        // 清单：页头循迹 + 快捷视图 + 项目
+        onNodeWithText("清单").performClick()
+        waitForIdle()
+        onNodeWithText("循迹").assertExists()
+        onNodeWithText("我的一天").assertExists()
+        onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        onNodeWithText("工作").assertExists()
+        capture("02-sidebar")
+
+        // 日历：月历（页头标题与导航标签同名，用 all 节点）
+        onNodeWithText("日历").performClick()
+        waitForIdle()
+        onAllNodesWithText("日历")[0].assertExists()
+        capture("03-calendar")
+
+        // 更多 → 统计
+        onNodeWithText("更多").performClick()
+        waitForIdle()
+        onNodeWithText("统计").performClick()
+        waitForIdle()
+        onNodeWithText("连续完成").assertExists()
+        onNode(hasScrollAction()).performScrollToNode(hasText("完成热力图"))
+        onNodeWithText("完成热力图").assertExists()
+        capture("04-stats")
+
+        // 更多 → 设置 → 外观
+        onNodeWithText("更多").performClick()
+        waitForIdle()
+        onNodeWithText("设置").performClick()
+        waitForIdle()
+        onNodeWithText("外观").performClick()
+        waitForIdle()
+        onNodeWithText("外观").assertExists()
+        capture("05-appearance")
+
+        // 返回 → 视图 → 打开任务详情
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+        onNodeWithText("视图").performClick()
+        waitForIdle()
+        onNodeWithText("写移动端对齐方案").performClick()
+        waitForIdle()
+        onNodeWithText("任务详情").assertExists()
+        onNodeWithText("子任务").assertExists()
+        capture("06-detail")
+
+        // 从详情返回今天，再左滑完成逾期任务
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+        onNodeWithText("视图").performClick()
+        waitForIdle()
+        val overdueTitle = "回复客户邮件"
+        val overdueBefore = repo.activeTasks.first { it.title == overdueTitle }
+        onNodeWithText(overdueTitle).performTouchInput { swipeLeft() }
+        waitForIdle()
+        assertTrue(repo.task(overdueBefore.id)!!.done, "左滑应完成 $overdueTitle")
+        mainClock.advanceTimeBy(4_000)
+        waitForIdle()
+
+        // 看板 / 表格：清单 → 项目 → 视图切换
+        onNodeWithText("清单").performClick()
+        waitForIdle()
+        onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        onNodeWithText("工作").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("看板").performClick()
+        waitForIdle()
+        onAllNodesWithText("待办")[0].assertExists()
+        capture("08-board")
+        onNodeWithContentDescription("列表选项").performClick()
+        waitForIdle()
+        onNodeWithText("表格").performClick()
+        waitForIdle()
+        onNodeWithText("优先级").assertExists()
+        capture("09-table")
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+
+        // 筛选器空态 + 分诊入口
+        onNode(hasScrollAction()).performScrollToNode(hasText("收件箱分诊"))
+        onNodeWithText("收件箱分诊").performClick()
+        waitForIdle()
+        onNodeWithText("收件箱分诊").assertExists()
+        capture("10-triage")
+        mainClock.advanceTimeBy(4_000)
+        waitForIdle()
+        capture("11-triage-after-toast")
+        onRoot().performTouchInput { click(Offset(28f, 28f)) }
+        waitForIdle()
+        onNode(hasScrollAction()).performScrollToNode(hasText("筛选器"))
+        onNodeWithText("筛选器").performClick()
+        waitForIdle()
+        onNodeWithText("还没有筛选器").assertExists()
+        onRoot().performTouchInput { click(Offset(28f, 28f)) }
+        waitForIdle()
+
+        // 快速添加链路：FAB → NLP（日期/时刻/优先级）→ 创建 → 今天列表可见
+        onNodeWithContentDescription("新建任务").performClick()
+        waitForIdle()
+        onNode(hasSetTextAction()).performTextInput("今天 15:00 P3 开周会")
+        waitForIdle()
+        onNodeWithText("创建任务").performClick()
+        waitForIdle()
+        onNodeWithText("视图").performClick()
+        waitForIdle()
+        onAllNodesWithText("开周会")[0].assertExists()
+        val created = repo.activeTasks.firstOrNull { it.title == "开周会" }
+        assertTrue(created != null && created.priority == 3 && created.dueTime == 15 * 60)
+        capture("07-quick-add")
+    }
+
+    private fun ComposeUiTest.capture(name: String) {
+        val dir = File(System.getProperty("orbit.screenshotDir") ?: "../docs/screenshots")
+        dir.mkdirs()
+        val image = onRoot().captureToImage().toAwtImage()
+        val file = File(dir, "$name.png")
+        ImageIO.write(image, "png", file)
+        assertTrue(file.length() > 10_000, "screenshot too small: ${file.length()} bytes")
+        println("SCREENSHOT_OK ${file.absolutePath} ${file.length()} bytes")
+    }
+}

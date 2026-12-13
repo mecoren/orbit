@@ -35,7 +35,16 @@ pub fn render(s: &State, p: &Palette) -> El {
             },
             move |s: &State, i| trash_row(s, &p_copy, i, retention),
         )
-        .virtual_rows_version(trash_version(s));
+        .virtual_rows_version(trash_version(s))
+        .on_visible_rows(|s: &mut State, range| {
+            let next = (range.start, range.end);
+            if s.trash_visible != next {
+                s.trash_visible = next;
+                s.virtual_thumb_drag.is_none()
+            } else {
+                false
+            }
+        });
 
     let header = row()
         .key("trash-header")
@@ -94,12 +103,83 @@ pub fn render(s: &State, p: &Palette) -> El {
                             "删除的任务会在这里保留 30 天，可随时恢复。",
                         ))
                 } else {
-                    col()
-                        .key("trash-scroll")
+                    let total = s.trash.len();
+                    let (offset, max, viewport, thumb) =
+                        s.virtual_scroll_metrics(2, total, ROW_HEIGHT);
+                    let top = if max > 0.0 {
+                        offset / max * (viewport - thumb)
+                    } else {
+                        0.0
+                    };
+                    let mut body = col()
+                        .key("trash-scroll-wrap")
                         .grow(1.0)
                         .min_h(0.0)
-                        .scroll(rune::ScrollSpec::default())
-                        .child(rows)
+                        .clip_rounded(0.0)
+                        .child(
+                            col()
+                                .key("trash-scroll")
+                                .grow(1.0)
+                                .min_h(0.0)
+                                .scroll(rune::ScrollSpec::default())
+                                .child(rows),
+                        );
+                    // 虚拟列表自绘 4px 拇指（与清单/表格同口径；常显、可拖）。
+                    if max > 0.0 {
+                        body = body.child(
+                            col()
+                                .key("trash-scroll-overlay")
+                                .absolute(0.0, 0.0)
+                                .w_full()
+                                .h_full()
+                                .items_end()
+                                .child(
+                                    col()
+                                        .w(8.0)
+                                        .h_full()
+                                        .items_end()
+                                        .child(el().w(4.0).h(top))
+                                        .child(
+                                            el().key("trash-scroll-thumb")
+                                                .w(4.0)
+                                                .h(thumb)
+                                                .radius(2.0)
+                                                .fill(p.scroll_thumb)
+                                                .hover(p.scroll_thumb_hover)
+                                                .on_drag(
+                                                    move |s: &mut State,
+                                                          drag: &mut rune::Drag,
+                                                          tx: &mut rune::Tx| {
+                                                        match drag.phase {
+                                                            rune::Phase::Down => s
+                                                                .begin_virtual_thumb_drag(
+                                                                    2,
+                                                                    s.virtual_scroll_metrics(
+                                                                        2,
+                                                                        total,
+                                                                        ROW_HEIGHT,
+                                                                    )
+                                                                    .0,
+                                                                ),
+                                                            rune::Phase::Up => {
+                                                                s.end_virtual_thumb_drag()
+                                                            }
+                                                            _ => s.apply_virtual_thumb_drag(
+                                                                2,
+                                                                drag.dy,
+                                                                tx,
+                                                                "trash-scroll",
+                                                                total,
+                                                                ROW_HEIGHT,
+                                                            ),
+                                                        }
+                                                    },
+                                                ),
+                                        ),
+                                ),
+                        );
+                    }
+                    body
                 }),
         )
 }

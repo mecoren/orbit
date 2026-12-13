@@ -1,0 +1,45 @@
+plugins {
+    alias(libs.plugins.kotlinJvm)
+    alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.composeMultiplatform)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(project(":composeApp"))
+    implementation(compose.desktop.currentOs)
+}
+
+compose.desktop {
+    application {
+        mainClass = "cn.wait.orbit.cmp.DesktopMainKt"
+        nativeDistributions {
+            packageName = "Orbit"
+            packageVersion = "0.1.4"
+            description = "循迹 Orbit —— 本地优先的任务管理"
+            vendor = "cn.wait"
+            targetFormats(
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Dmg,
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
+            )
+            macOS {
+                bundleID = "cn.wait.orbit.cmp"
+            }
+            windows {
+                menuGroup = "Orbit"
+                upgradeUuid = "6E7F1B52-3F6C-4A8E-9E7A-2F5D1C8B9A10"
+            }
+        }
+    }
+}

@@ -9,6 +9,17 @@ use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "rune_settings.json";
 
+/// 自定义主题：名称 + 强调色 + 基底亮暗（Tauri `CustomTheme` 同语义，存本机偏好）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    /// `#RRGGBB`
+    pub accent: String,
+    /// true = 深色基底，false = 浅色。
+    pub dark: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(default)]
@@ -26,6 +37,16 @@ pub struct Prefs {
     pub font_weight_level: Option<u8>,
     #[serde(default)]
     pub hide_completed: Option<bool>,
+    /// 自定义主题列表与当前激活项（R13）。
+    #[serde(default)]
+    pub custom_themes: Option<Vec<CustomTheme>>,
+    #[serde(default)]
+    pub custom_theme_id: Option<String>,
+    /// 详情描述悬浮预览：开关 + 防呆延迟（毫秒；默认开 + 800）。
+    #[serde(default)]
+    pub desc_preview_enabled: Option<bool>,
+    #[serde(default)]
+    pub desc_preview_delay_ms: Option<i64>,
     /// 每日容量预算（分钟；None = 未设，今日条只报已排量）。
     #[serde(default)]
     pub capacity_budget: Option<i64>,

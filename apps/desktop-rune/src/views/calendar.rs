@@ -11,7 +11,7 @@ use crate::state::{AgendaEntry, CalendarMode, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let header = header(s, p);
@@ -163,7 +163,15 @@ fn calendar_label(s: &State) -> String {
                 end.day()
             )
         }
-        CalendarMode::Year => format!("{} 年", today.year() + s.calendar_year),
+        CalendarMode::Year => {
+            let year = today.year() + s.calendar_year;
+            // 年视图标题带农历年名（春节红杠/初一蓝杠的语义锚点，对齐 Tauri year-overview）。
+            if s.calendar_lunar {
+                format!("{} 年 · {}", year, crate::lunar::lunar_year_label(year))
+            } else {
+                format!("{year} 年")
+            }
+        }
     }
 }
 
@@ -224,7 +232,8 @@ fn month_view(s: &State, p: &Palette, offset: i32) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .padding(SPACE_LG)
                 .child(weekday_row)
-                .child(grid),
+                .child(grid)
+                .scroll_with_bar(p),
         )
         .child(day_panel(s, p))
 }
@@ -311,7 +320,8 @@ fn week_view(s: &State, p: &Palette) -> El {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec::default())
-                        .child(chips),
+                        .child(chips)
+                        .scroll_with_bar(p),
                 ),
         );
     }
@@ -329,7 +339,8 @@ fn week_view(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
                 .padding(SPACE_LG)
-                .child(cols),
+                .child(cols)
+                .scroll_with_bar(p),
         )
         .child(day_panel(s, p))
 }
@@ -424,7 +435,8 @@ fn day_panel(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
                 .padding(SPACE_MD)
-                .child(content),
+                .child(content)
+                .scroll_with_bar(p),
         )
         .child(
             row()
@@ -515,29 +527,8 @@ fn timeline_view(s: &State, p: &Palette) -> El {
         );
 
     // 任务块：显式 start 优先；否则带时刻的 due；无时长默认 30 分钟。
-    let mut blocks: Vec<(i64, i64, i64, String)> = Vec::new();
-    if let Some(snapshot) = &s.snapshot {
-        for task in snapshot.tasks.iter() {
-            if task.done != 0 || task.is_deleted != 0 {
-                continue;
-            }
-            let Some(anchor_ts) = task.start_date.or(task.due_date) else {
-                continue;
-            };
-            if anchor_ts < anchor_ms || anchor_ts >= range_end {
-                continue;
-            }
-            let dt = Local
-                .timestamp_millis_opt(anchor_ts)
-                .single()
-                .unwrap_or_else(Local::now);
-            if task.start_date.is_none() && dt.hour() == 0 && dt.minute() == 0 {
-                continue; // 纯日期档不进时间轴（在月/周视图看）。
-            }
-            let duration = task.duration_minutes.unwrap_or(30).max(15);
-            blocks.push((anchor_ts, duration, task.id, task.title.clone()));
-        }
-    }
+    // 走 State 缓存（rows_gen + 时间窗失效），50k 不再逐帧全表扫描。
+    let blocks = s.timeline_blocks(anchor_ms, range_end);
 
     let mut time_col = col().key("cal-timeline-time").w(44.0).h(24.0 * HOUR_PX);
     for hour in 0..24 {
@@ -578,10 +569,13 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .color(if date == today { p.accent } else { p.muted }),
             ),
         );
-        for (orig_start, orig_duration, id, title) in &blocks {
+        for &(orig_start, orig_duration, task_index) in blocks.iter() {
+            let task = &s.task_refs[task_index];
+            let id = task.id;
+            let title = task.title.to_string();
             let (start_ms, duration) = s
-                .timeline_preview(*id)
-                .unwrap_or((*orig_start, *orig_duration));
+                .timeline_preview(id)
+                .unwrap_or((orig_start, orig_duration));
             if start_ms < day_start || start_ms >= day_end {
                 continue;
             }
@@ -592,7 +586,7 @@ fn timeline_view(s: &State, p: &Palette) -> El {
             let minute = dt.hour() as f32 * 60.0 + dt.minute() as f32;
             let top = minute / 60.0 * HOUR_PX;
             let height = (duration as f32 / 60.0 * HOUR_PX).max(17.0);
-            let task_id = *id;
+            let task_id = id;
             let dragging = s
                 .timeline_drag
                 .as_ref()
@@ -872,6 +866,7 @@ fn year_view(s: &State, p: &Palette) -> El {
         .scroll(rune::ScrollSpec::default())
         .padding(SPACE_LG)
         .child(rows)
+        .scroll_with_bar(p)
 }
 
 fn mini_month(
@@ -895,34 +890,46 @@ fn mini_month(
                 .map(|v| v.len())
                 .unwrap_or(0);
             let in_month = date.month() == month;
-            row_ = row_.child(
-                col()
-                    .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
-                    .grow(1.0)
-                    .h(18.0)
-                    .center()
-                    .radius(3.0)
-                    .fill(if date == today {
-                        p.accent
-                    } else if !in_month {
-                        NONE
-                    } else if tasks > 0 {
-                        p.hover
-                    } else {
-                        NONE
-                    })
-                    .child(
-                        text(date.day().to_string())
-                            .font(theme::style(theme::TEXT_MICRO))
-                            .color(if date == today {
-                                p.on_accent
-                            } else if in_month {
-                                p.muted
-                            } else {
-                                p.faint
-                            }),
-                    ),
-            );
+            // 农历杠（春节红/初一蓝）：与 Tauri year-overview 同语义，仅非闰月
+            // 初一显示；关农历时不出标记。
+            let lunar_mark = if s.calendar_lunar && in_month {
+                crate::lunar::solar_to_lunar(date)
+                    .filter(|lunar| !lunar.is_leap_month && lunar.day == 1)
+                    .map(|lunar| if lunar.month == 1 { p.danger } else { p.accent })
+            } else {
+                None
+            };
+            let mut cell = col()
+                .key(format!("mini-{}-{}", date.num_days_from_ce(), slot))
+                .grow(1.0)
+                .h(18.0)
+                .items_center()
+                .justify_center()
+                .radius(3.0)
+                .fill(if date == today {
+                    p.accent
+                } else if !in_month {
+                    NONE
+                } else if tasks > 0 {
+                    p.hover
+                } else {
+                    NONE
+                })
+                .child(
+                    text(date.day().to_string())
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(if date == today {
+                            p.on_accent
+                        } else if in_month {
+                            p.muted
+                        } else {
+                            p.faint
+                        }),
+                );
+            if let Some(color) = lunar_mark {
+                cell = cell.child(el().w(12.0).h(2.0).radius(1.0).fill(color));
+            }
+            row_ = row_.child(cell);
         }
         grid = grid.child(row_);
     }

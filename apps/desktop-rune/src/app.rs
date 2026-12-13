@@ -12,12 +12,12 @@ use crate::state::{self, Boot, Page, QuickView, State, ThemeMode, ViewMode};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
-    let p = Palette::of(dark);
+    let p = s.palette(cx.system_dark());
     // 桌面口径：tooltip 用主题色底 + 白字（AGENTS「悬浮提示统一主题色底白字」）。
     cx.help_look(
         rune::HelpLook::system(dark)
@@ -95,6 +95,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.date_picker.open {
         modal_layers.push(views::date_picker::overlay(s, &p));
     }
+    if s.theme_editor_open {
+        modal_layers.push(views::dialogs::theme_editor_modal(s, &p, dark));
+    }
+    if s.danger.is_some() {
+        modal_layers.push(views::dialogs::danger_modal(s, &p));
+    }
+    if s.create_discard {
+        modal_layers.push(views::dialogs::discard_create_modal(s, &p));
+    }
     root = root.child(
         el().key("modal-layer-host")
             .absolute(0.0, 0.0)
@@ -107,18 +116,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.attachment_preview.is_some() {
         root = root.child(attachment_preview_overlay(s, &p));
     }
+    // 描述悬浮预览：贴着描述块左侧（详情栏在右），高度封顶 60% 视口可滚。
+    if s.desc_preview_open && !s.detail_desc_editing {
+        root = root.child(desc_preview_overlay(s, &p));
+    }
     if !s.toasts.is_empty() {
         root = root.child(toast_overlay(s, &p));
     }
-    // 菜单宿主常驻：关闭时子节点被移除，由 `child_exit` 播 167ms 逆进场
-    // （scale .96 + 淡出）；宿主无填充/无命中层，未开菜单时点击穿透。
+    // 菜单宿主常驻：Argus 口径「进场 167ms 淡入、关闭立即移除」。
+    // 宿主无填充/无命中层，未开菜单时点击穿透。
     root = root.child(
         el().key("popup-menu-host")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .child_exit(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
-            .child_exit_motion(rune::Curve::tween(0.167, rune::Easing::EASE_IN))
             .children(popup_menu_layers(s, &p, dark)),
     );
     if s.exit_sync {
@@ -238,7 +249,7 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
         .min_width(req.min_width().max(220.0))
         .open(req.is_open())
         .padding(SPACE_XS)
-        .separator_spacing(9.0, 9.0)
+        .separator_spacing(4.0, 4.0)
         .inner_border(1.0)
         .surface_fill(p.flyout)
         .on_close_tx(move |s: &mut State, tx: &mut rune::Tx| {
@@ -259,11 +270,11 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
     }
     let before = layer.len();
     menu.build_overlay(s.kit(dark), &mut layer);
-    // 进场 167ms（scale .96 → 1 + 淡入）；退场即时（Argus 菜单口径）。
+    // 进场 167ms 淡入（Argus 菜单只做 opacity，不做卡面缩放）；退场即时。
     for overlay in &mut layer[before..] {
         let element = std::mem::replace(overlay, el());
         *overlay = element
-            .transition(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
+            .transition(rune::Transition::opacity())
             .transition_motion(
                 rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
                 rune::Anim::INSTANT,
@@ -463,6 +474,8 @@ pub(crate) fn menu_danger(id: &str) -> bool {
 
 /// 右下角轻提示栈：380 宽、gap 8、最多 4 条；悬停暂停计时。
 fn toast_overlay(s: &State, p: &Palette) -> El {
+    // Argus：宽 380，但不得超出视口（左右各留 20）。
+    let toast_w = 380.0f32.min((s.viewport_w - 40.0).max(240.0));
     let mut stack = col()
         .key("toast-stack")
         .justify_end()
@@ -479,7 +492,9 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
         stack = stack.child(
             row()
                 .key(format!("toast-{id}"))
-                .w(380.0)
+                .role("alert")
+                .label(toast.title.clone().unwrap_or_else(|| toast.message.clone()))
+                .w(toast_w)
                 .min_h(44.0)
                 .px(SPACE_LG)
                 .py(SPACE_MD)
@@ -566,6 +581,12 @@ fn toast_overlay(s: &State, p: &Palette) -> El {
                                                 reminder,
                                                 minutes,
                                             } => s.snooze_due_reminder(reminder, minutes),
+                                            crate::state::ToastAction::UndoPurge => {
+                                                s.undo_pending_purge()
+                                            }
+                                            crate::state::ToastAction::UndoProjectDelete => {
+                                                s.undo_project_delete()
+                                            }
                                         }
                                     })
                                     .child(
@@ -683,6 +704,36 @@ fn attachment_preview_overlay(s: &State, p: &Palette) -> El {
                             .child(body),
                     ),
             ),
+        )
+}
+
+/// 描述悬浮预览浮层：贴描述块左侧，宽 400、高封顶 60% 视口（内部可滚）。
+fn desc_preview_overlay(s: &State, p: &Palette) -> El {
+    let Some(rect) = s.desc_rect.get() else {
+        return el().key("desc-preview-empty");
+    };
+    let card_w = 400.0f32.min((s.viewport_w - s.detail_width - 32.0).max(240.0));
+    let max_h = (s.viewport_h * 0.6).max(160.0);
+    let x = (rect[0] - card_w - 8.0).max(8.0);
+    let y = rect[1].min((s.viewport_h - max_h - 8.0).max(56.0));
+    el().key("desc-preview-overlay")
+        .absolute(x, y)
+        .w(card_w)
+        .max_h(max_h)
+        .radius(RADIUS_CARD)
+        .border(1.0, p.stroke_strong)
+        .fill(p.flyout)
+        .clip_rounded(RADIUS_CARD)
+        .scroll(rune::ScrollSpec::default())
+        .scroll_with_bar(p)
+        .child(
+            el().w_full()
+                .padding(SPACE_MD)
+                .child(crate::views::markdown::render(
+                    &s.detail_desc.text,
+                    p,
+                    theme::FONT_SM,
+                )),
         )
 }
 
@@ -861,6 +912,9 @@ fn search_overlay(s: &State, p: &Palette) -> El {
             col().w_full().h_full().pt(96.0).items_center().child(
                 col()
                     .key("search-card")
+                    .role("dialog")
+                    .label("全局搜索")
+                    .modal_trap()
                     .w(560.0)
                     .max_h(440.0)
                     .radius(RADIUS_CARD)
@@ -895,7 +949,8 @@ fn search_overlay(s: &State, p: &Palette) -> El {
                             .scroll(rune::ScrollSpec::default())
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
-                            .child(rows),
+                            .child(rows)
+                            .scroll_with_bar(p),
                     ),
             ),
         )
@@ -904,35 +959,91 @@ fn search_overlay(s: &State, p: &Palette) -> El {
 fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
     let rows = s.palette_rows();
     let mut list = col().key("palette-list").w_full().gap(0.0);
-    for (pos, &idx) in rows.iter().enumerate() {
-        let (label, shortcut) = state::COMMANDS[idx];
+    let mut recent_header = false;
+    for (pos, &hit) in rows.iter().enumerate() {
         let selected = pos == s.palette_selected.min(rows.len().saturating_sub(1));
-        list = list.child(
-            row()
-                .key(format!("palette-row-{idx}"))
-                .w_full()
-                .h(36.0)
-                .px(SPACE_LG)
-                .gap(SPACE_MD)
-                .center_y()
-                .radius(RADIUS)
-                .fill(if selected { p.accent_soft() } else { NONE })
-                .hover(p.hover)
-                .on_press(move |s: &mut State, tx: &mut rune::Tx| {
-                    s.run_command(idx, tx);
-                })
-                .child(
-                    text(label)
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(if selected { p.accent } else { p.ink })
-                        .grow(1.0),
-                )
-                .child(if shortcut.is_empty() {
-                    el()
-                } else {
-                    widgets::kbd(p, shortcut)
-                }),
-        );
+        match hit {
+            state::PaletteHit::Command(idx) => {
+                let (label, shortcut) = state::COMMANDS[idx];
+                list = list.child(
+                    row()
+                        .key(format!("palette-row-{idx}"))
+                        .w_full()
+                        .h(36.0)
+                        .px(SPACE_LG)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS)
+                        .fill(if selected { p.accent_soft() } else { NONE })
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.run_command(idx, tx);
+                        })
+                        .child(
+                            text(label)
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(if selected { p.accent } else { p.ink })
+                                .grow(1.0),
+                        )
+                        .child(if shortcut.is_empty() {
+                            el()
+                        } else {
+                            widgets::kbd(p, shortcut)
+                        }),
+                );
+            }
+            state::PaletteHit::Recent(id) => {
+                if !recent_header {
+                    recent_header = true;
+                    list = list.child(
+                        col()
+                            .key("palette-recent-header")
+                            .w_full()
+                            .px(SPACE_LG)
+                            .pt(SPACE_SM)
+                            .pb(2.0)
+                            .child(
+                                text("最近任务")
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint),
+                            ),
+                    );
+                }
+                let title = s
+                    .palette_recent
+                    .iter()
+                    .find(|(task_id, _)| *task_id == id)
+                    .map(|(_, title)| title.clone())
+                    .unwrap_or_default();
+                list = list.child(
+                    row()
+                        .key(format!("palette-recent-{id}"))
+                        .w_full()
+                        .h(36.0)
+                        .px(SPACE_LG)
+                        .gap(SPACE_MD)
+                        .center_y()
+                        .radius(RADIUS)
+                        .fill(if selected { p.accent_soft() } else { NONE })
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State, _: &mut rune::Tx| {
+                            s.open_recent_from_palette(id);
+                        })
+                        .child(icon(&icons::CLOCK, ICON_XS).color(if selected {
+                            p.accent
+                        } else {
+                            p.faint
+                        }))
+                        .child(
+                            text(title)
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(if selected { p.accent } else { p.ink })
+                                .grow(1.0)
+                                .truncate(),
+                        ),
+                );
+            }
+        }
     }
     if rows.is_empty() {
         list = list.child(
@@ -954,6 +1065,9 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
             col().w_full().h_full().pt(96.0).items_center().child(
                 col()
                     .key("palette-card")
+                    .role("dialog")
+                    .label("命令面板")
+                    .modal_trap()
                     .w(560.0)
                     .max_h(440.0)
                     .radius(RADIUS_CARD)
@@ -993,7 +1107,8 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             .scroll(rune::ScrollSpec::default())
                             .px(SPACE_XS)
                             .pb(SPACE_XS)
-                            .child(list),
+                            .child(list)
+                            .scroll_with_bar(p),
                     )
                     .child(
                         row()
@@ -1025,6 +1140,44 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
 }
 
 // ── 标题栏 ───────────────────────────────────────────────────────────────────
+
+/// 同步进行中的标题栏徽标：阶段文案 + 百分比 + 取消钮（替代云图标按钮）。
+fn sync_status_pill(s: &State, p: &Palette) -> El {
+    row()
+        .key("sync-progress")
+        .role("status")
+        .label(&s.sync_stage)
+        .h(CONTROL_HEIGHT)
+        .max_w(240.0)
+        .px(SPACE_SM)
+        .gap(SPACE_XS)
+        .center_y()
+        .radius(RADIUS_PILL)
+        .fill(p.accent_soft())
+        .help(&s.sync_stage)
+        .child(widgets::ring_spinner(p, s.anim_t, 12.0))
+        .child(
+            text(if s.sync_percent > 0 {
+                format!("{} {}%", s.sync_stage, s.sync_percent)
+            } else {
+                s.sync_stage.clone()
+            })
+            .font(theme::style(theme::TEXT_MICRO))
+            .color(p.accent)
+            .truncate(),
+        )
+        .child(
+            el().key("sync-cancel")
+                .role("button")
+                .label("取消同步")
+                .size(20.0, 20.0)
+                .center()
+                .radius(RADIUS_PILL)
+                .hover(p.hover)
+                .on_press(|s: &mut State| s.cancel_sync())
+                .child(icon(&icons::X, 10.0).color(p.accent)),
+        )
+}
 
 fn titlebar(
     s: &State,
@@ -1145,29 +1298,33 @@ fn titlebar(
                 .gap(2.0)
                 .pr(insets.trailing.max(SPACE_XS) + 3.0 * CAPTION_BUTTON_WIDTH)
                 .center_y()
-                .child(widgets::toolbar_icon_button(
-                    p,
-                    "sync",
-                    &icons::CLOUD,
-                    if sync_configured {
-                        "立即同步"
-                    } else {
-                        "配置同步"
-                    },
-                    sync_configured,
-                    |s: &mut State| {
-                        if s.settings_data
-                            .as_ref()
-                            .and_then(|data| data.sync_config.as_ref())
-                            .is_some()
-                        {
-                            s.run_sync_now();
+                .child(if s.sync_running {
+                    sync_status_pill(s, p)
+                } else {
+                    widgets::toolbar_icon_button(
+                        p,
+                        "sync",
+                        &icons::CLOUD,
+                        if sync_configured {
+                            "立即同步"
                         } else {
-                            s.page = Page::Settings;
-                            s.settings_section = 5;
-                        }
-                    },
-                ))
+                            "配置同步"
+                        },
+                        sync_configured,
+                        |s: &mut State| {
+                            if s.settings_data
+                                .as_ref()
+                                .and_then(|data| data.sync_config.as_ref())
+                                .is_some()
+                            {
+                                s.run_sync_now();
+                            } else {
+                                s.page = Page::Settings;
+                                s.settings_section = 5;
+                            }
+                        },
+                    )
+                })
                 .child(widgets::toolbar_icon_button(
                     p,
                     "refresh",
@@ -1315,9 +1472,9 @@ fn caption_button(
             .child(icon(ic, ICON_MD).color(p.ink).group_color(Color::WHITE));
     } else {
         button = button
-            .hover(p.hover)
+            .hover(p.control_hover)
             .press(p.press)
-            .child(icon(ic, ICON_MD).color(p.muted));
+            .child(icon(ic, ICON_MD).color(p.ink));
     }
     button
 }
@@ -1601,7 +1758,8 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .child(views)
                 .child(projects)
-                .child(filters),
+                .child(filters)
+                .scroll_with_bar(p),
         )
         .child(
             col()
@@ -2399,7 +2557,7 @@ fn boot_failed_page(p: &Palette, error: &str) -> El {
 fn shortcut_help_modal(p: &Palette) -> El {
     let rows = [
         ("Ctrl+N", "新建任务"),
-        ("Ctrl+K", "命令面板"),
+        ("Ctrl+K", "全局搜索"),
         ("Ctrl+P", "命令面板"),
         ("Ctrl+F", "搜索"),
         ("Ctrl+Z", "撤销字段修改 / 删除"),
@@ -2458,7 +2616,8 @@ fn shortcut_help_modal(p: &Palette) -> El {
                     .w_full()
                     .max_h(420.0)
                     .scroll(rune::ScrollSpec::default())
-                    .child(list),
+                    .child(list)
+                    .scroll_with_bar(p),
             ),
     )
 }

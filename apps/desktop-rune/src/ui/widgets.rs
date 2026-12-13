@@ -34,7 +34,7 @@ pub fn toggle<S: 'static>(
         .child(
             row().w(26.0).justify_end().center_y().child(
                 text(if on { "开" } else { "关" })
-                    .font(crate::theme::style(crate::theme::TEXT_CAPTION))
+                    .font(crate::theme::style(crate::theme::TEXT_SMALL))
                     .color(p.muted),
             ),
         )
@@ -54,6 +54,8 @@ pub fn toggle<S: 'static>(
                 } else {
                     NONE
                 })
+                // Argus 拇指 group hover 12→14（仅关闭态；开启态维持 17×14）。
+                .hover_group()
                 .motion(rune::Spring::new(0.167, 0.0))
                 .on_press(on_press)
                 .child(
@@ -61,13 +63,19 @@ pub fn toggle<S: 'static>(
                         .w(18.0)
                         .h_full()
                         .center()
-                        .child(
-                            el().size(if on { 17.0 } else { 12.0 }, if on { 14.0 } else { 12.0 })
+                        .child({
+                            let thumb = el()
+                                .size(if on { 17.0 } else { 12.0 }, if on { 14.0 } else { 12.0 })
                                 .radius(if on { 7.0 } else { 6.0 })
                                 .fill(if on { p.on_accent } else { p.muted })
                                 .motion(rune::Spring::new(0.167, 0.0))
-                                .shadow(1.0, 3.0, p.stroke),
-                        ),
+                                .shadow(1.0, 3.0, p.stroke);
+                            if on {
+                                thumb
+                            } else {
+                                thumb.group_scale(14.0 / 12.0)
+                            }
+                        }),
                 ),
         )
 }
@@ -158,7 +166,7 @@ pub fn toolbar_icon_button<S: 'static>(
         .on_press(on_press)
         .child(
             icon(ic, ICON_MD)
-                .color(if active { p.accent } else { p.muted })
+                .color(if active { p.accent } else { p.ink })
                 .group_scale(1.12),
         )
         .child(
@@ -304,6 +312,27 @@ pub fn scroll_style(p: impl std::borrow::Borrow<Palette>) -> rune_kit::ScrollBar
         .always_visible()
 }
 
+/// 给父级定尺的滚动容器挂 overlay 滚动条（10px 透明槽 + 4px 拇指、hover 6px）。
+///
+/// 页面滚动容器都是 `grow/min_h/h_full` 的父级定尺形态，必须用 `fill_viewport`
+/// 把 viewport 四边钉在 wrapper 上；`scroll_bar_styled` 只适用于内容自撑高的
+/// viewport（库内文档口径）。虚拟列表（清单/表格）仍走 `on_visible_rows` 自绘
+/// 拇指——rune-kit 的 wrapper 会打断 `virtual_rows` 的滚动祖先识别。
+pub fn scroll_with_bar(p: &Palette, viewport: El) -> El {
+    scroll_style(p).fill_viewport(viewport)
+}
+
+/// 链式写法：`viewport.scroll_with_bar(p)`。页面滚动容器在构造末尾追加即可。
+pub trait ScrollWithBar {
+    fn scroll_with_bar(self, p: &Palette) -> El;
+}
+
+impl ScrollWithBar for El {
+    fn scroll_with_bar(self, p: &Palette) -> El {
+        scroll_with_bar(p, self)
+    }
+}
+
 /// 键帽：px 8 / py 2 / 12px / 仅底边 2px；`+` 拆成多枚（键间 4）。
 pub fn kbd(p: &Palette, keys: &'static str) -> El {
     let mut caps = row().gap(SPACE_XS).center_y();
@@ -323,13 +352,13 @@ fn keycap(p: &Palette, label: impl Into<String>) -> El {
         .py(2.0)
         .center()
         .radius(RADIUS)
-        // Argus keycap：四边 1px + 底边 2px（按键的立体厚边）。
-        .border_sides([1.0, 1.0, 2.0, 1.0], p.stroke)
+        // Argus keycap：四边 1px + 底边 2px（按键的立体厚边），描边 strong、文字 ink。
+        .border_sides([1.0, 1.0, 2.0, 1.0], p.stroke_strong)
         .fill(p.control)
         .child(
             text(label.into())
                 .font(crate::theme::style(crate::theme::TEXT_XS))
-                .color(p.faint),
+                .color(p.ink),
         )
 }
 
@@ -381,6 +410,7 @@ pub fn status_figure(p: &Palette, name: impl Into<String>, value: impl ToString)
 /// 状态栏胶囊：20 高、px 8、圆角 999、1px 边框；`active` = 强调态。
 pub fn status_badge(p: &Palette, name: impl Into<String>, active: bool) -> El {
     el().h(20.0)
+        .my(-2.0)
         .px(SPACE_MD)
         .radius(RADIUS_PILL)
         .border(
@@ -438,7 +468,7 @@ pub fn checkbox<S: 'static>(
     if checked {
         r = r
             .fill(p.muted)
-            .child(icon(&icons::CHECK, 12.0).color(p.card()));
+            .child(icon(&icons::CHECK, 13.0).color(p.background));
     } else {
         // Argus：未勾选是 card 面 + 优先级描边，悬停描边转强调色（无点击缩放）。
         r = r.fill(p.card()).hover_border(p.accent);
@@ -526,24 +556,37 @@ pub fn segmented<S: 'static>(
         .collect();
     let current = current.min(labels.len().saturating_sub(1));
     let (pill_x, pill_w) = segment_pill_rect(&widths, current);
-    let mut track = row()
+    let track = row()
         .key(key.clone())
         .h(SEGMENT_HEIGHT)
         .padding(SEGMENT_PAD)
         .gap(SEGMENT_GAP)
         .radius(RADIUS_MENU)
         .border(1.0, p.stroke)
-        .fill(p.layer)
-        .child(
-            el().key(format!("{key}-pill"))
-                .absolute(pill_x, 1.0)
-                .size(pill_w, SEGMENT_HEIGHT - 2.0)
-                .radius(5.0)
-                .border(1.0, p.stroke)
-                .fill(p.control_checked)
-                .motion(rune::Spring::new(0.25, 0.0))
-                .a11y_hidden(),
-        );
+        .fill(p.layer);
+    let pill = el()
+        .key(format!("{key}-pill"))
+        .absolute(pill_x, 1.0)
+        .size(pill_w, SEGMENT_HEIGHT - 2.0)
+        .radius(5.0)
+        .border(1.0, p.stroke)
+        .fill(p.control_checked)
+        .motion(rune::Spring::new(0.25, 0.0))
+        .a11y_hidden();
+    // 亮色浮起胶囊：Argus 加 0/1/2 8% 阴影与底色区分（暗色不需要）。
+    let pill = if p.dark {
+        pill
+    } else {
+        pill.shadow(
+            0.0,
+            1.0,
+            Color {
+                a: 0.08,
+                ..crate::theme::rgb(0x000000)
+            },
+        )
+    };
+    let mut track = track.child(pill);
     for (index, label) in labels.iter().enumerate() {
         let active = index == current;
         let pick = on_pick.clone();

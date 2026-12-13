@@ -12,7 +12,7 @@ use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 /// 与 `color_palette` 前 12 色同源（标签不提供自由取色）。
 pub const SWATCHES: [(&str, &str); 12] = [
@@ -32,6 +32,228 @@ pub const SWATCHES: [(&str, &str); 12] = [
 
 const LABEL_SHEET_WIDTH: f32 = 480.0;
 const FILTER_SHEET_WIDTH: f32 = 520.0;
+
+/// 不可逆操作 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）：
+/// 确认钮在倒计时走完前禁用，文案随剩余秒数变化。
+pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
+    let Some(danger) = &s.danger else {
+        return el().key("danger-empty");
+    };
+    let remaining = s.danger_remaining();
+    let confirm_label = if remaining > 0 {
+        format!("请阅读后果（{remaining}s）")
+    } else {
+        danger.confirm_label.to_string()
+    };
+    let confirm = el()
+        .key("danger-confirm")
+        .role("button")
+        .label(confirm_label.clone())
+        .help(confirm_label.clone())
+        .focusable(remaining == 0)
+        .disabled(remaining > 0)
+        .h(CONTROL_HEIGHT)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(if remaining > 0 { p.control } else { p.danger })
+        .border(1.0, if remaining > 0 { p.stroke } else { NONE })
+        .on_press(|s: &mut State| s.confirm_danger())
+        .child(
+            text(confirm_label)
+                .font(theme::style(theme::TEXT_UI))
+                .color(if remaining > 0 { p.faint } else { p.on_danger }),
+        );
+    let card = col()
+        .key("danger-card")
+        .w(420.0)
+        .gap(SPACE_LG)
+        .padding(SPACE_XL)
+        .child(
+            text(danger.title.clone())
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.ink),
+        )
+        .child(
+            text(danger.message.clone())
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(widgets::action_button(
+                    p,
+                    "danger-cancel",
+                    "取消",
+                    false,
+                    |s: &mut State| s.cancel_danger(),
+                ))
+                .child(confirm),
+        );
+    modal_root(p, "danger-modal", |s| s.cancel_danger(), card)
+}
+
+/// 新建抽屉草稿保护：「放弃这份草稿？」（Tauri task-create-drawer 同口径）。
+pub(crate) fn discard_create_modal(_s: &State, p: &Palette) -> El {
+    let card = col()
+        .key("create-discard-card")
+        .w(420.0)
+        .gap(SPACE_MD)
+        .padding(SPACE_XL)
+        .child(
+            text("放弃这份草稿？")
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(p.ink),
+        )
+        .child(
+            text("已填写的标题、描述、日期、标签等不会保存。")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .justify_end()
+                .child(widgets::action_button(
+                    p,
+                    "create-keep",
+                    "继续编辑",
+                    false,
+                    |s: &mut State| s.keep_create(),
+                ))
+                .child(widgets::action_button(
+                    p,
+                    "create-discard",
+                    "放弃草稿",
+                    true,
+                    |s: &mut State| s.discard_create(),
+                )),
+        );
+    modal_root(p, "create-discard", State::keep_create, card)
+}
+
+/// 自定义主题编辑器：名称 + 基底亮暗 + 强调色（12 色板，与标签同源）。
+pub(crate) fn theme_editor_modal(s: &State, p: &Palette, dark: bool) -> El {
+    let kit = s.kit(dark);
+    let mut swatches = row().gap(SPACE_SM);
+    for (name, hex) in SWATCHES {
+        let on = s.theme_editor_accent.eq_ignore_ascii_case(hex);
+        let hex_owned = hex.to_string();
+        swatches = swatches.child(
+            el().key(format!("theme-color-{name}"))
+                .role("button")
+                .label(name)
+                .size(32.0, 32.0)
+                .radius(16.0)
+                .border(2.0, if on { p.ink } else { p.stroke })
+                .fill(parse_hex(hex, p.accent))
+                .on_press(move |s: &mut State| s.theme_editor_accent = hex_owned.clone()),
+        );
+    }
+    let mut actions = row().w_full().gap(SPACE_MD).center_y();
+    if s.theme_editor_id.is_some() {
+        actions = actions.child(action_button(
+            p,
+            "theme-delete",
+            if s.theme_editor_confirm_delete {
+                "确认删除"
+            } else {
+                "删除主题"
+            },
+            false,
+            |s: &mut State| s.delete_theme_editor(),
+        ));
+    }
+    actions = actions
+        .child(el().grow(1.0))
+        .child(action_button(p, "theme-cancel", "取消", false, |s| {
+            s.close_theme_editor()
+        }))
+        .child(action_button(p, "theme-save", "保存", true, |s| {
+            s.save_theme_editor()
+        }));
+    let card = col()
+        .key("theme-editor-card")
+        .w(520.0)
+        .gap(SPACE_LG)
+        .padding(SPACE_XXL)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text(if s.theme_editor_id.is_some() {
+                        "编辑自定义主题"
+                    } else {
+                        "新增自定义主题"
+                    })
+                    .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                    .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            TextInput::new(&s.theme_editor_name)
+                .placeholder("主题名称")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.theme_editor_name)
+                .on_submit(|s: &mut State, _| s.save_theme_editor())
+                .build(kit)
+                .key("theme-name"),
+        )
+        .child(widgets::segmented(
+            p,
+            "theme-base-segment",
+            &["浅色基底", "深色基底"],
+            usize::from(s.theme_editor_dark),
+            |s: &mut State, index| s.theme_editor_dark = index == 1,
+        ))
+        .child(
+            text("强调色")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        )
+        .child(swatches)
+        .child(
+            row()
+                .key("theme-preview")
+                .w_full()
+                .h(40.0)
+                .px(SPACE_MD)
+                .gap(SPACE_SM)
+                .center_y()
+                .radius(RADIUS)
+                .fill(p.control)
+                .border(1.0, p.stroke)
+                .child(
+                    el().size(10.0, 10.0)
+                        .radius(5.0)
+                        .fill(parse_hex(&s.theme_editor_accent, p.accent)),
+                )
+                .child(
+                    text("强调色预览：勾选 / 选中态 / 按钮")
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(widgets::checkbox(
+                    p,
+                    "theme-preview-check",
+                    true,
+                    "预览勾选",
+                    None,
+                    |_: &mut State| {},
+                )),
+        )
+        .child(actions);
+    modal_root(p, "theme-editor", State::close_theme_editor, card)
+}
 
 pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), card: El) -> El {
     el().key(key)
@@ -241,7 +463,8 @@ pub fn label_manager(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(240.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         );
     if let Some(message) = &editor.message {
         card = card.child(
@@ -636,7 +859,8 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 editor.has_open_subtask,
                 "有未完成子任务",
             ),
-        ));
+        ))
+        .scroll_with_bar(p);
 
     let summary = editor
         .summary()
@@ -679,7 +903,8 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
                 .w_full()
                 .max_h(160.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         )
         .child(form)
         .child(
@@ -900,7 +1125,8 @@ pub fn review_center(s: &State, p: &Palette) -> El {
                 .w_full()
                 .max_h(540.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(list),
+                .child(list)
+                .scroll_with_bar(p),
         );
     modal_root(p, "review-center", State::close_review, card)
 }
@@ -908,16 +1134,43 @@ pub fn review_center(s: &State, p: &Palette) -> El {
 /// 项目编辑器：新建/改名/改色/父项目/归档删除（删除行内二次确认）。
 pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
+    // 与父级菜单同一份候选口径（排除自身/后代、带祖先路径），避免两处标签漂移。
+    let self_uuid = s.project_edit_id.and_then(|id| {
+        s.snapshot
+            .as_ref()?
+            .projects
+            .iter()
+            .find(|project| project.id == id)
+            .map(|project| project.uuid.clone())
+    });
     let parent_label = s
         .project_parent_uuid
         .as_deref()
         .and_then(|uuid| {
-            s.snapshot
-                .as_ref()
-                .and_then(|snap| snap.projects.iter().find(|project| project.uuid == uuid))
+            let snapshot = s.snapshot.as_ref()?;
+            logic::parent_folder_candidates(&snapshot.projects, self_uuid.as_deref())
+                .into_iter()
+                .find(|(candidate, _)| candidate == uuid)
+                .map(|(_, label)| label)
         })
-        .map(|project| project.title.clone())
         .unwrap_or_else(|| "顶层项目".to_string());
+    // 回顾周期五档（0=关闭，7=每周，14=双周，30=每月，90=每季度）；落到 project_review_api 语义入口。
+    let review_index = match s.project_review_interval {
+        7 => 1,
+        14 => 2,
+        30 => 3,
+        90 => 4,
+        _ => 0,
+    };
+    let review_segment = widgets::segmented(
+        p,
+        "project-review-segment",
+        &["关闭", "每周", "双周", "每月", "每季度"],
+        review_index,
+        |s: &mut State, index| {
+            s.project_review_interval = [0, 7, 14, 30, 90][index];
+        },
+    );
     let mut swatches = row().gap(SPACE_SM);
     for (name, hex) in SWATCHES {
         let on = s.project_color.eq_ignore_ascii_case(hex);
@@ -998,6 +1251,7 @@ pub fn project_editor(s: &State, p: &Palette, dark: bool) -> El {
                 )
                 .child(icon(&icons::CHEVRON_DOWN, ICON_XS).color(p.faint)),
         ))
+        .child(text_field(p, kit, "回顾周期", review_segment))
         .child(
             row()
                 .w_full()
@@ -1500,7 +1754,8 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
                 .min_h(0.0)
                 .max_h(320.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(body),
+                .child(body)
+                .scroll_with_bar(p),
         )
         .child(
             row()
@@ -1625,7 +1880,7 @@ pub fn batch_labels_modal(s: &State, p: &Palette) -> El {
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint),
         )
-        .child(list)
+        .child(widgets::scroll_with_bar(p, list))
         .child(
             row()
                 .w_full()

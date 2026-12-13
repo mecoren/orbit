@@ -13,7 +13,7 @@ use crate::state::{self, State, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let section = s.settings_section.min(12);
@@ -58,7 +58,8 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                             12 => about_card(s, p),
                             _ => appearance_card(s, p),
                         }),
-                ),
+                )
+                .scroll_with_bar(p),
         )
 }
 
@@ -83,7 +84,8 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             .child(
                 text(name)
                     .font(theme::style(theme::TEXT_SMALL))
-                    .color(if on { p.accent } else { p.ink }),
+                    .color(if on { p.accent } else { p.ink })
+                    .grow(1.0),
             )
     };
     let _ = s;
@@ -112,7 +114,24 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
         .child(item("set-backup", "备份", &icons::HARD_DRIVE, 6))
         .child(item("set-keys", "快捷键", &icons::KEYBOARD, 7))
         .child(item("set-template", "模板", &icons::COPY, 8))
-        .child(item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9))
+        .child({
+            let pending = s
+                .settings_data
+                .as_ref()
+                .map(|data| {
+                    data.conflicts
+                        .iter()
+                        .filter(|conflict| conflict.resolution == "unresolved")
+                        .count()
+                })
+                .unwrap_or(0);
+            let row = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
+            if pending > 0 {
+                row.child(widgets::count_pill(p, pending))
+            } else {
+                row
+            }
+        })
         .child(item("set-notify", "通知", &icons::BELL, 10))
         .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
         .child(item("set-about", "关于", &icons::INFO, 12))
@@ -177,10 +196,12 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 2 => ThemeMode::Dark,
                 _ => ThemeMode::System,
             };
+            // 手动切换预设档即退出自定义主题（强调色回到主题基线）。
+            s.clear_custom_theme();
             state::save_prefs(s);
         },
     );
-    settings_card(
+    let mut card = settings_card(
         p,
         "外观",
         "主题与界面密度",
@@ -250,7 +271,105 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 ),
             ),
         ],
-    )
+    );
+    card = card.child(custom_theme_rows(s, p));
+    card
+}
+
+/// 外观页「自定义主题」区：列表点选即应用，行尾编辑；新增/编辑走弹层。
+fn custom_theme_rows(s: &State, p: &Palette) -> El {
+    let mut list = col().key("custom-themes").w_full().gap(0.0);
+    for theme in &s.custom_themes {
+        let id = theme.id.clone();
+        let edit_id = id.clone();
+        let active = s.custom_theme_id.as_deref() == Some(theme.id.as_str());
+        let accent = crate::views::dialogs::parse_hex(&theme.accent, p.accent);
+        list = list.child(
+            row()
+                .key(format!("theme-row-{id}"))
+                .w_full()
+                .h(40.0)
+                .px(SPACE_XL)
+                .gap(SPACE_MD)
+                .center_y()
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.apply_custom_theme(&id))
+                .child(el().size(12.0, 12.0).radius(6.0).fill(accent))
+                .child(
+                    text(theme.name.clone())
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.ink),
+                )
+                .child(
+                    text(if theme.dark { "深色" } else { "浅色" })
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.faint),
+                )
+                .child(el().grow(1.0))
+                .child(if active {
+                    icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.accent)
+                } else {
+                    el()
+                })
+                .child(
+                    el().key(format!("theme-edit-{edit_id}"))
+                        .role("button")
+                        .label("编辑主题")
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.open_theme_editor(Some(edit_id.clone()), tx)
+                        })
+                        .child(icon(&icons::SQUARE_PEN, ICON_XS).color(p.muted)),
+                ),
+        );
+    }
+    let mut section = col()
+        .key("custom-theme-section")
+        .w_full()
+        .gap(0.0)
+        .child(
+            row()
+                .w_full()
+                .h(36.0)
+                .px(SPACE_XL)
+                .center_y()
+                .child(
+                    text("自定义主题")
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.muted),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    el().key("theme-add")
+                        .role("button")
+                        .label("新增自定义主题")
+                        .h(24.0)
+                        .px(SPACE_MD)
+                        .center()
+                        .radius(RADIUS)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_theme_editor(None, tx))
+                        .child(
+                            text("+ 新增")
+                                .font(theme::style(theme::TEXT_CAPTION))
+                                .color(p.accent),
+                        ),
+                ),
+        )
+        .child(list);
+    if s.custom_themes.is_empty() {
+        section = section.child(
+            text("在预设亮/暗之上叠加自定义强调色")
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.faint)
+                .px(SPACE_XL)
+                .pb(SPACE_MD),
+        );
+    }
+    section
 }
 
 // ── 待办 ────────────────────────────────────────────────────────────────────
@@ -274,6 +393,13 @@ fn todo_card(s: &State, p: &Palette) -> El {
         retention_index,
         |s: &mut State, index| s.set_trash_retention(RETENTION_DAYS[index]),
     );
+    // 描述悬浮预览延迟档（Tauri DESC_PREVIEW_DELAY_CHOICES 同值）。
+    const PREVIEW_DELAYS: [i64; 5] = [300, 500, 800, 1500, 3000];
+    const PREVIEW_LABELS: [&str; 5] = ["0.3 秒", "0.5 秒", "0.8 秒", "1.5 秒", "3 秒"];
+    let preview_index = PREVIEW_DELAYS
+        .iter()
+        .position(|ms| *ms == s.desc_preview_delay_ms)
+        .unwrap_or(2);
     settings_card(
         p,
         "待办",
@@ -295,6 +421,36 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(p, "回收站保留", Some(segment)),
+            setting_row(
+                p,
+                "描述预览",
+                Some(toggle(
+                    p,
+                    "desc-preview",
+                    s.desc_preview_enabled,
+                    "描述悬浮预览",
+                    |s| {
+                        s.desc_preview_enabled = !s.desc_preview_enabled;
+                        s.desc_preview_open = false;
+                        state::save_prefs(s);
+                    },
+                )),
+            ),
+            setting_row(
+                p,
+                "预览延迟",
+                Some(widgets::segmented(
+                    p,
+                    "desc-preview-delay",
+                    &PREVIEW_LABELS,
+                    preview_index,
+                    |s: &mut State, index| {
+                        s.desc_preview_delay_ms = PREVIEW_DELAYS[index];
+                        s.desc_preview_open = false;
+                        state::save_prefs(s);
+                    },
+                )),
+            ),
             setting_row(
                 p,
                 "完成规则",
@@ -705,7 +861,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 })
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_crypto_password)
                 .on_submit(|s: &mut State, _| s.submit_sync_crypto_password())
                 .build(kit),
@@ -727,7 +882,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_endpoint)
                 .placeholder("https://dav.example.com/dav")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_endpoint)
                 .build(kit),
         ),
@@ -737,7 +891,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_user)
                 .placeholder("用户名或 Access Key")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_user)
                 .build(kit),
         ),
@@ -748,7 +901,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("留空沿用已保存凭据")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_password)
                 .build(kit),
         ),
@@ -758,7 +910,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_bucket)
                 .placeholder("S3 桶名（WebDAV 可留空）")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_bucket)
                 .build(kit),
         ),
@@ -768,7 +919,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_region)
                 .placeholder("区域（如 auto / us-east-1）")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_region)
                 .build(kit),
         ),
@@ -778,7 +928,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             TextInput::new(&s.sync_path)
                 .placeholder("base_path，可留空")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_path)
                 .build(kit),
         ),
@@ -866,7 +1015,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("修改同步密码时填写")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_old_password)
                 .build(kit),
         ),
@@ -877,7 +1025,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("至少 6 位")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.sync_new_password)
                 .on_submit(|s: &mut State, _| s.change_sync_password())
                 .build(kit),
@@ -1056,7 +1203,6 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             .placeholder("密钥包密码")
                             .secure()
                             .width(Some(220.0))
-                            .height(28.0)
                             .on_edit(|s: &mut State| &mut s.sync_bundle_password)
                             .build(s.kit(dark))
                             .key("sync-bundle-password"),
@@ -1136,7 +1282,14 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             "sync-upgrade-confirm",
                             "确认升级",
                             true,
-                            |s: &mut State| s.upgrade_sync_v2(),
+                            |s: &mut State| {
+                                s.ask_danger(
+                                    "upgrade",
+                                    "升级同步密钥 v2",
+                                    "升级会改用密码确定性派生并全量重加密云端；请先在「同步密码」填写当前密码。",
+                                    "确认升级",
+                                )
+                            },
                         )),
                 ),
         );
@@ -1171,7 +1324,14 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             "sync-rekey-confirm",
                             "确认重置云端",
                             false,
-                            |s: &mut State| s.rekey_cloud(),
+                            |s: &mut State| {
+                                s.ask_danger(
+                                    "rekey",
+                                    "以本机为准重置云端",
+                                    "将以本机密钥全量重加密云端；云端独有数据会被覆盖丢弃。",
+                                    "确认重置云端",
+                                )
+                            },
                         )),
                 ),
         );
@@ -1316,7 +1476,6 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 TextInput::new(&s.backup_path)
                     .placeholder("备份文件绝对路径 .orfullsync")
                     .width(None)
-                    .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_path)
                     .on_submit(|s: &mut State, _| s.import_backup())
                     .build(kit),
@@ -1330,13 +1489,24 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
             .px(SPACE_XL)
             .py(SPACE_LG)
             .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
-            .child(row().gap(SPACE_MD).child(action_button(
-                p,
-                "backup-import",
-                "从路径恢复",
-                false,
-                |s: &mut State| s.import_backup(),
-            ))),
+            .child(
+                row()
+                    .gap(SPACE_MD)
+                    .child(action_button_tx(
+                        p,
+                        "backup-pick",
+                        "选择备份文件…",
+                        false,
+                        |s: &mut State, tx: &mut rune::Tx| s.pick_backup_file(tx),
+                    ))
+                    .child(action_button(
+                        p,
+                        "backup-import",
+                        "从路径恢复",
+                        false,
+                        |s: &mut State| s.import_backup(),
+                    )),
+            ),
     );
     card.child(
         col()
@@ -1496,7 +1666,6 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 TextInput::new(&s.backup_time_input)
                     .placeholder("HH:mm")
                     .width(None)
-                    .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_time_input)
                     .on_submit(|s: &mut State, _| s.save_backup_time())
                     .build(kit),
@@ -1563,7 +1732,6 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 TextInput::new(&s.backup_path)
                     .placeholder("备份文件绝对路径 .orfullsync")
                     .width(None)
-                    .height(28.0)
                     .on_edit(|s: &mut State| &mut s.backup_path)
                     .on_submit(|s: &mut State, _| s.import_backup())
                     .build(kit),
@@ -1730,7 +1898,14 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                                 "确认恢复"
                             },
                             true,
-                            |s| s.confirm_restore(),
+                            |s| {
+                                s.ask_danger(
+                                    "restore",
+                                    "恢复备份",
+                                    "将用备份内容覆盖本机现有数据；恢复前建议先导出当前数据。",
+                                    "确认恢复",
+                                )
+                            },
                         )),
                 ),
         );
@@ -2244,7 +2419,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             TextInput::new(&editor.name)
                 .placeholder("如：周报")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.name)
                 .build(kit),
         ))
@@ -2254,7 +2428,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             TextInput::new(&editor.title)
                 .placeholder("任务标题")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.title)
                 .build(kit),
         ))
@@ -2286,7 +2459,6 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
             TextInput::new(&editor.due_offset)
                 .placeholder("天（可正可负，套用时按今天加减）")
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.template_editor.due_offset)
                 .build(kit),
         ))
@@ -2431,7 +2603,14 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             "扫描"
         },
         if orphan_count > 0 {
-            |s: &mut State| s.delete_cloud_orphans()
+            |s: &mut State| {
+                s.ask_danger(
+                    "orphans",
+                    "删除云端孤儿附件",
+                    "将删除云端同步清单已不再引用、且超过最小年龄的附件对象；不可恢复。",
+                    "删除孤儿附件",
+                )
+            }
         } else {
             |s: &mut State| s.scan_cloud_orphans()
         },
@@ -2485,7 +2664,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("主密码")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_old)
                 .build(kit),
         ));
@@ -2496,7 +2674,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("至少 8 位")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_new)
                 .build(kit),
         ));
@@ -2507,7 +2684,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("再输入一次")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_confirm)
                 .build(kit),
         ));
@@ -2533,7 +2709,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("至少 8 位")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_new)
                 .build(kit),
         ));
@@ -2544,7 +2719,6 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .placeholder("再输入一次")
                 .secure()
                 .width(None)
-                .height(28.0)
                 .on_edit(|s: &mut State| &mut s.master_confirm)
                 .build(kit),
         ));
@@ -2669,6 +2843,7 @@ pub fn about_page(s: &State, p: &Palette) -> El {
                 .max_w(720.0)
                 .child(about_card(s, p)),
         )
+        .scroll_with_bar(p)
 }
 
 fn about_card(s: &State, p: &Palette) -> El {
@@ -2697,6 +2872,14 @@ fn about_card(s: &State, p: &Palette) -> El {
                 p,
                 "本地优先",
                 Some(info_text(p, "无账号 · 无遥测 · 端到端加密".to_string())),
+            ));
+            rows.push(setting_row(
+                p,
+                "技术栈",
+                Some(info_text(
+                    p,
+                    "Rune + Rune Kit（原生 Rust UI）· orbit-core 业务核心".to_string(),
+                )),
             ));
             rows.push(setting_row(
                 p,
@@ -2872,17 +3055,7 @@ fn text_field_row(p: &Palette, label: &str, input: El) -> El {
                 .color(p.ink)
                 .w(132.0),
         )
-        .child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .h(32.0)
-                .px(SPACE_SM)
-                .center_y()
-                .radius(RADIUS)
-                .border(1.0, p.stroke)
-                .fill(p.control)
-                .child(input),
-        )
+        .child(el().grow(1.0).min_w(0.0).center_y().child(input))
 }
 
 fn action_row(

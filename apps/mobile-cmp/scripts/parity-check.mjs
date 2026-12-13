@@ -1,0 +1,97 @@
+// 功能面对标检查（零依赖）：页面/模块/快捷视图/UI 依赖/版本四类硬约束
+// 用法：node scripts/parity-check.mjs
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const appRoot = join(here, '..');
+const repo = join(here, '..', '..', '..');
+const read = (p) => readFileSync(join(appRoot, p), 'utf8');
+let failures = 0;
+
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail && !ok ? ` — ${detail}` : ''}`);
+  if (!ok) failures++;
+}
+
+// 1. 页面文件齐全
+const screens = {
+  '今天': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TodayScreen.kt',
+  '清单': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt',
+  '日历': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt',
+  '四象限': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt',
+  '统计': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/StatsScreen.kt',
+  '搜索/回收站': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt',
+  '设置族': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt',
+  '详情/项目': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt',
+  '任务列表': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt',
+  '看板/表格': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt',
+  '保存筛选器': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt',
+  '收件箱分诊': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TriageScreen.kt',
+  '云同步/备份': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt',
+};
+for (const [name, path] of Object.entries(screens)) {
+  check(`页面：${name}`, existsSync(join(appRoot, path)), path);
+}
+
+const infrastructure = {
+  '加密': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/crypto/OrbitCrypto.kt',
+  '农历': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/lunar/LunarCalendar.kt',
+  '节假日': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/holiday/HolidayData.kt',
+  '平台文件 IO': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/io/PlatformFileIO.kt',
+  '提醒调度': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/ReminderPlatform.kt',
+  'WebDAV 同步': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CloudSyncService.kt',
+};
+for (const [name, path] of Object.entries(infrastructure)) {
+  check(`基础设施：${name}`, existsSync(join(appRoot, path)), path);
+}
+
+// 2. 8 个导航模块与 9 个快捷视图
+const models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const modules = ['视图', '清单', '日历', '四象限', '统计', '搜索', '回收站', '设置'];
+for (const m of modules) check(`导航模块：${m}`, models.includes(`"${m}"`));
+const quickViews = ['我的一天', '今天', '计划内', '近 7 天', '全部任务', '未完成', '已完成', '收藏', '无日期'];
+for (const q of quickViews) check(`快捷视图：${q}`, models.includes(`"${q}"`));
+
+// 3. Flutter 侧模块池仍存在这些中文模块名（防止参照漂移）
+const flutterNav = join(repo, 'apps/mobile/lib/modules/shell/nav_modules.dart');
+if (existsSync(flutterNav)) {
+  const flutter = readFileSync(flutterNav, 'utf8');
+  for (const m of ['视图', '清单', '日历', '四象限', '统计', '搜索', '回收站', '设置']) {
+    check(`Flutter 参照仍含模块：${m}`, flutter.includes(m));
+  }
+}
+
+// 4. UI 依赖唯一性：只允许 Compose + Miuix（禁止 Material3/shadcn/其他组件库）
+const gradle = read('composeApp/build.gradle.kts');
+const androidGradle = read('androidApp/build.gradle.kts');
+const desktopGradle = read('desktopApp/build.gradle.kts');
+const catalog = read('gradle/libs.versions.toml');
+const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
+for (const f of forbidden) {
+  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
+}
+check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
+check('KMP 库使用 AGP 9 android DSL', gradle.includes('    android {') && !gradle.includes('com.android.application'));
+check('Android 应用壳独立', existsSync(join(appRoot, 'androidApp/build.gradle.kts')));
+check('桌面壳独立', existsSync(join(appRoot, 'desktopApp/build.gradle.kts')));
+const manifest = read('androidApp/src/main/AndroidManifest.xml');
+check('Android 通知/网络/开机权限', manifest.includes('POST_NOTIFICATIONS') && manifest.includes('INTERNET') && manifest.includes('RECEIVE_BOOT_COMPLETED'));
+check('提醒接收器注册', manifest.includes('ReminderReceiver') && manifest.includes('BootReceiver'));
+check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
+
+// 5. 版本与主清单一致
+const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
+check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
+check('桌面打包版本一致', desktopGradle.includes(`packageVersion = "${pkg.version}"`));
+
+// 6. 单测与文档存在
+check('单测文件', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/OrbitLogicTest.kt')));
+check('对标表', existsSync(join(appRoot, 'docs/PARITY.md')));
+check('发版流程', existsSync(join(appRoot, 'docs/RELEASE.md')));
+
+console.log(failures === 0
+  ? '\nPARITY_OK：功能面与依赖口径全部通过'
+  : `\nPARITY_FAIL：${failures} 项不通过`);
+process.exit(failures === 0 ? 0 : 1);

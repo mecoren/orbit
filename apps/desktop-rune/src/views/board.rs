@@ -10,10 +10,62 @@ use crate::state::{BoardGroup, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
-use crate::ui::widgets::{self, NONE};
+use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 const COLUMN_WIDTH: f32 = 248.0;
 const MAX_CARDS: usize = 60;
+
+thread_local! {
+    /// 看板分组缓存：按 rows_gen + 分组档 + 主题（亮暗/强调色）失效。
+    /// 50k 可见集逐帧全量分拣是动画帧 p95 的主要来源；缓存后每帧只遍历列内卡片。
+    static BOARD_CACHE: std::cell::RefCell<Option<BoardCacheEntry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+type BoardCacheEntry = (u64, u8, bool, [u32; 4], std::rc::Rc<Vec<Column>>);
+
+fn board_group_code(group: BoardGroup) -> u8 {
+    match group {
+        BoardGroup::Project => 0,
+        BoardGroup::Label => 1,
+        BoardGroup::Priority => 2,
+        BoardGroup::Due => 3,
+        BoardGroup::Status => 4,
+    }
+}
+
+fn accent_key(p: &Palette) -> [u32; 4] {
+    [
+        p.accent.r.to_bits(),
+        p.accent.g.to_bits(),
+        p.accent.b.to_bits(),
+        p.accent.a.to_bits(),
+    ]
+}
+
+/// 分组结果按 (rows_gen, 分组档, 亮暗, 强调色) 缓存为 Rc；同帧多卡共享。
+fn cached_groups(
+    s: &State,
+    snap: &crate::service::Snapshot,
+    p: &Palette,
+) -> std::rc::Rc<Vec<Column>> {
+    let code = board_group_code(s.board_group);
+    let key = accent_key(p);
+    BOARD_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((generation, group, dark, accent, groups)) = cache.as_ref()
+            && *generation == s.rows_gen
+            && *group == code
+            && *dark == p.dark
+            && *accent == key
+        {
+            return groups.clone();
+        }
+        let groups = std::rc::Rc::new(build_groups(s, snap, p));
+        *cache = Some((s.rows_gen, code, p.dark, key, groups.clone()));
+        groups
+    })
+}
 
 struct Column {
     key: String,
@@ -28,16 +80,17 @@ pub fn render(s: &State, p: &Palette) -> El {
     };
     let today = logic::local_today_zero();
     let today_end = logic::day_start(today) + 86_400_000;
-    let groups = build_groups(s, snap, p);
+    let groups = cached_groups(s, snap, p);
 
-    let group_keys: Vec<String> = groups.iter().map(|group| group.key.clone()).collect();
+    let group_keys: std::rc::Rc<Vec<String>> =
+        std::rc::Rc::new(groups.iter().map(|group| group.key.clone()).collect());
     let mut columns = row()
         .key("board-columns")
         .h_full()
         .gap(SPACE_TEN)
         .padding(SPACE_LG);
 
-    for (column_index, group) in groups.into_iter().enumerate() {
+    for (column_index, group) in groups.iter().enumerate() {
         let mut cards = col()
             .key(format!("board-col-body-{}", group.key))
             .w_full()
@@ -75,7 +128,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .center_y()
                         .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
                         .child(
-                            text(group.title)
+                            text(group.title.clone())
                                 .font(theme::style(theme::TEXT_SMALL_MEDIUM))
                                 .color(p.ink)
                                 .grow(1.0)
@@ -94,7 +147,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                         .min_h(0.0)
                         .gap(SPACE_MD)
                         .scroll(rune::ScrollSpec::default())
-                        .child(cards),
+                        .child(cards)
+                        .scroll_with_bar(p),
                 ),
         );
     }
@@ -344,7 +398,7 @@ fn board_card(
     p: &Palette,
     task: &logic::TaskRef,
     today_end: i64,
-    group_keys: Vec<String>,
+    group_keys: std::rc::Rc<Vec<String>>,
     column_index: usize,
 ) -> El {
     let id = task.id;

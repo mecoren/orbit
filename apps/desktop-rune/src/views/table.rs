@@ -14,8 +14,8 @@ use crate::ui::widgets::{self, NONE};
 pub fn render(s: &State, p: &Palette) -> El {
     let palette = *p;
     // 表格消费过滤后的可见任务集（不含列表分组折叠，PAR-19）。
-    // 可见索引只拷一次（Rc 共享给两个闭包），不逐帧 2×50k 复制。
-    let indices: std::rc::Rc<[usize]> = s.visible_task_indices().into();
+    // 可见索引按 rows_gen 缓存为 Rc，逐帧不重复复制（50k ≈ 400KB/帧）。
+    let indices: std::rc::Rc<[usize]> = s.visible_task_indices_rc();
     let count = indices.len();
     let key_indices = indices.clone();
     let rows = col()
@@ -289,13 +289,7 @@ fn table_row(s: &State, idx: usize, p: &Palette) -> El {
     let id = task.id;
     let today = logic::local_today_zero();
     let (due_text, overdue) = logic::due_label(task.due, today, logic::now_ms());
-    let project = task.project.and_then(|pid| {
-        s.snapshot
-            .as_ref()?
-            .projects
-            .iter()
-            .find(|proj| proj.id == pid)
-    });
+    let project = task.project.and_then(|pid| s.project_of(pid));
     let selected = s.selected == Some(id);
     let done = task.done;
 

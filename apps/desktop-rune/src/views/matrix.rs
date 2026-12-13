@@ -6,7 +6,7 @@ use crate::logic;
 use crate::state::State;
 use crate::theme::{self, Palette};
 use crate::ui::tokens::*;
-use crate::ui::widgets;
+use crate::ui::widgets::{self, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette) -> El {
     let today_end = logic::day_start(logic::local_today_zero()) + 86_400_000;
@@ -16,23 +16,8 @@ pub fn render(s: &State, p: &Palette) -> El {
         ("紧急不重要", true, false, p.warn),
         ("不紧急不重要", false, false, p.muted),
     ];
-    // 一次遍历分四桶（此前每个象限各扫一遍可见集，4×50k）。
-    let mut buckets: [Vec<usize>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    for &idx in s.visible_task_indices() {
-        let task = &s.task_refs[idx];
-        if task.done {
-            continue;
-        }
-        let urgent = task.due.is_some_and(|d| d < today_end);
-        let important = task.priority >= 3;
-        let slot = match (urgent, important) {
-            (true, true) => 0,
-            (false, true) => 1,
-            (true, false) => 2,
-            (false, false) => 3,
-        };
-        buckets[slot].push(idx);
-    }
+    // 四象限分桶走 State 缓存（按 rows_gen + 今日边界失效）；渲染端只 take 80。
+    let buckets = s.matrix_buckets(today_end);
     let mut grid = col()
         .key("matrix-grid")
         .w_full()
@@ -111,7 +96,8 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .grow(1.0)
                             .min_h(0.0)
                             .scroll(rune::ScrollSpec::default())
-                            .child(rows),
+                            .child(rows)
+                            .scroll_with_bar(p),
                     ),
             );
         }
@@ -144,6 +130,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec::default())
-                .child(grid),
+                .child(grid)
+                .scroll_with_bar(p),
         )
 }
