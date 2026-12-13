@@ -1207,6 +1207,10 @@ export async function startCsvImport(
 
 export const notifyEnabled = signal(false);
 export const appearanceMode = signal<"system" | "light" | "dark">("system");
+/** 界面缩放百分比（ThemeScope.globalScale，80–110，官方档位）。 */
+export const uiScale = signal(100);
+/** 强调色（CSS hex，null = 跟随 miuix 主题默认 primary）。 */
+export const accentColor = signal<string | null>(null);
 
 export async function setNotifyEnabled(enabled: boolean) {
   if (!enabled) {
@@ -1234,6 +1238,20 @@ export function setAppearance(mode: "system" | "light" | "dark") {
   void Storage.setItem("orbit_appearance", mode);
 }
 
+/** 界面缩放：拖动期只改内存（ThemeScope 弹簧跟随），松手才落盘。 */
+export function setUiScale(scale: number) {
+  uiScale.set(scale);
+}
+
+export function persistUiScale() {
+  void Storage.setItem("orbit_ui_scale", String(Math.round(uiScale())));
+}
+
+export function setAccentColor(color: string | null) {
+  accentColor.set(color);
+  void Storage.setItem("orbit_accent", color ?? "");
+}
+
 export async function loadPreferences() {
   try {
     const notify = await Storage.getItem("orbit_notify");
@@ -1242,6 +1260,10 @@ export async function loadPreferences() {
     if (appearance === "light" || appearance === "dark" || appearance === "system") {
       setAppearance(appearance);
     }
+    const scale = Number(await Storage.getItem("orbit_ui_scale"));
+    if (Number.isFinite(scale) && scale >= 80 && scale <= 110) uiScale.set(scale);
+    const accent = await Storage.getItem("orbit_accent");
+    if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);
   } catch {
     // 首启无偏好
   }

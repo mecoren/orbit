@@ -5,13 +5,17 @@ import { ProgressIndicator, Scaffold, ThemeScope } from "nsh-miuix";
 import { NewLabelDialog, NewProjectDialog, NewTaskDialog } from "./app/dialogs";
 import { DetailPanel } from "./app/detail";
 import {
+  accentColor,
+  appearanceMode,
   ensureBoot,
   layout,
   phase,
   selectedTaskId,
   startBackgroundServices,
+  uiScale,
   view,
 } from "./app/store";
+import { readableOnColor } from "./app/format";
 import {
   NewTaskFab,
   Sidebar,
@@ -72,11 +76,30 @@ function Content() {
   );
 }
 
+/** 强调色 token：只在用户显式选色时覆盖，跟随主题时交回 miuix 默认（暗色档不同）。 */
+function accentTokens() {
+  const accent = accentColor();
+  if (accent == null) return undefined;
+  return { primary: accent, "on-primary": readableOnColor(accent) };
+}
+
+/** 跟随系统交回 null（继承根表面外观），浅/深色才强制子树。 */
+function forcedAppearance(): "light" | "dark" | null {
+  const mode = appearanceMode();
+  return mode === "system" ? null : mode;
+}
+
 function App() {
   ensureBoot();
   startBackgroundServices();
   return (
-    <ThemeScope class="w-full h-full flex-1 min-h-0 flex-col bg-background" surface>
+    <ThemeScope
+      class="w-full h-full flex-1 min-h-0 flex-col bg-background"
+      surface
+      appearance={forcedAppearance()}
+      globalScale={uiScale() / 100}
+      tokens={accentTokens()}
+    >
       <Titlebar />
 
       <If when={phase() === "booting"}>

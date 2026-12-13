@@ -75,3 +75,14 @@ export const PRIORITY_LABEL: Record<number, string> = {
 export function clampText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
+
+/** 强调色上的可读文字色：按 sRGB 相对亮度选深字/白字，避免浅色强调色配白字。 */
+export function readableOnColor(hex: string): string {
+  const channel = (start: number) => {
+    const v = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return "#ffffff";
+  const luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  return luminance > 0.45 ? "#1a1a1a" : "#ffffff";
+}

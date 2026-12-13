@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Checkbox,
+  ColorPalette,
   Dialog,
   DropdownMenu,
   DropdownMenuItem,
@@ -12,12 +13,16 @@ import {
   IconButton,
   MiuixText,
   ScrollArea,
+  SliderPreference,
   SmallTitle,
   SwitchPreference,
+  Tab,
+  TabRow,
   TextField,
 } from "nsh-miuix";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import {
+  accentColor,
   appearanceMode,
   applySavedFilter,
   applyTemplate,
@@ -42,6 +47,7 @@ import {
   notifyEnabled,
   parseFilterConditions,
   parseTemplate,
+  persistUiScale,
   pickCsvFile,
   previewBackup,
   previewCsv,
@@ -55,8 +61,10 @@ import {
   saveSync,
   saveTemplate,
   savedFilters,
+  setAccentColor,
   setAppearance,
   setNotifyEnabled,
+  setUiScale,
   showDone,
   showToast,
   sidebarCollapsed,
@@ -68,6 +76,7 @@ import {
   syncHistory,
   templates,
   testSync,
+  uiScale,
   unlockSyncPassword,
   updateProject,
   projects,
@@ -114,9 +123,21 @@ function AppearanceSection() {
     <View class="flex-col gap-[6px]">
       <SmallTitle text="外观" />
       <Card>
+        <View class="p-[12px] flex-col gap-[8px]">
+          <TabRow
+            variant="contour"
+            value={appearanceMode()}
+            accessibilityLabel="主题"
+            onChange={(e) => setAppearance(e.value as "system" | "light" | "dark")}
+          >
+            <Tab value="system">跟随系统</Tab>
+            <Tab value="light">浅色</Tab>
+            <Tab value="dark">深色</Tab>
+          </TabRow>
+        </View>
         <SwitchPreference
           title="折叠侧栏"
-          summary="只保留 48 宽的图标栏"
+          summary="只保留 64 宽的图标栏"
           checked={sidebarCollapsed()}
           onChange={(e) => sidebarCollapsed.set(e.checked)}
         />
@@ -126,29 +147,46 @@ function AppearanceSection() {
           checked={showDone()}
           onChange={(e) => showDone.set(e.checked)}
         />
-        <View class="h-[48px] flex-row items-center gap-[8px] px-[12px]">
-          <Text class="flex-1 text-[13px] text-foreground">主题</Text>
-          <Button
-            size="sm"
-            variant={appearanceMode() === "system" ? "primary" : "default"}
-            onPress={() => setAppearance("system")}
-          >
-            跟随系统
-          </Button>
-          <Button
-            size="sm"
-            variant={appearanceMode() === "light" ? "primary" : "default"}
-            onPress={() => setAppearance("light")}
-          >
-            浅色
-          </Button>
-          <Button
-            size="sm"
-            variant={appearanceMode() === "dark" ? "primary" : "default"}
-            onPress={() => setAppearance("dark")}
-          >
-            深色
-          </Button>
+        <SliderPreference
+          title="界面缩放"
+          summary="整页控件与字号的统一缩放（80–110%）"
+          valueText={`${Math.round(uiScale())}%`}
+          value={uiScale()}
+          min={80}
+          max={110}
+          step={5}
+          keyPoints={[80, 100, 110]}
+          showKeyPoints
+          onChange={(e) => setUiScale(Math.round(e.value))}
+          onChangeEnd={persistUiScale}
+        />
+        <View class="p-[12px] flex-col gap-[10px]">
+          <View class="flex-row items-center justify-between gap-[8px]">
+            <MiuixText textType="body2">强调色</MiuixText>
+            <View class="flex-row items-center gap-[8px]">
+              <View
+                class="w-[18px] h-[18px] rounded-full border border-border"
+                style={{ backgroundColor: accentColor() ?? "transparent" }}
+              />
+              <MiuixText textType="footnote1" tone="muted">
+                {accentColor() ?? "跟随主题"}
+              </MiuixText>
+              <Button
+                size="sm"
+                disabled={accentColor() == null}
+                onPress={() => setAccentColor(null)}
+              >
+                重置
+              </Button>
+            </View>
+          </View>
+          <ColorPalette
+            value={accentColor() ?? undefined}
+            showPreview
+            showHex
+            accessibilityLabel="强调色"
+            onChange={(e) => setAccentColor(e.value.slice(0, 7))}
+          />
         </View>
       </Card>
     </View>

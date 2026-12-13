@@ -129,6 +129,33 @@ async function typeInSettings(
   throw new Error(`type ${selector}: 24 屏内未进入视口`);
 }
 
+test("switches the appearance theme from the official tab row", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  // 主题三档走官方 TabRow：点「深色」后偏好落盘，点回「跟随系统」亦落盘。
+  expect(app.texts()).toContain("跟随系统");
+  expect(app.texts()).toContain("浅色");
+  await app.press("text:深色");
+  await app.waitUntil(() => app.storage().orbit_appearance === "dark", {
+    timeout: 15000,
+  });
+
+  // 缩放档位行常驻当前值，强调色区未选色时显示「跟随主题」。
+  expect(app.texts()).toContain("界面缩放");
+  expect(app.texts()).toContain("100%");
+  expect(app.texts()).toContain("强调色");
+  expect(app.texts()).toContain("跟随主题");
+
+  // 收尾恢复「跟随系统」，不把偏好留给后续用例。
+  await app.press("text:跟随系统");
+  await app.waitUntil(() => app.storage().orbit_appearance === "system", {
+    timeout: 15000,
+  });
+});
+
 test("adds a constant reminder from the detail panel", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 832 });
   await app.waitFor("text:全部任务");
