@@ -198,6 +198,9 @@ pub struct TableView {
     /// id → 行索引（j/k 滚动定位 O(1)；随 set_data 重建）。
     row_index: HashMap<i64, usize>,
     scroll: VirtualListScrollHandle,
+    /// 表级键盘焦点：整张表只有一个 Tab 停靠点，方向键由宿主根路由移动光标
+    /// （Argus `tables/view.rs`：行不是 Tab 停靠，选择键在表级）。
+    focus: FocusHandle,
     /// 当前排序（宿主偏好同步过来；表头点列切换）。
     sort_key: SortKey,
     sort_dir: SortDir,
@@ -244,7 +247,7 @@ impl TableView {
         app: WeakEntity<OrbitApp>,
         palette: PaletteId,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Self {
         Self {
             app,
@@ -254,6 +257,7 @@ impl TableView {
             content_height: 0.,
             row_index: HashMap::new(),
             scroll: VirtualListScrollHandle::new(),
+            focus: cx.focus_handle(),
             sort_key: SortKey::Manual,
             sort_dir: SortDir::Asc,
             selected: HashSet::new(),
@@ -896,7 +900,6 @@ impl TableView {
                 .accessibility_id(SharedString::from(format!("task-checkbox-{task_id}")))
                 .aria_toggled(check_state.into())
                 .aria_label(check_label.clone())
-                .tab_index(0)
                 .focus_visible(move |style| style.bg(p.accent_soft()))
                 .on_a11y_action(AccessibleAction::Click, move |_, _window, cx| {
                     let _ = app_select_a11y
@@ -937,7 +940,6 @@ impl TableView {
                 .accessibility_id(SharedString::from(format!("task-checkbox-{task_id}")))
                 .aria_toggled(check_state.into())
                 .aria_label(check_label)
-                .tab_index(0)
                 .focus_visible(move |style| style.bg(p.accent_soft()))
                 .on_a11y_action(AccessibleAction::Click, move |_, _window, cx| {
                     let _ = app_toggle_a11y
@@ -1216,7 +1218,6 @@ impl TableView {
             .role(Role::Row)
             .aria_label(SharedString::from(format!("任务：{title}")))
             .aria_selected(selected)
-            .tab_index(0)
             .focus_visible(move |style| style.bg(p.accent_soft()))
             .on_key_down(cx.listener(move |_this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
@@ -1436,6 +1437,24 @@ impl Render for TableView {
             .flex_1()
             .min_h_0()
             .w_full()
+            .role(Role::Table)
+            .aria_label("任务表格")
+            // 表级唯一 Tab 停靠点：行不再逐行进入 Tab 序列，方向键由宿主根路由
+            // 移动光标；聚焦时画 1px 内描边（Argus 表格焦点不外扩）。
+            .track_focus(&self.focus)
+            .tab_index(0)
+            .focus_visible(move |style| {
+                style.shadow(vec![BoxShadow {
+                    color: p.accent,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.),
+                    inset: true,
+                }])
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, window, _cx| {
+                this.focus.focus(window, _cx);
+            }))
             .on_prepaint(move |bounds, _window, _cx| table_bounds.set(Some(bounds)))
             .on_drag_move::<ColumnDrag>(move |event: &DragMoveEvent<ColumnDrag>, _window, cx| {
                 let x = f32::from(event.event.position.x);
