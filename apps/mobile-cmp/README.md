@@ -113,12 +113,14 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **88/88 通过 ×2**（新增快速操作/解析/批量/子任务树/关于内容/快捷方式意图/设置族离屏渲染；含日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
-| Android | `assembleDebug` **17.4MB**、`assembleRelease` R8 **3.27MB**（未签名；debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器安装运行：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU，设备与并行会话共享） |
+| 单测 | `:composeApp:desktopTest` **105/105 通过**（第五轮新增同步口令会话/同步历史/加密全量备份/项目视图档/小组件快照 17 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
+| Android | `assembleDebug` **16.6MB**（第五轮含小组件/磁贴，manifest 注册通过）；历史 Release R8 **3.27MB**（debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 左滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关均自动化断言 |
-| 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验 |
+| 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验；同步口令只存校验器（`SyncCryptoTest`） |
+| 加密备份 | `.orfullsync` 密文信封导出/预览/覆盖恢复、错误口令拒绝、跨设备同口令恢复（`FullBackupTest`）；云端 WebDAV 时间戳副本 + latest 槽 |
+| Android 小组件 | RemoteViews 今日截止/逾期 5 行 + 勾选广播入队 + 回前台落库（`WidgetSnapshotTest`）；磁贴副标题计数与「今天」跳转 |
 | 自动备份 | 六档排期纯函数断言 + 加密信封恢复（主密码）；本机产出备份文件并从列表恢复 |
 | 生物识别 | Android BiometricPrompt + Keystore 编译/打包通过；真机指纹待人工验收 |
 | Android 加密 | 模拟器实测：开启加密 → 重启出现解锁门 → 错误密码提示 → 正确密码进入 |
@@ -126,8 +128,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 20k 性能 | 过滤排序 **7ms** / 统计 22ms / JSON 编码 27ms·解码 25ms / 堆 32MB（后台合并落盘 + 派生索引缓存后） |
 | Flutter A/B | APK 体积：CMP Release **3.27MB** vs Flutter Release **91.4MB**（2026-12-13 构建记录）。Flutter Android 本轮因本机 Gradle 9.1 < 3.50 要求 9.3.1 与目录执行权限未重建，冷启动/PSS 直接对比待 Flutter 工具链升级后补测 |
 
-> 结论：第四轮把快速添加工具栏/完整表单、详情字段与子任务树、批量操作/状态筛选/逾期顺延、
-> 诊断/存储清理/关于族、Android 快捷方式/分享/摘要与发版硬门禁落地；desktopTest 88/88 ×2、
-> Debug/Release APK 与 parity/version 门禁全绿。剩余项只有 iOS 平台能力（本机无 macOS 运行时）、
-> Kotlin 本地仓库替代 FRB Rust 核心的架构边界，以及弹层容器未改用 Miuix OverlayBottomSheet 的
-> 登记项，见 `docs/PARITY.md`。
+> 结论：第五轮把云同步安全流程（口令会话/同步历史/加密全量备份）、项目默认视图档、
+> Android 桌面小组件与快捷磁贴落地；desktopTest 105/105、Debug APK 与 parity/version
+> 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS 运行时）、S3 云端备份列表（单槽 latest）、
+> Kotlin 本地仓库替代 FRB Rust 核心的架构边界、弹层容器与静态分析的登记项，见 `docs/PARITY.md`。

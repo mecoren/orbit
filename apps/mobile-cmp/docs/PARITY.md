@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第四轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第五轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -47,6 +47,12 @@
 | Android 快捷方式 / 分享 / 摘要 | ✅ | 启动器三档、ACTION_SEND 文本/图片、每日摘要六档闹钟 + 开机恢复 |
 | 性能治理 | ✅ | 后台单飞合并落盘、派生索引缓存、单遍计数、搜索防抖、附件上限与缩略降采样、冲突留档剥离附件 |
 | 发版硬化 | ✅ | release 先跑测试；签名四件硬门禁 + apksigner；APK/AAB/MSI + SHA256SUMS 同 `vX.Y.Z` Release |
+| 同步口令会话（第五轮） | ✅ | 口令只存 PBKDF2 校验器 + 进程内会话；设置/解锁/锁定/改密/旧明文迁移；同步与备份未解锁即拒绝（`SyncCryptoTest`） |
+| 同步历史（第五轮） | ✅ | 最近 20 条（同步/上传/拉取 · 结果 · 字节 · 冲突数），本地留档不进云同步，可清空（`SyncCryptoTest`） |
+| 加密全量备份（第五轮） | ✅ | `.orfullsync` 密文信封（同步口令派生 + AES-GCM）；导出/本机列表/覆盖恢复/预览计数；云端 WebDAV 时间戳命名 + latest 槽、S3 latest 单槽（`FullBackupTest`） |
+| 项目默认视图档（第五轮） | ✅ | 项目编辑页选列表/看板/表格；打开清单按项目档渲染，改视图即落库，清除回落全局（`ProjectViewModeTest`） |
+| 桌面小组件（第五轮） | ✅ | RemoteViews 今日截止+逾期 5 行、行点进详情、勾选广播入队回前台落库、空态；设置页手动刷新（`WidgetSnapshotTest`） |
+| 快捷设置磁贴（第五轮） | ✅ | 副标题今日待办数；点击进「今天」；Android 13+ 一键请求添加 |
 
 ## 二、仍存差距
 
@@ -56,6 +62,9 @@
 | iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
 | 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
 | 弹层容器 | 🟡 | 保留自绘浮起卡（左右下 16 留白、28 圆角）+ 库内 folmeSpring 动效；未改用 Miuix `OverlayBottomSheet`（单槽 Overlay 语义与 30+ 嵌套选择器需整体重构，登记为后续专项） |
+| 云端备份历史列表 | 🟡 | WebDAV 支持按文件名倒序列出历史副本；S3 只有 `latest` 单槽（ListObjectsV2 查询签名未接，另立项） |
+| iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
+| ktlint / detekt 静态分析 | 🟡 | 未接入（离线环境无插件缓存）；现有门禁为 tsc 等价单测 + parity-check + version-check |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 
 ## 三、交互与数据
@@ -89,14 +98,14 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 88/88
-./gradlew :androidApp:assembleDebug      # APK 16.4MB
+./gradlew :composeApp:desktopTest        # 105/105
+./gradlew :androidApp:assembleDebug      # Debug APK（含小组件/磁贴）
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
-node scripts/sync-version.mjs --check
-node scripts/parity-check.mjs
+node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
+node scripts/parity-check.mjs            # PARITY_OK
 ```
 
-> 结论：第四轮把快速添加工具栏/完整表单、详情字段与子任务树、批量操作/状态筛选/逾期顺延、
-> 诊断/存储清理/关于族、Android 快捷方式/分享/摘要与发版硬门禁落地；剩余项只有 iOS 平台
-> 能力（本机无 macOS 运行时）与 Kotlin 本地仓库替代 FRB Rust 核心的架构边界，另有弹层容器
-> 未改用 Miuix OverlayBottomSheet 的登记项。核心日常工作流与发版链路可完整使用。
+> 结论：第五轮把云同步安全流程（口令会话/同步历史/`.orfullsync` 加密全量备份与预览恢复）、
+> 项目默认视图档、Android 桌面小组件与快捷磁贴落地；剩余项为 iOS 平台能力（本机无 macOS
+> 运行时）、S3 云端备份列表（单槽 latest）、弹层容器与静态分析的登记项，以及 Kotlin 本地
+> 仓库替代 FRB Rust 核心的架构边界。核心日常工作流与发版链路可完整使用。
