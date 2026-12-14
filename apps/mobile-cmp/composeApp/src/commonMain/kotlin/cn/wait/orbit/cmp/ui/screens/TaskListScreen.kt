@@ -183,6 +183,15 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                     groupBy = boardGroup,
                     onOpen = { state.openTask(it) },
                     modifier = Modifier.fillMaxSize(),
+                    selectionMode = selectionMode,
+                    selectedIds = selectedIds,
+                    onToggleSelect = { id ->
+                        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    },
+                    onLongPress = { id ->
+                        selectionMode = true
+                        selectedIds = setOf(id)
+                    },
                 )
                 return@Box
             }
@@ -192,12 +201,21 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                     tasks = filtered,
                     onOpen = { state.openTask(it) },
                     modifier = Modifier.fillMaxSize(),
+                    selectionMode = selectionMode,
+                    selectedIds = selectedIds,
+                    onToggleSelect = { id ->
+                        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    },
+                    onLongPress = { id ->
+                        selectionMode = true
+                        selectedIds = setOf(id)
+                    },
                 )
                 return@Box
             }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 88.dp else 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 24.dp else 32.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 groups.forEach { group ->
