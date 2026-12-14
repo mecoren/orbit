@@ -395,7 +395,15 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                 }
                             }, size = 14.dp)
                             OrbitIconButton(OrbitIconName.x, "删除附件", onClick = {
-                                state.repo.deleteAttachment(taskId, attachment.id)
+                                cn.wait.orbit.cmp.ui.sheets.showConfirm(
+                                    overlay,
+                                    "删除附件",
+                                    "「${attachment.fileName}」将从任务与备份中移除，删除后不可恢复。",
+                                    "删除",
+                                    true,
+                                ) {
+                                    state.repo.deleteAttachment(taskId, attachment.id)
+                                }
                             }, size = 14.dp)
                         }
                     }

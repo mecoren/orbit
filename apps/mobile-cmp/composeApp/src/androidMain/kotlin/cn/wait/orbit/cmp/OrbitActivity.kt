@@ -23,6 +23,7 @@ import cn.wait.orbit.cmp.data.AndroidAppContext
 open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
     private lateinit var exportLauncher: ActivityResultLauncher<String>
     private lateinit var importLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var cameraLauncher: ActivityResultLauncher<Uri>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -35,7 +36,10 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
             AndroidFileIO.onImportResult(it)
         }
-        AndroidFileIO.attach(exportLauncher, importLauncher)
+        cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+            AndroidFileIO.onCameraResult(ok)
+        }
+        AndroidFileIO.attach(exportLauncher, importLauncher, cameraLauncher)
         if (Build.VERSION.SDK_INT >= 33) {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 .launch(Manifest.permission.POST_NOTIFICATIONS)

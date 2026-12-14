@@ -53,6 +53,7 @@ import cn.wait.orbit.cmp.navigation.QuickAddDefaults
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
@@ -153,16 +154,61 @@ fun QuickAddSheet(
     val (enabled, hidden) = state.repo.quickActions()
     val fileIO = remember { createPlatformFileIO() }
 
-    fun pickImage() {
-        fileIO.importBytes(arrayOf("image/*")) { bytes, name ->
-            if (bytes == null) return@importBytes
-            if (bytes.size > 5 * 1024 * 1024) {
-                state.showToast("图片超过 5MB，暂不支持")
-                return@importBytes
+    fun addImage(bytes: ByteArray?, name: String?) {
+        if (bytes == null) return
+        if (bytes.size > 5 * 1024 * 1024) {
+            state.showToast("图片超过 5MB，暂不支持")
+            return
+        }
+        val fileName = name ?: "图片"
+        val mime = if (fileName.contains('.')) "image/${fileName.substringAfterLast('.').lowercase()}" else "image/*"
+        draft.images = draft.images + PendingImage(fileName, mime, bytes.b64(), bytes.size.toLong())
+    }
+
+    fun pickImage(camera: Boolean) {
+        if (camera) {
+            fileIO.captureImage { bytes, name -> addImage(bytes, name) }
+        } else {
+            fileIO.importBytes(arrayOf("image/*")) { bytes, name -> addImage(bytes, name) }
+        }
+    }
+
+    /** 图片来源二选一（相册 / 拍照），已有待挂图时顺带提供清空。 */
+    fun showImageActions() {
+        overlay.show {
+            OrbitSheet(title = "图片", onDismiss = overlay::dismiss) {
+                OrbitActionRow(
+                    icon = OrbitIconName.folder,
+                    title = "从相册选择",
+                    onClick = {
+                        overlay.dismiss()
+                        pickImage(camera = false)
+                    },
+                    trailing = null,
+                )
+                OrbitActionRow(
+                    icon = OrbitIconName.plus,
+                    title = "拍照",
+                    onClick = {
+                        overlay.dismiss()
+                        pickImage(camera = true)
+                    },
+                    trailing = null,
+                )
+                if (draft.images.isNotEmpty()) {
+                    OrbitDivider()
+                    OrbitActionRow(
+                        icon = OrbitIconName.x,
+                        title = "清空待挂图片（${draft.images.size}）",
+                        danger = true,
+                        onClick = {
+                            draft.images = emptyList()
+                            reopen()
+                        },
+                        trailing = null,
+                    )
+                }
             }
-            val fileName = name ?: "图片"
-            val mime = if (fileName.contains('.')) "image/${fileName.substringAfterLast('.').lowercase()}" else "image/*"
-            draft.images = draft.images + PendingImage(fileName, mime, bytes.b64(), bytes.size.toLong())
         }
     }
 
@@ -186,7 +232,7 @@ fun QuickAddSheet(
                 draft.projectId = pid
                 reopen()
             }
-            QuickActionId.IMAGE -> pickImage()
+            QuickActionId.IMAGE -> showImageActions()
             QuickActionId.TEMPLATE -> showTemplatePicker(state, overlay) { template ->
                 draft.title = template.title
                 draft.priority = template.priority
@@ -291,11 +337,18 @@ fun QuickAddSheet(
         }
         if (draft.images.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                "待上传图片：${draft.images.joinToString("、") { it.fileName }}",
-                color = colors.secondaryText,
-                fontSize = 11.sp,
-            )
+            // 待挂图胶囊：点单个移除，尾部「清空」整批移除（对齐 Flutter 图片管理）。
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                draft.images.forEach { image ->
+                    OrbitChip(image.fileName.take(10), true, onClick = {
+                        draft.images = draft.images - image
+                    })
+                }
+                OrbitChip("清空", false, onClick = { draft.images = emptyList() })
+            }
         }
     }
 }
