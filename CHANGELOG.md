@@ -25,6 +25,62 @@
 
 ## [Unreleased]
 
+### CMP 第十一轮：提醒生命周期、发版链与 UI 几何对齐（2026-12-15）
+
+- **应用内更新（P0）**：CMP 改读自有 `latest-cmp.json` 并直链
+  `Orbit-CMP_<ver>.apk`——原实现拼 Flutter 的 `Orbit_<ver>.apk`（applicationId
+  不同），点击安装的是另一个应用；发版作业生成清单并随 Release 上传。
+- **发版链**：publish 改为等主链创建 Release 后 `gh release upload` 挂载资产，
+  不再抢跑创建/公开半套 Release；workflow_dispatch 非 tag 禁正式发布；
+  新增 `version-monotonic.mjs`（versionCode 对照上一 tag 严格递增）；签名门禁补
+  keystore 别名/口令与可选证书 SHA-256 指纹；iOS framework 只做编译验证、
+  不再作为不可安装资产上传；桌面 CMP 壳改名 Orbit CMP，避免与 Tauri 覆盖安装。
+- **提醒（P0）**：Android 持续提醒由后台接收器续排下一次（原只响一次），
+  冷启动先注入 Application context；勾选/删除/改期后 400ms 合并
+  `cancelAll + 全量重排`；重复任务下一实例继承提醒并按到期差平移；
+  声明 `SCHEDULE_EXACT_ALARM` 优先 `setAlarmClock`、无权限回落
+  `setAndAllowWhileIdle`；通知动作扩为「完成 + 推迟 10/30/60 分钟」。
+- **数据安全**：明文 JSON 备份剥离 WebDAV/S3 凭据与主密码/同步口令校验器；
+  云同步「仅上传」改为「覆盖云端」并加破坏性二次确认；侧栏补「未分组」与
+  云同步状态入口；逾期「全部顺延」落 18:00、18 点后顺延到明天。
+- **同步**：标签/模板/筛选器新增 `uuid/updatedAt`（旧库按 id 稳定回填），
+  合并从整表替换改为按实体 LWW，远端新增与本机独有同时保留（删除墓碑仍待立项）。
+- **UI**：月历对齐 Flutter（74dp 日格/19.5sp 日号/12sp 副标/4dp 圆点/今天
+  10dp 圆角块、周末识别蓝与休班徽标、公历/农历节日与除夕副标）；日历页
+  去卡片化 + 月份大字页头；底栏换 Miuix 悬浮导航栏（纯图标/破坏红 99+ 角标）；
+  ≥840dp 常驻 Miuix NavigationRail；列表标题 16/w500、勾选 22、滑动 26% 相对宽；
+  统计 3+2 卡/值 24sp/条 6dp；模板套用改预填快速添加表单。
+- **性能**：滑动行拖动不再逐 delta 起协程、位移只在 layout 读取（去每帧重组）；
+  四象限列表改 LazyColumn；派生缓存键改 tasks/projects/labels 分域修订号。
+- **验证**：`:composeApp:desktopTest` **200/200 ×2**；Debug/Release APK 可构建；
+  `PARITY_OK` / `VERSION_SYNC_OK` / `VERSION_MONOTONIC_OK` / style / release-log 全 0。
+
+### Rune R19：§29.4 登记项落地、正式包复核与 Argus 原语收口（2026-12-15）
+
+- **功能（对齐 Tauri 桌面版）**：看板列满「在列表查看」可点击（优先级/状态列带筛选后
+  切列表）；日历月/周日期格右键以该日期新建（按截止/开始口径预填 18:00 或日期）；
+  年视图右栏「{年}年的任务」按月分节虚拟行 + 条数徽标与空态；详情提醒到期态显示
+  BellRing + destructive 文案；标签选择全量（新建抽屉/保存筛选器不再截前 10/20，
+  标签快照 page_size 1000）；批量撤销覆盖完成/未完成/收藏/改期/优先级/项目/标签/删除
+  （30 条 LIFO，Ctrl+Z 一次回滚整批，重复任务推进的下一期由完成消息回填后一并回收）；
+  冲突记录展开改逐字段 diff（字段 / 当前胜方 / 被覆盖败方，载荷损坏明确提示）；
+  节假日范围更新弹层（起止年份 2013–今年+1、进度、取消）；分诊键盘流（Esc、数字 1–9
+  归项目、T 今天、M 明天、N 清日期、P 优先级、S/Enter 跳过、D 删除、Backspace 撤销）；
+  评论与提醒删除二次确认弹层；标题栏同步提示补上次同步/下次自动同步时间。
+- **性能**：周回顾桶行按显示上限克隆、项目回顾改引用迭代（不再深拷贝作用域 50k）；
+  Markdown 解析单条目缓存（详情与悬浮预览共享）；活动摘要/子任务树/完成数装载期
+  一次预计算（渲染期零 JSON parse/DFS）；评论默认 30 条 + 显示更多；侧栏项目树按
+  （快照代次, 折叠指纹）双槽缓存；命令面板最近任务按快照代次缓存；矩阵「显示更多」
+  随数据代次复位；spinner 重绘按 60Hz 栅格节流；热力图色阶改 22/45/68/90% 四档
+  （effectiveMax≥4，与 Tauri/GPUI 同源）。
+- **Argus 原语**：状态栏胶囊补 12px 图标（加密盾/明文锁）；对话框标题使用 Display
+  字族（Segoe UI Variable Display，缺失回落 sans）；页头四个次级动作收口 32×32
+  tool face（排序筛选/多选/详情/更多，含图标动效与 control_edge 底缘）。
+- **发版**：正式（无 tooling）release 用官方 cargo 1.100 + RUSTUP_TOOLCHAIN=1.99.1 +
+  独立 target-official 重建成功（77,364,224 B），NSIS 安装包同源复建（R17 起登记的
+  「正式包复核」关闭）；版本 0.1.4 不变。
+- **验证**：check / clippy -D warnings / fmt 0；`cargo test --lib` 129 passed（+2）。
+
 ### Rune R18：三路审计实施——性能无界项/功能 P1/Argus 原语（2026-12-15）
 
 - **性能**：系统通知改单 worker + 有界队列（64）+ 按提醒 id 去重，`show` 与等待线程

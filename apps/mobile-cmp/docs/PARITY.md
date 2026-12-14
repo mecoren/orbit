@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第九轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十一轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -104,6 +104,31 @@
 > 第十轮终验：`:composeApp:desktopTest` **194/194 ×2**；`:androidApp:assembleDebug` **17,826,907 B**；
 > `:androidApp:assembleRelease` **3,504,495 B**；`PARITY_OK` / `VERSION_SYNC_OK 0.1.4 (10)` / `style-check 通过`。
 
+## 一之三、第十一轮关闭项（2026-12-15）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 应用内更新装错包（P0） | ✅ | 改读自有 `latest-cmp.json`、APK 直链 `Orbit-CMP_<ver>.apk`（原拼 Flutter 的 `Orbit_<ver>.apk`，applicationId 不同）；发版作业生成清单并随 Release 上传 |
+| 发版链竞态与门禁（P1） | ✅ | publish 等主链创建 Release 后用 `gh release upload` 挂载（不再抢跑公开半套）；非 tag 禁正式发布；versionCode 单调硬门禁；keystore 别名/口令与可选证书指纹复核；iOS framework 只编译验证不上传；桌面壳改名 Orbit CMP 避免覆盖 Tauri |
+| Android 持续提醒只响一次（P0） | ✅ | 接收器后台续排下一次 + 冷启动注入 context；开机/启动重排口径一致（`ReminderPlatform.android.kt`） |
+| 提醒生命周期（P1） | ✅ | 勾选/删除/改期后 400ms 合并 `cancelAll + 全量重排`；重复任务下一实例继承提醒并按到期差平移；声明 `SCHEDULE_EXACT_ALARM` 优先 `setAlarmClock` 回落 `setAndAllowWhileIdle` |
+| 明文备份泄露同步凭据（P1） | ✅ | `exportJson` 剥离 `syncConfig`/`masterAuth`/`syncCrypto`/`syncHistory`，业务与通知轨迹保留；用例断言密码/服务地址不出现 |
+| 同步覆盖入口（P1） | ✅ | 「仅上传」改「覆盖云端」+ 破坏性二次确认（pushOnly 本就存在） |
+| 侧栏入口（P1） | ✅ | 补「未分组」清单与云同步状态入口（失败态红图标） |
+| 同步实体合并（P1） | 🟡 | 标签/模板/筛选器补 uuid+updatedAt 并按实体 LWW 合并（不再整表替换）；**删除仍为本地即时删、无墓碑**（残余登记 §二） |
+| 看板/表格多选（P1） | ✅ | 两视图透传选择/长按，点击切换勾选、长按进入多选；看板选中描边 |
+| 平板/横屏适配（P1） | ✅ | ≥840dp 常驻 Miuix NavigationRail（88/280、今日计数、无障碍描述），手机保留悬浮底栏；1200×800 离屏用例与 `18-wide-rail` 截图 |
+| 月历几何（P0） | ✅ | 日格 74dp / 日号 19.5 / 副标 12 / 圆点 4dp+16 行 / 今天 10dp 圆角块；周末识别蓝、休班徽标与底色 |
+| 日历页骨架（P0） | ✅ | 去卡片化（横 12 + 520 封顶）；页头月份大字 20/w800 + 左右翻页 + 相对日，动作槽收敛，点标题进年视图 |
+| 底部导航（P0） | ✅ | Miuix FloatingNavigationBar 纯图标（27 圆角/左右 12/阴影 6dp），角标破坏红 9sp 99+；底部留白 96→32 |
+| 列表行几何（P0） | ✅ | 标题 16/w500、勾选框 22、优先级环 26；滑动改 26% 相对宽度、动作层常驻、拖动去协程风暴与每帧重组、补触感 |
+| 统计版式（P0） | ✅ | 3+2 卡、值 24sp、连续图标 22dp、分布条 6dp |
+| 农历节日副标（P1） | ✅ | 公历/农历节日与除夕（优先级对齐 `ChineseAlmanac.daySubLabel`） |
+| 派生缓存与虚拟化（P1） | ✅ | tasks/projects/labels 分域修订号替代整份 data 深比较；四象限改 LazyColumn |
+| 通知推迟三档（P2） | ✅ | 通知动作「完成 + 推迟10/30/60分钟」 |
+| 模板套用（P2） | ✅ | 改为预填快速添加表单（标题/备注/项目/优先级/标签/子任务/截止偏移），不再直接落库 |
+| 逾期顺延（P2） | ✅ | 落 18:00；18 点后顺延到明天 18:00（原只改日期会原地留在逾期桶） |
+
 ## 二、仍存差距
 
 | 项 | 状态 | 说明 |
@@ -123,6 +148,17 @@
 | 节假日管理 | ✅ | 每月自动更新开关、缓存年份列表、2013–明年按年补更、今年与次年一键更新 |
 | 回收站手势 | ✅ | 永久保留/立即清理过期 + 行内右滑恢复/左滑彻底删除（二次确认+撤销） |
 | 图片管理 | ✅ | 快速添加来源二选一（相册/拍照，Android FileProvider）、待挂图点按移除/一键清空、附件删除二次确认 |
+
+| 同步删除墓碑（第十一轮残余） | 🟡 | 标签/模板/筛选器合并已按 uuid LWW，但删除仍是本地即时删、不生成墓碑；项目删除同理（远端可能复活）。补齐需三表加 `deletedAt` 并全链路过滤，单独立项 |
+| 每日摘要任意时分与内容 | 🟡 | 仍是 5 个整点档；通知正文固定文案，未带今日截止/逾期/完成计数，设置页无口径预览 |
+| 任务进度语义 | 🟡 | 详情进度可手动改，Flutter 为只读由子任务完成度派生 |
+| 排序档 | 🟡 | 缺「开始日期」档；截止排序不含时刻 |
+| 搜索上限 | 🟡 | 任务结果最多展示 50 条并提示细化关键词（Flutter 全量）；防止 20k 全量渲染的取舍 |
+| 热力图细节 | 🟡 | 无月份标签与点按 tooltip |
+| 诊断细节 | 🟡 | 无场景采样/RSS 峰值；开源组件无来源筛选/排序 |
+| 启动器图标角标 | ⛔ | 未接（需 LauncherApps 短cut/角标权限，非主路径） |
+| 同步/下载进度 | 🟡 | 同步无进度条与取消；应用内更新 APK 下载无进度 |
+| ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
 
@@ -144,8 +180,8 @@
 | 环节 | 状态 |
 | --- | --- |
 | 版本单一来源 + sync-version | ✅ `apps/desktop/package.json` → androidApp/desktopApp |
-| CI：版本门禁 + 对标门禁 + 单测 + APK | ✅ `.github/workflows/mobile-cmp.yml` |
-| Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml` |
+| CI：版本门禁 + 对标门禁 + 单测 + APK + 日志同源 | ✅ `.github/workflows/mobile-cmp.yml` |
+| Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml`：等主链 Release 就绪后 `gh release upload`，挂载 `latest-cmp.json` 与 `SHA256SUMS.cmp-*`；非 tag 禁正式发布 |
 | 签名密钥环境变量注入 | ✅ 仓库不存密钥 |
 | MSI/DMG/DEB | ✅ 配置完成；Windows MSI 本机产出 |
 | iOS framework CI | ✅ macOS job：debug + release framework 链接 + iOS shell 文件断言（本机未跑） |
@@ -155,11 +191,12 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 194/194（连跑两遍）
+./gradlew :composeApp:desktopTest        # 200/200（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,826,907 B，含小组件/磁贴）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,504,495 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
+node scripts/version-monotonic.mjs      # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
 node scripts/parity-check.mjs            # PARITY_OK
 node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
 node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
@@ -171,15 +208,18 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | --- | --- | --- | --- |
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
+| versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
+| 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 194/194，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 200/200，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十轮把 Flutter 参照的**功能面差距清零**——日历月交互、同步设置、自动备份云镜像、
-> 节假日管理、图片管理、回收站滑动手势全部关闭，并补齐时间轴/项目树/年视图/模板编辑/导出选项/
-> 完整表单（含并行会话提交）。终验 194 例 ×2 全绿、Debug/Release APK 可构建、三门禁通过。
-> 剩余仅为**平台边界**：iOS 文件选择/提醒调度/自动备份/生物识别/WidgetKit（无 macOS 宿主，
-> 代码留空实现与 CI framework 编译验证），桌面/iOS 生物识别无系统闸门，ktlint/detekt 以
-> `style-check.mjs` 替代（离线无插件缓存）。以上已在 §二 显式登记，未以「已对齐」冒充。
+> 结论：第十一轮按新一轮三路审计（功能 1×P0/10×P1、UI 5×P0、性能 4×P1）落地——修掉
+> **应用内更新装错包**与**持续提醒只响一次**两个 P0，关闭提醒生命周期、备份凭据泄露、
+> 发版竞态/门禁、同步实体合并、看板表格多选、平板导航轨与五组 UI 几何差距。
+> 终验 **200 例 ×2** 全绿、Debug/Release APK 可构建、五门禁 0。剩余为**平台边界**
+> （iOS 文件选择/提醒/备份/生物识别/WidgetKit，桌面/iOS 生物识别）与已逐条登记的
+> 残余 P2（删除墓碑、摘要任意时分、进度派生、开始日期排序、搜索 50 上限、热力图月份
+> 标签、诊断采样、开源组件筛选、启动器角标、同步进度/取消、APK 下载进度）。

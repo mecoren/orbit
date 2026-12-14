@@ -23,15 +23,16 @@
    node scripts/parity-check.mjs
    ```
 5. **不主动提交**：保持工作区交用户确认；提交信息 `chore(release): 版本 X.Y.Z`。
-6. **打 tag 并推送**：`vX.Y.Z`（与清单版本一致）。主仓 `release.yml` 处理桌面/更新清单；
-   `.github/workflows/mobile-cmp-release.yml` 由同一个 `v*` tag 触发，把 APK/AAB/MSI 与
-   `SHA256SUMS` 附到同一 GitHub Release（不另造 `cmp-v*` 版本序列）。
+6. **打 tag 并推送**：`vX.Y.Z`（与清单版本一致，`version-monotonic.mjs` 校验 versionCode 严格递增）。
+   主仓 `release.yml` 先创建 Release 并合成桌面 `latest.json`；`.github/workflows/mobile-cmp-release.yml`
+   由同一个 `v*` tag 触发，**等待 Release 就绪**后用 `gh release upload` 挂载 APK/AAB/MSI、
+   `SHA256SUMS.cmp-*` 与 `latest-cmp.json`（不抢跑创建/公开、不另造 `cmp-v*` 序列）。
 
 ## 2. CI 门禁
 
 | Job | 内容 | 失败即拦停 |
 | --- | --- | --- |
-| mobile-cmp / build-test | `desktopTest`（66 例：纯逻辑/仓库/同步/UI） | 版本漂移、逻辑回归 |
+| mobile-cmp / build-test | `desktopTest`（200 例：纯逻辑/仓库/同步/UI） | 版本漂移、逻辑回归 |
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
 | mobile-cmp / build-test | `parity-check.mjs` | NavModule/QuickView 功能面被删 |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单漂移 |
@@ -61,7 +62,7 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 1. **Internal testing**：上传 AAB → 内部测试轨道，真机验证今天/清单/日历/统计/搜索/详情/快速添加主路径。
 2. **Closed testing（Alpha）**：10–50 人，观察 48h：崩溃率 < 0.5%、ANR < 0.1%、启动 < 1s（中端机）。
 3. **Production 分阶段**：1% → 5% → 20% → 50% → 100%，每档观察 24h；指标异常立即暂停。
-4. **桌面端**：MSI/DMG/DEB 上传 GitHub Release；CMP 端不接应用内自动更新（与主仓「手动检查」口径一致）。
+4. **桌面端**：MSI/DMG/DEB 上传 GitHub Release。CMP Android 端接**手动检查更新**（设置 → 关于与更新）：读自有 `latest-cmp.json`，不轮询、不上报设备标识；下载 APK 后交系统安装器。
    本机 `createDistributable` 会因 Compose 插件下载 WiX 3.11 中断而失败（`~/.gradle/compose-jb/wix311.zip`
    不完整），属环境网络问题；CI 的 windows runner 预置/可重复下载 WiX，按 `mobile-cmp-release.yml` 构建。
    若本机需要出 MSI，先完整下载 WiX 或安装 WiX Toolset 后重跑。
@@ -95,7 +96,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 | `desktopApp` | `org.jetbrains.kotlin.jvm` + Compose Desktop | Window 入口与 MSI/DMG/DEB |
 
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
-37.1）。验证：`desktopTest`（66 例）、`androidApp:assembleDebug/Release`、
+37.1）。验证：`desktopTest`（200 例）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
 Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.1`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
@@ -106,4 +107,4 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
 
 **MSI 中文控制台注意**：jpackage 解析 WiX `light.exe -?` 的中文输出会乱码并报
 "version ?? required 3.0"。用 `chcp 65001` 的批处理调用 jpackage 即可（本机已验证，
-产物 `Orbit-0.1.4.msi`）。CI 的 windows runner 为 en-US，不受影响。
+产物 `Orbit CMP-0.1.4.msi`）。CI 的 windows runner 为 en-US，不受影响。

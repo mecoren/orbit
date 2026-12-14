@@ -50,7 +50,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，194 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，200 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -115,7 +115,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **194/194 通过 ×2**（第九/十轮新增：数据安全/导入取消/持续提醒/重复引擎/任务关联/分组/统计/Markdown/项目树/模板编辑/时间轴/年视图/同步设置/备份双目标；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 单测 | `:composeApp:desktopTest` **200/200 通过 ×2**（第九/十/十一轮新增：提醒生命周期/同步实体合并/实名节日副标/平板导航轨/数据安全/导入取消/持续提醒/重复引擎/任务关联/分组/统计/Markdown/项目树/模板编辑/时间轴/年视图/同步设置/备份双目标；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 第十轮功能 | 项目树折叠/横滑改层级（`ProjectTreeTest`）、年视图横向翻年/干支生肖、时间轴车道/项目色、模板编辑/备注/子任务、日历横滑翻月/长按新建/圆点改期、图片拍照与待挂图管理、同步调度/超时/TLS/断开、自动备份云镜像、节假日按年补更、回收站滑动恢复/彻底删除 |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
@@ -128,7 +128,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
 | Android | `assembleDebug` **17,826,907 B** / `assembleRelease` **3,504,495 B**（Kotlin 2.5.0 + AndroidX 最新稳定，R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
-| 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
+| 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit CMP-0.1.4.msi**（jpackage + WiX 3.11，`chcp 65001`；与 Tauri 桌面壳同名会互相覆盖，故独立命名） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |
 | 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验；同步口令只存校验器（`SyncCryptoTest`） |
@@ -145,6 +145,6 @@ node scripts/parity-check.mjs          # 功能面静态对标
 > 导入改后台任务（进度/取消），补齐提醒编辑/持续间隔、完整重复规则、任务关联、
 > 计划内四组、统计双段、Markdown 描述、任意时分、云端备份列表、列表显示偏好等；
 > 同时对齐 Android Manifest 恢复动作、扩展静态审计并把 iOS/多平台桌面产物接入发版链。
-> desktopTest 187/187（连跑两遍）、Debug/Release APK、parity/style/version/release-log 门禁全绿。
+> desktopTest 200/200（连跑两遍）、Debug/Release APK、parity/style/version/release-log/version-monotonic 门禁全绿。
 > 剩余为日历月交互、时间轴细节、项目树、模板编辑、同步/备份高级设置、节假日管理、
 > 图片管理、年视图与 iOS 平台能力，逐条见 `docs/PARITY.md` §二。
