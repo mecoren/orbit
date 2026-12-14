@@ -23,9 +23,13 @@ Rune 固定 `dev` rev（见 `Cargo.toml` 与 docs/19 §5）；Rust 工具链 1.9
 `rust-toolchain.toml`）。数据目录与 Tauri 版同标识：release `cn.wait.orbit`，
 debug `cn.wait.orbit.dev`，可用 `ORBIT_DATA_DIR=<绝对路径>` 覆盖。
 
-> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=ea50a8f…`，2026-12-12 上游最新），
-> 干净机器 `cargo build` 按 lock 解析；本机弱网可用 `.cargo/local.toml` 指向同 rev
-> 的本地 checkout（路径不提交）。
+> `Cargo.lock` 记录 Rune/Rune Kit 的 git source（`rev=861363b…`，2026-12-13 上游 dev），
+> 干净机器 `cargo build` 按 lock 解析；本机弱网可用 `.cargo/local.toml` 指向
+> **同一 rev** 的本地 checkout/worktree（路径不提交）。离线构建时先
+> `git -C <rune> worktree add <dir> 861363b`，再把 `local.toml` 的 path 指到
+> `<dir>/crates/rune` 与 `<dir>/vendor/*`；Windows 上还需复用已有 OpenSSL
+> （`OPENSSL_DIR=<...>/openssl-build/install` + `OPENSSL_NO_VENDOR=1`），
+> 否则 `openssl-src` 会因 MSYS perl 受限失败。
 
 本地离线开发：复制下面的补丁配置到 `.cargo/local.toml`（已 gitignore），
 把 git 依赖指到本机 Rune checkout，然后所有 cargo 命令加
@@ -161,6 +165,19 @@ cargo run --example seed_demo -- --dir <data-dir> --count 40 --reset
 ORBIT_DATA_DIR=<data-dir> cargo run -- --snap out.png --size 1280x832 --settle --script script.json
 # script: {"events":[{"t":0.2,"type":"tap","key":"view-board"}]}
 ```
+
+性能 / 可访问性探针（Windows 本机，2026-12-14）：
+
+```powershell
+# 20k/50k 启动、WS/private、空闲 CPU（窗口可见后 6s/12s 采样）
+python -I scripts/perf_probe.py --exe target/release/orbit-rune.exe `
+  --data-dir target/tmp/rune20k --runs 3
+
+# 已启动实例的 UIA 复选框 + IME 探针（读屏同源）
+powershell -ExecutionPolicy Bypass -File scripts/uia-probe.ps1 -ProcessId <pid>
+```
+
+读数回写 `perf-metrics/baselines.json#rune`，由 `node perf-metrics/rune-gate.mjs --gate` 校验。
 
 ### 本机构建注意（Windows，非代码问题）
 

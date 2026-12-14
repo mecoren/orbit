@@ -1787,4 +1787,61 @@ Oracle（逐条举证）：
 | 50k 滚动 | 140 帧：p50 **0.023 ms**、p95 **0.103 ms**；at-rest forced p50 0.023 / p95 **0.085 ms**；超预算 1/139（首帧 18.78ms） |
 | 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r15-list.png`、`r15-create-repeat.png`（每月第 N 个周X + 按完成日 + 按次数，底栏固定可见）、`r15-quick-nlp.png`（明天/时长 30m/每周五 chips）、`r15-20k-1/2/scroll.png`、`r15-50k-1/2/3/scroll.png` |
 
+## 二十六、三壳对比整改批次（2026-12-14，Tauri/GPUI/Rune）
+
+触发：用户要求按 `Tauri/GPUI/Rune` 对比报告的计划表逐项落地。本轮只改 Rune 壳、
+探针与跨壳门禁，不动 core 契约与同步白名单。
+
+### 26.1 落地项
+
+| 项 | 落点 | 验收 |
+| --- | --- | --- |
+| 同口径启动/内存探针 | `scripts/perf_probe.py`（Python + Win32，规避 PowerShell `Start-Process` 在非交互会话被 GUI 句柄挂住）；`perf-metrics/baselines.json#rune`；`perf-metrics/rune-gate.mjs` | 20k 三次 / 50k 两次读数齐全；`node perf-metrics/rune-gate.mjs --gate` → `RUNE_GATE_OK（8 项）` |
+| UIA / IME 探针 | `scripts/uia-probe.ps1`（按 `AutomationId=check-*` 找复选框；搜索框 `input` 用 TextPattern 回读） | 复选框 57–61 个、`TogglePattern` Off→removed、库内 `done=1`；IME 组合输入在一次半自动会话里由 TextPattern 读到「你好」，但脚本化 `SetFocus+SendKeys` 在非交互宿主下不稳定（输入法状态相关），**不作为硬验收**，留 macOS/Linux 真机补 |
+| 跨壳入口/几何门禁 | `perf-metrics/ui-entry-parity.mjs` 增 Rune 13 分区 + 5 路由；新增 `perf-metrics/cross-shell-geometry.mjs`（8 项几何 × GPUI/Rune） | `UI_ENTRY_PARITY_OK`（Tauri 13 → GPUI 13 / Rune 13；路由 5 → 双壳）；`CROSS_SHELL_GEOMETRY_OK` |
+| 明文 HTTP 警告 | `state.rs::save_sync_form` 保存成功后对 `http://` 地址给出「明文链路可被窃听」告警 | 保存成功提示带警告；不阻断本地/内网自建 |
+| 状态栏字号适配 | `app.rs` 状态栏高度 = `31 + max(0, 12*font_scale-12)*1.4`（默认仍 31） | 大字号档 12px 文字不再被裁 |
+| 文档订正 | `README.md` 的 rev `ea50a8f` → `861363b`；补离线 worktree + OpenSSL 复用说明 | 与 `Cargo.lock` 一致 |
+
+### 26.2 实测读数（Windows 本机，release；`perf_probe.py`）
+
+| 数据集 | 启动（窗口可见） | WS | private | 空闲 CPU（5s） |
+| --- | --- | --- | --- | --- |
+| 20k（3 次） | 84 / 85 / 92 ms（冷页缓存单跑 913ms） | 185.9–186.2 MB | 156.4–158.7 MB | 0.0 s |
+| 50k 跨壳数据集（GPUI seed） | 65 / 83 ms | 223.2–224.0 MB | 195.9–199.9 MB | **4.328 / 4.859 s** |
+| 50k Rune 自有 seed | 冷 3520 ms / 暖 912–986 ms | 180.2–182.5 MB | 142.5–150.7 MB | 0.0 / 0.969 s |
+
+口径说明：Rune 窗口在 boot 完成前就可见，因此 `startup` 不是「可交互首帧」；
+首帧仍取 `--snap` 口径（20k 135–158ms、50k 暖机 347–352ms，§25.5）。50k 两组数据
+说明启动/空闲 CPU 对数据形态敏感：跨壳同一库（GPUI seed）触发空闲自旋，Rune 自有 seed
+不触发；Rune seed 冷启首跑 3520ms 是页缓存冷 I/O，暖跑 912–986ms。
+
+### 26.3 本轮新发现（数据集相关，未修）
+
+- **50k 跨壳数据集（GPUI seed）空闲 CPU ~95–100%**：窗口可见后 45s/90s 复采仍
+  4.73–4.97s/5s；同一份 50k 由 Rune `seed_demo` 生成时 idle 0.0–0.969s。已排除鼠标悬停
+  （探针先把指针移出窗口），属数据形态触发（待定位：优先查 50k 下的 `request_poll`
+  活跃分支 / 虚拟列表滚动条动画 / 逾期分组）。该库正是 Tauri/GPUI A/B 用的同一库，
+  意味着「GPUI 库直接切 Rune 的 50k 长期驻留」仍不可用；已写入
+  `baselines.json#rune.$knownIssues`，下一批单独定位。
+- `python -I` + ctypes 探针是 Windows 专用；CI 只跑 `rune-gate.mjs` 的读数校验。
+
+### 26.4 宿主边界（不伪造绿）
+
+- macOS/Linux 安装/升级/卸载、IME、读屏：本机无宿主，仍按 `docs/19` §23.3/§24.4 登记。
+- 签名 Release / `latest-rune.json` 真实验签：无私钥，release.yml 已接线，留待发版流水线。
+- 上游 `91c498b` 追新：本机到 GitHub 443 连接失败（`git ls-remote` 21s 超时），
+  保留 `861363b`，网络恢复后按 R14 流程单独一批。
+
+### 26.5 复验命令
+
+```bash
+node perf-metrics/rune-gate.mjs --gate
+node perf-metrics/ui-entry-parity.mjs
+node perf-metrics/cross-shell-geometry.mjs
+python -I apps/desktop-rune/scripts/perf_probe.py \
+  --exe apps/desktop-rune/target/release/orbit-rune.exe \
+  --data-dir apps/desktop-rune/target/tmp/rune20k --runs 1
+```
+
 

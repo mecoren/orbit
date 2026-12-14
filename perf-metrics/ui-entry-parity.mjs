@@ -2,11 +2,11 @@
 /**
  * 跨壳 UI 入口一致性门禁（设置分类 + 顶层路由）。
  *
- * 口径：信息架构取 Tauri 桌面版，GPUI 壳必须提供等价入口。按钮级清单误报率高，
+ * 口径：信息架构取 Tauri 桌面版，GPUI 与 Rune 壳必须提供等价入口。按钮级清单误报率高，
  * 这里只锁两类稳定入口：
- *   - 设置分类：Tauri `settingsCategories` 的 key → GPUI `SettingsSection` 标签；
+ *   - 设置分类：Tauri `settingsCategories` 的 key → GPUI `SettingsSection` / Rune 导航标签；
  *   - 顶层路由：Tauri 命令面板 `ROUTES` 的 /todo·/todo/trash·/todo/stats·/settings·/about
- *     → GPUI 侧栏 `Page` 标签。
+ *     → GPUI 侧栏 `Page` 标签 / Rune `Page` 枚举。
  *
  * 新增设置分类或顶层路由时必须更新 MAP；只增不改时另一侧缺失即拦停。
  * 说明：GPUI 的「测试数据」是诊断分区内的 DEV 卡片，不单列分区；「同步与备份」
@@ -47,6 +47,23 @@ const PAGE_MAP = new Map([
   ["/about", "About"],
 ]);
 
+/** Tauri 设置分类 key → Rune 设置分区标签（与 GPUI 同口径，13 分区）。 */
+const RUNE_SETTINGS_MAP = new Map([
+  ["general", ["数据"]],
+  ["security", ["安全"]],
+  ["theme", ["外观"]],
+  ["todo", ["待办"]],
+  ["calendar", ["日历"]],
+  ["sync", ["同步", "备份"]],
+  ["conflicts", ["冲突记录"]],
+  ["shortcuts", ["快捷键"]],
+  ["templates", ["模板"]],
+  ["notifications", ["通知"]],
+  ["diagnostics", ["诊断"]],
+  ["updater", ["关于"]],
+  ["test-data", ["诊断"]],
+]);
+
 function parseTauriSettings(source) {
   return [...source.matchAll(/\{\s*key:\s*"([^"]+)",\s*label:\s*"([^"]+)"/g)].map(
     (match) => ({ key: match[1], label: match[2] }),
@@ -77,6 +94,22 @@ function parseGpuiPageLabels(source) {
   return labels;
 }
 
+/** Rune 设置导航行：`item("set-appearance", "外观", ...)`。 */
+function parseRuneSettings(source) {
+  return [...source.matchAll(/item\("set-[^"]*",\s*"([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+}
+
+/** Rune 顶层页面枚举变体（`pub enum Page { Todo, Stats, ... }`）。 */
+function parseRunePages(source) {
+  const block = source.match(/pub enum Page \{([\s\S]*?)\}/);
+  if (!block) return new Set();
+  return new Set(
+    [...block[1].matchAll(/^\s*(\w+),/gm)].map((match) => match[1]),
+  );
+}
+
 const tauriSettings = parseTauriSettings(
   read("apps/desktop/src/components/settings/categories.ts"),
 );
@@ -87,13 +120,19 @@ const tauriRoutes = parseTauriRoutes(
   read("apps/desktop/src/components/layout/command-palette.tsx"),
 );
 const gpuiPages = parseGpuiPageLabels(read("apps/desktop-gpui/src/app/sidebar.rs"));
+const runeSettings = parseRuneSettings(
+  read("apps/desktop-rune/src/views/settings.rs"),
+);
+const runePages = parseRunePages(read("apps/desktop-rune/src/state.rs"));
 
 const problems = [];
 const tauriKeys = new Set(tauriSettings.map((item) => item.key));
 const gpuiLabels = new Set(gpuiSettings);
+const runeLabels = new Set(runeSettings);
 
 if (tauriSettings.length === 0) problems.push("未解析到 Tauri settingsCategories");
 if (gpuiSettings.length === 0) problems.push("未解析到 GPUI SettingsSection 标签");
+if (runeSettings.length === 0) problems.push("未解析到 Rune 设置导航标签");
 
 for (const key of SETTINGS_MAP.keys()) {
   if (!tauriKeys.has(key)) problems.push(`SETTINGS_MAP 有 Tauri 已删除分类：${key}`);
@@ -118,11 +157,35 @@ for (const label of gpuiSettings) {
   }
 }
 
+// Rune：同一份 Tauri 分类表逐键映射（sync → 同步/备份，test-data → 诊断）。
+const claimedRune = new Set();
+for (const { key } of tauriSettings) {
+  const mapped = RUNE_SETTINGS_MAP.get(key);
+  if (!mapped) {
+    problems.push(`Tauri 设置分类未登记 Rune 映射：${key}`);
+    continue;
+  }
+  for (const label of mapped) {
+    claimedRune.add(label);
+    if (!runeLabels.has(label)) {
+      problems.push(`Tauri 分类 ${key} 映射的 Rune 分区不存在：${label}`);
+    }
+  }
+}
+for (const label of runeSettings) {
+  if (!claimedRune.has(label)) {
+    problems.push(`Rune 设置分区无 Tauri 对应入口：${label}`);
+  }
+}
+
 for (const [path, page] of PAGE_MAP) {
   const route = tauriRoutes.find((item) => item.path === path);
   if (!route) problems.push(`Tauri 顶层路由缺失：${path}`);
   if (page !== "Todo" && !gpuiPages.has(page)) {
     problems.push(`GPUI 顶层页面缺失：Page::${page}（路由 ${path}）`);
+  }
+  if (!runePages.has(page)) {
+    problems.push(`Rune 顶层页面缺失：Page::${page}（路由 ${path}）`);
   }
 }
 for (const route of tauriRoutes) {
@@ -166,7 +229,7 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → ${gpuiSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项；共享偏好键 ${tauriPrefKeys.length}）`,
+  `UI_ENTRY_PARITY_OK（设置 ${tauriSettings.length} 类 → GPUI ${gpuiSettings.length} 分区 / Rune ${runeSettings.length} 分区；顶层路由 ${PAGE_MAP.size} 项 → 双壳；共享偏好键 ${tauriPrefKeys.length}）`,
 );
 
 function parseStringArray(source, pattern, label) {

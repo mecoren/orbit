@@ -25,6 +25,25 @@
 
 ## [Unreleased]
 
+### 三壳对比整改：Rune 探针/门禁与跨壳几何（2026-12-14）
+
+- **Rune 真机探针**：新增 `apps/desktop-rune/scripts/perf_probe.py`（Win32 ctypes：
+  窗口可见 / WS / private / 空闲 CPU）与 `uia-probe.ps1`（UIA 复选框 Toggle + 搜索框
+  TextPattern 回读 IME）；20k 三次、50k 两次读数写入 `perf-metrics/baselines.json#rune`，
+  并由新增 `perf-metrics/rune-gate.mjs --gate` 校验。
+- **跨壳门禁**：`ui-entry-parity.mjs` 扩到 Rune（13 设置分区 + 5 顶层路由）；新增
+  `perf-metrics/cross-shell-geometry.mjs`（8 项壳层几何 × GPUI/Rune）；两项均已接入
+  CI `perf-gate`。
+- **Rune 交互收口**：同步配置保存对 `http://` 地址给出明文链路告警；状态栏高度随字号档
+  增长（默认仍 31px）。
+- **GPUI 一键重启**：关于页新增「立即重启」（2s 延迟拉起同 exe + `cx.quit()`），
+  主密码启用/清除迁移后无需用户手动关开；`pure_logic` 111 passed。
+- **新发现（登记未修）**：Rune 50k/100k 空闲 CPU 4.7–5.0s/5s（20k 为 0），已写入
+  `baselines.json#rune.$knownIssues`，下一批定位。
+- **对比报告实测**：Rune 20k WS 186MB / private 158MB / 窗口可见 85ms；Tauri 同 20k
+  A/B 首帧 2464/1309ms、WS 465–472MB；Tauri 启动 target 1200ms 仍未达成（记为 2600ms
+  回归上界）。
+
 ### GPUI 桌面壳第 30 轮：滚轮口径、回顾每天档与节假日清单（apps/desktop-gpui，2026-12-14）
 
 - **日历滚轮（Tauri `wheel-nav` 1:1）**：新增 `ui/wheel.rs` 纯累积器——24px 阈值、

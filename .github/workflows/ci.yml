@@ -107,15 +107,25 @@ jobs:
         run: node perf-metrics/gpui-parity.mjs
 
       # 跨壳 UI 入口：设置分类 + 顶层路由（按钮级清单误报率高，先锁稳定入口）。
-      # 新增/删除设置分区或顶层页面时，另一侧缺失即拦停。
-      - name: 跨壳 UI 入口一致性审计（Tauri ↔ GPUI）
+      # 新增/删除设置分区或顶层页面时，另一侧缺失即拦停（GPUI 与 Rune 双壳同集）。
+      - name: 跨壳 UI 入口一致性审计（Tauri ↔ GPUI/Rune）
         run: node perf-metrics/ui-entry-parity.mjs
+
+      # 跨壳壳层几何：标题栏/页签/状态栏/侧栏/详情/行高/分组头/表头（8 项 × 双壳）。
+      # 与 check-geometry.mjs 的 Argus 基线同源；常量漂移即拦停。
+      - name: 跨壳几何一致性审计（GPUI/Rune）
+        run: node perf-metrics/cross-shell-geometry.mjs
 
       # GPUI 真机探针依赖 Windows 交互桌面，不能在本 job 重跑；这里守基线：
       # 20k/50k/100k、隐藏/唤醒、包体必须同时有 measured，且不超收紧后的阈值。
       # 只留一个好看的 20k 数字、或把阈值改松而不改 measured，都会在这里拦停。
       - name: GPUI 性能基线门禁
         run: node perf-metrics/gpui-gate.mjs --gate
+
+      # Rune 真机探针同样依赖 Windows 交互桌面；这里守 20k/50k 读数与阈值。
+      # 50k 空闲 CPU 是 2026-12-14 新发现（baselines.$knownIssues），暂不拦停。
+      - name: Rune 性能基线门禁
+        run: node perf-metrics/rune-gate.mjs --gate
 
       # GPUI 对齐度报告：版本单一源 / CI 双平台 job / 三平台发布与安装冒烟 /
       # NSIS 卸载保留数据 / 应用内更新清单与公钥同源 / 文档索引。

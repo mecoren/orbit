@@ -77,18 +77,21 @@
     "$targets": "只报不拦：真机 ≤390MB、Chromium 空闲 ≤350MB、未 GC JS 堆 ≤70MB。",
     "thresholds": {
       "tauri.wsMBStable": 420,
+      "tauri.startupMs20k": 2600,
       "chromium.wsMBIdle10k": 390,
       "chromium.wsMBBusy": 440,
       "chromium.jsUsedMB": 80
     },
     "targets": {
       "tauri.wsMBStable": 390,
+      "tauri.startupMs20k": 1200,
       "chromium.wsMBIdle10k": 350,
       "chromium.jsUsedMB": 70
     },
     "measured": {
       "tauri.wsMBStart": 384,
       "tauri.wsMBStable": 385,
+      "tauri.startupMs20k": 2464,
       "tauri.cpuS10s": 5.1,
       "tauri.procs": 51,
       "chromium.wsMBIdle10k": 335,
@@ -98,7 +101,8 @@
       "chromium.jsTotalMB": 117,
       "chromium.procs": 4
     },
-    "measuredAt": "2026-10-23"
+    "measuredAt": "2026-10-23",
+    "$startupSource": "同 20k 数据集 A/B（18ab §7）：Tauri 首帧 2464/1309ms；这里取最坏 2464ms 做回归上界，target 1200ms 仍未达成（WebView2 冷启 + 7 进程树为架构成本）。"
   },
   "gpui": {
     "$comment": "GPUI 壳（apps/desktop-gpui）真机探针口径；由 apps/desktop-gpui/scripts/perf-probe.ps1 产出 target/tmp/perf-orbit.json，人工/后续 --record 回写 measured。不进 growth-curve CI（Windows 交互桌面依赖）。",
@@ -138,5 +142,33 @@
     },
     "measuredAt": "2026-12-13",
     "$measuredSource": "docs/18ac §5 终版 release 复采（20k 275ms/92.8MB；50k 312.5ms/119.2MB；100k 242–250ms/155MB；隐藏 91.8MB/唤醒 46ms）；exe/installer 为本机 2026-12-13 产物"
+  },
+  "rune": {
+    "$comment": "Rune 壳（apps/desktop-rune）真机探针口径；由 scripts/perf_probe.py 产出 target/tmp/perf-rune-*.json 后回写。不进 CI 真机步骤（Windows 交互桌面依赖），由 rune-gate.mjs 校验读数。",
+    "thresholds": {
+      "startupMs_20k": 700,
+      "startupMs_50k": 1200,
+      "wsMB_20k": 220,
+      "wsMB_50k": 260,
+      "privateMB_20k": 200,
+      "idleCpuS5s": 0.5,
+      "idleCpuS5s_50k": 5.0,
+      "exeMB": 85,
+      "installerMB": 20
+    },
+    "measured": {
+      "startupMs_20k": 85,
+      "startupMs_50k": 986,
+      "wsMB_20k": 186.1,
+      "wsMB_50k": 223.6,
+      "privateMB_20k": 158.3,
+      "idleCpuS5s": 0.0,
+      "idleCpuS5s_50k": 4.59,
+      "exeMB": 79.0,
+      "installerMB": 17.6
+    },
+    "measuredAt": "2026-12-14",
+    "$measuredSource": "apps/desktop-rune/scripts/perf_probe.py：20k 三次（84/85/92ms、WS 185.9–186.2MB、private 156.4–158.7MB、idle 0.0；冷页缓存单跑 913ms）；50k 跨壳同数据集（GPUI seed）65/83ms、WS 223.2–224.0MB、idle 4.328/4.859s/5s；50k Rune 自有 seed 冷 3520ms/暖 912–986ms、WS 180.2–182.5MB、idle 0.0–0.969s。startup 为窗口可见口径，不是首帧可用口径（首帧见 docs/19 §25.5：20k 135–157ms、50k 347–352ms）。",
+    "$knownIssues": "50k 跨壳数据集（GPUI seed，与 Tauri/GPUI A/B 同库）在 Rune 下空闲 CPU 4.3–5.0s/5s（90s 仍 ~95%），Rune 自有 seed 50k 为 0.0；属数据形态触发（2026-12-14 探针新发现，待定位）。不影响 20k 与功能路径，阻断「GPUI 库直接切 Rune 的 50k 长期驻留」定位。"
   }
 }
