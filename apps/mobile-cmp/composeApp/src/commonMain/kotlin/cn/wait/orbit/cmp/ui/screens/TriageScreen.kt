@@ -23,10 +23,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dueDateText
+import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -35,6 +37,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
+import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
@@ -43,33 +46,76 @@ import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
 import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
 import top.yukonga.miuix.kmp.basic.Text
 
+/** 分诊撤销快照：整库快照 + 四项计数 + 跳过集合（对齐 Flutter 历史栈）。 */
+private data class TriageSnapshot(
+    val data: OrbitData,
+    val moved: Int,
+    val scheduled: Int,
+    val skipped: Int,
+    val deleted: Int,
+    val skippedIds: Set<Long>,
+)
+
 /**
  * 收件箱分诊：一次一张卡处理「无项目、未完成」任务。
- * 每个动作都带撤销；跳过只在本次会话内生效。
+ * 每个动作都带撤销（页头历史栈逐步回退）；跳过只在本次会话内生效。
  */
 @Composable
 fun TriageScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
-    var skipped by remember { mutableStateOf(emptySet<Long>()) }
-    val inbox = remember(state.repo.data, skipped) {
-        state.repo.activeTasks.filter { it.projectId == null && !it.done && it.id !in skipped }
+    val today = remember { todayLocal() }
+    var skippedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var moved by remember { mutableStateOf(0) }
+    var scheduled by remember { mutableStateOf(0) }
+    var skippedCount by remember { mutableStateOf(0) }
+    var deleted by remember { mutableStateOf(0) }
+    var history by remember { mutableStateOf(emptyList<TriageSnapshot>()) }
+    val inbox = remember(state.repo.data, skippedIds) {
+        state.repo.activeTasks.filter { it.projectId == null && !it.done && it.id !in skippedIds }
             .sortedWith(compareByDescending<Task> { it.priority }.thenBy { it.dueDate ?: Int.MAX_VALUE })
     }
     val current = inbox.firstOrNull()
     val projectCount = state.repo.activeProjects.size
+
+    /** 记录动作前快照（整库 + 计数），供页头「撤销」逐步回退。 */
+    fun record(block: () -> Unit) {
+        history = history + TriageSnapshot(state.repo.data, moved, scheduled, skippedCount, deleted, skippedIds)
+        block()
+    }
+
+    fun undoLast() {
+        val last = history.lastOrNull() ?: return
+        history = history.dropLast(1)
+        state.repo.restore(last.data)
+        moved = last.moved
+        scheduled = last.scheduled
+        skippedCount = last.skipped
+        deleted = last.deleted
+        skippedIds = last.skippedIds
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "收件箱分诊",
             subtitle = if (current == null) "已清空" else "剩余 ${inbox.size} 项 · 归入项目 / 定优先级 / 改日期",
             onBack = { state.back() },
+            actions = {
+                if (history.isNotEmpty()) {
+                    OrbitTextButton("撤销", onClick = { undoLast() })
+                }
+            },
         )
         if (current == null) {
             OrbitEmptyState(
                 icon = OrbitIconName.checkCircle2,
                 title = "收件箱已清空",
-                hint = "新任务会出现在这里，逐个归位即可",
+                hint = if (moved + scheduled + skippedCount + deleted == 0) {
+                    "新任务会出现在这里，逐个归位即可"
+                } else {
+                    "已分诊 ${moved + scheduled} · 跳过 $skippedCount" +
+                        if (deleted > 0) " · 删除 $deleted" else ""
+                },
                 modifier = Modifier.padding(top = 32.dp),
             )
             return@Column
@@ -117,33 +163,67 @@ fun TriageScreen(state: OrbitAppState) {
                     Text("把它放到哪里？", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OrbitChip("今天", false, onClick = {
+                            record {
+                                scheduled++
+                                state.undoable("已排到今天") {
+                                    state.repo.setDue(current.id, today.epochDay(), current.dueTime)
+                                }
+                            }
+                        })
+                        OrbitChip("明天", false, onClick = {
+                            record {
+                                scheduled++
+                                state.undoable("已排到明天") {
+                                    state.repo.setDue(current.id, today.epochDay() + 1, current.dueTime)
+                                }
+                            }
+                        })
                         OrbitChip("归入项目", false, onClick = {
                             showProjectPicker(state, overlay, current.projectId) { pid ->
-                                state.undoable("已归入项目") { state.repo.setProject(current.id, pid) }
+                                record {
+                                    moved++
+                                    state.undoable("已归入项目") { state.repo.setProject(current.id, pid) }
+                                }
                             }
                         })
                         OrbitChip("设优先级", false, onClick = {
                             showPriorityPicker(overlay, current.priority) { level ->
-                                state.undoable("已设优先级") { state.repo.setPriority(current.id, level) }
+                                record {
+                                    state.undoable("已设优先级") { state.repo.setPriority(current.id, level) }
+                                }
                             }
                         })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitChip("改日期", false, onClick = {
                             showDatePicker(overlay, current.dueDate, current.dueTime) { day, time ->
-                                state.undoable("已改日期") { state.repo.setDue(current.id, day, time) }
+                                record {
+                                    if (day != null) scheduled++
+                                    state.undoable("已改日期") { state.repo.setDue(current.id, day, time) }
+                                }
                             }
                         })
                         if (current.dueDate != null) {
                             OrbitChip("清日期", false, onClick = {
-                                state.undoable("已清除日期") { state.repo.setDue(current.id, null) }
+                                record {
+                                    state.undoable("已清除日期") { state.repo.setDue(current.id, null) }
+                                }
                             })
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OrbitChip("跳过", false, onClick = { skipped = skipped + current.id })
+                        OrbitChip("跳过", false, onClick = {
+                            record {
+                                skippedCount++
+                                skippedIds = skippedIds + current.id
+                            }
+                        })
                         OrbitChip("删除", false, onClick = {
-                            showConfirm(overlay, "删除任务", "任务将移入回收站。", "删除", true) {
-                                state.deleteTaskWithUndo(current.id)
+                            showConfirm(overlay, "删除任务", "「${current.title}」将移入回收站，可在回收站恢复。", "删除", true) {
+                                record {
+                                    deleted++
+                                    state.deleteTaskWithUndo(current.id)
+                                }
                             }
                         }, dotColor = colors.destructive)
                     }
