@@ -27,9 +27,11 @@
 
 ### Rune R16：上游追新与三路审计收口（2026-12-14）
 
-- **上游追新**：Rune / Rune Kit `861363b` → `bdba6e304`（109 个提交；虚拟列表增量
-  splice/冷行淘汰、静态重绘零分配、GridLayoutCache、MenuMetrics/Transition::scale
-  等新面），七处 git source 与 lock 同步，零 API 适配。
+- **上游追新（评估后保留原 pin）**：尝试 Rune / Rune Kit `861363b` → `bdba6e304`
+  （109 个提交）零适配通过编译与 124 用例；因新 rev 未在非 opaque 真实窗口口径
+  完成空闲复验，保留 R15 已验证的 `861363b`，升级登记下一轮单独批次。本轮同时
+  隔离出与 rev 无关的既有问题：有数据时可见/最小化窗口空闲 CPU 4.9s/5s，
+  `--hidden` 与空库 0.0（见 docs/19 §27.6，登记待修）。
 - **功能**：新建即完成改走 core 完成引擎（重复任务正确推进下一期）；回收站新增
   「清理过期」与 0 档「永久保留」语义；同步密钥可「锁定」/「忘记本机缓存」；
   列表超 50k 装载上限显示不完整条幅；损坏筛选器禁止保存；周回顾逐条跳过与
@@ -40,9 +42,9 @@
   fade 83ms、分段控件 32/30/r5/r4、主色 hover 改 HSL 提亮（不再洗成灰蓝）。
 - **性能**：`TaskRef.title_lower` 预计算（50k 搜索/标题排序去掉逐行分配）；装载
   失败态 loading 复位（消除失败后 60fps 自旋）；统计兜底聚合与热力图按代际缓存
-  （每帧不再 2×50k 扫描/371 字符串）；四条虚拟列表接 `VirtualFill::Lazy`；
-  `rune-gate` 增 `idleCpuS5s_50k` 必填与阈值硬上界。
-- **验证**：check/clippy/fmt 0；`cargo test --lib` 123 passed ×2；rune-parity /
+  （每帧不再 2×50k 扫描/371 字符串）；`rune-gate` 增 `idleCpuS5s_50k` 必填与
+  阈值硬上界。
+- **验证**：check/clippy/fmt 0；`cargo test --lib` 124 passed ×2；rune-parity /
   audit-unbounded / ui-entry-parity / cross-shell-geometry / rune-gate / bump:check
   全 0；release 构建与 20k/50k 探针读数见 docs/19 §27.6。
 

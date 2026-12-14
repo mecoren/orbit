@@ -136,10 +136,13 @@ def cpu_seconds(pid: int) -> float:
         kernel32.CloseHandle(handle)
 
 
-def run_once(exe: Path, data_dir: Path, settle_ms: int, idle_settle_ms: int, timeout_ms: int):
+def run_once(exe: Path, data_dir: Path, settle_ms: int, idle_settle_ms: int, timeout_ms: int, opaque: bool = False):
     env = os.environ.copy()
     env["ORBIT_DATA_DIR"] = str(data_dir)
-    env["ORBIT_OPAQUE_WINDOW"] = "1"
+    # 默认走真实 Mica 窗口（用户口径）。opaque 仅供截屏/自动化：可见桌面下
+    # opaque 窗口会自由提交（160Hz），空闲 CPU 读数不代表用户态。
+    if opaque:
+        env["ORBIT_OPAQUE_WINDOW"] = "1"
 
     # 把真实指针移出窗口：探针测的是稳态空闲，不应把鼠标悬停算进来。
     user32.SetCursorPos(0, 0)
@@ -198,6 +201,7 @@ def main() -> int:
     parser.add_argument("--settle-ms", type=int, default=6000)
     parser.add_argument("--idle-settle-ms", type=int, default=12000)
     parser.add_argument("--timeout-ms", type=int, default=20000)
+    parser.add_argument("--opaque", action="store_true", help="用不透明窗口（截屏/自动化；可见桌面空闲读数不作为门禁口径）")
     parser.add_argument("--out", default="target/tmp/perf-rune.json")
     args = parser.parse_args()
 

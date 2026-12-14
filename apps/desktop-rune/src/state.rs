@@ -657,6 +657,18 @@ pub struct DangerConfirm {
 /// 时间轴缓存条目：(起始毫秒, 时长分钟, task_refs 下标)。
 type TimelineCacheEntry = (i64, i64, usize);
 
+/// 统计热力图缓存：(代际, 是否来自 stats 聚合, 起, 止, 日索引 → 完成数)。
+type StatsHeatCache = (
+    u64,
+    bool,
+    i64,
+    i64,
+    std::rc::Rc<std::collections::HashMap<i64, i64>>,
+);
+
+/// 统计项目分布兜底缓存：(行表代际, 项目 id → (总数, 已完成))。
+type StatsProjectCache = (u64, std::rc::Rc<std::collections::HashMap<i64, (i64, i64)>>);
+
 pub struct State {
     pub theme_mode: ThemeMode,
     /// 自定义主题列表与当前激活项（强调色 + 基底亮暗）。
@@ -731,16 +743,9 @@ pub struct State {
     pub stats_weekday_cache: std::cell::RefCell<(u64, [i64; 7])>,
     /// 统计首帧热力图兜底缓存（stats 聚合未到时按快照 done_at 聚合）。
     /// 键为本地日零点毫秒；`Rc` 让每帧只做引用计数（371 格查找零字符串分配）。
-    pub stats_heat_cache: std::cell::RefCell<(
-        u64,
-        bool,
-        i64,
-        i64,
-        std::rc::Rc<std::collections::HashMap<i64, i64>>,
-    )>,
+    pub stats_heat_cache: std::cell::RefCell<StatsHeatCache>,
     /// 统计首帧项目分布兜底缓存（按行表代际；30/50k 全表扫描只跑一次）。
-    pub stats_project_cache:
-        std::cell::RefCell<(u64, std::rc::Rc<std::collections::HashMap<i64, (i64, i64)>>)>,
+    pub stats_project_cache: std::cell::RefCell<StatsProjectCache>,
     /// 统计首帧优先级分布兜底缓存（按行表代际）。
     pub stats_priority_cache: std::cell::RefCell<(u64, [i64; 6])>,
     /// stats 聚合代际：每次 `Msg::Stats` 成功自增，派生缓存据此失效。
