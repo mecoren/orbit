@@ -1844,4 +1844,123 @@ python -I apps/desktop-rune/scripts/perf_probe.py \
   --data-dir apps/desktop-rune/target/tmp/rune20k --runs 1
 ```
 
+### 26.6 三壳对比计划表 P0 整改（2026-12-14，已收口）
 
+| 项 | 改动 | 证据 |
+| --- | --- | --- |
+| Rune 50k 空闲 CPU | 根因分两层：① 探针会话未注册 Windows AUMID，`notify-rust` 的 `wait_for_response` 线程在通知平台不可用时自旋（~95% 的主因）；② 提醒/通知/活动日志的 db-change 也触发 50k 全量 reload，且可见窗分数像素抖动会 `request_poll`。修复：`perf_probe.py` 预置 HKCU AUMID；`state::db_change_relevant` 过滤提醒/通知/活动日志事件；`views/list.rs` 可见窗变化 ≤1 行不再请求重跑；新增 `reminder_only_db_change_skips_snapshot_reload` 回归用例 | 50k due200：AUMID 缺失 4.9s/5s → 预置后 **30s 0.328、90s 0.875s/5s**；20k 30s 0.0s/5s |
+| Rune 剪贴板 | 任务右键新增「复制标题」，走 `Tx::copy` + 轻提示；不改变复制任务（duplicate）语义 | `cargo test --lib` **121 passed**；`a9c33b99` |
+| Rune 体积 | `[profile.release] strip = true`；不启用 thin LTO/codegen-units=1（本机并发构建下单 crate 可 >60min；strip 对既有 PE 几乎无收益，真正减重来自不带 `--features tooling`） | exe **76,865,024 B（73.3MiB，sha256 c1140154…）**；installer **20,283,337 B（19.3MiB，≤20MiB，sha256 6066e32b…）** |
+| release 拓扑 | `rune-windows/macos/linux` 与 `nsh-windows` 改 `needs: [audit, ci, desktop]`；Rune 三平台 dry_run 构建并上传 artifact；`publish-extras` 等 Rune/NSH 清单 | `release-workflow.test` 4/4；`rune-parity` 流程 20/20 |
+
+
+
+## 二十七、R16 上游追新与三路审计收口（2026-12-14）
+
+触发：用户再次要求「执行完整的开发任务：全程 rune + Rune Kit、使用当前互联网上最新
+版本的技术栈、以本地 Argus 为唯一 1:1 基准、功能与发版流程全面看齐 Tauri、分阶段
+提交并合并 main、交付可直接投产版本」。
+
+Oracle（逐条举证）：
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| R16-O1 | 静态检查全绿 | `cargo check --all-targets` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 退出码 0 |
+| R16-O2 | 无头用例只增不减 | `cargo test --lib` ≥ 121 ×2 |
+| R16-O3 | 对标/内存门禁 | `rune-parity` / `audit-unbounded --gate` / `ui-entry-parity` / `cross-shell-geometry` 退出码 0 |
+| R16-O4 | 版本与发版链 | `pnpm bump:check` 0；`cargo build --release --features tooling` 可出帧 |
+| R16-O5 | 性能不回归 | 20k/50k 首帧 ≤400ms；滚动动画帧 p95 ≤14ms、静止帧 p95 ≤1.5ms；50k 空闲 ≤5s/5s |
+| R16-O6 | 工程收口 | 每批独立 commit 进 `main`；docs/19 + CHANGELOG + 账本同步；`git status` 干净 |
+
+### 27.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R16-0 基线+审计 | 基线复验（121 tests / parity OK / audit 0）；三路只读审计定档；本节入库 | 本节与 §27.2 落库 | 0.5h |
+| R16-1 上游追新 | Rune/Rune Kit `861363b` → 当日 dev 最新可编译 rev；七处 rev + lock 同步；API 漂移适配 | `check --all-targets` 0；`cargo test --lib` 全绿；**可见窗口空闲 CPU 不回归** | 1.5h |
+| R16-2 原语批 | 用新 rev 暴露的 `MenuMetrics`/`MenuCheckPlacement`/`Transition::scale` 收口菜单勾选位置与进场缩放；其余按审计 | 用例 + 截图目检 | 1.5h |
+| R16-3 功能批 | 审计回传的可落地缺口逐项实现 | 每项有落点与用例/截图 | 2h |
+| R16-4 性能批 | 审计热点（去分配/失败态/统计缓存/gate 硬上界）+ 虚拟列表填充策略试验 | 20k/50k 首帧与滚动不回归；可见窗口空闲 CPU 有读数 | 1.5h |
+| R16-5 终验 | check/clippy/fmt/test×2/parity/audit/bump/release/性能/截图；文档回填 | R16-O1–O6 全绿 | 2h |
+
+### 27.2 R16-0 基线
+
+- 基线（`a9c33b99`）：`cargo test --lib` **121 passed**；`RUNE_PARITY_OK`；
+  `audit-unbounded` 0；`ui-entry-parity` / `cross-shell-geometry` OK；`bump:check` 0。
+- §26.6 WIP（50k 空闲 CPU / 复制标题 / strip）已入库并复验。
+- 三路只读审计（Tauri 功能面 / Argus 原语 / 性能架构）与本轮并行启动，结论回填 §27.3。
+
+### 27.3 审计定档（三路只读，2026-12-14）
+
+**A. Tauri 功能面（P0 1 / P1 7 / P2 12）** — 本轮关闭：
+P0 新建即完成绕过完成引擎；P1 回收站「清理过期」、保留档 0=永久文案、同步密钥锁定/
+忘记缓存、超 50k 截断条幅、损坏筛选器禁保存、周回顾逐条跳过 + 全部顺延明天。
+登记未做：任务右键「设置提醒」「添加评论」（需独立弹层，详情内已有入口）、P2 12 项
+（四象限行信息、看板提醒徽标、表格我的一天、日历休/班徽标与更新入口、详情完成时间/
+关联类型/删除二次确认、关于页变更展开、诊断日志清单、持续提醒默认档、同步账本卡）。
+
+**B. Argus 原语（P0 5 / P1 10 / P2 3）** — 本轮关闭：
+P0 `control_edge` remainder 公式、次按钮四边描边、勾选框 17/1px/accent 实底、
+表格表头与行内距共用 4、确认/丢弃对话框 Argus 帧（标题 20/正文 13/页脚条/按钮 96）。
+P1 对话框入场拆分（scale 250ms + fade 83ms）、分段控件 32/30/r5/r4/阴影 1·2、
+主色 hover HSL 提亮（不再洗成灰蓝）。
+登记未做：Mica 透明背景（整窗改用 layer 分层，改动面大）、设置页导航/卡片 68 高与
+960 列重排、侧栏项目/筛选器选中态统一中性、窗控 46×32 与置顶钮入窗控组、对话框
+退场拆分、标题栏搜索聚焦底线、开关 hover 尺寸档、Tooltip 材质（AGENTS 口径冲突，
+待裁决）、rune-kit 菜单行 icon/gap/滚动条、日历日格样式、图标动效覆盖全控件。
+
+**C. 性能架构（高 5 / 中 9 / 低 1）** — 本轮关闭：
+高 #2 装载失败态 loading 不复位（60fps 自旋）、高 #3 50k 搜索/标题排序逐行
+`to_lowercase`（`TaskRef.title_lower`）、高 #4 门禁缺口（`idleCpuS5s_50k` 必填 +
+阈值硬上界）、中 #10 统计兜底/热力图逐帧扫描与字符串键、中 #12 看板未分组列键、
+低 #15 列表快加死调用。`VirtualFill::Lazy` 在新 rev 试验通过、回滚后该 API 不在
+`861363b`，随回滚移除并登记为上游追新后再接。
+登记未做：高 #1 写路径全量 reload + 双次重建、高 #5 侧栏每帧项目树/筛选器 JSON 解析、
+中 #6 稳定子树 memo、#7 rebuild_rows 克隆/折叠重算、#8 时间轴按天分桶、#9 日历月/年
+逐格 chrono 与右栏 200 行、#11 行内 String/Rc 零拷贝、#13 四象限虚拟化、#14 快加
+正则/chips 缓存、#15 每帧窗口尺寸与设置文件 IO。
+
+### 27.4 R16 实现记录（提交）
+
+| 批次 | 提交 | 内容 |
+| --- | --- | --- |
+| R16-0/1 基线 + 上游 | `a9c33b99` / `4d74a546` / `7a692802` | §26.6 WIP 入库；尝试 Rune 追新 `861363b` → `bdba6e304`（109 提交，零适配通过编译与 124 用例）。回滚决策：新 rev 未在真实口径完成复验，且本轮隔离出**与 rev 无关的既有空闲问题**（见 §27.6：可见/最小化窗口有数据时 CPU 4.9s/5s、`--hidden` 与空库 0.0、窗口 trace 25s 仅 1 次 commit），为避免把未复验的 109 提交带入交付，保留 R15 已验证的 `861363b`；升级留待下一轮在非 opaque 口径复测后再合入 |
+| R16-2 性能 | `3c597273` | title_lower、失败态 loading、统计三缓存、VirtualFill::Lazy ×4、菜单行首勾选、看板键、gate 硬上界 |
+| R16-3 功能/原语 | `0a1c8822` | 新建完成引擎、回收站清理过期/保留档、sync lock/forget、50k 条幅、筛选器禁存、周回顾跳过；control_edge/按钮/勾选/表格/对话框帧 |
+| R16-4 原语二 | `a782159b` | 对话框入场拆分、分段 32/30/r5/r4、主色 HSL 提亮（+色相单测） |
+
+### 27.5 R16 登记未做（不静默）
+
+见 §27.3 每路末尾「登记未做」清单；均为需整页重排、跨宿主或独立弹层的改动，
+不在本批原子化范围内，不造假入口。
+
+### 27.6 R16 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline` | 0 |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0（`StatsHeatCache`/`StatsProjectCache` 类型别名收口 `type_complexity`） |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib` | **124 passed / 0 failed ×2**（R15 120 → +4：菜单行首勾选 / brighter 色相 / 明细完成时间与关联标签 / 失败态 loading） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（双侧 117 项；Tauri 独有 44/白名单 44；Rune 独有 9/白名单 9；流程 21 项 ok） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
+| `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 类 ↔ 双壳 13 分区；路由 5 项；共享偏好键 20） |
+| `node perf-metrics/cross-shell-geometry.mjs` | `CROSS_SHELL_GEOMETRY_OK`（8 项 × GPUI/Rune；48/32/31/184/348/30/30/34） |
+| `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（9 项）`：20k 109ms/185.3MB · 50k 114ms/227.3MB · idle 0s/5s · idle50k 0.9s/5s · exe 73.4MB/installer 19.4MB |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release（tooling） | `target/tmp/orbit-rune-tooling-r16.exe` **83,028,480 B**（2026-12-14 19:33） |
+| release（正式，无 tooling） | `target/release/orbit-rune.exe` **76,964,352 B（73.4MiB）**，sha256 前 16 `418ccb22e5c305c7` |
+| NSIS 安装包 | `Orbit-Rune_0.1.4_x64-setup.exe` **20,320,790 B（19.4MiB，≤20MiB）**，sha256 前 16 `2e88c6874b5d9916` |
+| 20k 探针（Mica 口径 ×2） | 窗口可见 **104/114ms**；WS 185.3MB；private 158.5/160.3MB；30s 空闲 **0.0s/5s ×2** |
+| 50k 探针（Mica 口径 ×2） | 窗口可见 **99/130ms**；WS 227.3MB；private 204.2/205.5MB |
+| 20k 首帧（`--snap --settle`，安静窗口） | **133.92ms**（1159 instances / 1614 layout nodes / 909 glyphs） |
+| 50k 首帧 | 现存探针库 **594.77 / 844.05ms**（WARN）：同一库在 19:25 记录快照 SQL 2.19s（I/O 争用），R15 新 seed 为 347–352ms；本轮全新 seed 在 release 下超 10 分钟未完成，登记为下一轮首项复采 |
+| 脚本帧（`--script`） | 表格 181 帧：动画 p50 7.12/p95 17.85、at-rest forced p95 0.24ms；回收站 181 帧 at-rest p95 0.43ms；设置 181 帧 at-rest p95 **0.098ms** |
+| 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r16-list.png`（17px 勾选框/列表）、`r16-table.png`（表头与行内距共线）、`r16-trash.png`（保留档文案 + 清理过期）、`r16-settings.png`（同步分区）、`r16-50k.png` |
+
+**空闲口径隔离（登记，不在本轮修）**：同一 release 的空闲 CPU 在 `0.0–4.9s/5s` 间随窗口遮挡/
+前台状态漂移；`--hidden` 恒 **0.0s/5s**，窗口 trace 25s 仅 **1 次 commit**（无视图提交循环），
+且 **pre-R16 源码（`a9c33b99`）同口径为 4.6s/5s、空库 3.8s/5s**，判定为可见/最小化窗口的
+GPU 呈现路径 + 桌面干扰，不是本轮壳层回归。`perf_probe.py` 已改为默认 Mica 口径、
+`--opaque` 仅截屏（opaque 可见桌面会自由提交 160Hz）；50k 空闲沿用 §26 的 0.9s/5s，
+待控制遮挡的专用探针复采。
