@@ -253,18 +253,123 @@ impl OrbitApp {
         patch.priority = Some(priority.clamp(0, 5));
         self.batch_patch(patch, "设置优先级", cx);
     }
-    pub(super) fn batch_set_due(&mut self, due: Option<i64>, cx: &mut Context<Self>) {
-        let mut patch = service::empty_task_update();
-        patch.due_date = Some(due);
-        self.batch_patch(
-            patch,
-            if due.is_some() {
-                "批量改期"
-            } else {
-                "清除截止"
-            },
-            cx,
-        );
+    /// 批量改期：按每任务原 due 复用 `logic::reschedule_due` 的时间语义
+    /// （原时刻保留、零点/无截止归 18:00、同日跳过），`None` = 清除档。
+    /// 逐条容错；撤销恢复原 due（Tauri `batchSetDueDate` 同口径）。
+    pub(super) fn batch_reschedule_due(&mut self, day_zero: Option<i64>, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let ids: Vec<i64> = self.selected_ids.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let items: Vec<(i64, Option<i64>)> = ids
+            .iter()
+            .filter_map(|id| {
+                self.task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))
+                    .map(|task| (task.id, task.due_date))
+            })
+            .collect();
+        let plans = logic::plan_batch_due(&items, day_zero);
+        if plans.is_empty() {
+            self.selected_ids.clear();
+            self.push_toast(
+                if day_zero.is_some() {
+                    "所选任务已在该日期"
+                } else {
+                    "所选任务均无截止"
+                },
+                crate::ui::toast::ToastKind::Info,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        // 撤销快照取本次 patch 触及的字段（due_date）原值。
+        let mut probe = service::empty_task_update();
+        probe.due_date = Some(day_zero);
+        let previous = self.batch_previous_patches(&probe);
+        let total = ids.len();
+        let changed = plans.len();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let mut done_ids = Vec::new();
+                    let mut failed = 0usize;
+                    for (id, due) in plans {
+                        let mut patch = service::empty_task_update();
+                        patch.due_date = Some(due);
+                        match business_api::update_todo_task(&pool, id, &patch).await {
+                            Ok(_) => done_ids.push(id),
+                            Err(_) => failed += 1,
+                        }
+                    }
+                    (done_ids, failed)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok((done_ids, failed)) => {
+                        this.selected_ids.clear();
+                        let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
+                            .into_iter()
+                            .filter(|(id, _)| done_ids.contains(id))
+                            .collect();
+                        if !patches.is_empty() {
+                            this.arm_undo_entry(
+                                UndoKind::BatchRestoreFields {
+                                    patches,
+                                    label: if day_zero.is_some() {
+                                        "批量改期".into()
+                                    } else {
+                                        "清除截止".into()
+                                    },
+                                    next_instances: Vec::new(),
+                                },
+                                cx,
+                            );
+                        }
+                        let label = if day_zero.is_some() {
+                            "批量改期"
+                        } else {
+                            "清除截止"
+                        };
+                        if failed > 0 {
+                            this.push_toast(
+                                format!("{label}：{total} 条中 {failed} 条失败"),
+                                crate::ui::toast::ToastKind::Error,
+                                cx,
+                            );
+                        } else {
+                            this.push_toast(
+                                format!("已{label} {changed} 条"),
+                                crate::ui::toast::ToastKind::Success,
+                                cx,
+                            );
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.push_toast(
+                            format!("批量改期失败：{error}"),
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
     /// 批量移动项目：`project_id` 与目标项目尾位 `position` 双字段写，
     /// 尾位按 `midpoint` 逐条推进（整批同一 position 会让手动排序退化为按
@@ -501,9 +606,9 @@ impl OrbitApp {
                     );
                 }),),
         ));
-        // 改期：今天 / 明天 / 下周一 / 清除（零点归 18:00，与 React 同口径）。
+        // 改期：今天 / 明天 / 下周一 / 清除。按各任务原截止保留时分秒，
+        // 零点/无截止归 18:00（React `rescheduleDue` 同口径）。
         let today_zero = date_utils::start_of_day(self.now_ms());
-        let at18 = |day_zero: i64| day_zero + 18 * 3_600_000;
         let entity = cx.entity().downgrade();
         let due_today = entity.clone();
         let due_tomorrow = entity.clone();
@@ -512,15 +617,16 @@ impl OrbitApp {
         let due_items = vec![
             OrbitMenuItem::new("今天").on_click(move |_window, cx| {
                 due_today
-                    .update(cx, |this, cx| {
-                        this.batch_set_due(Some(at18(today_zero)), cx)
-                    })
+                    .update(cx, |this, cx| this.batch_reschedule_due(Some(today_zero), cx))
                     .ok();
             }),
             OrbitMenuItem::new("明天").on_click(move |_window, cx| {
                 due_tomorrow
                     .update(cx, |this, cx| {
-                        this.batch_set_due(Some(at18(date_utils::add_days(today_zero, 1))), cx)
+                        this.batch_reschedule_due(
+                            Some(date_utils::add_days(today_zero, 1)),
+                            cx,
+                        )
                     })
                     .ok();
             }),
@@ -528,14 +634,14 @@ impl OrbitApp {
                 due_monday
                     .update(cx, |this, cx| {
                         let monday = date_utils::start_of_week(today_zero) + 7 * DAY_MS;
-                        this.batch_set_due(Some(at18(monday)), cx)
+                        this.batch_reschedule_due(Some(monday), cx)
                     })
                     .ok();
             }),
             OrbitMenuItem::separator(),
             OrbitMenuItem::new("清除截止").on_click(move |_window, cx| {
                 due_clear
-                    .update(cx, |this, cx| this.batch_set_due(None, cx))
+                    .update(cx, |this, cx| this.batch_reschedule_due(None, cx))
                     .ok();
             }),
         ];

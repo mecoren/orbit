@@ -367,6 +367,35 @@ pub fn reschedule_due(original_due: Option<i64>, target_day_zero: i64) -> Option
         .map(|value| value.timestamp_millis())
 }
 
+/// 批量改期计划：对每条原 due 复用 [`reschedule_due`] 的时间语义——
+/// - `target_day_zero = Some(day)`：同日无变化跳过；无截止/零点归目标日
+///   18:00；其余保留原时分秒；
+/// - `None`：清除档，已无截止的跳过。
+///
+/// 返回 `(任务 id, 新 due)`；只含真正需要写库的行（Tauri `batchSetDueDate`
+/// `plans` 同口径）。
+pub fn plan_batch_due(
+    items: &[(i64, Option<i64>)],
+    target_day_zero: Option<i64>,
+) -> Vec<(i64, Option<i64>)> {
+    let mut plans = Vec::new();
+    for (id, due) in items {
+        match target_day_zero {
+            None => {
+                if due.is_some() {
+                    plans.push((*id, None));
+                }
+            }
+            Some(day) => {
+                if let Some(next) = reschedule_due(*due, day) {
+                    plans.push((*id, Some(next)));
+                }
+            }
+        }
+    }
+    plans
+}
+
 fn local_day_index(ms: i64) -> Option<i64> {
     Local
         .timestamp_millis_opt(ms)

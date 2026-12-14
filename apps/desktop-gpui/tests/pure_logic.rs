@@ -397,6 +397,30 @@ fn reschedule_due_midnight_and_empty_fall_back_to_eighteen() {
     );
 }
 
+#[test]
+fn batch_due_plan_keeps_times_and_skips_idempotent_rows() {
+    let target = local_ms(2026, 12, 8, 0, 0);
+    let items = vec![
+        (1, Some(local_ms(2026, 12, 8, 10, 30))), // 同日 → 跳过
+        (2, Some(local_ms(2026, 12, 4, 9, 30))),  // 保留时分
+        (3, Some(local_ms(2026, 12, 4, 0, 0))),   // 本地零点 → 18:00
+        (4, None),                                // 无截止 → 18:00
+    ];
+    assert_eq!(
+        logic::plan_batch_due(&items, Some(target)),
+        vec![
+            (2, Some(local_ms(2026, 12, 8, 9, 30))),
+            (3, Some(local_ms(2026, 12, 8, 18, 0))),
+            (4, Some(local_ms(2026, 12, 8, 18, 0))),
+        ]
+    );
+    // 清除档：已无截止的跳过，其余写 None。
+    assert_eq!(
+        logic::plan_batch_due(&items, None),
+        vec![(1, None), (2, None), (3, None)]
+    );
+}
+
 // ── 自启 / 更新版本判据 ──────────────────────────────────────────────────
 #[test]
 fn autostart_hidden_flag_is_exact_match() {
