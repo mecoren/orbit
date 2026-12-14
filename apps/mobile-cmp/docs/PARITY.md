@@ -193,8 +193,8 @@
 ```bash
 cd apps/mobile-cmp
 ./gradlew :composeApp:desktopTest        # 210/210（连跑两遍）
-./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,826,907 B，含小组件/磁贴）
-./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,504,495 B，未签名；签名走发版密钥）
+./gradlew :androidApp:assembleDebug      # Debug APK 17.3MB（17,309,761 B，含小组件/磁贴）
+./gradlew :androidApp:assembleRelease    # Release APK 3.55MB（3,553,691 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/version-monotonic.mjs      # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
