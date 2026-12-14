@@ -38,7 +38,8 @@
   增长（默认仍 31px）。
 - **GPUI 一键重启**：关于页新增「立即重启」（2s 延迟拉起同 exe + `cx.quit()`），
   主密码启用/清除迁移后无需用户手动关开；`pure_logic` 111 passed。
-- **新发现（登记未修）**：Rune 50k/100k 空闲 CPU 4.7–5.0s/5s（20k 为 0），已写入
+- **新发现（登记未修）**：Rune 跑**跨壳同数据集**（GPUI seed 的 50k/100k）空闲 CPU
+  4.3–5.0s/5s（20k 为 0，Rune 自有 seed 50k 也为 0），已写入
   `baselines.json#rune.$knownIssues`，下一批定位。
 - **对比报告实测**：Rune 20k WS 186MB / private 158MB / 窗口可见 85ms；Tauri 同 20k
   A/B 首帧 2464/1309ms、WS 465–472MB；Tauri 启动 target 1200ms 仍未达成（记为 2600ms
