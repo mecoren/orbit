@@ -266,10 +266,111 @@ impl OrbitApp {
             cx,
         );
     }
+    /// 批量移动项目：`project_id` 与目标项目尾位 `position` 双字段写，
+    /// 尾位按 `midpoint` 逐条推进（整批同一 position 会让手动排序退化为按
+    /// id）；撤销恢复原 `project_id + position`（Tauri `batchMoveToProject`）。
     pub(super) fn batch_set_project(&mut self, project_id: Option<i64>, cx: &mut Context<Self>) {
-        let mut patch = service::empty_task_update();
-        patch.project_id = Some(project_id);
-        self.batch_patch(patch, "移动到项目", cx);
+        let Some(pool) = self.db.clone() else {
+            return;
+        };
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let ids: Vec<i64> = self.selected_ids.iter().copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let max_pos = snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.project_id == project_id && !self.selected_ids.contains(&task.id))
+            .map(|task| task.position)
+            .fold(0.0_f64, f64::max);
+        let mut plans: Vec<(i64, f64)> = Vec::with_capacity(ids.len());
+        let mut cursor = max_pos;
+        for id in &ids {
+            cursor = logic::midpoint(Some(cursor), None);
+            plans.push((*id, cursor));
+        }
+        let previous: Vec<(i64, TodoTaskUpdateInput)> = ids
+            .iter()
+            .filter_map(|id| {
+                let task = self
+                    .task_by_id
+                    .get(id)
+                    .and_then(|index| snapshot.tasks.get(*index))?;
+                let mut patch = service::empty_task_update();
+                patch.project_id = Some(task.project_id);
+                patch.position = Some(task.position);
+                Some((*id, patch))
+            })
+            .collect();
+        let total = ids.len();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let mut moved = Vec::new();
+                    let mut failed = 0usize;
+                    for (id, position) in plans {
+                        let mut patch = service::empty_task_update();
+                        patch.project_id = Some(project_id);
+                        patch.position = Some(position);
+                        match business_api::update_todo_task(&pool, id, &patch).await {
+                            Ok(_) => moved.push(id),
+                            Err(_) => failed += 1,
+                        }
+                    }
+                    (moved, failed)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok((moved, failed)) => {
+                        this.selected_ids.clear();
+                        let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
+                            .into_iter()
+                            .filter(|(id, _)| moved.contains(id))
+                            .collect();
+                        if !patches.is_empty() {
+                            this.arm_undo_entry(
+                                UndoKind::BatchRestoreFields {
+                                    patches,
+                                    label: "移动到项目".into(),
+                                    next_instances: Vec::new(),
+                                },
+                                cx,
+                            );
+                        }
+                        if failed > 0 {
+                            this.push_toast(
+                                format!("批量移动项目：{total} 条中 {failed} 条失败"),
+                                crate::ui::toast::ToastKind::Error,
+                                cx,
+                            );
+                        } else {
+                            this.push_toast(
+                                format!("已移动到项目 {total} 条"),
+                                crate::ui::toast::ToastKind::Success,
+                                cx,
+                            );
+                        }
+                        this.reload(cx);
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.push_toast(
+                            format!("移动到项目失败：{error}"),
+                            crate::ui::toast::ToastKind::Error,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
     /// 多选工具条（Tauri `task-list-view.tsx` 同款）：底部居中浮动，
     /// 计数 + 图标动作 + 优先级/改期/项目三档菜单 + 删除 + 退出。
