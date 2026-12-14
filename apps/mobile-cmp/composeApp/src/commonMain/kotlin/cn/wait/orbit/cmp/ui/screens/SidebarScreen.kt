@@ -89,7 +89,7 @@ fun SidebarScreen(state: OrbitAppState) {
         TaskQuery.countAll(quickViews, activeTasks, today.epochDay())
     }
     val triageCount = remember(activeTasks) { activeTasks.count { it.projectId == null && !it.done } }
-    val reviewCount = remember(state.repo.data) { state.repo.projectsDueForReview().size }
+    val reviewCount = remember(state.repo.tasksRevision, state.repo.projectsRevision) { state.repo.projectsDueForReview().size }
 
     fun applyIndent(project: Project, moveRight: Boolean) {
         val plan = planProjectIndent(visibleProjects, project.id, moveRight) ?: run {
@@ -106,6 +106,13 @@ fun SidebarScreen(state: OrbitAppState) {
             title = "循迹",
             subtitle = "${today.month.number}月${today.day}日 ${today.weekdayText()}",
             actions = {
+                val syncConfig = state.repo.settings.syncConfig
+                OrbitIconButton(
+                    OrbitIconName.repeat,
+                    if (syncConfig.lastError != null) "云同步（最近同步失败）" else "云同步",
+                    tint = if (syncConfig.lastError != null) OrbitTheme.colors.destructive else OrbitTheme.colors.iconText,
+                    onClick = { state.navigate(Screen.SyncSettings) },
+                )
                 OrbitIconButton(OrbitIconName.search, "搜索", onClick = {
                     state.selectModule(NavModule.SEARCH)
                 })
@@ -116,7 +123,7 @@ fun SidebarScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "quick-views") {
@@ -141,6 +148,18 @@ fun SidebarScreen(state: OrbitAppState) {
             }
             item(key = "features") {
                 OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
+                    OrbitActionRow(
+                        icon = OrbitIconName.inbox,
+                        title = "未分组",
+                        subtitle = "$triageCount 项待归入项目",
+                        onClick = {
+                            state.openTaskList(
+                                TaskListSpec(title = "未分组", ungrouped = true),
+                            )
+                        },
+                        trailing = null,
+                    )
+                    OrbitDivider(modifier = Modifier.padding(start = 48.dp))
                     OrbitActionRow(
                         icon = OrbitIconName.search,
                         title = "搜索",

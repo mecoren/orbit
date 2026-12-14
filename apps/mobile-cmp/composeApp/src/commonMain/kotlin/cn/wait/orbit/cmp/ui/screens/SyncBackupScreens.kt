@@ -328,8 +328,16 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitTonalButton(
-                            "仅上传",
-                            onClick = { run { service.pushOnly(config) } },
+                            "覆盖云端",
+                            onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "以本机为准覆盖云端",
+                                    "将用本机数据替换云端同步文件；其他设备尚未拉取的改动会丢失。",
+                                    confirmLabel = "覆盖",
+                                    destructive = true,
+                                ) { run { service.pushOnly(config) } }
+                            },
                             modifier = Modifier.weight(1f),
                             enabled = !busy && state.repo.syncCryptoConfigured && state.repo.syncCryptoUnlocked,
                         )

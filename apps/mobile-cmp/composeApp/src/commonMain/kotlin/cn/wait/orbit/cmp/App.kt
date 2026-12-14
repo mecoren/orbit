@@ -246,12 +246,26 @@ private fun OrbitRoot(repo: OrbitRepository) {
         ReminderPlatform.consumeFiredLogs().forEach {
             repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
         }
+        val now = Clock.System.now().toEpochMilliseconds()
         if (repo.settings.notificationEnabled) {
-            val now = Clock.System.now().toEpochMilliseconds()
+            // 应用被杀期间由闹钟触发过的提醒：持续档推进到下一次、单次档标记已通知。
+            // 不先清掉过期态的话，下面的「只排未来」重排会把它永久卡在已过期未通知。
+            repo.activeTasks.filter { !it.done }.forEach { task ->
+                task.reminders
+                    .filter { !it.notified && it.remindAt <= now }
+                    .forEach { repo.markReminderNotified(task.id, it.id, now) }
+            }
             ReminderPlatform.rescheduleAll(
-                repo.activeTasks.flatMap { task ->
+                repo.activeTasks.filter { !it.done }.flatMap { task ->
                     task.reminders.filter { !it.notified && it.remindAt > now }.map {
-                        ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+                        ReminderSchedule(
+                            reminderId = it.id,
+                            taskId = task.id,
+                            atMillis = it.remindAt,
+                            title = task.title,
+                            body = if (it.isConstant) "持续提醒" else "提醒时间到",
+                            intervalMs = if (it.isConstant) it.intervalMs ?: 0L else 0L,
+                        )
                     }
                 },
             )

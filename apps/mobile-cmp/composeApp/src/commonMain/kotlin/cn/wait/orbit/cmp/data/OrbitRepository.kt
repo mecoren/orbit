@@ -23,6 +23,7 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Subtask
+import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.SyncCryptoMeta
 import cn.wait.orbit.cmp.data.model.Task
@@ -34,6 +35,7 @@ import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.datetime.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,7 +104,21 @@ class OrbitRepository(
 
 
     var data: OrbitData by mutableStateOf(load())
+
+    // 分域修订号：派生缓存键用它替代整份 data（O(1) 比较，避免 remember 深比较
+    // 整个 OrbitData；且只在对应表引用变化时重算派生）。
+    var tasksRevision by mutableStateOf(0L)
         private set
+    var projectsRevision by mutableStateOf(0L)
+        private set
+    var labelsRevision by mutableStateOf(0L)
+        private set
+
+    private fun bumpRevisions(previous: OrbitData) {
+        if (data.tasks !== previous.tasks) tasksRevision++
+        if (data.projects !== previous.projects) projectsRevision++
+        if (data.labels !== previous.labels) labelsRevision++
+    }
 
     /**
      * 本地业务写序号：只在 [mutate] 自增（同步合并/撤销恢复/导入不动它）。
@@ -339,15 +355,60 @@ class OrbitRepository(
     }
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
-        data = block(data)
+        val previous = data
+        data = block(previous)
+        bumpRevisions(previous)
         localWriteSeq += 1
         schedulePersist()
+        scheduleReminderSync()
     }
 
     /** 撤销用：整体恢复变更前快照（列表结构共享，成本极低）。 */
     fun restore(snapshot: OrbitData) {
+        val previous = data
         data = snapshot
+        bumpRevisions(previous)
         schedulePersist()
+        scheduleReminderSync()
+    }
+
+    // ── 系统闹钟重排（提醒生命周期）────────────────────────
+
+    private var reminderSyncJob: Job? = null
+
+    /**
+     * 任务/提醒变更后 400ms 合并重排系统闹钟。
+     *
+     * 对齐 Flutter 的 dbChange → cancelAll + 全量重排口径：勾选/删除/改
+     * 截止/改提醒都会撤销旧闹钟并只保留「未完成任务的未来未通知」提醒；
+     * 400ms 防抖避免标题逐键编辑时每键重排。
+     */
+    private fun scheduleReminderSync() {
+        reminderSyncJob?.cancel()
+        reminderSyncJob = saveScope.launch {
+            delay(400)
+            runCatching { syncRemindersNow() }
+        }
+    }
+
+    private fun syncRemindersNow() {
+        ReminderPlatform.cancelAll()
+        if (!settings.notificationEnabled) return
+        val now = Clock.System.now().toEpochMilliseconds()
+        activeTasks.filter { !it.done }.forEach { task ->
+            task.reminders.filter { !it.notified && it.remindAt > now }.forEach { reminder ->
+                ReminderPlatform.schedule(
+                    ReminderSchedule(
+                        reminderId = reminder.id,
+                        taskId = task.id,
+                        atMillis = reminder.remindAt,
+                        title = task.title,
+                        body = if (reminder.isConstant) "持续提醒" else "提醒时间到",
+                        intervalMs = if (reminder.isConstant) reminder.intervalMs ?: 0L else 0L,
+                    ),
+                )
+            }
+        }
     }
 
     // ── 读 ────────────────────────────────────────────────
@@ -547,6 +608,20 @@ class OrbitRepository(
         )
         var nextId = data.nextId
         val nextDue = nextRepeatDue(task, today)
+        // 下一实例继承提醒：按到期日差整体平移（对齐 Flutter 重复任务派生口径），
+        // 提醒 id 重新分配，避免与已完成实例的闹钟/日志 id 冲突。
+        val dayShift = if (task.dueDate != null && nextDue != null) nextDue - task.dueDate!! else 0
+        val carriedReminders = if (dayShift > 0) {
+            task.reminders.filter { !it.notified }.map { reminder ->
+                reminder.copy(
+                    id = nextId++,
+                    remindAt = reminder.remindAt + dayShift * 86_400_000L,
+                    notified = false,
+                )
+            }
+        } else {
+            emptyList()
+        }
         val spawned = if (nextDue != null) {
             val id2 = nextId++
             completed.copy(
@@ -562,7 +637,7 @@ class OrbitRepository(
                     task.repeatEndParam
                 },
                 myDayDate = null,
-                reminders = emptyList(),
+                reminders = carriedReminders,
                 comments = emptyList(),
                 activities = listOf(Activity(now + 1, "create", "由重复任务创建", now + 1)),
                 subtasks = task.subtasks.map { it.copy(id = nextId++, done = false) },
@@ -1464,7 +1539,13 @@ class OrbitRepository(
 
     // ── 导入 / 导出 / 备份 ────────────────────────────────
 
-    /** 明文 JSON；[includeDeleted] 为 false 时排除回收站任务与指向它们的关联。 */
+    /**
+     * 明文 JSON；[includeDeleted] 为 false 时排除回收站任务与指向它们的关联。
+     *
+     * 安全口径：**剥离同步凭据与口令校验器**——`syncConfig` 含 WebDAV/S3
+     * 账号密码、`masterAuth`/`syncCrypto` 含主密码/同步口令校验器，明文备份
+     * 分享出去会泄露；业务数据与本地通知轨迹保留以支持整库恢复。
+     */
     fun exportJson(includeDeleted: Boolean = true): String {
         val payload = if (includeDeleted) {
             data
@@ -1477,7 +1558,17 @@ class OrbitRepository(
                 },
             )
         }
-        return json.encodeToString(OrbitData.serializer(), payload)
+        return json.encodeToString(
+            OrbitData.serializer(),
+            payload.copy(
+                settings = payload.settings.copy(
+                    masterAuth = MasterAuth(),
+                    syncConfig = SyncConfig(),
+                    syncCrypto = SyncCryptoMeta(),
+                    syncHistory = emptyList(),
+                ),
+            ),
+        )
     }
 
     /**
@@ -1508,7 +1599,9 @@ class OrbitRepository(
         val imported = json.decodeFromString(OrbitData.serializer(), text)
         val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +
             imported.labels.map { it.id } + imported.savedFilters.map { it.id }).maxOrNull() ?: 0L
+        val previous = data
         data = imported.copy(nextId = maxOf(imported.nextId, maxId + 1))
+        bumpRevisions(previous)
         persist()
         return imported.tasks.size
     }
@@ -1789,6 +1882,7 @@ class OrbitRepository(
         )
         val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id } +
             mergedRelations.map { it.id }).maxOrNull() ?: 0L
+        val previous = data
         data = data.copy(
             tasks = mergedTasks,
             projects = mergedProjects,
@@ -1798,6 +1892,7 @@ class OrbitRepository(
             syncConflicts = (recorded + data.syncConflicts).take(CONFLICT_LIMIT),
             nextId = maxOf(next, maxId + 1),
         )
+        bumpRevisions(previous)
         persist()
         return recorded.size
     }
@@ -1907,7 +2002,9 @@ class OrbitRepository(
     }
 
     fun resetToSeed() {
+        val previous = data
         data = SeedData.build()
+        bumpRevisions(previous)
         persist()
     }
 

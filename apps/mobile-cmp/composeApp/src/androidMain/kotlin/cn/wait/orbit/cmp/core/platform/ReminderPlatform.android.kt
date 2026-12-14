@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import cn.wait.orbit.cmp.data.AndroidAppContext
+import cn.wait.orbit.cmp.data.ConstantInterval
 import kotlinx.serialization.json.Json
 
 actual object ReminderPlatform {
@@ -24,6 +25,7 @@ actual object ReminderPlatform {
             putExtra("reminder_id", item.reminderId)
             putExtra("title", item.title)
             putExtra("body", item.body)
+            putExtra("interval_ms", item.intervalMs)
         }
         return PendingIntent.getBroadcast(
             AndroidAppContext.context,
@@ -38,8 +40,15 @@ actual object ReminderPlatform {
         ReminderAlarmStore.upsert(item)
         runCatching {
             val pi = pendingIntent(item, PendingIntent.FLAG_UPDATE_CURRENT)
-            // setAndAllowWhileIdle 无需精确闹钟特殊权限；系统可能延迟数分钟。
-            alarmManager().setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.atMillis, pi)
+            val manager = alarmManager()
+            // 对齐 Flutter：有精确闹钟权限走 setAlarmClock（免 Doze 延迟），
+            // 否则回落 setAndAllowWhileIdle（可能延迟数分钟，但不崩）。
+            val canExact = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
+            if (canExact) {
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(item.atMillis, pi), pi)
+            } else {
+                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, item.atMillis, pi)
+            }
         }
     }
 
@@ -192,13 +201,26 @@ object ReminderNotifications {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // 进程可能由闹钟冷启动：必须先注入 Application context，
+        // 否则 ReminderAlarmStore / ReminderPlatform 的 lateinit 会崩。
+        if (!AndroidAppContext.isInitialized()) {
+            AndroidAppContext.context = context.applicationContext
+        }
         val reminderId = intent.getLongExtra("reminder_id", 0L)
         val taskId = intent.getLongExtra("task_id", 0L)
         val title = intent.getStringExtra("title") ?: "任务提醒"
         val body = intent.getStringExtra("body") ?: "提醒时间到"
+        val intervalMs = intent.getLongExtra("interval_ms", 0L)
         ReminderNotifications.notify(context.applicationContext, reminderId, taskId, title, body)
         ReminderLogStore.append(context.applicationContext, taskId, title, System.currentTimeMillis())
         ReminderAlarmStore.remove(reminderId)
+        // 持续提醒：应用被杀期间由接收器自行续排下一次（否则只响一次）。
+        if (intervalMs > 0) {
+            val next = System.currentTimeMillis() + ConstantInterval.normalize(intervalMs)
+            ReminderPlatform.schedule(
+                ReminderSchedule(reminderId, taskId, next, title, body, intervalMs),
+            )
+        }
     }
 }
 
