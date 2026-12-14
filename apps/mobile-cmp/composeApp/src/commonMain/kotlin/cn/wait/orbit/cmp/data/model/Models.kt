@@ -223,6 +223,8 @@ data class TaskTemplate(
     val labelIds: List<Long> = emptyList(),
     val dueOffsetDays: Int? = null,
     val subtaskTitles: List<String> = emptyList(),
+    /** 备注（套用模板时预填任务描述；对齐 Flutter payload 的 notes）。 */
+    val notes: String? = null,
 )
 
 @Serializable

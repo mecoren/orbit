@@ -1099,12 +1099,17 @@ class OrbitRepository(
         mutate { d -> d.copy(templates = d.templates.filterNot { it.id == id }) }
     }
 
+    fun updateTemplate(id: Long, block: (TaskTemplate) -> TaskTemplate) {
+        mutate { d -> d.copy(templates = d.templates.map { if (it.id == id) block(it) else it }) }
+    }
+
     fun applyTemplate(templateId: Long): Long? {
         val template = templates.firstOrNull { it.id == templateId } ?: return null
         val today = todayLocal().epochDay()
         return createTask(
             TaskDraft(
                 title = template.title,
+                description = template.notes?.takeIf { it.isNotBlank() },
                 projectId = template.projectId,
                 priority = template.priority,
                 dueDate = template.dueOffsetDays?.let { today + it },

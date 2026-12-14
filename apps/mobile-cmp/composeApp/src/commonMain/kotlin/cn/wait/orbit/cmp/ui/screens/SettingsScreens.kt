@@ -622,7 +622,7 @@ private fun showLabelEditor(
     }
 }
 
-/** 任务模板：列表 + 新建（名称/标题/优先级/截止偏移）。 */
+/** 任务模板：列表 + 新建/编辑（名称/标题/备注/优先级/截止偏移/子任务）。 */
 @Composable
 fun TemplateManagerScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
@@ -630,7 +630,7 @@ fun TemplateManagerScreen(state: OrbitAppState) {
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "任务模板",
-            subtitle = "${state.repo.templates.size} 个模板 · 长按 FAB 使用",
+            subtitle = "${state.repo.templates.size} 个模板 · 点击套用 / 铅笔编辑",
             onBack = { state.back() },
             actions = {
                 OrbitIconButton(OrbitIconName.plus, "新建模板", onClick = { showTemplateEditor(state, overlay) })
@@ -653,15 +653,20 @@ fun TemplateManagerScreen(state: OrbitAppState) {
                             Column(Modifier.weight(1f)) {
                                 Text(template.name, color = colors.bodyText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    listOf(
-                                        template.title,
-                                        "P${template.priority}",
-                                        template.dueOffsetDays?.let { "今天+$it" } ?: "无日期",
-                                    ).joinToString(" · "),
+                                    buildList {
+                                        add(template.title)
+                                        add("P${template.priority}")
+                                        add(template.dueOffsetDays?.let { "今天+$it" } ?: "无日期")
+                                        if (!template.notes.isNullOrBlank()) add("备注")
+                                        if (template.subtaskTitles.isNotEmpty()) add("${template.subtaskTitles.size} 子任务")
+                                    }.joinToString(" · "),
                                     color = colors.secondaryText,
                                     fontSize = 11.sp,
                                 )
                             }
+                            OrbitIconButton(OrbitIconName.pencil, "编辑模板", onClick = {
+                                showTemplateEditor(state, overlay, template)
+                            }, size = 16.dp)
                             OrbitIconButton(OrbitIconName.trash2, "删除模板", onClick = {
                                 showConfirm(overlay, "删除模板", "确定删除「${template.name}」？", "删除", true) {
                                     state.repo.deleteTemplate(template.id)
@@ -678,16 +683,37 @@ fun TemplateManagerScreen(state: OrbitAppState) {
 private fun showTemplateEditor(
     state: OrbitAppState,
     overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
+    existing: TaskTemplate? = null,
 ) {
     overlay.show {
-        var name by remember { mutableStateOf("") }
-        var title by remember { mutableStateOf("") }
-        var priority by remember { mutableStateOf(0) }
-        var offset by remember { mutableStateOf(0) }
-        OrbitSheet(title = "新建模板", onDismiss = overlay::dismiss) {
+        var name by remember { mutableStateOf(existing?.name ?: "") }
+        var title by remember { mutableStateOf(existing?.title ?: "") }
+        var notes by remember { mutableStateOf(existing?.notes ?: "") }
+        var subtasks by remember { mutableStateOf(existing?.subtaskTitles?.joinToString("\n") ?: "") }
+        var priority by remember { mutableStateOf(existing?.priority ?: 0) }
+        var offset by remember { mutableStateOf(existing?.dueOffsetDays) }
+        OrbitSheet(title = if (existing == null) "新建模板" else "编辑模板", onDismiss = overlay::dismiss) {
             OrbitTextField(name, { name = it }, "模板名称（如：周报）")
             Spacer(Modifier.padding(top = 8.dp))
             OrbitTextField(title, { title = it }, "任务标题（如：写周报）")
+            Spacer(Modifier.padding(top = 8.dp))
+            OrbitTextField(
+                notes,
+                { notes = it },
+                "备注（可选，套用时预填任务描述）",
+                singleLine = false,
+                minLines = 2,
+                maxLines = 4,
+            )
+            Spacer(Modifier.padding(top = 8.dp))
+            OrbitTextField(
+                subtasks,
+                { subtasks = it },
+                "子任务（每行一条，可选）",
+                singleLine = false,
+                minLines = 2,
+                maxLines = 4,
+            )
             Spacer(Modifier.padding(top = 12.dp))
             Text("优先级", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -703,23 +729,30 @@ private fun showTemplateEditor(
             Spacer(Modifier.padding(top = 12.dp))
             Text("截止偏移", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "今天", 1 to "明天", 7 to "下周").forEach { (days, label) ->
+                listOf(null to "不设置", 0 to "今天", 1 to "明天", 7 to "下周").forEach { (days, label) ->
                     OrbitChip(label, offset == days, onClick = { offset = days })
                 }
             }
             Spacer(Modifier.padding(top = 16.dp))
             OrbitPrimaryButton(
-                "保存模板",
+                if (existing == null) "保存模板" else "保存修改",
                 onClick = {
-                    state.repo.createTemplate(
-                        TaskTemplate(
-                            id = 0,
-                            name = name.ifBlank { title },
-                            title = title.ifBlank { name },
-                            priority = priority,
-                            dueOffsetDays = offset,
-                        ),
+                    val payload = TaskTemplate(
+                        id = existing?.id ?: 0,
+                        name = name.ifBlank { title },
+                        title = title.ifBlank { name },
+                        priority = priority,
+                        dueOffsetDays = offset,
+                        notes = notes.ifBlank { null },
+                        subtaskTitles = subtasks.lines().filter { it.isNotBlank() },
+                        projectId = existing?.projectId,
+                        labelIds = existing?.labelIds ?: emptyList(),
                     )
+                    if (existing == null) {
+                        state.repo.createTemplate(payload)
+                    } else {
+                        state.repo.updateTemplate(existing.id) { payload }
+                    }
                     overlay.dismiss()
                 },
                 modifier = Modifier.fillMaxWidth(),
