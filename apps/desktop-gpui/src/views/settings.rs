@@ -9315,25 +9315,103 @@ impl SettingsPage {
                         }),
                 );
             if !samples.is_empty() {
-                let titles = samples
-                    .iter()
-                    .take(5)
-                    .map(|task| {
-                        let mark = if task.done { "[x]" } else { "[ ]" };
-                        match task.project.as_deref() {
-                            Some(project) if !project.is_empty() => {
-                                format!("{mark} {}（{project}）", task.title)
-                            }
-                            _ => format!("{mark} {}", task.title),
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                // Tauri `backup-preview-body`：前 10 条存活任务逐行预览（标题/项目/
+                // 状态/优先级/截止），行内滚动限高。
+                use chrono::Datelike as _;
+                let mut list = div()
+                    .id("backup-preview-samples")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(192.))
+                    .overflow_y_scroll()
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(p.stroke);
+                let mut shown = 0usize;
+                for task in samples.iter().take(10) {
+                    shown += 1;
+                    let status = if task.done || task.status == "done" {
+                        "已完成"
+                    } else if task.status == "doing" {
+                        "进行中"
+                    } else {
+                        "待办"
+                    };
+                    let priority = (task.priority > 0)
+                        .then(|| crate::state::PRIORITY_LABELS[task.priority.clamp(0, 5) as usize]);
+                    let due = task
+                        .due_date
+                        .and_then(|ms| {
+                            use chrono::TimeZone as _;
+                            chrono::Local.timestamp_millis_opt(ms).single()
+                        })
+                        .map(|at| format!("{}/{}", at.month(), at.day()))
+                        .unwrap_or_else(|| "无截止".to_string());
+                    let mut title = div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.ink);
+                    if task.done {
+                        title = title.line_through().text_color(p.faint);
+                    }
+                    list = list.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .py(px(6.))
+                            .child(title.child(task.title.clone()))
+                            .when_some(task.project.clone(), |row, project| {
+                                row.child(
+                                    div()
+                                        .max_w(px(96.))
+                                        .flex_shrink_0()
+                                        .truncate()
+                                        .text_size(crate::theme::font(FONT_TINY))
+                                        .text_color(p.muted)
+                                        .child(project),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.muted)
+                                    .child(status),
+                            )
+                            .when_some(priority, |row, priority| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(crate::theme::font(FONT_TINY))
+                                        .text_color(p.muted)
+                                        .child(priority),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(crate::theme::font(FONT_TINY))
+                                    .text_color(p.muted)
+                                    .child(due),
+                            ),
+                    );
+                }
                 preview_body = preview_body.child(
                     div()
-                        .text_size(crate::theme::font(FONT_TINY))
-                        .text_color(p.ink)
-                        .child(format!("前 5 条任务：\n{titles}")),
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.muted)
+                                .child(format!("前 {shown} 条任务预览")),
+                        )
+                        .child(list),
                 );
             }
             if !schema_note.is_empty() {
