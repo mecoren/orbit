@@ -19,6 +19,9 @@ object OrbitCrypto {
     const val SYNC_ITERATIONS = 210_000
     private const val KEY_BYTES = 32
 
+    /** 同步口令固定域盐（云端单文件与全量备份共用；不可再改，否则旧密文全废）。 */
+    val SYNC_SALT = "orbit-sync-v1".encodeToByteArray()
+
     private val provider get() = CryptographyProvider.Default
 
     fun randomBytes(size: Int): ByteArray = Random.nextBytes(size)
@@ -27,6 +30,10 @@ object OrbitCrypto {
         provider.get(PBKDF2)
             .secretDerivation(SHA256, iterations, KEY_BYTES.bytes, salt)
             .deriveSecretToByteArrayBlocking(password.encodeToByteArray())
+
+    /** 同步口令 → 数据密钥（云端同步与 `.orfullsync` 同口径）。 */
+    fun syncKey(password: String): ByteArray =
+        deriveKey(password, SYNC_SALT, SYNC_ITERATIONS)
 
     /** 返回 IV || ciphertext（GCM 认证标签随密文）。 */
     fun encrypt(key: ByteArray, plaintext: ByteArray): ByteArray {
@@ -42,4 +49,8 @@ object OrbitCrypto {
             .decodeFromByteArrayBlocking(AES.Key.Format.RAW, key)
         return aesKey.cipher().decryptBlocking(ciphertext)
     }
+
+    /** 同步口令校验器：只在设置/解锁时跑一次，用于「口令是否正确」比对。 */
+    fun sha256(data: ByteArray): ByteArray =
+        provider.get(SHA256).hasher().hashBlocking(data)
 }

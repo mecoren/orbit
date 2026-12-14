@@ -146,6 +146,55 @@ fun showSelectSheet(
     }
 }
 
+/**
+ * 同步口令输入（1–3 个密码字段，对齐 Flutter showPasswordSheet）。
+ *
+ * 密码不落页面内联表单：一次性抽屉收齐后回调 values（调用方校验长度/一致），
+ * 抽屉本身不判对错，避免错误提示一闪而过。
+ */
+fun showPasswordSheet(
+    overlay: OrbitOverlayState,
+    title: String,
+    message: String,
+    labels: List<String>,
+    confirmLabel: String,
+    onConfirm: (List<String>) -> Unit,
+) {
+    overlay.show {
+        val values = remember { labels.map { mutableStateOf("") } }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        OrbitSheet(title = title, onDismiss = overlay::dismiss) {
+            Text(message, color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            labels.forEachIndexed { index, label ->
+                if (index > 0) Spacer(Modifier.height(8.dp))
+                OrbitTextField(
+                    value = values[index].value,
+                    onValueChange = { values[index].value = it },
+                    placeholder = label,
+                    singleLine = true,
+                    password = true,
+                    focusRequester = if (index == 0) focus else null,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton(
+                    confirmLabel,
+                    onClick = {
+                        onConfirm(values.map { it.value })
+                        overlay.dismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = values.all { it.value.isNotBlank() },
+                )
+            }
+        }
+    }
+}
+
 // ── 日期 / 优先级 / 项目 / 标签 / 提醒 ──────────────────
 
 /**

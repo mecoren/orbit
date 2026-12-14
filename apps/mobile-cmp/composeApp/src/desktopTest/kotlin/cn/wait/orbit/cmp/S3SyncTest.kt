@@ -67,9 +67,9 @@ class S3SyncTest {
                 region = "us-east-1",
                 accessKey = "AK",
                 secretKey = "SK",
-                syncPassword = "sync-pass",
             )
             val a = OrbitRepository(S3Mem())
+            a.setSyncPassword("sync-pass")
             a.createTask(TaskDraft(title = "S3 A 端任务"))
             val serviceA = CloudSyncService(a)
             assertEquals("连接成功 · 远端尚无同步数据", serviceA.testConnection(config))
@@ -80,6 +80,7 @@ class S3SyncTest {
             assertFalse(raw.decodeToString().contains("S3 A 端任务"), "远端必须是密文")
 
             val b = OrbitRepository(S3Mem())
+            b.setSyncPassword("sync-pass")
             b.createTask(TaskDraft(title = "S3 B 端任务"))
             CloudSyncService(b).sync(config)
             assertEquals(2, b.activeTasks.size)

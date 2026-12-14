@@ -222,7 +222,12 @@ data class SyncConfig(
     val accessKey: String = "",
     val secretKey: String = "",
     val sessionToken: String = "",
-    /** 同步口令（与 WebDAV 密码分离；用于 AES-GCM 派生）。 */
+    /**
+     * 旧版同步口令明文（迁移前存量字段）。
+     *
+     * 新代码一律走 [SyncCryptoMeta] + 进程内会话；仓库加载时会把这里
+     * 的非空值迁成 meta 并清空本字段（见 OrbitRepository 迁移）。
+     */
     val syncPassword: String = "",
     val remotePath: String = "orbit/orbit-sync.enc",
     val lastSyncAt: Long = 0L,
@@ -230,6 +235,34 @@ data class SyncConfig(
 ) {
     val isS3: Boolean get() = protocol.equals("s3", ignoreCase = true)
 }
+
+/**
+ * 同步口令密钥元信息（对齐 Flutter sync_crypto_meta / Rust sync_crypto）。
+ *
+ * 只存派生校验器，不落明文口令：设置/解锁时用同域盐派生 210k 次，
+ * 比对 SHA-256(key)；解锁后的口令只活在进程内（lock 即清）。
+ */
+@Serializable
+data class SyncCryptoMeta(
+    val version: Int = 2,
+    val verifierBase64: String = "",
+    val iterations: Int = 210_000,
+) {
+    val configured: Boolean get() = verifierBase64.isNotEmpty()
+}
+
+/** 同步历史一条（本地留档，不进云同步；上限 20 条）。 */
+@Serializable
+data class SyncHistoryEntry(
+    val at: Long,
+    /** sync | push | pull */
+    val mode: String,
+    val protocol: String,
+    val ok: Boolean,
+    val message: String,
+    val bytes: Long = 0L,
+    val conflicts: Int = 0,
+)
 
 /** 主密码派生：仅存 salt 与 PBKDF2 校验串，绝不落明文。 */
 @Serializable
@@ -289,11 +322,16 @@ data class AppSettings(
     val startWeekOnMonday: Boolean = true,
     val masterAuth: MasterAuth = MasterAuth(),
     val syncConfig: SyncConfig = SyncConfig(),
+    val syncCrypto: SyncCryptoMeta = SyncCryptoMeta(),
+    /** 最近 20 次同步/上传/拉取结果（本地留档）。 */
+    val syncHistory: List<SyncHistoryEntry> = emptyList(),
     val backup: BackupPrefs = BackupPrefs(),
     val holidayAutoEnabled: Boolean = true,
     /** 快速添加工具栏档位（字符串名，未知档解析时补进「更多」）。 */
     val quickActionsEnabled: List<String> = listOf("DUE", "REMINDER", "PRIORITY", "LABEL", "PROJECT"),
     val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),
+    /** 项目默认视图档（projectId → TaskViewMode.name；缺失回落全局档）。 */
+    val projectViewModes: Map<Long, String> = emptyMap(),
 )
 
 /**

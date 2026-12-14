@@ -1,0 +1,260 @@
+package cn.wait.orbit.cmp.data
+
+import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
+import cn.wait.orbit.cmp.core.crypto.b64
+import cn.wait.orbit.cmp.core.crypto.unb64
+import cn.wait.orbit.cmp.core.io.BackupStore
+import cn.wait.orbit.cmp.data.model.OrbitData
+import cn.wait.orbit.cmp.data.model.SyncConfig
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import kotlin.time.Clock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * 全量加密备份（`.orfullsync`，对齐 Flutter full_sync_backup 语义）。
+ *
+ * 与「导出 JSON」的区别：备份体先用同步密码做 PBKDF2(210k)+AES-256-GCM，
+ * 只有同一同步密码能读；容器头只留创建时间（明文），任务内容不落明文。
+ *
+ * 本端容器为 JSON 信封 `{magic, createdAt, cipher}`（Flutter 侧是 Rust 二进制
+ * 容器，两者不保证字节级互通，见 PARITY 差距表的架构边界）。
+ */
+@Serializable
+data class FullBackupEnvelope(
+    val magic: String = MAGIC,
+    val createdAt: Long = 0L,
+    val cipher: String = "",
+) {
+    companion object {
+        const val MAGIC = "ORFULLSYNC2"
+        const val EXTENSION = ".orfullsync"
+    }
+}
+
+/** 恢复预览（解密后抽样，不写库）。 */
+data class FullBackupPreview(
+    val createdAt: Long,
+    val tasks: Int,
+    val projects: Int,
+    val labels: Int,
+    val templates: Int,
+    val savedFilters: Int,
+    val attachments: Int,
+    val sampleTitles: List<String>,
+)
+
+/** 云端备份条目（WebDAV 列表 / S3 单槽）。 */
+data class CloudBackupEntry(
+    val name: String,
+    val url: String,
+    val sizeBytes: Long = 0L,
+)
+
+class FullBackupService(private val repo: OrbitRepository) {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = false
+    }
+
+    private fun key(): ByteArray = OrbitCrypto.syncKey(repo.requireSyncPassword())
+
+    /** 导出为 `.orfullsync` 文本（密文信封；调用方负责落盘/选目录）。 */
+    fun exportPayload(): String {
+        val envelope = FullBackupEnvelope(
+            createdAt = Clock.System.now().toEpochMilliseconds(),
+            cipher = OrbitCrypto.encrypt(key(), repo.exportJson().encodeToByteArray()).b64(),
+        )
+        return json.encodeToString(FullBackupEnvelope.serializer(), envelope)
+    }
+
+    /** 解析并解密备份；口令错误/损坏/非本格式统一给可读错误。 */
+    fun peek(payload: String): FullBackupPreview {
+        val data = decrypt(payload)
+        return FullBackupPreview(
+            createdAt = runCatching {
+                json.decodeFromString(FullBackupEnvelope.serializer(), payload).createdAt
+            }.getOrDefault(0L),
+            tasks = data.tasks.size,
+            projects = data.projects.size,
+            labels = data.labels.size,
+            templates = data.templates.size,
+            savedFilters = data.savedFilters.size,
+            attachments = data.tasks.sumOf { task -> task.attachments.size },
+            sampleTitles = data.tasks.take(5).map { it.title },
+        )
+    }
+
+    /** 全量覆盖恢复；返回导入任务数（事务性由内存快照一次性替换保证）。 */
+    fun restore(payload: String): Int {
+        val plain = decryptPlain(payload)
+        return repo.importJson(plain)
+    }
+
+    private fun decrypt(payload: String): OrbitData =
+        runCatching { json.decodeFromString(OrbitData.serializer(), decryptPlain(payload)) }
+            .getOrElse { error("备份内容无法解析：$it") }
+
+    private fun decryptPlain(payload: String): String {
+        val envelope = runCatching {
+            json.decodeFromString(FullBackupEnvelope.serializer(), payload)
+        }.getOrElse { error("不是有效的 .orfullsync 备份") }
+        if (envelope.magic != FullBackupEnvelope.MAGIC) error("不是有效的 .orfullsync 备份")
+        val plain = runCatching { OrbitCrypto.decrypt(key(), envelope.cipher.unb64()) }
+            .getOrElse { error("同步密码错误或备份文件损坏") }
+        return plain.decodeToString()
+    }
+
+    // ── 本机备份文件 ─────────────────────────────────────
+
+    /** 本机 backups 目录里的 `.orfullsync`（最新在前）。 */
+    fun listLocal(): List<cn.wait.orbit.cmp.core.io.BackupFileInfo> =
+        BackupStore.list().filter { it.name.endsWith(FullBackupEnvelope.EXTENSION) }
+
+    /** 写入本机 backups 目录；返回文件路径。 */
+    fun saveLocal(payload: String): String {
+        val name = "orbit-${Clock.System.now().toEpochMilliseconds()}${
+            FullBackupEnvelope.EXTENSION
+        }"
+        return BackupStore.write(name, payload)
+    }
+
+    fun deleteLocal(path: String): Boolean = BackupStore.delete(path)
+
+    fun readLocal(path: String): String? = BackupStore.read(path)
+
+    // ── 云端备份副本 ─────────────────────────────────────
+
+    /** 备份到云端：WebDAV 时间戳命名 + `latest` 槽；S3 单槽 `latest`。 */
+    suspend fun uploadCloud(config: SyncConfig, payload: String): String {
+        if (config.isS3) {
+            S3SyncClient(config.copy(remotePath = latestKey(config))).upload(payload.encodeToByteArray())
+            return "已备份到云端（S3 单槽 latest）"
+        }
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            val base = config.serverUrl.trimEnd('/')
+            val dir = backupDir(config)
+            client.mkcol("$base/$dir")
+            val stamp = Clock.System.now().toEpochMilliseconds()
+            val name = "orbit-$stamp${FullBackupEnvelope.EXTENSION}"
+            client.putBytes("$base/$dir/$name", payload.encodeToByteArray(), auth(config))
+            // 单槽 latest：兜底给列表不可用的服务端。
+            client.putBytes("$base/$dir/latest${FullBackupEnvelope.EXTENSION}", payload.encodeToByteArray(), auth(config))
+            return "已备份到云端：$dir/$name"
+        } finally {
+            client.close()
+        }
+    }
+
+    /** 云端可用备份（WebDAV 按文件名倒序；S3 只有 latest 单槽）。 */
+    suspend fun listCloud(config: SyncConfig): List<CloudBackupEntry> {
+        if (config.isS3) {
+            return listOf(
+                CloudBackupEntry(
+                    name = "latest${FullBackupEnvelope.EXTENSION}",
+                    url = latestKey(config),
+                ),
+            )
+        }
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            val base = config.serverUrl.trimEnd('/')
+            val dir = backupDir(config)
+            val body = client.propfind("$base/$dir", auth(config)) ?: return emptyList()
+            val hrefs = Regex("<[^>]*href[^>]*>([^<]+)</[^>]*href>", RegexOption.IGNORE_CASE)
+                .findAll(body)
+                .map { it.groupValues[1] }
+                .toList()
+            return hrefs
+                .filter { it.endsWith(FullBackupEnvelope.EXTENSION) }
+                .distinct()
+                .sortedDescending()
+                .map { href ->
+                    val name = href.substringAfterLast('/')
+                    CloudBackupEntry(name = name, url = if (href.startsWith("http")) href else "$base/$dir/$name")
+                }
+        } finally {
+            client.close()
+        }
+    }
+
+    /** 从云端恢复：取最新一份（或指定 URL），先预览后由调用方确认。 */
+    suspend fun downloadCloud(config: SyncConfig, entry: CloudBackupEntry? = null): String {
+        if (config.isS3) {
+            val bytes = S3SyncClient(config.copy(remotePath = latestKey(config))).download()
+                ?: error("云端还没有备份")
+            return bytes.decodeToString()
+        }
+        val target = entry ?: listCloud(config).firstOrNull() ?: error("云端还没有备份")
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        try {
+            val response = client.getBytes(target.url, auth(config))
+            return response ?: error("备份不存在或已被删除")
+        } finally {
+            client.close()
+        }
+    }
+
+    private fun backupDir(config: SyncConfig): String {
+        val syncPath = config.remotePath.trim('/')
+        val dir = syncPath.substringBeforeLast('/', "")
+        return if (dir.isBlank()) "orbit" else "$dir/backups"
+    }
+
+    private fun latestKey(config: SyncConfig): String =
+        "${backupDir(config)}/latest${FullBackupEnvelope.EXTENSION}"
+
+    private fun auth(config: SyncConfig): String? =
+        if (config.username.isBlank() && config.password.isBlank()) {
+            null
+        } else {
+            "Basic " + "${config.username}:${config.password}".encodeToByteArray().b64()
+        }
+}
+
+/** 云端备份要用到的最小 WebDAV 动作（MKCOL / PUT / PROPFIND / GET）。 */
+private suspend fun io.ktor.client.HttpClient.mkcol(url: String) {
+    runCatching {
+        request(url) {
+            method = HttpMethod("MKCOL")
+        }
+    }
+}
+
+private suspend fun io.ktor.client.HttpClient.putBytes(url: String, bytes: ByteArray, auth: String?) {
+    val response = request(url) {
+        method = HttpMethod.Put
+        if (auth != null) header(HttpHeaders.Authorization, auth)
+        setBody(bytes)
+    }
+    if (response.status.value !in 200..299 && response.status.value != 204) {
+        error("上传失败：HTTP ${response.status.value}")
+    }
+}
+
+private suspend fun io.ktor.client.HttpClient.propfind(url: String, auth: String?): String? {
+    val response = request(url) {
+        method = HttpMethod("PROPFIND")
+        if (auth != null) header(HttpHeaders.Authorization, auth)
+        header("Depth", "1")
+    }
+    if (response.status.value !in 200..299) return null
+    return response.bodyAsText()
+}
+
+private suspend fun io.ktor.client.HttpClient.getBytes(url: String, auth: String?): String? {
+    val response = request(url) {
+        method = HttpMethod.Get
+        if (auth != null) header(HttpHeaders.Authorization, auth)
+    }
+    if (response.status.value !in 200..299) return null
+    return response.bodyAsText()
+}

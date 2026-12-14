@@ -36,8 +36,12 @@ object BuildInfo {
 `;
 
 if (check) {
+  // Windows 检出（core.autocrlf）带 CRLF：比较前归一，避免同内容假红。
+  const norm = (s) => s.replace(/\r\n/g, '\n');
   const currentBuildInfo = readFileSync(buildInfoPath, 'utf8');
-  const ok = nextAndroid === androidSource && nextDesktop === desktopSource && currentBuildInfo === buildInfoSource;
+  const ok = norm(nextAndroid) === norm(androidSource) &&
+    norm(nextDesktop) === norm(desktopSource) &&
+    norm(currentBuildInfo) === norm(buildInfoSource);
   console.log(ok
     ? `VERSION_SYNC_OK ${version} (${versionCode})`
     : `VERSION_SYNC_FAIL 期望 ${version} (${versionCode})；运行 node scripts/sync-version.mjs 修复`);

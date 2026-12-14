@@ -22,10 +22,12 @@ import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Subtask
 import cn.wait.orbit.cmp.data.model.SyncConflict
+import cn.wait.orbit.cmp.data.model.SyncCryptoMeta
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
+import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,7 @@ object AttachmentLimits {
 
 class RepositoryLockedException : Exception("仓库已加密，需要主密码")
 class WrongPasswordException : Exception("主密码错误")
+class SyncLockedException : Exception("同步密码未解锁")
 
 class OrbitRepository(
     private val storage: OrbitStorage,
@@ -87,6 +90,19 @@ class OrbitRepository(
 
     var data: OrbitData by mutableStateOf(load())
         private set
+
+    /** 同步口令的进程内会话（lock 即清；永不落明文）。 */
+    private var syncPasswordCache: String? = null
+
+    init {
+        // 旧版把同步口令明文存在 SyncConfig 里：首次加载迁成校验器 + 会话，
+        // 并清掉明文字段（同一份 settings 会随导出 JSON 落盘）。
+        val legacy = data.settings.syncConfig.syncPassword
+        if (legacy.isNotBlank() && !data.settings.syncCrypto.configured) {
+            writeSyncMeta(legacy)
+            updateSettings { it.copy(syncConfig = it.syncConfig.copy(syncPassword = "")) }
+        }
+    }
 
     /** 当前仓库是否处于加密态（本机存储为信封格式）。 */
     val encrypted: Boolean get() = secretKey != null
@@ -213,6 +229,69 @@ class OrbitRepository(
             val key = OrbitCrypto.deriveKey(password, envelope.salt.unb64(), envelope.iterations)
             OrbitCrypto.decrypt(key, envelope.payload.unb64())
         }.isSuccess
+    }
+
+    // ── 同步口令会话（对齐 Flutter sync_crypto_*） ─────────
+
+    val syncCryptoConfigured: Boolean get() = settings.syncCrypto.configured
+    val syncCryptoUnlocked: Boolean get() = syncPasswordCache != null
+
+    private fun syncVerifier(password: String): String =
+        OrbitCrypto.sha256(OrbitCrypto.syncKey(password)).b64()
+
+    /** 写校验器并开启会话（不校验长度；调用方负责用户输入校验）。 */
+    private fun writeSyncMeta(password: String) {
+        syncPasswordCache = password
+        updateSettings {
+            it.copy(
+                syncCrypto = cn.wait.orbit.cmp.data.model.SyncCryptoMeta(
+                    version = 2,
+                    verifierBase64 = syncVerifier(password),
+                    iterations = OrbitCrypto.SYNC_ITERATIONS,
+                ),
+            )
+        }
+    }
+
+    /** 首次设置同步密码（≥6 位）；成功后即处于解锁态。 */
+    fun setSyncPassword(password: String): Boolean {
+        if (password.length < 6) return false
+        writeSyncMeta(password)
+        return true
+    }
+
+    fun unlockSyncPassword(password: String): Boolean {
+        val meta = settings.syncCrypto
+        if (!meta.configured) return false
+        val ok = runCatching {
+            meta.iterations == OrbitCrypto.SYNC_ITERATIONS &&
+                syncVerifier(password) == meta.verifierBase64
+        }.getOrDefault(false)
+        if (ok) syncPasswordCache = password
+        return ok
+    }
+
+    fun lockSyncPassword() {
+        syncPasswordCache = null
+    }
+
+    /** 修改同步密码：验证旧口令后换校验器；云端下轮同步以新口令整量重传。 */
+    fun changeSyncPassword(oldPassword: String, newPassword: String): Boolean {
+        if (newPassword.length < 6) return false
+        if (!unlockSyncPassword(oldPassword)) return false
+        writeSyncMeta(newPassword)
+        return true
+    }
+
+    /** 云端同步与 `.orfullsync` 共用；未解锁直接拒绝，绝不静默用空口令。 */
+    fun requireSyncPassword(): String =
+        syncPasswordCache ?: throw SyncLockedException()
+
+    /** 追加一条同步历史（最新在前，上限 20 条；本地留档不进云同步）。 */
+    fun recordSyncHistory(entry: cn.wait.orbit.cmp.data.model.SyncHistoryEntry) {
+        updateSettings {
+            it.copy(syncHistory = (listOf(entry) + it.syncHistory).take(20))
+        }
     }
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
@@ -816,6 +895,28 @@ class OrbitRepository(
         updateSettings { it.copy(quickActionsEnabled = on, quickActionsHidden = off) }
     }
 
+    /** 项目默认视图档（对齐 Flutter loadViewModeForProject；缺失回落调用方档）。 */
+    fun projectViewMode(projectId: Long): TaskViewMode? =
+        settings.projectViewModes[projectId]?.let { name ->
+            TaskViewMode.entries.firstOrNull { it.name == name }
+        }
+
+    fun setProjectViewMode(projectId: Long, mode: TaskViewMode) {
+        updateSettings {
+            it.copy(projectViewModes = it.projectViewModes + (projectId to mode.name))
+        }
+    }
+
+    fun clearProjectViewMode(projectId: Long) {
+        updateSettings { settings ->
+            if (!settings.projectViewModes.containsKey(projectId)) {
+                settings
+            } else {
+                settings.copy(projectViewModes = settings.projectViewModes - projectId)
+            }
+        }
+    }
+
     data class SearchResult(
         val tasks: List<Task>,
         val projects: List<Project>,
@@ -1015,7 +1116,12 @@ class OrbitRepository(
     fun exportSyncJson(): String =
         json.encodeToString(
             OrbitData.serializer(),
-            data.copy(notificationLog = emptyList(), syncConflicts = emptyList()),
+            data.copy(
+                notificationLog = emptyList(),
+                syncConflicts = emptyList(),
+                // 同步历史与同步口令校验器是本机状态，不上云（对齐 Flutter 本地表口径）。
+                settings = data.settings.copy(syncHistory = emptyList(), syncCrypto = SyncCryptoMeta()),
+            ),
         )
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
@@ -1188,7 +1294,8 @@ class OrbitRepository(
      * 修改过」的真并发冲突，供冲突记录页恢复败方版本；删除/复活裁决不留档。
      * settings 保留本机（凭据/外观不跨设备覆盖）。
      */
-    fun mergeFromRemote(remote: OrbitData, baselineDay: Int? = null) {
+    /** 合并远端快照；返回本轮新增的冲突留档条数（同步历史用）。 */
+    fun mergeFromRemote(remote: OrbitData, baselineDay: Int? = null): Int {
         val now = Clock.System.now().toEpochMilliseconds()
         var next = maxOf(data.nextId, remote.nextId)
         val recorded = mutableListOf<SyncConflict>()
@@ -1278,6 +1385,7 @@ class OrbitRepository(
             nextId = maxOf(next, maxId + 1),
         )
         persist()
+        return recorded.size
     }
 
     // ── 同步冲突记录（本地留档，不进云同步） ─────────────

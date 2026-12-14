@@ -34,6 +34,8 @@ const screens = {
   '诊断/存储清理': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/OpsScreens.kt',
   '快速添加': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt',
   '快速操作模型': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/QuickActions.kt',
+  '加密全量备份': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/FullBackupService.kt',
+  '小组件端口': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/WidgetPlatform.kt',
 };
 for (const [name, path] of Object.entries(screens)) {
   check(`页面：${name}`, existsSync(join(appRoot, path)), path);
@@ -83,7 +85,21 @@ check('桌面壳独立', existsSync(join(appRoot, 'desktopApp/build.gradle.kts')
 const manifest = read('androidApp/src/main/AndroidManifest.xml');
 check('Android 通知/网络/开机权限', manifest.includes('POST_NOTIFICATIONS') && manifest.includes('INTERNET') && manifest.includes('RECEIVE_BOOT_COMPLETED'));
 check('提醒接收器注册', manifest.includes('ReminderReceiver') && manifest.includes('BootReceiver'));
+check('小组件/磁贴注册', manifest.includes('OrbitWidgetProvider') && manifest.includes('OrbitTileService') && manifest.includes('OrbitWidgetToggleReceiver'));
 check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
+
+// 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束）
+const syncScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
+for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '从文件恢复加密备份']) {
+  check(`同步/备份入口：${label}`, syncScreens.includes(label));
+}
+const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+check('同步口令只存校验器', repoSource.includes('syncVerifier') && !repoSource.includes('val syncPassword: String = ""'));
+check('项目默认视图档', repoSource.includes('fun projectViewMode') && repoSource.includes('fun setProjectViewMode'));
+const projectEdit = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
+check('项目编辑含默认视图选择', projectEdit.includes('默认视图'));
+const settingsScreenSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+check('设置含桌面小组件卡', settingsScreenSource.includes('桌面小组件') && settingsScreenSource.includes('刷新小组件'));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));

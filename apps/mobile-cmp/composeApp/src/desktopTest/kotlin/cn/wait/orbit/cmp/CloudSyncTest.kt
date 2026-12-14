@@ -64,10 +64,10 @@ class CloudSyncTest {
                 serverUrl = "http://127.0.0.1:$port",
                 username = "user",
                 password = "pass",
-                syncPassword = "sync-pass",
                 remotePath = "orbit/orbit-sync.enc",
             )
             val a = OrbitRepository(SyncMem())
+            a.setSyncPassword("sync-pass")
             a.createTask(TaskDraft(title = "A 端任务"))
             val serviceA = CloudSyncService(a)
             assertEquals("认证成功", serviceA.testConnection(config.copy(password = "pass")).let { "认证成功" })
@@ -78,6 +78,7 @@ class CloudSyncTest {
             assertFalse(raw.decodeToString().contains("A 端任务"), "远端必须是密文")
 
             val b = OrbitRepository(SyncMem())
+            b.setSyncPassword("sync-pass")
             b.createTask(TaskDraft(title = "B 端任务"))
             CloudSyncService(b).sync(config)
             assertEquals(2, b.activeTasks.size)

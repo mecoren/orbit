@@ -308,11 +308,13 @@ fun OrbitTonalButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = OrbitTheme.colors
     Button(
         onClick = onClick,
         modifier = modifier.border(1.dp, colors.outline, OrbitShapes.medium),
+        enabled = enabled,
         minHeight = 44.dp,
         cornerRadius = OrbitDimens.space12,
         colors = ButtonDefaults.buttonColors(color = colors.surfaceSecondary, contentColor = colors.bodyText),
