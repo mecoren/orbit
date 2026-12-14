@@ -1153,15 +1153,52 @@ impl OrbitApp {
         let label = format!("全部 {} 项", ids.len());
         self.arm_purge_undo(ids, true, label, cx);
     }
-    /// 清理过期项：id 集合取当下已过保留期的条目，更新设置页计数提示口径。
-    pub(super) fn purge_expired(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
-        if ids.is_empty() {
-            self.notice = Some("没有过期任务可清理".into());
-            cx.notify();
+    /// 清理过期项：走 core `maybe_purge_expired`（与 60s 守护 tick、Tauri
+    /// `trash_purge_expired` 同一入口）——含 24h 节流与「删除尚未上云」墓碑守卫，
+    /// guarded 条数如实提示，不能由壳层用本地 id 预筛绕过去。
+    pub(super) fn purge_expired(&mut self, cx: &mut Context<Self>) {
+        let Some(pool) = self.db.clone() else {
             return;
-        }
-        let label = format!("{} 条过期任务", ids.len());
-        self.arm_purge_undo(ids, false, label, cx);
+        };
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    orbit_core::api::trash_api::maybe_purge_expired(&pool)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(stats) if stats.purged == 0 => {
+                        let hint = if stats.guarded > 0 {
+                            format!("（{} 条因删除尚未同步到云端而保留）", stats.guarded)
+                        } else {
+                            "，保留期内的任务不会被提前清除".to_string()
+                        };
+                        this.notice = Some(format!("没有可清理的过期任务{hint}").into());
+                    }
+                    Ok(stats) => {
+                        let hint = if stats.guarded > 0 {
+                            format!("；{} 条因删除尚未同步到云端而保留", stats.guarded)
+                        } else {
+                            String::new()
+                        };
+                        this.notice =
+                            Some(format!("已清理 {} 条过期任务{hint}", stats.purged).into());
+                    }
+                    Err(error) => {
+                        this.notice = Some(format!("清理过期任务失败：{error}").into());
+                    }
+                }
+                this.refresh_trash(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
     pub(super) fn set_my_day(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(pool) = self.db.clone() else {

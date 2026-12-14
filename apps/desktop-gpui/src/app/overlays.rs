@@ -406,8 +406,7 @@ impl OrbitApp {
                 self.confirm_was_open = false;
             }
             ConfirmKind::PurgeExpiredFinal => {
-                let ids = self.expired_trash_ids();
-                self.purge_expired(ids, cx);
+                self.purge_expired(cx);
             }
             ConfirmKind::RestoreTrash(id) => self.restore_trash(id, cx),
             ConfirmKind::RestoreTrashSelected => {
