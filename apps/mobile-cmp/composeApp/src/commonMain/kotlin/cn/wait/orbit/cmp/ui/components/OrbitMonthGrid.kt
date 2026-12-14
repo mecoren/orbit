@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,8 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +37,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.firstDayOffsetOfMonth
 import cn.wait.orbit.cmp.core.time.daysInMonth
 import cn.wait.orbit.cmp.core.time.todayLocal
+import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -157,16 +164,66 @@ fun TimePresetRow(
     modifier: Modifier = Modifier,
 ) {
     val presets = listOf(null to "无时刻", 9 * 60 to "09:00", 12 * 60 to "12:00", 18 * 60 to "18:00", 21 * 60 to "21:00")
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        presets.forEach { (minutes, label) ->
+    val presetValues = presets.mapNotNull { it.first }
+    // 非整档时间（如 07:30）自动展开滚轮，保证任意时分都能看到/调整。
+    var customOpen by remember { mutableStateOf(false) }
+    val isCustom = selectedMinutes != null && selectedMinutes !in presetValues
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            presets.forEach { (minutes, label) ->
+                OrbitChip(
+                    text = label,
+                    selected = selectedMinutes == minutes && !customOpen,
+                    onClick = {
+                        customOpen = false
+                        onSelect(minutes)
+                    },
+                )
+            }
             OrbitChip(
-                text = label,
-                selected = selectedMinutes == minutes,
-                onClick = { onSelect(minutes) },
+                text = "自定义",
+                selected = customOpen || isCustom,
+                onClick = {
+                    if (!customOpen) {
+                        if (selectedMinutes == null || selectedMinutes in presetValues) onSelect(9 * 60)
+                        customOpen = true
+                    } else {
+                        customOpen = false
+                    }
+                },
             )
+        }
+        if (customOpen || isCustom) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val current = selectedMinutes ?: (9 * 60)
+                NumberPicker(
+                    value = current / 60,
+                    onValueChange = { hour -> onSelect(hour * 60 + current % 60) },
+                    range = 0..23,
+                    label = { it.toString().padStart(2, '0') + " 时" },
+                    visibleItemCount = 3,
+                    wrapAround = true,
+                    itemHeight = 40.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                NumberPicker(
+                    value = current % 60,
+                    onValueChange = { minute -> onSelect((current / 60) * 60 + minute) },
+                    range = 0..59,
+                    label = { it.toString().padStart(2, '0') + " 分" },
+                    visibleItemCount = 3,
+                    wrapAround = true,
+                    itemHeight = 40.dp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
