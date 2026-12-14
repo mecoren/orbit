@@ -764,11 +764,13 @@ fun NavModulesScreen(state: OrbitAppState) {
     }
 }
 
-/** 关于：版本、更新日志、开源组件/许可入口。 */
+/** 关于：版本、检查更新、更新日志、开源组件/许可入口。 */
 @Composable
 fun AboutScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
+    val scope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "关于", onBack = { state.back() })
         LazyColumn(
@@ -803,6 +805,81 @@ fun AboutScreen(state: OrbitAppState) {
             }
             item(key = "rows") {
                 OrbitCardBox(padding = PaddingValues(vertical = 4.dp)) {
+                    OrbitActionRow(OrbitIconName.arrowUpDown, "检查更新", onClick = {
+                        if (checkingUpdate) return@OrbitActionRow
+                        checkingUpdate = true
+                        scope.launch {
+                            try {
+                                val info = withContext(Dispatchers.IO) {
+                                    cn.wait.orbit.cmp.data.UpdateService.checkLatest()
+                                }
+                                val current = cn.wait.orbit.cmp.BuildInfo.VERSION
+                                if (!cn.wait.orbit.cmp.data.UpdateService.isNewerVersion(info.version, current)) {
+                                    state.showToast("已是最新版本（$current）")
+                                    return@launch
+                                }
+                                showConfirm(
+                                    overlay,
+                                    "发现新版本 ${info.version}",
+                                    buildString {
+                                        append("当前 $current → ${info.version}。")
+                                        info.notes?.takeIf { it.isNotBlank() }?.let {
+                                            append("\n\n")
+                                            append(it.take(180))
+                                        }
+                                        append("\n\n下载完成后将调起系统安装器。")
+                                    },
+                                    "下载并安装",
+                                ) {
+                                    scope.launch {
+                                        try {
+                                            if (!cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.canInstallPackages()) {
+                                                showConfirm(
+                                                    overlay,
+                                                    "需要安装权限",
+                                                    "请允许「循迹」安装未知应用，返回本页后重新检查更新。",
+                                                    "去设置",
+                                                ) {
+                                                    cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openInstallPermissionSettings()
+                                                }
+                                                return@launch
+                                            }
+                                            state.showToast("正在下载 ${info.version} 安装包…")
+                                            val path = withContext(Dispatchers.IO) {
+                                                cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.downloadApk(
+                                                    info.apkUrl,
+                                                    info.version,
+                                                ) { _, _ -> }
+                                            }
+                                            if (cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.installApk(path)) {
+                                                state.showToast("已调起系统安装器")
+                                            } else {
+                                                state.showToast("安装器启动失败，请到发布页手动安装")
+                                                cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
+                                            }
+                                        } catch (e: Exception) {
+                                            state.showToast("更新失败：${e.message ?: "未知错误"}")
+                                            cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
+                                        }
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                showConfirm(
+                                    overlay,
+                                    "检查更新失败",
+                                    "网络不可用或发布清单暂不可达，可前往发布页手动查看。",
+                                    "打开发布页",
+                                ) {
+                                    cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(
+                                        cn.wait.orbit.cmp.data.UpdateService.RELEASES_PAGE_URL,
+                                    )
+                                }
+                            } finally {
+                                checkingUpdate = false
+                            }
+                        }
+                    }, trailing = if (checkingUpdate) "检查中…" else "v${cn.wait.orbit.cmp.BuildInfo.VERSION}")
+                    OrbitDivider(Modifier.padding(start = 48.dp))
                     OrbitActionRow(OrbitIconName.fileText, "更新日志", onClick = {
                         state.navigate(Screen.Changelog)
                     }, trailing = "v${cn.wait.orbit.cmp.BuildInfo.VERSION}")

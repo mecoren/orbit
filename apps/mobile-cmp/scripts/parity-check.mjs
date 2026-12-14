@@ -86,6 +86,13 @@ const manifest = read('androidApp/src/main/AndroidManifest.xml');
 check('Android 通知/网络/开机权限', manifest.includes('POST_NOTIFICATIONS') && manifest.includes('INTERNET') && manifest.includes('RECEIVE_BOOT_COMPLETED'));
 check('提醒接收器注册', manifest.includes('ReminderReceiver') && manifest.includes('BootReceiver'));
 check('小组件/磁贴注册', manifest.includes('OrbitWidgetProvider') && manifest.includes('OrbitTileService') && manifest.includes('OrbitWidgetToggleReceiver'));
+// 本地优先/端到端加密口径：应用数据不得进系统云备份或换机迁移。
+check('Android 系统备份关闭', manifest.includes('android:allowBackup="false"'));
+check('dataExtractionRules 已声明', manifest.includes('android:dataExtractionRules="@xml/data_extraction_rules"'));
+check('备份全量排除规则', existsSync(join(appRoot, 'androidApp/src/main/res/xml/data_extraction_rules.xml')) && read('androidApp/src/main/res/xml/data_extraction_rules.xml').includes('<exclude domain="root" path="." />'));
+check('应用内更新安装权限', manifest.includes('REQUEST_INSTALL_PACKAGES'));
+check('更新 FileProvider 注册', manifest.includes('androidx.core.content.FileProvider') && manifest.includes('${applicationId}.fileprovider'));
+check('更新缓存白名单', existsSync(join(appRoot, 'androidApp/src/main/res/xml/file_paths.xml')) && read('androidApp/src/main/res/xml/file_paths.xml').includes('cache-path'));
 check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 
 // 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束）
@@ -100,6 +107,7 @@ const projectEdit = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/
 check('项目编辑含默认视图选择', projectEdit.includes('默认视图'));
 const settingsScreenSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
 check('设置含桌面小组件卡', settingsScreenSource.includes('桌面小组件') && settingsScreenSource.includes('刷新小组件'));
+check('关于页含检查更新', settingsScreenSource.includes('检查更新') && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/UpdateService.kt')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
