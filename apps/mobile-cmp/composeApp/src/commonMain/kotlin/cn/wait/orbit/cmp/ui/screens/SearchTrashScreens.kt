@@ -172,7 +172,7 @@ fun TrashScreen(state: OrbitAppState) {
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "回收站",
-            subtitle = "${tasks.size} 项 · 保留 $retention 天",
+            subtitle = "${tasks.size} 项 · " + if (retention <= 0) "永久保留" else "保留 $retention 天",
             actions = {
                 if (tasks.isNotEmpty()) {
                     cn.wait.orbit.cmp.ui.components.OrbitTextButton("清空", onClick = {
@@ -192,7 +192,11 @@ fun TrashScreen(state: OrbitAppState) {
             },
         )
         if (tasks.isEmpty()) {
-            OrbitEmptyState(icon = OrbitIconName.archive, title = "回收站是空的", hint = "删除的任务会在这里保留 $retention 天")
+            OrbitEmptyState(
+                icon = OrbitIconName.archive,
+                title = "回收站是空的",
+                hint = if (retention <= 0) "删除的任务会一直保留在这里" else "删除的任务会在这里保留 $retention 天",
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -207,7 +211,8 @@ fun TrashScreen(state: OrbitAppState) {
                                 val deleted = task.deletedAt?.let { dateFromEpochDay(it) }
                                 val remain = retention - (todayLocal().epochDay() - (task.deletedAt ?: todayLocal().epochDay()))
                                 Text(
-                                    "删除于 ${deleted?.month?.number ?: ""}月${deleted?.day ?: ""}日 · 剩余 $remain 天",
+                                    "删除于 ${deleted?.month?.number ?: ""}月${deleted?.day ?: ""}日 · " +
+                                        if (retention <= 0) "永久保留" else "剩余 $remain 天",
                                     color = colors.secondaryText,
                                     fontSize = 11.sp,
                                 )

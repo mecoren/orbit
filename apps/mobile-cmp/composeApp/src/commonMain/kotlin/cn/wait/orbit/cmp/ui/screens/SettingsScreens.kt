@@ -313,17 +313,28 @@ fun SettingsScreen(state: OrbitAppState) {
                             "回收站保留时间",
                             subtitle = "到期自动清理",
                             onClick = {
-                                val options = listOf(7, 14, 30, 60, 90)
+                                val options = listOf(0, 7, 14, 30, 60, 90)
                                 showSelectSheet(
                                     overlay,
                                     "回收站保留时间",
-                                    options.map { "$it 天" },
+                                    options.map { if (it == 0) "永久保留" else "$it 天" },
                                     options.indexOf(settings.trashRetentionDays).coerceAtLeast(0),
                                 ) { index ->
                                     state.repo.updateSettings { it.copy(trashRetentionDays = options[index]) }
                                 }
                             },
-                            trailing = "${settings.trashRetentionDays} 天",
+                            trailing = if (settings.trashRetentionDays <= 0) "永久" else "${settings.trashRetentionDays} 天",
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.trash2,
+                            "立即清理过期任务",
+                            subtitle = if (settings.trashRetentionDays <= 0) "当前为永久保留，无需清理" else "按保留时间清理回收站",
+                            onClick = {
+                                val count = state.repo.purgeExpired()
+                                state.showToast(if (count > 0) "已清理 $count 项过期任务" else "没有过期任务")
+                            },
+                            trailing = null,
                         )
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(

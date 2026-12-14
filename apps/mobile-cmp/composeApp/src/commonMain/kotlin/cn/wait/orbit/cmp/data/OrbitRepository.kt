@@ -605,7 +605,8 @@ class OrbitRepository(
     }
 
     fun purgeExpired(): Int {
-        val threshold = todayLocal().epochDay() - settings.trashRetentionDays
+        // 0 = 永久保留，不做 TTL 清理。
+        val threshold = expiredThreshold() ?: return 0
         val expired = data.tasks.filter { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }
         if (expired.isNotEmpty()) {
             val expiredIds = expired.map { it.id }.toSet()
@@ -619,6 +620,18 @@ class OrbitRepository(
             }
         }
         return expired.size
+    }
+
+    /** 已到期墓碑数（永久保留档恒 0）；设置页「立即清理过期」提示用。 */
+    fun trashExpiredCount(): Int {
+        val threshold = expiredThreshold() ?: return 0
+        return data.tasks.count { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }
+    }
+
+    private fun expiredThreshold(): Int? {
+        val days = settings.trashRetentionDays
+        if (days <= 0) return null
+        return todayLocal().epochDay() - days
     }
 
     fun toggleFavorite(id: Long) {
