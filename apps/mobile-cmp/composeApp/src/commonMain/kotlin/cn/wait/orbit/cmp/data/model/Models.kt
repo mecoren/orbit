@@ -157,6 +157,18 @@ data class Task(
     val repeatDays: Int = 0,
     val repeatWeekdays: Int = 0,
     val repeatFromDone: Boolean = false,
+    /** 重复模式：0 不重复 / 1 每天 / 2 每周 / 3 每月 / 4 每年（对齐 Flutter repeat_mode）。 */
+    val repeatMode: Int = 0,
+    /** 模式内间隔（>=1，单位由模式决定）。 */
+    val repeatAfter: Int = 1,
+    /** 结束类型：0 永不 / 1 指定日期 / 2 执行次数。 */
+    val repeatEndType: Int = 0,
+    /** 结束参数：日期=epochDay；次数=剩余执行次数（含当前实例）。 */
+    val repeatEndParam: Int = 0,
+    /** 每月模式：0 按日号 / 1 按第 N 个星期。 */
+    val repeatMonthMode: Int = 0,
+    /** 第 N 个星期：1..5，6=最后一个。 */
+    val repeatNthWeek: Int = 0,
     val percentDone: Int = 0,
     val position: Int = 0,
     val favorite: Boolean = false,
@@ -443,6 +455,18 @@ data class TaskDraft(
     val repeatDays: Int = 0,
     val repeatWeekdays: Int = 0,
     val repeatFromDone: Boolean = false,
+    /** 重复模式：0 不重复 / 1 每天 / 2 每周 / 3 每月 / 4 每年（对齐 Flutter repeat_mode）。 */
+    val repeatMode: Int = 0,
+    /** 模式内间隔（>=1，单位由模式决定）。 */
+    val repeatAfter: Int = 1,
+    /** 结束类型：0 永不 / 1 指定日期 / 2 执行次数。 */
+    val repeatEndType: Int = 0,
+    /** 结束参数：日期=epochDay；次数=剩余执行次数（含当前实例）。 */
+    val repeatEndParam: Int = 0,
+    /** 每月模式：0 按日号 / 1 按第 N 个星期。 */
+    val repeatMonthMode: Int = 0,
+    /** 第 N 个星期：1..5，6=最后一个。 */
+    val repeatNthWeek: Int = 0,
     val myDay: Boolean = false,
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),

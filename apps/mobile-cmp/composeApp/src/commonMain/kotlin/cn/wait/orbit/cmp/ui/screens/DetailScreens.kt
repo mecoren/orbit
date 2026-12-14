@@ -53,6 +53,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.repeatLabel
 import cn.wait.orbit.cmp.data.flattenSubtasks
 import cn.wait.orbit.cmp.data.model.Attachment
 import cn.wait.orbit.cmp.data.model.Subtask
@@ -74,7 +75,6 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
-import cn.wait.orbit.cmp.ui.components.repeatText
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showConstantIntervalSheet
 import cn.wait.orbit.cmp.ui.sheets.showDatePicker
@@ -83,7 +83,7 @@ import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
 import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
 import cn.wait.orbit.cmp.ui.sheets.showReminderPickerAdvanced
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
-import cn.wait.orbit.cmp.ui.sheets.showRepeatPicker
+import cn.wait.orbit.cmp.ui.sheets.showRepeatEditor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
@@ -216,10 +216,23 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         OrbitInfoRow(OrbitIconName.checkCircle2, "完成时间", dateFromEpochDay(task.doneAt).monthDayText(), onClick = null)
                     }
                     OrbitDivider(Modifier.padding(start = 44.dp))
-                    OrbitInfoRow(OrbitIconName.repeat, "重复", repeatSummary(task), onClick = {
-                        showRepeatPicker(overlay, task.repeatDays, task.repeatWeekdays, task.repeatFromDone) { days, weekdays, fromDone ->
-                            state.repo.updateTask(taskId, if (days == 0 && weekdays == 0) "关闭重复" else "更新了重复规则") {
-                                it.copy(repeatDays = days, repeatWeekdays = weekdays, repeatFromDone = fromDone)
+                    OrbitInfoRow(OrbitIconName.repeat, "重复", repeatLabel(task), onClick = {
+                        showRepeatEditor(overlay, cn.wait.orbit.cmp.data.RepeatDraft.fromTask(task)) { draft ->
+                            state.repo.updateTask(
+                                taskId,
+                                if (draft.mode == cn.wait.orbit.cmp.data.RepeatMode.NONE) "关闭重复" else "更新了重复规则",
+                            ) {
+                                it.copy(
+                                    repeatMode = draft.mode,
+                                    repeatAfter = draft.after,
+                                    repeatWeekdays = draft.weekdays,
+                                    repeatMonthMode = draft.monthMode,
+                                    repeatNthWeek = draft.nthWeek,
+                                    repeatEndType = draft.endType,
+                                    repeatEndParam = draft.endParam,
+                                    repeatFromDone = draft.fromDone,
+                                    repeatDays = 0,
+                                )
                             }
                         }
                     })
@@ -720,17 +733,6 @@ private fun countDescendants(all: List<Subtask>, parentId: Long): Int {
         frontier = children.map { it.id }
     }
     return count
-}
-
-/** 重复摘要：星期掩码优先于等间隔天数。 */
-private fun repeatSummary(task: Task): String {
-    if (task.repeatWeekdays != 0) {
-        val names = listOf("一", "二", "三", "四", "五", "六", "日")
-        val picked = names.filterIndexed { index, _ -> task.repeatWeekdays and (1 shl index) != 0 }
-        return "每周" + picked.joinToString("、") + if (task.repeatFromDone) "（完成后）" else ""
-    }
-    if (task.repeatDays > 0) return repeatText(task.repeatDays) + if (task.repeatFromDone) "（完成后）" else ""
-    return "不重复"
 }
 
 /** 项目编辑：名称、颜色、上级、回顾周期；新建与编辑共用。 */

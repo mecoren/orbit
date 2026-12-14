@@ -441,6 +441,12 @@ class OrbitRepository(
             repeatDays = draft.repeatDays,
             repeatWeekdays = draft.repeatWeekdays,
             repeatFromDone = draft.repeatFromDone,
+            repeatMode = draft.repeatMode,
+            repeatAfter = draft.repeatAfter,
+            repeatEndType = draft.repeatEndType,
+            repeatEndParam = draft.repeatEndParam,
+            repeatMonthMode = draft.repeatMonthMode,
+            repeatNthWeek = draft.repeatNthWeek,
             myDayDate = if (draft.myDay) today else null,
             labelIds = draft.labelIds,
             subtasks = subtasks,
@@ -529,11 +535,7 @@ class OrbitRepository(
             activities = task.activities + Activity(now, "done", "完成了任务", now),
         )
         var nextId = data.nextId
-        val nextDue = nextRepeatDue(
-            base = if (task.repeatFromDone) today else (task.dueDate ?: today),
-            repeatDays = task.repeatDays,
-            repeatWeekdays = task.repeatWeekdays,
-        )
+        val nextDue = nextRepeatDue(task, today)
         val spawned = if (nextDue != null) {
             val id2 = nextId++
             completed.copy(
@@ -543,6 +545,11 @@ class OrbitRepository(
                 doneAt = null,
                 percentDone = 0,
                 dueDate = nextDue,
+                repeatEndParam = if (task.repeatEndType == RepeatEnd.AFTER_COUNT) {
+                    (task.repeatEndParam - 1).coerceAtLeast(0)
+                } else {
+                    task.repeatEndParam
+                },
                 myDayDate = null,
                 reminders = emptyList(),
                 comments = emptyList(),

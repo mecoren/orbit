@@ -499,7 +499,9 @@ fun TaskRow(
                 val openSubs = task.subtasks.count { !it.done }
                 if (task.subtasks.isNotEmpty()) add("${task.subtasks.size - openSubs}/${task.subtasks.size}" to colors.secondaryText)
                 if (task.reminders.isNotEmpty()) add("提醒" to colors.secondaryText)
-                if (task.repeatDays > 0) add(repeatText(task.repeatDays) to colors.secondaryText)
+                if (task.repeatMode > 0 || task.repeatDays > 0 || task.repeatWeekdays != 0) {
+                    add(cn.wait.orbit.cmp.data.repeatLabel(task) to colors.secondaryText)
+                }
             }
             if (meta.isNotEmpty() || task.favorite || task.myDayDate != null) {
                 Row(
