@@ -154,15 +154,23 @@ class FullBackupService(private val repo: OrbitRepository) {
         }
     }
 
-    /** 云端可用备份（WebDAV 按文件名倒序；S3 只有 latest 单槽）。 */
+    /** 云端可用备份：WebDAV 按文件名倒序；S3 ListObjectsV2 按 key 倒序。 */
     suspend fun listCloud(config: SyncConfig): List<CloudBackupEntry> {
         if (config.isS3) {
-            return listOf(
+            val prefix = backupDir(config).trimEnd('/') + "/"
+            val page = S3SyncClient(config).listObjects(prefix)
+            val all = page.entries.filter { it.key.endsWith(FullBackupEnvelope.EXTENSION) }
+            val historical = all
+                .filterNot { it.key.substringAfterLast('/') == "latest${FullBackupEnvelope.EXTENSION}" }
+                .sortedByDescending { it.key }
+            return (historical.ifEmpty { all }).map {
                 CloudBackupEntry(
-                    name = "latest${FullBackupEnvelope.EXTENSION}",
-                    url = latestKey(config),
-                ),
-            )
+                    name = it.key.substringAfterLast('/'),
+                    // S3 分支的 url 存对象 key；downloadCloud 用它构造 remotePath。
+                    url = it.key,
+                    sizeBytes = it.sizeBytes,
+                )
+            }
         }
         val client = cn.wait.orbit.cmp.core.net.createHttpClient()
         try {
@@ -186,10 +194,11 @@ class FullBackupService(private val repo: OrbitRepository) {
         }
     }
 
-    /** 从云端恢复：取最新一份（或指定 URL），先预览后由调用方确认。 */
+    /** 从云端恢复：取最新一份（或指定条目），先预览后由调用方确认。 */
     suspend fun downloadCloud(config: SyncConfig, entry: CloudBackupEntry? = null): String {
         if (config.isS3) {
-            val bytes = S3SyncClient(config.copy(remotePath = latestKey(config))).download()
+            val key = entry?.url?.takeIf { it.isNotBlank() } ?: latestKey(config)
+            val bytes = S3SyncClient(config.copy(remotePath = key)).download()
                 ?: error("云端还没有备份")
             return bytes.decodeToString()
         }

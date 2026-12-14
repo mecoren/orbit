@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp
 import cn.wait.orbit.cmp.core.net.S3Signer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -93,5 +94,48 @@ class S3SignerTest {
         assertEquals("token", req.headers["x-amz-security-token"])
         assertTrue(req.headers.getValue("Authorization").contains("x-amz-security-token"))
         assertEquals(S3Signer.sha256Hex("hello".encodeToByteArray()), req.headers["x-amz-content-sha256"])
+    }
+
+    @Test
+    fun listObjectsQueryIsCanonicalSortedAndSigned() {
+        val now = Instant.parse("2013-05-24T00:00:00Z")
+        val withQuery = S3Signer.build(
+            method = "GET",
+            endpoint = "https://s3.us-east-1.amazonaws.com",
+            bucket = "orbit",
+            region = "us-east-1",
+            accessKey = "AK",
+            secretKey = "SK",
+            sessionToken = null,
+            key = "",
+            payload = ByteArray(0),
+            query = linkedMapOf(
+                "prefix" to "orbit/backups/",
+                "max-keys" to "100",
+                "list-type" to "2",
+            ),
+            now = now,
+        )
+        assertEquals(
+            "https://orbit.s3.us-east-1.amazonaws.com/?list-type=2&max-keys=100&prefix=orbit%2Fbackups%2F",
+            withQuery.url,
+        )
+        val withoutQuery = S3Signer.build(
+            method = "GET",
+            endpoint = "https://s3.us-east-1.amazonaws.com",
+            bucket = "orbit",
+            region = "us-east-1",
+            accessKey = "AK",
+            secretKey = "SK",
+            sessionToken = null,
+            key = "",
+            payload = ByteArray(0),
+            now = now,
+        )
+        assertNotEquals(
+            withoutQuery.headers["Authorization"],
+            withQuery.headers["Authorization"],
+            "query 必须进入 canonical request 签名",
+        )
     }
 }

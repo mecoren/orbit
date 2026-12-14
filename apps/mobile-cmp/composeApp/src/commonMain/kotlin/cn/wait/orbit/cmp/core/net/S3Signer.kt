@@ -91,6 +91,7 @@ internal object S3Signer {
         sessionToken: String?,
         key: String,
         payload: ByteArray,
+        query: Map<String, String> = emptyMap(),
         now: Instant = Clock.System.now(),
     ): SignedS3Request {
         val endpointUrl = Url(normalizeEndpoint(endpoint))
@@ -113,7 +114,12 @@ internal object S3Signer {
             "/${uriEncode(bucket, encodeSlash = true)}/$encodedKey"
         }
         val canonicalUri = endpointPath + objectPath
-        val url = "$scheme://$requestHostHeader$canonicalUri"
+        val canonicalQuery = query.entries
+            .map { uriEncode(it.key, encodeSlash = true) to uriEncode(it.value, encodeSlash = true) }
+            .sortedWith(compareBy({ it.first }, { it.second }))
+            .joinToString("&") { "${it.first}=${it.second}" }
+        val url = "$scheme://$requestHostHeader$canonicalUri" +
+            if (canonicalQuery.isEmpty()) "" else "?$canonicalQuery"
 
         val payloadHash = sha256Hex(payload)
         val (amzDate, dateStamp) = amzDates(now)
@@ -126,7 +132,7 @@ internal object S3Signer {
         val auth = authorization(
             method = method,
             canonicalUri = canonicalUri,
-            canonicalQuery = "",
+            canonicalQuery = canonicalQuery,
             headers = headers,
             payloadHash = payloadHash,
             amzDate = amzDate,
