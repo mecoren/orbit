@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -39,10 +40,13 @@ class QuickAddFlowTest {
         waitForIdle()
         onNode(hasSetTextAction()).performTextInput("买牛奶")
         waitForIdle()
+        onNode(hasSetTextAction()).assertIsFocused()
         onNodeWithContentDescription("提醒").performClick()
         waitForIdle()
         onNodeWithText("1 小时后").performClick()
         waitForIdle()
+        // 工具栏弹层关闭后焦点必须回到输入框（IME 不能先收再弹）。
+        onNode(hasSetTextAction()).assertIsFocused()
         onNodeWithContentDescription("创建任务").performClick()
         waitForIdle()
 

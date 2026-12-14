@@ -113,6 +113,9 @@ fun showQuickAdd(
 
 /** 用同一草稿重开面板（选择器回调完成后调用）。 */
 fun openQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState, draft: QuickAddDraft) {
+    // 每次重开都重新请求焦点：工具栏弹层替换 Overlay 单槽内容后，
+    // 旧输入框已随面板销毁；不重设会让 IME 收起后不再弹回。
+    draft.focusPending = true
     overlay.show {
         QuickAddSheet(state, overlay, draft) { openQuickAdd(state, overlay, draft) }
     }
