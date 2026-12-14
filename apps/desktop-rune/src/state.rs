@@ -244,8 +244,7 @@ pub enum Boot {
 }
 
 /// 标签管理弹层（列表 / 新建 / 改名 / 改色 / 删除）。
-pub struct LabelEditor {
-    pub open: bool,
+pub struct LabelEditor {    pub open: bool,
     pub edit_id: Option<i64>,
     pub name: TextEdit,
     pub color: String,
@@ -264,6 +263,21 @@ impl Default for LabelEditor {
             message: None,
         }
     }
+}
+
+/// 右键「设置提醒」独立弹层（列表/看板/日历等非详情场景；Tauri 同名 Dialog 同口径）。
+pub struct QuickReminder {
+    pub task_id: i64,
+    pub title: String,
+    pub input: TextEdit,
+    pub error: Option<String>,
+}
+
+/// 右键「添加评论」独立弹层（失败保留草稿，不制造已保存假象）。
+pub struct QuickComment {
+    pub task_id: i64,
+    pub title: String,
+    pub input: TextEdit,
 }
 
 /// 保存筛选器编辑弹层（14 键条件 + 管理列表）。
@@ -556,6 +570,8 @@ pub enum DateTarget {
     CreateDue,
     CreateStart,
     QuickAdd,
+    /// 右键「设置提醒」弹层的时间输入（回填 `quick_reminder.input`）。
+    QuickReminder,
 }
 
 /// 日期选择器运行态（月历 6×7 + 时/分；GPUI `views/date_picker.rs` 同口径）。
@@ -806,6 +822,8 @@ pub struct State {
     pub create_reminder: Option<i64>,
     /// 提醒是否持续（未完成则按间隔重复）。
     pub create_reminder_constant: bool,
+    /// 新建抽屉本次提醒的持续间隔（分钟；打开时从设置默认档取值，单次可改）。
+    pub create_reminder_interval_min: i64,
     /// 侧栏项目树折叠与项目编辑器。
     pub collapsed_projects: HashSet<i64>,
     pub project_editor_open: bool,
@@ -818,6 +836,12 @@ pub struct State {
     pub project_confirm_delete: bool,
     /// 不可逆操作 5 秒冷静期弹层（None = 未开）。
     pub danger: Option<DangerConfirm>,
+    /// 右键「设置提醒」弹层（跨视图，不依赖详情选中态）。
+    pub quick_reminder: Option<QuickReminder>,
+    /// 右键「添加评论」弹层。
+    pub quick_comment: Option<QuickComment>,
+    /// 详情页删除二次确认（Tauri AlertDialog 同口径；确认后走 5s 撤销）。
+    pub detail_delete_open: bool,
     /// 当前项目作用域（含全部后代；空集 = 未分组）。
     pub project_scope: Option<HashSet<i64>>,
     /// 项目回顾中心。
@@ -843,6 +867,8 @@ pub struct State {
     pub reminder_edit_input: TextEdit,
     pub reminder_constant: bool,
     pub reminder_interval_min: i64,
+    /// 新建持续提醒默认间隔（分钟；设置页「待办」分区可改，只作初值）。
+    pub constant_interval_default_min: i64,
     pub due_input: TextEdit,
     pub start_input: TextEdit,
     pub duration_input: TextEdit,
@@ -879,6 +905,8 @@ pub struct State {
     pub cloud_orphans: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
     pub cloud_orphans_busy: bool,
     pub settings_message: Option<(bool, String)>,
+    /// 关于页更新日志：选中的版本（None = 版本列表；Some = 原地详情）。
+    pub about_version: Option<String>,
     /// 明文导出是否排除软删墓碑行（默认 true；设置页开关）。
     pub export_exclude_deleted: bool,
     /// 摘要时刻输入（HH:mm，任意时刻；设置装载时同步为当前值）。
@@ -943,6 +971,13 @@ pub struct State {
     /// 设置「通知」分区：最近 50 条通知历史与清空确认。
     pub notifications: Vec<orbit_core::api::notification_log_api::NotificationLogRow>,
     pub notification_clear_confirm: bool,
+    /// 设置「诊断」分区：日志目录概览（进入分区时按需装载）。
+    pub log_overview: Option<service::LogOverview>,
+    /// 设置「同步」分区：同步账本（`sync_state.json` 只读诊断）与读取错误。
+    pub sync_ledger: Option<orbit_core::cloud_sync::state::SyncState>,
+    pub sync_ledger_error: Option<String>,
+    /// 四象限每格显示上限（默认 80；「显示更多」每次 +80，不再静默截断）。
+    pub matrix_limits: [usize; 4],
     pub backup_time_input: TextEdit,
     pub pending_restore: Option<PendingRestore>,
     pub restore_confirming: bool,
@@ -1209,6 +1244,7 @@ impl Default for State {
             create_my_day: false,
             create_reminder: None,
             create_reminder_constant: false,
+            create_reminder_interval_min: 5,
             collapsed_projects: HashSet::new(),
             project_editor_open: false,
             project_edit_id: None,
@@ -1218,6 +1254,9 @@ impl Default for State {
             project_review_interval: 0,
             project_confirm_delete: false,
             danger: None,
+            quick_reminder: None,
+            quick_comment: None,
+            detail_delete_open: false,
             project_scope: None,
             review_open: false,
             review_message: None,
@@ -1235,6 +1274,7 @@ impl Default for State {
             reminder_edit_id: None,
             reminder_edit_input: TextEdit::new(""),
             reminder_constant: false,
+            constant_interval_default_min: 5,
             reminder_interval_min: 5,
             due_input: TextEdit::new(""),
             start_input: TextEdit::new(""),
@@ -1262,6 +1302,7 @@ impl Default for State {
             cloud_orphans: None,
             cloud_orphans_busy: false,
             settings_message: None,
+            about_version: None,
             export_exclude_deleted: true,
             digest_time_input: TextEdit::new("09:00"),
             sync_protocol: 0,
@@ -1311,6 +1352,10 @@ impl Default for State {
             triage: TriageState::default(),
             notifications: Vec::new(),
             notification_clear_confirm: false,
+            log_overview: None,
+            sync_ledger: None,
+            sync_ledger_error: None,
+            matrix_limits: [80; 4],
             backup_time_input: TextEdit::new(""),
             pending_restore: None,
             restore_confirming: false,
@@ -1708,7 +1753,7 @@ impl State {
                 }
             }
         }
-        self.rows = logic::apply_collapsed(&rows, &self.collapsed);
+        self.rows = logic::apply_collapsed(rows, &self.collapsed);
         self.rows_gen = self.rows_gen.wrapping_add(1);
         self.visible_tasks = 0;
         self.visible_done = 0;
@@ -1746,6 +1791,19 @@ impl State {
         let snapshot = self.snapshot.as_ref()?;
         let index = *snapshot.project_index.get(&id)?;
         snapshot.projects.get(index)
+    }
+
+    /// 四象限「显示更多」：该格上限 +80。
+    pub fn matrix_more(&mut self, slot: usize) {
+        if let Some(limit) = self.matrix_limits.get_mut(slot) {
+            *limit = limit.saturating_add(80);
+        }
+    }
+
+    /// 行内提醒徽标数据（未来最近/全过期最早；完成实例不警示）。
+    pub fn display_reminder(&self, id: i64, now: i64, done: bool) -> Option<(i64, bool)> {
+        let rows = self.snapshot.as_ref()?.task_reminders.get(&id)?;
+        logic::display_reminder(rows, now, done)
     }
 
     /// 表格可见索引（Rc 缓存）：同一 rows_gen 内逐帧共享，不重复复制 50k。
@@ -2015,7 +2073,7 @@ impl State {
                     sort_desc: self.table_sort_desc,
                 },
             );
-            self.rows = logic::apply_collapsed(&rows, &self.collapsed);
+            self.rows = logic::apply_collapsed(rows, &self.collapsed);
             self.rows_gen = self.rows_gen.wrapping_add(1);
             let _ = snapshot;
         }
@@ -2251,6 +2309,108 @@ impl State {
         self.spawn_write(async move { service::delete_task(&pool, id).await });
     }
 
+    /// 右键「设置提醒」：预填任务截止（未过）或一小时后，避让已过时刻。
+    pub fn open_quick_reminder(&mut self, id: i64) {
+        let Some(task) = self.task(id) else {
+            return;
+        };
+        let now = logic::now_ms();
+        let at = task
+            .due_date
+            .filter(|due| *due > now)
+            .unwrap_or(now + 3_600_000);
+        let title = task.title.clone();
+        self.quick_reminder = Some(QuickReminder {
+            task_id: id,
+            title,
+            input: TextEdit::new(logic::format_local_datetime(at)),
+            error: None,
+        });
+    }
+
+    pub fn close_quick_reminder(&mut self) {
+        self.quick_reminder = None;
+    }
+
+    /// 保存「设置提醒」：格式/过期在弹层内报错（不关窗不留假成功态）。
+    pub fn save_quick_reminder(&mut self) {
+        let Some(editor) = &self.quick_reminder else {
+            return;
+        };
+        let raw = editor.input.text.trim().to_string();
+        let Some(remind_at) = logic::parse_local_datetime(&raw) else {
+            self.set_quick_reminder_error(Some("时间格式不正确（YYYY-MM-DD HH:mm）".to_string()));
+            return;
+        };
+        if remind_at <= logic::now_ms() {
+            self.set_quick_reminder_error(Some("提醒时间已过，请选更晚的".to_string()));
+            return;
+        }
+        let task_id = editor.task_id;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.quick_reminder = None;
+        self.spawn_write(async move { service::create_reminder(&pool, task_id, remind_at).await });
+        self.push_toast("提醒已创建", None, ToastKind::Success);
+    }
+
+    fn set_quick_reminder_error(&mut self, error: Option<String>) {
+        if let Some(editor) = self.quick_reminder.as_mut() {
+            editor.error = error;
+        }
+    }
+
+    /// 右键「添加评论」：空白草稿不提交；失败保留弹层。
+    pub fn open_quick_comment(&mut self, id: i64) {
+        let Some(task) = self.task(id) else {
+            return;
+        };
+        let title = task.title.clone();
+        self.quick_comment = Some(QuickComment {
+            task_id: id,
+            title,
+            input: TextEdit::new(""),
+        });
+    }
+
+    pub fn close_quick_comment(&mut self) {
+        self.quick_comment = None;
+    }
+
+    pub fn save_quick_comment(&mut self) {
+        let Some(editor) = &self.quick_comment else {
+            return;
+        };
+        let content = editor.input.text.trim().to_string();
+        if content.is_empty() {
+            return;
+        }
+        let task_id = editor.task_id;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.quick_comment = None;
+        self.spawn_write(async move { service::create_comment(&pool, task_id, content).await });
+        self.push_toast("评论已添加", None, ToastKind::Success);
+    }
+
+    /// 详情删除二次确认（Tauri AlertDialog 同口径；确认后 5s 内可撤销）。
+    pub fn open_detail_delete(&mut self) {
+        self.detail_delete_open = true;
+    }
+
+    pub fn close_detail_delete(&mut self) {
+        self.detail_delete_open = false;
+    }
+
+    pub fn confirm_detail_delete(&mut self) {
+        self.detail_delete_open = false;
+        if let Some(id) = self.selected {
+            self.delete_task(id);
+        }
+    }
+
     pub fn set_priority(&mut self, id: i64, priority: i32) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -2448,6 +2608,12 @@ impl State {
                 self.qa_due = Some(value);
                 self.qa_dismissed.remove(&format!("due:{value}"));
             }
+            DateTarget::QuickReminder => {
+                if let Some(editor) = self.quick_reminder.as_mut() {
+                    editor.input = TextEdit::new(logic::format_local_datetime(value));
+                    editor.error = None;
+                }
+            }
         }
     }
 
@@ -2467,6 +2633,11 @@ impl State {
             DateTarget::CreateDue => self.create_due = TextEdit::new(""),
             DateTarget::CreateStart => self.create_start = TextEdit::new(""),
             DateTarget::QuickAdd => self.qa_due = None,
+            DateTarget::QuickReminder => {
+                if let Some(editor) = self.quick_reminder.as_mut() {
+                    editor.input = TextEdit::new("");
+                }
+            }
         }
     }
 
@@ -2503,6 +2674,7 @@ impl State {
         self.create_my_day = false;
         self.create_reminder = None;
         self.create_reminder_constant = false;
+        self.create_reminder_interval_min = self.constant_interval_default_min;
         if self.view_mode == ViewMode::Calendar {
             if let Some(day) = self.calendar_selected_day {
                 self.create_start = TextEdit::new(logic::format_local_date(day));
@@ -2606,6 +2778,7 @@ impl State {
             .then(|| logic::day_start(logic::local_today_zero()));
         let remind_at = self.create_reminder;
         let reminder_constant = self.create_reminder_constant;
+        let reminder_interval_min = self.create_reminder_interval_min;
         // UI 六档 → core 五模式（工作日 = 每周 + 工作日掩码；月第 N 个周X 收窄单 bit）。
         let repeat = self.create_repeat.columns();
         let labels: Vec<i64> = self.create_labels.iter().copied().collect();
@@ -2651,7 +2824,8 @@ impl State {
                 service::create_subtask(&pool, id, subtask).await?;
             }
             if let Some(at) = remind_at {
-                service::create_reminder_full(&pool, id, at, reminder_constant).await?;
+                service::create_reminder_full(&pool, id, at, reminder_constant, reminder_interval_min)
+                    .await?;
             }
             if done {
                 service::complete(&pool, id).await?;
@@ -5734,6 +5908,38 @@ impl State {
         if self.settings_section == 10 {
             self.load_notifications();
         }
+        if self.settings_section == 11 {
+            self.load_log_overview();
+        }
+        if self.settings_section == 5 {
+            self.load_sync_ledger();
+        }
+    }
+
+    /// 同步账本（`sync_state.json`）：进入同步分区与每次同步结束后重采。
+    pub fn load_sync_ledger(&mut self) {
+        let data_dir = self.data_dir.clone();
+        self.spawn(async move {
+            match service::sync_ledger(&data_dir) {
+                Ok(state) => Msg::SyncLedger(Ok(Box::new(state))),
+                Err(error) => Msg::SyncLedger(Err(error)),
+            }
+        });
+    }
+
+    /// 诊断分区日志概览（目录内容随运行变化，进入分区即重采）。
+    pub fn load_log_overview(&mut self) {
+        let data_dir = self.data_dir.clone();
+        self.spawn(async move { Msg::Logs(Box::new(service::log_overview(&data_dir))) });
+    }
+
+    /// 关于页更新日志：进入版本详情（原地展开，不走路由）。
+    pub fn open_about_version(&mut self, version: String) {
+        self.about_version = Some(version);
+    }
+
+    pub fn close_about_version(&mut self) {
+        self.about_version = None;
     }
 
     pub fn load_settings(&mut self) {
@@ -8178,6 +8384,9 @@ impl State {
             .submenu("移动到项目", projects)
             .submenu("标签", labels)
             .separator()
+            .item(rune::PopupItem::new("reminder", "设置提醒"))
+            .item(rune::PopupItem::new("comment", "添加评论"))
+            .separator()
             .item(rune::PopupItem::new("multi", "多选"))
             .item(rune::PopupItem::new("copy-title", "复制标题"))
             .item(rune::PopupItem::new("duplicate", "复制任务"))
@@ -8196,6 +8405,10 @@ impl State {
         } else if picked == "multi" {
             self.multi_mode = true;
             self.multi.insert(id);
+        } else if picked == "reminder" {
+            self.open_quick_reminder(id);
+        } else if picked == "comment" {
+            self.open_quick_comment(id);
         } else if let Some(label) = picked.strip_prefix("label:") {
             if let (Ok(label_id), Some(pool)) = (label.parse::<i64>(), self.pool.clone()) {
                 let linked = self
@@ -8538,6 +8751,25 @@ impl State {
     pub fn set_calendar_date_field(&mut self, field: u8) {
         self.calendar_date_field = field.min(1);
         self.set_calendar_prefs();
+    }
+
+    /// 持续提醒默认间隔（1–60 分钟；只作新建初值，本机设置不随云同步）。
+    pub fn set_constant_interval_default(&mut self, minutes: i64) {
+        self.constant_interval_default_min = minutes.clamp(1, 60);
+        crate::settings::save(
+            &self.data_dir,
+            &crate::settings::Prefs {
+                constant_interval_default_min: Some(self.constant_interval_default_min),
+                ..crate::settings::load(&self.data_dir)
+            },
+        );
+        self.settings_message = Some((
+            true,
+            format!(
+                "持续提醒默认间隔已设为 {} 分钟",
+                self.constant_interval_default_min
+            ),
+        ));
     }
 
     /// 字号档（0–4）：更新全局缩放并让虚拟行缓存失效（行内文本样式重建）。
@@ -9078,6 +9310,19 @@ impl State {
             Msg::NotificationLog(rows) => {
                 self.notifications = rows;
             }
+            Msg::Logs(logs) => {
+                self.log_overview = Some(*logs);
+            }
+            Msg::SyncLedger(result) => match result {
+                Ok(state) => {
+                    self.sync_ledger = Some(*state);
+                    self.sync_ledger_error = None;
+                }
+                Err(error) => {
+                    self.sync_ledger = None;
+                    self.sync_ledger_error = Some(error);
+                }
+            },
             Msg::CsvPreview(result) => {
                 self.csv_import.busy = false;
                 match *result {
@@ -9162,6 +9407,9 @@ impl State {
                     }
                 }
                 self.settings_message = Some((false, message));
+                if self.page == Page::Settings {
+                    self.load_sync_ledger();
+                }
             }
             Msg::SyncRecovered(message) => {
                 self.sync_key_mismatch = false;
@@ -9792,6 +10040,10 @@ pub fn setup(s: &mut State, waker: Waker) {
             .map(|minutes| minutes.to_string())
             .unwrap_or_default(),
     );
+    s.constant_interval_default_min = prefs
+        .constant_interval_default_min
+        .unwrap_or(5)
+        .clamp(1, 60);
     if let Some(key) = prefs.view_mode.as_deref()
         && let Some(mode) = ViewMode::ALL.iter().find(|mode| mode.key() == key)
     {
@@ -9927,15 +10179,12 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         tx.request_poll();
         changed = true;
     }
+    // 每帧一次 outer_size（此前查两次窗口系统）。
     if let Some(window) = crate::WINDOW.get()
-        && let Some((_, height)) = window.outer_size()
-    {
-        s.viewport_h = height;
-    }
-    if let Some(window) = crate::WINDOW.get()
-        && let Some((width, _)) = window.outer_size()
+        && let Some((width, height)) = window.outer_size()
     {
         s.viewport_w = width;
+        s.viewport_h = height;
     }
     // 描述悬浮预览：停留满延迟才开（防呆），期间每帧续 poll。
     if s.tick_desc_preview() {
@@ -10027,30 +10276,31 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
             && let Some((raw_w, raw_h)) = window.outer_size()
         {
             let size = (raw_w.round(), raw_h.round());
-            let mut prefs = crate::settings::load(&s.data_dir);
-            let mut dirty = false;
-            if size.0 >= 900.0 && size.1 >= 600.0 && s.saved_window_size != Some(size) {
-                s.saved_window_size = Some(size);
-                prefs.window_width = Some(size.0);
-                prefs.window_height = Some(size.1);
-                dirty = true;
-            }
             let fingerprint = s.layout_fingerprint();
-            if s.saved_layout_fingerprint != Some(fingerprint) {
-                s.saved_layout_fingerprint = Some(fingerprint);
-                prefs.view_mode = Some(s.view_mode.key().to_string());
-                prefs.quick_view = Some(s.quick.key().to_string());
-                prefs.board_group = Some(s.board_group.label().to_string());
-                prefs.table_sort = Some(s.table_sort.label().to_string());
-                prefs.table_widths = Some(s.table_widths.to_vec());
-                prefs.table_hidden = Some(s.table_hidden.to_vec());
-                prefs.calendar_mode = Some(s.calendar_mode.label().to_string());
-                prefs.calendar_span = Some(s.calendar_span);
-                prefs.autostart = Some(s.autostart);
-                prefs.detail_width = Some(s.detail_width);
-                dirty = true;
-            }
-            if dirty {
+            let size_changed =
+                size.0 >= 900.0 && size.1 >= 600.0 && s.saved_window_size != Some(size);
+            let layout_changed = s.saved_layout_fingerprint != Some(fingerprint);
+            // 先算变化再读盘：无变化时不 load 设置文件（此前每 3 秒空读一次）。
+            if size_changed || layout_changed {
+                let mut prefs = crate::settings::load(&s.data_dir);
+                if size_changed {
+                    s.saved_window_size = Some(size);
+                    prefs.window_width = Some(size.0);
+                    prefs.window_height = Some(size.1);
+                }
+                if layout_changed {
+                    s.saved_layout_fingerprint = Some(fingerprint);
+                    prefs.view_mode = Some(s.view_mode.key().to_string());
+                    prefs.quick_view = Some(s.quick.key().to_string());
+                    prefs.board_group = Some(s.board_group.label().to_string());
+                    prefs.table_sort = Some(s.table_sort.label().to_string());
+                    prefs.table_widths = Some(s.table_widths.to_vec());
+                    prefs.table_hidden = Some(s.table_hidden.to_vec());
+                    prefs.calendar_mode = Some(s.calendar_mode.label().to_string());
+                    prefs.calendar_span = Some(s.calendar_span);
+                    prefs.autostart = Some(s.autostart);
+                    prefs.detail_width = Some(s.detail_width);
+                }
                 crate::settings::save(&s.data_dir, &prefs);
             }
         }

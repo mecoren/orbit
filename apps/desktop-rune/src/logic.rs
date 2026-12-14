@@ -1074,6 +1074,27 @@ pub fn due_label(due: Option<i64>, today: i64, now: i64) -> (String, bool) {
     (text, overdue)
 }
 
+/// 行内提醒徽标取哪一条 + 是否已到期（与 Tauri `reminder-meta` 同口径）：
+/// 有未来行 → 最近未来一条（下一个将响的时刻）；全部已过期 → 最早一条（展示
+/// 「错过了什么」而非最后一响）；fired 叠加任务完成态——完成实例不再警示。
+/// 返回 `(remind_at, fired)`；无存活提醒行返回 None（调用方不渲染）。
+pub fn display_reminder(
+    rows: &[orbit_core::api::todo_api::ProjectedReminder],
+    now: i64,
+    done: bool,
+) -> Option<(i64, bool)> {
+    if rows.is_empty() {
+        return None;
+    }
+    let future = rows
+        .iter()
+        .filter(|row| row.remind_at > now)
+        .map(|row| row.remind_at)
+        .min();
+    let pick = future.unwrap_or_else(|| rows.iter().map(|row| row.remind_at).min().unwrap_or(0));
+    Some((pick, !done && pick <= now))
+}
+
 /// 时长列文案：45m / 2h / 2h30m。
 pub fn duration_label(minutes: Option<i64>) -> String {
     let Some(minutes) = minutes.filter(|m| *m > 0) else {
@@ -1091,18 +1112,28 @@ pub fn duration_label(minutes: Option<i64>) -> String {
 }
 
 /// 折叠的分组：返回过滤后的行（跳过被折叠头之后的同组任务）。
-pub fn apply_collapsed(rows: &[ListRow], collapsed: &HashSet<String>) -> Vec<ListRow> {
+/// 无折叠组时原样返回入参（不复制整表；50k 行每帧省一份 1.6MB 克隆）。
+pub fn apply_collapsed(rows: Vec<ListRow>, collapsed: &HashSet<String>) -> Vec<ListRow> {
+    if collapsed.is_empty() {
+        return rows;
+    }
     let mut out = Vec::with_capacity(rows.len());
     // 只跳过该组头声明的 count 条任务；「其余扁平」没有组头，不能被上一组吃掉。
     let mut skip_remaining = 0usize;
     for row in rows {
-        match row {
+        let skip = match &row {
             ListRow::Header { key, count, .. } => {
                 skip_remaining = if collapsed.contains(key) { *count } else { 0 };
-                out.push(row.clone());
+                false
             }
-            ListRow::Task(_) if skip_remaining > 0 => skip_remaining -= 1,
-            ListRow::Task(_) => out.push(row.clone()),
+            ListRow::Task(_) if skip_remaining > 0 => {
+                skip_remaining -= 1;
+                true
+            }
+            ListRow::Task(_) => false,
+        };
+        if !skip {
+            out.push(row);
         }
     }
     out
@@ -1495,7 +1526,7 @@ mod tests {
         );
         let mut collapsed = HashSet::new();
         collapsed.insert("overdue".to_string());
-        let visible = apply_collapsed(&rows, &collapsed);
+        let visible = apply_collapsed(rows, &collapsed);
         let task_count = visible
             .iter()
             .filter(|r| matches!(r, ListRow::Task(_)))
@@ -2885,6 +2916,25 @@ mod r9_logic_tests {
             day + 86_400_000 + eighteen
         );
         assert_eq!(due_on_day(None, day), day + eighteen);
+    }
+
+    /// 行内提醒徽标口径：未来最近 / 全过期最早 / 完成态不警示（Tauri reminder-meta 同款）。
+    #[test]
+    fn display_reminder_picks_future_nearest_or_earliest_past() {
+        use orbit_core::api::todo_api::ProjectedReminder;
+        let row = |id: i64, at: i64| ProjectedReminder { id, remind_at: at };
+        assert!(display_reminder(&[], 1_000, false).is_none());
+        // 有未来：取最近未来一条，未到期不警示。
+        let rows = [row(1, 900), row(2, 5_000), row(3, 2_000)];
+        assert_eq!(display_reminder(&rows, 1_000, false), Some((2_000, false)));
+        // 全部过期：取最早一条并警示。
+        let rows = [row(1, 900), row(2, 1_000)];
+        assert_eq!(display_reminder(&rows, 1_500, false), Some((900, true)));
+        // 完成实例不警示（沿用同一选取）。
+        assert_eq!(display_reminder(&rows, 1_500, true), Some((900, false)));
+        // 恰好在 now 的提醒按已到期处理（未来要求严格大于 now）。
+        let rows = [row(1, 1_000)];
+        assert_eq!(display_reminder(&rows, 1_000, false), Some((1_000, true)));
     }
 
     /// 活动明细 diff：解析 core `detail.changes` 并截断（最多 3 条、值 18 字）。

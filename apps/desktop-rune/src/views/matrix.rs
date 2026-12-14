@@ -1,10 +1,11 @@
 //! 四象限（艾森豪威尔）：紧急 = 截止 < 明天；重要 = 优先级 ≥ 3。
 
-use rune::{El, col, el, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 
 use crate::logic;
 use crate::state::State;
 use crate::theme::{self, Palette};
+use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ScrollWithBar};
 
@@ -18,6 +19,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     ];
     // 四象限分桶走 State 缓存（按 rows_gen + 今日边界失效）；渲染端只 take 80。
     let buckets = s.matrix_buckets(today_end);
+    let now = logic::now_ms();
     let mut grid = col()
         .key("matrix-grid")
         .w_full()
@@ -32,34 +34,28 @@ pub fn render(s: &State, p: &Palette) -> El {
             let (label, _urgent, _important, color) = quadrants[slot];
             let items = &buckets[slot];
             let mut rows = col().key("matrix-rows").w_full().gap(2.0);
-            for idx in items.iter().take(80) {
+            let limit = s.matrix_limits[slot];
+            for idx in items.iter().take(limit) {
                 let task = &s.task_refs[*idx];
-                let id = task.id;
+                rows = rows.child(matrix_row(s, p, task, now));
+            }
+            // 超过上限不再静默截断：底部「显示更多」每次 +80（Tauri 虚拟窗外的兜底）。
+            if items.len() > limit {
+                let remaining = items.len() - limit;
                 rows = rows.child(
-                    row()
-                        .key(format!("matrix-task-{id}"))
-                        .w_full()
-                        .h(28.0)
+                    el().key(format!("matrix-more-{slot}"))
+                        .role("button")
+                        .label(format!("显示更多（剩余 {remaining} 条）"))
+                        .h(26.0)
                         .px(SPACE_SM)
-                        .gap(SPACE_MD)
-                        .center_y()
+                        .center()
                         .radius(RADIUS)
-                        .hover(widgets::row_hover_fill(p))
-                        .on_press(move |s: &mut State| s.open_detail(id))
-                        .child(widgets::checkbox(
-                            p,
-                            format!("matrix-check-{id}"),
-                            false,
-                            format!("完成 {}", &*task.title),
-                            None,
-                            move |s: &mut State| s.toggle_complete(id),
-                        ))
+                        .hover(p.hover)
+                        .on_press(move |s: &mut State| s.matrix_more(slot))
                         .child(
-                            text(&*task.title)
-                                .font(theme::style(theme::TEXT_XS))
-                                .color(p.ink)
-                                .grow(1.0)
-                                .truncate(),
+                            text(format!("显示更多 · 剩余 {remaining} 条"))
+                                .font(theme::style(theme::TEXT_MICRO))
+                                .color(p.accent),
                         ),
                 );
             }
@@ -133,4 +129,156 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .child(grid)
                 .scroll_with_bar(p),
         )
+}
+
+/// 矩阵行（Argus h-50 两行版式）：上行 checkbox + 标题，下行标签/项目/提醒/截止/进度；
+/// 行尾星标常驻弱显（与列表行同位同序，象限格是优先级工作面不放我的一天）。
+fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
+    let id = task.id;
+    let overdue = task.due.is_some_and(|due| due < now && !task.done);
+    let mut info = row().key("matrix-info").gap(SPACE_SM).center_y();
+    if let Some(labels) = s
+        .snapshot
+        .as_ref()
+        .and_then(|snap| snap.task_labels.get(&id))
+    {
+        for (i, label) in labels.iter().take(2).enumerate() {
+            info = info.child(
+                row()
+                    .key(format!("matrix-label-{i}"))
+                    .gap(SPACE_XS)
+                    .center_y()
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(parse_hex(&label.hex_color, p.accent)),
+                    )
+                    .child(
+                        text(label.title.clone())
+                            .font(theme::style(theme::TEXT_MICRO))
+                            .color(p.muted),
+                    ),
+            );
+        }
+        if labels.len() > 2 {
+            info = info.child(
+                text(format!("+{}", labels.len() - 2))
+                    .font(theme::style(theme::TEXT_MICRO))
+                    .color(p.faint),
+            );
+        }
+    }
+    if let Some(project) = task.project.and_then(|pid| s.project_of(pid)) {
+        info = info.child(
+            text(project.title.clone())
+                .font(theme::style(theme::TEXT_MICRO))
+                .color(parse_hex(&project.hex_color, p.accent))
+                .max_w(96.0)
+                .truncate(),
+        );
+    }
+    if let Some((remind_at, fired)) = s.display_reminder(id, now, task.done) {
+        let color = if fired { p.danger } else { p.faint };
+        info = info.child(
+            row()
+                .key(format!("matrix-reminder-{id}"))
+                .gap(2.0)
+                .center_y()
+                .help(if fired {
+                    format!("提醒已到期（{}）", logic::format_hm(remind_at))
+                } else {
+                    format!("提醒 {}", logic::format_hm(remind_at))
+                })
+                .child(icon(&icons::BELL, 10.0).color(color))
+                .child(
+                    text(logic::format_hm(remind_at))
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(color),
+                ),
+        );
+    }
+    if task.due.is_some() {
+        info = info.child(
+            row()
+                .gap(2.0)
+                .center_y()
+                .child(
+                    icon(&icons::CLOCK, 10.0).color(if overdue { p.danger } else { p.muted }),
+                )
+                .child(
+                    text(&*task.due_text)
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(if overdue { p.danger } else { p.muted }),
+                ),
+        );
+    }
+    if task.percent_done > 0.0 && task.percent_done < 100.0 {
+        info = info.child(
+            text(format!("{:.0}%", task.percent_done))
+                .font(theme::style(theme::TEXT_MICRO))
+                .color(p.faint),
+        );
+    }
+    row()
+        .key(format!("matrix-task-{id}"))
+        .w_full()
+        .h(50.0)
+        .px(SPACE_SM)
+        .gap(SPACE_MD)
+        .center_y()
+        .radius(RADIUS)
+        .hover(widgets::row_hover_fill(p))
+        .on_press(move |s: &mut State| s.open_detail(id))
+        .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+            s.open_task_menu(id, press, tx);
+        })
+        .child(widgets::checkbox(
+            p,
+            format!("matrix-check-{id}"),
+            task.done,
+            format!("完成 {}", &*task.title),
+            None,
+            move |s: &mut State| s.toggle_complete(id),
+        ))
+        .child(
+            col()
+                .key("matrix-title-col")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(&*task.title)
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(if task.done { p.faint } else { p.ink })
+                        .truncate(),
+                )
+                .child(info),
+        )
+        .child(
+            el().key(format!("matrix-fav-{id}"))
+                .role("button")
+                .label(if task.favorite { "取消收藏" } else { "收藏" })
+                .help(if task.favorite { "取消收藏" } else { "收藏" })
+                .size(24.0, 24.0)
+                .radius(RADIUS)
+                .center()
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(move |s: &mut State| s.toggle_favorite(id))
+                .child(icon(&icons::STAR, 13.0).color(if task.favorite {
+                    p.fav
+                } else {
+                    p.faint
+                })),
+        )
+}
+
+fn parse_hex(raw: &str, fallback: Color) -> Color {
+    let raw = raw.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return fallback;
+    }
+    u32::from_str_radix(raw, 16)
+        .map(theme::rgb)
+        .unwrap_or(fallback)
 }

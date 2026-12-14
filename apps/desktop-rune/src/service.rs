@@ -51,6 +51,8 @@ pub struct Snapshot {
     pub labels: Vec<TodoLabel>,
     pub templates: Vec<TodoTemplate>,
     pub saved_filters: Vec<TodoSavedFilter>,
+    /// 保存筛选器条件预解析（侧栏每帧直接读，不重复 serde 解析；损坏项 None）。
+    pub filter_conditions: HashMap<i64, Option<crate::logic::SavedFilterConditions>>,
     pub holidays: HashMap<String, (bool, String)>,
     pub project_undone: HashMap<i64, i64>,
     pub ungrouped_undone: i64,
@@ -59,6 +61,8 @@ pub struct Snapshot {
     pub task_labels: HashMap<i64, Vec<ProjectedTaskLabel>>,
     pub task_label_index: HashMap<i64, Vec<i64>>,
     pub task_primary_label: HashMap<i64, i64>,
+    /// 任务 id → 存活提醒行（remind_at 升序；行内徽标「未来最近/全过期最早」数据源）。
+    pub task_reminders: HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>>,
     pub reminder_task_ids: HashSet<i64>,
     pub attachment_task_ids: HashSet<i64>,
     pub open_subtask_task_ids: HashSet<i64>,
@@ -141,6 +145,12 @@ pub enum Msg {
         pool: SqlitePool,
         snapshot: Box<Snapshot>,
     },
+    /// 诊断分区：日志目录概览（进入分区时按需装载，不随首屏）。
+    Logs(Box<LogOverview>),
+    /// 同步分区：账本（`sync_state.json`）；读取失败保留错误文案。
+    SyncLedger(
+        Result<Box<orbit_core::cloud_sync::state::SyncState>, String>,
+    ),
     /// 写路径失败：页面顶部错误横幅显示。
     Error(String),
     /// 写路径成功、正在重载（仅用于状态栏/忙碌提示）。
@@ -251,6 +261,69 @@ pub enum Msg {
 /// 诊断日志目录（env_logger 文件目标；`logs/orbit.log`）。
 pub fn log_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("logs")
+}
+
+/// 日志文件行（诊断分区清单；按修改时间倒序，最多 [`LOG_FILE_LIMIT`] 个）。
+#[derive(Clone)]
+pub struct LogFileView {
+    pub name: String,
+    pub size_bytes: i64,
+    pub modified_ms: i64,
+}
+
+/// 诊断日志概览：目录路径 + 文件清单（目录不可读时 files 为空）。
+#[derive(Default, Clone)]
+pub struct LogOverview {
+    pub dir: String,
+    pub files: Vec<LogFileView>,
+}
+
+const LOG_FILE_LIMIT: usize = 20;
+
+/// 读取日志目录概览（与 Tauri `log_cmd::log_overview` 同口径：只列普通文件、
+/// 按修改时间倒序、截断 20 个；目录缺失/不可读返回空清单，不报错）。
+pub fn log_overview(data_dir: &Path) -> LogOverview {
+    let dir = log_dir(data_dir);
+    let mut files: Vec<LogFileView> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter_map(|entry| {
+                    let meta = entry.metadata().ok()?;
+                    if !meta.is_file() {
+                        return None;
+                    }
+                    let modified_ms = meta
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|delta| delta.as_millis() as i64)
+                        .unwrap_or(0);
+                    Some(LogFileView {
+                        name: entry.file_name().to_string_lossy().to_string(),
+                        size_bytes: meta.len() as i64,
+                        modified_ms,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|file| std::cmp::Reverse(file.modified_ms));
+    files.truncate(LOG_FILE_LIMIT);
+    LogOverview {
+        dir: dir.to_string_lossy().to_string(),
+        files,
+    }
+}
+
+/// 同步账本（只读诊断）：`sync_state.json` 的水位线 / epoch / 设备 / 远端桶指纹。
+/// 与 Tauri `cloud_sync_get_state` 同源（core `SyncStateStore`），文件缺失返回默认账本。
+pub fn sync_ledger(
+    data_dir: &Path,
+) -> Result<orbit_core::cloud_sync::state::SyncState, String> {
+    orbit_core::cloud_sync::state::SyncStateStore::new(data_dir)
+        .load()
+        .map_err(|error| error.to_string())
 }
 
 pub fn resolve_data_dir() -> PathBuf {
@@ -463,9 +536,26 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         })
         .unwrap_or_default();
     let saved_filters = saved_filters.unwrap_or_default();
-    let reminder_task_ids = reminder_rows
-        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
-        .unwrap_or_default();
+    let filter_conditions: HashMap<i64, Option<crate::logic::SavedFilterConditions>> =
+        saved_filters
+            .iter()
+            .map(|filter| {
+                (
+                    filter.id,
+                    crate::logic::parse_saved_filter_conditions(&filter.conditions),
+                )
+            })
+            .collect();
+    // 提醒行保留整组（行内徽标要展示 HH:mm 与 fired 态），存活性已由投影 SQL 过滤。
+    let task_reminders: HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>> =
+        reminder_rows
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|group| (group.task_id, group.reminders))
+                    .collect()
+            })
+            .unwrap_or_default();
+    let reminder_task_ids = task_reminders.keys().copied().collect();
     let attachment_task_ids = attachment_rows
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
@@ -511,6 +601,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         labels,
         templates,
         saved_filters,
+        filter_conditions,
         holidays,
         project_undone,
         ungrouped_undone,
@@ -519,6 +610,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         task_labels,
         task_label_index,
         task_primary_label,
+        task_reminders,
         reminder_task_ids,
         attachment_task_ids,
         open_subtask_task_ids,
@@ -1139,15 +1231,17 @@ pub async fn create_reminder(
     task_id: i64,
     remind_at: i64,
 ) -> Result<(), String> {
-    create_reminder_full(pool, task_id, remind_at, false).await
+    create_reminder_full(pool, task_id, remind_at, false, 5).await
 }
 
-/// 单条提醒（新建抽屉/详情共用）：`is_constant` = 未完成则按 5 分钟间隔重复。
+/// 单条提醒（新建抽屉/详情共用）：`is_constant` 时按 `interval_min` 分钟间隔重复
+/// （间隔来自设置页「持续提醒默认间隔」，只作新建初值；单条可在详情编辑器覆盖）。
 pub async fn create_reminder_full(
     pool: &SqlitePool,
     task_id: i64,
     remind_at: i64,
     is_constant: bool,
+    interval_min: i64,
 ) -> Result<(), String> {
     business_api::create_todo_reminder(
         pool,
@@ -1155,7 +1249,9 @@ pub async fn create_reminder_full(
             task_id,
             remind_at,
             is_constant: i32::from(is_constant),
-            constant_interval_ms: 300_000,
+            constant_interval_ms: orbit_core::models::business::clamp_constant_interval_ms(
+                interval_min.max(1) * 60_000,
+            ),
         },
     )
     .await
@@ -2836,7 +2932,7 @@ pub async fn load_settings(
         backup_list(data_dir),
         backup_prefs(data_dir),
         sync_config_record(pool),
-        sync_history(pool, history_scope, 20),
+        sync_history(pool, history_scope, 50),
         conflict_list(pool, false),
         digest_preview(pool),
     );

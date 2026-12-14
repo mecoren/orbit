@@ -84,7 +84,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             &icons::TRASH_2,
             "删除",
             false,
-            move |s: &mut State| s.delete_task(id),
+            move |s: &mut State| s.open_detail_delete(),
         ))
         .child(widgets::icon_button_small(
             p,

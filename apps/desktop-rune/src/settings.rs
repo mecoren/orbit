@@ -50,6 +50,10 @@ pub struct Prefs {
     /// 每日容量预算（分钟；None = 未设，今日条只报已排量）。
     #[serde(default)]
     pub capacity_budget: Option<i64>,
+    /// 新建持续提醒的默认间隔（分钟；Tauri `todo_constant_interval_default` 同口径，
+    /// 只作初值——单条提醒仍可在编辑器中覆盖）。
+    #[serde(default)]
+    pub constant_interval_default_min: Option<i64>,
     /// 首次收进托盘的系统提示是否已展示（只提示一次）。
     #[serde(default)]
     pub tray_hint_shown: Option<bool>,

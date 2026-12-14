@@ -17,7 +17,13 @@ use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme_mode.resolve(cx.system_dark());
-    let p = s.palette(cx.system_dark());
+    // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
+    // 不支持的机器保持实色底，不会出现透明黑窗（Argus supports_backdrop 同判据）。
+    let p = if cx.window_backdrop().is_active() {
+        s.palette(cx.system_dark()).with_backdrop()
+    } else {
+        s.palette(cx.system_dark())
+    };
     // 桌面口径：tooltip 用主题色底 + 白字（AGENTS「悬浮提示统一主题色底白字」）。
     cx.help_look(
         rune::HelpLook::system(dark)
@@ -104,13 +110,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.create_discard {
         modal_layers.push(views::dialogs::discard_create_modal(s, &p));
     }
+    if s.quick_reminder.is_some() {
+        modal_layers.push(views::dialogs::quick_reminder_modal(s, &p, dark));
+    }
+    if s.quick_comment.is_some() {
+        modal_layers.push(views::dialogs::quick_comment_modal(s, &p, dark));
+    }
+    if s.detail_delete_open {
+        modal_layers.push(views::dialogs::detail_delete_modal(s, &p));
+    }
     root = root.child(
         el().key("modal-layer-host")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .child_exit(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
+            // Argus 退场拆分：缩放 167ms settle、淡出 100ms 线性（两条 lane 独立）。
             .child_exit_motion(rune::Curve::tween(0.167, rune::Easing::EASE_IN))
+            .child_exit_opacity_motion(rune::Curve::tween(0.10, rune::Easing::LINEAR))
             .children(modal_layers),
     );
     if s.attachment_preview.is_some() {
@@ -1306,17 +1323,19 @@ fn titlebar(
                         .gap(SPACE_MD)
                         .center_y()
                         .radius(RADIUS)
+                        // Argus 搜索框：聚焦不改整圈（无 ring），只加底部主题底线；
+                        // 空态用 control_edge 底边，填充未聚焦 accent 55% 描边。
                         .border(
                             1.0,
                             if focused {
-                                p.accent
+                                p.stroke
                             } else if filled {
                                 Color {
                                     a: 0.55,
                                     ..p.accent
                                 }
                             } else {
-                                p.stroke
+                                p.control_edge
                             },
                         )
                         .fill(if focused {
@@ -1327,7 +1346,6 @@ fn titlebar(
                             p.control
                         })
                         .hover(p.control_hover)
-                        .focus_within_ring(2.0, -2.0, if focused { p.accent } else { NONE })
                         .child(icon(&icons::SEARCH, ICON_MD).color(if focused || filled {
                             p.accent
                         } else {
@@ -1364,12 +1382,22 @@ fn titlebar(
                         } else {
                             widgets::kbd_single(p, "Ctrl K")
                         })
-                        .child(if filled && !focused {
+                        // 底部 accent 底线（Argus accent_edge：聚焦 2px、填充未聚焦 1px，
+                        // 左右内缩 3px）。
+                        .child(if focused {
+                            el().absolute(0.0, CONTROL_HEIGHT - 2.0)
+                                .w_full()
+                                .h(2.0)
+                                .px(3.0)
+                                .a11y_hidden()
+                                .child(el().w_full().h(2.0).radius(1.0).fill(p.accent))
+                        } else if filled {
                             el().absolute(0.0, CONTROL_HEIGHT - 1.0)
                                 .w_full()
                                 .h(1.0)
-                                .fill(p.accent)
+                                .px(3.0)
                                 .a11y_hidden()
+                                .child(el().w_full().h(1.0).fill(p.accent))
                         } else {
                             el()
                         })
@@ -1379,7 +1407,7 @@ fn titlebar(
             row()
                 .key("titlebar-actions")
                 .gap(2.0)
-                .pr(insets.trailing.max(SPACE_XS) + 3.0 * CAPTION_BUTTON_WIDTH)
+                .pr(insets.trailing.max(SPACE_XS) + 4.0 * CAPTION_BUTTON_WIDTH)
                 .center_y()
                 .child(if s.sync_running {
                     sync_status_pill(s, p)
@@ -1432,19 +1460,6 @@ fn titlebar(
                 ))
                 .child(widgets::toolbar_icon_button(
                     p,
-                    "window-pin",
-                    &icons::PIN,
-                    if s.window_pinned {
-                        "取消置顶"
-                    } else {
-                        "置顶窗口"
-                    },
-                    s.window_pinned,
-                    s.icon_pose("window-pin"),
-                    |s: &mut State| s.toggle_window_pinned(),
-                ))
-                .child(widgets::toolbar_icon_button(
-                    p,
                     "sidebar-toggle",
                     &icons::PANEL_LEFT,
                     if s.sidebar_collapsed {
@@ -1466,10 +1481,37 @@ fn titlebar(
                 .key("caption-group")
                 .no_window_drag()
                 .absolute(
-                    viewport_w - 3.0 * CAPTION_BUTTON_WIDTH - insets.trailing,
+                    viewport_w - 4.0 * CAPTION_BUTTON_WIDTH - insets.trailing,
                     0.0,
                 )
                 .h(CAPTION_BUTTON_HEIGHT)
+                .child(
+                    el().key("window-pin")
+                        .role("button")
+                        .label(if s.window_pinned {
+                            "取消置顶"
+                        } else {
+                            "置顶窗口"
+                        })
+                        .help(if s.window_pinned {
+                            "取消置顶"
+                        } else {
+                            "置顶窗口"
+                        })
+                        .focusable(false)
+                        .size(CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT)
+                        .center()
+                        .fill(NONE)
+                        .hover(p.control_hover)
+                        .press(p.press)
+                        .no_window_drag()
+                        .on_press(|s: &mut State, _: &mut rune::Tx| s.toggle_window_pinned())
+                        .child(icon(&icons::PIN, 14.0).color(if s.window_pinned {
+                            p.accent
+                        } else {
+                            p.ink
+                        })),
+                )
                 .child(caption_button(
                     p,
                     "caption-min",
@@ -1768,21 +1810,26 @@ fn sidebar(s: &State, p: &Palette) -> El {
             s.open_filter_editor()
         })),
     ));
-    let saved_filters = s
+    // 借用快照切片：侧栏每帧不 clone 整表（F 个筛选器的字符串分配）。
+    let saved_filters: &[orbit_core::models::business::TodoSavedFilter] = s
         .snapshot
         .as_ref()
-        .map(|snap| snap.saved_filters.clone())
-        .unwrap_or_default();
+        .map(|snap| snap.saved_filters.as_slice())
+        .unwrap_or(&[]);
     // 筛选器区同样用一条绝对弹簧条（不再逐行画）。
     let active_filter_index = s
         .active_filter
         .as_ref()
         .and_then(|(fid, _, _)| saved_filters.iter().position(|filter| filter.id == *fid));
     let _ = active_filter_index;
-    for filter in &saved_filters {
+    for filter in saved_filters {
         let id = filter.id;
         let title = filter.name.clone();
-        let conditions = logic::parse_saved_filter_conditions(&filter.conditions);
+        let conditions = s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.filter_conditions.get(&filter.id).cloned())
+            .flatten();
         let broken = conditions.is_none();
         let active = s
             .active_filter
@@ -1807,17 +1854,18 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .gap(SPACE_MD)
                 .center_y()
                 .radius(RADIUS)
-                .fill(if active { p.accent_soft() } else { NONE })
-                .hover(if active {
-                    p.accent_on_control()
+                .fill(if active { p.hover_strong } else { NONE })
+                .hover(if active { p.hover_strong } else { p.hover })
+                .child(if active {
+                    el().absolute(0.0, 7.0).w(3.0).h(16.0).radius(1.5).fill(p.accent)
                 } else {
-                    p.hover
+                    el()
                 })
                 .on_press(move |s: &mut State| s.apply_saved_filter(id))
                 .on_secondary_press(move |s: &mut State, press, tx| {
                     s.open_filter_menu(id, press, tx)
                 })
-                .child(icon(&icons::FILTER, ICON_MD).color(if active { p.accent } else { p.muted }))
+                .child(icon(&icons::FILTER, ICON_MD).color(if active { p.ink } else { p.muted }))
                 .child(
                     text(if broken {
                         format!("{title}（条件损坏）")
@@ -1825,7 +1873,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                         title
                     })
                     .font(theme::style(theme::TEXT_SMALL))
-                    .color(if active { p.accent } else { p.ink })
+                    .color(p.ink)
                     .grow(1.0)
                     .truncate(),
                 ),
@@ -2035,11 +2083,12 @@ fn project_row(
         .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS_MENU)
-        .fill(if active { p.accent_soft() } else { NONE })
-        .hover(if active {
-            p.accent_on_control()
+        .fill(if active { p.hover_strong } else { NONE })
+        .hover(if active { p.hover_strong } else { p.hover })
+        .child(if active {
+            el().absolute(0.0, 7.0).w(3.0).h(16.0).radius(1.5).fill(p.accent)
         } else {
-            p.hover
+            el()
         })
         .on_press(move |s: &mut State| s.set_project(Some(id)))
         .on_secondary_press(move |s: &mut State, press, tx| s.open_project_menu(id, press, tx))
@@ -2109,7 +2158,7 @@ fn project_row(
         .child(
             text(project.count.to_string())
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(if active { p.accent } else { p.faint }),
+                .color(if active { p.ink } else { p.faint }),
         )
 }
 
@@ -2127,25 +2176,26 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .gap(SPACE_SM)
         .center_y()
         .radius(RADIUS_MENU)
-        .fill(if active { p.accent_soft() } else { NONE })
-        .hover(if active {
-            p.accent_on_control()
+        .fill(if active { p.hover_strong } else { NONE })
+        .hover(if active { p.hover_strong } else { p.hover })
+        .child(if active {
+            el().absolute(0.0, 7.0).w(3.0).h(16.0).radius(1.5).fill(p.accent)
         } else {
-            p.hover
+            el()
         })
         .on_press(|s: &mut State| s.set_project(None))
         .child(icon(&icons::INBOX, 15.0).color(color))
         .child(
             text(title.to_string())
                 .font(theme::style(theme::TEXT_UI))
-                .color(if active { p.accent } else { p.ink })
+                .color(p.ink)
                 .grow(1.0)
                 .truncate(),
         )
         .child(
             text(count.to_string())
                 .font(theme::style(theme::TEXT_CAPTION))
-                .color(if active { p.accent } else { p.faint }),
+                .color(if active { p.ink } else { p.faint }),
         )
 }
 
@@ -2204,7 +2254,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.accent_soft() } else { NONE })
+                    .fill(if active { p.hover_strong } else { NONE })
                     .hover(p.hover)
                     .press(p.press)
                     .on_press(move |s: &mut State| s.set_project(Some(id)))
@@ -2227,12 +2277,12 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.accent_soft() } else { NONE })
+                    .fill(if active { p.hover_strong } else { NONE })
                     .hover(p.hover)
                     .press(p.press)
                     .on_press(move |s: &mut State| s.apply_saved_filter(id))
                     .child(icon(&icons::FILTER, ICON_MD).color(if active {
-                        p.accent
+                        p.ink
                     } else {
                         p.muted
                     })),

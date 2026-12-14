@@ -430,7 +430,35 @@ fn board_card(
             );
         }
     }
-    meta = meta.child(el().grow(1.0)).child(
+    meta = meta.child(el().grow(1.0));
+    if task.percent_done > 0.0 && task.percent_done < 100.0 {
+        meta = meta.child(
+            text(format!("{:.0}%", task.percent_done))
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        );
+    }
+    if let Some((remind_at, fired)) = s.display_reminder(id, now, task.done) {
+        let color = if fired { p.danger } else { p.faint };
+        meta = meta.child(
+            row()
+                .key(format!("card-reminder-{id}"))
+                .gap(2.0)
+                .center_y()
+                .help(if fired {
+                    format!("提醒已到期（{}）", logic::format_hm(remind_at))
+                } else {
+                    format!("提醒 {}", logic::format_hm(remind_at))
+                })
+                .child(icon(&icons::BELL, 11.0).color(color))
+                .child(
+                    text(logic::format_hm(remind_at))
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(color),
+                ),
+        );
+    }
+    meta = meta.child(
         el().px(SPACE_SM)
             .py(2.0)
             .radius(RADIUS)

@@ -9,7 +9,7 @@ use rune::{Color, El, Icon, TextStyle, col, el, icon, row, text};
 
 use super::icons;
 use super::tokens::*;
-use crate::theme::{Palette, mix, over};
+use crate::theme::{Palette, mix};
 
 /// 透明（用于「无底色」占位，避免页面写 `Color::TRANSPARENT` 语义不明）。
 pub const NONE: Color = Color::TRANSPARENT;
@@ -54,28 +54,24 @@ pub fn toggle<S: 'static>(
                 } else {
                     NONE
                 })
-                // Argus 拇指 group hover 12→14（仅关闭态；开启态维持 17×14）。
+                // Argus 拇指统一基座 12×12，group hover 放大到 14×14（开/关同档；
+                // 库内只有等比 group_scale，17×14 的按压非等比档不做，见 docs/19）。
                 .hover_group()
                 .motion(rune::Spring::new(0.167, 0.0))
                 .on_press(on_press)
                 .child(
-                    el().absolute(if on { 20.0 } else { 0.0 }, 0.0)
-                        .w(18.0)
+                    el().absolute(if on { 26.0 } else { 2.0 }, 0.0)
+                        .w(12.0)
                         .h_full()
                         .center()
-                        .child({
-                            let thumb = el()
-                                .size(if on { 17.0 } else { 12.0 }, if on { 14.0 } else { 12.0 })
-                                .radius(if on { 7.0 } else { 6.0 })
+                        .child(
+                            el().size(12.0, 12.0)
+                                .radius(6.0)
                                 .fill(if on { p.on_accent } else { p.muted })
                                 .motion(rune::Spring::new(0.167, 0.0))
-                                .shadow(1.0, 3.0, p.stroke);
-                            if on {
-                                thumb
-                            } else {
-                                thumb.group_scale(14.0 / 12.0)
-                            }
-                        }),
+                                .shadow(1.0, 3.0, p.stroke)
+                                .group_scale(14.0 / 12.0),
+                        ),
                 ),
         )
 }
@@ -711,12 +707,12 @@ pub fn empty_state(
 
 /// 选中行底色：accent 15%（不透明等效，压在大块卡片上不随 Mica 漂移）。
 pub fn selection_fill(p: &Palette) -> Color {
-    over(p.card(), p.accent_soft())
+    p.on_card(p.accent_soft())
 }
 
 /// 行 hover 底色：`hover` 叠在卡片上的不透明等效色。
 pub fn row_hover_fill(p: &Palette) -> Color {
-    over(p.card(), p.hover)
+    p.on_card(p.hover)
 }
 
 /// `mix` 的语义别名：控件面上强调选中的底。

@@ -4,7 +4,7 @@
 //! 周起始与周数/节假日显示取 `rune_settings.json`；节假日名称来自 core 快照。
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
-use rune::{El, GrowthSpec, col, el, row, text};
+use rune::{Color, El, GrowthSpec, col, el, row, text};
 
 use crate::logic;
 use crate::state::{AgendaEntry, CalendarMode, State};
@@ -77,6 +77,35 @@ fn header(s: &State, p: &Palette) -> El {
             |s: &mut State, index| s.set_calendar_date_field(index as u8),
         ));
     }
+    // 节假日手动更新（Tauri 日历头部动作同口径；tooltip 带上次成功与自动更新口径）。
+    let holiday_auto = s
+        .settings_data
+        .as_ref()
+        .map(|data| data.holiday_auto)
+        .unwrap_or(true);
+    let holiday_last = s
+        .settings_data
+        .as_ref()
+        .map(|data| logic::format_local_datetime(data.holiday_last_update_ms))
+        .unwrap_or_else(|| "从未".to_string());
+    bar = bar.child(
+        widgets::icon_button_small(
+            p,
+            "cal-holiday-refresh",
+            &icons::REFRESH_CW,
+            "更新节假日数据",
+            false,
+            |s: &mut State| s.refresh_holidays(),
+        )
+        .help(format!(
+            "更新节假日数据 · 上次成功 {holiday_last} · {}",
+            if holiday_auto {
+                "每月自动更新"
+            } else {
+                "已关闭每月自动更新"
+            }
+        )),
+    );
     bar.child(widgets::icon_button_small(
         p,
         "cal-prev",
@@ -305,14 +334,39 @@ fn week_view(s: &State, p: &Palette) -> El {
                         ),
                 )
                 .child(
-                    text(
-                        holidays
-                            .and_then(|m| m.get(&date.format("%Y-%m-%d").to_string()))
-                            .map(|(_, name)| name.clone())
-                            .unwrap_or_default(),
-                    )
-                    .font(theme::style(theme::TEXT_MICRO))
-                    .color(p.warn),
+                    // 周列同一份休/班徽标（月格已用；名称跟在徽标后弱显）。
+                    if let Some((rest, name)) =
+                        holidays.and_then(|m| m.get(&date.format("%Y-%m-%d").to_string()))
+                    {
+                        row()
+                            .key("cal-week-holiday")
+                            .w_full()
+                            .gap(SPACE_XS)
+                            .center_y()
+                            .child(
+                                row()
+                                    .px(3.0)
+                                    .radius(2.0)
+                                    .fill(Color {
+                                        a: 0.14,
+                                        ..(if *rest { p.ok } else { p.warn })
+                                    })
+                                    .child(
+                                        text(if *rest { "休" } else { "班" })
+                                            .font(theme::style(theme::TEXT_MICRO))
+                                            .color(if *rest { p.ok } else { p.warn }),
+                                    ),
+                            )
+                            .child(
+                                text(name.clone())
+                                    .font(theme::style(theme::TEXT_MICRO))
+                                    .color(p.muted)
+                                    .grow(1.0)
+                                    .truncate(),
+                            )
+                    } else {
+                        el()
+                    },
                 )
                 .child(
                     col()
@@ -572,16 +626,22 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .color(if date == today { p.accent } else { p.muted }),
             ),
         );
+        // 拖拽预览只对正在拖的那一块求值；标题分配移到「当天过滤」之后——
+        // 时间轴每帧 D×B 次循环里，绝大多数块都不属于这一天。
+        let drag_task_id = s.timeline_drag.as_ref().map(|drag| drag.task_id);
         for &(orig_start, orig_duration, task_index) in blocks.iter() {
             let task = &s.task_refs[task_index];
             let id = task.id;
-            let title = task.title.to_string();
-            let (start_ms, duration) = s
-                .timeline_preview(id)
-                .unwrap_or((orig_start, orig_duration));
+            let (start_ms, duration) = if drag_task_id == Some(id) {
+                s.timeline_preview(id)
+                    .unwrap_or((orig_start, orig_duration))
+            } else {
+                (orig_start, orig_duration)
+            };
             if start_ms < day_start || start_ms >= day_end {
                 continue;
             }
+            let title = task.title.to_string();
             let dt = Local
                 .timestamp_millis_opt(start_ms)
                 .single()
@@ -1080,9 +1140,22 @@ fn day_cell(
                         .child(if holiday_name.is_empty() {
                             el()
                         } else {
-                            text(holiday_name)
-                                .font(theme::style(theme::TEXT_MICRO))
-                                .color(if rest { p.warn } else { p.muted })
+                            // 休/班徽标（Tauri 日历同口径：放假绿「休」/调休橙「班」；
+                            // 节日全名走 tooltip，日格内只留单字徽标避免挤压农历）。
+                            row()
+                                .key("holiday-badge")
+                                .px(3.0)
+                                .radius(2.0)
+                                .fill(Color {
+                                    a: 0.14,
+                                    ..(if rest { p.ok } else { p.warn })
+                                })
+                                .help(holiday_name.to_string())
+                                .child(
+                                    text(if rest { "休" } else { "班" })
+                                        .font(theme::style(theme::TEXT_MICRO))
+                                        .color(if rest { p.ok } else { p.warn }),
+                                )
                         }),
                 )
                 .child(

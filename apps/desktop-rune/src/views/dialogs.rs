@@ -1562,6 +1562,31 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                     },
                 )),
         ))
+        // 持续提醒间隔（开启时才显示；初值取设置页默认档，单次可改）。
+        .child(if s.create_reminder_constant {
+            const PRESETS: [i64; 6] = [1, 5, 10, 15, 30, 60];
+            const LABELS: [&str; 6] = ["1 分", "5 分", "10 分", "15 分", "30 分", "60 分"];
+            let index = PRESETS
+                .iter()
+                .position(|minutes| *minutes == s.create_reminder_interval_min)
+                .unwrap_or(1);
+            text_field(
+                p,
+                kit,
+                "持续间隔",
+                widgets::segmented(
+                    p,
+                    "create-reminder-interval",
+                    &LABELS,
+                    index,
+                    |s: &mut State, index| {
+                        s.create_reminder_interval_min = PRESETS[index];
+                    },
+                ),
+            )
+        } else {
+            el()
+        })
         .child(text_field(p, kit, "优先级", priorities))
         .child(text_field(
             p,
@@ -1966,4 +1991,237 @@ pub(crate) fn parse_hex(hex: &str, fallback: Color) -> Color {
         b: (value & 0xff) as f32 / 255.0,
         a: 1.0,
     }
+}
+
+/// 右键「设置提醒」弹层（列表/看板/日历通用；与详情提醒区同一创建路径）。
+pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
+    let Some(editor) = &s.quick_reminder else {
+        return el().key("quick-reminder-empty");
+    };
+    let kit = s.kit(dark);
+    let card = col()
+        .key("quick-reminder-card")
+        .w(420.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("设置提醒")
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                )
+                .child(
+                    text(format!("· {}", editor.title))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            text("提醒时间")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    row().grow(1.0).min_w(0.0).child(
+                        TextInput::new(&editor.input)
+                            .placeholder("YYYY-MM-DD HH:mm")
+                            .width(None)
+                            .height(32.0)
+                            .on_edit(|s: &mut State| {
+                                &mut s
+                                    .quick_reminder
+                                    .as_mut()
+                                    .expect("弹层已关闭不应编辑")
+                                    .input
+                            })
+                            .on_submit(|s: &mut State, _| s.save_quick_reminder())
+                            .build(kit)
+                            .key("quick-reminder-input"),
+                    ),
+                )
+                // 日历/时分弹层（与详情/新建同一个原语，Tauri DateTimePicker 同口径）。
+                .child(
+                    el().key("quick-reminder-pick")
+                        .role("button")
+                        .label("选择提醒时间")
+                        .help("选择提醒时间")
+                        .size(32.0, 32.0)
+                        .center()
+                        .radius(RADIUS)
+                        .border(1.0, p.stroke)
+                        .fill(p.control)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State, _tx: &mut rune::Tx| {
+                            let initial = s.quick_reminder.as_ref().and_then(|editor| {
+                                logic::parse_local_datetime(editor.input.text.trim())
+                            });
+                            s.open_date_picker(crate::state::DateTarget::QuickReminder, initial);
+                        })
+                        .child(icon(&icons::CALENDAR_CLOCK, ICON_XS).color(p.muted)),
+                ),
+        )
+        .child(if let Some(error) = &editor.error {
+            text(error.clone())
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.danger)
+        } else {
+            text("保存后进入提醒队列；已在详情内创建的提醒不受影响。")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint)
+        })
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(p, "quick-reminder-cancel", "取消", false, |s| {
+                    s.close_quick_reminder()
+                }))
+                .child(action_button(p, "quick-reminder-save", "保存", true, |s| {
+                    s.save_quick_reminder()
+                })),
+        );
+    modal_root(p, "quick-reminder", State::close_quick_reminder, card)
+}
+
+/// 右键「添加评论」弹层（多行输入；空白不提交，关闭丢弃草稿）。
+pub fn quick_comment_modal(s: &State, p: &Palette, dark: bool) -> El {
+    let Some(editor) = &s.quick_comment else {
+        return el().key("quick-comment-empty");
+    };
+    let kit = s.kit(dark);
+    let card = col()
+        .key("quick-comment-card")
+        .w(420.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("添加评论")
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                )
+                .child(
+                    text(format!("· {}", editor.title))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            TextArea::new(&editor.input)
+                .plain()
+                .width(None)
+                .rows(5)
+                .placeholder("输入评论…")
+                .on_edit(|s: &mut State| {
+                    &mut s
+                        .quick_comment
+                        .as_mut()
+                        .expect("弹层已关闭不应编辑")
+                        .input
+                })
+                .build(kit),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text("提交后显示在详情页评论区。")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .grow(1.0),
+                )
+                .child(action_button(p, "quick-comment-cancel", "取消", false, |s| {
+                    s.close_quick_comment()
+                }))
+                .child(action_button(p, "quick-comment-save", "保存", true, |s| {
+                    s.save_quick_comment()
+                })),
+        );
+    modal_root(p, "quick-comment", State::close_quick_comment, card)
+}
+
+/// 详情删除二次确认（Tauri AlertDialog 同口径：标题 + 撤销说明 + 取消/删除）。
+pub fn detail_delete_modal(s: &State, p: &Palette) -> El {
+    if !s.detail_delete_open {
+        return el().key("detail-delete-empty");
+    }
+    let title = s
+        .detail_data
+        .as_ref()
+        .and_then(|data| data.detail.as_ref())
+        .map(|detail| detail.task.title.clone())
+        .unwrap_or_default();
+    let card = col()
+        .key("detail-delete-card")
+        .w(440.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("删除待办")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text(format!(
+                "确定要删除「{title}」吗？删除后移入回收站，可在状态栏撤销。"
+            ))
+            .font(theme::style(theme::TEXT_SMALL))
+            .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(p, "detail-delete-cancel", "取消", false, |s| {
+                    s.close_detail_delete()
+                }))
+                .child(
+                    el().key("detail-delete-confirm")
+                        .role("button")
+                        .label("删除")
+                        .help("删除")
+                        .h(CONTROL_HEIGHT)
+                        .min_w(96.0)
+                        .px(SPACE_LG)
+                        .center()
+                        .radius(RADIUS)
+                        .fill(p.danger)
+                        .hover(Color {
+                            a: 0.88,
+                            ..p.danger
+                        })
+                        .on_press(|s: &mut State| s.confirm_detail_delete())
+                        .child(
+                            text("删除")
+                                .font(theme::style(theme::TEXT_UI))
+                                .color(p.on_danger),
+                        ),
+                ),
+        );
+    modal_root(p, "detail-delete", State::close_detail_delete, card)
 }

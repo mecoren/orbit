@@ -125,6 +125,21 @@ pub fn over(base: Color, top: Color) -> Color {
     }
 }
 
+/// 带 alpha 的「top 叠在 base 上」合成（Mica 半透明卡片用；`over` 只出不透明色）。
+pub fn composite(base: Color, top: Color) -> Color {
+    let a = top.a.clamp(0.0, 1.0);
+    let out_a = a + base.a * (1.0 - a);
+    if out_a <= 0.0 {
+        return Color { a: 0.0, ..top };
+    }
+    Color {
+        r: (top.r * a + base.r * base.a * (1.0 - a)) / out_a,
+        g: (top.g * a + base.g * base.a * (1.0 - a)) / out_a,
+        b: (top.b * a + base.b * base.a * (1.0 - a)) / out_a,
+        a: out_a,
+    }
+}
+
 /// Argus `remainder(under, over)`：在 `under` 之上再叠一层、合成 `over` 的余量色。
 /// 两者同色不同强度（描边都是白/黑）；`control_edge` 由此保持 alpha≈0.05，
 /// 而不是用 `over` 合成出不透明的纯白/纯黑细线。
@@ -294,6 +309,8 @@ pub struct Palette {
     pub scroll_thumb_hover: Color,
     pub tip: Color,
     pub dark: bool,
+    /// Mica 背景档：窗口底透明、卡片走半透明 `layer`（叠在 DWM 材质上）。
+    pub backdrop: bool,
 }
 
 impl Palette {
@@ -329,6 +346,7 @@ impl Palette {
                 scroll_thumb_hover: rgba(0xffffff, 0.34),
                 tip: rgba(0x2c2d34, 0.96),
                 dark,
+                backdrop: false,
             }
         } else {
             Self {
@@ -361,6 +379,7 @@ impl Palette {
                 scroll_thumb_hover: rgba(0x000000, 0.38),
                 tip: rgba(0xfcfcfd, 0.96),
                 dark,
+                backdrop: false,
             }
         }
     }
@@ -404,14 +423,33 @@ impl Palette {
         }
     }
 
-    /// 卡片面（不透明等效色）：`background` 叠 `layer`。
-    pub fn card(&self) -> Color {
-        over(self.background, self.layer)
+    /// Mica 档：窗口底转透明，卡片改走半透明 `layer`（叠在 DWM 材质上）。
+    pub fn with_backdrop(mut self) -> Self {
+        self.background = Color {
+            a: 0.0,
+            ..self.background
+        };
+        self.backdrop = true;
+        self
     }
 
-    /// 半透明 token 叠在窗口底 + 卡片层上的不透明等效色。
+    /// 卡片面：不透明档 = `background` 叠 `layer`；Mica 档 = `layer` 原样
+    /// （保留 alpha 让 DWM 材质透出来）。
+    pub fn card(&self) -> Color {
+        if self.backdrop {
+            self.layer
+        } else {
+            over(self.background, self.layer)
+        }
+    }
+
+    /// 半透明 token 叠在卡片面上的等效色（含 alpha 合成，Mica 档同样成立）。
     pub fn on_card(&self, token: Color) -> Color {
-        over(self.card(), token)
+        if self.backdrop {
+            composite(self.card(), token)
+        } else {
+            over(self.card(), token)
+        }
     }
 
     /// 优先级六档（1 灰 / 2 蓝 / 3 橙 / 4 红 / 5 深红 / 0 无）。

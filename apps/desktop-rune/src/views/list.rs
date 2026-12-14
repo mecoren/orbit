@@ -11,7 +11,7 @@ use rune_kit::{Kit, TextInput};
 
 use crate::logic::{self, HeaderKind, ListRow};
 use crate::state::State;
-use crate::theme::{self, Palette, over};
+use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE};
@@ -503,8 +503,8 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
 fn header_row(p: &Palette, key: &str, title: &str, count: usize, kind: HeaderKind) -> El {
     let danger = kind == HeaderKind::Overdue;
     let base = if danger { p.danger } else { p.accent };
-    let bg = over(p.card(), Color { a: 0.08, ..base });
-    let hover = over(p.card(), Color { a: 0.12, ..base });
+    let bg = p.on_card(Color { a: 0.08, ..base });
+    let hover = p.on_card(Color { a: 0.12, ..base });
     let key_owned = key.to_string();
     let mut head = row()
         .key(format!("header-{key}"))
@@ -648,8 +648,25 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         title_cell = title_cell.child(meta_icon(&icons::REFRESH_CW));
     }
     if let Some(snap) = &s.snapshot {
-        if snap.reminder_task_ids.contains(&id) {
-            title_cell = title_cell.child(meta_icon(&icons::BELL));
+        if let Some((remind_at, fired)) = s.display_reminder(id, now, task.done) {
+            let color = if fired { p.danger } else { p.faint };
+            title_cell = title_cell.child(
+                row()
+                    .key(format!("reminder-{id}"))
+                    .gap(2.0)
+                    .center_y()
+                    .help(if fired {
+                        format!("提醒已到期（{}）", logic::format_hm(remind_at))
+                    } else {
+                        format!("提醒 {}", logic::format_hm(remind_at))
+                    })
+                    .child(icon(&icons::BELL, 11.0).color(color))
+                    .child(
+                        text(logic::format_hm(remind_at))
+                            .font(theme::style(theme::TEXT_MICRO))
+                            .color(color),
+                    ),
+            );
         }
         if snap.relation_task_ids.contains(&id) {
             title_cell = title_cell.child(meta_icon(&icons::LINK));
