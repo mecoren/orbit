@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -790,15 +792,17 @@ private fun countDescendants(all: List<Subtask>, parentId: Long): Int {
     return count
 }
 
-/** 项目编辑：名称、颜色、上级、回顾周期；新建与编辑共用。 */
+/** 项目编辑：名称、颜色、上级、回顾周期；新建与编辑共用（parentId 预填子项目）。 */
 @Composable
-fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
+fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: Long? = null) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val existing = projectId?.let { id -> state.repo.projects.firstOrNull { it.id == id } }
     var name by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#3B82F6") }
-    var parentId by remember(existing) { mutableStateOf(existing?.parentId) }
+    var parentId by remember(existing, initialParentId) {
+        mutableStateOf(existing?.parentId ?: initialParentId)
+    }
     var reviewDays by remember(existing) { mutableStateOf(existing?.reviewIntervalDays) }
     var viewMode by remember(existing) {
         mutableStateOf(projectId?.let { state.repo.projectViewMode(it) })
@@ -853,12 +857,30 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
             item(key = "parent") {
                 OrbitCardBox {
                     Text("上级项目", color = colors.secondaryText, fontSize = 12.sp)
+                    Text(
+                        "候选已排除本项目与其全部后代，避免形成环。",
+                        color = colors.deactivatedText,
+                        fontSize = 11.sp,
+                    )
                     Spacer(Modifier.padding(top = 8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val excluded = projectId?.let { id ->
+                        cn.wait.orbit.cmp.data.descendantProjectIds(state.repo.projects, id) + id
+                    } ?: emptySet()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
                         OrbitChip("无", parentId == null, onClick = { parentId = null })
-                        state.repo.projects.filter { it.id != projectId }.take(5).forEach { project ->
-                            OrbitChip(project.title, parentId == project.id, onClick = { parentId = project.id }, dotColor = hexColor(project.hexColor))
-                        }
+                        state.repo.projects
+                            .filter { it.id !in excluded && !it.archived }
+                            .forEach { project ->
+                                OrbitChip(
+                                    project.title,
+                                    parentId == project.id,
+                                    onClick = { parentId = project.id },
+                                    dotColor = hexColor(project.hexColor),
+                                )
+                            }
                     }
                 }
             }

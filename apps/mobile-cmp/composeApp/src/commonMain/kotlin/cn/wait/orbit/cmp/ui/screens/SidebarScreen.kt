@@ -2,6 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,10 +41,13 @@ import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.buildProjectTree
+import cn.wait.orbit.cmp.data.flattenProjectTree
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.planProjectIndent
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -57,15 +66,23 @@ import top.yukonga.miuix.kmp.basic.Text
 /**
  * 清单首页：9 个快捷视图 + 功能入口 + 项目树 + 已归档入口。
  *
- * 项目行支持层级缩进（parent 先于子项）；行尾 ⋮ 打开项目操作（编辑/
- * 建子项目/归档/删除）。删除项目在有未完成任务时会被仓库拒绝并提示。
+ * 项目树口径对齐 Flutter：父在前、子紧随；有子项目的行渲染折叠箭头（会话内
+ * 记忆，不落盘）。改层级有两个等价入口——行上横向拖动（右 = 移入上一可见项，
+ * 左 = 移出上一层）与行尾 ⋮ 菜单的显式项；父级候选会排除自身与全部后代。
  */
 @Composable
 fun SidebarScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val today = todayLocal()
     val quickViews = QuickView.entries
-    val projects = state.repo.sortedProjects()
+    var collapsed by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val projectTree = remember(state.repo.data.projects) {
+        buildProjectTree(state.repo.sortedProjects())
+    }
+    val visibleProjects = remember(projectTree, collapsed) {
+        flattenProjectTree(projectTree) { it in collapsed }
+    }
+    val projects = visibleProjects
     val archived = state.repo.archivedProjects
     val activeTasks = state.repo.activeTasks
     val counts = remember(activeTasks, today) {
@@ -73,6 +90,16 @@ fun SidebarScreen(state: OrbitAppState) {
     }
     val triageCount = remember(activeTasks) { activeTasks.count { it.projectId == null && !it.done } }
     val reviewCount = remember(state.repo.data) { state.repo.projectsDueForReview().size }
+
+    fun applyIndent(project: Project, moveRight: Boolean) {
+        val plan = planProjectIndent(visibleProjects, project.id, moveRight) ?: run {
+            state.showToast(if (moveRight) "已是第一项，没有可移入的上级" else "已在最外层，无法再移出")
+            return
+        }
+        if (plan.newParentId == project.parentId) return
+        state.repo.moveProjectToParent(project.id, plan.newParentId)
+        state.showToast(if (plan.nested) "已移入上一项" else "已移出上一层")
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
@@ -174,17 +201,33 @@ fun SidebarScreen(state: OrbitAppState) {
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
-                    projects.forEachIndexed { index, project ->
+                    projects.forEachIndexed { index, node ->
+                        val project = node.project
                         ProjectRow(
                             state = state,
                             project = project,
-                            indent = if (project.parentId != null) 20 else 0,
+                            indent = node.depth * 20,
+                            collapsed = project.id in collapsed,
+                            hasChildren = node.hasChildren,
+                            onToggleCollapse = {
+                                collapsed = if (project.id in collapsed) collapsed - project.id else collapsed + project.id
+                            },
+                            onIndent = { moveRight -> applyIndent(project, moveRight) },
                             onClick = {
                                 state.openTaskList(
                                     TaskListSpec(title = project.title, projectId = project.id),
                                 )
                             },
-                            onMenu = { showProjectActions(state, overlay, project) },
+                            onMenu = {
+                                showProjectActions(
+                                    state,
+                                    overlay,
+                                    project,
+                                    canIndent = planProjectIndent(visibleProjects, project.id, true) != null,
+                                    canOutdent = planProjectIndent(visibleProjects, project.id, false) != null,
+                                    onIndent = { moveRight -> applyIndent(project, moveRight) },
+                                )
+                            },
                         )
                         if (index != projects.lastIndex) OrbitDivider(modifier = Modifier.padding(start = 48.dp))
                     }
@@ -278,17 +321,53 @@ private fun ProjectRow(
     state: OrbitAppState,
     project: Project,
     indent: Int,
+    collapsed: Boolean,
+    hasChildren: Boolean,
+    onToggleCollapse: () -> Unit,
+    onIndent: (Boolean) -> Unit,
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val reparentPx = with(LocalDensity.current) { 48.dp.toPx() }
+    var dragDx by remember(project.id) { mutableStateOf(0f) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pointerInput(project.id) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragDx = 0f },
+                    onDragCancel = { dragDx = 0f },
+                    onHorizontalDrag = { change, amount ->
+                        change.consume()
+                        dragDx += amount
+                    },
+                    onDragEnd = {
+                        if (kotlin.math.abs(dragDx) >= reparentPx) onIndent(dragDx > 0)
+                        dragDx = 0f
+                    },
+                )
+            }
             .clickable(onClick = onClick)
-            .padding(start = 16.dp + indent.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 8.dp + indent.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 折叠箭头：仅父节点渲染；叶子留等宽占位保持图标列对齐。
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .then(if (hasChildren) Modifier.clickable(onClick = onToggleCollapse) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hasChildren) {
+                OrbitIcon(
+                    if (collapsed) OrbitIconName.chevronRight else OrbitIconName.chevronDown,
+                    colors.secondaryText,
+                    size = 14.dp,
+                )
+            }
+        }
+        Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
                 .size(10.dp)
@@ -316,6 +395,9 @@ private fun showProjectActions(
     state: OrbitAppState,
     overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
     project: Project,
+    canIndent: Boolean = false,
+    canOutdent: Boolean = false,
+    onIndent: (Boolean) -> Unit = {},
 ) {
     overlay.show {
         OrbitSheet(title = project.title, onDismiss = overlay::dismiss) {
@@ -328,12 +410,35 @@ private fun showProjectActions(
                 },
                 trailing = null,
             )
+            // 改层级的显式入口：横向拖动是快捷手势，菜单项是等价可达路径。
+            if (canIndent) {
+                OrbitActionRow(
+                    icon = OrbitIconName.chevronRight,
+                    title = "移入上一项",
+                    onClick = {
+                        overlay.dismiss()
+                        onIndent(true)
+                    },
+                    trailing = null,
+                )
+            }
+            if (canOutdent) {
+                OrbitActionRow(
+                    icon = OrbitIconName.chevronLeft,
+                    title = "移出上一层",
+                    onClick = {
+                        overlay.dismiss()
+                        onIndent(false)
+                    },
+                    trailing = null,
+                )
+            }
             OrbitActionRow(
                 icon = OrbitIconName.plus,
                 title = "新建子项目",
                 onClick = {
                     overlay.dismiss()
-                    state.navigate(Screen.ProjectEdit(null))
+                    state.navigate(Screen.ProjectEdit(null, parentId = project.id))
                 },
                 trailing = null,
             )

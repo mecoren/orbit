@@ -127,7 +127,7 @@ fun HomeShell(state: OrbitAppState) {
                 Screen.Backup -> BackupScreen(state)
                 is Screen.TaskList -> TaskListScreen(state, screen.spec)
                 is Screen.Detail -> DetailScreen(state, screen.taskId)
-                is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId)
+                is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId, screen.parentId)
                 is Screen.YearOverview -> YearOverviewScreen(state, screen.year)
                 is Screen.ReviewCenter -> ReviewCenterScreen(state, screen.projectId)
             }
