@@ -175,7 +175,7 @@ impl OrbitApp {
 
         let mut card = div()
             .relative()
-            .w(px(560.))
+            .w(px(780.))
             .max_h(px(560.))
             .flex()
             .flex_col()
@@ -196,8 +196,9 @@ impl OrbitApp {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(crate::theme::font(FONT_MD))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font(theme::fonts::display_font())
+                        .text_size(crate::theme::font(FONT_XXL))
+                        .font_weight(FontWeight(500.))
                         .text_color(p.ink)
                         .child("键盘快捷键"),
                 )
@@ -314,8 +315,9 @@ impl OrbitApp {
             }))
             .child(
                 div()
-                    .text_size(crate::theme::font(FONT_SM))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font(theme::fonts::display_font())
+                    .text_size(crate::theme::font(FONT_XXL))
+                    .font_weight(FontWeight(500.))
                     .text_color(p.ink)
                     .child("添加评论"),
             )
@@ -757,8 +759,9 @@ impl OrbitApp {
             }))
             .child(
                 div()
-                    .text_size(crate::theme::font(FONT_MD))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font(theme::fonts::display_font())
+                    .text_size(crate::theme::font(FONT_XXL))
+                    .font_weight(FontWeight(500.))
                     .text_color(p.ink)
                     .child("编辑项目"),
             )

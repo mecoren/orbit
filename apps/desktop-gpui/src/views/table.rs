@@ -1207,6 +1207,9 @@ impl TableView {
         div()
             .id(("table-row", task_id as usize))
             .relative()
+            // Argus delegate.rs 786-790：行先 rounded(4) 再铺选中底，
+            // 选中块四角为圆角（不是直角满宽）。
+            .rounded(px(theme::RADIUS_SM))
             .flex()
             .items_center()
             .gap(px(0.))
@@ -1255,6 +1258,7 @@ impl TableView {
                     div()
                         .absolute()
                         .inset_0()
+                        .rounded(px(theme::RADIUS_SM))
                         .border_1()
                         .border_color(p.selection),
                 )
