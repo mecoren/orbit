@@ -6,4 +6,5 @@
     <string name="shortcut_today_long">打开今天</string>
     <string name="shortcut_search_short">搜索</string>
     <string name="shortcut_search_long">搜索任务</string>
+    <string name="widget_description">今日截止与逾期的待办，可直接勾选完成</string>
 </resources>

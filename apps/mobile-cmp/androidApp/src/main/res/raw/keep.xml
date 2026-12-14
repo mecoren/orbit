@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RemoteViews 布局/元信息由代码按名解析，shrinkResources 不得裁掉 -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@layout/orbit_widget,@drawable/orbit_widget_bg,@xml/orbit_widget_info" />

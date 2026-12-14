@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
 import cn.wait.orbit.cmp.data.model.ThemeMode
@@ -172,6 +174,22 @@ private fun OrbitRoot(repo: OrbitRepository) {
 
     // 通知点击 / 通知动作：StateFlow 持续收集，冷启动与热进程一致生效。
     val navIntent by PendingNavigation.intents.collectAsState()
+    // 桌面小组件：数据面随每次 mutation 刷新；勾选队列在每次回前台时落库。
+    val widgetResumption by cn.wait.orbit.cmp.core.platform.WidgetEvents.resumptions.collectAsState()
+    LaunchedEffect(repo.data) {
+        cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(
+            cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
+                tasks = repo.activeTasks,
+                today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay(),
+                now = Clock.System.now().toEpochMilliseconds(),
+            ),
+        )
+    }
+    LaunchedEffect(widgetResumption) {
+        cn.wait.orbit.cmp.core.platform.WidgetPlatform.consumeToggles().forEach { toggle ->
+            repo.toggleDone(toggle.taskId)
+        }
+    }
     LaunchedEffect(navIntent) {
         when (val intent = navIntent) {
             is NavIntent.OpenTask -> state.openTask(intent.taskId)

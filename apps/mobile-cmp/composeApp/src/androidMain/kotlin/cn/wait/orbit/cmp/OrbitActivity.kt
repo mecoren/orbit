@@ -52,6 +52,12 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 小组件勾选队列：广播只入 SharedPreferences，回到前台再落库。
+        cn.wait.orbit.cmp.core.platform.WidgetEvents.notifyResume()
+    }
+
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.action == Intent.ACTION_SEND) {

@@ -187,6 +187,50 @@ fun SettingsScreen(state: OrbitAppState) {
                     }
                 }
             }
+            item(key = "widget-group") {
+                Column {
+                    OrbitSectionLabel("桌面小组件", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+                    OrbitCardBox {
+                        Text(
+                            "在桌面添加「循迹」小组件，不进应用即可勾掉今天截止或逾期的任务；" +
+                                "勾选与完成语义一致（重复任务自动推进下一实例）。",
+                            color = colors.secondaryText,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OrbitTonalButton(
+                                "刷新小组件",
+                                onClick = {
+                                    val snapshot = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
+                                        tasks = state.repo.activeTasks,
+                                        today = todayLocal().epochDay(),
+                                        now = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+                                    )
+                                    cn.wait.orbit.cmp.core.platform.WidgetPlatform.refresh(snapshot)
+                                    state.showToast("小组件已刷新")
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OrbitTonalButton(
+                                "添加快捷磁贴",
+                                onClick = {
+                                    val ok = cn.wait.orbit.cmp.core.platform.WidgetPlatform.requestPinTile()
+                                    state.showToast(if (ok) "已请求添加磁贴" else "请到系统快捷设置里手动添加「今日待办」")
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "小组件：桌面长按空白处 → 小工具 → 循迹；" +
+                                "磁贴：下拉快捷设置面板编辑磁贴中添加「今日待办」。",
+                            color = colors.deactivatedText,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+            }
             item(key = "data-group") {
                 Column {
                     OrbitSectionLabel("数据", modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
