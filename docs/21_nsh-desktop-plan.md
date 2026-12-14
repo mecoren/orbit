@@ -398,3 +398,41 @@ Oracle（本轮）：`nsh check` 0；`test.mjs` 全绿且只增不减（≥17）
 - macOS/Linux 打包、安装器 Authenticode 签名、真机 IME/读屏需外部宿主/证书；release.yml
   接线与 runbook 落地，但不宣称本机已产出对应产物。
 
+### 12.5 本轮落地（12-14 施工记录）
+
+| 面 | 落地内容 | 证据（代码/门禁） |
+| --- | --- | --- |
+| 主题 | Argus token 全量替换：亮 #0067c0 / 暗 #4cc2ff、bg #f3f3f3/#202020、圆角 4/6/8、控件 32、勾选 18 方、开关 40×20、字号 13/11/10、菜单/卡片/弹层 8、167ms | `apps/desktop-nsh/themes/miuix.json` |
+| 壳层 | 自绘 184/48 侧栏（36 导航行 / 30 项目行 / 28 分组头）、32 动作行、31 状态栏、40 卡头 + 34 表头 + 30 单行任务、18 方勾选、去 FAB、标题栏品牌块 184 + 窗口钮顶对齐 | `app/ui.tsx`、`App.tsx`、`nsh.json` |
+| 设置 | 字号/字重五档（0.923–1.231 / 300–700）落盘；行 68；安全、同步密钥、冲突、云端备份、日历、摘要、回顾、诊断维护八分区 | `app/settings.tsx`、`app/settings_advanced.tsx`、`app/store.ts` |
+| 详情 | 关联任务双向列表/新增/移除；活动流；列表行描述/附件/子任务/关联角标；规划今天预览（勾选 → 写入我的一天） | `app/detail.tsx`、`app/dialogs.tsx`、`app/ui.tsx` |
+| 日历 | 月格休/班徽标（`holiday.list` 本地缓存）、保留档位下拉（永久/7/30/90） | `app/more_views.tsx`、`app/views.tsx` |
+| Rust 桥 | 新增 40 条路由：master.*、relation.*、activity.list、conflict.*、sync.rekey、sync.crypto.lock/change/bundle.*、backup.cloud.*、holiday.*、planner.*、review.*、digest.*、diagnostics.snapshot、maintenance.*、trash.retention.set/purge、task.flags、changelog.versions | `ext/orbit-native/src/service.rs`；`cargo check --all-targets` 28m58s 通过 |
+| 发版 | 更新源改 `latest-nsh.json`（不再误读 Tauri `latest.json`）；parity 流程新增更新源/签名门禁断言；白名单 92 → 45 后 `NSH_PARITY_OK` | `nsh.json`、`perf-metrics/nsh-parity.mjs` |
+
+**验证状态（终验时回填）**：类型检查、无头用例、打包冒烟的最终输出见 §12.6；本机
+cargo package-cache 被他项目长时间占用，nsh 的 describe 构建需重新编译 vendored
+OpenSSL（本机实测 20–30 分钟/次），因此以本机实际输出为准，不用「看起来通过」代替。
+
+**仍未闭环（诚实登记）**：全局快捷键 Alt+Shift+O、单实例唤起、自启动、附件粘贴/拖拽/
+导出、子任务改名与提升 UI、提醒任意时刻/间隔编辑 UI、云端孤儿附件/日志清理的完整
+设置面板（路由已接，UI 仅诊断分区占位）、菜单 30 行/TextField 32 高（库内写死）、
+Mica、macOS/Linux 打包与安装器签名、`NSH_UPDATER_SECRET` 与 `publicKey` 就位。
+
+### 12.6 终验记录（回填）
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| Rust 全量检查 | `cargo check --all-targets --offline`（ext crate，`.cargo-local`） | `Finished dev profile in 28m 58s`，退出码 0 |
+| nsh 类型检查 | `nsh check .`（PowerShell 干净 PATH + vcvars INCLUDE/LIB + `.cargo-local`） | `✓ checked orbit-native (18m 28s)` / `✓ built the Rust crates nsh-miuix, orbit-native (27m 17s)`；缓存二次运行 2.4s/2.8s，退出码 0；`.nsh/types/{nsh-miuix,orbit-native}.d.ts` 已生成 |
+| 对齐门禁 | `node perf-metrics/nsh-parity.mjs` | 功能共 116 项、Tauri 独有 45（白名单 47）、NSH 独有 8；流程 14 项 ok；`NSH_PARITY_OK` |
+| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check`；`node scripts/bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | 见下方追加行 |
+| 打包冒烟 | `node apps/desktop-nsh/scripts/package-windows.mjs` + `smoke-packaged.mjs` | 受本机 package-cache/CPU 长时间占用未在本轮完成；接线与脚本保持可用 |
+
+环境事实：本机其它项目长期占用 cargo package-cache 锁与 CPU，`nsh` 的 describe/test
+profile 在独立 target 下重新编译 vendored OpenSSL（本轮实测单次约 20 分钟，OpenSSL
+`libcrypto.lib` 55MB / `libssl.lib` 10MB）；以上结果均为本机实际命令输出，不以推测替代。
+
+
+

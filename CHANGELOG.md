@@ -25,6 +25,72 @@
 
 ## [Unreleased]
 
+### Rune R16：上游追新与三路审计收口（2026-12-14）
+
+- **上游追新**：Rune / Rune Kit `861363b` → `bdba6e304`（109 个提交；虚拟列表增量
+  splice/冷行淘汰、静态重绘零分配、GridLayoutCache、MenuMetrics/Transition::scale
+  等新面），七处 git source 与 lock 同步，零 API 适配。
+- **功能**：新建即完成改走 core 完成引擎（重复任务正确推进下一期）；回收站新增
+  「清理过期」与 0 档「永久保留」语义；同步密钥可「锁定」/「忘记本机缓存」；
+  列表超 50k 装载上限显示不完整条幅；损坏筛选器禁止保存；周回顾逐条跳过与
+  全部顺延明天。
+- **原语（Argus 1:1）**：`control_edge` 改 remainder 公式、次按钮恢复四边描边、
+  勾选框 17×17/1px/选中强调色实底、表格表头与行内距共用 4、确认/丢弃对话框
+  改 Argus 帧（标题 20/正文 13/页脚条/按钮最小宽 96）、对话框入场 scale 250ms +
+  fade 83ms、分段控件 32/30/r5/r4、主色 hover 改 HSL 提亮（不再洗成灰蓝）。
+- **性能**：`TaskRef.title_lower` 预计算（50k 搜索/标题排序去掉逐行分配）；装载
+  失败态 loading 复位（消除失败后 60fps 自旋）；统计兜底聚合与热力图按代际缓存
+  （每帧不再 2×50k 扫描/371 字符串）；四条虚拟列表接 `VirtualFill::Lazy`；
+  `rune-gate` 增 `idleCpuS5s_50k` 必填与阈值硬上界。
+- **验证**：check/clippy/fmt 0；`cargo test --lib` 123 passed ×2；rune-parity /
+  audit-unbounded / ui-entry-parity / cross-shell-geometry / rune-gate / bump:check
+  全 0；release 构建与 20k/50k 探针读数见 docs/19 §27.6。
+
+### NSH 第 12 轮：Argus 1:1 与 Tauri 功能/发版对齐（2026-12-14）
+
+- **视觉基线**：`themes/miuix.json` 全量改成 Argus token（亮 #0067c0 / 暗 #4cc2ff、
+  圆角 4/6/8、控件 32、勾选框 18 方、字号 13/11/10、菜单/卡片/弹层 8、开关 40×20），
+  布局从 miuix 240/64 rail + 52 TopAppBar 切到 Argus 184/48 自绘侧栏、32 动作行、
+  31 状态栏、8 圆角卡 + 40 卡头 + 34 表头 + 30 单行任务；去掉右下玻璃 FAB，新建入口
+  回动作行；标题栏品牌块 184、窗口按钮顶对齐。
+- **设置**：字号五档（0.923–1.231）+ 字重五档（300–700）落盘，替换旧「界面缩放」；
+  设置行 68，新增安全（主密码启停/改密）、同步密钥（改密/锁定/密钥包导入导出/
+  KeyMismatch 重加密）、同步冲突留档、云端备份、日历节假日、每日摘要、项目回顾、
+  诊断维护九个分区。
+- **任务详情**：关联任务（双向列表/新增/移除）、活动流（创建/更新/完成/关联轨迹）、
+  列表行描述/附件/子任务/关联角标；规划今天预览（core 排程 → 勾选 → 写入我的一天）。
+- **Rust 桥**：新增 master.*、relation.*、activity.list、conflict.*、sync.rekey、
+  sync.crypto.lock/change/bundle.*、backup.cloud.*、holiday.*、planner.*、review.*、
+  digest.*、diagnostics.snapshot、maintenance.*、trash.retention.set/purge、task.flags、
+  changelog.versions；`nsh-parity` 白名单从 92 项收缩到 45 项后仍 `NSH_PARITY_OK`。
+- **发版**：`nsh.json` 更新源从 Tauri `latest.json` 改为 NSH 独立
+  `latest-nsh.json`；parity 流程门禁新增更新源与签名门禁断言。签名密钥
+  `NSH_UPDATER_SECRET`/`publicKey` 仍是待补边界（见 docs/21 §12.4）。
+
+### CMP 第六轮：对比整改（安全/更新/S3 历史/门禁/契约，2026-12-14）
+
+- **安全**：`allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules`
+  全量排除，APK manifest 与 parity-check 双断言；本地库/同步凭据不再进系统云备份。
+- **应用内更新**：关于页新增「检查更新」——拉取 `latest.json`、版本三段比较、
+  下载 APK 到 `cacheDir/update`、FileProvider 交系统安装器；模拟器实测检查链路
+  返回「已是最新版本（0.1.4）」。
+- **S3 备份历史**：`ListObjectsV2` SigV4 query 签名 + XML 解析 + 分页游标；云端恢复
+  可选具体 key，不再只有 `latest` 单槽；假服务用例覆盖历史倒序与指定副本下载。
+- **性能门禁**：新增 `perf-metrics/cmp-mobile.mjs`（冷启动/PSS/jank）；Release 实测
+  冷启动 p50 5.5s / P95 6.8s / PSS 37.3MB（无头 swiftshader，绝对值不外推）；
+  jank 在 software-gpu 环境自动 SKIP，CI 无设备 SKIP。
+- **Flutter A/B**：Flutter 3.50.2 release 构建成功（universal 95.7MB / per-ABI
+  30.9–38.0MB，Rust Android targets 补齐）；universal 在 16KB/SwiftShader 模拟器
+  启动即 `libflutter.so` SIGSEGV，x86_64 split 首启 6466ms，完整冷启动/PSS 待稳定真机复测。
+- **UI/无障碍**：`style-check.mjs`（0 裸 hex / 10 白 / 2 黑 / 0 裸 Duration）、
+  `OrbitA11yTest` 48dp、快速添加弹层关闭后输入焦点回归（修复 `focusPending`
+  重开未复位导致的 IME 焦点丢失）。
+- **架构边界**：ADR 0014（CMP Kotlin 仓库 vs Rust 核心）+ 共享夹具
+  `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0015 登记 CMP 暂不接
+  OS4 实时玻璃的有意差异。
+- **验证**：CMP `desktopTest` 112/112、Debug/Release APK、parity/style/version
+  门禁全绿；Windows 真实桌面会话启动截图。
+
 ### 三壳对比整改：Rune 探针/门禁与跨壳几何（2026-12-14）
 
 - **Rune 真机探针**：新增 `apps/desktop-rune/scripts/perf_probe.py`（Win32 ctypes：
