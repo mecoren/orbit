@@ -1510,7 +1510,7 @@ impl DetailDrawer {
     }
 
     /// 删除子任务（软删；子任务树由 core 一并处理）。
-    /// 删除动作：未确认时画删除图标，确认态换成「取消 / 删除」行内控件。
+    /// 删除动作：未确认时画删除图标，确认态换成「说明 + 取消 / 删除」行内控件。
     #[allow(clippy::too_many_arguments)]
     fn delete_action(
         &self,
@@ -1519,6 +1519,7 @@ impl DetailDrawer {
         prefix: &'static str,
         icon: &'static str,
         reveal_group: Option<SharedString>,
+        note: Option<SharedString>,
         delete: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1539,6 +1540,17 @@ impl DetailDrawer {
                 .flex()
                 .items_center()
                 .gap(px(SPACE_XS))
+                // Tauri ConfirmPopover 的 description：删除对象与连带范围。
+                .when_some(note, |row, note| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(11.))
+                            .text_color(p.muted)
+                            .child(note),
+                    )
+                })
                 .child(
                     widgets::button_small(&p, cancel, "取消", widgets::ButtonKind::Ghost)
                         .on_click(cancel_click),
@@ -3643,6 +3655,20 @@ impl DetailDrawer {
                         "sub-delete",
                         widgets::icons::TRASH,
                         Some(SharedString::from(format!("sub-row-{subtask_id}"))),
+                        Some({
+                            let child_count = detail
+                                .subtasks
+                                .iter()
+                                .filter(|child| {
+                                    child.parent_uuid.as_deref() == Some(subtask.uuid.as_str())
+                                })
+                                .count();
+                            if child_count > 0 {
+                                format!("其下 {child_count} 个子任务一并删除，无法恢复").into()
+                            } else {
+                                SharedString::from("删除后无法恢复")
+                            }
+                        }),
                         move |this, cx| this.delete_subtask(subtask_id, cx),
                         cx,
                     )),
@@ -3855,6 +3881,8 @@ impl DetailDrawer {
             return div().into_any_element();
         };
         let now_ms = chrono::Local::now().timestamp_millis();
+        // Tauri 提醒行：重复任务的多条提醒都带重复规则徽标（看不出适用周期的歧义）。
+        let repeat_text = repeat_summary(&detail.task);
 
         // 提醒：快捷档（1 小时后 / 今晚 18:00 / 明早 09:00）+ 每条可编辑/删。
         // 编辑态=删旧建新（core 无 update 路径，Tauri 04 §3.4 同口径），时间/持续开关/
@@ -4060,6 +4088,18 @@ impl DetailDrawer {
                         })),
                 );
             }
+            if let Some(repeat) = &repeat_text {
+                row = row.child(
+                    div()
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(p.accent_soft())
+                        .text_size(crate::theme::font(10.))
+                        .text_color(p.accent)
+                        .child(repeat.clone()),
+                );
+            }
             row = row.child(
                 div()
                     .opacity(0.)
@@ -4244,6 +4284,7 @@ impl DetailDrawer {
                 .find(|(other_id, _)| *other_id == relation.other_task_id)
                 .map(|(_, title)| title.clone())
                 .unwrap_or_else(|| format!("#{}", relation.other_task_id));
+            let relation_note: SharedString = format!("与「{title}」双向解除").into();
             relations = relations.child(
                 div()
                     .group(SharedString::from(format!("relation-row-{id}")))
@@ -4281,6 +4322,7 @@ impl DetailDrawer {
                         "del-relation",
                         widgets::icons::X,
                         Some(SharedString::from(format!("relation-row-{id}"))),
+                        Some(relation_note),
                         move |this, cx| this.delete_relation(id, cx),
                         cx,
                     )),
@@ -4330,6 +4372,15 @@ impl DetailDrawer {
                         "del-comment",
                         widgets::icons::TRASH,
                         Some(SharedString::from(format!("comment-row-{id}"))),
+                        Some({
+                            let preview: String = comment.content.chars().take(20).collect();
+                            let ellipsis = if comment.content.chars().count() > 20 {
+                                "…"
+                            } else {
+                                ""
+                            };
+                            format!("删除「{preview}{ellipsis}」，无法恢复").into()
+                        }),
                         move |this, cx| this.delete_comment(id, cx),
                         cx,
                     )),
