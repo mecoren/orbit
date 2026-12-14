@@ -15,12 +15,13 @@
   "nsh": ">=0.9",
   "appearance": "system",
   "updater": {
-    "github": "mecoren/orbit"
+    "url": "https://github.com/mecoren/orbit/releases/latest/download/latest-nsh.json"
   },
   "capabilities": {
     "windows": true,
     "notifications": true,
     "picker": true,
+    "clipboard": true,
     "application": true
   },
   "window": {
@@ -38,7 +39,7 @@
       "height": 48,
       "controlsOffset": {
         "x": 0,
-        "y": 8
+        "y": 0
       }
     }
   }
