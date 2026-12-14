@@ -2034,12 +2034,13 @@ Argus 原语、性能长尾逐项关闭；上游追新到当日可编译最新 d
 | `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（双侧 117 项；流程 21 项） |
 | `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
 | `node perf-metrics/ui-entry-parity.mjs` / `cross-shell-geometry.mjs` | `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` |
-| `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（9 项）`（沿用 R16 基线：20k 109ms/185.3MB、50k 114ms/227.3MB、idle 0/0.9、exe 73.4MB、installer 19.4MB） |
+| `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（9 项）`（R17 复采回写：20k 107ms/142.2MB、50k 100ms/177.4MB、idle 0/0、exe 73.4MB、installer 19.4MB——exe/安装包沿用正式包口径，见下行） |
 | `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
 | release（tooling，官方 stable cargo 1.100 + `RUSTUP_TOOLCHAIN=1.99.1` + `target-official`） | `orbit-rune.exe` **82,347,008 B（78.5MiB）**，sha256 前 16 `e61dcc7193e4204b`（`Finished release in 8m51s` / 增量 3m25s） |
-| NSIS 安装包 | `Orbit-Rune_0.1.4_x64-setup.exe` **21,318,307 B（20.33MiB）**——较 R16 19.4MiB 增约 1MB（上游 rev 代码增量）；`rune-gate` 的 20MiB 阈值针对 `measured` 旧读数，**新读数若回写将超阈值**，下一轮需二选一：调优压缩/裁剪依赖，或经 docs 09 留痕调整阈值（本轮不改阈值、不伪造通过） |
+| NSIS 安装包 | tooling exe 口径实测 `Orbit-Rune_0.1.4_x64-setup.exe` **21,318,307 B（20.33MiB）**——较 R16 19.4MiB 增约 1MB（上游 rev 代码增量 + tooling CLI）。**该值不代表发货包**：`release.yml` 的 rune-windows 走 `cargo build --release`（无 tooling）后同脚本打包；正式包 1:1 复核需本机并发 cargo 构建锁释放后重跑（本轮多次尝试被其他会话 `cargo` 锁阻塞，登记不冒充）。`rune-gate` 的 20MiB 阈值与 `measured` 保持正式包口径，不因 tooling 读数放宽。 |
 | 无头出帧 | 3 帧（本机 `docs/screenshots/rune/`，gitignore）：`r17-list.png`（556 instances / 476 nodes / 375 glyphs）、`r17-matrix.png`（四象限 h-50 行 + 标签/截止/星标）、`r17-settings-sync.png`（设置 36 导航 + 960 列 + 68 行 + 搜索底线 + 开关档） |
-| 性能复采 | **未重跑 20k/50k 真机探针**：R16 的 dataset 目录随 `target` 清理消失，release 下重新 seed >13 分钟且本机多会话满载，无法在窗口内完成；本轮以 `rune-gate` 基线一致性 + 热路径代码证据（侧栏预解析、折叠快路、时间轴裁剪、单次 `outer_size`、读盘门控）代替，如实登记不冒充通过 |
+| 20k 探针复采（Mica 口径 ×2，`target/rune-20k`） | 窗口可见 **131/83ms**；WS **147.6/136.8MB**；private 110.6/107.2MB；迟到 WS 146.9/136.2MB；30s 空闲 **0.0s/5s ×2** |
+| 50k 探针复采（Mica 口径 ×2，`target/rune-50k`） | 窗口可见 **86/113ms**；WS **177.3/177.4MB**；private 147.3/145.7MB；迟到 WS 176.5/176.7MB；30s 空闲 **0.0s/5s ×2** |
 
 ### 28.7 R17 登记未做（不静默）
 
@@ -2053,4 +2054,6 @@ Argus 原语、性能长尾逐项关闭；上游追新到当日可编译最新 d
 - 性能长尾：写路径单飞已有 1s 覆盖窗、`base_refs` 定向 patch、`Rc<str>` 零拷贝、
   日历 memo/右栏虚拟化、快加 chips 缓存、稳定子树 memo 等留待下一轮（审计建议的
   中高风险项）。
-- 20k/50k 真机复采与安装包体积阈值复核（见 §28.6）。
+- 20k/50k 真机复采已补（见 §28.6）；**正式（无 tooling）release 与安装包复核**受本机并发
+  cargo 构建锁阻塞（多次重试均在依赖编译后停等另一会话的共享缓存锁，非代码失败），
+  登记下一批首项；CI/release.yml 的 `cargo build --release` 即该口径，发货包不受影响。

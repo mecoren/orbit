@@ -159,19 +159,19 @@
       "installerMB": 20
     },
     "measured": {
-      "startupMs_20k": 109,
-      "startupMs_50k": 114,
-      "wsMB_20k": 185.3,
-      "wsMB_50k": 227.3,
-      "privateMB_20k": 159.4,
+      "startupMs_20k": 107,
+      "startupMs_50k": 100,
+      "wsMB_20k": 142.2,
+      "wsMB_50k": 177.4,
+      "privateMB_20k": 108.9,
       "idleCpuS5s": 0.0,
-      "idleCpuS5s_50k": 0.9,
+      "idleCpuS5s_50k": 0.0,
       "exeMB": 73.4,
       "installerMB": 19.4
     },
-    "measuredAt": "2026-12-14",
-    "$measuredSource": "R16 终验（官方 1.100 release，Mica 真实窗口口径）：20k 暖启 104/114ms、WS 185.3MB、private 158.5/160.3MB、30s 空闲 0.0s×2；50k 暖启 99/130ms、WS 227.3MB、private 204.2/205.5MB。idleCpuS5s_50k 沿用 §26 的 0.9s/5s：本轮同一 exe 在 0.0–4.9s/5s 间随窗口遮挡/前台状态漂移，pre-R16 源码同样 4.6s/5s，判定为本机可见窗口呈现代码/环境干扰，不是本轮回归，待独立安静窗口复采。",
-    "$knownIssues": "① 50k 空闲 CPU 本机已不可复现：同一 release 在 0.0–4.9s/5s 间漂移，`--hidden` 恒 0.0、窗口 trace 25s 仅 1 次 commit（无 commit 循环），pre-R16 源码同口径 4.6s/5s；判定为可见/最小化窗口的 GPU 呈现路径 + 桌面干扰，非壳层视图循环，待控制遮挡的专用探针复采。② 原「50k 跨库库空闲 ~95%」根因（探针 AUMID + 提醒事件过滤）修复保留。③ 探针已改为默认 Mica 口径，`--opaque` 仅供截屏；opaque 可见桌面会自由提交 160Hz，其空闲读数不作为门禁口径（2026-12-14 隔离）。",
+    "measuredAt": "2026-12-15",
+    "$measuredSource": "R17 终验复采（tooling release 78.5MiB，Mica 真实窗口口径，`target/rune-20k|50k` 原有数据集）：20k 暖启 131/83ms、WS 147.6/136.8MB、private 110.6/107.2MB、30s 空闲 0.0s×2；50k 暖启 86/113ms、WS 177.3/177.4MB、private 147.3/145.7MB、30s 空闲 0.0s×2（均优于 R16 基线）。exeMB/installerMB 暂沿用 R16 正式包口径（73.4/19.4MiB）：R17 的 tooling 安装包实测 20.33MiB（21,318,307 B），但 CI/release.yml 走 `cargo build --release`（无 tooling）正式包，其复核需等本机并发 cargo 构建锁释放后重跑（本轮登记，不以 tooling 读数冒充正式读数、不放宽阈值）。",
+    "$knownIssues": "① 50k 空闲 CPU 与可见窗口遮挡/前台状态相关：同一 release 曾在 0.0–4.9s/5s 漂移，`--hidden` 恒 0.0、窗口 trace 25s 仅 1 次 commit（无 commit 循环），pre-R16 源码同口径 4.6s/5s；R17 复采为 0.0s×2，故回写 0.0。② 原「50k 跨库库空闲 ~95%」根因（探针 AUMID + 提醒事件过滤）修复保留。③ 探针默认 Mica 口径，`--opaque` 仅供截屏；opaque 可见桌面会自由提交 160Hz，其空闲读数不作为门禁口径（2026-12-14 隔离）。",
     "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径，不是可交互首帧；首帧见 docs/19 §25.5（20k 135–158ms、50k 暖机 347–352ms）。"
   }
 }
