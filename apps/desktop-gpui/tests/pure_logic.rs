@@ -2341,3 +2341,96 @@ fn holiday_progress_labels_match_tauri() {
         "已取消（已完成的年份保留）"
     );
 }
+
+/// A29-15：遮罩固定暗度在最后一个面板移除前保持不变（减少动效档）。
+#[test]
+fn scrim_fixed_dim_lasts_until_the_last_panel_is_removed() {
+    use orbit_gpui::ui::scrim::ScrimState;
+    use std::time::{Duration, Instant};
+
+    let state = ScrimState::default();
+    let shown = Instant::now();
+    let end = shown + Duration::from_secs(1);
+    assert_eq!(state.sample(shown, false), (0., false));
+    assert!(state.show(shown));
+    assert_eq!(state.sample(shown, false), (1., false));
+    state.start_exit(end);
+    for ms in [0, 50, 99] {
+        assert_eq!(
+            state.sample(end + Duration::from_millis(ms), false),
+            (1., false)
+        );
+    }
+    state.remove_panel(end + Duration::from_millis(100), false);
+    assert_eq!(
+        state.sample(end + Duration::from_millis(100), false),
+        (0., false)
+    );
+}
+
+/// A29-15：167ms 线性淡变；面板移除后遮罩尾巴继续画完。
+#[test]
+fn scrim_fade_finishes_after_the_panel_is_gone() {
+    use orbit_gpui::ui::scrim::ScrimState;
+    use std::time::{Duration, Instant};
+
+    let state = ScrimState::default();
+    let shown = Instant::now();
+    assert!(state.show(shown));
+    let halfway = Duration::from_micros(83_500);
+    let (level, moving) = state.sample(shown + halfway, true);
+    assert!((level - 0.5).abs() < 1e-6 && moving);
+    let closing = shown + Duration::from_secs(1);
+    assert_eq!(state.sample(closing, true), (1., false));
+    state.start_exit(closing);
+    let (level, moving) = state.sample(closing + halfway, true);
+    assert!((level - 0.5).abs() < 1e-6 && moving);
+    state.remove_panel(closing + Duration::from_millis(100), false);
+    let (tail, moving) = state.sample(closing + Duration::from_millis(100), true);
+    assert!(moving && tail > 0. && tail < 0.5);
+    assert_eq!(
+        state.sample(closing + Duration::from_millis(167), true),
+        (0., false)
+    );
+}
+
+/// A29-15：反向续播从当前可见不透明度起步（入场中关闭/退场中重开）。
+#[test]
+fn scrim_reversal_resumes_from_the_visible_level() {
+    use orbit_gpui::ui::scrim::ScrimState;
+    use std::time::{Duration, Instant};
+
+    let state = ScrimState::default();
+    let start = Instant::now();
+    let quarter = Duration::from_micros(41_750);
+    state.show(start);
+    let closing = start + quarter * 2;
+    assert_eq!(state.sample(closing, true), (0.5, true));
+    state.start_exit(closing);
+    assert_eq!(state.sample(closing, true), (0.5, true));
+    let reopening = closing + quarter;
+    state.remove_panel(reopening, false);
+    assert!(state.show(reopening));
+    let (level, moving) = state.sample(reopening, true);
+    assert!((level - 0.25).abs() < 1e-6 && moving);
+    assert!(!state.show(reopening + quarter));
+    assert_eq!(state.sample(reopening + quarter, true), (0.5, true));
+    assert_eq!(state.sample(reopening + quarter * 3, true), (1., false));
+}
+
+/// A29-15：立即移除（关闭/销毁路径）直接归零，不留尾巴。
+#[test]
+fn scrim_immediate_removal_clears_the_ramp() {
+    use orbit_gpui::ui::scrim::ScrimState;
+    use std::time::Instant;
+
+    let state = ScrimState::default();
+    let now = Instant::now();
+    state.show(now);
+    assert!(state.ramp().is_some());
+    state.remove_panel(now, true);
+    assert!(state.ramp().is_none());
+    assert_eq!(state.sample(now, true), (0., false));
+    assert_eq!(state.sample(now, false), (0., false));
+}
+

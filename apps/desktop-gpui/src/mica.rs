@@ -59,18 +59,7 @@ pub fn collect() -> MicaReadout {
             "CurrentMinorVersionNumber",
         )
         .unwrap_or(0);
-        let build = read_string(
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
-            "CurrentBuildNumber",
-        )
-        .and_then(|value| value.parse::<u32>().ok())
-        .or_else(|| {
-            read_string(
-                "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
-                "CurrentBuild",
-            )
-            .and_then(|value| value.parse::<u32>().ok())
-        });
+        let build = windows_build();
         if let Some(build) = build {
             readout.windows_version = Some(format!("{major}.{minor}.{build}"));
             readout.mica_supported = Some(mica_supported_for_build(build));
@@ -83,6 +72,37 @@ pub fn collect() -> MicaReadout {
     }
 
     readout
+}
+
+/// Windows 版本串里的 build 号（非 Windows / 读取失败为 None）。
+#[cfg(target_os = "windows")]
+fn windows_build() -> Option<u32> {
+    read_string(
+        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+        "CurrentBuildNumber",
+    )
+    .and_then(|value| value.parse::<u32>().ok())
+    .or_else(|| {
+        read_string(
+            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+            "CurrentBuild",
+        )
+        .and_then(|value| value.parse::<u32>().ok())
+    })
+}
+
+/// 本机是否达到 Mica 合成背景门槛（主窗启动时据此固定背景）。
+///
+/// 非 Windows 恒 false：遮罩/多层背景走普通窗口路径。
+pub fn supported_on_this_machine() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows_build().is_some_and(mica_supported_for_build)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
 }
 
 #[cfg(target_os = "windows")]

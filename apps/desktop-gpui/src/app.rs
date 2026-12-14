@@ -808,6 +808,8 @@ pub struct OrbitApp {
     comment_leaving: bool,
     /// 项目编辑弹层正在播 167ms 退场。
     edit_project_leaving: bool,
+    /// 根级对话框共享遮罩（167ms 双向/反向续播；四个根级对话框共用一条时钟）。
+    scrim: std::rc::Rc<crate::ui::scrim::ScrimState>,
     notice: Option<SharedString>,
     /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
     search_seq: u64,
@@ -1405,6 +1407,7 @@ impl OrbitApp {
             help_leaving: false,
             comment_leaving: false,
             edit_project_leaving: false,
+            scrim: std::rc::Rc::new(crate::ui::scrim::ScrimState::default()),
             notice: None,
             search_seq: 0,
             toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
@@ -4361,6 +4364,25 @@ impl Render for OrbitApp {
             }
         };
 
+        // 根级对话框共享遮罩（A29-15）：任一面板仍活跃 → 向满格续播；全部
+        // 退场 → 从当前不透明度反向；最后一个面板移除后继续画完 167ms 尾巴。
+        let any_active = (self.help_open && !self.help_leaving)
+            || (self.comment_target.is_some() && !self.comment_leaving)
+            || (self.confirm.is_some() && !self.confirm_leaving)
+            || (self.edit_project.is_some() && !self.edit_project_leaving);
+        let any_panel = self.help_open
+            || self.comment_target.is_some()
+            || self.confirm.is_some()
+            || self.edit_project.is_some();
+        let scrim_now = std::time::Instant::now();
+        if any_active {
+            self.scrim.show(scrim_now);
+        } else if any_panel {
+            self.scrim.start_exit(scrim_now);
+        } else {
+            self.scrim.remove_panel(scrim_now, false);
+        }
+
         let confirm = if self.phase == Phase::Ready {
             self.confirm_overlay(&p, window, cx)
         } else {
@@ -4372,6 +4394,8 @@ impl Render for OrbitApp {
             root_children.push(self.toolbar(window, cx).into_any_element());
         }
         root_children.push(shell_body);
+        // 遮罩位于页面之上、全部对话框之下（Argus 单一共享 Scrim 层同口径）。
+        root_children.push(crate::ui::scrim::scrim_layer(&self.scrim, &p, window));
         root_children.push(confirm);
         root_children.push(self.project_edit_overlay(&p, cx));
         if self.phase == Phase::Ready {

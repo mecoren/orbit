@@ -65,6 +65,20 @@ pub fn high_contrast() -> bool {
     HIGH_CONTRAST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// 当前窗口是否以 Mica 合成背景运行（主窗创建时固定，遮罩合成层判据）。
+///
+/// 与 `main.rs` 的 `WindowBackgroundAppearance` 同一判据：高对比度、
+/// `ORBIT_OPAQUE_WINDOW`、非 Windows、Mica 版本不足一律为 false。
+static BACKDROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_backdrop(on: bool) {
+    BACKDROP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn backdrop_enabled() -> bool {
+    BACKDROP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// 读取 Windows `SPI_GETHIGHCONTRAST`（其他平台恒 false）。
 #[cfg(target_os = "windows")]
 pub fn system_high_contrast() -> bool {

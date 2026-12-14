@@ -13,8 +13,8 @@
 // 提到 4096 留出余量。
 #![recursion_limit = "8192"]
 use orbit_gpui::{
-    app, assets, aumid, autostart, hotkey, i18n, reminder, settings, single_instance, theme, tray,
-    window_state,
+    app, assets, aumid, autostart, hotkey, i18n, mica, reminder, settings, single_instance, theme,
+    tray, window_state,
 };
 
 use gpui_kit::{
@@ -49,6 +49,9 @@ fn main() {
             if high_contrast {
                 log::info!("orbit-gpui: high contrast mode on");
             }
+            // 遮罩合成层与窗口背景同一判据（见下方 WindowOptions）。
+            let opaque = high_contrast || std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some();
+            theme::set_backdrop(!opaque && mica::supported_on_this_machine());
 
             // 恢复上次窗口位置/尺寸；没有存档或存档损坏时居中打开。
             // 存档可能来自更高分辨率的屏幕（或本机 175% DPI 下按物理像素存下的
@@ -84,9 +87,7 @@ fn main() {
                 focus: !launched_hidden,
                 // Mica 走 DirectComposition；验收截图/Automation 需要不透明窗口时
                 // 用 `ORBIT_OPAQUE_WINDOW=1` 强制 Opaque（与 omnipass 同口径）。
-                window_background: if high_contrast
-                    || std::env::var_os("ORBIT_OPAQUE_WINDOW").is_some()
-                {
+                window_background: if opaque {
                     WindowBackgroundAppearance::Opaque
                 } else {
                     WindowBackgroundAppearance::MicaBackdrop

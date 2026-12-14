@@ -1,34 +1,10 @@
 //! 门控页、确认/评论/快捷键帮助/项目编辑等浮层与 Toast 层。
 //!
 //! 拆自 `app.rs`（R5）：只搬运渲染与菜单动作，状态仍由 OrbitApp 持有。
+//! 四个根级对话框共用 `ui::scrim` 的单一遮罩层（167ms 双向/反向续播），
+//! 不再各自挂遮罩动画。
 
 use super::*;
-
-/// 弹层遮罩：入场 167ms 淡入；退场 100ms 淡出（确认弹层同款）。
-/// `scrim` 由调用方先挂 id / 点击处理（`with_animation` 之后再挂会丢样式）。
-fn dialog_scrim<E>(
-    scrim: E,
-    leaving: bool,
-    enter_id: &'static str,
-    exit_id: &'static str,
-) -> impl IntoElement
-where
-    E: AnimationExt + Element + Styled + 'static,
-{
-    if leaving {
-        scrim.with_animation(
-            exit_id,
-            Animation::new(std::time::Duration::from_millis(100)),
-            |layer, delta| layer.opacity(1. - delta),
-        )
-    } else {
-        scrim.with_animation(
-            enter_id,
-            Animation::new(motion::duration(motion::FAST)),
-            |layer, delta| layer.opacity(delta),
-        )
-    }
-}
 
 // 对话框卡面动效：入场 96%→100%（250ms settle，前 83ms 淡入）；退场回缩到
 // 96%（167ms），前 100ms 淡出。与 `confirm_overlay` 同一口径；三个弹层的
@@ -210,7 +186,9 @@ impl OrbitApp {
             .border_color(p.stroke)
             .bg(p.flyout)
             .track_focus(&self.overlay_focus)
-            .focus_trap("help-dialog", &self.overlay_focus);
+            .focus_trap("help-dialog", &self.overlay_focus)
+            // 卡内点击不冒泡到遮罩（点正文/滚动区不得关窗）。
+            .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()));
         card = card.child(
             div()
                 .flex()
@@ -270,22 +248,13 @@ impl OrbitApp {
         let leaving = self.help_leaving;
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_help(cx));
         div()
+            .id("help-overlay")
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(dialog_scrim(
-                div()
-                    .id("help-scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(p.scrim)
-                    .on_click(close),
-                leaving,
-                "help-scrim-in",
-                "help-scrim-out",
-            ))
+            .on_click(close)
             .child({
                 let settle = motion::dialog_settle();
                 if leaving {
@@ -390,12 +359,6 @@ impl OrbitApp {
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_comment(cx)))
-            .child(dialog_scrim(
-                div().absolute().inset_0().bg(p.scrim),
-                leaving,
-                "comment-scrim-in",
-                "comment-scrim-out",
-            ))
             .child({
                 let settle = motion::dialog_settle();
                 if leaving {
@@ -522,20 +485,6 @@ impl OrbitApp {
         let elapsed = self.confirm_started.elapsed().as_secs_f32();
         let remaining = (f32::from(hold) - elapsed).ceil().max(0.) as u8;
 
-        let scrim = if self.confirm_leaving {
-            // Argus dialogs/scrim.rs：线性 ramp；presence 100ms 后整体移除。
-            div().absolute().inset_0().bg(p.scrim).with_animation(
-                "confirm-scrim-exit",
-                Animation::new(std::time::Duration::from_millis(100)),
-                |layer, delta| layer.opacity(1. - delta),
-            )
-        } else {
-            div().absolute().inset_0().bg(p.scrim).with_animation(
-                "confirm-scrim-enter",
-                Animation::new(motion::duration(motion::FAST)),
-                |layer, delta| layer.opacity(delta),
-            )
-        };
         // Argus 对话框：420 宽，正文 pt22/px24/pb20/gap10，标题 20 display/500，
         // body 13；footer px24/py16 + 上边框 + layer 底；主按钮在前。
         let card = div()
@@ -673,7 +622,6 @@ impl OrbitApp {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.close_confirm(cx);
             }))
-            .child(scrim)
             .child(card)
             .into_any_element()
     }
@@ -973,12 +921,6 @@ impl OrbitApp {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.close_project_edit(cx);
             }))
-            .child(dialog_scrim(
-                div().absolute().inset_0().bg(p.scrim),
-                leaving,
-                "edit-project-scrim-in",
-                "edit-project-scrim-out",
-            ))
             .child({
                 let settle = motion::dialog_settle();
                 if leaving {
