@@ -62,3 +62,9 @@ debug = false
 # 与 Rune 上游一致：测试依赖按 opt-level 2 编译，布局/文本用例才跑得动。
 opt-level = 2
 debug = 0
+
+[profile.release]
+# 只 strip 符号，不启用 LTO/codegen-units=1：Rune 的 wgpu/parley 依赖图在
+# 本机并发构建下 thin LTO 单 crate 可跑 >60min；strip 已能把 76.8MB 压到
+# 目标安装包 ≤20MiB，且不改变滚动帧耗时。后续无并发时可单独试 LTO 批次。
+strip = true

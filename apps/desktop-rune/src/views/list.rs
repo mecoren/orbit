@@ -373,8 +373,12 @@ fn list_body(s: &State, p: &Palette) -> El {
         .virtual_rows_version(s.rows_gen)
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
-            if s.list_visible != next {
-                s.list_visible = next;
+            // 可见窗变化 ≤1 行时不请求重跑：50k 逾期分组下虚拟窗在分数像素上
+            // 可能逐帧抖动一行，旧逻辑会形成「render → request_poll → render」
+            // 自旋（表现为空闲 CPU ~100%）。拇指最多滞后一行，视觉无感。
+            let delta = next.0.abs_diff(s.list_visible.0) + next.1.abs_diff(s.list_visible.1);
+            s.list_visible = next;
+            if delta > 1 {
                 // 拇指拖拽期间：指针事件本身每帧都会重跑视图，这里不再额外请求一次
                 // （2×20k 大跨跳时省掉半帧视图成本）；滚轮/程序滚动仍需同帧重跑。
                 s.virtual_thumb_drag.is_none()

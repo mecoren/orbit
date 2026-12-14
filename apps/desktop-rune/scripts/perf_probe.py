@@ -29,6 +29,29 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+def ensure_aumid(data_dir: Path) -> None:
+    """预置 Windows 通知身份，避免受限会话下 notify-rust 等待线程自旋。
+
+    探针以普通用户跑时 HKCU 可写；写失败（低完整性/策略）只记日志。
+    没有 AUMID 时，`notify_due` 的 `wait_for_response` 线程在通知平台
+    不可用时可能空转，把 50k 空闲 CPU 读成 ~95%（2026-12-14 定位）。
+    """
+    try:
+        import winreg
+
+        key = winreg.CreateKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Classes\AppUserModelId\cn.wait.orbit",
+        )
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "循迹")
+        icon = (data_dir / "cache" / "app-icon.ico").resolve()
+        icon_uri = "file:///" + str(icon).replace("\\", "/")
+        winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, icon_uri)
+        winreg.CloseKey(key)
+    except OSError as error:
+        print(f"[rune-probe] AUMID precreate skipped: {error}", file=sys.stderr)
+
+
 user32 = ctypes.windll.user32
 psapi = ctypes.windll.psapi
 kernel32 = ctypes.windll.kernel32
@@ -187,6 +210,7 @@ def main() -> int:
         print(f"[rune-probe] 缺数据目录: {data_dir}", file=sys.stderr)
         return 1
 
+    ensure_aumid(data_dir)
     samples = []
     for run in range(1, args.runs + 1):
         sample = run_once(

@@ -8078,14 +8078,15 @@ impl State {
             .submenu("标签", labels)
             .separator()
             .item(rune::PopupItem::new("multi", "多选"))
+            .item(rune::PopupItem::new("copy-title", "复制标题"))
             .item(rune::PopupItem::new("duplicate", "复制任务"))
             .item(rune::PopupItem::new("delete", "删除任务"));
-        tx.popup_menu(menu, press, move |s: &mut State, picked, _| {
-            s.task_menu_pick(id, picked);
+        tx.popup_menu(menu, press, move |s: &mut State, picked, tx| {
+            s.task_menu_pick(id, picked, tx);
         });
     }
 
-    pub fn task_menu_pick(&mut self, id: i64, picked: Option<&str>) {
+    pub fn task_menu_pick(&mut self, id: i64, picked: Option<&str>, tx: &mut rune::Tx) {
         let Some(picked) = picked else {
             return;
         };
@@ -8114,6 +8115,11 @@ impl State {
             self.toggle_favorite(id);
         } else if picked == "myday" {
             self.toggle_my_day(id);
+        } else if picked == "copy-title" {
+            if let Some(task) = self.task(id) {
+                tx.copy(task.title.to_string());
+                self.push_toast("已复制标题", None, ToastKind::Success);
+            }
         } else if picked == "duplicate" {
             self.duplicate_task(id);
         } else if picked == "delete" {
@@ -8495,16 +8501,31 @@ impl State {
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         log::warn!("db-change 滞后 {skipped} 条，按全量刷新处理");
-                        let _ = tx.send(Msg::DbChanged(std::time::Instant::now()));
+                        let _ = tx.send(Msg::DbChanged {
+                            at: std::time::Instant::now(),
+                            relevant: true,
+                        });
                         waker();
                         continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
                 let received_at = std::time::Instant::now();
+                let mut tables: Vec<String> = Vec::new();
+                if let Ok(ev) = rx.try_recv() {
+                    tables.push(ev.table);
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                while rx.try_recv().is_ok() {}
-                let _ = tx.send(Msg::DbChanged(received_at));
+                while let Ok(ev) = rx.try_recv() {
+                    tables.push(ev.table);
+                }
+                // 提醒续排/通知/活动日志是后台管家的高频写，不改变任务/项目行；
+                // 若对它们也拉 50k 全量快照，50k 逾期提醒库会持续 30–100% CPU。
+                let relevant = db_change_relevant(&tables);
+                let _ = tx.send(Msg::DbChanged {
+                    at: received_at,
+                    relevant,
+                });
                 waker();
             }
         });
@@ -8672,7 +8693,7 @@ impl State {
                 self.busy = false;
                 self.reload();
             }
-            Msg::DbChanged(at) => {
+            Msg::DbChanged { at, relevant } => {
                 // 自写事件抑制：写路径在同一批次里自带快照重拉（spawn_write 写完
                 // 立即 load_snapshot），事件经 250ms 合并后才到；以 1s 窗口把这类
                 // 自写事件视为已覆盖，避免「一次写 = 两次 50k 全量 reload」。
@@ -8681,7 +8702,7 @@ impl State {
                         .checked_add(std::time::Duration::from_secs(1))
                         .is_some_and(|window| window >= at)
                 });
-                if !covered {
+                if relevant && !covered {
                     self.reload();
                 }
             }
@@ -9772,6 +9793,21 @@ impl State {
             .retain(|_, play| play.motion.played(Some(play.since), self.anim_t).is_some());
         !self.icon_plays.is_empty()
     }
+}
+
+/// 本批 db-change 是否必须触发首屏快照重拉。
+///
+/// `todo_reminders`（持续提醒顺延/重复提醒续排）、`notification_log` 与
+/// `todo_activity_log` 是后台管家高频写；它们不改变任务/项目行，只影响铃铛/
+/// 通知/详情活动态。若也拉 50k 全量
+/// 快照，50k 逾期提醒库会持续 30–100% CPU（2026-12-14 探针定位）。
+pub(crate) fn db_change_relevant(tables: &[String]) -> bool {
+    tables.iter().any(|table| {
+        !matches!(
+            table.as_str(),
+            "todo_reminders" | "notification_log" | "todo_activity_log"
+        )
+    })
 }
 
 /// 每帧消费后台消息；返回 true 时 Rune 会重新提交视图。

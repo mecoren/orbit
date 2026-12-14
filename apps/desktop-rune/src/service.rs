@@ -146,7 +146,12 @@ pub enum Msg {
     /// 写路径成功、正在重载（仅用于状态栏/忙碌提示）。
     Reloading,
     /// db-change 广播（合并窗口后的批次；时刻用于与显式 reload 去重）。
-    DbChanged(std::time::Instant),
+    /// `relevant=false` 表示本批只含提醒/通知日志等不改变首屏快照的写：
+    /// 仅更新侧栏铃铛等轻量态，不触发 50k 全量快照重拉。
+    DbChanged {
+        at: std::time::Instant,
+        relevant: bool,
+    },
     /// 回收站装载完成。
     Trash(Vec<orbit_core::models::business::TodoTask>),
     /// 详情关联数据装载完成。

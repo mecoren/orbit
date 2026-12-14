@@ -1915,6 +1915,31 @@ mod tests {
         }
     }
 
+    /// 提醒/通知日志的后台写不得触发 50k 首屏快照重拉。
+    #[test]
+    fn reminder_only_db_change_skips_snapshot_reload() {
+        let tables = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!crate::state::db_change_relevant(&tables(&[
+            "todo_reminders"
+        ])));
+        assert!(!crate::state::db_change_relevant(&tables(&[
+            "notification_log"
+        ])));
+        assert!(!crate::state::db_change_relevant(&tables(&[
+            "todo_activity_log"
+        ])));
+        assert!(!crate::state::db_change_relevant(&tables(&[
+            "todo_reminders",
+            "notification_log",
+            "todo_activity_log"
+        ])));
+        assert!(crate::state::db_change_relevant(&tables(&["todo_tasks"])));
+        assert!(crate::state::db_change_relevant(&tables(&[
+            "todo_reminders",
+            "todo_projects"
+        ])));
+    }
+
     /// 彻底删除到期：只认当前代次；撤销/新一笔产生的旧定时器直接丢弃。
     #[test]
     fn purge_deadline_ignores_stale_generation() {
