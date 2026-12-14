@@ -93,7 +93,16 @@
 | 项目树交互 | ✅ | 并行会话 `9c2ff14`：折叠、横向改层级、父级候选排除自身与后代（`ProjectTreeTest`） |
 | 年视图 | ✅ | 并行会话 `34648fe`：1901–2100 横向翻年、干支/生肖、春节与农历初一标记 |
 | 时间轴完整性 | ✅ | 并行会话 `8e7791b`：startDate 优先 / 无时长 30 分钟 / 重叠车道 / 项目色（未纳入本轮 187 例终验） |
-| 模板编辑 | ✅ | 并行会话 `2b256d4`：编辑入口 + notes/子任务字段 + 套用预填（未纳入本轮 187 例终验） |
+| 模板编辑 | ✅ | 并行会话 `2b256d4`：编辑入口 + notes/子任务字段 + 套用预填 |
+| 日历月交互 | ✅ | `850db40`：左右滑翻月、长按新建、4+N 圆点、点圆点改期（保留原时刻/无时刻 18:00） |
+| 图片管理 | ✅ | `f339955`：相册/拍照二选一（Android FileProvider）、待挂图移除/清空、附件删除确认 |
+| 同步设置 | ✅ | `fee9423`：自动同步/间隔/变更即同步/超时/跳过 TLS/断开；`localWriteSeq` 去 pull→push 回环；`SyncSettingsTest` 2 例 |
+| 自动备份双目标 | ✅ | `9cd67d6`：本机/云端开关、云端 `.orfullsync` 异步上传、未解锁提示；`BackupSchedulerTest` +2 例 |
+| 节假日管理 | ✅ | `b60d6f6`：每月自动更新开关、缓存年份列表、2013–明年按年补更、今年/次年一键更新 |
+| 回收站滑动手势 | ✅ | `8d48163`：行内右滑恢复/左滑彻底删除（二次确认+撤销），与待办列表同手势语言 |
+
+> 第十轮终验：`:composeApp:desktopTest` **194/194 ×2**；`:androidApp:assembleDebug` **17,825,157 B**；
+> `:androidApp:assembleRelease` **3,520,879 B**；`PARITY_OK` / `VERSION_SYNC_OK 0.1.4 (10)` / `style-check 通过`。
 
 ## 二、仍存差距
 
@@ -106,14 +115,14 @@
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
 | ktlint / detekt 静态分析 | 🟡 | 以 `style-check.mjs`（全源集 token/println/TODO/Material）+ `OrbitA11yTest` 替代；ktlint/detekt 仍因离线无插件缓存未接 |
-| 导入进度 / 取消 | 🟡 | CMP 在 20MB/200k 行上限内同步解析并一次性落库；Flutter 另有后台 job 进度轮询与取消（体验差异，功能结果一致） |
+| 导入进度 / 取消 | ✅ | 解析/映射/分批落库在后台任务（`ImportJob`），进度条 + 取消；20MB 字节预检；`CsvImportTest` 取消与分批用例 |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
-| 日历月交互 | ⛔ | 缺左右滑翻月、长按日期新建、4+N 圆点与点圆点改期（第九轮审计） |
-| 同步设置 | 🟡 | 缺自动同步/间隔/变更即同步/超时/跳过 TLS/断开同步 |
-| 自动备份云端目标 | 🟡 | 只能写本机 `BackupStore`，缺云端副本与双目标开关 |
-| 节假日管理 | 🟡 | 只能更新当前/下一年，缺自动更新开关与任意年份缓存列表 |
-| 回收站手势 | 🟡 | 「永久保留 / 立即清理」已补；行内仍无滑动恢复/彻底删除 |
-| 图片管理 | 🟡 | 快速添加待挂图不能移除/清空，附件删除无确认，Android 无相机入口 |
+| 日历月交互 | ✅ | 左右滑翻月（60dp 阈值）、长按日期新建（预填该日）、4+N 圆点、点圆点改期（今天/明天/下周/选日期，保留原时刻） |
+| 同步设置 | ✅ | 自动同步/五档间隔/修改后立即同步（本地写序号去回环）/请求超时/跳过 TLS/断开同步；Android 与桌面实现 insecure TLS，iOS 显式边界 |
+| 自动备份云端目标 | ✅ | 本机/云端双目标开关（至少保留一个）；云端目标产出 `.orfullsync` 异步上传，未解锁/未配置如实提示跳过 |
+| 节假日管理 | ✅ | 每月自动更新开关、缓存年份列表、2013–明年按年补更、今年与次年一键更新 |
+| 回收站手势 | ✅ | 永久保留/立即清理过期 + 行内右滑恢复/左滑彻底删除（二次确认+撤销） |
+| 图片管理 | ✅ | 快速添加来源二选一（相册/拍照，Android FileProvider）、待挂图点按移除/一键清空、附件删除二次确认 |
 
 ## 三、交互与数据
 
@@ -146,9 +155,9 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 187/187（连跑两遍）
-./gradlew :androidApp:assembleDebug      # Debug APK 17.1MB（含小组件/磁贴）
-./gradlew :androidApp:assembleRelease    # Release APK 3.47MB（未签名；签名走发版密钥）
+./gradlew :composeApp:desktopTest        # 194/194（连跑两遍）
+./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,825,157 B，含小组件/磁贴）
+./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,520,879 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/parity-check.mjs            # PARITY_OK
@@ -163,13 +172,14 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 187/187，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 194/194，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第九轮关闭 18 项（数据安全/导入任务/提醒/重复/关联/分组/统计/Markdown/显示偏好等），
-> 新增 49 例单测（共 187 例，连跑两遍全绿；干净 worktree 复验）；同时把静态审计扩到全 commonMain、
-> Manifest 恢复动作对齐、发版链补 iOS 与 macOS/Linux 桌面产物。仍存 5 项功能差距
-> （日历月交互/时间轴细节/项目树/模板编辑/同步设置/备份云镜像/节假日管理/回收站档位/
-> 图片管理/年视图）与 iOS 平台空实现，已在 §二 逐条登记，未冒充完成。
+> 结论：第十轮把 Flutter 参照的**功能面差距清零**——日历月交互、同步设置、自动备份云镜像、
+> 节假日管理、图片管理、回收站滑动手势全部关闭，并补齐时间轴/项目树/年视图/模板编辑/导出选项/
+> 完整表单（含并行会话提交）。终验 194 例 ×2 全绿、Debug/Release APK 可构建、三门禁通过。
+> 剩余仅为**平台边界**：iOS 文件选择/提醒调度/自动备份/生物识别/WidgetKit（无 macOS 宿主，
+> 代码留空实现与 CI framework 编译验证），桌面/iOS 生物识别无系统闸门，ktlint/detekt 以
+> `style-check.mjs` 替代（离线无插件缓存）。以上已在 §二 显式登记，未以「已对齐」冒充。
