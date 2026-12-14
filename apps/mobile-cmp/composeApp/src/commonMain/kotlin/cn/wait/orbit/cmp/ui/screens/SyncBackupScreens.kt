@@ -341,6 +341,7 @@ fun BackupScreen(state: OrbitAppState) {
     val scope = rememberCoroutineScope()
     val dateTag = todayLocal().toString()
     var backupRefresh by remember { mutableStateOf(0) }
+    var includeDeleted by remember { mutableStateOf(true) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "备份与恢复", subtitle = "本机文件 · 含附件 base64", onBack = { state.back() })
@@ -354,13 +355,26 @@ fun BackupScreen(state: OrbitAppState) {
                     Text("导出", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text("JSON 备份包含任务/项目/标签/模板/筛选器/附件与设置，可用于完整恢复。", color = colors.secondaryText, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OrbitChip("包含回收站条目", includeDeleted, onClick = { includeDeleted = !includeDeleted })
                     Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitPrimaryButton(
                             "导出 JSON 完整备份",
                             onClick = {
-                                fileIO.exportText("orbit-backup-$dateTag.json", state.repo.exportJson(), "application/json") { ok ->
-                                    state.showToast(if (ok) "已导出 JSON 备份" else "已取消导出")
+                                showConfirm(
+                                    overlay,
+                                    "明文导出",
+                                    "导出的 JSON 未加密，任何能读取文件的人都能看到全部任务内容" +
+                                        if (includeDeleted) "（含回收站条目）。" else "（已排除回收站条目）。",
+                                    "继续导出",
+                                    false,
+                                ) {
+                                    fileIO.exportText(
+                                        "orbit-backup-$dateTag.json",
+                                        state.repo.exportJson(includeDeleted),
+                                        "application/json",
+                                    ) { ok -> state.showToast(if (ok) "已导出 JSON 备份" else "已取消导出") }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -368,8 +382,19 @@ fun BackupScreen(state: OrbitAppState) {
                         OrbitTonalButton(
                             "导出 CSV（任务表）",
                             onClick = {
-                                fileIO.exportText("orbit-tasks-$dateTag.csv", state.repo.exportCsv(), "text/csv") { ok ->
-                                    state.showToast(if (ok) "已导出 CSV" else "已取消导出")
+                                showConfirm(
+                                    overlay,
+                                    "明文导出",
+                                    "导出的 CSV 未加密，任何能读取文件的人都能看到任务标题与描述" +
+                                        if (includeDeleted) "（含回收站条目）。" else "（已排除回收站条目）。",
+                                    "继续导出",
+                                    false,
+                                ) {
+                                    fileIO.exportText(
+                                        "orbit-tasks-$dateTag.csv",
+                                        state.repo.exportCsv(includeDeleted),
+                                        "text/csv",
+                                    ) { ok -> state.showToast(if (ok) "已导出 CSV" else "已取消导出") }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),

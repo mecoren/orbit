@@ -1436,7 +1436,21 @@ class OrbitRepository(
 
     // ── 导入 / 导出 / 备份 ────────────────────────────────
 
-    fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
+    /** 明文 JSON；[includeDeleted] 为 false 时排除回收站任务与指向它们的关联。 */
+    fun exportJson(includeDeleted: Boolean = true): String {
+        val payload = if (includeDeleted) {
+            data
+        } else {
+            val aliveIds = data.tasks.filterNot { it.inTrash }.map { it.id }.toSet()
+            data.copy(
+                tasks = data.tasks.filterNot { it.inTrash },
+                relations = data.relations.filter {
+                    it.taskId in aliveIds && it.otherTaskId in aliveIds
+                },
+            )
+        }
+        return json.encodeToString(OrbitData.serializer(), payload)
+    }
 
     /**
      * 自动备份载荷：本机加密开启时输出与主库同格式的加密信封
@@ -1471,7 +1485,8 @@ class OrbitRepository(
         return imported.tasks.size
     }
 
-    fun exportCsv(): String {
+    fun exportCsv(includeDeleted: Boolean = true): String {
+        val source = if (includeDeleted) data.tasks else activeTasks
         val projectsById = data.projects.associateBy { it.id }
         val labelsById = data.labels.associateBy { it.id }
         fun esc(value: String?): String {
@@ -1483,7 +1498,7 @@ class OrbitRepository(
             }
         }
         val header = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status"
-        val rows = activeTasks.joinToString("\n") { task ->
+        val rows = source.joinToString("\n") { task ->
             listOf(
                 esc(task.title),
                 esc(task.description),
