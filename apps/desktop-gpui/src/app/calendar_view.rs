@@ -1888,8 +1888,9 @@ impl OrbitApp {
                 let label = snapshot
                     .and_then(|snapshot| snapshot.task_primary_label.get(&id))
                     .and_then(|label_id| label_map.get(label_id).cloned());
-                let has_reminder =
-                    snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                let reminder = snapshot
+                    .and_then(|snapshot| snapshot.task_reminders.get(&id))
+                    .and_then(|rows| crate::logic::display_reminder(rows, self.now_ms(), done));
                 let has_description = task
                     .description
                     .as_deref()
@@ -1929,8 +1930,27 @@ impl OrbitApp {
                             .child(name),
                     );
                 }
-                if has_reminder {
-                    meta = meta.child(widgets::icon("icons/bell.svg", 11., p.faint));
+                if let Some(reminder) = reminder {
+                    // Tauri ReminderChip：未来 Bell muted；已到期未完成 BellRing 红态。
+                    let color = if reminder.fired { p.danger } else { p.faint };
+                    meta = meta.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(color)
+                            .child(widgets::icon(
+                                if reminder.fired {
+                                    "icons/bell-ring.svg"
+                                } else {
+                                    "icons/bell.svg"
+                                },
+                                11.,
+                                color,
+                            ))
+                            .child(reminder.clock),
+                    );
                 }
                 if has_description {
                     meta = meta.child(widgets::icon(icons::WRAP, 11., p.faint));
@@ -2353,8 +2373,9 @@ impl OrbitApp {
                 let label = snapshot
                     .and_then(|snapshot| snapshot.task_primary_label.get(&id))
                     .and_then(|label_id| label_map.get(label_id).cloned());
-                let has_reminder =
-                    snapshot.is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                let reminder = snapshot
+                    .and_then(|snapshot| snapshot.task_reminders.get(&id))
+                    .and_then(|rows| crate::logic::display_reminder(rows, self.now_ms(), done));
                 div()
                     .id(("cal-task", id as usize))
                     .flex()
@@ -2409,8 +2430,27 @@ impl OrbitApp {
                                 .child(name),
                         )
                     })
-                    .when(has_reminder, |row| {
-                        row.child(widgets::icon("icons/bell.svg", 11., p.faint))
+                    .when_some(reminder, |row, reminder| {
+                        let color = if reminder.fired { p.danger } else { p.faint };
+                        row.child(
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(2.))
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(color)
+                                .child(widgets::icon(
+                                    if reminder.fired {
+                                        "icons/bell-ring.svg"
+                                    } else {
+                                        "icons/bell.svg"
+                                    },
+                                    11.,
+                                    color,
+                                ))
+                                .child(reminder.clock),
+                        )
                     })
                     .when_some(time.clone(), |row, time| {
                         row.child(

@@ -423,7 +423,8 @@ impl OrbitApp {
                     let reminder = self
                         .snapshot
                         .as_ref()
-                        .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+                        .and_then(|snapshot| snapshot.task_reminders.get(&id))
+                        .and_then(|rows| crate::logic::display_reminder(rows, now, done));
                     let chips: Vec<(SharedString, Hsla)> = self
                         .snapshot
                         .as_ref()
@@ -615,7 +616,7 @@ impl OrbitApp {
                     );
                     // A2: card meta line (Tauri kanban parity): labels left,
                     // percent/reminder/due right group pinned to bottom-right.
-                    if !chips.is_empty() || percent > 0. || reminder || due.is_some() {
+                    if !chips.is_empty() || percent > 0. || reminder.is_some() || due.is_some() {
                         let mut meta = div()
                             .flex()
                             .items_center()
@@ -653,8 +654,27 @@ impl OrbitApp {
                         if percent > 0. {
                             right = right.child(format!("{:.0}%", percent));
                         }
-                        if reminder {
-                            right = right.child(widgets::icon("icons/bell.svg", 11., p.muted));
+                        if let Some(reminder) = reminder {
+                            let color = if reminder.fired { p.danger } else { p.muted };
+                            right = right.child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .text_size(crate::theme::font(11.))
+                                    .text_color(color)
+                                    .child(widgets::icon(
+                                        if reminder.fired {
+                                            "icons/bell-ring.svg"
+                                        } else {
+                                            "icons/bell.svg"
+                                        },
+                                        11.,
+                                        color,
+                                    ))
+                                    .child(reminder.clock),
+                            );
                         }
                         if let Some(due) = due {
                             let color = if overdue { p.danger } else { p.muted };

@@ -2466,3 +2466,77 @@ fn submenu_placement_flips_and_clamps_to_the_viewport() {
         (311., 8.)
     );
 }
+
+/// Y32-1：行内提醒取「最近未来 / 全部过期取最早」，fired 叠加完成态。
+#[test]
+fn display_reminder_picks_nearest_future_then_earliest_past() {
+    use chrono::{Local, TimeZone};
+    use orbit_core::api::todo_api::ProjectedReminder;
+    use orbit_gpui::logic::{DisplayReminder, display_reminder};
+
+    let at = |hour: u32, minute: u32| {
+        Local
+            .with_ymd_and_hms(2026, 12, 15, hour, minute, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis()
+    };
+    let now = at(10, 0);
+    let rows = vec![
+        ProjectedReminder {
+            id: 1,
+            remind_at: at(9, 0),
+        },
+        ProjectedReminder {
+            id: 2,
+            remind_at: at(11, 30),
+        },
+        ProjectedReminder {
+            id: 3,
+            remind_at: at(18, 0),
+        },
+    ];
+    assert_eq!(
+        display_reminder(&rows, now, false),
+        Some(DisplayReminder {
+            clock: "11:30".into(),
+            fired: false,
+        })
+    );
+    assert_eq!(
+        display_reminder(&rows, now, true),
+        Some(DisplayReminder {
+            clock: "11:30".into(),
+            fired: false,
+        }),
+        "已完成任务也不影响未来提醒的选择"
+    );
+
+    let past = vec![
+        ProjectedReminder {
+            id: 1,
+            remind_at: at(9, 0),
+        },
+        ProjectedReminder {
+            id: 2,
+            remind_at: at(8, 0),
+        },
+    ];
+    assert_eq!(
+        display_reminder(&past, now, false),
+        Some(DisplayReminder {
+            clock: "08:00".into(),
+            fired: true,
+        }),
+        "全部过期取系列最早一条，红色警示"
+    );
+    assert_eq!(
+        display_reminder(&past, now, true),
+        Some(DisplayReminder {
+            clock: "08:00".into(),
+            fired: false,
+        }),
+        "已完成任务的过期提醒不再警示"
+    );
+    assert_eq!(display_reminder(&[], now, false), None);
+}

@@ -481,7 +481,7 @@ impl OrbitApp {
                     &snapshot.projects,
                     &snapshot.labels,
                     &snapshot.task_label_index,
-                    &snapshot.reminder_task_ids,
+                    &snapshot.task_reminders,
                     cx,
                 );
             });

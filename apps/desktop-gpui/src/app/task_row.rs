@@ -38,10 +38,11 @@ impl OrbitApp {
                 )
             })
             .unwrap_or_default();
-        let has_reminder = self
+        let reminder = self
             .snapshot
             .as_ref()
-            .is_some_and(|snapshot| snapshot.reminder_task_ids.contains(&id));
+            .and_then(|snapshot| snapshot.task_reminders.get(&id))
+            .and_then(|rows| logic::display_reminder(rows, now, done));
         let has_relation = self
             .snapshot
             .as_ref()
@@ -236,8 +237,27 @@ impl OrbitApp {
                 if task.repeat_mode > 0 {
                     cell = cell.child(widgets::icon("icons/repeat.svg", 12., p.faint));
                 }
-                if has_reminder {
-                    cell = cell.child(widgets::icon("icons/bell.svg", 12., p.faint));
+                if let Some(reminder) = reminder {
+                    // Tauri ReminderChip：Bell + HH:mm；已到期且未完成 → BellRing 红态。
+                    let color = if reminder.fired { p.danger } else { p.faint };
+                    cell = cell.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(color)
+                            .child(widgets::icon(
+                                if reminder.fired {
+                                    "icons/bell-ring.svg"
+                                } else {
+                                    "icons/bell.svg"
+                                },
+                                12.,
+                                color,
+                            ))
+                            .child(reminder.clock),
+                    );
                 }
                 if has_relation {
                     cell = cell.child(widgets::icon("icons/link.svg", 12., p.faint));

@@ -159,6 +159,9 @@ struct HeaderDrag {
     places: HashMap<Column, f32>,
 }
 
+/// 任务 → 存活提醒（快照投影；行内 chip 用）。
+type ReminderMap = HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>>;
+
 /// 渲染行模型：把任务 + 项目映射预计算成只读展示数据，避免每帧查表/格式化。
 #[derive(Clone)]
 struct TableRow {
@@ -178,8 +181,8 @@ struct TableRow {
     /// 预计时长（"45m" / "2h"）。
     duration_text: Option<SharedString>,
     overdue: bool,
-    /// 有提醒（截止列前置铃铛；Tauri ReminderChip 精简档）。
-    has_reminder: bool,
+    /// 行内提醒（Tauri ReminderChip：HH:mm；已到期未完成红色）。
+    reminder: Option<crate::logic::DisplayReminder>,
     /// 已加入「我的一天」（行尾快捷钮高亮）。
     my_day_today: bool,
 }
@@ -369,7 +372,7 @@ impl TableView {
         projects: Vec<TodoProject>,
         labels: &[TodoLabel],
         task_label_index: &HashMap<i64, Vec<i64>>,
-        reminder_task_ids: &HashSet<i64>,
+        task_reminders: &ReminderMap,
         cx: &mut Context<Self>,
     ) {
         let today_zero = crate::logic::today_zero();
@@ -378,7 +381,7 @@ impl TableView {
             &projects,
             labels,
             task_label_index,
-            reminder_task_ids,
+            task_reminders,
             today_zero,
         ));
         self.sizes = Rc::new(
@@ -406,7 +409,7 @@ impl TableView {
         projects: &[TodoProject],
         labels: &[TodoLabel],
         task_label_index: &HashMap<i64, Vec<i64>>,
-        reminder_task_ids: &HashSet<i64>,
+        task_reminders: &ReminderMap,
         cx: &mut Context<Self>,
     ) {
         if tasks.is_empty() {
@@ -428,7 +431,7 @@ impl TableView {
                     &projects,
                     &labels,
                     task_label_index,
-                    reminder_task_ids,
+                    task_reminders,
                     today_zero,
                     now,
                 );
@@ -495,8 +498,8 @@ impl TableView {
                     } else {
                         measure(text, 12.) + 20.
                     };
-                    if row.has_reminder {
-                        due += 11. + 4.;
+                    if row.reminder.is_some() {
+                        due += 11. + 4. + measure("00:00", 12.) + 4.;
                     }
                     due
                 }
@@ -847,7 +850,7 @@ impl TableView {
         let start_text = row.start_text.clone();
         let duration_text = row.duration_text.clone();
         let overdue = row.overdue;
-        let has_reminder = row.has_reminder;
+        let reminder = row.reminder.clone();
         let my_day_today = row.my_day_today;
         let selected = self.selected.contains(&task_id) || self.cursor == Some(task_id);
         // 多选态：完成钮就地变多选框（Tauri `task-table-view.tsx` 2026-10-29 口径）。
@@ -1132,7 +1135,8 @@ impl TableView {
                         due_text.as_ref(),
                         width,
                         color,
-                        has_reminder,
+                        reminder.as_ref(),
+                        p.danger,
                     )
                 }
                 Column::Start => date_cell(
@@ -1140,7 +1144,8 @@ impl TableView {
                     start_text.as_ref(),
                     width,
                     p.muted,
-                    false,
+                    None,
+                    p.danger,
                 ),
             };
             cells.push(self.shifted_cell(column, cell));
@@ -1941,7 +1946,8 @@ fn date_cell(
     text: Option<&SharedString>,
     width: f32,
     color: Hsla,
-    reminder: bool,
+    reminder: Option<&crate::logic::DisplayReminder>,
+    fired_color: Hsla,
 ) -> Div {
     let mut cell = div()
         .w(px(width))
@@ -1952,8 +1958,24 @@ fn date_cell(
         .gap(px(SPACE_XS))
         .text_size(crate::theme::font(FONT_XS))
         .text_color(color);
-    if reminder {
-        cell = cell.child(widgets::glyph("icons/bell.svg", 11.));
+    if let Some(reminder) = reminder {
+        let reminder_color = if reminder.fired { fired_color } else { color };
+        cell = cell.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .text_color(reminder_color)
+                .child(widgets::glyph(
+                    if reminder.fired {
+                        "icons/bell-ring.svg"
+                    } else {
+                        "icons/bell.svg"
+                    },
+                    11.,
+                ))
+                .child(reminder.clock.clone()),
+        );
     }
     if let Some(text) = text {
         cell = cell.child(widgets::glyph(icon, 11.)).child(text.clone());
@@ -1999,7 +2021,7 @@ fn build_rows(
     projects: &[TodoProject],
     labels: &[TodoLabel],
     task_label_index: &HashMap<i64, Vec<i64>>,
-    reminder_task_ids: &HashSet<i64>,
+    task_reminders: &ReminderMap,
     today_zero: i64,
 ) -> Vec<TableRow> {
     let now = chrono::Local::now().timestamp_millis();
@@ -2013,7 +2035,7 @@ fn build_rows(
                 &projects,
                 &labels,
                 task_label_index,
-                reminder_task_ids,
+                task_reminders,
                 today_zero,
                 now,
             )
@@ -2027,7 +2049,7 @@ fn build_row(
     projects: &HashMap<i64, (SharedString, Hsla)>,
     labels: &HashMap<i64, (SharedString, Hsla)>,
     task_label_index: &HashMap<i64, Vec<i64>>,
-    reminder_task_ids: &HashSet<i64>,
+    task_reminders: &ReminderMap,
     today_zero: i64,
     now: i64,
 ) -> TableRow {
@@ -2056,7 +2078,9 @@ fn build_row(
             .filter(|minutes| *minutes > 0)
             .map(|minutes| SharedString::from(crate::logic::format_minutes_short(minutes))),
         overdue: !done && task.due_date.is_some_and(|due| due < now),
-        has_reminder: reminder_task_ids.contains(&task.id),
+        reminder: task_reminders
+            .get(&task.id)
+            .and_then(|rows| crate::logic::display_reminder(rows, now, done)),
         my_day_today: task
             .my_day_date
             .is_some_and(|day| crate::date_utils::start_of_day(day) == today_zero),

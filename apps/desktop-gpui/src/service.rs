@@ -202,6 +202,9 @@ pub struct Snapshot {
     /// 任务 → 全部标签 id（保存筛选器 label_ids 维度用；看板主标签另见
     /// `task_primary_label`）。
     pub task_label_index: std::collections::HashMap<i64, Vec<i64>>,
+    /// 任务 → 存活提醒（按 remind_at 升序；行内展示取「最近未来/最早过期」）。
+    pub task_reminders:
+        std::collections::HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>>,
     /// 有提醒 / 有附件 / 有未完成子任务的任务 id 集（筛选器存在性维度）。
     pub reminder_task_ids: std::collections::HashSet<i64>,
     pub attachment_task_ids: std::collections::HashSet<i64>,
@@ -470,9 +473,17 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         })
         .unwrap_or_default();
     let saved_filters = saved_filters.unwrap_or_default();
-    let reminder_task_ids = reminder_rows
-        .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
+    let task_reminders: std::collections::HashMap<
+        i64,
+        Vec<orbit_core::api::todo_api::ProjectedReminder>,
+    > = reminder_rows
+        .map(|rows| {
+            rows.into_iter()
+                .map(|group| (group.task_id, group.reminders))
+                .collect()
+        })
         .unwrap_or_default();
+    let reminder_task_ids = task_reminders.keys().copied().collect();
     let attachment_task_ids = attachment_rows
         .map(|rows| rows.into_iter().map(|row| row.task_id).collect())
         .unwrap_or_default();
@@ -520,6 +531,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         templates,
         saved_filters,
         task_label_index,
+        task_reminders,
         reminder_task_ids,
         attachment_task_ids,
         open_subtask_task_ids,

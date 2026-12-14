@@ -5,6 +5,7 @@
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use orbit_core::api::holiday_api::HolidayProgress;
+use orbit_core::api::todo_api::ProjectedReminder;
 use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
 use std::collections::HashSet;
 
@@ -12,6 +13,40 @@ use crate::service::local_today_zero;
 use crate::state::{Prefs, QuickView, Selection, SortDir, SortKey};
 
 pub const DAY_MS: i64 = 86_400_000;
+
+/// 行内提醒展示（Tauri `reminder-meta.ts` 同口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayReminder {
+    /// 本地 `HH:mm`。
+    pub clock: String,
+    /// 已到期且任务未完成（红色警示态；完成/未来恒 false）。
+    pub fired: bool,
+}
+
+/// 多条提醒里挑一条展示：有未来 → 最近的未来一条；全部过期 → 最早一条
+/// （系列首响，展示「错过了什么」而非最后一响）；fired 叠加任务完成态。
+///
+/// 入参 `rows` 必须已过滤软删（core 投影的 SQL 保证）；空集返回 None。
+pub fn display_reminder(
+    rows: &[ProjectedReminder],
+    now_ms: i64,
+    task_done: bool,
+) -> Option<DisplayReminder> {
+    let future = rows
+        .iter()
+        .filter(|row| row.remind_at > now_ms)
+        .min_by_key(|row| row.remind_at);
+    let pick = future.or_else(|| rows.iter().min_by_key(|row| row.remind_at))?;
+    let clock = Local
+        .timestamp_millis_opt(pick.remind_at)
+        .single()
+        .map(|at| at.format("%H:%M").to_string())
+        .unwrap_or_else(|| "--:--".to_string());
+    Some(DisplayReminder {
+        clock,
+        fired: !task_done && pick.remind_at <= now_ms,
+    })
+}
 
 /// 多选状态筛选：在掩码上翻转一档（0 待处理 / 1 进行中 / 2 已完成）。
 ///
