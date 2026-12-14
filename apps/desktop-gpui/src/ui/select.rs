@@ -317,7 +317,9 @@ impl SelectHost {
             );
         }
         let width = width.min(f32::from(viewport.width) - 2. * MARGIN);
-        let wanted = options.len() as f32 * ITEM + 2. * PAD;
+        // 卡高 = 行数×行高 + 列表内边距(4×2) + 卡面 1px 上下边框（Argus
+        // widgets.rs:1675 `n*ITEM + 10`）。少算边框会把末项底部裁掉 2px。
+        let wanted = options.len() as f32 * ITEM + 2. * PAD + 2.;
         let below = f32::from(viewport.height - anchor.bottom()) - GAP - MARGIN;
         let above = f32::from(anchor.top()) - GAP - MARGIN;
         let up = below < wanted && above > below;
