@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
@@ -266,39 +267,77 @@ fun SettingsScreen(state: OrbitAppState) {
                             subtitle = "内置 2025–2026，可联网更新",
                             onClick = {
                                 overlay.show {
-                                    OrbitSheet(title = "节假日数据", onDismiss = overlay::dismiss) {
+                                    OrbitSheet(title = "节假日数据", subtitle = "自动更新与按年缓存", onDismiss = overlay::dismiss) {
                                         val years = state.repo.holidayYears()
+                                        val today = cn.wait.orbit.cmp.core.time.todayLocal()
+                                        var updating by remember { mutableStateOf<Int?>(null) }
+                                        fun updateYear(year: Int) {
+                                            if (updating != null) return
+                                            updating = year
+                                            scope.launch {
+                                                val outcome = withContext(Dispatchers.Default) {
+                                                    runCatching { holidayService.fetchYear(year) }
+                                                }
+                                                updating = null
+                                                outcome.onSuccess {
+                                                    state.repo.saveHolidays(it)
+                                                    state.showToast("已更新 $year 年节假日 ${it.size} 天")
+                                                }.onFailure {
+                                                    state.showToast("更新失败：${it.message}")
+                                                }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("每月自动更新", color = colors.bodyText, fontSize = 13.sp)
+                                                Text(
+                                                    "打开日历时自动补当前年与次年；关闭后仅手动更新",
+                                                    color = colors.secondaryText,
+                                                    fontSize = 10.sp,
+                                                )
+                                            }
+                                            top.yukonga.miuix.kmp.basic.Switch(
+                                                checked = state.repo.settings.holidayAutoEnabled,
+                                                onCheckedChange = { value ->
+                                                    state.repo.updateSettings { it.copy(holidayAutoEnabled = value) }
+                                                    state.showToast(if (value) "已开启每月自动更新" else "已关闭每月自动更新")
+                                                },
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
                                         Text(
-                                            "已缓存年份：" + years.joinToString(" / "),
+                                            if (years.isEmpty()) "暂无缓存" else
+                                                "已缓存 ${years.size} 年：" + years.sorted().joinToString(" / "),
                                             color = colors.secondaryText,
                                             fontSize = 12.sp,
                                         )
                                         Spacer(Modifier.height(8.dp))
-                                        val current = cn.wait.orbit.cmp.core.time.todayLocal().year
-                                        (current..current + 1).forEach { year ->
-                                            OrbitActionRow(
-                                                icon = OrbitIconName.calendarCheck,
-                                                title = "更新 $year 年",
-                                                subtitle = if (year in years) "已缓存，可覆盖更新" else "尚未缓存",
-                                                onClick = {
-                                                    overlay.dismiss()
-                                                    scope.launch {
-                                                        val outcome = withContext(Dispatchers.Default) {
-                                                            runCatching { holidayService.fetchYear(year) }
-                                                        }
-                                                        outcome.onSuccess {
-                                                            state.repo.saveHolidays(it)
-                                                            state.showToast("已更新 $year 年节假日 ${it.size} 天")
-                                                        }.onFailure {
-                                                            state.showToast("更新失败：${it.message}")
-                                                        }
-                                                    }
-                                                },
-                                                trailing = null,
-                                            )
+                                        cn.wait.orbit.cmp.ui.components.OrbitTonalButton(
+                                            if (updating == today.year || updating == today.year + 1) "更新中…" else "更新 ${today.year} 与 ${today.year + 1} 年",
+                                            onClick = {
+                                                updateYear(if (today.month.number == 12) today.year + 1 else today.year)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = updating == null,
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        Text("按年份补更（2013 – ${today.year + 1}）", color = colors.bodyText, fontSize = 12.sp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            (2013..today.year + 1).forEach { year ->
+                                                OrbitChip(
+                                                    if (updating == year) "$year…" else "$year",
+                                                    year in years,
+                                                    onClick = { updateYear(year) },
+                                                )
+                                            }
                                         }
+                                        Spacer(Modifier.height(10.dp))
                                         Text(
-                                            "数据源：NateScarlet/holiday-cn（国务院公告整理）",
+                                            "数据源：NateScarlet/holiday-cn（国务院公告整理）；缓存只存本机，不进云同步。",
                                             color = colors.deactivatedText,
                                             fontSize = 10.sp,
                                         )

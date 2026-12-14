@@ -50,6 +50,18 @@ class LunarAndHolidayTest {
     }
 
     @Test
+    fun holidayAutoUpdateFlagPersists() {
+        val repo = emptyRepo()
+        assertTrue(repo.settings.holidayAutoEnabled)
+        repo.updateSettings { it.copy(holidayAutoEnabled = false) }
+        assertEquals(false, repo.settings.holidayAutoEnabled)
+        repo.saveHolidays(
+            listOf(cn.wait.orbit.cmp.data.model.HolidayEntry("2027-01-01", "元旦", true)),
+        )
+        assertEquals(listOf(2027), repo.holidayYears())
+    }
+
+    @Test
     fun embeddedHolidaysCover2026() {
         val jan1 = HolidayData.days.firstOrNull { it.date == "2026-01-01" }
         assertNotNull(jan1)
