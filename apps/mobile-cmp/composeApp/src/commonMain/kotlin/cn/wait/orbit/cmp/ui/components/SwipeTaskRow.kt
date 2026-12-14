@@ -50,6 +50,10 @@ fun SwipeTaskRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     rowBackground: Color = OrbitTheme.colors.background,
+    startLabel: String = "完成",
+    startIcon: OrbitIconName = OrbitIconName.check,
+    endLabel: String = "删除",
+    endIcon: OrbitIconName = OrbitIconName.trash2,
     content: @Composable () -> Unit,
 ) {
     val colors = OrbitTheme.colors
@@ -83,8 +87,8 @@ fun SwipeTaskRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.check, colors.onAccent, size = 18.dp)
-                        Text("完成", color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+                        OrbitIcon(startIcon, colors.onAccent, size = 18.dp)
+                        Text(startLabel, color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }
@@ -98,8 +102,8 @@ fun SwipeTaskRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.trash2, colors.onAccent, size = 18.dp)
-                        Text("删除", color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+                        OrbitIcon(endIcon, colors.onAccent, size = 18.dp)
+                        Text(endLabel, color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -169,6 +170,19 @@ fun TrashScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val tasks = state.repo.trashTasks
     val retention = state.repo.settings.trashRetentionDays
+
+    fun purge(task: cn.wait.orbit.cmp.data.model.Task) {
+        cn.wait.orbit.cmp.ui.sheets.showConfirm(
+            overlay,
+            "彻底删除",
+            "「${task.title}」将被永久删除，无法恢复。",
+            "删除",
+            true,
+        ) {
+            state.undoable("已彻底删除") { state.repo.purgeTask(task.id) }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "回收站",
@@ -204,53 +218,56 @@ fun TrashScreen(state: OrbitAppState) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(tasks, key = { it.id }) { task ->
-                    OrbitCardBox(padding = PaddingValues(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(task.title, color = colors.bodyText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                val deleted = task.deletedAt?.let { dateFromEpochDay(it) }
-                                val remain = retention - (todayLocal().epochDay() - (task.deletedAt ?: todayLocal().epochDay()))
+                    // 右滑恢复（蓝）/ 左滑彻底删除（红，二次确认），与待办列表同手势语言。
+                    cn.wait.orbit.cmp.ui.components.SwipeTaskRow(
+                        onComplete = {
+                            state.undoable("已恢复任务") { state.repo.restoreTask(task.id) }
+                        },
+                        onDelete = { purge(task) },
+                        rowBackground = colors.surface,
+                        startLabel = "恢复",
+                        startIcon = OrbitIconName.folderOpen,
+                        endLabel = "彻底删除",
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp)),
+                    ) {
+                        OrbitCardBox(padding = PaddingValues(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(task.title, color = colors.bodyText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val deleted = task.deletedAt?.let { dateFromEpochDay(it) }
+                                    val remain = retention - (todayLocal().epochDay() - (task.deletedAt ?: todayLocal().epochDay()))
+                                    Text(
+                                        "删除于 ${deleted?.month?.number ?: ""}月${deleted?.day ?: ""}日 · " +
+                                            if (retention <= 0) "永久保留" else "剩余 $remain 天",
+                                        color = colors.secondaryText,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "删除于 ${deleted?.month?.number ?: ""}月${deleted?.day ?: ""}日 · " +
-                                        if (retention <= 0) "永久保留" else "剩余 $remain 天",
-                                    color = colors.secondaryText,
-                                    fontSize = 11.sp,
+                                    "恢复",
+                                    color = colors.accent,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.accent.copy(alpha = 0.10f))
+                                        .clickable {
+                                            state.undoable("已恢复任务") { state.repo.restoreTask(task.id) }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "删除",
+                                    color = colors.destructive,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.destructive.copy(alpha = 0.08f))
+                                        .clickable { purge(task) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "恢复",
-                                color = colors.accent,
-                                fontSize = 13.sp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.accent.copy(alpha = 0.10f))
-                                    .clickable {
-                                        state.undoable("已恢复任务") { state.repo.restoreTask(task.id) }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "删除",
-                                color = colors.destructive,
-                                fontSize = 13.sp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.destructive.copy(alpha = 0.08f))
-                                    .clickable {
-                                        cn.wait.orbit.cmp.ui.sheets.showConfirm(
-                                            overlay,
-                                            "彻底删除",
-                                            "「${task.title}」将被永久删除，无法恢复。",
-                                            "删除",
-                                            true,
-                                        ) {
-                                            state.undoable("已彻底删除") { state.repo.purgeTask(task.id) }
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
                         }
                     }
                 }
