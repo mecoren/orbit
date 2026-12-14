@@ -33,6 +33,11 @@ object TaskBridgeMapper {
         fun msToEpochDay(ms: Long?): Int? = ms?.let {
             Instant.fromEpochMilliseconds(it).toLocalDateTime(timeZone).date.toEpochDays().toInt()
         }
+        // 整日零点无时刻语义（Flutter 日期选择写午夜毫秒），映射为 null。
+        fun msToMinuteOfDay(ms: Long?): Int? = ms?.let {
+            val dt = Instant.fromEpochMilliseconds(it).toLocalDateTime(timeZone)
+            (dt.hour * 60 + dt.minute).takeIf { minute -> minute != 0 }
+        }
 
         val status = when (raw.getValue("status").jsonPrimitive.content.lowercase()) {
             "done" -> TaskStatus.DONE
@@ -51,6 +56,7 @@ object TaskBridgeMapper {
             dueDate = msToEpochDay(optLong("due_date")),
             dueTime = null,
             startDate = msToEpochDay(optLong("start_date")),
+            startTime = msToMinuteOfDay(optLong("start_date")),
             repeatDays = optInt("repeat_after") ?: 0,
             repeatWeekdays = optInt("repeat_weekdays") ?: 0,
             repeatFromDone = (optInt("repeat_from_done") ?: 0) != 0,

@@ -149,6 +149,8 @@ data class Task(
     val dueDate: Int? = null,
     val dueTime: Int? = null,
     val startDate: Int? = null,
+    /** 开始时刻（当日分钟数，0..1439；null = 只有日期，对齐 Flutter start_date 的整日语义）。 */
+    val startTime: Int? = null,
     val repeatDays: Int = 0,
     val repeatWeekdays: Int = 0,
     val repeatFromDone: Boolean = false,
@@ -332,6 +334,8 @@ data class AppSettings(
     val quickActionsHidden: List<String> = listOf("IMAGE", "TEMPLATE", "FULLSCREEN"),
     /** 项目默认视图档（projectId → TaskViewMode.name；缺失回落全局档）。 */
     val projectViewModes: Map<Long, String> = emptyMap(),
+    /** 日排程作息偏好（本机偏好，不参与云同步合并）。 */
+    val dayPlanPrefs: DayPlanPrefs = DayPlanPrefs(),
 )
 
 /**

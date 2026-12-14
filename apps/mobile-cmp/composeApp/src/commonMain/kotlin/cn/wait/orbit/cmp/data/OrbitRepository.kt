@@ -10,11 +10,13 @@ import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
 import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.model.Activity
 import cn.wait.orbit.cmp.data.model.AppSettings
 import cn.wait.orbit.cmp.data.model.Comment
+import cn.wait.orbit.cmp.data.model.DayPlanPrefs
 import cn.wait.orbit.cmp.data.model.Label
 import cn.wait.orbit.cmp.data.model.MasterAuth
 import cn.wait.orbit.cmp.data.model.OrbitData
@@ -31,6 +33,7 @@ import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.datetime.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -914,6 +917,114 @@ class OrbitRepository(
             } else {
                 settings.copy(projectViewModes = settings.projectViewModes - projectId)
             }
+        }
+    }
+
+    // ── 日排程（F3 / ADR 0013） ─────────────────────────────
+
+    fun dayPlanPrefs(): DayPlanPrefs = settings.dayPlanPrefs
+
+    /** 保存作息偏好：先钳制再落库，返回存后生效值（UI 以此回显）。 */
+    fun setDayPlanPrefs(input: DayPlanPrefs): DayPlanPrefs {
+        val effective = input.sanitized()
+        updateSettings { it.copy(dayPlanPrefs = effective) }
+        return effective
+    }
+
+    /**
+     * 只读预览：把候选任务投影到分钟域后交给 [planDaySlots]。
+     *
+     * 候选四类（对齐 core `plan_day`）：今日到期 / 逾期 / 我的一天（今天）/
+     * 未排期且带时长，均须未完成未软删。`now` 仅供测试注入；
+     * 生产按本地时区当前时刻取「今天零点 + 当日分钟」。
+     */
+    fun dayPlanPreview(
+        prefs: DayPlanPrefs = dayPlanPrefs(),
+        now: LocalDateTime = nowLocalDateTime(),
+    ): DayPlan {
+        val today = now.date.epochDay()
+        val nowMinute = now.hour * 60 + now.minute
+        val tasks = buildList {
+            for (task in activeTasks) {
+                if (task.done) continue
+                val due = task.dueDate
+                val overdue = due != null && due < today
+                if (overdue && !prefs.includeOverdue) continue
+                val dueToday = due == today
+                val myDayToday = task.myDayDate == today
+                val undatedWithDuration = due == null && task.durationMinutes != null
+                if (!dueToday && !overdue && !myDayToday && !undatedWithDuration) continue
+                add(
+                    PlannerTask(
+                        id = task.id,
+                        title = task.title,
+                        priority = task.priority,
+                        dueMinute = due?.let { (it - today) * DayPlanPrefs.MINUTES_PER_DAY + (task.dueTime ?: 0) },
+                        isMyDay = myDayToday,
+                        durationMinutes = task.durationMinutes,
+                    ),
+                )
+            }
+        }
+        val (slots, unscheduled) = planDaySlots(tasks, prefs, nowMinute)
+        val loadMinutes = tasks.sumOf { task ->
+            task.durationMinutes?.takeIf { it > 0 } ?: prefs.defaultTaskMinutes
+        }
+        val capacityMinutes = dayPlanCapacityMinutes(prefs, nowMinute)
+        return DayPlan(
+            dayEpochDay = today,
+            slots = slots,
+            unscheduled = unscheduled,
+            capacityMinutes = capacityMinutes,
+            loadMinutes = loadMinutes,
+            overloaded = loadMinutes > capacityMinutes,
+        )
+    }
+
+    /**
+     * 应用勾选槽位：单次 mutation 写 `myDayDate` + `startDate` + `startTime`，
+     * **不改 dueDate**；prev 值随结果返回供撤销。
+     */
+    fun applyDayPlan(plan: DayPlan, taskIds: Set<Long>): ApplyResult {
+        val picked = plan.slots.filter { it.taskId in taskIds }
+        if (picked.isEmpty()) return ApplyResult(emptyList())
+        val byId = picked.associateBy { it.taskId }
+        val applied = picked.mapNotNull { slot ->
+            task(slot.taskId)?.let {
+                AppliedRow(it.id, it.startDate, it.startTime, it.myDayDate)
+            }
+        }
+        if (applied.isEmpty()) return ApplyResult(emptyList())
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { t ->
+                val slot = byId[t.id] ?: return@map t
+                t.copy(
+                    myDayDate = plan.dayEpochDay,
+                    startDate = plan.dayEpochDay,
+                    startTime = slot.startMinute,
+                    updatedAt = today,
+                )
+            })
+        }
+        return ApplyResult(applied)
+    }
+
+    /** 撤销应用：把 prev 快照一次写回（列表结构共享，成本极低）。 */
+    fun undoDayPlan(applied: List<AppliedRow>) {
+        if (applied.isEmpty()) return
+        val byId = applied.associateBy { it.taskId }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { t ->
+                val prev = byId[t.id] ?: return@map t
+                t.copy(
+                    startDate = prev.prevStartDate,
+                    startTime = prev.prevStartTime,
+                    myDayDate = prev.prevMyDayDate,
+                    updatedAt = today,
+                )
+            })
         }
     }
 

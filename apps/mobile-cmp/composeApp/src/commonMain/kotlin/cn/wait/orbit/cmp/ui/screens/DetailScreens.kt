@@ -43,6 +43,7 @@ import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.dueDateText
+import cn.wait.orbit.cmp.core.time.formatMinutes
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -177,11 +178,21 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         valueColor = if (!task.done && task.dueDate != null && task.dueDate < todayLocal().epochDay()) colors.destructive else null,
                     )
                     OrbitDivider(Modifier.padding(start = 44.dp))
-                    OrbitInfoRow(OrbitIconName.clock, "开始日期", task.startDate?.let { dateFromEpochDay(it).monthDayText() }, onClick = {
-                        showDatePicker(overlay, task.startDate, null) { day, _ ->
-                            state.repo.updateTask(taskId) { it.copy(startDate = day) }
-                        }
-                    })
+                    OrbitInfoRow(
+                        OrbitIconName.clock,
+                        "开始日期",
+                        task.startDate?.let { day ->
+                            dateFromEpochDay(day).monthDayText() +
+                                (task.startTime?.let { " ${formatMinutes(it)}" } ?: "")
+                        },
+                        onClick = {
+                            showDatePicker(overlay, task.startDate, null) { day, _ ->
+                                state.repo.updateTask(taskId) {
+                                    it.copy(startDate = day, startTime = if (day == null) null else it.startTime)
+                                }
+                            }
+                        },
+                    )
                     OrbitDivider(Modifier.padding(start = 44.dp))
                     OrbitInfoRow(OrbitIconName.barChart3, "预计时长", task.durationMinutes?.let { m -> if (m >= 60) "${m / 60} 小时" + if (m % 60 > 0) "${m % 60} 分钟" else "" else "$m 分钟" }, onClick = {
                         val presets = listOf<Int?>(null, 15, 30, 60, 120)

@@ -558,6 +558,14 @@ private fun showListMenu(
             )
             OrbitActionRow(
                 icon = OrbitIconName.calendarCheck,
+                title = "规划今天",
+                onClick = {
+                    overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
+                },
+                trailing = null,
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.calendarCheck,
                 title = "周回顾",
                 onClick = {
                     overlay.show { cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet(state, overlay) }

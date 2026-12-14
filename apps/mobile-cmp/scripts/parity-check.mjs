@@ -33,6 +33,7 @@ const screens = {
   '关于/更新日志/开源': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/AboutScreens.kt',
   '诊断/存储清理': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/OpsScreens.kt',
   '快速添加': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt',
+  '规划今天/排程作息': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/PlanDaySheet.kt',
   '快速操作模型': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/QuickActions.kt',
   '加密全量备份': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/FullBackupService.kt',
   '小组件端口': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/WidgetPlatform.kt',
@@ -48,6 +49,7 @@ const infrastructure = {
   '平台文件 IO': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/io/PlatformFileIO.kt',
   '提醒调度': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/platform/ReminderPlatform.kt',
   'WebDAV 同步': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CloudSyncService.kt',
+  '日排程算法': 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/DayPlanner.kt',
 };
 for (const [name, path] of Object.entries(infrastructure)) {
   check(`基础设施：${name}`, existsSync(join(appRoot, path)), path);
@@ -108,6 +110,20 @@ check('项目编辑含默认视图选择', projectEdit.includes('默认视图'))
 const settingsScreenSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
 check('设置含桌面小组件卡', settingsScreenSource.includes('桌面小组件') && settingsScreenSource.includes('刷新小组件'));
 check('关于页含检查更新', settingsScreenSource.includes('检查更新') && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/UpdateService.kt')));
+
+// 规划今天 / 排程作息（第八轮硬约束，F3 / ADR 0013）
+const planSheet = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/PlanDaySheet.kt');
+for (const label of ['规划今天', '排程作息', '应用到', '已逾期', '未排入', '保存作息']) {
+  check(`日排程 UI：${label}`, planSheet.includes(label));
+}
+check('日排程纯函数与容量', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/DayPlanner.kt').includes('fun planDaySlots') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/DayPlanner.kt').includes('fun dayPlanCapacityMinutes'));
+check('日排程预览/应用/撤销', repoSource.includes('fun dayPlanPreview') && repoSource.includes('fun applyDayPlan') && repoSource.includes('fun undoDayPlan'));
+check('作息偏好本机持久化', repoSource.includes('fun dayPlanPrefs') && repoSource.includes('fun setDayPlanPrefs'));
+check('开始时刻字段', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val startTime: Int?'));
+const todayScreen = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TodayScreen.kt');
+const taskListScreen = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+check('规划今天入口（今天/列表）', todayScreen.includes('"规划今天"') && taskListScreen.includes('"规划今天"'));
+check('日排程单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DayPlannerTest.kt')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
