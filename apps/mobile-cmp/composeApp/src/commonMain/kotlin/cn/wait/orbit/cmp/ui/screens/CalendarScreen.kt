@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -25,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +69,7 @@ import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 
 private enum class CalendarViewMode(val label: String) {
@@ -540,39 +544,65 @@ private fun WeekStrip(
     }
 }
 
-/** 年视图：12 个迷你月历，点月回到日历并定位该月。 */
+private const val YEAR_MIN = 1901
+private const val YEAR_MAX = 2100
+
+/**
+ * 年视图：左右滑动翻年（1901–2100），12 个迷你月历 3 列。
+ *
+ * 标记口径对齐 Flutter：今天 = 强调色圆角实心 + 白字；春节（正月初一）红杠；
+ * 农历每月初一蓝杠；周末数字走强调色。点任意日期回月历并定位到该日。
+ */
 @Composable
 fun YearOverviewScreen(state: OrbitAppState, year: Int) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
+    val safeYear = year.coerceIn(YEAR_MIN, YEAR_MAX)
+    val pager = rememberPagerState(initialPage = safeYear - YEAR_MIN) { YEAR_MAX - YEAR_MIN + 1 }
+    val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
-            title = "$year 年",
-            subtitle = "全年完成 ${state.repo.activeTasks.count { it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year }} 项",
+            title = "年视图",
+            subtitle = "左右滑动翻年 · 点击日期回到月历",
             onBack = { state.back() },
+            actions = {
+                OrbitIconButton(OrbitIconName.chevronLeft, "上一年", onClick = {
+                    scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+                })
+                OrbitIconButton(OrbitIconName.chevronRight, "下一年", onClick = {
+                    scope.launch {
+                        pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(YEAR_MAX - YEAR_MIN))
+                    }
+                })
+                OrbitIconButton(OrbitIconName.calendarCheck, "回到今年", onClick = {
+                    scope.launch {
+                        pager.animateScrollToPage(today.year.coerceIn(YEAR_MIN, YEAR_MAX) - YEAR_MIN)
+                    }
+                })
+            },
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items((1..12).toList(), key = { it }) { month ->
-                OrbitCardBox(
-                    padding = PaddingValues(12.dp),
-                    onClick = {
-                        state.calendarYear = year
-                        state.calendarMonth = month
-                        state.back()
-                    },
-                ) {
-                    Text(
-                        "$month 月",
-                        color = colors.titleText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
-                    MiniMonthGrid(year, month)
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+            val shownYear = YEAR_MIN + page
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                item(key = "year-head") { YearHead(state, shownYear) }
+                items((0 until 4).toList(), key = { it }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0 until 3) {
+                            val month = row * 3 + col + 1
+                            Box(Modifier.weight(1f)) {
+                                MiniMonth(shownYear, month) { day ->
+                                    state.calendarYear = shownYear
+                                    state.calendarMonth = month
+                                    state.calendarSelectedDay = LocalDate(shownYear, month, day).epochDay()
+                                    state.back()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -580,31 +610,106 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
 }
 
 @Composable
-private fun MiniMonthGrid(year: Int, month: Int) {
+private fun YearHead(state: OrbitAppState, year: Int) {
+    val colors = OrbitTheme.colors
+    val done = state.repo.activeTasks.count {
+        it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year
+    }
+    Row(verticalAlignment = Alignment.Top) {
+        Text(
+            "$year",
+            color = colors.titleText,
+            fontSize = 44.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.padding(top = 10.dp)) {
+            LegendLine(colors.destructive, cn.wait.orbit.cmp.core.lunar.LunarCalendar.lunarYearLabel(year))
+            Spacer(Modifier.height(6.dp))
+            LegendLine(colors.accent, "农历初一")
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "全年完成 $done 项",
+            color = colors.secondaryText,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun LegendLine(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(16.dp).height(2.dp).background(color, RoundedCornerShape(1.dp)))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MiniMonth(year: Int, month: Int, onPick: (Int) -> Unit) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
     val offset = cn.wait.orbit.cmp.core.time.firstDayOffsetOfMonth(year, month)
     val days = cn.wait.orbit.cmp.core.time.daysInMonth(year, month)
+    val isCurrentMonth = today.year == year && today.month.number == month
     Column {
+        Text(
+            "$month 月",
+            color = if (isCurrentMonth) colors.accent else colors.titleText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.clickable { onPick(1) }.padding(vertical = 2.dp),
+        )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Text(label, color = colors.deactivatedText, fontSize = 8.sp)
+                }
+            }
+        }
         for (row in 0 until 6) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 for (col in 0 until 7) {
                     val day = row * 7 + col - offset + 1
-                    Box(modifier = Modifier.weight(1f).padding(vertical = 1.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         if (day in 1..days) {
-                            val isToday = today.year == year && today.month.number == month && today.day == day
+                            val date = LocalDate(year, month, day)
+                            val isToday = date == today
+                            val isWeekend = col >= 5
+                            val lunar = cn.wait.orbit.cmp.core.lunar.LunarCalendar.info(date)
+                            val mark = lunar?.takeIf { it.day == 1 && !it.isLeap }?.let {
+                                if (it.month == 1) colors.destructive else colors.accent
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isToday) colors.accent else androidx.compose.ui.graphics.Color.Transparent),
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isToday) colors.accent else Color.Transparent)
+                                    .clickable { onPick(day) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     "$day",
-                                    color = if (isToday) androidx.compose.ui.graphics.Color.White else colors.secondaryText,
+                                    color = when {
+                                        isToday -> colors.onAccent
+                                        isWeekend -> colors.accent
+                                        else -> colors.secondaryText
+                                    },
                                     fontSize = 9.sp,
+                                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
                                 )
+                                if (mark != null) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 1.dp)
+                                            .width(10.dp)
+                                            .height(2.dp)
+                                            .background(mark, RoundedCornerShape(1.dp)),
+                                    )
+                                }
                             }
                         } else {
                             Box(Modifier.size(18.dp))

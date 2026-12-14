@@ -43,6 +43,13 @@ class LunarAndHolidayTest {
     }
 
     @Test
+    fun lunarYearLabelFollowsGanzhiAndZodiac() {
+        assertEquals("甲辰龙年", LunarCalendar.lunarYearLabel(2024))
+        assertEquals("丙午马年", LunarCalendar.lunarYearLabel(2026))
+        assertEquals("庚子鼠年", LunarCalendar.lunarYearLabel(2020))
+    }
+
+    @Test
     fun embeddedHolidaysCover2026() {
         val jan1 = HolidayData.days.firstOrNull { it.date == "2026-01-01" }
         assertNotNull(jan1)

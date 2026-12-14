@@ -38,7 +38,7 @@ object LunarCalendar {
         return result
     }
 
-    /** 日历副标题：节气优先，其次初一显示月名，其余显示日名。 */
+    /** 农历副标签：节气优先，其次初一显示月名，其余显示日名。 */
     fun label(date: LocalDate): String? = info(date)?.let { lunar ->
         lunar.solarTerm ?: if (lunar.day == 1) {
             (if (lunar.isLeap) "闰" else "") + lunar.monthName
@@ -46,6 +46,20 @@ object LunarCalendar {
             lunar.dayName
         }
     }
+
+    /**
+     * 干支生肖年标签（如「丙午马年」），对齐 Flutter `ChineseAlmanac.lunarYearLabel`。
+     *
+     * 以公历年为基准（春节前仍显示该公历年干支，与年视图口径一致）。
+     */
+    fun lunarYearLabel(year: Int): String {
+        val idx = year - 4
+        return GAN[idx.mod(10)] + ZHI[idx.mod(12)] + ZODIAC[idx.mod(12)] + "年"
+    }
+
+    private val GAN = listOf("甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸")
+    private val ZHI = listOf("子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥")
+    private val ZODIAC = listOf("鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪")
 
     private fun compute(date: LocalDate): LunarDate? {
         if (date.year !in 1900..2100) return null
