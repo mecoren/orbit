@@ -146,4 +146,4 @@ node scripts/parity-check.mjs          # 功能面静态对标
 > 同时对齐 Android Manifest 恢复动作、扩展静态审计并把 iOS/多平台桌面产物接入发版链。
 > desktopTest 178/178（连跑两遍）、Debug/Release APK、parity/style/version/release-log 门禁全绿。
 > 剩余为日历月交互、时间轴细节、项目树、模板编辑、同步/备份高级设置、节假日管理、
-> 回收站档位、导出/图片/完整表单、年视图与 iOS 平台能力，逐条见 `docs/PARITY.md` §二。
+> 图片管理、完整表单、年视图与 iOS 平台能力，逐条见 `docs/PARITY.md` §二。
