@@ -498,7 +498,37 @@ fun BackupScreen(state: OrbitAppState) {
                 val syncConfig = state.repo.settings.syncConfig
                 var busy by remember { mutableStateOf(false) }
                 var localRefresh by remember { mutableStateOf(0) }
+                var cloudFiles by remember { mutableStateOf<List<cn.wait.orbit.cmp.data.CloudBackupEntry>?>(null) }
                 val localFiles = remember(localRefresh) { full.listLocal() }
+                fun restoreCloudEntry(entry: cn.wait.orbit.cmp.data.CloudBackupEntry) {
+                    if (busy) return
+                    busy = true
+                    scope.launch {
+                        val outcome = withContext(Dispatchers.Default) {
+                            runCatching { full.downloadCloud(syncConfig, entry) }
+                        }
+                        busy = false
+                        outcome.onSuccess { payload ->
+                            val preview = runCatching { full.peek(payload) }.getOrElse {
+                                state.showToast(it.message ?: "备份无法读取")
+                                return@onSuccess
+                            }
+                            showConfirm(
+                                overlay,
+                                "从云端恢复加密备份",
+                                "备份时间 ${cn.wait.orbit.cmp.core.time.formatReminderAt(preview.createdAt)}" +
+                                    " · 任务 ${preview.tasks} · 项目 ${preview.projects} · 标签 ${preview.labels}。" +
+                                    "\n恢复会覆盖当前全部本机数据且不可撤销。",
+                                "覆盖恢复",
+                                true,
+                            ) {
+                                runCatching { full.restore(payload) }
+                                    .onSuccess { state.showToast("已从云端备份恢复 $it 项任务") }
+                                    .onFailure { state.showToast("恢复失败：${it.message}") }
+                            }
+                        }.onFailure { state.showToast(it.message ?: "云端恢复失败") }
+                    }
+                }
                 fun runCloud(action: suspend () -> String) {
                     if (busy) return
                     busy = true
@@ -555,43 +585,45 @@ fun BackupScreen(state: OrbitAppState) {
                             enabled = unlocked && !busy && syncConfig.serverUrl.isNotBlank(),
                         )
                         OrbitTonalButton(
-                            if (busy) "处理中…" else "从云端恢复（最近一份）",
+                            if (busy) "处理中…" else "云端备份列表（选择恢复）",
                             onClick = {
                                 if (busy) return@OrbitTonalButton
                                 busy = true
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.Default) {
-                                        runCatching {
-                                            val entry = full.listCloud(syncConfig).firstOrNull()
-                                                ?: error("云端还没有备份")
-                                            full.downloadCloud(syncConfig, entry)
-                                        }
+                                        runCatching { full.listCloud(syncConfig) }
                                     }
                                     busy = false
-                                    outcome.onSuccess { payload ->
-                                        val preview = runCatching { full.peek(payload) }.getOrElse {
-                                            state.showToast(it.message ?: "备份无法读取")
-                                            return@onSuccess
-                                        }
-                                        showConfirm(
-                                            overlay,
-                                            "从云端恢复加密备份",
-                                            "备份时间 ${cn.wait.orbit.cmp.core.time.formatReminderAt(preview.createdAt)}" +
-                                                " · 任务 ${preview.tasks} · 项目 ${preview.projects} · 标签 ${preview.labels}。" +
-                                                "\n恢复会覆盖当前全部本机数据且不可撤销。",
-                                            "覆盖恢复",
-                                            true,
-                                        ) {
-                                            runCatching { full.restore(payload) }
-                                                .onSuccess { state.showToast("已从云端备份恢复 $it 项任务") }
-                                                .onFailure { state.showToast("恢复失败：${it.message}") }
-                                        }
-                                    }.onFailure { state.showToast(it.message ?: "云端恢复失败") }
+                                    outcome.onSuccess { cloudFiles = it }
+                                        .onFailure { state.showToast(it.message ?: "云端列表读取失败") }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = unlocked && !busy && syncConfig.serverUrl.isNotBlank(),
                         )
+                        cloudFiles?.let { entries ->
+                            if (entries.isEmpty()) {
+                                Text("云端还没有备份", color = colors.secondaryText, fontSize = 11.sp)
+                            } else {
+                                entries.take(8).forEach { entry ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(entry.name, color = colors.bodyText, fontSize = 11.sp, maxLines = 1)
+                                            Text(
+                                                "${entry.sizeBytes / 1024} KB",
+                                                color = colors.deactivatedText,
+                                                fontSize = 10.sp,
+                                            )
+                                        }
+                                        OrbitTonalButton(
+                                            "恢复",
+                                            onClick = { restoreCloudEntry(entry) },
+                                            enabled = unlocked && !busy,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         OrbitTonalButton(
                             "从文件恢复加密备份",
                             onClick = {
