@@ -606,17 +606,20 @@ impl OrbitApp {
                     }),
             );
         }
-        let direction = entity.clone();
-        items.push(
-            OrbitMenuItem::new(if ascending {
-                "排序方向：升序 → 降序"
-            } else {
-                "排序方向：降序 → 升序"
-            })
-            .on_click(move |_window, cx| {
-                let _ = direction.update(cx, |this, cx| this.toggle_sort_dir(cx));
-            }),
-        );
+        // Tauri：手动拖拽顺序没有「方向」语义，该档整行隐藏（切换无效果）。
+        if sort_key != SortKey::Manual {
+            let direction = entity.clone();
+            items.push(
+                OrbitMenuItem::new(if ascending {
+                    "排序方向：升序 → 降序"
+                } else {
+                    "排序方向：降序 → 升序"
+                })
+                .on_click(move |_window, cx| {
+                    let _ = direction.update(cx, |this, cx| this.toggle_sort_dir(cx));
+                }),
+            );
+        }
 
         let mut status_items = vec![
             OrbitMenuItem::new("不限")
@@ -718,11 +721,12 @@ impl OrbitApp {
         }
         items.push(OrbitMenuItem::separator());
         let hidden = entity;
-        // Tauri `hideDoneDisabled`：完成历史/计划内按定义就带已完成语义，开关禁用。
+        // Tauri `hideDoneDisabled`：完成历史/计划内按定义就带已完成语义；状态
+        // 筛选已勾选「已完成」时同样禁用（否则勾选后列表会直接清空）。
         let hide_done_disabled = matches!(
             self.selection.quick_view(),
             Some(QuickView::Done) | Some(QuickView::Planned)
-        );
+        ) || self.status_filter & (1 << 2) != 0;
         items.push(
             OrbitMenuItem::new("隐藏已完成")
                 .icon(icons::CIRCLE_CHECK, p.muted)
