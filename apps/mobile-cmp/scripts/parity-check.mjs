@@ -90,7 +90,7 @@ check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 
 // 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束）
 const syncScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
-for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '从文件恢复加密备份']) {
+for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '备份到云端', '从云端恢复（最近一份）', '从文件恢复加密备份']) {
   check(`同步/备份入口：${label}`, syncScreens.includes(label));
 }
 const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
