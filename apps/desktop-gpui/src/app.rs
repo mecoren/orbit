@@ -826,6 +826,8 @@ pub struct OrbitApp {
     cursor: Option<i64>,
     /// 主列表虚拟滚动句柄：键盘移动时把选中行滚进视野。
     list_scroll: VirtualListScrollHandle,
+    /// 侧栏滚动句柄（自绘滚动条与「滚动时让位」共用）。
+    sidebar_scroll: ScrollHandle,
     /// 日历议程虚拟滚动句柄。
     agenda_scroll: VirtualListScrollHandle,
     /// 回收站虚拟滚动句柄。
@@ -1413,6 +1415,7 @@ impl OrbitApp {
             project_edit_probed: false,
             cursor: None,
             list_scroll: VirtualListScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
             agenda_scroll: VirtualListScrollHandle::new(),
             trash_scroll: VirtualListScrollHandle::new(),
             selected_ids: HashSet::new(),
@@ -1676,7 +1679,9 @@ impl OrbitApp {
                     .ok();
                 }
                 if crate::tray::take_quick_create_request() {
-                    this.update_in(cx, |this, window, cx| this.open_create(window, cx))
+                    // Tauri 托盘「快速添加」聚焦列表行内快加条（`tray.rs`），
+                    // 不打开完整新建抽屉；与全局快捷键同一落点。
+                    this.update_in(cx, |this, window, cx| this.focus_quick_add(window, cx))
                         .ok();
                 }
                 if let Some(task_id) = crate::reminder::take_open_task_request() {
@@ -4472,6 +4477,48 @@ impl Render for OrbitApp {
             root_children.push(self.menu_host.clone().into_any_element());
             // listbox 不属菜单：与菜单宿主分离，挂在最上层（Argus 同层级）。
             root_children.push(self.select_host.clone().into_any_element());
+            // 退出前同步：阻塞遮罩盖住页面与全部弹层（Tauri `sync-exit-start` 同语义）。
+            if self.quitting {
+                root_children.push(
+                    div()
+                        .id("quit-sync-mask")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(p.scrim)
+                        .occlude()
+                        .role(Role::Dialog)
+                        .aria_label("正在同步并退出")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(SPACE_MD))
+                                .rounded(px(RADIUS_CARD))
+                                .border_1()
+                                .border_color(p.stroke_strong)
+                                .bg(p.flyout)
+                                .p(px(SPACE_XXL))
+                                .child(crate::ui::spinner::spinner(&p, 24.))
+                                .child(
+                                    div()
+                                        .text_size(crate::theme::font(FONT_SM))
+                                        .text_color(p.ink)
+                                        .child("正在同步，完成后自动退出…"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(crate::theme::font(FONT_XS))
+                                        .text_color(p.muted)
+                                        .child("退出前同步最多等待 12 秒"),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
         }
 
         let root = div()
@@ -4494,6 +4541,10 @@ impl Render for OrbitApp {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 let modifiers = &event.keystroke.modifiers;
+                // 退出前同步期间整窗阻塞：不再执行全局快捷键或列表导航。
+                if this.quitting {
+                    return;
+                }
                 // 菜单/确认弹层独占键盘：根层不再执行全局快捷键或列表导航，
                 // 否则菜单开着按 Ctrl+N/P/F 会叠出抽屉。
                 if this.confirm.is_some()

@@ -391,6 +391,8 @@ impl OrbitApp {
             };
         }
         let nav_indicator = active_nav.and_then(|label| shell::nav_indicator(&p, &label));
+        // 侧栏滚动条：内容溢出时才出现（Argus layout.rs 滚动时给右内边距让位）。
+        let sidebar_scrollable = f32::from(self.sidebar_scroll.max_offset().y) > 0.5;
         div()
             .relative()
             .w(px(self.sidebar_width))
@@ -405,14 +407,29 @@ impl OrbitApp {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .id("sidebar-scroll")
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .pt(px(8.))
-                    .pb(px(8.))
-                    .children(children),
+                    .relative()
+                    .child(
+                        div()
+                            .h_full()
+                            .w_full()
+                            .id("sidebar-scroll")
+                            .overflow_y_scroll()
+                            .track_scroll(&self.sidebar_scroll)
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .pt(px(8.))
+                            .pb(px(8.))
+                            .when(sidebar_scrollable, |list| {
+                                list.pr(px(crate::ui::scrollbar::SIZE))
+                            })
+                            .children(children),
+                    )
+                    .child(crate::ui::scrollbar::scrollbar(
+                        "sidebar-scrollbar",
+                        &self.sidebar_scroll,
+                        p.dark,
+                    )),
             )
             .child(footer)
             .when_some(nav_indicator, |sidebar, indicator| sidebar.child(indicator))
