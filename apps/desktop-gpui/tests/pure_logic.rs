@@ -2434,3 +2434,36 @@ fn scrim_immediate_removal_clears_the_ramp() {
     assert_eq!(state.sample(now, false), (0., false));
 }
 
+/// A29-10：子菜单落位随父菜单滚动偏移移动（同一行顶 + 当前滚动）。
+#[test]
+fn submenu_placement_follows_the_parent_scroll_offset() {
+    use orbit_gpui::ui::menu::submenu_placement;
+
+    let base = submenu_placement(100., 50., 220., 100., 100., 120., 160., 1280., 800.);
+    assert_eq!(base, (311., 145.));
+    let scrolled = submenu_placement(100., 50., 220., 60., 100., 120., 160., 1280., 800.);
+    assert_eq!(scrolled, (311., 105.));
+}
+
+/// A29-10：右侧无位翻到左侧；行顶超出视口时钳到边距。
+#[test]
+fn submenu_placement_flips_and_clamps_to_the_viewport() {
+    use orbit_gpui::ui::menu::submenu_placement;
+
+    // 右侧放不下：贴父卡左缘 +4。
+    assert_eq!(
+        submenu_placement(1150., 50., 220., 100., 100., 120., 160., 1280., 800.),
+        (1059., 145.)
+    );
+    // 行被滚到底：底边 − 边距。
+    assert_eq!(
+        submenu_placement(100., 50., 220., 800., 100., 120., 160., 1280., 800.),
+        (311., 632.)
+    );
+    // 行被滚出顶端：上边距。
+    assert_eq!(
+        submenu_placement(100., 50., 220., -100., 100., 120., 160., 1280., 800.),
+        (311., 8.)
+    );
+}
+

@@ -410,6 +410,42 @@ fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -
     point(x.max(px(0.)), y.max(px(0.)))
 }
 
+/// 子菜单落位（Argus `submenu_origin` + `Submenu::place`，f32 供纯逻辑单测）。
+///
+/// `owner_top` 是所属行在父菜单**内容坐标**中的顶边（已叠加当前滚动偏移）；
+/// 打开尺寸（`.96` 比例）参与左右翻转判定，完整尺寸只参与视口钳制——与
+/// Argus 的 `beside_owner` / `place` 两步同口径。父菜单滚动时调用方每帧用
+/// 新的滚动偏移重算，子菜单即跟随所属行。
+#[allow(clippy::too_many_arguments)] // 与 Argus 落位函数同参，拆结构体反而难对照。
+pub fn submenu_placement(
+    menu_x: f32,
+    menu_y: f32,
+    menu_width: f32,
+    owner_top: f32,
+    open_width: f32,
+    full_width: f32,
+    full_height: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> (f32, f32) {
+    let left = menu_x + 1. + INSET;
+    let right = menu_x + menu_width - (1. + INSET);
+    let top = menu_y + owner_top;
+    let fits_right = right + open_width <= viewport_width - MARGIN;
+    let x = if fits_right {
+        right - 4.
+    } else {
+        (left - open_width + 4.).max(MARGIN)
+    };
+    let y = (top - 5.)
+        .min(viewport_height - MARGIN - full_height)
+        .max(MARGIN);
+    (
+        x.min(viewport_width - full_width - MARGIN).max(MARGIN),
+        y,
+    )
+}
+
 /// 视口钳制（Argus `constrain_menu_layout`）：超高时限高并加 10px 滚动条槽，
 /// 超宽时限宽并记 `limited_width`（落位时宽度不再按打开比例缩）；返回最终尺寸与是否滚动。
 fn constrain_menu(layout: &mut MenuLayout, viewport: Size<Pixels>) -> (Size<Pixels>, bool) {
@@ -438,7 +474,6 @@ fn constrain_menu(layout: &mut MenuLayout, viewport: Size<Pixels>) -> (Size<Pixe
 struct Submenu {
     owner: usize,
     layout: MenuLayout,
-    origin: Point<Pixels>,
     size: Size<Pixels>,
     scrollable: bool,
     /// 子菜单滚动句柄（键盘移动高亮时行内跟随）。
@@ -803,29 +838,9 @@ impl MenuHost {
         }
         let mut layout = measure(&item.children, window, cx);
         let (size, scrollable) = constrain_menu(&mut layout, window.viewport_size());
-        // Argus menus.rs 1124-1135：行顶要叠加父菜单当前滚动偏移（行可能被滚出
-        // 可视区），否则可滚动主菜单里的子菜单会落在旧位置。
-        let scroll_shift = f32::from(state.scroll.offset().y);
-        let row_top = state.layout.tops.get(index).copied().unwrap_or(0.) + scroll_shift;
-        let viewport = window.viewport_size();
-        // Argus `submenu_origin`：贴父卡内容右缘 −4（`right - 4`），翻到左侧时 +4；
-        // 纵向与所属行内容顶对齐并上提 5（`owner_top - 5`）。父卡用完整尺寸，
-        // 子卡宽度按打开比例（.96）参与翻转判定，卡面仍用完整尺寸。
-        let inset = px(1. + INSET);
-        let open_width = size.width * state.enter_scale;
-        let mut x = state.origin.x + state.size.width - inset - px(4.);
-        if x + open_width > viewport.width - px(MARGIN) {
-            x = state.origin.x + inset - open_width + px(4.);
-        }
-        // Argus `submenu_origin_in`：纵向只钳视口（(top−5).min(底−高).max(边距)），
-        // 不钳进父卡——子菜单比父卡高时仍与所属行对齐。
-        let y = (state.origin.y + px(row_top) - px(5.))
-            .min(viewport.height - size.height - px(MARGIN))
-            .max(px(MARGIN));
         state.sub = Some(Submenu {
             owner: index,
             layout,
-            origin: point(x.max(px(0.)), y.max(px(0.))),
             size,
             scrollable,
             scroll: ScrollHandle::new(),
@@ -1401,8 +1416,12 @@ impl Render for MenuHost {
             .inset_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            // Argus menus.rs 1017：菜单打开期间滚轮不再滚背后页面。
-            .on_scroll(|_, _, cx| cx.stop_propagation())
+            // Argus menus.rs 1017：菜单打开期间滚轮不再滚背后页面；滚动后
+            // 子菜单按新偏移重落位（A29-10）。
+            .on_scroll(cx.listener(|_this, _: &ScrollEvent, _window, cx| {
+                cx.notify();
+                cx.stop_propagation();
+            }))
             // Argus：点菜单外关闭且**同一次点击**落到下方控件（不 occlude）。
             .on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let Some(state) = &this.state else {
@@ -1450,11 +1469,26 @@ impl Render for MenuHost {
         if let Some(sub) = &state.sub
             && let Some(item) = state.items.get(sub.owner)
         {
+            // A29-10：父菜单滚动后子菜单跟随所属行——每帧按当前滚动偏移重算
+            // 落位（打开瞬间与滚动后共用同一 `submenu_placement`）。
+            let owner_top = state.layout.tops.get(sub.owner).copied().unwrap_or(0.)
+                + f32::from(state.scroll.offset().y);
+            let (x, y) = submenu_placement(
+                f32::from(state.origin.x),
+                f32::from(state.origin.y),
+                f32::from(state.size.width),
+                owner_top,
+                f32::from(sub.size.width * state.enter_scale),
+                f32::from(sub.size.width),
+                f32::from(sub.size.height),
+                f32::from(viewport.width),
+                f32::from(viewport.height),
+            );
             layer = layer.child(self.card(
                 &p,
                 &item.children,
                 &sub.layout,
-                sub.origin,
+                point(px(x), px(y)),
                 sub.size,
                 sub.scrollable,
                 state.sub_active,
