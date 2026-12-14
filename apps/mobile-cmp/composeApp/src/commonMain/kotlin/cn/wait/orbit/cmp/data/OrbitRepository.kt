@@ -1274,66 +1274,68 @@ class OrbitRepository(
         return header + "\n" + rows
     }
 
-    /** CSV 导入（标题必填；项目/标签按名称匹配，不存在则自动创建）。 */
-    fun importCsv(text: String): Int {
-        val lines = parseCsv(text)
-        if (lines.isEmpty()) return 0
-        val header = lines.first().map { it.trim().lowercase() }
-        fun col(name: String): Int = header.indexOf(name)
+    /**
+     * CSV / ICS 导入（预设档位）。返回统计；跳过行原因写进 notes。
+     * 项目/标签按标题不区分大小写匹配，缺失即自动创建；整批一次 mutation。
+     */
+    fun importCsvPreset(text: String, preset: CsvImportPreset): CsvImportStats {
+        val rows = mapCsvRows(text, preset)
         val today = todayLocal().epochDay()
         var next = data.nextId
         val newProjects = data.projects.toMutableList()
         val newLabels = data.labels.toMutableList()
         val newTasks = mutableListOf<Task>()
-        lines.drop(1).forEach { row ->
-            if (row.size < 2) return@forEach
-            fun cell(name: String): String {
-                val index = col(name)
-                return if (index >= 0 && index < row.size) row[index].trim() else ""
+        val notes = mutableListOf<String>()
+        var skipped = 0
+        var position = (data.tasks.maxOfOrNull { it.position } ?: 0) + 1
+        for (row in rows) {
+            if (row.skipReason != null) {
+                skipped++
+                if (notes.size < 20) notes += "第 ${row.sourceLine} 行跳过：${row.skipReason}"
+                continue
             }
-            val title = cell("title")
-            if (title.isBlank()) return@forEach
-            val projectName = cell("project")
-            val projectId = if (projectName.isBlank()) null else {
-                newProjects.firstOrNull { it.title == projectName }?.id ?: run {
+            val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
+                newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
                     val id = next++
-                    newProjects += Project(id, "import-p-$id", projectName, sortOrder = newProjects.size, hexColor = "#3B82F6")
+                    newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
                     id
                 }
             }
-            val labelIds = cell("labels").split("|").filter { it.isNotBlank() }.map { name ->
-                newLabels.firstOrNull { it.title == name }?.id ?: run {
-                    val id = next++
-                    newLabels += Label(id, name, "#3B82F6")
-                    id
+            val labelIds = row.labelNames.mapNotNull { name ->
+                if (name.isBlank()) {
+                    null
+                } else {
+                    newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                        val id = next++
+                        newLabels += Label(id, name, "#3B82F6")
+                        id
+                    }
                 }
             }
             val id = next++
-            val status = when (cell("status").lowercase()) {
-                "done" -> TaskStatus.DONE
-                "doing" -> TaskStatus.DOING
-                else -> TaskStatus.PENDING
-            }
+            val status = row.status ?: TaskStatus.PENDING
             newTasks += Task(
                 id = id,
-                uuid = "csv-$id-${Clock.System.now().toEpochMilliseconds()}",
-                title = title,
-                description = cell("description").ifBlank { null },
+                uuid = "import-$id-${Clock.System.now().toEpochMilliseconds()}",
+                title = row.title,
+                description = row.description?.takeIf { it.isNotBlank() },
                 projectId = projectId,
-                priority = cell("priority").toIntOrNull()?.coerceIn(0, 5) ?: 0,
+                priority = (row.priority ?: 0).coerceIn(0, 5),
                 status = status,
-                doneAt = if (status == TaskStatus.DONE) today else null,
-                dueDate = cell("dueDate").toIntOrNull(),
-                dueTime = cell("dueTime").toIntOrNull(),
-                myDayDate = if (cell("myDay") == "1") today else null,
-                repeatDays = cell("repeatDays").toIntOrNull() ?: 0,
+                doneAt = row.doneDay ?: if (status == TaskStatus.DONE) today else null,
+                dueDate = row.dueDate,
+                dueTime = row.dueTime,
+                startDate = row.startDate,
+                startTime = row.startTime,
+                myDayDate = if (row.myDay) today else null,
+                repeatDays = row.repeatDays.coerceAtLeast(0),
                 labelIds = labelIds,
                 createdAt = today,
                 updatedAt = today,
-                position = newTasks.size,
+                position = position++,
             )
         }
-        if (newTasks.isNotEmpty()) {
+        if (newTasks.isNotEmpty() || newProjects.size != data.projects.size || newLabels.size != data.labels.size) {
             mutate { d ->
                 d.copy(
                     tasks = d.tasks + newTasks,
@@ -1343,35 +1345,11 @@ class OrbitRepository(
                 )
             }
         }
-        return newTasks.size
+        return CsvImportStats(success = newTasks.size, skipped = skipped, notes = notes)
     }
 
-    private fun parseCsv(text: String): List<List<String>> {
-        val rows = mutableListOf<List<String>>()
-        var row = mutableListOf<String>()
-        val cell = StringBuilder()
-        var quoted = false
-        var i = 0
-        while (i < text.length) {
-            val ch = text[i]
-            when {
-                quoted && ch == '"' && i + 1 < text.length && text[i + 1] == '"' -> {
-                    cell.append('"'); i++
-                }
-                ch == '"' -> quoted = !quoted
-                ch == ',' && !quoted -> { row += cell.toString(); cell.clear() }
-                (ch == '\n' || ch == '\r') && !quoted -> {
-                    if (cell.isNotEmpty() || row.isNotEmpty()) { row += cell.toString(); rows += row }
-                    cell.clear(); row = mutableListOf()
-                    if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++
-                }
-                else -> cell.append(ch)
-            }
-            i++
-        }
-        if (cell.isNotEmpty() || row.isNotEmpty()) { row += cell.toString(); rows += row }
-        return rows
-    }
+    /** 兼容旧入口：Orbit 自家 CSV 追加导入，返回成功条数。 */
+    fun importCsv(text: String): Int = importCsvPreset(text, CsvImportPreset.ORBIT).success
 
     fun exportIcs(): String {
         val now = Clock.System.now().toEpochMilliseconds()
@@ -1386,11 +1364,22 @@ class OrbitRepository(
             }
             sb.append("BEGIN:VTODO\r\n")
             sb.append("UID:").append(task.uuid).append("\r\n")
-            sb.append("SUMMARY:").append(task.title.replace("\n", " ")).append("\r\n")
-            if (task.description != null) sb.append("DESCRIPTION:").append(task.description.replace("\n", "\\n")).append("\r\n")
+            sb.append("SUMMARY:").append(escapeIcsText(task.title)).append("\r\n")
+            if (task.description != null) sb.append("DESCRIPTION:").append(escapeIcsText(task.description)).append("\r\n")
+            val project = project(task.projectId)?.title
+            if (project != null) sb.append("CATEGORIES:").append(escapeIcsText(project)).append("\r\n")
             if (dt != null) sb.append("DUE;TZID=Local:").append(dt).append("\r\n")
-            if (task.priority > 0) sb.append("PRIORITY:").append(task.priority * 2).append("\r\n")
-            sb.append("STATUS:NEEDS-ACTION\r\n")
+            task.startDate?.let { day ->
+                val date = cn.wait.orbit.cmp.core.time.dateFromEpochDay(day)
+                sb.append("DTSTART;VALUE=DATE:")
+                    .append(date.year)
+                    .append(date.month.number.toString().padStart(2, '0'))
+                    .append(date.day.toString().padStart(2, '0'))
+                    .append("\r\n")
+            }
+            // RFC 5545：1 最高 9 最低；任务 5→1 … 1→5，0 省略
+            if (task.priority in 1..5) sb.append("PRIORITY:").append(6 - task.priority).append("\r\n")
+            sb.append(if (task.status == TaskStatus.DOING) "STATUS:IN-PROCESS\r\n" else "STATUS:NEEDS-ACTION\r\n")
             sb.append("DTSTAMP:").append(now).append("\r\n")
             sb.append("END:VTODO\r\n")
         }

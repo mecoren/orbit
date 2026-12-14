@@ -1,0 +1,197 @@
+package cn.wait.orbit.cmp
+
+import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.data.CsvImportPreset
+import cn.wait.orbit.cmp.data.OrbitRepository
+import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.mapCsvRows
+import cn.wait.orbit.cmp.data.model.OrbitData
+import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.data.model.TaskStatus
+import cn.wait.orbit.cmp.data.parseCsvRows
+import cn.wait.orbit.cmp.data.previewCsvImport
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private class ImportStorage(var text: String? = null) : OrbitStorage {
+    override fun read(): String? = text
+    override fun write(text: String) { this.text = text }
+}
+
+private fun importRepo(): OrbitRepository =
+    OrbitRepository(ImportStorage(Json.encodeToString(OrbitData.serializer(), OrbitData())))
+
+private fun day(y: Int, m: Int, d: Int): Int = LocalDate(y, m, d).epochDay()
+
+/**
+ * CSV / ICS 导入映射：解析器转义、四档预设字段口径、预览统计与执行落库。
+ * 日期断言用 epochDay 计算，不写死跨年常量。
+ */
+class CsvImportTest {
+
+    @Test
+    fun parserHandlesBomQuotesCommasAndCrlf() {
+        val rows = parseCsvRows("\uFEFFa,b\r\n\"x,y\",\"he said \"\"hi\"\"\"\n")
+        assertEquals(listOf("a", "b"), rows[0])
+        assertEquals(listOf("x,y", "he said \"hi\""), rows[1])
+    }
+
+    @Test
+    fun orbitPresetRoundTripsExportColumns() {
+        val csv = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status\n" +
+            "\"任务 A\",\"描述,带逗号\",工作,3,20454,540,1,2,标签1|标签2,doing"
+        val preview = previewCsvImport(csv, CsvImportPreset.ORBIT)
+        assertEquals(1, preview.stats.success)
+        assertEquals(0, preview.stats.skipped)
+        val row = preview.rows.single()
+        assertEquals("任务 A", row.title)
+        assertEquals("描述,带逗号", row.description)
+        assertEquals(3, row.priority)
+        assertEquals(20454, row.dueDate)
+        assertEquals(540, row.dueTime)
+        assertTrue(row.myDay)
+        assertEquals(2, row.repeatDays)
+        assertEquals(listOf("标签1", "标签2"), row.labelNames)
+        assertEquals(TaskStatus.DOING, row.status)
+
+        val repo = importRepo()
+        val stats = repo.importCsvPreset(csv, CsvImportPreset.ORBIT)
+        assertEquals(1, stats.success)
+        val task = repo.activeTasks.single()
+        assertEquals("任务 A", task.title)
+        assertEquals(20454, task.dueDate)
+        assertEquals(540, task.dueTime)
+        assertNotNull(task.myDayDate)
+        assertEquals(2, task.repeatDays)
+        assertEquals(2, repo.labels.size)
+        assertEquals(1, repo.projects.size)
+    }
+
+    @Test
+    fun todoistPresetSkipsNonTaskRows() {
+        val csv = "Type,Content,Description,Priority,Completed Date,Due Date,List Name\n" +
+            "task,\"写周报\",desc,P1,2026-09-07,2026-09-08,工作\n" +
+            "section,\"分区\",,,,,\n"
+        val rows = mapCsvRows(csv, CsvImportPreset.TODOIST)
+        assertEquals(2, rows.size)
+        assertEquals("task", "task")
+        assertNull(rows[0].skipReason)
+        assertEquals("写周报", rows[0].title)
+        assertEquals(4, rows[0].priority)
+        assertEquals(TaskStatus.DONE, rows[0].status)
+        assertEquals(day(2026, 9, 7), rows[0].doneDay)
+        assertEquals(day(2026, 9, 8), rows[0].dueDate)
+        assertEquals("工作", rows[0].projectTitle)
+        assertEquals("非 Task 类型行（type=section）", rows[1].skipReason)
+
+        val repo = importRepo()
+        val stats = repo.importCsvPreset(csv, CsvImportPreset.TODOIST)
+        assertEquals(1, stats.success)
+        assertEquals(1, stats.skipped)
+        assertEquals(1, stats.notes.size)
+        val task = repo.activeTasks.single()
+        assertEquals(TaskStatus.DONE, task.status)
+        assertEquals(day(2026, 9, 7), task.doneAt)
+        assertEquals(1, repo.projects.size)
+    }
+
+    @Test
+    fun ticktickPresetMapsPriorityAndDates() {
+        val csv = "Summary,Note,Priority,Completed Time,Due Date,Start Date,List Name\n" +
+            "买菜,note,高,,2026/9/8,2026/9/7,生活"
+        val row = mapCsvRows(csv, CsvImportPreset.TICKTICK).single()
+        assertEquals("买菜", row.title)
+        assertEquals(3, row.priority)
+        assertNull(row.doneDay)
+        assertEquals(day(2026, 9, 8), row.dueDate)
+        assertEquals(day(2026, 9, 7), row.startDate)
+        assertEquals("生活", row.projectTitle)
+    }
+
+    @Test
+    fun icsPresetParsesVtodoAndIgnoresEvent() {
+        val ics = "BEGIN:VCALENDAR\r\n" +
+            "BEGIN:VEVENT\r\nSUMMARY:会议\r\nEND:VEVENT\r\n" +
+            "BEGIN:VTODO\r\n" +
+            "SUMMARY:写\\;周报\r\n" +
+            "DESCRIPTION:第一行\\n第二行\r\n" +
+            "CATEGORIES:工作\r\n" +
+            "PRIORITY:2\r\n" +
+            "STATUS:IN-PROCESS\r\n" +
+            "DUE;TZID=Asia/Shanghai:20260908T143000\r\n" +
+            "DTSTART;VALUE=DATE:20260907\r\n" +
+            "END:VTODO\r\n" +
+            "END:VCALENDAR\r\n"
+        val row = mapCsvRows(ics, CsvImportPreset.ICS).single()
+        assertEquals("写;周报", row.title)
+        assertEquals("第一行\n第二行", row.description)
+        assertEquals("工作", row.projectTitle)
+        assertEquals(4, row.priority)
+        assertEquals(TaskStatus.DOING, row.status)
+        assertEquals(day(2026, 9, 8), row.dueDate)
+        assertEquals(14 * 60 + 30, row.dueTime)
+        assertEquals(day(2026, 9, 7), row.startDate)
+        assertNull(row.startTime)
+    }
+
+    @Test
+    fun icsPresetUnfoldsContinuationLines() {
+        val ics = "BEGIN:VCALENDAR\nBEGIN:VTODO\nSUMMARY:很长\n 的标题\nEND:VTODO\nEND:VCALENDAR\n"
+        assertEquals("很长的标题", mapCsvRows(ics, CsvImportPreset.ICS).single().title)
+    }
+
+    @Test
+    fun icsExportImportsBackWithPriorityAndTimes() {
+        val repo = importRepo()
+        val projectId = repo.createProject("工作", "#3B82F6")
+        repo.createTask(
+            TaskDraft(
+                title = "导出任务",
+                projectId = projectId,
+                priority = 5,
+                dueDate = day(2026, 9, 8),
+                dueTime = 14 * 60 + 30,
+                startDate = day(2026, 9, 7),
+                durationMinutes = 45,
+            ),
+        )
+        val ics = repo.exportIcs()
+        assertTrue(ics.contains("PRIORITY:1"))
+        assertTrue(ics.contains("DTSTART;VALUE=DATE:20260907"))
+        assertTrue(ics.contains("CATEGORIES:工作"))
+
+        val preview = previewCsvImport(ics, CsvImportPreset.ICS)
+        assertEquals(1, preview.stats.success)
+        val row = preview.rows.single()
+        assertEquals(5, row.priority)
+        assertEquals(day(2026, 9, 8), row.dueDate)
+        assertEquals(14 * 60 + 30, row.dueTime)
+        assertEquals(day(2026, 9, 7), row.startDate)
+
+        val stats = repo.importCsvPreset(ics, CsvImportPreset.ICS)
+        assertEquals(1, stats.success)
+        val imported = repo.activeTasks.last()
+        assertEquals("导出任务", imported.title)
+        assertEquals(5, imported.priority)
+        assertEquals(day(2026, 9, 8), imported.dueDate)
+        assertEquals(14 * 60 + 30, imported.dueTime)
+        assertEquals(day(2026, 9, 7), imported.startDate)
+        assertEquals(repo.projects.single().id, imported.projectId)
+    }
+
+    @Test
+    fun previewReportsSkipNotes() {
+        val csv = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status\n" +
+            ",空标题,,0,,,,,,\n" +
+            "正常,,,,,,,,,\n"
+        val preview = previewCsvImport(csv, CsvImportPreset.ORBIT)
+        assertEquals(1, preview.stats.success)
+        assertEquals(1, preview.stats.skipped)
+        assertTrue(preview.stats.notes.single().startsWith("第 2 行跳过：标题为空"))
+    }
+}

@@ -125,6 +125,19 @@ const taskListScreen = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/
 check('规划今天入口（今天/列表）', todayScreen.includes('"规划今天"') && taskListScreen.includes('"规划今天"'));
 check('日排程单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/DayPlannerTest.kt')));
 
+// 导入预设（第八轮补充，对齐 Flutter 设置页导入卡）
+const csvImport = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CsvImport.kt');
+for (const label of ['Orbit 导出格式', 'Todoist 模板', 'TickTick 模板', 'ICS 日历']) {
+  check(`导入预设：${label}`, csvImport.includes(label));
+}
+check('导入映射/预览入口', csvImport.includes('fun mapCsvRows') && csvImport.includes('fun previewCsvImport'));
+check('导入执行落库', repoSource.includes('fun importCsvPreset'));
+const importCard = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
+check('导入卡含预设选择与预览', importCard.includes('CsvImportPreset.ORBIT') && importCard.includes('选择文件并预览导入'));
+check('预览弹层', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/CsvImportSheet.kt')));
+check('ICS 优先级导出表', repoSource.includes('6 - task.priority') && repoSource.includes('DTSTART;VALUE=DATE') && repoSource.includes('CATEGORIES:'));
+check('导入单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/CsvImportTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

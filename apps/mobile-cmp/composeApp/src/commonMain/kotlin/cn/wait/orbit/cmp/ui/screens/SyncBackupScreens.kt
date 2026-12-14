@@ -32,7 +32,9 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.AutoBackupService
 import cn.wait.orbit.cmp.data.CloudSyncService
+import cn.wait.orbit.cmp.data.CsvImportPreset
 import cn.wait.orbit.cmp.data.nextBackupAt
+import cn.wait.orbit.cmp.data.previewCsvImport
 import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -42,6 +44,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPrimaryButton
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
+import cn.wait.orbit.cmp.ui.sheets.CsvImportPreviewSheet
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showPasswordSheet
 import kotlinx.coroutines.Dispatchers
@@ -384,10 +387,15 @@ fun BackupScreen(state: OrbitAppState) {
                 }
             }
             item(key = "import") {
+                var importPreset by remember { mutableStateOf(CsvImportPreset.ORBIT) }
                 OrbitCardBox {
                     Text("恢复 / 导入", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
-                    Text("JSON 为覆盖式恢复；CSV 为追加导入（项目/标签按名称自动创建）。", color = colors.secondaryText, fontSize = 11.sp)
+                    Text(
+                        "JSON 为覆盖式恢复；CSV/ICS 为追加导入（可选预设，项目/标签按名称自动创建）。",
+                        color = colors.secondaryText,
+                        fontSize = 11.sp,
+                    )
                     Spacer(Modifier.height(10.dp))
                     OrbitTonalButton(
                         "从 JSON 备份恢复（覆盖）",
@@ -407,18 +415,54 @@ fun BackupScreen(state: OrbitAppState) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
+                    Text("导入预设", color = colors.secondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OrbitChip(
+                            CsvImportPreset.ORBIT.label,
+                            importPreset == CsvImportPreset.ORBIT,
+                            onClick = { importPreset = CsvImportPreset.ORBIT },
+                        )
+                        OrbitChip(
+                            CsvImportPreset.TODOIST.label,
+                            importPreset == CsvImportPreset.TODOIST,
+                            onClick = { importPreset = CsvImportPreset.TODOIST },
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OrbitChip(
+                            CsvImportPreset.TICKTICK.label,
+                            importPreset == CsvImportPreset.TICKTICK,
+                            onClick = { importPreset = CsvImportPreset.TICKTICK },
+                        )
+                        OrbitChip(
+                            CsvImportPreset.ICS.label,
+                            importPreset == CsvImportPreset.ICS,
+                            onClick = { importPreset = CsvImportPreset.ICS },
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                     OrbitTonalButton(
-                        "从 CSV 追加导入",
+                        "选择文件并预览导入",
                         onClick = {
-                            fileIO.importText { text ->
-                                if (text == null) {
+                            val mimeTypes = if (importPreset == CsvImportPreset.ICS) {
+                                arrayOf("text/calendar", "text/plain")
+                            } else {
+                                arrayOf("text/csv", "text/plain")
+                            }
+                            fileIO.importBytes(mimeTypes) { bytes, name ->
+                                if (bytes == null) {
                                     state.showToast("已取消导入")
                                 } else {
-                                    showConfirm(overlay, "追加导入", "CSV 中的任务将追加到现有数据，项目/标签按名称复用。", "导入", false) {
-                                        runCatching { state.repo.importCsv(text) }
-                                            .onSuccess { state.showToast("已导入 $it 项任务") }
-                                            .onFailure { state.showToast("导入失败：${it.message}") }
-                                    }
+                                    val content = bytes.decodeToString()
+                                    runCatching { previewCsvImport(content, importPreset) }
+                                        .onSuccess { preview ->
+                                            overlay.show {
+                                                CsvImportPreviewSheet(state, overlay, content, preview, name)
+                                            }
+                                        }
+                                        .onFailure { state.showToast("导入失败：${it.message ?: "格式错误"}") }
                                 }
                             }
                         },
