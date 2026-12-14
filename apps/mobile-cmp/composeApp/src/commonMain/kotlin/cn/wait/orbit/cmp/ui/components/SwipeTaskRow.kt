@@ -83,8 +83,8 @@ fun SwipeTaskRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.check, Color.White, size = 18.dp)
-                        Text("完成", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+                        OrbitIcon(OrbitIconName.check, colors.onAccent, size = 18.dp)
+                        Text("完成", color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }
@@ -98,8 +98,8 @@ fun SwipeTaskRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.trash2, Color.White, size = 18.dp)
-                        Text("删除", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+                        OrbitIcon(OrbitIconName.trash2, colors.onAccent, size = 18.dp)
+                        Text("删除", color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }

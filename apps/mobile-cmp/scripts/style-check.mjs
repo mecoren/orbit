@@ -11,7 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const UI = path.join(ROOT, "composeApp", "src", "commonMain", "kotlin", "cn", "wait", "orbit", "cmp", "ui");
+const COMMON = path.join(ROOT, "composeApp", "src", "commonMain", "kotlin");
+const UI = path.join(COMMON, "cn", "wait", "orbit", "cmp", "ui");
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -21,7 +22,8 @@ function walk(dir) {
 }
 
 const files = walk(UI);
-const counts = { hex: 0, white: 0, black: 0, duration: 0 };
+const allFiles = walk(COMMON);
+const counts = { hex: 0, white: 0, black: 0, duration: 0, println: 0, todo: 0, material: 0 };
 const hits = [];
 for (const file of files) {
   const rel = path.relative(ROOT, file).split(path.sep).join("/");
@@ -41,14 +43,34 @@ for (const file of files) {
   });
 }
 
-const limits = { hex: 0, white: 12, black: 2, duration: 0 };
+const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0 };
 const failures = [];
 for (const key of Object.keys(limits)) {
   if (counts[key] > limits[key]) {
     failures.push(`${key}=${counts[key]} > ${limits[key]}`);
   }
 }
-console.log(`[style-check] files=${files.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration}`);
+// 全源集补充规则（零基线）：生产代码不留 println/TODO，不引用 Material 组件。
+for (const file of allFiles) {
+  const rel = path.relative(ROOT, file).split(path.sep).join("/");
+  const text = readFileSync(file, "utf8");
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (/^\s*println\(/.test(line)) {
+      counts.println++;
+      hits.push(`${rel}:${i + 1} println：${line.trim()}`);
+    }
+    if (/TODO\(/.test(line)) {
+      counts.todo++;
+      hits.push(`${rel}:${i + 1} TODO：${line.trim()}`);
+    }
+    if (/import androidx\.compose\.material\./.test(line) && !/material\.icons/.test(line)) {
+      counts.material++;
+      hits.push(`${rel}:${i + 1} Material 组件：${line.trim()}`);
+    }
+  });
+}
+
+console.log(`[style-check] files=${files.length}/${allFiles.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration} println=${counts.println} todo=${counts.todo} material=${counts.material}`);
 for (const hit of hits.slice(0, 20)) console.log(`  ${hit}`);
 if (failures.length) {
   console.error(`[style-check] FAIL：\n  ${failures.join("\n  ")}`);

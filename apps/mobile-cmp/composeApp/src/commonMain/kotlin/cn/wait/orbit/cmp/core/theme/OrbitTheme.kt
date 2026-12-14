@@ -46,6 +46,9 @@ data class OrbitColors(
     val warning: Color,
     val destructive: Color,
 ) {
+    /** 强调色/危险色实心块上的前景色（白字语义，集中 token 化）。 */
+    val onAccent: Color get() = Color.White
+
     /** 弹层底色（v2：与 surfaceElevated 同色，靠阴影分离）。 */
     val popup: Color get() = surfaceElevated
 
