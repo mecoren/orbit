@@ -289,19 +289,28 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                 .items_center()
                 .justify_center()
                 .child(
-                    card.radius(RADIUS_CARD)
-                        .border(1.0, p.stroke_strong)
-                        .fill(p.flyout)
-                        .clip_rounded(RADIUS_CARD)
-                        .shadow(16.0, 32.0, p.scrim)
-                        .transition(
-                            rune::Transition::scale(0.96).combined(rune::Transition::opacity()),
-                        )
+                    // Argus `presence`：卡面缩放 250ms `(0,0,0,1)`、淡入独立 83ms。
+                    el().transition(rune::Transition::opacity())
                         .transition_motion(
-                            rune::Curve::tween(0.25, rune::Easing::EASE_OUT),
+                            rune::Curve::tween(0.083, rune::Easing::cubic(0.0, 0.0, 0.0, 1.0)),
                             rune::Anim::INSTANT,
                         )
-                        .on_press(|_: &mut State| {}),
+                        .child(
+                            card.radius(RADIUS_CARD)
+                                .border(1.0, p.stroke_strong)
+                                .fill(p.flyout)
+                                .clip_rounded(RADIUS_CARD)
+                                .shadow(16.0, 32.0, p.scrim)
+                                .transition(rune::Transition::scale(0.96))
+                                .transition_motion(
+                                    rune::Curve::tween(
+                                        0.25,
+                                        rune::Easing::cubic(0.0, 0.0, 0.0, 1.0),
+                                    ),
+                                    rune::Anim::INSTANT,
+                                )
+                                .on_press(|_: &mut State| {}),
+                        ),
                 ),
         )
 }

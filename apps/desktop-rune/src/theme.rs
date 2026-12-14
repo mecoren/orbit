@@ -51,6 +51,69 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     }
 }
 
+/// Argus `brighter`：HSL 亮度 × `factor`（保持色相/饱和）。
+///
+/// 与 `mix(accent, WHITE, 0.08)` 的差别：后者在线性通道插值会把蓝洗成灰蓝，
+/// 主按钮 hover 时红通道从 0 跳到 80；Argus 是同一蓝相提亮。
+pub fn brighter(color: Color, factor: f32) -> Color {
+    let (h, s, l) = rgb_to_hsl(color.r, color.g, color.b);
+    let (r, g, b) = hsl_to_rgb(h, s, (l * factor).clamp(0.0, 1.0));
+    Color {
+        r,
+        g,
+        b,
+        a: color.a,
+    }
+}
+
+fn rgb_to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < f32::EPSILON {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if max == r {
+        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
+    if s <= 0.0 {
+        return (l, l, l);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let hue = |t: f32| {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    (hue(h + 1.0 / 3.0), hue(h), hue(h - 1.0 / 3.0))
+}
+
 /// 把半透明 `top` 叠到不透明 `base` 上，返回不透明等效色（与 CSS `over` 同义）。
 pub fn over(base: Color, top: Color) -> Color {
     let a = top.a.clamp(0.0, 1.0);
@@ -527,5 +590,15 @@ mod tests {
         let k = build_kit(false, None);
         let menu = k.metrics.menu.expect("menu metrics");
         assert_eq!(menu.check_placement, rune_kit::MenuCheckPlacement::Leading);
+    }
+
+    /// 主色 hover 走 HSL 提亮：红通道保持 0（原来线性插值会洗到 80/255）。
+    #[test]
+    fn brighter_keeps_hue_and_lifts_lightness() {
+        let accent = rgb(0x0067c0);
+        let hover = brighter(accent, 1.08);
+        assert!(hover.r.abs() < 0.01, "红通道不应被洗亮: {hover:?}");
+        assert!(hover.g > accent.g && hover.b > accent.b);
+        assert!((hover.a - accent.a).abs() < f32::EPSILON);
     }
 }

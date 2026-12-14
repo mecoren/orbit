@@ -50,7 +50,7 @@ pub fn toggle<S: 'static>(
                 .fill(if on { p.accent } else { NONE })
                 .border(1.0, if on { p.accent } else { p.muted })
                 .hover(if on {
-                    mix(p.accent, Color::WHITE, 0.08)
+                    crate::theme::brighter(p.accent, 1.08)
                 } else {
                     NONE
                 })
@@ -500,7 +500,7 @@ pub fn action_button<S: 'static>(
         (
             p.accent,
             p.on_accent,
-            mix(p.accent, Color::WHITE, 0.08),
+            crate::theme::brighter(p.accent, 1.08),
             Color { a: 0.9, ..p.accent },
         )
     } else {
@@ -572,14 +572,14 @@ pub fn segmented<S: 'static>(
         .h(SEGMENT_HEIGHT)
         .padding(SEGMENT_PAD)
         .gap(SEGMENT_GAP)
-        .radius(RADIUS_MENU)
+        .radius(5.0)
         .border(1.0, p.stroke)
         .fill(p.layer);
     let pill = el()
         .key(format!("{key}-pill"))
         .absolute(pill_x, 1.0)
         .size(pill_w, SEGMENT_HEIGHT - 2.0)
-        .radius(5.0)
+        .radius(4.0)
         .border(1.0, p.stroke)
         .fill(p.control_checked)
         .motion(rune::Spring::new(0.25, 0.0))
@@ -625,7 +625,7 @@ pub fn segmented<S: 'static>(
 }
 
 /// 分段控件几何：轨道高 / 选项高 / 内边距 / 间距（Argus 30/26/2/2）。
-pub const SEGMENT_HEIGHT: f32 = 30.0;
+pub const SEGMENT_HEIGHT: f32 = 32.0;
 pub const SEGMENT_OPTION_HEIGHT: f32 = 26.0;
 pub const SEGMENT_PAD: f32 = 2.0;
 pub const SEGMENT_GAP: f32 = 2.0;

@@ -2435,10 +2435,10 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
 fn page_action_bar(s: &State, p: &Palette) -> El {
     let mut views = row()
         .key("view-segment")
-        .h(CONTROL_MEDIUM + 2.0)
+        .h(CONTROL_HEIGHT)
         .padding(2.0)
         .gap(2.0)
-        .radius(RADIUS_MENU)
+        .radius(5.0)
         .border(1.0, p.stroke)
         .fill(p.layer);
     // Argus 分段：单个绝对滑块在选项间滑移（250ms），不在各按钮上跳底色。
@@ -2450,13 +2450,13 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
     let mut pill = el()
         .key("view-segment-pill")
         .absolute(1.0 + active_index as f32 * 34.0, 1.0)
-        .size(34.0, CONTROL_MEDIUM)
-        .radius(RADIUS_MENU)
+        .size(34.0, CONTROL_MEDIUM + 2.0)
+        .radius(4.0)
         .border(1.0, p.stroke)
         .fill(p.control_checked)
         .motion(rune::Spring::new(0.25, 0.0));
     if !p.dark {
-        pill = pill.shadow(2.0, 1.0, Color { a: 0.08, ..p.ink });
+        pill = pill.shadow(1.0, 2.0, Color { a: 0.08, ..p.ink });
     }
     views = views.child(pill);
     for (key, ic, mode) in [
@@ -2599,7 +2599,7 @@ fn primary_button<S: 'static>(
         .radius(RADIUS)
         .fill(p.accent)
         // hover 必须换更亮的实色（叠同色等于无反馈）；按下压暗 10%。
-        .hover(theme::mix(p.accent, Color::WHITE, 0.08))
+        .hover(theme::brighter(p.accent, 1.08))
         .press(Color { a: 0.9, ..p.accent })
         .on_press(on_press)
         .child(icon(ic, ICON_MD).color(p.on_accent))
