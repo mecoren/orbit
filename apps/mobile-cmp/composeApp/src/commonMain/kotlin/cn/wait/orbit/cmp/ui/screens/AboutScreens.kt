@@ -1,6 +1,8 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,7 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -23,13 +30,17 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.AboutContent
+import cn.wait.orbit.cmp.data.OssSort
+import cn.wait.orbit.cmp.data.OssSource
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
+import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 更新日志列表（版本 → 明细）。 */
@@ -110,29 +121,71 @@ fun ChangelogDetailScreen(state: OrbitAppState, version: String) {
     }
 }
 
-/** 开源组件列表。 */
+/** 开源组件列表：搜索 + 来源筛选 + 排序（对齐 Flutter 开源页；状态不持久化）。 */
 @Composable
 fun OssComponentsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
-    Column(Modifier.fillMaxSize()) {
+    var query by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf<OssSource?>(null) }
+    var sort by remember { mutableStateOf(OssSort.DEFAULT) }
+    val filtered = remember(query, source, sort) {
+        AboutContent.filteredComponents(source, query, sort)
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "开源组件",
-            subtitle = "构建直接依赖 ${AboutContent.components.size} 项",
+            subtitle = "构建直接依赖 ${filtered.size}/${AboutContent.components.size} 项",
             onBack = { state.back() },
         )
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            OrbitTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜索组件名或用途",
+                leading = { OrbitIcon(OrbitIconName.search, colors.iconText, size = 18.dp) },
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OrbitChip("全部", source == null, onClick = { source = null })
+            OssSource.entries.forEach { entry ->
+                OrbitChip(entry.label, source == entry, onClick = { source = entry })
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OssSort.entries.forEach { entry ->
+                OrbitChip(entry.label, sort == entry, onClick = { sort = entry })
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(AboutContent.components, key = { it.name }) { component ->
+            items(filtered, key = { it.name }) { component ->
                 OrbitCardBox(onClick = { state.navigate(Screen.OssDetail(component.name)) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(component.name, color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text("v${component.version}", color = colors.secondaryText, fontSize = 12.sp)
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("${component.license} · ${component.note}", color = colors.secondaryText, fontSize = 11.sp)
+                    Text("${component.source.label} · ${component.license} · ${component.note}", color = colors.secondaryText, fontSize = 11.sp)
+                }
+            }
+            if (filtered.isEmpty()) {
+                item(key = "none") {
+                    OrbitEmptyState(icon = OrbitIconName.search, title = "没有匹配的组件")
                 }
             }
         }

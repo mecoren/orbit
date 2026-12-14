@@ -83,10 +83,10 @@ class FullBackupService(private val repo: OrbitRepository) {
                 json.decodeFromString(FullBackupEnvelope.serializer(), payload).createdAt
             }.getOrDefault(0L),
             tasks = data.tasks.size,
-            projects = data.projects.size,
-            labels = data.labels.size,
-            templates = data.templates.size,
-            savedFilters = data.savedFilters.size,
+            projects = data.projects.count { it.deletedAt == null },
+            labels = data.labels.count { it.deletedAt == null },
+            templates = data.templates.count { it.deletedAt == null },
+            savedFilters = data.savedFilters.count { it.deletedAt == null },
             attachments = data.tasks.sumOf { task -> task.attachments.size },
             sampleTitles = data.tasks.take(5).map { it.title },
         )

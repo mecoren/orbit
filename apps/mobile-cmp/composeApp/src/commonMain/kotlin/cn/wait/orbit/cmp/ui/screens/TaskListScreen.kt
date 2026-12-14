@@ -25,7 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,6 +53,7 @@ import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
+import cn.wait.orbit.cmp.data.model.baseDirection
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
@@ -100,6 +105,9 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
     var boardGroup by remember { mutableStateOf(BoardGroupBy.STATUS) }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
+    // 下拉刷新：本地库无远端可重拉，手势动画后重算当前快照（对齐 Flutter 列表页交互）。
+    var refreshing by remember { mutableStateOf(false) }
+    val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
 
     val snapshot = state.repo.data
@@ -213,6 +221,18 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                 )
                 return@Box
             }
+            PullToRefresh(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    pullScope.launch {
+                        delay(350)
+                        refreshing = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                color = OrbitTheme.colors.accent,
+            ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 24.dp else 32.dp),
@@ -347,6 +367,7 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         )
                     }
                 }
+            }
             }
             if (selectionMode) {
                 SelectionActionBar(
@@ -557,6 +578,7 @@ private fun showListMenu(
                 OrbitActionRow(
                     icon = when (key) {
                         SortKey.DUE -> OrbitIconName.calendar
+                        SortKey.START_DATE -> OrbitIconName.calendarCheck
                         SortKey.PRIORITY -> OrbitIconName.flag
                         SortKey.TITLE -> OrbitIconName.fileText
                         SortKey.CREATED -> OrbitIconName.clock
@@ -574,9 +596,10 @@ private fun showListMenu(
                 icon = OrbitIconName.arrowUpDown,
                 title = "排序方向",
                 onClick = {
-                    onChange(options.copy(sortDirection = if (options.sortDirection == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC))
+                    val effective = options.sortDirection ?: options.sortKey.baseDirection()
+                    onChange(options.copy(sortDirection = if (effective == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC))
                 },
-                trailing = options.sortDirection.label,
+                trailing = (options.sortDirection ?: options.sortKey.baseDirection()).label,
             )
             OrbitDivider()
             if (spec.quickView != QuickView.DONE) {

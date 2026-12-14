@@ -7,6 +7,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import cn.wait.orbit.cmp.data.AndroidAppContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -73,6 +75,9 @@ actual object UpdateInstallPlatform {
                 part.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        // 取消下载：协程取消后每个分块边界抛 CancellationException，
+                        // finally 会关闭连接并删除 .part 半成品。
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)

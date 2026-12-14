@@ -76,7 +76,7 @@ fun SidebarScreen(state: OrbitAppState) {
     val today = todayLocal()
     val quickViews = QuickView.entries
     var collapsed by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    val projectTree = remember(state.repo.data.projects) {
+    val projectTree = remember(state.repo.projectsRevision) {
         buildProjectTree(state.repo.sortedProjects())
     }
     val visibleProjects = remember(projectTree, collapsed) {
@@ -170,7 +170,7 @@ fun SidebarScreen(state: OrbitAppState) {
                     OrbitActionRow(
                         icon = OrbitIconName.filter,
                         title = "筛选器",
-                        subtitle = "${state.repo.data.savedFilters.size} 个已保存",
+                        subtitle = "${state.repo.savedFilters.size} 个已保存",
                         onClick = { state.navigate(Screen.SavedFilters) },
                         trailing = null,
                     )

@@ -622,14 +622,6 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 })
             }
             Spacer(Modifier.height(8.dp))
-            Text("进度", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0, 25, 50, 75, 100).forEach { p ->
-                    OrbitChip("$p%", form.percentDone == p, onClick = { form.percentDone = p })
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             Text("重复", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

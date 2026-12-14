@@ -208,12 +208,15 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         }
                     })
                     OrbitDivider(Modifier.padding(start = 44.dp))
-                    OrbitInfoRow(OrbitIconName.barChart3, "进度", "${task.percentDone}%", onClick = {
-                        val levels = listOf(0, 25, 50, 75, 100)
-                        showSelectSheet(overlay, "进度", levels.map { "$it%" }, levels.indexOf(task.percentDone).coerceAtLeast(0)) { index ->
-                            state.repo.updateTask(taskId) { it.copy(percentDone = levels[index]) }
-                        }
-                    })
+                    // 进度只读：由子任务完成度派生（对齐 Flutter/core 的 percent_done 口径），
+                    // 无进度时显示「无」，不提供手动档位。
+                    OrbitInfoRow(
+                        OrbitIconName.barChart3,
+                        "进度",
+                        if (task.percentDone > 0) "${task.percentDone}%" else "无",
+                        onClick = null,
+                        trailingIcon = OrbitIconName.circle,
+                    )
                     if (task.doneAt != null) {
                         OrbitDivider(Modifier.padding(start = 44.dp))
                         OrbitInfoRow(OrbitIconName.checkCircle2, "完成时间", dateFromEpochDay(task.doneAt).monthDayText(), onClick = null)

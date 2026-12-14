@@ -53,6 +53,7 @@ enum class QuickView(val label: String, val icon: OrbitIconName) {
 enum class SortKey(val label: String) {
     MANUAL("手动排序"),
     DUE("截止日期"),
+    START_DATE("开始时间"),
     PRIORITY("优先级"),
     TITLE("标题"),
     CREATED("创建时间"),
@@ -60,6 +61,12 @@ enum class SortKey(val label: String) {
 
 @Serializable
 enum class SortDirection(val label: String) { ASC("升序"), DESC("降序") }
+
+/** 各排序档默认方向（对齐 Flutter `baseSortDir`）：优先级/创建时间默认降序，其余升序。 */
+fun SortKey.baseDirection(): SortDirection = when (this) {
+    SortKey.PRIORITY, SortKey.CREATED -> SortDirection.DESC
+    else -> SortDirection.ASC
+}
 
 @Serializable
 enum class ProjectViewType(val label: String) {
@@ -202,6 +209,8 @@ data class Project(
     val reviewIntervalDays: Int? = null,
     val reviewLastAt: Int? = null,
     val reviewSnoozeUntil: Int? = null,
+    /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
+    val deletedAt: Int? = null,
     /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
     val updatedAt: Int = 0,
 )
@@ -213,6 +222,8 @@ data class Label(
     val hexColor: String,
     /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
     val uuid: String = "",
+    /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
+    val deletedAt: Int? = null,
     /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
     val updatedAt: Int = 0,
 )
@@ -231,6 +242,8 @@ data class TaskTemplate(
     val notes: String? = null,
     /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
     val uuid: String = "",
+    /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
+    val deletedAt: Int? = null,
     /** 最后修改日（epochDay；合并裁决用）。 */
     val updatedAt: Int = 0,
 )
@@ -354,10 +367,12 @@ data class AppSettings(
     val showTags: Boolean = true,
     val enabledModules: List<NavModule> = NavModule.entries.toList(),
     val sortKey: SortKey = SortKey.DUE,
-    val sortDirection: SortDirection = SortDirection.ASC,
+    /** null = 跟随排序档默认方向（Flutter `_sortDir` 内存态口径）。 */
+    val sortDirection: SortDirection? = null,
     val trashRetentionDays: Int = 30,
     val digestEnabled: Boolean = false,
-    val digestHour: Int = 9,
+    /** 每日摘要时刻（0–23 时 / 0–59 分；默认 08:00，对齐 Flutter digest 默认档）。 */
+    val digestHour: Int = 8,
     val digestMinute: Int = 0,
     /** 到期提醒总开关（关闭后只记历史、不弹窗；对齐 Flutter reminder_enabled）。 */
     val notificationEnabled: Boolean = true,
@@ -441,6 +456,8 @@ data class SavedFilter(
     val conditions: TaskFilterConditions,
     /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
     val uuid: String = "",
+    /** 软删墓碑日（epochDay；非空 = 已删除，同步合并用，过期回收）。 */
+    val deletedAt: Int? = null,
     /** 最后修改日（epochDay；合并裁决用）。 */
     val updatedAt: Int = 0,
 )
@@ -481,7 +498,8 @@ data class TaskListSpec(
 data class TaskListOptions(
     val hideCompleted: Boolean = true,
     val sortKey: SortKey = SortKey.DUE,
-    val sortDirection: SortDirection = SortDirection.ASC,
+    /** null = 跟随排序档默认方向。 */
+    val sortDirection: SortDirection? = null,
     val priorityFilter: Set<Int> = emptySet(),
     val labelFilter: Set<Long> = emptySet(),
     val statusFilter: Set<TaskStatus> = emptySet(),

@@ -36,6 +36,7 @@ import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.createOrbitStorage
 import cn.wait.orbit.cmp.data.model.ThemeMode
+import cn.wait.orbit.cmp.core.platform.BadgePlatform
 import cn.wait.orbit.cmp.core.platform.BiometricVault
 import cn.wait.orbit.cmp.core.platform.DigestPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
@@ -242,8 +243,26 @@ private fun OrbitRoot(repo: OrbitRepository) {
         if (navIntent != null) PendingNavigation.consume()
     }
 
-    LaunchedEffect(settings.digestEnabled, settings.digestHour, settings.digestMinute) {
-        DigestPlatform.schedule(settings.digestEnabled, settings.digestHour, settings.digestMinute)
+    // 摘要正文是排程快照：设置变化或任务数据变化都重排一次（对齐 Flutter 的
+    // 2s 防抖重排口径；AlarmManager 重排开销可忽略）。
+    LaunchedEffect(settings.digestEnabled, settings.digestHour, settings.digestMinute, state.repo.tasksRevision) {
+        DigestPlatform.schedule(
+            settings.digestEnabled,
+            settings.digestHour,
+            settings.digestMinute,
+            cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay()),
+        )
+    }
+
+    // 启动器角标：今天截止或已逾期的未完成数（排除归档项目；桌面/iOS 空实现）。
+    LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision) {
+        val today = todayLocal().epochDay()
+        val archived = state.repo.archivedProjects.map { it.id }.toSet()
+        val count = state.repo.activeTasks.count { task ->
+            !task.done && task.dueDate != null && task.dueDate <= today &&
+                (task.projectId == null || task.projectId !in archived)
+        }
+        BadgePlatform.setCount(count)
     }
 
     LaunchedEffect(state) {

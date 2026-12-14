@@ -48,9 +48,12 @@ import cn.wait.orbit.cmp.ui.sheets.CsvImportPreviewSheet
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showPasswordSheet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -62,6 +65,8 @@ fun SyncSettingsScreen(state: OrbitAppState) {
     val scope = rememberCoroutineScope()
     var config by remember { mutableStateOf(state.repo.settings.syncConfig) }
     var busy by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<Job?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
     val service = remember(state.repo) { CloudSyncService(state.repo) }
 
@@ -70,15 +75,23 @@ fun SyncSettingsScreen(state: OrbitAppState) {
         state.repo.updateSettings { it.copy(syncConfig = next) }
     }
 
-    fun run(action: suspend () -> String) {
+    /** 同步执行器：阶段文案 + 可取消（取消即取消协程，Ktor 请求随之中断）。 */
+    fun run(action: suspend ((String) -> Unit) -> String) {
         if (busy) return
         save(config)
         busy = true
         result = null
-        scope.launch {
-            val outcome = withContext(Dispatchers.Default) { runCatching { action() } }
+        stage = "准备中"
+        job = scope.launch {
+            val outcome = withContext(Dispatchers.Default) {
+                runCatching { action { text -> stage = text } }
+            }
             busy = false
-            result = outcome.getOrElse { it.message ?: "失败" }
+            job = null
+            stage = ""
+            result = outcome.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) "已取消同步" else it.message ?: "失败"
+            }
             outcome.onSuccess { state.showToast(it) }
         }
     }
@@ -311,11 +324,11 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                 OrbitCardBox {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitTonalButton("测试连接", onClick = {
-                            run { service.testConnection(config) }
+                            run { _ -> service.testConnection(config) }
                         }, modifier = Modifier.weight(1f))
                         OrbitPrimaryButton(
-                            if (busy) "处理中…" else "立即同步",
-                            onClick = { run { service.sync(config) } },
+                            if (busy) "同步中…" else "立即同步",
+                            onClick = { run { onStage -> service.sync(config, onStage) } },
                             modifier = Modifier.weight(1f),
                             enabled = !busy && config.serverUrl.isNotBlank() &&
                                 state.repo.syncCryptoConfigured && state.repo.syncCryptoUnlocked &&
@@ -336,17 +349,33 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                                     "将用本机数据替换云端同步文件；其他设备尚未拉取的改动会丢失。",
                                     confirmLabel = "覆盖",
                                     destructive = true,
-                                ) { run { service.pushOnly(config) } }
+                                ) { run { onStage -> service.pushOnly(config, onStage) } }
                             },
                             modifier = Modifier.weight(1f),
                             enabled = !busy && state.repo.syncCryptoConfigured && state.repo.syncCryptoUnlocked,
                         )
                         OrbitTonalButton(
                             "仅拉取",
-                            onClick = { run { service.pullOnly(config) } },
+                            onClick = { run { onStage -> service.pullOnly(config, onStage) } },
                             modifier = Modifier.weight(1f),
                             enabled = !busy && state.repo.syncCryptoConfigured && state.repo.syncCryptoUnlocked,
                         )
+                    }
+                    if (busy) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 4.dp,
+                            colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                                foregroundColor = colors.accent,
+                                backgroundColor = colors.divider,
+                            ),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stage.ifBlank { "同步中…" }, color = colors.secondaryText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            OrbitTonalButton("取消同步", onClick = { job?.cancel() })
+                        }
                     }
                     if (result != null) {
                         Spacer(Modifier.height(10.dp))

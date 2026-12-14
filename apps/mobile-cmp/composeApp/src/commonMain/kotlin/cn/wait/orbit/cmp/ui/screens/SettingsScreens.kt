@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,7 +36,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
@@ -71,6 +74,9 @@ import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.NumberPicker
+import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 设置总页：外观 / 组织 / 数据 / 关于四组。 */
@@ -418,23 +424,82 @@ fun SettingsScreen(state: OrbitAppState) {
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(OrbitIconName.bell, "通知历史", subtitle = "查看提醒与通知记录", onClick = { state.navigate(Screen.NotificationHistory) }, trailing = null)
                         OrbitDivider(Modifier.padding(start = 48.dp))
-                        OrbitActionRow(OrbitIconName.sun, "每日摘要", subtitle = if (state.repo.settings.digestEnabled) "每天 ${two(state.repo.settings.digestHour)}:${two(state.repo.settings.digestMinute)} 提醒查看今天" else "关闭", onClick = {
-                            val times = listOf(null, 8, 9, 12, 18, 21)
-                            val labels = listOf("关闭", "08:00", "09:00", "12:00", "18:00", "21:00")
-                            val current = if (state.repo.settings.digestEnabled) times.indexOf(state.repo.settings.digestHour) else 0
-                            showSelectSheet(overlay, "每日摘要", labels, current.coerceAtLeast(0)) { index ->
-                                val hour = times[index]
-                                state.repo.updateSettings {
-                                    it.copy(
-                                        digestEnabled = hour != null,
-                                        digestHour = hour ?: it.digestHour,
-                                    )
-                                }
-                                state.showToast(if (hour == null) "已关闭每日摘要" else "每日摘要：${two(hour)}:00")
-                            }
-                        }, trailing = null)
+                        OrbitActionRow(OrbitIconName.sun, "每日摘要", subtitle = if (state.repo.settings.digestEnabled) {
+                            "每天 ${two(state.repo.settings.digestHour)}:${two(state.repo.settings.digestMinute)} · " +
+                                cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay())
+                        } else {
+                            "关闭"
+                        }, onClick = { showDigestEditor(state, overlay) }, trailing = null)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 每日摘要编辑器：任意时分（0–23 / 0–59）+ 正文预览 + 关闭入口（对齐 Flutter 设置卡）。 */
+private fun showDigestEditor(state: OrbitAppState, overlay: OrbitOverlayState) {
+    overlay.show {
+        val colors = OrbitTheme.colors
+        val current = state.repo.settings
+        var hour by remember { mutableIntStateOf(current.digestHour.coerceIn(0, 23)) }
+        var minute by remember { mutableIntStateOf(current.digestMinute.coerceIn(0, 59)) }
+        OrbitSheet(title = "每日摘要", subtitle = "每天定时提醒查看今天", onDismiss = overlay::dismiss) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                NumberPicker(
+                    value = hour,
+                    onValueChange = { hour = it },
+                    range = 0..23,
+                    label = { it.toString().padStart(2, '0') + " 时" },
+                    visibleItemCount = 3,
+                    wrapAround = true,
+                    itemHeight = 40.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                NumberPicker(
+                    value = minute,
+                    onValueChange = { minute = it },
+                    range = 0..59,
+                    label = { it.toString().padStart(2, '0') + " 分" },
+                    visibleItemCount = 3,
+                    wrapAround = true,
+                    itemHeight = 40.dp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("通知预览", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay()),
+                color = colors.bodyText,
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            OrbitPrimaryButton(
+                "保存并开启",
+                onClick = {
+                    state.repo.updateSettings {
+                        it.copy(digestEnabled = true, digestHour = hour, digestMinute = minute)
+                    }
+                    state.showToast("每日摘要：每天 ${two(hour)}:${two(minute)}")
+                    overlay.dismiss()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (current.digestEnabled) {
+                Spacer(Modifier.height(8.dp))
+                OrbitActionRow(
+                    icon = OrbitIconName.x,
+                    title = "关闭每日摘要",
+                    danger = true,
+                    onClick = {
+                        state.repo.updateSettings { it.copy(digestEnabled = false) }
+                        state.showToast("已关闭每日摘要")
+                        overlay.dismiss()
+                    },
+                    trailing = null,
+                )
             }
         }
     }
@@ -885,6 +950,9 @@ fun AboutScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val scope = rememberCoroutineScope()
     var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<Float?>(null) }
+    var downloadVersion by remember { mutableStateOf("") }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "关于", onBack = { state.back() })
         LazyColumn(
@@ -945,7 +1013,9 @@ fun AboutScreen(state: OrbitAppState) {
                                     },
                                     "下载并安装",
                                 ) {
-                                    scope.launch {
+                                    downloadProgress = 0f
+                                    downloadVersion = info.version
+                                    downloadJob = scope.launch {
                                         try {
                                             if (!cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.canInstallPackages()) {
                                                 showConfirm(
@@ -958,12 +1028,17 @@ fun AboutScreen(state: OrbitAppState) {
                                                 }
                                                 return@launch
                                             }
-                                            state.showToast("正在下载 ${info.version} 安装包…")
                                             val path = withContext(Dispatchers.IO) {
                                                 cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.downloadApk(
                                                     info.apkUrl,
                                                     info.version,
-                                                ) { _, _ -> }
+                                                ) { received, total ->
+                                                    downloadProgress = if (total > 0) {
+                                                        (received.toFloat() / total).coerceIn(0f, 1f)
+                                                    } else {
+                                                        null
+                                                    }
+                                                }
                                             }
                                             if (cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.installApk(path)) {
                                                 state.showToast("已调起系统安装器")
@@ -971,9 +1046,14 @@ fun AboutScreen(state: OrbitAppState) {
                                                 state.showToast("安装器启动失败，请到发布页手动安装")
                                                 cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
                                             }
+                                        } catch (e: CancellationException) {
+                                            state.showToast("已取消下载")
                                         } catch (e: Exception) {
                                             state.showToast("更新失败：${e.message ?: "未知错误"}")
                                             cn.wait.orbit.cmp.core.platform.UpdateInstallPlatform.openReleasePage(info.downloadUrl)
+                                        } finally {
+                                            downloadProgress = null
+                                            downloadJob = null
                                         }
                                     }
                                 }
@@ -1009,6 +1089,34 @@ fun AboutScreen(state: OrbitAppState) {
                     OrbitActionRow(OrbitIconName.settings, "隐私说明", onClick = {
                         state.showToast("数据仅存本机，无遥测与账号")
                     }, trailing = null)
+                }
+            }
+            if (downloadProgress != null) {
+                item(key = "update-download") {
+                    OrbitCardBox {
+                        Text("正在下载 v$downloadVersion 安装包", color = colors.titleText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        val progress = downloadProgress
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            progress = progress ?: 0f,
+                            height = 4.dp,
+                            colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                                foregroundColor = colors.accent,
+                                backgroundColor = colors.divider,
+                            ),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (progress == null) "下载中…" else "已下载 ${(progress * 100).toInt()}%",
+                                color = colors.secondaryText,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OrbitTonalButton("取消下载", onClick = { downloadJob?.cancel() })
+                        }
+                    }
                 }
             }
         }

@@ -8,18 +8,22 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import cn.wait.orbit.cmp.data.AndroidAppContext
 import java.util.Calendar
 
+private const val DIGEST_DEFAULT_BODY = "今天没有待办，休息一下吧"
+
 actual object DigestPlatform {
     private const val REQUEST_CODE = 90_001
-    private const val CHANNEL_ID = "orbit_reminder"
+    private const val CHANNEL_ID = "todo_digest"
     private const val NOTIFICATION_ID = 90_001
 
-    private fun pendingIntent(hour: Int, minute: Int): PendingIntent {
+    private fun pendingIntent(hour: Int, minute: Int, body: String): PendingIntent {
         val intent = Intent(AndroidAppContext.context, DigestReceiver::class.java).apply {
             putExtra("hour", hour)
             putExtra("minute", minute)
+            putExtra("body", body)
         }
         return PendingIntent.getBroadcast(
             AndroidAppContext.context,
@@ -29,23 +33,28 @@ actual object DigestPlatform {
         )
     }
 
-    actual fun schedule(enabled: Boolean, hour: Int, minute: Int) {
+    actual fun schedule(enabled: Boolean, hour: Int, minute: Int, body: String) {
         if (!AndroidAppContext.isInitialized()) return
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
         digestPrefs().edit()
             .putBoolean("enabled", enabled)
-            .putInt("hour", hour)
-            .putInt("minute", minute)
+            .putInt("hour", safeHour)
+            .putInt("minute", safeMinute)
+            .putString("body", body)
             .apply()
         val manager = AndroidAppContext.context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = pendingIntent(hour, minute)
+        val pi = pendingIntent(safeHour, safeMinute, body)
         manager.cancel(pi)
-        if (!enabled) {
+        // 对齐 Flutter：通知权限未授予时不排闹钟（下次进前台重新调用本函数校准）。
+        val granted = NotificationManagerCompat.from(AndroidAppContext.context).areNotificationsEnabled()
+        if (!enabled || !granted) {
             pi.cancel()
             return
         }
         val next = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
-            set(Calendar.MINUTE, minute.coerceIn(0, 59))
+            set(Calendar.HOUR_OF_DAY, safeHour)
+            set(Calendar.MINUTE, safeMinute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
             if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
@@ -60,13 +69,18 @@ actual object DigestPlatform {
     fun rescheduleFromPrefs(context: Context) {
         AndroidAppContext.context = context.applicationContext
         val prefs = digestPrefs()
-        schedule(prefs.getBoolean("enabled", false), prefs.getInt("hour", 9), prefs.getInt("minute", 0))
+        schedule(
+            prefs.getBoolean("enabled", false),
+            prefs.getInt("hour", 8),
+            prefs.getInt("minute", 0),
+            prefs.getString("body", DIGEST_DEFAULT_BODY) ?: DIGEST_DEFAULT_BODY,
+        )
     }
 
-    fun notifyAndReschedule(context: Context, hour: Int, minute: Int) {
+    fun notifyAndReschedule(context: Context, hour: Int, minute: Int, body: String) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "任务提醒", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL_ID, "每日摘要", NotificationManager.IMPORTANCE_DEFAULT),
         )
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -77,22 +91,23 @@ actual object DigestPlatform {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("今日待办")
-            .setContentText("打开循迹查看今天要完成的事")
+            .setContentTitle("今日待办摘要")
+            .setContentText(body.ifBlank { DIGEST_DEFAULT_BODY })
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
-        // 播完立即排下一天（闹钟表不持久化摘要；应用启动时会重新校准）。
+        // 播完立即排下一天（正文沿用排程快照；应用启动/写数据时会重新校准）。
         AndroidAppContext.context = context.applicationContext
-        schedule(true, hour, minute)
+        schedule(true, hour, minute, body)
     }
 }
 
 class DigestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val hour = intent.getIntExtra("hour", 9)
+        val hour = intent.getIntExtra("hour", 8)
         val minute = intent.getIntExtra("minute", 0)
-        DigestPlatform.notifyAndReschedule(context.applicationContext, hour, minute)
+        val body = intent.getStringExtra("body") ?: DIGEST_DEFAULT_BODY
+        DigestPlatform.notifyAndReschedule(context.applicationContext, hour, minute, body)
     }
 }

@@ -296,17 +296,21 @@ class RepositoryTest {
         assertFalse(repo.deleteProject(projectId))
         repo.toggleDone(taskId)
         assertTrue(repo.deleteProject(projectId))
-        assertEquals(null, repo.task(taskId)!!.projectId)
+        // 对齐 core：删项目不级联/不清任务归属，只留项目墓碑。
+        assertEquals(projectId, repo.task(taskId)!!.projectId)
+        assertTrue(repo.projects.isEmpty())
     }
 
     @Test
-    fun labelDeletionDetachesFromTasks() {
+    fun labelDeletionKeepsTombstoneAndTaskRefs() {
         val repo = emptyRepo()
         val labelId = repo.createLabel("重要", "#EF4444")
         val taskId = repo.createTask(TaskDraft(title = "任务", labelIds = listOf(labelId)))
         assertEquals(listOf(labelId), repo.task(taskId)!!.labelIds)
         repo.deleteLabel(labelId)
-        assertTrue(repo.task(taskId)!!.labelIds.isEmpty())
+        // 对齐 core：标签只软删，不摘任务关联；读路径过滤已删标签。
+        assertTrue(repo.labels.isEmpty())
+        assertEquals(listOf(labelId), repo.task(taskId)!!.labelIds)
     }
 
     @Test
@@ -322,7 +326,8 @@ class RepositoryTest {
         assertEquals(1, repo.task(id)!!.comments.size)
         repo.deleteSubtask(id, subId)
         assertEquals(1, repo.task(id)!!.subtasks.size)
-        assertEquals(0, repo.task(id)!!.percentDone)
+        // 对齐 core：删除子任务不重算 percent_done（下次勾选时修正）。
+        assertEquals(50, repo.task(id)!!.percentDone)
     }
 
     @Test

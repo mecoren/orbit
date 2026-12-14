@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -123,7 +124,8 @@ class OrbitUiSmokeTest {
         onNodeWithText("统计").performClick()
         waitForIdle()
         onNodeWithText("连续完成").assertExists()
-        onNode(hasScrollAction()).performScrollToNode(hasText("完成热力图"))
+        // 统计页新增热力图横向滚动容器：取第一个可滚动节点（页面 LazyColumn）。
+        onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("完成热力图"))
         onNodeWithText("完成热力图").assertExists()
         capture("04-stats")
 

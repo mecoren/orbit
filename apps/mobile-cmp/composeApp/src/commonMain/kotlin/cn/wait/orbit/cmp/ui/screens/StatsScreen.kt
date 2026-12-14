@@ -3,11 +3,11 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,14 +17,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,10 +39,19 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.isoDayNumber
@@ -45,7 +61,6 @@ import cn.wait.orbit.cmp.data.DistributionSlice
 import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
-import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
@@ -54,12 +69,13 @@ import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
     var year by remember { mutableStateOf(today.year) }
+    var refreshing by remember { mutableStateOf(false) }
+    val pullScope = rememberCoroutineScope()
     val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
         StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
     }
@@ -69,6 +85,18 @@ fun StatsScreen(state: OrbitAppState) {
             title = "统计",
             subtitle = "完成率 ${summary.completionRate}% · 共 ${summary.total} 项",
         )
+        PullToRefresh(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                pullScope.launch {
+                    delay(350)
+                    refreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            color = colors.accent,
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -115,30 +143,15 @@ fun StatsScreen(state: OrbitAppState) {
                         Text("完成热力图", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text("$year 年 · ${summary.heatmap.values.sum()} 个完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        summary.availableYears.forEach { y ->
-                            OrbitChip("$y", year == y, onClick = { if (y <= today.year) year = y })
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    OrbitHeatmap(year = year, counts = summary.heatmap)
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("少", color = colors.deactivatedText, fontSize = 10.sp)
-                        Spacer(Modifier.width(4.dp))
-                        listOf(0.12f, 0.28f, 0.5f, 0.72f, 1f).forEach { alpha ->
-                            Box(
-                                Modifier
-                                    .size(9.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(if (alpha == 0.12f) colors.divider else colors.accent.copy(alpha = alpha)),
-                            )
-                            Spacer(Modifier.width(2.dp))
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("多", color = colors.deactivatedText, fontSize = 10.sp)
-                    }
+                    Spacer(Modifier.height(8.dp))
+                    OrbitHeatmap(
+                        startDay = summary.heatmapStart,
+                        endDay = summary.heatmapEnd,
+                        counts = summary.heatmap,
+                        availableYears = summary.availableYears,
+                        year = year,
+                        onYearChange = { if (it <= today.year) year = it },
+                    )
                 }
             }
             item(key = "project-dist") {
@@ -163,47 +176,192 @@ fun StatsScreen(state: OrbitAppState) {
                 )
             }
         }
+        }
     }
 }
 
-/** 53 列 × 7 行年历热力图（Canvas 单次绘制，避免 371 个组合节点）。 */
+/**
+ * 年历完成热力图（对齐 Flutter `OrbitHeatmap` 口径）：
+ * 12dp 格 + 2dp 隙、周一起始、顶部月份标签、左侧周一/周三/周五、右侧年份列、
+ * 底部「少/多」图例；点选格子描边并在图例右侧显示「日期: N 个完成」。
+ *
+ * 当前年窗口是「今天往前 364 天」的滚动年（由 StatsCalc 给出 start/end），
+ * 网格向前补位到周一；补位格与窗口内零值格同样渲染，窗口后不画。
+ */
 @Composable
-private fun OrbitHeatmap(year: Int, counts: Map<Int, Int>) {
+private fun OrbitHeatmap(
+    startDay: Int,
+    endDay: Int,
+    counts: Map<Int, Int>,
+    availableYears: List<Int>,
+    year: Int,
+    onYearChange: (Int) -> Unit,
+) {
     val colors = OrbitTheme.colors
-    val start = LocalDate(year, 1, 1)
-    val end = LocalDate(year, 12, 31)
-    val totalDays = end.epochDay() - start.epochDay() + 1
-    val offset = start.dayOfWeek.isoDayNumber - 1
-    val weeks = (offset + totalDays + 6) / 7
-    val max = counts.values.maxOrNull() ?: 0
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(96.dp)
-            .padding(top = 8.dp),
-    ) {
-        val gap = 2.dp.toPx()
-        val cell = ((size.width - gap * (weeks - 1)) / weeks).coerceAtMost((size.height - gap * 6) / 7)
-        val startY = (size.height - (cell * 7 + gap * 6)) / 2
-        for (i in 0 until totalDays) {
-            val col = (offset + i) / 7
-            val row = (offset + i) % 7
-            val day = start.epochDay() + i
-            val count = counts[day] ?: 0
-            val color = when {
-                count == 0 -> colors.divider
-                max <= 2 -> colors.accent.copy(alpha = 0.9f)
-                count.toFloat() / max < 0.25f -> colors.accent.copy(alpha = 0.22f)
-                count.toFloat() / max < 0.5f -> colors.accent.copy(alpha = 0.45f)
-                count.toFloat() / max < 0.8f -> colors.accent.copy(alpha = 0.68f)
-                else -> colors.accent.copy(alpha = 0.9f)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val start = dateFromEpochDay(startDay)
+    val gridStart = startDay - (start.dayOfWeek.isoDayNumber - 1)
+    val totalDays = endDay - gridStart + 1
+    val weeks = (totalDays + 6) / 7
+    var picked by remember(startDay, endDay) { mutableStateOf<Int?>(null) }
+
+    val cellDp = 12.dp
+    val gapDp = 2.dp
+    val labelHeight = 14.dp
+    val gridWidth = (cellDp + gapDp) * weeks - gapDp
+    val gridHeight = labelHeight + (cellDp + gapDp) * 7
+    val labelStyle = TextStyle(fontSize = 10.sp, color = colors.secondaryText)
+
+    Column {
+        Row(verticalAlignment = Alignment.Top) {
+            // 周几标签列：顶部让位月份行，只标 周一/周三/周五。
+            Column(Modifier.width(28.dp)) {
+                Spacer(Modifier.height(labelHeight))
+                listOf("周一", "", "周三", "", "周五", "", "").forEach { label ->
+                    Box(
+                        modifier = Modifier.height(cellDp + gapDp).fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        if (label.isNotEmpty()) Text(label, color = colors.secondaryText, fontSize = 10.sp)
+                    }
+                }
             }
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(col * (cell + gap), startY + row * (cell + gap)),
-                size = Size(cell, cell),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-            )
+            Spacer(Modifier.width(6.dp))
+            val scroll = rememberScrollState()
+            // 与 Flutter 的 reverse 滚动同观感：默认停在最新一周（右侧）。
+            LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(scroll),
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .width(gridWidth)
+                        .height(gridHeight)
+                        .pointerInput(startDay, endDay) {
+                            val step = with(density) { (cellDp + gapDp).toPx() }
+                            val labelPx = with(density) { labelHeight.toPx() }
+                            detectTapGestures { pos ->
+                                if (pos.y < labelPx) return@detectTapGestures
+                                val col = (pos.x / step).toInt()
+                                val row = ((pos.y - labelPx) / step).toInt()
+                                if (col in 0 until weeks && row in 0..6) {
+                                    val day = gridStart + col * 7 + row
+                                    if (day <= endDay) picked = if (picked == day) null else day
+                                }
+                            }
+                        },
+                ) {
+                    val gap = gapDp.toPx()
+                    val cell = cellDp.toPx()
+                    val step = cell + gap
+                    val labelPx = labelHeight.toPx()
+                    fun cellColor(count: Int): Color = when {
+                        count <= 0 -> colors.surfaceSecondary
+                        count >= 4 -> colors.accent.copy(alpha = 0.90f)
+                        count == 3 -> colors.accent.copy(alpha = 0.68f)
+                        count == 2 -> colors.accent.copy(alpha = 0.45f)
+                        else -> colors.accent.copy(alpha = 0.22f)
+                    }
+                    // 月份标签：只在月份首次出现的那一列绘制。
+                    for (week in 0 until weeks) {
+                        val day = gridStart + week * 7
+                        val date = dateFromEpochDay(day)
+                        val previous = if (week == 0) null else dateFromEpochDay(day - 7)
+                        if (previous == null || previous.monthNumber != date.monthNumber) {
+                            drawText(
+                                textMeasurer = measurer,
+                                text = "${date.monthNumber}月",
+                                style = labelStyle,
+                                topLeft = Offset(week * step, 0f),
+                            )
+                        }
+                    }
+                    for (index in 0 until totalDays) {
+                        val day = gridStart + index
+                        val col = index / 7
+                        val row = index % 7
+                        val topLeft = Offset(col * step, labelPx + row * step)
+                        drawRoundRect(
+                            color = cellColor(counts[day] ?: 0),
+                            topLeft = topLeft,
+                            size = Size(cell, cell),
+                            cornerRadius = CornerRadius(3.dp.toPx()),
+                        )
+                        if (picked == day) {
+                            drawRoundRect(
+                                color = colors.titleText,
+                                topLeft = topLeft,
+                                size = Size(cell, cell),
+                                cornerRadius = CornerRadius(3.dp.toPx()),
+                                style = Stroke(width = 1.dp.toPx()),
+                            )
+                        }
+                    }
+                }
+            }
+            // 年份列（与 Flutter 一致贴热力图右侧；选中实心强调色）。
+            Column(
+                modifier = Modifier.padding(start = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                availableYears.forEach { y ->
+                    val selected = y == year
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) colors.accent else Color.Transparent)
+                            .clickable { onYearChange(y) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "$y",
+                            color = if (selected) colors.onAccent else colors.secondaryText,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("少", color = colors.deactivatedText, fontSize = 11.sp)
+            Spacer(Modifier.width(4.dp))
+            listOf(0, 1, 2, 3, 4).forEach { count ->
+                Box(
+                    Modifier
+                        .size(cellDp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(
+                            when {
+                                count == 0 -> colors.surfaceSecondary
+                                count == 1 -> colors.accent.copy(alpha = 0.22f)
+                                count == 2 -> colors.accent.copy(alpha = 0.45f)
+                                count == 3 -> colors.accent.copy(alpha = 0.68f)
+                                else -> colors.accent.copy(alpha = 0.90f)
+                            },
+                        ),
+                )
+                Spacer(Modifier.width(gapDp))
+            }
+            Spacer(Modifier.width(4.dp))
+            Text("多", color = colors.deactivatedText, fontSize = 11.sp)
+            picked?.let { day ->
+                val date = dateFromEpochDay(day)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "${date.year}-${date.monthNumber.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}: ${counts[day] ?: 0} 个完成",
+                    color = colors.titleText,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

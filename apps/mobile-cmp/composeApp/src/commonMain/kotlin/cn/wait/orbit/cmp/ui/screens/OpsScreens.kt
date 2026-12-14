@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,9 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -25,6 +29,7 @@ import cn.wait.orbit.cmp.BuildInfo
 import cn.wait.orbit.cmp.core.io.BackupStore
 import cn.wait.orbit.cmp.core.platform.platformDisplayName
 import cn.wait.orbit.cmp.core.platform.platformMemoryText
+import cn.wait.orbit.cmp.core.platform.platformRssBytes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -56,6 +61,9 @@ private fun formatBytes(bytes: Long): String = when {
 fun DiagnosticsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     var refresh by remember { mutableIntStateOf(0) }
+    // 峰值 = 自进入本页（或点刷新）以来的最大观测值，不做后台常驻采样。
+    var peakRss by remember { mutableStateOf(0L) }
+    var scene by remember { mutableStateOf("未标注") }
     val data = state.repo.data
     // 用仓库快照重新序列化取体积：与当前内存数据一致，且不另开存储句柄。
     val storageBytes = remember(refresh, data) {
@@ -65,6 +73,16 @@ fun DiagnosticsScreen(state: OrbitAppState) {
     val attachmentCount = remember(data) { data.tasks.sumOf { it.attachments.size } }
     val memory = remember(refresh) { platformMemoryText() }
     val holidays = remember(data) { data.holidays.size }
+    val tombstones = remember(data) {
+        data.projects.count { it.deletedAt != null } + data.labels.count { it.deletedAt != null } +
+            data.templates.count { it.deletedAt != null } + data.savedFilters.count { it.deletedAt != null } +
+            data.relations.count { it.deletedAt != null }
+    }
+    fun sample() {
+        platformRssBytes()?.let { peakRss = maxOf(peakRss, it) }
+        refresh++
+    }
+    LaunchedEffect(Unit) { sample() }
 
     Column(Modifier.fillMaxSize()) {
         OrbitPageHeader(
@@ -84,13 +102,14 @@ fun DiagnosticsScreen(state: OrbitAppState) {
                             Text("本地存储", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text("JSON 原文 ${formatBytes(storageBytes)}", color = colors.secondaryText, fontSize = 12.sp)
                         }
-                        OrbitChip("刷新", false, onClick = { refresh++ })
+                        OrbitChip("刷新", false, onClick = { sample() })
                     }
                     Spacer(Modifier.height(8.dp))
                     DiagnosticLine("任务", "${data.tasks.size}（回收站 ${data.tasks.count { it.inTrash }}）")
-                    DiagnosticLine("项目 / 标签", "${data.projects.size} / ${data.labels.size}")
+                    DiagnosticLine("项目 / 标签", "${state.repo.projects.size} / ${state.repo.labels.size}")
                     DiagnosticLine("附件", "$attachmentCount 个 · ${formatBytes(attachmentBytes)}")
-                    DiagnosticLine("保存筛选器 / 模板", "${data.savedFilters.size} / ${data.templates.size}")
+                    DiagnosticLine("保存筛选器 / 模板", "${state.repo.savedFilters.size} / ${state.repo.templates.size}")
+                    DiagnosticLine("软删墓碑", "$tombstones 条（项目/标签/模板/筛选器/关联）")
                     DiagnosticLine("通知历史", "${data.notificationLog.size} 条（本地，不同步）")
                     DiagnosticLine("节假日缓存", "$holidays 天")
                     DiagnosticLine("冲突留档", "${data.syncConflicts.size} 条")
@@ -102,8 +121,23 @@ fun DiagnosticsScreen(state: OrbitAppState) {
                     Spacer(Modifier.height(8.dp))
                     DiagnosticLine("平台", platformDisplayName())
                     DiagnosticLine("进程内存", memory)
+                    DiagnosticLine(
+                        "本页峰值",
+                        if (peakRss > 0) "${formatBytes(peakRss)}（$scene）" else "本平台未接入",
+                    )
                     DiagnosticLine("版本", "${BuildInfo.VERSION} (${BuildInfo.VERSION_CODE})")
                     DiagnosticLine("加密", if (state.repo.encrypted) "已开启（AES-256-GCM）" else "未开启")
+                    Spacer(Modifier.height(8.dp))
+                    Text("采样场景（仅本页标签，不上报）", color = colors.secondaryText, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("未标注", "冷启动", "1 万行列表滚动", "月历切换", "时间轴", "备份往返", "全局搜索").forEach { label ->
+                            OrbitChip(label, scene == label, onClick = { scene = label })
+                        }
+                    }
                 }
             }
             item(key = "note") {

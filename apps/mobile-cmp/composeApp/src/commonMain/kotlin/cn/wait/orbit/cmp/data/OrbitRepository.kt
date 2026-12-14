@@ -22,6 +22,7 @@ import cn.wait.orbit.cmp.data.model.MasterAuth
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
+import cn.wait.orbit.cmp.data.model.SavedFilter
 import cn.wait.orbit.cmp.data.model.Subtask
 import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.data.model.SyncConflict
@@ -173,6 +174,12 @@ class OrbitRepository(
         if (legacy.isNotBlank() && !data.settings.syncCrypto.configured) {
             writeSyncMeta(legacy)
             updateSettings { it.copy(syncConfig = it.syncConfig.copy(syncPassword = "")) }
+        }
+        // 过期墓碑回收：只在加载期做一次，避免每次写路径重复扫描。
+        val pruned = Tombstones.prune(data, todayLocal().epochDay())
+        if (pruned !== data) {
+            data = pruned
+            persist()
         }
     }
 
@@ -456,6 +463,10 @@ class OrbitRepository(
     private var cachedActiveProjects: List<Project> = emptyList()
     private var cachedArchivedProjects: List<Project> = emptyList()
     private var cachedSortedProjects: List<Project> = emptyList()
+    private var cachedAliveProjects: List<Project> = emptyList()
+    private var cachedAliveLabels: List<Label> = emptyList()
+    private var cachedAliveTemplates: List<TaskTemplate> = emptyList()
+    private var cachedAliveFilters: List<SavedFilter> = emptyList()
     private var cachedTaskById: Map<Long, Task> = emptyMap()
     private var cachedProjectById: Map<Long, Project> = emptyMap()
     private var cachedLabelById: Map<Long, Label> = emptyMap()
@@ -469,14 +480,18 @@ class OrbitRepository(
         cachedFor = current
         cachedActiveTasks = current.tasks.filter { !it.inTrash }
         cachedTrashTasks = current.tasks.filter { it.inTrash }
-        cachedActiveProjects = current.projects.filter { !it.archived }
-        cachedArchivedProjects = current.projects.filter { it.archived }
-        cachedSortedProjects = current.projects
+        cachedAliveProjects = current.projects.filter { it.deletedAt == null }
+        cachedAliveLabels = current.labels.filter { it.deletedAt == null }
+        cachedAliveTemplates = current.templates.filter { it.deletedAt == null }
+        cachedAliveFilters = current.savedFilters.filter { it.deletedAt == null }
+        cachedActiveProjects = cachedAliveProjects.filter { !it.archived }
+        cachedArchivedProjects = cachedAliveProjects.filter { it.archived }
+        cachedSortedProjects = cachedAliveProjects
             .filter { !it.archived }
             .sortedWith(compareBy<Project> { it.parentId != null }.thenBy { it.sortOrder })
         cachedTaskById = current.tasks.associateBy { it.id }
-        cachedProjectById = current.projects.associateBy { it.id }
-        cachedLabelById = current.labels.associateBy { it.id }
+        cachedProjectById = cachedAliveProjects.associateBy { it.id }
+        cachedLabelById = cachedAliveLabels.associateBy { it.id }
         val open = HashMap<Long, Int>()
         val totals = HashMap<Long, Int>()
         var allOpen = 0
@@ -495,9 +510,10 @@ class OrbitRepository(
     }
 
     val tasks: List<Task> get() = data.tasks
-    val projects: List<Project> get() = data.projects
-    val labels: List<Label> get() = data.labels
-    val templates: List<TaskTemplate> get() = data.templates
+    val projects: List<Project> get() { ensureCaches(); return cachedAliveProjects }
+    val labels: List<Label> get() { ensureCaches(); return cachedAliveLabels }
+    val templates: List<TaskTemplate> get() { ensureCaches(); return cachedAliveTemplates }
+    val savedFilters: List<SavedFilter> get() { ensureCaches(); return cachedAliveFilters }
     val settings: AppSettings get() = data.settings
 
     val activeTasks: List<Task> get() { ensureCaches(); return cachedActiveTasks }
@@ -650,7 +666,7 @@ class OrbitRepository(
             status = TaskStatus.DONE,
             doneAt = today,
             updatedAt = today,
-            percentDone = 100,
+            // 对齐 core：完成任务不改 percent_done（进度只由子任务勾选派生）。
             activities = task.activities + Activity(now, "done", "完成了任务", now),
         )
         var nextId = data.nextId
@@ -861,10 +877,8 @@ class OrbitRepository(
                 tasks = d.tasks.map {
                     if (it.id == taskId) {
                         val added = Subtask(id, title.trim(), position = it.subtasks.size, parentId = parentId)
-                        it.copy(
-                            subtasks = it.subtasks + added,
-                            percentDone = percentOf(it.subtasks + added),
-                        )
+                        // 对齐 core：新增子任务不重算 percent_done（只在勾选/转独立时重算）。
+                        it.copy(subtasks = it.subtasks + added)
                     } else it
                 },
                 nextId = next,
@@ -885,7 +899,10 @@ class OrbitRepository(
         val subtask = target.subtasks.firstOrNull { it.id == subtaskId } ?: return null
         val newId = createTask(TaskDraft(title = subtask.title, projectId = target.projectId, dueDate = target.dueDate))
         updateTask(taskId) { task ->
-            task.copy(subtasks = task.subtasks.filterNot { it.id == subtaskId }.map { if (it.parentId == subtaskId) it.copy(parentId = null) else it })
+            val remaining = task.subtasks.filterNot { it.id == subtaskId }
+                .map { if (it.parentId == subtaskId) it.copy(parentId = null) else it }
+            // 对齐 core：转独立任务会重算父任务 percent_done。
+            task.copy(subtasks = remaining, percentDone = percentOf(remaining))
         }
         return newId
     }
@@ -914,7 +931,8 @@ class OrbitRepository(
                         grown = task.subtasks.any { it.parentId in toRemove && toRemove.add(it.id) }
                     }
                     val subs = task.subtasks.filterNot { it.id in toRemove }
-                    task.copy(subtasks = subs, percentDone = percentOf(subs))
+                    // 对齐 core：删除子任务不重算 percent_done（可能暂时过期，随下次勾选修正）。
+                    task.copy(subtasks = subs)
                 }
             })
         }
@@ -1161,8 +1179,11 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         mutate { d ->
             d.copy(
-                projects = d.projects.filterNot { it.id == id },
-                tasks = d.tasks.map { if (it.projectId == id) it.copy(projectId = null, updatedAt = today) else it },
+                // 软删墓碑：同步合并时告诉远端「已删」，避免旧设备把项目复活。
+                // 对齐 core：不级联任务、不清 task.projectId（已完成任务保留归属）。
+                projects = d.projects.map {
+                    if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+                },
             )
         }
         return true
@@ -1225,10 +1246,14 @@ class OrbitRepository(
     }
 
     fun deleteLabel(id: Long) {
+        val today = todayLocal().epochDay()
         mutate { d ->
             d.copy(
-                labels = d.labels.filterNot { it.id == id },
-                tasks = d.tasks.map { if (id in it.labelIds) it.copy(labelIds = it.labelIds - id) else it },
+                // 软删墓碑（同步合并用）。对齐 core：不摘任务的 labelIds——
+                // 标签复活后旧关联重新可见，已删标签由读路径过滤。
+                labels = d.labels.map {
+                    if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+                },
             )
         }
     }
@@ -1253,7 +1278,12 @@ class OrbitRepository(
     }
 
     fun deleteTemplate(id: Long) {
-        mutate { d -> d.copy(templates = d.templates.filterNot { it.id == id }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(templates = d.templates.map {
+                if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+            })
+        }
     }
 
     fun updateTemplate(id: Long, block: (TaskTemplate) -> TaskTemplate) {
@@ -1432,17 +1462,36 @@ class OrbitRepository(
         val comments: List<Pair<Task, Comment>>,
     )
 
+    /**
+     * 全局搜索（对齐 Flutter `globalSearch`）：任务/项目/评论各最多 [SEARCH_LIMIT] 条。
+     *
+     * 排序同 core：任务按最后修改倒序、项目按排序键、评论按时间倒序；
+     * 三路各自截断，不提供分页（Flutter 搜索页同样不分页）。
+     */
     fun search(keyword: String): SearchResult {
         val q = keyword.trim()
         if (q.isEmpty()) return SearchResult(emptyList(), emptyList(), emptyList())
         return SearchResult(
-            tasks = activeTasks.filter {
-                it.title.contains(q, true) || it.description?.contains(q, true) == true
-            }.sortedBy { it.dueDate ?: Int.MAX_VALUE },
-            projects = data.projects.filter { it.title.contains(q, true) },
-            comments = activeTasks.flatMap { task ->
-                task.comments.filter { it.content.contains(q, true) }.map { task to it }
-            },
+            tasks = activeTasks.asSequence()
+                .filter {
+                    it.title.contains(q, true) || it.description?.contains(q, true) == true
+                }
+                .sortedByDescending { it.updatedAt }
+                .take(SEARCH_LIMIT)
+                .toList(),
+            projects = projects.asSequence()
+                .filter { it.title.contains(q, true) }
+                .sortedBy { it.sortOrder }
+                .take(SEARCH_LIMIT)
+                .toList(),
+            comments = activeTasks.asSequence().flatMap { task ->
+                task.comments.asSequence()
+                    .filter { it.content.contains(q, true) }
+                    .map { task to it }
+            }
+                .sortedByDescending { it.second.createdAt }
+                .take(SEARCH_LIMIT)
+                .toList(),
         )
     }
 
@@ -1621,7 +1670,12 @@ class OrbitRepository(
     }
 
     fun deleteSavedFilter(id: Long) {
-        mutate { d -> d.copy(savedFilters = d.savedFilters.filterNot { it.id == id }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(savedFilters = d.savedFilters.map {
+                if (it.id == id) it.copy(deletedAt = today, updatedAt = today) else it
+            })
+        }
     }
 
     // ── 导入 / 导出 / 备份 ────────────────────────────────
@@ -1643,6 +1697,11 @@ class OrbitRepository(
                 relations = data.relations.filter {
                     it.taskId in aliveIds && it.otherTaskId in aliveIds
                 },
+                // 明文/普通备份不携带墓碑：恢复方只需要活数据（对齐 core 明文导出口径）。
+                projects = data.projects.filter { it.deletedAt == null },
+                labels = data.labels.filter { it.deletedAt == null },
+                templates = data.templates.filter { it.deletedAt == null },
+                savedFilters = data.savedFilters.filter { it.deletedAt == null },
             )
         }
         return json.encodeToString(
@@ -1695,8 +1754,9 @@ class OrbitRepository(
 
     fun exportCsv(includeDeleted: Boolean = true): String {
         val source = if (includeDeleted) data.tasks else activeTasks
-        val projectsById = data.projects.associateBy { it.id }
-        val labelsById = data.labels.associateBy { it.id }
+        // 名称回填只认活数据：墓碑项目/标签不应出现在导出列里。
+        val projectsById = projects.associateBy { it.id }
+        val labelsById = labels.associateBy { it.id }
         fun esc(value: String?): String {
             val v = value ?: ""
             return if (v.any { it == ',' || it == '"' || it == '\n' }) {
@@ -1903,7 +1963,13 @@ class OrbitRepository(
                 }
                 val localStamp = stamp(current)
                 val remoteStamp = stamp(incoming)
-                val remoteWins = remoteStamp >= localStamp
+                // 日期戳只到「天」：同一天内「删除 vs 编辑」必须让墓碑胜出，
+                // 否则当天创建又删除的条目会被旧设备（同日 updatedAt）复活。
+                val remoteWins = if (remoteStamp == localStamp) {
+                    if (deleted(current) != deleted(incoming)) deleted(incoming) else true
+                } else {
+                    remoteStamp > localStamp
+                }
                 val winner = if (remoteWins) incoming else current
                 val loser = if (remoteWins) current else incoming
                 val needsRecord = baselineDay != null && !deleted(current) && !deleted(incoming) &&
@@ -1954,7 +2020,7 @@ class OrbitRepository(
             remoteList = remote.projects,
             key = { it.uuid },
             stamp = { it.updatedAt },
-            deleted = { false },
+            deleted = { it.deletedAt != null },
             title = { it.title },
             encode = { json.encodeToString(Project.serializer(), it) },
         )
@@ -1968,15 +2034,15 @@ class OrbitRepository(
             title = { "#${it.taskId}→#${it.otherTaskId}" },
             encode = { json.encodeToString(TaskRelation.serializer(), it) },
         )
-        // 标签/模板/筛选器：按同步主键做 LWW 合并（此前整表替换会在远端非空时
-        // 覆盖本机新增；删除仍为本地即时删，不生成墓碑——已登记为残余）。
+        // 标签/模板/筛选器：按同步主键做 LWW 合并，删除留软删墓碑
+        // （旧设备带回的编辑若更新则复活，否则删除胜出；墓碑过期后回收）。
         val mergedLabels = merge(
             table = "label",
             localList = data.labels,
             remoteList = remote.labels,
             key = { it.uuid },
             stamp = { it.updatedAt },
-            deleted = { false },
+            deleted = { it.deletedAt != null },
             title = { it.title },
             encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.Label.serializer(), it) },
         )
@@ -1986,7 +2052,7 @@ class OrbitRepository(
             remoteList = remote.templates,
             key = { it.uuid },
             stamp = { it.updatedAt },
-            deleted = { false },
+            deleted = { it.deletedAt != null },
             title = { it.name },
             encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.TaskTemplate.serializer(), it) },
         )
@@ -1996,7 +2062,7 @@ class OrbitRepository(
             remoteList = remote.savedFilters,
             key = { it.uuid },
             stamp = { it.updatedAt },
-            deleted = { false },
+            deleted = { it.deletedAt != null },
             title = { it.name },
             encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.SavedFilter.serializer(), it) },
         )
@@ -2140,6 +2206,9 @@ class OrbitRepository(
 
         /** 同步冲突留档上限（超出丢弃最旧）。 */
         const val CONFLICT_LIMIT = 500
+
+        /** 搜索每类结果上限（对齐 Flutter `globalSearch` 的默认 limit=20）。 */
+        const val SEARCH_LIMIT = 20
 
         /** 不构造仓库即可判断磁盘是否加密（启动门控用）。 */
         fun isEncrypted(storage: OrbitStorage): Boolean =

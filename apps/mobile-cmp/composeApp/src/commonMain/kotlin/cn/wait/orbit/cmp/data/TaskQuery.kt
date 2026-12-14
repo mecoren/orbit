@@ -7,6 +7,7 @@ import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
 import cn.wait.orbit.cmp.data.model.SortKey
+import cn.wait.orbit.cmp.data.model.baseDirection
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
@@ -31,7 +32,9 @@ object TaskQuery {
         if (spec.projectId != null) {
             if (task.projectId != spec.projectId) return false
         } else if (spec.ungrouped) {
-            if (task.projectId != null && task.projectId in projectIds) return false
+            // 未分组 = 真正无项目（对齐 Flutter project_id IS NULL）：
+            // 归档项目或已删项目下的任务不算未分组。
+            if (task.projectId != null) return false
         }
         val view = spec.quickView ?: return true
         return when (view) {
@@ -69,8 +72,11 @@ object TaskQuery {
             .toList()
     }
 
+    /**
+     * 排序比较器（对齐 Flutter `sortTasks`）：方向只翻转主键，回落键方向不变；
+     * due/start 无值恒沉底（与方向无关）；同值落回创建时间降序；manual 忽略方向。
+     */
     private fun comparator(spec: TaskListSpec, options: TaskListOptions, today: Int): Comparator<Task> {
-        val direction = if (options.sortDirection == SortDirection.DESC) -1 else 1
         if (spec.quickView == QuickView.TODAY) {
             // 今天视图固定分组：逾期在前、今天在后，组内按优先级/时刻。
             return compareBy<Task> { it.dueDate ?: Int.MAX_VALUE }
@@ -79,20 +85,50 @@ object TaskQuery {
                 .thenBy { it.dueTime ?: Int.MAX_VALUE }
                 .thenBy { it.position }
         }
-        val base: Comparator<Task> = when (options.sortKey) {
-            SortKey.MANUAL -> compareBy { it.position }
-            SortKey.DUE -> compareBy<Task> { it.dueDate == null }.thenBy { it.dueDate ?: Int.MAX_VALUE }
-            SortKey.PRIORITY -> compareByDescending<Task> { it.priority }
-            SortKey.TITLE -> compareBy { it.title.lowercase() }
-            SortKey.CREATED -> compareBy { it.createdAt }
-        }
-        val themed = base.thenBy { it.done }
         if (spec.quickView == QuickView.DONE) {
             return compareByDescending<Task> { it.doneAt ?: 0 }.thenBy { it.title }
         }
-        if (options.sortKey == SortKey.MANUAL) return base
-        return if (direction < 0) themed.reversed() else themed.thenBy { it.position }
+        val desc = (options.sortDirection ?: options.sortKey.baseDirection()) == SortDirection.DESC
+        return when (options.sortKey) {
+            SortKey.MANUAL -> compareBy<Task> { it.position }.thenByDescending { it.createdAt }
+            // 截止/开始按「日 + 当日分钟」复合键，排序天然含时刻。
+            SortKey.DUE -> primary(desc) { task -> task.dueDate?.let { it * 1440 + (task.dueTime ?: 0) } }
+            SortKey.START_DATE -> primary(desc) { task -> task.startDate?.let { it * 1440 + (task.startTime ?: 0) } }
+            SortKey.PRIORITY -> Comparator { a, b ->
+                val c = if (desc) b.priority.compareTo(a.priority) else a.priority.compareTo(b.priority)
+                when {
+                    c != 0 -> c
+                    a.position != b.position -> a.position.compareTo(b.position)
+                    else -> b.createdAt.compareTo(a.createdAt)
+                }
+            }
+            SortKey.TITLE -> Comparator { a, b ->
+                val c = a.title.lowercase().compareTo(b.title.lowercase())
+                if (desc) -c else c
+            }
+            SortKey.CREATED -> Comparator { a, b ->
+                val c = a.createdAt.compareTo(b.createdAt)
+                if (desc) -c else c
+            }
+        }
     }
+
+    /** 单一主键 + 空值沉底 + 同值回创建时间降序（Flutter 回落口径）。 */
+    private fun <K : Comparable<K>> primary(desc: Boolean, sel: (Task) -> K?): Comparator<Task> =
+        Comparator { a, b ->
+            val av = sel(a)
+            val bv = sel(b)
+            when {
+                av == null && bv == null -> b.createdAt.compareTo(a.createdAt)
+                av == null -> 1
+                bv == null -> -1
+                av == bv -> b.createdAt.compareTo(a.createdAt)
+                else -> {
+                    val c = av.compareTo(bv)
+                    if (desc) -c else c
+                }
+            }
+        }
 
     /** 今天视图分两段：逾期 / 今天（含无日期但「我的一天」）。 */
     fun splitToday(tasks: List<Task>, today: Int = todayLocal().epochDay()): Pair<List<Task>, List<Task>> {

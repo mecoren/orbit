@@ -28,6 +28,9 @@ data class StatsSummary(
     val year: Int,
     val availableYears: List<Int>,
     val heatmap: Map<Int, Int>,
+    /** 热力图窗口（当前年 = 今天往前 364 天滚动窗；历史年 = 自然年，对齐 Flutter）。 */
+    val heatmapStart: Int,
+    val heatmapEnd: Int,
     val projectDist: List<DistributionSlice>,
     val priorityDist: List<DistributionSlice>,
     val weekdayDist: List<DistributionSlice>,
@@ -57,11 +60,12 @@ object StatsCalc {
         val todayDay = today.epochDay()
 
         val heatmap = HashMap<Int, Int>()
-        val yearStart = LocalDate(year, 1, 1).epochDay()
-        val yearEnd = LocalDate(year + 1, 1, 1).epochDay() - 1
+        // 当前年是「今天往前 364 天」的滚动窗口（可能跨到上一年），历史年是完整自然年。
+        val heatmapStart = if (year == today.year) todayDay - 364 else LocalDate(year, 1, 1).epochDay()
+        val heatmapEnd = if (year == today.year) todayDay else LocalDate(year + 1, 1, 1).epochDay() - 1
         doneTasks.forEach { task ->
             val day = task.doneAt ?: return@forEach
-            if (day in yearStart..yearEnd) heatmap[day] = (heatmap[day] ?: 0) + 1
+            if (day in heatmapStart..heatmapEnd) heatmap[day] = (heatmap[day] ?: 0) + 1
         }
 
         val doneDays = doneTasks.mapNotNull { it.doneAt }.toSet()
@@ -134,6 +138,8 @@ object StatsCalc {
             year = year,
             availableYears = availableYears.ifEmpty { listOf(today.year) },
             heatmap = heatmap,
+            heatmapStart = heatmapStart,
+            heatmapEnd = heatmapEnd,
             projectDist = byProject,
             priorityDist = priorityDist,
             weekdayDist = weekdayDist,

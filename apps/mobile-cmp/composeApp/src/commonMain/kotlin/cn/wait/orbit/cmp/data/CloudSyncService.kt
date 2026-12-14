@@ -83,21 +83,26 @@ class CloudSyncService(private val repo: OrbitRepository) {
         }
     }
 
-    suspend fun sync(config: SyncConfig): String {
-        if (config.isS3) return syncS3(config)
+    /** 双向同步；[onStage] 只上报阶段文案（UI 进度条/取消入口共用，不落库）。 */
+    suspend fun sync(config: SyncConfig, onStage: (String) -> Unit = {}): String {
+        if (config.isS3) return syncS3(config, onStage)
         val key = sessionKey()
         val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
+            onStage("连接云端")
             ensureCollections(client, config)
+            onStage("下载云端数据")
             val remote = download(client, config, key)
             var conflicts = 0
             val merged = if (remote != null) {
                 val remoteData = json.decodeFromString(OrbitData.serializer(), remote)
+                onStage("合并数据")
                 conflicts = repo.mergeFromRemote(remoteData, baselineDay(config))
                 "已合并远端数据"
             } else {
                 "远端无数据，已创建"
             }
+            onStage("上传本机数据")
             val sent = upload(client, config, key)
             val now = Clock.System.now().toEpochMilliseconds()
             repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
@@ -113,12 +118,14 @@ class CloudSyncService(private val repo: OrbitRepository) {
         }
     }
 
-    suspend fun pushOnly(config: SyncConfig): String {
-        if (config.isS3) return pushS3(config)
+    suspend fun pushOnly(config: SyncConfig, onStage: (String) -> Unit = {}): String {
+        if (config.isS3) return pushS3(config, onStage)
         val key = sessionKey()
         val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
+            onStage("连接云端")
             ensureCollections(client, config)
+            onStage("上传本机数据")
             val sent = upload(client, config, key)
             val now = Clock.System.now().toEpochMilliseconds()
             repo.updateSettings { it.copy(syncConfig = config.copy(lastSyncAt = now, lastError = null)) }
@@ -133,15 +140,17 @@ class CloudSyncService(private val repo: OrbitRepository) {
         }
     }
 
-    suspend fun pullOnly(config: SyncConfig): String {
-        if (config.isS3) return pullS3(config)
+    suspend fun pullOnly(config: SyncConfig, onStage: (String) -> Unit = {}): String {
+        if (config.isS3) return pullS3(config, onStage)
         val key = sessionKey()
         val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
+            onStage("下载云端数据")
             val remote = download(client, config, key) ?: run {
                 record("pull", config, true, "远端没有同步数据")
                 return "远端没有同步数据"
             }
+            onStage("合并数据")
             val conflicts = repo.mergeFromRemote(
                 json.decodeFromString(OrbitData.serializer(), remote),
                 baselineDay(config),
@@ -199,13 +208,15 @@ class CloudSyncService(private val repo: OrbitRepository) {
         return cipher.size
     }
 
-    private suspend fun syncS3(config: SyncConfig): String {
+    private suspend fun syncS3(config: SyncConfig, onStage: (String) -> Unit): String {
         val key = sessionKey()
         val client = S3SyncClient(config)
         try {
+            onStage("下载云端数据")
             val remote = client.download()
             var conflicts = 0
             val merged = if (remote != null) {
+                onStage("合并数据")
                 conflicts = repo.mergeFromRemote(
                     json.decodeFromString(OrbitData.serializer(), decryptRemote(key, remote)),
                     baselineDay(config),
@@ -214,6 +225,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
             } else {
                 "远端无数据，已创建"
             }
+            onStage("上传本机数据")
             val cipher = OrbitCrypto.encrypt(key, repo.exportSyncJson().encodeToByteArray())
             client.upload(cipher)
             val now = Clock.System.now().toEpochMilliseconds()
@@ -228,9 +240,10 @@ class CloudSyncService(private val repo: OrbitRepository) {
         }
     }
 
-    private suspend fun pushS3(config: SyncConfig): String {
+    private suspend fun pushS3(config: SyncConfig, onStage: (String) -> Unit): String {
         val key = sessionKey()
         return try {
+            onStage("上传本机数据")
             val cipher = OrbitCrypto.encrypt(key, repo.exportSyncJson().encodeToByteArray())
             S3SyncClient(config).upload(cipher)
             val now = Clock.System.now().toEpochMilliseconds()
@@ -244,14 +257,16 @@ class CloudSyncService(private val repo: OrbitRepository) {
         }
     }
 
-    private suspend fun pullS3(config: SyncConfig): String {
+    private suspend fun pullS3(config: SyncConfig, onStage: (String) -> Unit): String {
         val key = sessionKey()
         return try {
+            onStage("下载云端数据")
             val remote = S3SyncClient(config).download()
             if (remote == null) {
                 record("pull", config, true, "远端没有同步数据")
                 return "远端没有同步数据"
             }
+            onStage("合并数据")
             val conflicts = repo.mergeFromRemote(
                 json.decodeFromString(OrbitData.serializer(), decryptRemote(key, remote)),
                 baselineDay(config),

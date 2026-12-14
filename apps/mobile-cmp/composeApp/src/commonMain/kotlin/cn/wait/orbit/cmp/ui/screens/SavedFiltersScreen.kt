@@ -62,15 +62,15 @@ import top.yukonga.miuix.kmp.basic.Text
 /** 保存筛选器：列表 + 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
 @Composable
 fun SavedFiltersScreen(state: OrbitAppState) {
-    val filterCounts = remember(state.repo.tasksRevision) {
+    val filterCounts = remember(state.repo.tasksRevision, state.repo.savedFilters) {
         val active = state.repo.activeTasks
-        state.repo.data.savedFilters.associate { filter ->
+        state.repo.savedFilters.associate { filter ->
             filter.id to active.count { TaskQuery.matchesConditions(it, filter.conditions) }
         }
     }
 
     val overlay = LocalOverlay.current
-    val filters = state.repo.data.savedFilters
+    val filters = state.repo.savedFilters
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "筛选器",

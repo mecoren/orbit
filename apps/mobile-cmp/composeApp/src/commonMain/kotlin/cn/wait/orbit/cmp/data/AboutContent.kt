@@ -13,12 +13,29 @@ data class ChangelogEntry(
     val changes: List<String>,
 )
 
+/** 组件来源（对齐 Flutter 开源页的来源筛选；按 CMP 技术栈分类）。 */
+enum class OssSource(val label: String) {
+    KOTLIN("Kotlin"),
+    COMPOSE("Compose"),
+    ANDROIDX("AndroidX"),
+    OTHER("其他"),
+}
+
+/** 开源组件排序档（对齐 Flutter：默认 / 名称 A→Z / 名称 Z→A / 按来源）。 */
+enum class OssSort(val label: String) {
+    DEFAULT("默认排序"),
+    NAME_ASC("名称 A→Z"),
+    NAME_DESC("名称 Z→A"),
+    SOURCE("按来源"),
+}
+
 data class OssComponent(
     val name: String,
     val version: String,
     val license: String,
     val homepage: String,
     val note: String,
+    val source: OssSource = OssSource.OTHER,
 )
 
 data class LicenseEntry(val name: String, val spdx: String, val text: String)
@@ -84,18 +101,35 @@ object AboutContent {
     )
 
     val components: List<OssComponent> = listOf(
-        OssComponent("Compose Multiplatform", "1.13.0", "Apache-2.0", "https://github.com/JetBrains/compose-multiplatform", "本端全部 UI 与运行时（Android / Desktop / iOS）"),
-        OssComponent("Miuix UI", "0.9.4", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix", "唯一 UI 组件库：按钮/勾选/输入/弹层/导航"),
-        OssComponent("Kotlin", "2.4.21", "Apache-2.0", "https://kotlinlang.org", "KMP 编译器与标准库"),
-        OssComponent("kotlinx.coroutines", "1.11.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines", "后台落盘、提醒轮询、备份排期"),
-        OssComponent("kotlinx.serialization", "1.13.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.serialization", "本地 JSON 持久化与备份"),
-        OssComponent("kotlinx-datetime", "0.8.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx-datetime", "本地日界与日期运算"),
-        OssComponent("Ktor", "3.6.2", "Apache-2.0", "https://ktor.io", "WebDAV / S3 / OSS 同步 HTTP 客户端"),
-        OssComponent("cryptography-kotlin", "0.6.0", "Apache-2.0", "https://github.com/whyoleg/cryptography-kotlin", "AES-256-GCM 与 PBKDF2"),
-        OssComponent("AndroidX Activity Compose", "1.12.4", "Apache-2.0", "https://developer.android.com/jetpack/androidx", "Android 页面承载与结果回调"),
-        OssComponent("AndroidX Biometric", "1.1.0", "Apache-2.0", "https://developer.android.com/jetpack/androidx", "指纹解锁闸门"),
-        OssComponent("Lucide Icons（自绘路径）", "0.4x", "ISC", "https://lucide.dev", "桌面/移动共享线性图标路径数据"),
+        OssComponent("Compose Multiplatform", "1.13.0", "Apache-2.0", "https://github.com/JetBrains/compose-multiplatform", "本端全部 UI 与运行时（Android / Desktop / iOS）", OssSource.COMPOSE),
+        OssComponent("Miuix UI", "0.9.4", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix", "唯一 UI 组件库：按钮/勾选/输入/弹层/导航", OssSource.COMPOSE),
+        OssComponent("Kotlin", "2.5.0", "Apache-2.0", "https://kotlinlang.org", "KMP 编译器与标准库", OssSource.KOTLIN),
+        OssComponent("kotlinx.coroutines", "1.11.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines", "后台落盘、提醒轮询、备份排期", OssSource.KOTLIN),
+        OssComponent("kotlinx.serialization", "1.13.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx.serialization", "本地 JSON 持久化与备份", OssSource.KOTLIN),
+        OssComponent("kotlinx-datetime", "0.8.0", "Apache-2.0", "https://github.com/Kotlin/kotlinx-datetime", "本地日界与日期运算", OssSource.KOTLIN),
+        OssComponent("Ktor", "3.6.2", "Apache-2.0", "https://ktor.io", "WebDAV / S3 / OSS 同步 HTTP 客户端", OssSource.KOTLIN),
+        OssComponent("cryptography-kotlin", "0.6.0", "Apache-2.0", "https://github.com/whyoleg/cryptography-kotlin", "AES-256-GCM 与 PBKDF2", OssSource.KOTLIN),
+        OssComponent("AndroidX Activity Compose", "1.13.0", "Apache-2.0", "https://developer.android.com/jetpack/androidx", "Android 页面承载与结果回调", OssSource.ANDROIDX),
+        OssComponent("AndroidX Biometric", "1.4.0", "Apache-2.0", "https://developer.android.com/jetpack/androidx", "指纹解锁闸门", OssSource.ANDROIDX),
+        OssComponent("Lucide Icons（自绘路径）", "0.4x", "ISC", "https://lucide.dev", "桌面/移动共享线性图标路径数据", OssSource.OTHER),
     )
+
+    /** 开源页筛选/排序纯函数（筛选不持久化，退出重进回默认，对齐 Flutter）。 */
+    fun filteredComponents(source: OssSource?, query: String, sort: OssSort): List<OssComponent> {
+        val keyword = query.trim()
+        val filtered = components.filter {
+            (source == null || it.source == source) &&
+                (keyword.isBlank() || it.name.contains(keyword, true) || it.note.contains(keyword, true))
+        }
+        return when (sort) {
+            OssSort.DEFAULT -> filtered
+            OssSort.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
+            OssSort.NAME_DESC -> filtered.sortedByDescending { it.name.lowercase() }
+            OssSort.SOURCE -> filtered.sortedWith(
+                compareBy<OssComponent> { it.source.ordinal }.thenBy { it.name.lowercase() },
+            )
+        }
+    }
 
     private val apache2 = """
         Apache License 2.0
