@@ -174,12 +174,35 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
-        let ids: Vec<i64> = self.selected_ids.drain().collect();
-        if ids.is_empty() {
+        let selected: Vec<i64> = self.selected_ids.drain().collect();
+        if selected.is_empty() {
             return;
         }
-        // 撤销 = 逐条移回待办（完成引擎可能续排重复任务，那些派生行不在此撤销范围）。
-        let undo_patches: Vec<(i64, TodoTaskUpdateInput)> = ids
+        // 已完成条目跳过（Tauri `if (t.done) continue`）：幂等，不重复推进重复任务。
+        let targets: Vec<i64> = {
+            let snapshot = self.snapshot.as_ref();
+            selected
+                .iter()
+                .copied()
+                .filter(|id| {
+                    snapshot
+                        .and_then(|snapshot| {
+                            self.task_by_id
+                                .get(id)
+                                .and_then(|index| snapshot.tasks.get(*index))
+                        })
+                        .is_some_and(|task| task.done == 0)
+                })
+                .collect()
+        };
+        if targets.is_empty() {
+            self.notice = Some("所选任务均已完成".into());
+            cx.notify();
+            return;
+        }
+        let total = targets.len();
+        // 撤销 = 逐条移回待办；重复任务派生的下一期 id 随结果收集，撤销时一并软删。
+        let undo_patches: Vec<(i64, TodoTaskUpdateInput)> = targets
             .iter()
             .map(|id| {
                 let mut previous = service::empty_task_update();
@@ -193,23 +216,54 @@ impl OrbitApp {
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
-                    for id in ids {
-                        service::complete_task(&pool, id).await?;
+                    let mut completed = Vec::new();
+                    let mut next_instances = Vec::new();
+                    let mut failed = 0usize;
+                    for id in targets {
+                        match service::complete_task(&pool, id).await {
+                            Ok(result) => {
+                                completed.push(id);
+                                if let Some(next) = result.next_instance {
+                                    next_instances.push(next.id);
+                                }
+                            }
+                            Err(_) => failed += 1,
+                        }
                     }
-                    Ok::<(), String>(())
+                    (completed, next_instances, failed)
                 })
                 .await;
             this.update(cx, |this, cx| {
-                match result.unwrap_or_else(|error| Err(error.to_string())) {
-                    Ok(()) => {
-                        this.arm_undo_entry(
-                            UndoKind::BatchRestoreFields {
-                                patches: undo_patches,
-                                label: "批量完成".into(),
-                            },
-                            cx,
-                        );
-                        this.notice = Some("已批量完成".into());
+                match result {
+                    Ok((completed, next_instances, failed)) => {
+                        let patches: Vec<(i64, TodoTaskUpdateInput)> = undo_patches
+                            .into_iter()
+                            .filter(|(id, _)| completed.contains(id))
+                            .collect();
+                        if !patches.is_empty() {
+                            this.arm_undo_entry(
+                                UndoKind::BatchRestoreFields {
+                                    patches,
+                                    label: "批量完成".into(),
+                                    next_instances: next_instances.clone(),
+                                },
+                                cx,
+                            );
+                        }
+                        if failed > 0 {
+                            this.notice =
+                                Some(format!("批量完成：{total} 条中 {failed} 条失败").into());
+                        } else {
+                            this.notice = Some(format!("已批量完成 {}", completed.len()).into());
+                        }
+                        // 重复任务推进提示（Tauri `clones.length > 0` 同口径）。
+                        if !next_instances.is_empty() {
+                            this.push_toast(
+                                format!("已为 {} 条重复任务生成下一期", next_instances.len()),
+                                crate::ui::toast::ToastKind::Success,
+                                cx,
+                            );
+                        }
                         this.reload(cx);
                     }
                     Err(error) => this.notice = Some(format!("批量完成失败：{error}").into()),
@@ -839,7 +893,11 @@ impl OrbitApp {
                 self.notice = Some(format!("已取消彻底删除 {label}").into());
                 self.refresh_trash(cx);
             }
-            UndoKind::BatchRestoreFields { patches, label } => {
+            UndoKind::BatchRestoreFields {
+                patches,
+                label,
+                next_instances,
+            } => {
                 let Some(pool) = self.db.clone() else {
                     return;
                 };
@@ -851,6 +909,10 @@ impl OrbitApp {
                                 business_api::update_todo_task(&pool, id, &patch)
                                     .await
                                     .map_err(|error| error.to_string())?;
+                            }
+                            // 批量完成重复任务时派生的下一期一并软删（Tauri clones 同口径）。
+                            for id in next_instances {
+                                service::delete_task(&pool, id).await?;
                             }
                             Ok::<(), String>(())
                         })

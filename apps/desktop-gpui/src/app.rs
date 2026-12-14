@@ -606,6 +606,8 @@ enum UndoKind {
     BatchRestoreFields {
         patches: Vec<(i64, TodoTaskUpdateInput)>,
         label: String,
+        /// 批量完成重复任务派生的下一期：撤销时一并软删（Tauri `clones` 同口径）。
+        next_instances: Vec<i64>,
     },
     /// 批量软删：撤销 = 逐条恢复。
     BatchRestoreDeleted {
@@ -2457,6 +2459,7 @@ impl OrbitApp {
                             UndoKind::BatchRestoreFields {
                                 patches,
                                 label: "应用排程".to_string(),
+                                next_instances: Vec::new(),
                             },
                             cx,
                         );
@@ -3147,6 +3150,7 @@ impl OrbitApp {
             kind: UndoKind::BatchRestoreFields {
                 patches: vec![(id, before)],
                 label: "编辑任务".into(),
+                next_instances: Vec::new(),
             },
             token,
         });
@@ -3948,6 +3952,7 @@ impl OrbitApp {
                             UndoKind::BatchRestoreFields {
                                 patches: undo_patches,
                                 label: "顺延".to_string(),
+                                next_instances: Vec::new(),
                             },
                             cx,
                         );
@@ -4467,7 +4472,9 @@ impl Render for OrbitApp {
                 let text = match &undo.kind {
                     UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
                     UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
-                    UndoKind::BatchRestoreFields { patches, label } => {
+                    UndoKind::BatchRestoreFields {
+                        patches, label, ..
+                    } => {
                         format!("已{label} {} 条", patches.len())
                     }
                     UndoKind::BatchRestoreDeleted { ids } => {

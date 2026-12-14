@@ -169,6 +169,7 @@ impl OrbitApp {
                                 UndoKind::BatchRestoreFields {
                                     patches: previous,
                                     label: undo_label,
+                                    next_instances: Vec::new(),
                                 },
                                 cx,
                             );
