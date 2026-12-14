@@ -23,8 +23,11 @@ const ROUNDS = 10;
 // 它无权写用户 TEMP（operation-probe 同样踩过），工作区内可写。
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MARKER = path.join(ROOT, 'perf-metrics', '.runs', `cold-start-${process.pid}.marker`);
-// 包名改名过渡期（orbit-desktop → orbit）两候选：取存在的那个
-const RELEASE_DIR = 'C:/Develop/project/00_AI/orbit/apps/desktop/src-tauri/target/release';
+// 包名改名过渡期（orbit-desktop → orbit）两候选：取存在的那个。
+// 默认按仓库相对路径解析；CI/异机可用 ORBIT_TAURI_RELEASE_DIR 覆盖。
+const RELEASE_DIR =
+  process.env.ORBIT_TAURI_RELEASE_DIR ||
+  path.join(ROOT, 'apps', 'desktop', 'src-tauri', 'target', 'release');
 const EXE = ['orbit.exe', 'orbit-desktop.exe']
   .map((n) => path.join(RELEASE_DIR, n))
   .find((p) => fs.existsSync(p));
