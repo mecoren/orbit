@@ -3244,7 +3244,8 @@ impl DetailDrawer {
             "icons/clock.svg",
             p.muted,
             start
-                .map(format_short)
+                // 开始日期是日期级字段（本地零点），只显示 MM-DD（Tauri 同语义）。
+                .map(crate::date_utils::format_mm_dd)
                 .unwrap_or_else(|| "未设置".to_string()),
             if start.is_some() { p.ink } else { p.muted },
             move |entity, mut menu| {

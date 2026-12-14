@@ -1208,7 +1208,8 @@ impl CreateDrawer {
                     "create-start",
                     Some("icons/calendar.svg"),
                     p.muted,
-                    format_short(start),
+                    // 开始日期是日期级字段（本地零点），只显示 MM-DD。
+                    crate::date_utils::format_mm_dd(start),
                     p.ink,
                     start_menu,
                     cx,
