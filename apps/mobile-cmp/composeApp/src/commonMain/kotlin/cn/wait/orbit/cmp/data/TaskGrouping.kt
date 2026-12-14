@@ -2,11 +2,19 @@ package cn.wait.orbit.cmp.data
 
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
-import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.isoDayNumber
+import cn.wait.orbit.cmp.core.time.monthNumber
+import cn.wait.orbit.cmp.core.time.todayLocal
+import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.data.model.Task
+import kotlinx.datetime.LocalDate
 
-/** 列表分组：逾期 / 今天 / 明天 / 本周 / 以后 / 无日期 / 已完成。 */
+/**
+ * 列表分组：逾期 / 今天 / 明天 / 本周 / 以后 / 无日期 / 已完成。
+ *
+ * 「计划内」用 [groupPlanned]（先前/今天/明天/稍后），「已完成」用
+ * [groupDoneByDay]（按完成日倒序分组）；其他视图用 [group]。
+ */
 data class TaskGroup(val title: String, val tasks: List<Task>)
 
 object TaskGrouping {
@@ -36,5 +44,61 @@ object TaskGrouping {
         return buckets.map { (title, list) ->
             TaskGroup(title, list.sortedWith(compareBy({ it.done }, { it.dueTime ?: Int.MAX_VALUE }, { it.position })))
         }.filter { it.tasks.isNotEmpty() }
+    }
+
+    /**
+     * 计划内四桶（Flutter `paged_query` 口径）：先前（逾期）/ 今天 / 明天 / 稍后。
+     * 空桶省略，固定顺序；组内按截止日升序、position 升序、创建日倒序。
+     */
+    fun groupPlanned(tasks: List<Task>, today: Int = todayLocal().epochDay()): List<TaskGroup> {
+        val buckets = linkedMapOf(
+            "先前" to mutableListOf<Task>(),
+            "今天" to mutableListOf<Task>(),
+            "明天" to mutableListOf<Task>(),
+            "稍后" to mutableListOf<Task>(),
+        )
+        tasks.filter { !it.done && it.dueDate != null }.forEach { task ->
+            val due = task.dueDate!!
+            when {
+                due < today -> buckets.getValue("先前") += task
+                due == today -> buckets.getValue("今天") += task
+                due == today + 1 -> buckets.getValue("明天") += task
+                else -> buckets.getValue("稍后") += task
+            }
+        }
+        return buckets.map { (title, list) ->
+            TaskGroup(
+                title,
+                list.sortedWith(
+                    compareBy<Task> { it.dueDate ?: Int.MAX_VALUE }
+                        .thenBy { it.position }
+                        .thenByDescending { it.createdAt },
+                ),
+            )
+        }.filter { it.tasks.isNotEmpty() }
+    }
+
+    /**
+     * 已完成按本地完成日分组（Flutter Logbook 口径）：组按日期倒序，
+     * 组内按完成时间倒序；标题为「今天」或「M月D日 周X」。
+     */
+    fun groupDoneByDay(tasks: List<Task>, today: LocalDate = todayLocal()): List<TaskGroup> {
+        return tasks.filter { it.done }
+            .groupBy { it.doneAt ?: it.createdAt }
+            .toSortedMap(compareByDescending { it })
+            .map { (day, list) ->
+                val date = dateFromEpochDay(day)
+                val title = if (day == today.epochDay()) {
+                    "今天"
+                } else {
+                    "${date.monthNumber}月${date.day}日 ${date.weekdayText()}"
+                }
+                TaskGroup(
+                    title,
+                    list.sortedWith(
+                        compareByDescending<Task> { it.doneAt ?: 0 }.thenByDescending { it.createdAt },
+                    ),
+                )
+            }
     }
 }
