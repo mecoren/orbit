@@ -50,7 +50,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，138 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，178 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -76,15 +76,15 @@ apps/mobile-cmp/
 - **分诊**：收件箱一次一卡，归项目/定优先级/改日期/清日期/删除/跳过，全部带撤销。
 - **日历**：月历 / 周 / 议程 / 时间轴四档（今日/选中/**农历+节气**/**休班标记**）、按日分组任务列表、24h 时段轴（1/3/7/14 天，长按拖拽 15 分钟吸附改期）、年视图；内置 2025–2026 节假日并可联网更新。
 - **四象限 / 统计**：艾森豪威尔 2×2；5 概览 + 连续完成 + Canvas 年热力图 + 三类分布。
-- **任务**：详情（标题/描述/优先级/状态/开始/截止/时长/进度/重复/项目/标签/子任务树/提醒/评论/活动/**附件**）、复制、软删；
-  子任务支持加子级/提顶层/转独立任务/级联删除；图片附件缩略图与全屏预览。
+- **任务**：详情（标题/描述/优先级/状态/开始/截止/时长/进度/重复/项目/标签/子任务树/提醒/评论/活动/**附件**/**关联**）、复制、软删；关联为独立边表（单向可见、同步合并、行内徽标）。
+  子任务支持加子级/提顶层/转独立任务/级联删除；图片附件缩略图与全屏预览；重复支持日/周/月/年+间隔+结束条件；提醒支持任意时分、编辑与持续间隔。
 - **快速添加**：输入 + 8 档可配置工具栏（日期/提醒/优先级/标签/项目/图片/模板/全屏）+ 更多菜单 + 发送；
   任意日期/提醒时刻、多图待挂、模板预填、全屏完整表单；NLP 兼容 `!1-!5`、今晚/明晚、上午/下午 X点、半小时、每周X。
-- **交互**：**左滑完成、右滑顺延明天、手动排序拖拽手柄**、长按操作、批量选择（完成/删除/优先级/改期/移项目/
+- **交互**：**右滑完成/恢复、左滑删除（确认+可撤销）、手动排序拖拽手柄**、长按操作、批量选择（完成/删除/优先级/改期/移项目/
   加标签/状态/我的一天/收藏）、状态与标签筛选、逾期整组顺延、顶部轻提示撤销。
 - **加密**：主密码（PBKDF2 600k）→ AES-256-GCM 全库加密存储；启动解锁门；开启/修改/关闭；Android 指纹解锁（Keystore 保存主密码）。
-- **云同步**：WebDAV / S3（含阿里云 OSS）单文件同步 + 同步口令端到端加密（AES-GCM / PBKDF2 210k），按 uuid 合并、远端密文校验，含本地假服务集成测试；真并发冲突本地留档，可恢复败方版本/忽略。
-- **备份 / 导入导出**：JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；**导入预设四档**（Orbit / Todoist / TickTick / ICS）带预览统计与跳过原因，项目/标签按名称自动创建；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
+- **云同步**：WebDAV / S3（含阿里云 OSS）单文件同步 + 同步口令端到端加密（AES-GCM / PBKDF2 210k），按 uuid 合并、远端密文校验，含本地假服务集成测试；真并发冲突本地留档，可恢复败方版本/忽略；云端加密备份历史可选具体副本恢复。
+- **备份 / 导入导出**：JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；**导入预设四档**（Orbit / Todoist / TickTick / ICS）带预览统计与跳过原因，项目/标签按名称自动创建；导入在后台任务执行并支持进度条/取消；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
 - **提醒**：Android AlarmManager 闹钟 + 通知（完成/稍后 1 小时动作）+ 开机恢复；每日摘要六档闹钟；
   启动器三档快捷方式；ACTION_SEND 文本/图片分享；桌面前台轻提示；**通知历史**本地轨迹（到期/推迟/完成/跳过，
   可筛选/分页/清空，不进云同步）。
@@ -115,7 +115,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **138/138 通过**（第八轮新增规划今天 17 例 + 导入预设 9 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 单测 | `:composeApp:desktopTest` **178/178 通过**（第九轮新增 40 例：数据安全/导入取消/持续提醒/重复引擎/任务关联/分组/统计/Markdown；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
 | 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
@@ -129,7 +129,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | Android | `assembleDebug` **16,948,921 B** / `assembleRelease` **3,356,683 B**（Kotlin 2.5.0 + AndroidX 最新稳定，R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
-| 交互链路 | 左滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关均自动化断言 |
+| 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |
 | 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验；同步口令只存校验器（`SyncCryptoTest`） |
 | 加密备份 | `.orfullsync` 密文信封导出/预览/覆盖恢复、错误口令拒绝、跨设备同口令恢复（`FullBackupTest`）；云端 WebDAV 时间戳副本 + latest 槽 |
 | Android 小组件 | RemoteViews 今日截止/逾期 5 行 + 勾选广播入队 + 回前台落库（`WidgetSnapshotTest`）；磁贴副标题计数与「今天」跳转 |
@@ -140,10 +140,10 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 20k 性能 | 过滤排序 **7ms** / 统计 22ms / JSON 编码 27ms·解码 25ms / 堆 32MB（后台合并落盘 + 派生索引缓存后） |
 | Flutter A/B | CMP Release **3.36MB** vs Flutter universal **95.66MB（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断，未取得同口径基线，需稳定真机复测 |
 
-> 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
-> a11y/token、跨端契约与桌面真实会话；第七轮把弹层整体迁到 Miuix 原生
-> `OverlayBottomSheet`（ADR 0016）；第八轮补齐「规划今天 + 排程作息」用户功能面
-> （开始时刻落库、撤销回写、parity 常驻断言），并补齐四档导入预设与 ICS 往返修正。desktopTest 138/138、Debug/Release
-> APK 与 parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、实时
-> 玻璃（ADR 0015 有意差异）、ktlint/detekt、Kotlin 本地仓库替代 Rust 核心
-> （ADR 0014 边界），见 `docs/PARITY.md`。
+> 结论：第九轮以「数据安全 + 用户体验」为主轴：修复损坏文件被种子覆盖与后台合批失效，
+> 导入改后台任务（进度/取消），补齐提醒编辑/持续间隔、完整重复规则、任务关联、
+> 计划内四组、统计双段、Markdown 描述、任意时分、云端备份列表、列表显示偏好等；
+> 同时对齐 Android Manifest 恢复动作、扩展静态审计并把 iOS/多平台桌面产物接入发版链。
+> desktopTest 178/178（连跑两遍）、Debug/Release APK、parity/style/version/release-log 门禁全绿。
+> 剩余为日历月交互、时间轴细节、项目树、模板编辑、同步/备份高级设置、节假日管理、
+> 回收站档位、导出/图片/完整表单、年视图与 iOS 平台能力，逐条见 `docs/PARITY.md` §二。

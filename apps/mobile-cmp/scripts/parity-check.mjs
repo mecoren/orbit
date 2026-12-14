@@ -99,7 +99,7 @@ check('Compose 依赖存在', catalog.includes('org.jetbrains.compose'));
 
 // 同步口令会话 / 加密全量备份 / 项目默认视图档（第五轮硬约束）
 const syncScreens = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
-for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '备份到云端', '从云端恢复（最近一份）', '从文件恢复加密备份']) {
+for (const label of ['同步密码（端到端加密）', '同步历史', '加密全量备份（.orfullsync）', '备份到云端', '云端备份列表（选择恢复）', '从文件恢复加密备份']) {
   check(`同步/备份入口：${label}`, syncScreens.includes(label));
 }
 const repoSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
@@ -137,6 +137,27 @@ check('导入卡含预设选择与预览', importCard.includes('CsvImportPreset.
 check('预览弹层', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/CsvImportSheet.kt')));
 check('ICS 优先级导出表', repoSource.includes('6 - task.priority') && repoSource.includes('DTSTART;VALUE=DATE') && repoSource.includes('CATEGORIES:'));
 check('导入单测', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/CsvImportTest.kt')));
+
+// 第九轮：数据安全 / 导入任务 / 提醒 / 重复 / 关联 / 分组 / 统计 / Markdown
+const repositorySource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+check('损坏隔离与备份回退', repositorySource.includes('readBackup') && repositorySource.includes('quarantine') && repositorySource.includes('loadError'));
+check('原子写存储契约', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitStorage.kt').includes('原子落盘'));
+check('导入后台任务', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ImportJob.kt')) && repositorySource.includes('fun importCsvRowsIncremental'));
+check('导入进度/取消用例', read('composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/CsvImportTest.kt').includes('incrementalImportKeepsCommittedBatchesOnCancel'));
+check('持续提醒编辑', repositorySource.includes('fun updateReminder') && repositorySource.includes('fun setReminderConstant') && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/ReminderTest.kt')));
+check('重复规则引擎', repositorySource.includes('RepeatEnd.AFTER_COUNT') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/RepeatLogic.kt').includes('fun repeatLabel') && existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/RepeatEditorSheet.kt')));
+check('重复规则用例', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/RepeatEngineTest.kt')));
+check('任务关联模型与仓库', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('data class TaskRelation') && repositorySource.includes('fun addRelation') && repositorySource.includes('fun relationsOf'));
+check('任务关联 UI 与用例', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/RelationPickerSheet.kt')) && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/RelationTest.kt')));
+check('计划内四桶与完成日分组', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskGrouping.kt').includes('fun groupPlanned') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskGrouping.kt').includes('fun groupDoneByDay') && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/TaskGroupingTest.kt')));
+check('统计补项用例', existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/StatsCalcTest.kt')) && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/StatsCalc.kt').includes('bestStreak'));
+check('描述 Markdown', existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMarkdown.kt')) && existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/MarkdownTest.kt')));
+check('列表显示偏好', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt').includes('val showDetail') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt').includes('显示详细'));
+const manifestXml = read('androidApp/src/main/AndroidManifest.xml');
+for (const token of ['VIBRATE', 'MY_PACKAGE_REPLACED', 'QUICKBOOT_POWERON', 'android:launchMode="singleTop"', 'adjustResize', 'application/vnd.android.package-archive']) {
+  check(`Manifest：${token}`, manifestXml.includes(token));
+}
+check('第九轮实施计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-14-round9.md')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
