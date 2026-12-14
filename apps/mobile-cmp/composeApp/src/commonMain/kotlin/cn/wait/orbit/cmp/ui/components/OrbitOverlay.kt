@@ -9,14 +9,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -72,58 +69,11 @@ class OrbitOverlayState {
 
 val LocalOverlay = staticCompositionLocalOf { OrbitOverlayState() }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OrbitOverlayHost(state: OrbitOverlayState) {
-    val shown = state.content
-    var lastContent by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
-    if (shown != null) lastContent = shown
-
-    AnimatedVisibility(
-        visible = shown != null,
-        enter = fadeIn(tween(120)),
-        exit = fadeOut(tween(100)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .combinedClickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = state::dismiss,
-                ),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(16.dp)
-                    .combinedClickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() },
-                        onClick = {},
-                    ),
-            ) {
-                AnimatedVisibility(
-                    visible = shown != null,
-                    // 与库内 OverlayBottomSheet 同一条 folme 弹簧（damping 0.9 / response 0.38s）。
-                    enter = slideInVertically(
-                        animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
-                        initialOffsetY = { it / 4 },
-                    ) + fadeIn(tween(120)),
-                    exit = slideOutVertically(
-                        animationSpec = folmeSpring(damping = 0.9f, response = 0.38f),
-                        targetOffsetY = { it / 4 },
-                    ) + fadeOut(tween(100)),
-                ) {
-                    lastContent?.invoke()
-                }
-            }
-        }
-    }
+    // 遮罩/形变/拖拽/返回键全部由承载方的 Miuix OverlayBottomSheet 负责；
+    // 宿主只做单槽挂载，替换内容即替换当前弹层。
+    state.content?.invoke()
 }
 
 /** 顶部轻提示（3.5s 自动收起，动作按钮恒在卡片最右）。 */

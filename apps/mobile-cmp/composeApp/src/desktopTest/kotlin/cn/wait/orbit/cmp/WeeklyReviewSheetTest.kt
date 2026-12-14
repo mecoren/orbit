@@ -1,7 +1,9 @@
 package cn.wait.orbit.cmp
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +24,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet
 import kotlinx.serialization.json.Json
 import org.junit.Test
+import top.yukonga.miuix.kmp.basic.Scaffold
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -54,8 +57,14 @@ class WeeklyReviewSheetTest {
 
         setContent {
             OrbitTheme(darkTheme = false) {
-                CompositionLocalProvider(LocalOverlay provides overlay) {
-                    WeeklyReviewSheet(state, overlay)
+                // 与 App.kt 根装配同构：Miuix Scaffold 提供 OverlayBottomSheet 的弹层宿主。
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                ) {
+                    CompositionLocalProvider(LocalOverlay provides overlay) {
+                        WeeklyReviewSheet(state, overlay)
+                    }
                 }
             }
         }

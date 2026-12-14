@@ -68,7 +68,7 @@
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
 | 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
-| 弹层容器 | 🟡 | 保留自绘浮起卡（左右下 16 留白、28 圆角）+ 库内 folmeSpring 动效；未改用 Miuix `OverlayBottomSheet`（单槽 Overlay 语义与 30+ 嵌套选择器需整体重构，登记为后续专项）；实时玻璃暂不接，见 `docs/adr/0015` |
+| 弹层容器 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`：原生遮罩/folme 弹簧/拖拽下滑/返回键/IME 避让；根 `Miuix Scaffold` 提供弹层宿主（ADR 0016）。实时玻璃仍按 ADR 0015 暂不接 |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
 | ktlint / detekt 静态分析 | 🟡 | `style-check.mjs` + `OrbitA11yTest` 已接入；ktlint/detekt 仍未接（离线无插件缓存） |

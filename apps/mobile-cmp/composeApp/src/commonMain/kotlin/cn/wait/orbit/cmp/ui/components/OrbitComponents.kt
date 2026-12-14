@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +70,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 
 /** 十六进制色值（#RRGGBB）→ Compose Color。 */
 fun hexColor(hex: String): Color {
@@ -574,7 +576,13 @@ fun OrbitInfoRow(
     }
 }
 
-/** 底部浮起弹层卡（28 圆角 + 拖拽柄 + 可滚动内容）。 */
+/**
+ * 底部弹层卡：承载库内 Miuix [OverlayBottomSheet]。
+ *
+ * 遮罩、上滑 folme 弹簧、拖拽下滑关闭、返回键与 IME 避让全部交给库内实现；
+ * 本层只保留 Orbit 的标题行（副标题 + 关闭钮）与内容区。弹层渲染在根
+ * Miuix Scaffold 的弹层宿主里（`App.kt` 已提供）。
+ */
 @Composable
 fun OrbitSheet(
     title: String,
@@ -584,23 +592,16 @@ fun OrbitSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = OrbitTheme.colors
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(OrbitShapes.xl)
-            .background(colors.surface)
-            .padding(horizontal = 20.dp, vertical = 18.dp)
-            .heightIn(max = 620.dp),
+    OverlayBottomSheet(
+        show = true,
+        modifier = modifier,
+        backgroundColor = colors.surface,
+        cornerRadius = OrbitShapes.radiusXl.dp,
+        onDismissRequest = onDismiss,
+        outsideMargin = DpSize(OrbitDimens.space16, 0.dp),
+        insideMargin = DpSize(OrbitDimens.space20, OrbitDimens.space16),
+        dragHandleColor = colors.iconText,
     ) {
-        Box(
-            modifier = Modifier
-                .width(40.dp)
-                .height(4.dp)
-                .clip(OrbitShapes.full)
-                .background(colors.outline)
-                .align(Alignment.CenterHorizontally),
-        )
-        Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, color = colors.titleText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -612,7 +613,10 @@ fun OrbitSheet(
         }
         Spacer(Modifier.height(8.dp))
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            modifier = Modifier
+                .heightIn(max = 620.dp)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState()),
             content = content,
         )
     }

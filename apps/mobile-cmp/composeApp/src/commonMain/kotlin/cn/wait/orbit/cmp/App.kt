@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -59,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.time.Clock
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -159,14 +162,22 @@ private fun OrbitRoot(repo: OrbitRepository) {
                     fontScale = density.fontScale * settings.fontScale,
                 ),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(OrbitTheme.colors.background),
+                // Miuix Scaffold 提供 OverlayBottomSheet/OverlayDialog 的弹层宿主
+                // （LocalDialogStates）；零 content 内边距 + 透明容器，不影响既有布局。
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 ) {
-                    HomeShell(state)
-                    OrbitOverlayHost(overlay)
-                    OrbitToastHost(state.toast, state::dismissToast)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(OrbitTheme.colors.background),
+                    ) {
+                        HomeShell(state)
+                        OrbitOverlayHost(overlay)
+                        OrbitToastHost(state.toast, state::dismissToast)
+                    }
                 }
             }
         }

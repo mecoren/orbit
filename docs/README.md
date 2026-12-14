@@ -122,6 +122,9 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [0011](adr/0011-backup-streaming-format.md) | 备份 v2 流式容器格式 |
 | [0012](adr/0012-asset-chunked-container.md) | 附件分片容器 |
 | [0013](adr/0013-local-day-planner.md) | 本地日排程 |
+| [0014](adr/0014-cmp-kotlin-repository-boundary.md) | CMP 壳数据层的 Rust 核心边界 |
+| [0015](adr/0015-cmp-opaque-surface.md) | CMP 壳暂不接 OS4 实时玻璃 |
+| [0016](adr/0016-cmp-miuix-native-overlay.md) | CMP 弹层迁 Miuix 原生 OverlayBottomSheet |
 
 > 0008 / 0009 为历史预留号，实际缺号（见 ADR 0010 编号说明），补建会造成二次混淆，故从 0011 顺延。
 

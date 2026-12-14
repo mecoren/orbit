@@ -119,6 +119,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
 | 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate` 通过：Release 冷启动 p50 **5.5s** / P95 **6.8s** / PSS **37.3MB**（无头 swiftshader，绝对值不外推）；jank 在 software-gpu 环境自动 SKIP |
 | UI token/a11y | `scripts/style-check.mjs`：0 裸 hex / 10 白 / 2 黑 / 0 裸 Duration；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
+| 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
 | Android | `assembleDebug` **17.2MB**（第五轮含小组件/磁贴，manifest 注册通过）；历史 Release R8 **3.27MB**（debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
@@ -136,7 +137,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | Flutter A/B | CMP Release **3.32MB** vs Flutter universal **95.66MB（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断，未取得同口径基线，需稳定真机复测 |
 
 > 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
-> a11y/token、跨端契约与桌面真实会话；desktopTest 112/112、Debug/Release APK 与
-> parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、弹层容器/玻璃
+> a11y/token、跨端契约与桌面真实会话；第七轮把弹层整体迁到 Miuix 原生
+> `OverlayBottomSheet`（ADR 0016）。desktopTest 112/112、Debug/Release APK 与
+> parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、实时玻璃
 > （ADR 0015 有意差异）、ktlint/detekt、Kotlin 本地仓库替代 Rust 核心（ADR 0014 边界），
 > 见 `docs/PARITY.md`。

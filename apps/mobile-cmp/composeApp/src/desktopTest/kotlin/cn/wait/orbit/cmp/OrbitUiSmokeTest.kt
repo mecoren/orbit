@@ -59,6 +59,14 @@ class OrbitUiSmokeTest {
         onNodeWithText("每日容量").assertExists()
         capture("01-today")
 
+        // 弹层：快速添加（Miuix OverlayBottomSheet 原生遮罩/形变/拖拽柄）
+        onNodeWithContentDescription("新建任务").performClick()
+        waitForIdle()
+        onNodeWithText("新建任务").assertExists()
+        capture("01a-quick-add-sheet")
+        onNodeWithContentDescription("关闭").performClick()
+        waitForIdle()
+
         // 清单：页头循迹 + 快捷视图 + 项目
         onNodeWithText("清单").performClick()
         waitForIdle()

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -130,10 +132,18 @@ fun QuickAddSheet(
 ) {
     val colors = OrbitTheme.colors
     val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (draft.focusPending) {
             draft.focusPending = false
-            focus.requestFocus()
+            // Miuix OverlayBottomSheet 的进场由弹层宿主在后续帧挂载；
+            // 首帧 requestFocus 会落在未放置的节点上，按帧重试到真正获焦。
+            repeat(4) {
+                if (!focused) {
+                    withFrameNanos { }
+                    focus.requestFocus()
+                }
+            }
         }
     }
     val today = todayLocal()
@@ -227,6 +237,7 @@ fun QuickAddSheet(
             value = draft.title,
             onValueChange = { draft.title = it },
             placeholder = "准备做什么？",
+            modifier = Modifier.onFocusChanged { focused = it.isFocused },
             focusRequester = focus,
             singleLine = false,
             minLines = 1,
