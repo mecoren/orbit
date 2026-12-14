@@ -62,7 +62,7 @@ import top.yukonga.miuix.kmp.basic.Text
 /** 保存筛选器：列表 + 条件构建器（状态/优先级/项目/标签/截止/开关）。 */
 @Composable
 fun SavedFiltersScreen(state: OrbitAppState) {
-    val filterCounts = remember(state.repo.data) {
+    val filterCounts = remember(state.repo.tasksRevision) {
         val active = state.repo.activeTasks
         state.repo.data.savedFilters.associate { filter ->
             filter.id to active.count { TaskQuery.matchesConditions(it, filter.conditions) }

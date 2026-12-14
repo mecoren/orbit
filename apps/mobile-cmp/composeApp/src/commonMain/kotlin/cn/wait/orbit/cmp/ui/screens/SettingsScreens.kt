@@ -86,7 +86,7 @@ fun SettingsScreen(state: OrbitAppState) {
         OrbitPageHeader(title = "设置", subtitle = "循迹 · 本地优先")
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "appearance-group") {

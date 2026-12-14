@@ -68,7 +68,7 @@ fun SearchScreen(state: OrbitAppState) {
             debounced = query
         }
     }
-    val result = remember(debounced, state.repo.data) { state.repo.search(debounced) }
+    val result = remember(debounced, state.repo.tasksRevision, state.repo.projectsRevision) { state.repo.search(debounced) }
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "搜索", subtitle = "任务 · 项目 · 评论")
         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -81,7 +81,7 @@ fun SearchScreen(state: OrbitAppState) {
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (query.isBlank()) {

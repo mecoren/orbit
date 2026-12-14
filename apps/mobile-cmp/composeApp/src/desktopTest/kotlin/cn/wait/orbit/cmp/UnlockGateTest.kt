@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -37,6 +38,6 @@ class UnlockGateTest {
         waitUntil("解锁完成", 15_000) {
             onAllNodesWithText("今天").fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithText("视图").assertExists()
+        onNodeWithContentDescription("视图").assertExists()
     }
 }

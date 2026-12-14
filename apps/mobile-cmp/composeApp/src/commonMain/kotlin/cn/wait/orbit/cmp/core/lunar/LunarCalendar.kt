@@ -1,5 +1,7 @@
 package cn.wait.orbit.cmp.core.lunar
 
+import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.number
 import kotlinx.datetime.LocalDate
 
@@ -38,9 +40,19 @@ object LunarCalendar {
         return result
     }
 
-    /** 农历副标签：节气优先，其次初一显示月名，其余显示日名。 */
-    fun label(date: LocalDate): String? = info(date)?.let { lunar ->
-        lunar.solarTerm ?: if (lunar.day == 1) {
+    /** 农历副标签：公历节日 > 农历节日/除夕 > 节气 > 初一显示月名 > 农历日。 */
+    fun label(date: LocalDate): String? {
+        SOLAR_FESTIVALS[date.month.number * 100 + date.day]?.let { return it }
+        val lunar = info(date) ?: return null
+        LUNAR_FESTIVALS[lunar.month * 100 + lunar.day]?.let { return it }
+        // 除夕：腊月（非闰）最后一天。农历月有 29/30 两天之分，用次日是否为
+        // 正月初一来兜底判定，避免为此引入农历→公历反查表。
+        if (!lunar.isLeap && lunar.month == 12) {
+            val next = info(dateFromEpochDay(date.epochDay() + 1))
+            if (lunar.day == 30 || (next != null && next.month == 1 && next.day == 1)) return "除夕"
+        }
+        lunar.solarTerm?.let { return it }
+        return if (lunar.day == 1) {
             (if (lunar.isLeap) "闰" else "") + lunar.monthName
         } else {
             lunar.dayName
@@ -60,6 +72,41 @@ object LunarCalendar {
     private val GAN = listOf("甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸")
     private val ZHI = listOf("子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥")
     private val ZODIAC = listOf("鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪")
+
+    /** 公历节日（对齐 Flutter `ChineseAlmanac._solarFestivals`，key = 月 * 100 + 日）。 */
+    private val SOLAR_FESTIVALS = mapOf(
+        101 to "元旦",
+        214 to "情人节",
+        308 to "妇女节",
+        312 to "植树节",
+        401 to "愚人节",
+        501 to "劳动节",
+        504 to "青年节",
+        601 to "儿童节",
+        701 to "建党节",
+        801 to "建军节",
+        903 to "抗战胜利",
+        910 to "教师节",
+        918 to "九一八",
+        930 to "烈士纪念日",
+        1001 to "国庆节",
+        1213 to "国家公祭日",
+        1224 to "平安夜",
+        1225 to "圣诞节",
+    )
+
+    /** 农历节日（对齐 Flutter `ChineseAlmanac._lunarFestivals`，key = 农历月 * 100 + 日）。 */
+    private val LUNAR_FESTIVALS = mapOf(
+        101 to "春节",
+        115 to "元宵节",
+        202 to "龙抬头",
+        505 to "端午节",
+        707 to "七夕节",
+        715 to "中元节",
+        815 to "中秋节",
+        909 to "重阳节",
+        1208 to "腊八节",
+    )
 
     private fun compute(date: LocalDate): LunarDate? {
         if (date.year !in 1900..2100) return null

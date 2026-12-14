@@ -14,9 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,7 +72,7 @@ fun MatrixScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val quadrants = EisenhowerQuadrant.entries
@@ -129,13 +128,12 @@ private fun QuadrantCard(
             )
         } else {
             // 象限内独立滚动：第 5 项起不再被 “+N” 折叠，四象限高度仍保持稳定。
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 280.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .heightIn(max = 280.dp),
             ) {
-                tasks.forEach { task ->
+                items(tasks, key = { it.id }) { task ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

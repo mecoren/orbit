@@ -45,6 +45,10 @@ data class OrbitColors(
     val success: Color,
     val warning: Color,
     val destructive: Color,
+    /** 月历周末/休息日识别蓝（Flutter ChineseCalendarColors.weekend）。 */
+    val calendarWeekend: Color,
+    /** 月历调休上班日徽标橙（Flutter ChineseCalendarColors.workdayBadge）。 */
+    val calendarWorkdayBadge: Color,
 ) {
     /** 强调色/危险色实心块上的前景色（白字语义，集中 token 化）。 */
     val onAccent: Color get() = Color.White
@@ -76,6 +80,8 @@ val OrbitLightColors = OrbitColors(
     success = Color(0xFF16A34A),
     warning = Color(0xFFF59E0B),
     destructive = Color(0xFFE11D48),
+    calendarWeekend = Color(0xFF4C7DF0),
+    calendarWorkdayBadge = Color(0xFFF97316),
 )
 
 val OrbitDarkColors = OrbitColors(
@@ -95,6 +101,8 @@ val OrbitDarkColors = OrbitColors(
     success = Color(0xFF22C55E),
     warning = Color(0xFFF59E0B),
     destructive = Color(0xFFF43F5E),
+    calendarWeekend = Color(0xFF4C7DF0),
+    calendarWorkdayBadge = Color(0xFFF97316),
 )
 
 val LocalOrbitColors = staticCompositionLocalOf { OrbitLightColors }

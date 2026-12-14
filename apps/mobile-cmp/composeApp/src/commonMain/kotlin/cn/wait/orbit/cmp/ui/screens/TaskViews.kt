@@ -101,7 +101,7 @@ fun TaskBoardView(
     modifier: Modifier = Modifier,
 ) {
     val colors = OrbitTheme.colors
-    val columns = remember(tasks, groupBy, state.repo.data) { boardColumns(tasks, groupBy, state) }
+    val columns = remember(tasks, groupBy, state.repo.projectsRevision, state.repo.labelsRevision) { boardColumns(tasks, groupBy, state) }
     Row(
         modifier = modifier
             .fillMaxSize()
@@ -130,7 +130,7 @@ fun TaskBoardView(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 96.dp),
+                    contentPadding = PaddingValues(bottom = 32.dp),
                 ) {
                     items(column.tasks, key = { it.id }) { task ->
                         OrbitBoardCard(
@@ -217,7 +217,7 @@ fun TaskTableView(
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             items(tasks, key = { it.id }) { task ->
                 Row(

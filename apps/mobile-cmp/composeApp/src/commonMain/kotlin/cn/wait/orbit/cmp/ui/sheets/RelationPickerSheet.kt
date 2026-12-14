@@ -38,7 +38,7 @@ fun showRelationPicker(
         var keyword by remember { mutableStateOf("") }
         var results by remember { mutableStateOf<List<Task>>(emptyList()) }
         var searched by remember { mutableStateOf(false) }
-        val linkedIds = remember(state.repo.data) {
+        val linkedIds = remember(state.repo.tasksRevision) {
             state.repo.relationsOf(taskId).map { it.otherTaskId }.toSet()
         }
 

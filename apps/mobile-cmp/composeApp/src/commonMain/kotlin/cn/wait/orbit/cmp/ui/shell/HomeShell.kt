@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -56,8 +58,8 @@ import cn.wait.orbit.cmp.ui.screens.YearOverviewScreen
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showTemplatesForQuickAdd
 import top.yukonga.miuix.kmp.basic.Badge
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -150,28 +152,40 @@ private fun Screen.showsModuleChrome(): Boolean = when (this) {
 private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
     val colors = OrbitTheme.colors
     val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
-    val todayCount = androidx.compose.runtime.remember(state.repo.data) {
+    val todayCount = androidx.compose.runtime.remember(state.repo.tasksRevision) {
         androidx.compose.runtime.derivedStateOf {
             state.repo.activeTasks.count { task ->
                 !task.done && task.dueDate != null && task.dueDate <= today
             }
         }
     }.value
-    NavigationBar(showDivider = true) {
+    // Miuix 悬浮导航栏（纯图标、窄屏左右 12 留白、520 封顶）：对齐 Flutter
+    // OrbitBottomNav 的浮动胶囊几何；玻璃材质按 ADR 0015 仍用实色面。
+    FloatingNavigationBar(
+        color = colors.surface,
+        cornerRadius = 27.dp,
+        horizontalOutSidePadding = 12.dp,
+        shadowElevation = 6.dp,
+    ) {
         state.bottomModules.forEach { module ->
-            NavigationBarItem(
+            FloatingNavigationBarItem(
                 selected = state.activeModule == module,
                 onClick = { state.selectModule(module) },
                 icon = orbitIconVector(module.icon),
-                label = module.label,
+                label = "",
+                // 纯图标档：用无障碍描述承载模块名（读屏/Tests 可定位）。
+                modifier = Modifier.semantics { contentDescription = module.label },
                 badge = if (module == NavModule.TODAY && todayCount > 0) {
                     {
-                        Badge {
+                        Badge(
+                            containerColor = colors.destructive,
+                            contentColor = androidx.compose.ui.graphics.Color.White,
+                        ) {
                             Text(
-                                text = todayCount.toString(),
+                                text = if (todayCount > 99) "99+" else todayCount.toString(),
                                 color = androidx.compose.ui.graphics.Color.White,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                                fontSize = 9.sp,
+                                modifier = Modifier.padding(horizontal = 3.dp),
                             )
                         }
                     }
@@ -180,11 +194,12 @@ private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
                 },
             )
         }
-        NavigationBarItem(
+        FloatingNavigationBarItem(
             selected = state.activeModule in state.moreModules,
             onClick = onMore,
             icon = orbitIconVector(cn.wait.orbit.cmp.core.ui.OrbitIconName.ellipsis),
-            label = "更多",
+            label = "",
+            modifier = Modifier.semantics { contentDescription = "更多" },
         )
     }
 }

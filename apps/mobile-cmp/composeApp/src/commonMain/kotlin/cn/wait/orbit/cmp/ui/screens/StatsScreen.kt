@@ -60,7 +60,7 @@ fun StatsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
     var year by remember { mutableStateOf(today.year) }
-    val summary = remember(state.repo.data, year) {
+    val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
         StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
     }
 
@@ -71,18 +71,18 @@ fun StatsScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "overview-1") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OrbitStatTile("总任务", summary.total.toString(), Modifier.weight(1f))
                     OrbitStatTile("已完成", summary.done.toString(), Modifier.weight(1f))
+                    OrbitStatTile("未完成", summary.pending.toString(), Modifier.weight(1f))
                 }
             }
             item(key = "overview-2") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OrbitStatTile("未完成", summary.pending.toString(), Modifier.weight(1f))
                     OrbitStatTile("近 7 天完成", summary.doneLast7.toString(), Modifier.weight(1f))
                     OrbitStatTile("近 30 天完成", summary.doneLast30.toString(), Modifier.weight(1f))
                 }
@@ -90,7 +90,7 @@ fun StatsScreen(state: OrbitAppState) {
             item(key = "streak") {
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.flame, hexColor("#F59E0B"), size = 28.dp)
+                        OrbitIcon(OrbitIconName.flame, hexColor("#F59E0B"), size = 22.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("连续完成", color = colors.secondaryText, fontSize = 12.sp)
@@ -115,15 +115,15 @@ fun StatsScreen(state: OrbitAppState) {
                         Text("完成热力图", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text("$year 年 · ${summary.heatmap.values.sum()} 个完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         summary.availableYears.forEach { y ->
                             OrbitChip("$y", year == y, onClick = { if (y <= today.year) year = y })
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     OrbitHeatmap(year = year, counts = summary.heatmap)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("少", color = colors.deactivatedText, fontSize = 10.sp)
                         Spacer(Modifier.width(4.dp))
@@ -230,20 +230,20 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
                         .background(colors.surfaceSecondary),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth(total.toFloat() / max)
-                            .height(8.dp),
+                            .height(6.dp),
                     ) {
                         if (slice.done > 0) {
                             Box(
                                 Modifier
                                     .weight(slice.done.toFloat())
-                                    .height(8.dp)
+                                    .height(6.dp)
                                     .background(hexColor(slice.colorHex)),
                             )
                         }
@@ -251,7 +251,7 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
                             Box(
                                 Modifier
                                     .weight(slice.value.toFloat())
-                                    .height(8.dp)
+                                    .height(6.dp)
                                     .background(hexColor(slice.colorHex).copy(alpha = 0.25f)),
                             )
                         }

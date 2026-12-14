@@ -71,7 +71,7 @@ fun TriageScreen(state: OrbitAppState) {
     var skippedCount by remember { mutableStateOf(0) }
     var deleted by remember { mutableStateOf(0) }
     var history by remember { mutableStateOf(emptyList<TriageSnapshot>()) }
-    val inbox = remember(state.repo.data, skippedIds) {
+    val inbox = remember(state.repo.tasksRevision, state.repo.projectsRevision, skippedIds) {
         state.repo.activeTasks.filter { it.projectId == null && !it.done && it.id !in skippedIds }
             .sortedWith(compareByDescending<Task> { it.priority }.thenBy { it.dueDate ?: Int.MAX_VALUE })
     }
