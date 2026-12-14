@@ -136,6 +136,8 @@ fun SwipeableTaskRow(
     modifier: Modifier = Modifier,
     rowBackground: Color = OrbitTheme.colors.background,
     showProject: Boolean = true,
+    showDetail: Boolean = true,
+    showTags: Boolean = true,
     selectionMode: Boolean = false,
     selected: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
@@ -159,6 +161,8 @@ fun SwipeableTaskRow(
             selectionMode = selectionMode,
             selected = selected,
             showProject = showProject,
+            showDetail = showDetail,
+            showTags = showTags,
             trailing = trailing,
         )
     }

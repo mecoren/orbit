@@ -324,6 +324,10 @@ data class AppSettings(
     val fontWeight: Int = 400,
     val accentHex: String = "#4E8CFF",
     val hideCompleted: Boolean = true,
+    /** 列表显示偏好（对齐 Flutter display_prefs，本机偏好）。 */
+    val showDetail: Boolean = true,
+    val showProject: Boolean = true,
+    val showTags: Boolean = true,
     val enabledModules: List<NavModule> = NavModule.entries.toList(),
     val sortKey: SortKey = SortKey.DUE,
     val sortDirection: SortDirection = SortDirection.ASC,

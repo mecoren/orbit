@@ -456,6 +456,8 @@ fun TaskRow(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     showProject: Boolean = true,
+    showDetail: Boolean = true,
+    showTags: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
@@ -495,14 +497,21 @@ fun TaskRow(
             )
             val meta = buildList {
                 if (dueText != null) add(dueText to (if (overdue) colors.destructive else colors.secondaryText))
-                if (showProject && project != null) add(project.title to hexColor(project.hexColor))
-                val openSubs = task.subtasks.count { !it.done }
-                if (task.subtasks.isNotEmpty()) add("${task.subtasks.size - openSubs}/${task.subtasks.size}" to colors.secondaryText)
-                if (task.reminders.isNotEmpty()) add("提醒" to colors.secondaryText)
-                if (task.repeatMode > 0 || task.repeatDays > 0 || task.repeatWeekdays != 0) {
-                    add(cn.wait.orbit.cmp.data.repeatLabel(task) to colors.secondaryText)
+                if (showDetail) {
+                    if (showProject && project != null) add(project.title to hexColor(project.hexColor))
+                    if (showTags) {
+                        repo.labelsOf(task).take(3).forEach { add(it.title to hexColor(it.hexColor)) }
+                        val extra = task.labelIds.size - 3
+                        if (extra > 0) add("+$extra" to colors.secondaryText)
+                    }
+                    val openSubs = task.subtasks.count { !it.done }
+                    if (task.subtasks.isNotEmpty()) add("${task.subtasks.size - openSubs}/${task.subtasks.size}" to colors.secondaryText)
+                    if (task.reminders.isNotEmpty()) add("提醒" to colors.secondaryText)
+                    if (task.repeatMode > 0 || task.repeatDays > 0 || task.repeatWeekdays != 0) {
+                        add(cn.wait.orbit.cmp.data.repeatLabel(task) to colors.secondaryText)
+                    }
+                    if (repo.relationCount(task.id) > 0) add("关联" to colors.secondaryText)
                 }
-                if (repo.relationCount(task.id) > 0) add("关联" to colors.secondaryText)
             }
             if (meta.isNotEmpty() || task.favorite || task.myDayDate != null) {
                 Row(
