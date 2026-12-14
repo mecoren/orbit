@@ -113,7 +113,14 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **105/105 通过**（第五轮新增同步口令会话/同步历史/加密全量备份/项目视图档/小组件快照 17 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
+| 单测 | `:composeApp:desktopTest` **112/112 通过**（第六轮新增 S3 历史/应用内更新/跨端契约/a11y/焦点回归 7 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
+| 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
+| S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
+| 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
+| 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate` 通过：Release 冷启动 p50 **5.5s** / P95 **6.8s** / PSS **37.3MB**（无头 swiftshader，绝对值不外推）；jank 在 software-gpu 环境自动 SKIP |
+| UI token/a11y | `scripts/style-check.mjs`：0 裸 hex / 10 白 / 2 黑 / 0 裸 Duration；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
+| 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
+| 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
 | Android | `assembleDebug` **17.2MB**（第五轮含小组件/磁贴，manifest 注册通过）；历史 Release R8 **3.27MB**（debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
@@ -126,9 +133,10 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | Android 加密 | 模拟器实测：开启加密 → 重启出现解锁门 → 错误密码提示 → 正确密码进入 |
 | Android 提醒 | `dumpsys alarm` 确认 `cn.wait.orbit.cmp/.core.platform.ReminderReceiver` RTC_WAKEUP 已注册 |
 | 20k 性能 | 过滤排序 **7ms** / 统计 22ms / JSON 编码 27ms·解码 25ms / 堆 32MB（后台合并落盘 + 派生索引缓存后） |
-| Flutter A/B | APK 体积：CMP Release **3.27MB** vs Flutter Release **91.4MB**（2026-12-13 构建记录）。Flutter Android 本轮因本机 Gradle 9.1 < 3.50 要求 9.3.1 与目录执行权限未重建，冷启动/PSS 直接对比待 Flutter 工具链升级后补测 |
+| Flutter A/B | CMP Release **3.32MB** vs Flutter universal **95.66MB（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断，未取得同口径基线，需稳定真机复测 |
 
-> 结论：第五轮把云同步安全流程（口令会话/同步历史/加密全量备份）、项目默认视图档、
-> Android 桌面小组件与快捷磁贴落地；desktopTest 105/105、Debug APK 与 parity/version
-> 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS 运行时）、S3 云端备份列表（单槽 latest）、
-> Kotlin 本地仓库替代 FRB Rust 核心的架构边界、弹层容器与静态分析的登记项，见 `docs/PARITY.md`。
+> 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
+> a11y/token、跨端契约与桌面真实会话；desktopTest 112/112、Debug/Release APK 与
+> parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、弹层容器/玻璃
+> （ADR 0015 有意差异）、ktlint/detekt、Kotlin 本地仓库替代 Rust 核心（ADR 0014 边界），
+> 见 `docs/PARITY.md`。

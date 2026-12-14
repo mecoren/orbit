@@ -53,6 +53,13 @@
 | 项目默认视图档（第五轮） | ✅ | 项目编辑页选列表/看板/表格；打开清单按项目档渲染，改视图即落库，清除回落全局（`ProjectViewModeTest`） |
 | 桌面小组件（第五轮） | ✅ | RemoteViews 今日截止+逾期 5 行、行点进详情、勾选广播入队回前台落库、空态；设置页手动刷新（`WidgetSnapshotTest`） |
 | 快捷设置磁贴（第五轮） | ✅ | 副标题今日待办数；点击进「今天」；Android 13+ 一键请求添加 |
+| 应用内更新（第六轮） | ✅ | 检查 `latest.json` / 版本比较 / 下载 APK / FileProvider 安装；模拟器验证「检查更新 → 已是最新版本（0.1.4）」；下载安装链路待发布更高版本后真机复验 |
+| 系统备份关闭（第六轮） | ✅ | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；parity-check 断言；APK manifest 复核 |
+| S3 备份历史（第六轮） | ✅ | `ListObjectsV2` 签名/解析/分页游标；云端恢复可选具体 key；假服务用例 `s3ListObjectsReturnsBackupHistoryAndDownloadsSelectedKey` |
+| 性能门禁（第六轮） | ✅ | `perf-metrics/cmp-mobile.mjs`：冷启动/PSS/jank；Release 实测冷启动 p50 5.1s / PSS 37.9MB（无头 swiftshader，绝对值不外推）；CI 无设备 SKIP |
+| UI token/a11y（第六轮） | ✅ | `style-check.mjs`（0 裸 hex / 10 白 / 2 黑 / 0 裸 Duration）；`OrbitA11yTest` 48dp；快速添加焦点回归 |
+| 跨端契约（第六轮） | ✅ | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；`docs/adr/0014` 明确 Rust 桥边界 |
+| 桌面真实会话（第六轮） | ✅ | 真实 Windows 会话截图（今天页）；既有 10 个桌面 UI 测试 |
 
 ## 二、仍存差距
 
@@ -61,10 +68,10 @@
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
 | 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
-| 弹层容器 | 🟡 | 保留自绘浮起卡（左右下 16 留白、28 圆角）+ 库内 folmeSpring 动效；未改用 Miuix `OverlayBottomSheet`（单槽 Overlay 语义与 30+ 嵌套选择器需整体重构，登记为后续专项） |
-| 云端备份历史列表 | 🟡 | WebDAV 支持按文件名倒序列出历史副本；S3 只有 `latest` 单槽（ListObjectsV2 查询签名未接，另立项） |
+| 弹层容器 | 🟡 | 保留自绘浮起卡（左右下 16 留白、28 圆角）+ 库内 folmeSpring 动效；未改用 Miuix `OverlayBottomSheet`（单槽 Overlay 语义与 30+ 嵌套选择器需整体重构，登记为后续专项）；实时玻璃暂不接，见 `docs/adr/0015` |
+| 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
-| ktlint / detekt 静态分析 | 🟡 | 未接入（离线环境无插件缓存）；现有门禁为 tsc 等价单测 + parity-check + version-check |
+| ktlint / detekt 静态分析 | 🟡 | `style-check.mjs` + `OrbitA11yTest` 已接入；ktlint/detekt 仍未接（离线无插件缓存） |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 
 ## 三、交互与数据
@@ -80,7 +87,7 @@
 | 主密码加密 | ✅ 信封存储、解锁门、改密/关密 |
 | 云同步加密 | ✅ 同步口令独立派生，远端密文（测试断言不含明文） |
 | 数据模型 | ✅ 任务/项目/标签/子任务/评论/提醒/模板/筛选器/附件/节假日/同步配置 |
-| Rust 核心（FRB） | ⛔ 本端为 Kotlin 本地仓库；DTO 语义与 Rust 对齐，可后续替换桥接 |
+| Rust 核心（FRB） | ⛔ 本端为 Kotlin 本地仓库；DTO 语义与 Rust 对齐，可后续替换桥接；边界见 `docs/adr/0014` |
 
 ## 四、发版流程
 
@@ -91,21 +98,21 @@
 | Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml` |
 | 签名密钥环境变量注入 | ✅ 仓库不存密钥 |
 | MSI/DMG/DEB | ✅ 配置完成；Windows MSI 本机产出 |
-| iOS framework CI | ✅ macOS job（本机未跑） |
+| iOS framework CI | ✅ macOS job：debug + release framework 链接 + iOS shell 文件断言（本机未跑） |
 | 灰度 / 回滚 | 🟡 文档定义，需商店账号执行 |
 
 ## 五、验证命令
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 105/105
+./gradlew :composeApp:desktopTest        # 112/112
 ./gradlew :androidApp:assembleDebug      # Debug APK（含小组件/磁贴）
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/parity-check.mjs            # PARITY_OK
 ```
 
-> 结论：第五轮把云同步安全流程（口令会话/同步历史/`.orfullsync` 加密全量备份与预览恢复）、
-> 项目默认视图档、Android 桌面小组件与快捷磁贴落地；剩余项为 iOS 平台能力（本机无 macOS
-> 运行时）、S3 云端备份列表（单槽 latest）、弹层容器与静态分析的登记项，以及 Kotlin 本地
-> 仓库替代 FRB Rust 核心的架构边界。核心日常工作流与发版链路可完整使用。
+> 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
+> a11y/token、跨端契约与桌面真实会话；剩余 iOS 平台能力（无 macOS）、弹层容器/玻璃
+> （ADR 0015 有意差异）、ktlint/detekt、Rust 核心（ADR 0014 独立实现边界）。核心日常
+> 工作流与发版链路可完整使用。
