@@ -459,17 +459,28 @@ impl OrbitApp {
             .aria_label(title)
             // 卡片内点击不得冒泡到遮罩（否则点正文空白也会关窗）。
             .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => {
                         this.close_confirm(cx);
                         cx.stop_propagation();
                     }
                     "enter" => {
-                        if remaining == 0 {
-                            this.run_confirm(kind, cx);
+                        // Argus dialogs.rs 630-651：焦点落在任一按钮上时 Enter 交给
+                        // 按钮自己处理（key-down 早于按钮 key-up 激活，卡片级直接
+                        // 确认会把「取消」按成删除）。仅弹层自身持有焦点（或无人
+                        // 聚焦）时才由这里执行主动作。
+                        let on_shell = window
+                            .focused(cx)
+                            .is_none_or(|handle| handle == this.confirm_focus);
+                        if on_shell {
+                            if remaining == 0 {
+                                this.run_confirm(kind, cx);
+                            }
+                            cx.stop_propagation();
+                        } else {
+                            cx.propagate();
                         }
-                        cx.stop_propagation();
                     }
                     _ => {}
                 }
