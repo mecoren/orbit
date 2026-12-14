@@ -147,6 +147,10 @@ private fun OrbitRoot(repo: OrbitRepository) {
     val state = remember { OrbitAppState(repo) }
     val overlay = remember { OrbitOverlayState() }
     val settings = repo.settings
+    // 启动加载异常（主文件损坏/备份恢复）只在首帧提示一次，避免每帧重弹。
+    LaunchedEffect(state) {
+        repo.loadError?.let { state.showToast(it) }
+    }
     val dark = when (settings.themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false

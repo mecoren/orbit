@@ -91,6 +91,15 @@ class OrbitRepository(
     private var salt: ByteArray? = null
     private var iterations: Int = OrbitCrypto.MASTER_ITERATIONS
 
+    /** 启动加载异常（主文件损坏/从备份恢复）的可读说明；UI 首帧提示一次。 */
+    var loadError: String? by mutableStateOf(null)
+        private set
+
+    /** 最近一次后台写盘失败原因；成功写盘后清空。 */
+    var lastPersistError: String? by mutableStateOf(null)
+        private set
+
+
     var data: OrbitData by mutableStateOf(load())
         private set
 
@@ -98,6 +107,7 @@ class OrbitRepository(
     private var syncPasswordCache: String? = null
 
     init {
+        active = this
         // 旧版把同步口令明文存在 SyncConfig 里：首次加载迁成校验器 + 会话，
         // 并清掉明文字段（同一份 settings 会随导出 JSON 落盘）。
         val legacy = data.settings.syncConfig.syncPassword
@@ -127,20 +137,40 @@ class OrbitRepository(
             return json.decodeFromString(OrbitData.serializer(), plain.decodeToString())
         }
         if (!raw.isNullOrBlank()) {
-            runCatching { return json.decodeFromString(OrbitData.serializer(), raw) }
+            decodeOrNull(raw)?.let { return it }
+            // 主文件损坏：优先回退备份；两者都不可用则隔离原文后以空库启动，
+            // 绝不再用种子数据覆盖用户文件（旧实现的数据丢失路径）。
+            decodeOrNull(storage.readBackup())?.let {
+                loadError = "数据文件损坏，已从备份恢复"
+                return it
+            }
+            val saved = storage.quarantine(raw)
+            loadError = if (saved != null) {
+                "数据文件无法解析，已留存至 $saved 并以空库启动"
+            } else {
+                "数据文件无法解析，已跳过（原文件未覆盖）"
+            }
         }
-        return SeedData.build().also { persist(it) }
+        return SeedData.build()
     }
+
+    private fun decodeOrNull(raw: String?): OrbitData? =
+        raw?.takeIf { it.isNotBlank() }?.let {
+            runCatching { json.decodeFromString(OrbitData.serializer(), it) }.getOrNull()
+        }
 
     private fun persist(value: OrbitData = data) {
         val plain = json.encodeToString(OrbitData.serializer(), value)
         val key = secretKey
         val currentSalt = salt
-        if (key != null && currentSalt != null) {
+        val result = if (key != null && currentSalt != null) {
             val cipher = OrbitCrypto.encrypt(key, plain.encodeToByteArray())
             runCatching { storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher)) }
         } else {
             runCatching { storage.write(plain) }
+        }
+        lastPersistError = result.exceptionOrNull()?.let {
+            "本机写盘失败：${it.message ?: it::class.simpleName}"
         }
     }
 
@@ -158,7 +188,10 @@ class OrbitRepository(
             // 16ms 合批窗：同一帧/同一次批量操作内的多次 mutation 只落最后一次。
             delay(16)
             writeMutex.withLock {
-                // 排队期间已有更晚代次落盘 → 本次快照已被覆盖，跳过。
+                // 排队期间已有更晚的 mutation → 让更晚代次落盘，本次跳过；
+                // 只按 writtenGeneration 判断会让同批 N 次 mutation 逐个落盘（合批失效）。
+                if (target < generation) return@withLock
+                // 已有同代或更晚代次落盘 → 跳过。
                 if (target <= writtenGeneration) return@withLock
                 persist(data)
                 writtenGeneration = target
@@ -1598,6 +1631,10 @@ class OrbitRepository(
     }
 
     companion object {
+        /** 进程内最近创建的仓库（Android onStop / 桌面关窗 flush 用）。 */
+        var active: OrbitRepository? = null
+            private set
+
         /** 通知轨迹本地上限（超出丢弃最旧）。 */
         const val NOTIFICATION_LOG_LIMIT = 500
 

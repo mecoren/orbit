@@ -58,6 +58,15 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         cn.wait.orbit.cmp.core.platform.WidgetEvents.notifyResume()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // 后台合批窗内可能还有未落盘的快照：退后台时用独立线程 flush（不阻塞主线程）。
+        val repo = cn.wait.orbit.cmp.data.OrbitRepository.active ?: return
+        Thread {
+            kotlinx.coroutines.runBlocking { repo.flush() }
+        }.start()
+    }
+
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.action == Intent.ACTION_SEND) {
