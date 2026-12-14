@@ -703,11 +703,29 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
     }
 }
 
-/** 模板快捷条目（保留 FAB 长按入口的旧行为）。 */
+/** 套用模板 = 预填快速添加表单（对齐 Flutter：用户可再编辑后才落库）。 */
+fun showQuickAddFromTemplate(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    template: cn.wait.orbit.cmp.data.model.TaskTemplate,
+) {
+    val draft = QuickAddDraft(state.quickAddDefaults())
+    draft.title = template.title
+    draft.description = template.notes.orEmpty()
+    draft.priority = template.priority
+    draft.projectId = template.projectId
+    draft.labelIds = template.labelIds
+    draft.subtasks = template.subtaskTitles.joinToString("\n")
+    template.dueOffsetDays?.let {
+        draft.dueDate = cn.wait.orbit.cmp.core.time.todayLocal().epochDay() + it
+    }
+    openQuickAdd(state, overlay, draft)
+}
+
+/** 模板快捷条目：选模板后预填快速添加表单。 */
 fun showTemplatesForQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
     showTemplatePicker(state, overlay) { template ->
-        state.undoable("已从模板创建任务") { state.repo.applyTemplate(template.id) }
-        overlay.dismiss()
+        showQuickAddFromTemplate(state, overlay, template)
     }
 }
 

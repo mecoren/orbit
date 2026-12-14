@@ -216,9 +216,14 @@ private fun OrbitRoot(repo: OrbitRepository) {
                     }
                     state.showToast("已完成")
                 }
-                "snooze" -> intent.reminderId?.let { reminderId ->
-                    repo.snoozeReminder(intent.taskId, reminderId, 60)
-                    state.showToast("已稍后 1 小时")
+                "snooze", "snooze10", "snooze30", "snooze60" -> intent.reminderId?.let { reminderId ->
+                    val minutes = when (intent.action) {
+                        "snooze10" -> 10
+                        "snooze30" -> 30
+                        else -> 60
+                    }
+                    repo.snoozeReminder(intent.taskId, reminderId, minutes)
+                    state.showToast("已推迟 $minutes 分钟")
                 }
             }
             is NavIntent.Shortcut -> when (intent.action) {

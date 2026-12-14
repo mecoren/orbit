@@ -686,7 +686,7 @@ fun TemplateManagerScreen(state: OrbitAppState) {
             state.repo.templates.forEach { template ->
                 item(key = template.id) {
                     OrbitCardBox(padding = PaddingValues(14.dp), onClick = {
-                        state.undoable("已从模板创建任务") { state.repo.applyTemplate(template.id) }
+                        cn.wait.orbit.cmp.ui.sheets.showQuickAddFromTemplate(state, overlay, template)
                     }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
