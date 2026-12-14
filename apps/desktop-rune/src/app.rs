@@ -2902,7 +2902,9 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
     row()
         .key("statusbar")
         .w_full()
-        .h(STATUS_BAR_HEIGHT)
+        // 状态栏随字号档增高：固定 31px 在大字号档会把 12px 文字裁掉
+        // （与 GPUI `theme::status_height` 同口径；默认档仍精确 31）。
+        .h(STATUS_BAR_HEIGHT + (12.0 * theme::font_scale() - 12.0).max(0.0) * 1.4)
         .px(SPACE_XL)
         .pt(SPACE_SM)
         .pb(SPACE_MD)

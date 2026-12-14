@@ -6111,6 +6111,9 @@ impl State {
         let auto = self.sync_auto_sync;
         let interval = self.sync_interval.max(0);
         let on_change = self.sync_on_change;
+        // 明文 HTTP 地址：与 Tauri/GPUI 同口径，保存成功后在设置区明确告警
+        // （凭据与同步内容会走明文链路；不阻断保存，避免本地/内网自建场景被误伤）。
+        let plain_http = endpoint.starts_with("http://");
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -6120,7 +6123,12 @@ impl State {
                 skip_tls, auto, interval, on_change,
             )
             .await?;
-            Ok("同步配置已保存".to_string())
+            Ok(if plain_http {
+                "同步配置已保存；警告：服务器地址为明文 HTTP，同步内容与凭据可被链路窃听"
+                    .to_string()
+            } else {
+                "同步配置已保存".to_string()
+            })
         });
     }
 
