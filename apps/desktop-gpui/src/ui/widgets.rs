@@ -42,25 +42,21 @@ pub enum ButtonKind {
     DangerGhost,
 }
 
-/// 键盘焦点环（库内 `focus_ring` 口径：3px 环、50% 透明度，外扩贴边）。
+/// 键盘焦点视觉（与 `gpui-base 0.12` 控件同口径：`focus_visible` 时整体
+/// `opacity 0.7`；见 `button.rs:627` / `switch.rs:648` / `checkbox.rs:582`）。
 ///
-/// `focus_visible` 只在键盘导航后显示，鼠标点击不画环（GPUI 按输入模态判定）。
-/// 外扩用 3px spread 阴影近似：阴影随控件圆角，与库内控件焦点态同档
-/// （`FOCUS_RING_WIDTH = 3.` / `FOCUS_RING_OPACITY = 0.5`）。
+/// Argus 的手绘字段（输入框/搜索框）另有 2px 强调环（`widgets.rs:875-879`、
+/// `layout.rs:1013-1019`），本仓由 `ui/field.rs` 单独承担；按钮/开关/选择钮/
+/// 分段项/导航行只做整体降透明，不再画 3px 外扩光晕（A29-20）。
 ///
+/// `focus_visible` 只在键盘导航后显示，鼠标点击不画（GPUI 按输入模态判定）。
 /// Enter/Space 激活不需要另挂键位：vendor `gpui-pre` 已对聚焦元素把两键
 /// 转成 `ClickEvent::Keyboard` 再派发同一批 click 监听（div.rs 3266-3305），
 /// 与 Argus 用 `base::Button` 的键盘语义等价；`tab_index(0)` 即进入焦点链。
-pub fn keyboard_focus(mut element: Stateful<Div>, accent: Hsla) -> Stateful<Div> {
-    element = element.tab_index(0).focus_visible(move |style| {
-        style.shadow(vec![gpui_kit::BoxShadow {
-            color: accent.opacity(0.5),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(3.),
-            inset: false,
-        }])
-    });
+pub fn keyboard_focus(mut element: Stateful<Div>, _accent: Hsla) -> Stateful<Div> {
+    element = element
+        .tab_index(0)
+        .focus_visible(|style| style.opacity(0.7));
     element
 }
 
