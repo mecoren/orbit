@@ -140,7 +140,7 @@ fun OrbitMonthGrid(
                                     Text(
                                         text = day.toString(),
                                         color = when {
-                                            isToday -> Color.White
+                                            isToday -> colors.onAccent
                                             isSelected -> colors.accent
                                             col >= 5 -> colors.calendarWeekend
                                             else -> colors.titleText
@@ -152,7 +152,7 @@ fun OrbitMonthGrid(
                                     Text(
                                         text = LunarCalendar.label(date) ?: "",
                                         color = if (isToday) {
-                                            Color.White.copy(alpha = 0.9f)
+                                            colors.onAccent.copy(alpha = 0.9f)
                                         } else {
                                             colors.secondaryText
                                         },
@@ -195,7 +195,7 @@ fun OrbitMonthGrid(
                                                             if (isToday) {
                                                                 Modifier.border(
                                                                     1.dp,
-                                                                    Color.White.copy(alpha = 0.45f),
+                                                                    colors.onAccent.copy(alpha = 0.45f),
                                                                     CircleShape,
                                                                 )
                                                             } else {
@@ -209,7 +209,7 @@ fun OrbitMonthGrid(
                                             Text(
                                                 "+${dotTotal - 4}",
                                                 color = if (isToday) {
-                                                    Color.White.copy(alpha = 0.9f)
+                                                    colors.onAccent.copy(alpha = 0.9f)
                                                 } else {
                                                     colors.secondaryText
                                                 },
@@ -241,7 +241,7 @@ fun OrbitMonthGrid(
                                 ) {
                                     Text(
                                         text = if (isOffDay) "休" else "班",
-                                        color = Color.White,
+                                        color = colors.onAccent,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,

@@ -201,11 +201,11 @@ private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
                     {
                         Badge(
                             containerColor = colors.destructive,
-                            contentColor = androidx.compose.ui.graphics.Color.White,
+                            contentColor = colors.onAccent,
                         ) {
                             Text(
                                 text = if (todayCount > 99) "99+" else todayCount.toString(),
-                                color = androidx.compose.ui.graphics.Color.White,
+                                color = colors.onAccent,
                                 fontSize = 9.sp,
                                 modifier = Modifier.padding(horizontal = 3.dp),
                             )
