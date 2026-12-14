@@ -15,6 +15,11 @@ use crate::ui::tokens::*;
 use crate::ui::widgets::NONE;
 use crate::ui::widgets::{self, ScrollWithBar};
 
+/// 本地日历日索引（热力图内部同口径即可；避开逐格时区换算与字符串键）。
+fn day_index(date: chrono::NaiveDate) -> i64 {
+    date.num_days_from_ce() as i64
+}
+
 pub fn render(s: &State, p: &Palette) -> El {
     let Some(snapshot) = &s.snapshot else {
         return page(
@@ -249,19 +254,24 @@ pub fn render(s: &State, p: &Palette) -> El {
             );
         }
     } else {
-        // 兜底聚合一次扫描：项目 id → (总数, 已完成)，不再 P×n 三遍。
-        let mut totals: std::collections::HashMap<i64, (i64, i64)> =
-            std::collections::HashMap::new();
-        for task in &snapshot.tasks {
-            let Some(project_id) = task.project_id else {
-                continue;
-            };
-            let entry = totals.entry(project_id).or_insert((0, 0));
-            entry.0 += 1;
-            if task.done != 0 {
-                entry.1 += 1;
+        // 兜底聚合按行表代际缓存：项目 id → (总数, 已完成)，50k 全表扫描只跑一次。
+        let stale = s.stats_project_cache.borrow().0 != s.rows_gen;
+        if stale {
+            let mut totals: std::collections::HashMap<i64, (i64, i64)> =
+                std::collections::HashMap::new();
+            for task in &snapshot.tasks {
+                let Some(project_id) = task.project_id else {
+                    continue;
+                };
+                let entry = totals.entry(project_id).or_insert((0, 0));
+                entry.0 += 1;
+                if task.done != 0 {
+                    entry.1 += 1;
+                }
             }
+            *s.stats_project_cache.borrow_mut() = (s.rows_gen, std::rc::Rc::new(totals));
         }
+        let totals = s.stats_project_cache.borrow().1.clone();
         let max_project = totals
             .values()
             .map(|(total, _)| *total)
@@ -319,13 +329,18 @@ pub fn render(s: &State, p: &Palette) -> El {
     // 优先级分布：core by_priority（未完成数）；聚合未到时一次扫描兜底。
     let mut priority_rows = col().key("stats-priority").w_full().gap(SPACE_SM);
     let fallback_priority = if stats.is_none() {
-        let mut counts = [0i64; 6];
-        for task in &snapshot.tasks {
-            if task.done == 0 && (1..=5).contains(&task.priority) {
-                counts[task.priority as usize] += 1;
+        // 兜底计数按行表代际缓存：50k 全表扫描只跑一次。
+        let stale = s.stats_priority_cache.borrow().0 != s.rows_gen;
+        if stale {
+            let mut counts = [0i64; 6];
+            for task in &snapshot.tasks {
+                if task.done == 0 && (1..=5).contains(&task.priority) {
+                    counts[task.priority as usize] += 1;
+                }
             }
+            *s.stats_priority_cache.borrow_mut() = (s.rows_gen, counts);
         }
-        Some(counts)
+        Some(s.stats_priority_cache.borrow().1)
     } else {
         None
     };
@@ -462,61 +477,79 @@ pub fn render(s: &State, p: &Palette) -> El {
     let heat_end = stats
         .and_then(|data| parse_day(&data.heatmap.end_date))
         .unwrap_or(today_day);
-    let heat_counts: std::collections::HashMap<String, i64> = match stats {
-        Some(data) => data
-            .heatmap
-            .cells
-            .iter()
-            .map(|cell| (cell.date.clone(), cell.count))
-            .collect(),
-        None => {
-            // 首帧兜底：用快照 done_at 的本地日计数填同一窗口（按行表代际缓存）。
-            let stale = {
-                let cache = s.stats_heat_cache.borrow();
-                cache.0 != s.rows_gen || cache.1 != heat_start || cache.2 != heat_end
-            };
-            if stale {
-                let mut counts = std::collections::HashMap::new();
-                for task in &snapshot.tasks {
-                    let Some(done_at) = task.done_at else {
-                        continue;
-                    };
-                    if done_at < heat_start || done_at >= heat_end + 86_400_000 {
-                        continue;
+    // 热力图计数按本地日历日索引缓存：stats 聚合路径按 stats 代际、首帧兜底按
+    // 行表代际；每帧只做 Rc 引用计数，371 格查找零字符串分配（原实现每帧
+    // 克隆 371 个 String 键并为每格 format 一次日期）。
+    let heat_counts: std::rc::Rc<std::collections::HashMap<i64, i64>> = {
+        let from_stats = stats.is_some();
+        let generation = if from_stats { s.stats_gen } else { s.rows_gen };
+        let stale = {
+            let cache = s.stats_heat_cache.borrow();
+            cache.0 != generation
+                || cache.1 != from_stats
+                || cache.2 != heat_start
+                || cache.3 != heat_end
+        };
+        if stale {
+            let mut counts: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+            match stats {
+                Some(data) => {
+                    for cell in &data.heatmap.cells {
+                        if let Ok(date) = chrono::NaiveDate::parse_from_str(&cell.date, "%Y-%m-%d")
+                        {
+                            *counts.entry(day_index(date)).or_insert(0) += cell.count;
+                        }
                     }
-                    let key = chrono::Local
-                        .timestamp_millis_opt(done_at)
-                        .single()
-                        .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
-                        .unwrap_or_default();
-                    *counts.entry(key).or_insert(0) += 1;
                 }
-                *s.stats_heat_cache.borrow_mut() = (s.rows_gen, heat_start, heat_end, counts);
+                None => {
+                    for task in &snapshot.tasks {
+                        let Some(done_at) = task.done_at else {
+                            continue;
+                        };
+                        if done_at < heat_start || done_at >= heat_end + 86_400_000 {
+                            continue;
+                        }
+                        let index = chrono::Local
+                            .timestamp_millis_opt(done_at)
+                            .single()
+                            .map(|dt| day_index(dt.date_naive()))
+                            .unwrap_or_default();
+                        *counts.entry(index).or_insert(0) += 1;
+                    }
+                }
             }
-            s.stats_heat_cache.borrow().3.clone()
+            *s.stats_heat_cache.borrow_mut() = (
+                generation,
+                from_stats,
+                heat_start,
+                heat_end,
+                std::rc::Rc::new(counts),
+            );
         }
+        s.stats_heat_cache.borrow().4.clone()
     };
     let max_count = heat_counts.values().copied().max().unwrap_or(1).max(1);
-    let start_weekday = chrono::Local
+    let start_date = chrono::Local
         .timestamp_millis_opt(heat_start)
         .single()
-        .map(|dt| dt.date_naive().weekday().num_days_from_monday() as i64)
-        .unwrap_or(0);
-    let grid_start = heat_start - start_weekday * 86_400_000;
+        .map(|dt| dt.date_naive())
+        .unwrap_or_default();
+    let end_date = chrono::Local
+        .timestamp_millis_opt(heat_end)
+        .single()
+        .map(|dt| dt.date_naive())
+        .unwrap_or_default();
+    let start_weekday = start_date.weekday().num_days_from_monday() as i64;
+    let grid_start_date = start_date - chrono::Duration::days(start_weekday);
     let total_days = ((heat_end - heat_start) / 86_400_000 + 1).max(1);
     let weeks = ((start_weekday + total_days) as usize).div_ceil(7);
     let mut heat = row().key("stats-heatmap").gap(3.0);
     for week in 0..weeks {
         let mut col_ = col().key(format!("heat-week-{week}")).gap(3.0);
         for weekday in 0..7 {
-            let day = grid_start + (week * 7 + weekday) as i64 * 86_400_000;
-            let in_window = day >= heat_start && day <= heat_end;
-            let date = chrono::Local
-                .timestamp_millis_opt(day)
-                .single()
-                .map(|dt| dt.date_naive().format("%Y-%m-%d").to_string())
-                .unwrap_or_default();
-            let count = heat_counts.get(&date).copied().unwrap_or(0);
+            let date = grid_start_date + chrono::Duration::days((week * 7 + weekday) as i64);
+            let in_window = date >= start_date && date <= end_date;
+            let count = heat_counts.get(&day_index(date)).copied().unwrap_or(0);
             let level = count as f32 / max_count as f32;
             let fill = if !in_window {
                 NONE

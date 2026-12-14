@@ -244,7 +244,9 @@ fn build_groups(s: &State, snap: &crate::service::Snapshot, p: &Palette) -> Vec<
             }
             groups
                 .into_iter()
-                .filter(|group| !group.items.is_empty() || group.key == "ungrouped")
+                // 未分组列恒保留（key 必须是实际写入的 `project:none`；曾误写成
+                // `ungrouped`，导致空「未分组」列被吞掉）。
+                .filter(|group| !group.items.is_empty() || group.key == "project:none")
                 .collect()
         }
         BoardGroup::Label => {

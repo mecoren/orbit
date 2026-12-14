@@ -36,6 +36,7 @@ pub fn render(s: &State, p: &Palette) -> El {
             move |s: &State, i| trash_row(s, &p_copy, i, retention),
         )
         .virtual_rows_version(trash_version(s))
+        .virtual_fill(rune::VirtualFill::Lazy)
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
             if s.trash_visible != next {

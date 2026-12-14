@@ -191,8 +191,6 @@ fn card_header(s: &State, p: &Palette, kit: &Kit) -> El {
             |s: &mut State, tx: &mut rune::Tx| s.open_qa_project_menu(tx),
         ))
         .child(widgets::kbd(p, "Enter"));
-    let today = logic::local_today_zero();
-    let _ = today;
 
     let mut header = row()
         .key("card-header")
@@ -371,6 +369,9 @@ fn list_body(s: &State, p: &Palette) -> El {
         )
         // 行表未变时跳过全行 key 重算（50k 下每次 view 提交省 5 万次 format）。
         .virtual_rows_version(s.rows_gen)
+        // 惰性填充：首帧只挂视口 + 少量护栏，离屏 overscan 在滚动/输入帧补齐，
+        // 不安排空闲填充帧（50k 静止窗口不再周期自唤醒）。
+        .virtual_fill(rune::VirtualFill::Lazy)
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
             // 可见窗变化 ≤1 行时不请求重跑：50k 逾期分组下虚拟窗在分数像素上

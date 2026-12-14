@@ -23,6 +23,9 @@ pub struct TaskRef {
     pub id: i64,
     /// 共享标题（`Arc<str>`）：50k 行重建只做引用计数，不复制字符串。
     pub title: std::sync::Arc<str>,
+    /// 小写标题（`Arc<str>`）：搜索过滤与「按标题」排序直接比较，避免 50k 行
+    /// 每次重建逐行 `to_lowercase`（每次比较分配两个 String）。
+    pub title_lower: std::sync::Arc<str>,
     pub done: bool,
     pub due: Option<i64>,
     /// 截止文案（今天/明天/M月D日/周X），按快照重建日的「今日」预计算。
@@ -53,6 +56,7 @@ impl TaskRef {
             row_idx: idx,
             id: task.id,
             title: std::sync::Arc::from(task.title.as_str()),
+            title_lower: std::sync::Arc::from(task.title.to_lowercase().as_str()),
             done: task.done != 0,
             due: task.due_date,
             due_text: std::sync::Arc::from(""),
@@ -861,7 +865,7 @@ pub fn sort_task_refs<T: std::borrow::Borrow<TaskRef>>(tasks: &mut [T], key: Sor
         }),
         SortKey::Title => tasks.sort_by(|a, b| {
             let (a, b) = (a.borrow(), b.borrow());
-            dir(a.title.to_lowercase().cmp(&b.title.to_lowercase())).then(a.id.cmp(&b.id))
+            dir(a.title_lower.cmp(&b.title_lower)).then(a.id.cmp(&b.id))
         }),
         SortKey::Created => tasks.sort_by(|a, b| {
             let (a, b) = (a.borrow(), b.borrow());
@@ -907,7 +911,7 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
             QuickView::Week => !t.done && t.due.is_some_and(|d| d < week_end),
             QuickView::Favorite => !t.done && t.favorite,
         })
-        .filter(|t| keyword.is_empty() || t.title.to_lowercase().contains(&keyword))
+        .filter(|t| keyword.is_empty() || t.title_lower.contains(&keyword))
         .filter(|t| match q.project {
             None => true,
             Some(None) => t.project.is_none(),
@@ -1247,6 +1251,7 @@ mod tests {
             row_idx: (id - 1) as usize,
             id,
             title: format!("t{id}").into(),
+            title_lower: format!("t{id}").into(),
             done,
             due,
             due_text: "—".into(),
@@ -2634,6 +2639,7 @@ mod r9_logic_tests {
             row_idx: 0,
             id: 1,
             title: std::sync::Arc::from("t"),
+            title_lower: std::sync::Arc::from("t"),
             done,
             due: None,
             due_text: "—".into(),

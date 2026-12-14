@@ -102,7 +102,8 @@
       "chromium.procs": 4
     },
     "measuredAt": "2026-10-23",
-    "$startupSource": "同 20k 数据集 A/B（18ab §7）：Tauri 首帧 2464/1309ms；这里取最坏 2464ms 做回归上界，target 1200ms 仍未达成（WebView2 冷启 + 7 进程树为架构成本）。"
+    "$startupSource": "同 20k 数据集 A/B（18ab §7）：Tauri 首帧 2464/1309ms；这里取最坏 2464ms 做回归上界，target 1200ms 仍未达成（WebView2 冷启 + 7 进程树为架构成本）。",
+    "$metric": "startupMs20k 是主窗可见/首屏口径（memory3 A 段），不是可交互首帧；cpuS10s 含启动后 10s 窗口，不是稳态 idle。"
   },
   "gpui": {
     "$comment": "GPUI 壳（apps/desktop-gpui）真机探针口径；由 apps/desktop-gpui/scripts/perf-probe.ps1 产出 target/tmp/perf-orbit.json，人工/后续 --record 回写 measured。不进 growth-curve CI（Windows 交互桌面依赖）。",
@@ -135,13 +136,14 @@
       "wsMB_20k": 92.8,
       "wsMB_50k": 119.2,
       "wsMB_100k": 155.0,
-      "renderUs_p95_100k": 0.40,
+      "renderUs_p95_100k": 0.4,
       "wakeMs": 46,
       "exeMB": 57.9,
       "installerMB": 13.6
     },
     "measuredAt": "2026-12-13",
-    "$measuredSource": "docs/18ac §5 终版 release 复采（20k 275ms/92.8MB；50k 312.5ms/119.2MB；100k 242–250ms/155MB；隐藏 91.8MB/唤醒 46ms）；exe/installer 为本机 2026-12-13 产物"
+    "$measuredSource": "docs/18ac §5 终版 release 复采（20k 275ms/92.8MB；50k 312.5ms/119.2MB；100k 242–250ms/155MB；隐藏 91.8MB/唤醒 46ms）；exe/installer 为本机 2026-12-13 产物",
+    "$metric": "startupMs_20k/50k 取 perf-probe 的 first_frame_ms（可交互首帧）；WS 为窗口出现 12s 后稳态；renderUs_p95 为滚动/静止帧 p95。"
   },
   "rune": {
     "$comment": "Rune 壳（apps/desktop-rune）真机探针口径；由 scripts/perf_probe.py 产出 target/tmp/perf-rune-*.json 后回写。不进 CI 真机步骤（Windows 交互桌面依赖），由 rune-gate.mjs 校验读数。",
@@ -152,23 +154,24 @@
       "wsMB_50k": 260,
       "privateMB_20k": 200,
       "idleCpuS5s": 0.5,
-      "idleCpuS5s_50k": 5.0,
+      "idleCpuS5s_50k": 1.5,
       "exeMB": 85,
       "installerMB": 20
     },
     "measured": {
-      "startupMs_20k": 85,
-      "startupMs_50k": 986,
-      "wsMB_20k": 186.1,
-      "wsMB_50k": 223.6,
-      "privateMB_20k": 158.3,
+      "startupMs_20k": 133,
+      "startupMs_50k": 397,
+      "wsMB_20k": 190.2,
+      "wsMB_50k": 220.8,
+      "privateMB_20k": 181.1,
       "idleCpuS5s": 0.0,
-      "idleCpuS5s_50k": 4.59,
-      "exeMB": 79.0,
-      "installerMB": 17.6
+      "idleCpuS5s_50k": 0.9,
+      "exeMB": 73.3,
+      "installerMB": 19.3
     },
     "measuredAt": "2026-12-14",
-    "$measuredSource": "apps/desktop-rune/scripts/perf_probe.py：20k 三次（84/85/92ms、WS 185.9–186.2MB、private 156.4–158.7MB、idle 0.0；冷页缓存单跑 913ms）；50k 跨壳同数据集（GPUI seed）65/83ms、WS 223.2–224.0MB、idle 4.328/4.859s/5s；50k Rune 自有 seed 冷 3520ms/暖 912–986ms、WS 180.2–182.5MB、idle 0.0–0.969s。startup 为窗口可见口径，不是首帧可用口径（首帧见 docs/19 §25.5：20k 135–157ms、50k 347–352ms）。",
-    "$knownIssues": "50k 跨壳数据集（GPUI seed，与 Tauri/GPUI A/B 同库）在 Rune 下空闲 CPU 4.3–5.0s/5s（90s 仍 ~95%），Rune 自有 seed 50k 为 0.0；属数据形态触发（2026-12-14 探针新发现，待定位）。不影响 20k 与功能路径，阻断「GPUI 库直接切 Rune 的 50k 长期驻留」定位。"
+    "$measuredSource": "最终 release（76,865,024 B，strip，无 tooling）实测：20k 暖启 133/145ms、WS 190.2–193.8MB、private 181.1–182.3MB、30s 空闲 0.0s/5s；50k 397ms、WS 220.8MB；50k due200 压测 30s 0.3–0.7s/5s、90s 0.875s/5s（探针预置 AUMID 后）。安装包 20,283,337 B（19.3MiB，≤20MiB）。",
+    "$knownIssues": "原「50k 跨库库空闲 CPU ~95%」根因已定位为探针会话未注册 Windows AUMID：notify-rust 的 wait_for_response 线程在通知平台不可用时自旋。perf_probe.py 现预置 HKCU AUMID 后 50k due200 为 30s 0.328、90s 0.875s/5s。壳层同时保留 relevance 过滤（提醒/通知/活动日志事件不触发 50k 全量 reload）作为第二道防线；若再复现，先查 AUMID 与通知等待线程，再查渲染。",
+    "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径，不是可交互首帧；首帧见 docs/19 §25.5（20k 135–158ms、50k 暖机 347–352ms）。"
   }
 }

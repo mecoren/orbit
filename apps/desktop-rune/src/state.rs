@@ -727,8 +727,21 @@ pub struct State {
     /// 统计首帧星期分布兜底缓存（按行表代际失效）。
     pub stats_weekday_cache: std::cell::RefCell<(u64, [i64; 7])>,
     /// 统计首帧热力图兜底缓存（stats 聚合未到时按快照 done_at 聚合）。
-    pub stats_heat_cache:
-        std::cell::RefCell<(u64, i64, i64, std::collections::HashMap<String, i64>)>,
+    /// 键为本地日零点毫秒；`Rc` 让每帧只做引用计数（371 格查找零字符串分配）。
+    pub stats_heat_cache: std::cell::RefCell<(
+        u64,
+        bool,
+        i64,
+        i64,
+        std::rc::Rc<std::collections::HashMap<i64, i64>>,
+    )>,
+    /// 统计首帧项目分布兜底缓存（按行表代际；30/50k 全表扫描只跑一次）。
+    pub stats_project_cache:
+        std::cell::RefCell<(u64, std::rc::Rc<std::collections::HashMap<i64, (i64, i64)>>)>,
+    /// 统计首帧优先级分布兜底缓存（按行表代际）。
+    pub stats_priority_cache: std::cell::RefCell<(u64, [i64; 6])>,
+    /// stats 聚合代际：每次 `Msg::Stats` 成功自增，派生缓存据此失效。
+    pub stats_gen: u64,
     /// 表格可见索引 Rc 缓存（按行表代际；渲染逐帧共享同一份切片）。
     pub table_indices_cache: std::cell::RefCell<(u64, std::rc::Rc<[usize]>)>,
     /// 四象限分桶缓存（按行表代际 + 今日边界）。
@@ -1135,10 +1148,17 @@ impl Default for State {
             stats_weekday_cache: std::cell::RefCell::new((u64::MAX, [0; 7])),
             stats_heat_cache: std::cell::RefCell::new((
                 u64::MAX,
+                false,
                 0,
                 0,
-                std::collections::HashMap::new(),
+                std::rc::Rc::new(std::collections::HashMap::new()),
             )),
+            stats_project_cache: std::cell::RefCell::new((
+                u64::MAX,
+                std::rc::Rc::new(std::collections::HashMap::new()),
+            )),
+            stats_priority_cache: std::cell::RefCell::new((u64::MAX, [0; 6])),
+            stats_gen: 0,
             table_indices_cache: std::cell::RefCell::new((u64::MAX, std::rc::Rc::from([]))),
             matrix_cache: std::cell::RefCell::new((
                 u64::MAX,
@@ -8717,6 +8737,9 @@ impl State {
                 self.busy = false;
                 // 失败的重载也要释放单飞闸门，否则后续 reload 永远排队。
                 self.reload_in_flight = false;
+                // 详情装载失败必须落下加载位：否则 poll 每帧都为 spinner 请求重跑，
+                // 静止窗口退化成 60fps 整树重建（2026-12-14 审计定位）。
+                self.detail_loading = false;
             }
             Msg::CompletedNext { next_due } => {
                 self.busy = false;
@@ -8784,6 +8807,9 @@ impl State {
                 self.cloud_orphans_busy = false;
                 self.settings_message = Some((ok, message));
                 self.busy = false;
+                // 设置装载失败同样要落加载位（load_settings 的 Err 走本消息），
+                // 否则设置页 spinner 会让 poll 永久续帧。
+                self.settings_loading = false;
             }
             Msg::Toast(message, kind) => {
                 self.push_toast(message, None, kind);
@@ -9069,6 +9095,7 @@ impl State {
                 match *result {
                     Ok(data) => {
                         self.stats_data = Some(data);
+                        self.stats_gen = self.stats_gen.wrapping_add(1);
                         self.busy = false;
                     }
                     Err(error) => {

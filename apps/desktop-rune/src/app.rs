@@ -305,6 +305,10 @@ fn menu_entries(
                     .disabled(!item.is_enabled());
                 if let Some(icon) = menu_icon(&id, &title) {
                     row = row.icon(icon);
+                } else {
+                    // Argus 每行恒留 16px 前置槽（`.size(px(ICON))`）：无图标条目
+                    // 也补等宽占位，避免同一菜单里标签左缘参差。
+                    row = row.lead(el().size(14.0, 14.0));
                 }
                 if menu_danger(&id) {
                     row = row.danger(true);

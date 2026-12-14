@@ -467,8 +467,14 @@ pub fn build_kit(dark: bool, accent: Option<u32>) -> rune_kit::Kit {
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
         height: 30.0,
         radius: 4.0,
-        // 选中行只转强调色 + 行尾勾（不铺底色），与 Argus 菜单/选择行一致。
+        // 选中行只转强调色 + 行首勾（不铺底色），与 Argus 菜单/选择行一致。
         selected_fill: None,
+    });
+    // 勾选位置：Argus `.menu-item` 的勾在行首 16px 图标槽（menus.rs:
+    // `glyph = if checked { CheckIcon } else { icon }`），库默认画在行尾。
+    k.metrics.menu = Some(rune_kit::MenuMetrics {
+        check_placement: rune_kit::MenuCheckPlacement::Leading,
+        ..rune_kit::MenuMetrics::kit(&k)
     });
     // 菜单卡面：Argus 是「1px stroke_strong 描边、无投影」，库默认浮层阴影会发灰。
     k.elevation.floating.clear();
@@ -500,5 +506,13 @@ mod tests {
             Palette::of(true).with_accent(Some(0x1d4ed8)).on_accent,
             rgb(0xffffff)
         );
+    }
+
+    /// 菜单勾选与 Argus 同口径：行首 16px 图标槽（库默认行尾）。
+    #[test]
+    fn menu_metrics_use_leading_check() {
+        let k = build_kit(false, None);
+        let menu = k.metrics.menu.expect("menu metrics");
+        assert_eq!(menu.check_placement, rune_kit::MenuCheckPlacement::Leading);
     }
 }

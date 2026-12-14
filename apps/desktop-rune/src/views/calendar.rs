@@ -702,7 +702,8 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         .virtual_rows(count, 32.0, agenda_key, move |s: &State, i| {
             agenda_row(s, &p, i, today)
         })
-        .virtual_rows_version(agenda_version(s));
+        .virtual_rows_version(agenda_version(s))
+        .virtual_fill(rune::VirtualFill::Lazy);
     let mut scroll = col()
         .key("cal-agenda-scroll")
         .grow(1.0)
