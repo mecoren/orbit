@@ -253,6 +253,18 @@ fn properties(
             },
             move |s: &mut State| s.cycle_status(),
         ))
+        // 完成时间（Tauri 详情属性区同款只读行；未完成时不占位）。
+        .child(match task.done_at {
+            Some(done_at) => prop_row(
+                p,
+                &icons::CLOCK,
+                "完成时间",
+                &logic::format_local_datetime(done_at),
+                p.ok,
+                |_: &mut State| {},
+            ),
+            None => el(),
+        })
         .child(prop_row(
             p,
             &icons::CALENDAR,
@@ -999,6 +1011,11 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
                                 .color(p.ink)
                                 .truncate(),
                         ),
+                )
+                .child(
+                    text(relation_type_label(&relation.relation_type))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted),
                 )
                 .child(widgets::icon_button_small(
                     p,
@@ -1899,6 +1916,19 @@ fn format_bytes(bytes: i64) -> String {
     }
 }
 
+/// 关联类型中文标签（与 Tauri `RELATION_TYPE_LABEL` 同源；`related` 为旧值别名）。
+fn relation_type_label(kind: &str) -> &'static str {
+    match kind {
+        "subtask" => "子任务",
+        "blocks" => "阻塞",
+        "blocked_by" => "被阻塞",
+        "relates_to" | "related" => "关联",
+        "duplicates" => "重复于",
+        "duplicated_by" => "重复项",
+        _ => "关联",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1937,5 +1967,15 @@ mod tests {
             .map(|(item, depth)| (item.id, *depth))
             .collect();
         assert_eq!(ids, vec![(1, 0), (2, 1), (3, 2), (4, 0), (5, 0)]);
+    }
+
+    /// 关联类型标签与 Tauri 同源；未知/旧值回落「关联」。
+    #[test]
+    fn relation_labels_match_tauri() {
+        assert_eq!(relation_type_label("blocks"), "阻塞");
+        assert_eq!(relation_type_label("blocked_by"), "被阻塞");
+        assert_eq!(relation_type_label("related"), "关联");
+        assert_eq!(relation_type_label("duplicates"), "重复于");
+        assert_eq!(relation_type_label("unknown"), "关联");
     }
 }
