@@ -2120,3 +2120,73 @@ ui-entry-parity / cross-shell-geometry / rune-gate / bump:check 0；release 可�
 | 六门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 命中 0 拦停 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK`（8 项）/ `RUNE_GATE_OK（9 项）` 20k 107ms·142.2MB、50k 100ms·177.4MB、idle 0/0 / `VERSION_SYNC_OK: 0.1.4` |
 | 出帧目检（debug+tooling，4 帧） | `r18-list.png`：搜索按窗口居中、Ctrl K 轻量提示、侧栏行 px12/gap12/400、项目行 36；`r18-board.png`：看板卡列正常；`r18-sync.png`：设置轨选中 1px 描边 + 3×18 主题条、新增「会话令牌 / Session Token」行；`r18-modal.png`：新建抽屉打开（遮罩覆盖内容）时窗控四钮仍亮、可点，且「今天」视图截止预填 `2026-12-15 18:00` |
 | release | tooling release 重建受本机并发 cargo 共享缓存锁阻塞（R17 起同一环境问题，非代码失败）；本轮截图用 debug+tooling 出帧，正式包仍由 CI `cargo build --release` 口径产出 |
+
+## 三十、R19 §29.4 登记项落地与正式包复核（2026-12-15）
+
+触发：用户再次要求「执行完整的开发任务：全程 rune + Rune Kit、以 Argus 为唯一 1:1
+基准、功能与发版流程全面看齐 Tauri、分阶段提交并交付可投产版本」。R18 收口后由
+三路只读审计（Tauri P2 12 项 / 性能中长尾 A–J / Argus 原语 5 项）逐项复核并落地。
+
+Oracle：check/clippy/fmt 0；`cargo test --lib` ≥127 ×2；rune-parity / audit-unbounded /
+ui-entry-parity / cross-shell-geometry / rune-gate / bump:check 0；正式（无 tooling）
+release 可出帧 + NSIS 安装包；20k/50k 不回归；每批独立 commit 进 main。
+
+### 30.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R19-0 基线+审计 | 六门禁基线 + 三路只读审计定档 | 命令输出 + §30.2 | 1h |
+| R19-1 性能批 | 回顾/详情/侧栏/命令面板缓存、矩阵上限复位、spinner 60Hz、热力图四档 | test + 代码级证据 | 2h |
+| R19-2 Tauri P2 批 | 看板列表出口/日历右键/年视图右栏/提醒到期态/标签全量/批量撤销/冲突 diff/节假日范围/分诊键盘/删除确认/同步提示 | 用例或落点 + 编译 | 3h |
+| R19-3 原语批 | 状态栏胶囊图标、对话框 Display 字族、页头 32 tool face | 截图目检 | 1h |
+| R19-4 终验 | 正式 release + 安装包 + test ×2 + 六门禁 + 20k/50k + 截图 | 全绿 | 2h |
+
+### 30.2 审计定档（2026-12-15）
+
+| 路 | 定档 | 关键证据 |
+| --- | --- | --- |
+| Tauri P2 | 12 项中 10 缺失 + 1 降级（复制任务已实现） | 看板 60 截断不可点、日历格无右键、年视图无右栏、提醒无到期态、标签 take(10/20)、批量无撤销、冲突整段 JSON、节假日仅固定三年、分诊无键盘、删除无确认、同步提示无时间 |
+| 性能中长尾 | A 部分 / B–C 缺口 / D 已实现（分页）/ E–H 缺口 / I key 已实现、色阶缺 / J 缺口 | 见审计 file:line（周回顾 clone 全桶、Markdown 逐帧 parse、活动逐帧 JSON、评论全量、spinner 每帧、项目树逐帧重建、palette 全量排序、门禁无交互场景） |
+| Argus 原语 | 设置行 68/输入框面 不本批（涉骨架与上游 API）；胶囊图标/Display 字体/页头 tool face 可做 | Argus `cards.rs:182-190`、`field.rs:848-878`、`layout.rs:783-835` |
+
+### 30.3 实施批次
+
+| 批次 | 内容 | 落点 |
+| --- | --- | --- |
+| 性能批 `1816ac2` | 周回顾按显示上限克隆 + 项目回顾引用迭代；Markdown 单条目缓存；活动摘要/子任务树/完成数装载期预计算；评论 30 条 + 显示更多；项目树按（快照代次, 折叠指纹）双槽缓存；命令面板最近任务按快照代次缓存；矩阵「显示更多」随数据代次复位；spinner 60Hz 栅格节流；热力图 22/45/68/90% 四档（effectiveMax≥4） | `logic.rs` / `state.rs` / `service.rs` / `views/{review,detail,markdown,stats}.rs` / `app.rs` |
+| 功能批 `09c22c4` | 看板列满「在列表查看」（优先级/状态列带筛选）；日历日格右键新建（按截止/开始口径预填）；年视图右栏按月分节虚拟行；详情提醒到期 BellRing+destructive；标签全量（快照 1000）；批量撤销（完成/收藏/改期/优先级/项目/标签/删除，LIFO，下一期回填回收）；冲突逐字段 diff；节假日范围弹层（进度/取消）；分诊键盘流；评论/提醒删除确认；标题栏同步上次/下次时间 | `views/{board,calendar,detail,dialogs,settings}.rs` / `state.rs` / `service.rs` |
+| 原语批（并入功能批） | 状态栏胶囊 12px 图标；对话框 Display 字族；页头四钮 32×32 tool face | `ui/widgets.rs` / `theme.rs` / `app.rs` |
+
+### 30.4 R19 登记未做（不静默）
+
+- 设置行 68 + 单项卡重排、输入框显式 boxed 面（`control_face`/`control_edge`/仅底边聚焦）：
+  前者是「每项一张设置卡」的信息密度重构，后者需 rune-kit 字段边框 API 或 vendor 补丁，
+  继续登记（本轮不改布局骨架/上游）。
+- 菜单行 icon 16/gap 10、开关 17×14 非等比按压、图标动效非标题栏通用化：rune-kit 硬编码。
+- 性能中长尾剩余：矩阵虚拟化（分页已在上限内）、侧栏项目树跨快照增量、评论虚拟化、
+  交互场景门禁（rune 未暴露 render_us，本轮未伪造 p95；`perf_probe` 的滚轮场景留待
+  与上游帧计时一并立项）。
+- 正式包复核：本轮已重建无 tooling release（见 §30.5）并复建 NSIS；应用内更新链与
+  CI release 仍按既有流程（tag 触发）。
+
+### 30.5 R19 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **129 passed / 0 failed ×2**（127 → +2：heat_level / spinner_frame_due） |
+| 六门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` / `RUNE_GATE_OK（9 项）` / `VERSION_SYNC_OK: 0.1.4` |
+| 正式 release（无 tooling） | 官方 cargo 1.100 + RUSTUP_TOOLCHAIN=1.99.1 + `target-official`；终版 77,364,736 B（05:09，sha256 前 16 `1dd6f77357b640e6`，含年视图修复） |
+| 安装包 | NSIS `Orbit-Rune_0.1.4_x64-setup.exe` 20,120,899 B（19.2 MiB，终版 exe 复建） |
+| 20k / 50k 探针（正式包，暖机样本） | 20k 89/129ms、WS 135.9/135.4MB、private 106.3/103.2MB、idle 0×2；50k 89/127ms、WS 173.1/176.8MB、private 133.7/145.4MB、idle 0×2；`rune-gate` 9 项 OK（首轮冷采样 2800/362ms 为 Defender 扫描，按既有口径丢弃首跑） |
+| 截图 | `r19-list-20k.png`（20k 列表 + 页头 32 tool face + 状态栏胶囊图标）、`r19-board.png`（看板）、`r19-cal-year.png`（年视图 12 月 + 右栏按月分节 11 条）、`r19-settings-cal.png`（节假日「按范围更新」入口）、`r19-detail-reminder.png`（滚动至提醒区：已到期 BellRing + destructive） |
+
+### 30.6 截图目检发现并修复的真实缺陷
+
+- **年视图打开即 panic**：右栏 `virtual_rows` 缺 `.growth(GrowthSpec::default())`，
+  headless `--snap` 报 "needs .growth(GrowthSpec) on the same element"（exit 101）；
+  已在同一元素补 `growth`（与表格视图同口径）。
+- **年视图每季只显示首月**：迷你月容器 `w_full()` 在行内各占满宽、后两月被挤出可视区；
+  改 `.grow(1.0).min_w(0.0)` 后 12 个月三列完整可见（历史截图未覆盖年视图，属存量缺陷）。
