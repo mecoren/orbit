@@ -747,32 +747,42 @@ impl OrbitApp {
             .unwrap_or((0, 0, 0, 0));
 
         let mut left = div().flex().items_center().gap(px(SPACE_XXL));
-        // Argus 版本徽标：20 高胶囊、1px stroke、点击进「关于 · 更新日志」。
-        left = left.child(
-            div()
-                .id("version-badge")
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(20.))
-                .my(px(-2.))
-                .px(px(8.))
-                .border_1()
-                .border_color(p.stroke)
-                .rounded(px(RADIUS_PILL))
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .hover(|style| style.bg(p.hover).text_color(p.ink))
-                .active(|style| style.bg(p.press))
-                .aria_label("版本与更新日志")
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.about_tab = AboutTab::Changelog;
-                    this.switch_page(Page::About, cx);
-                }))
-                .child(format!("v{VERSION}")),
-        );
+        // Argus 版本徽标：20 高胶囊、1px stroke、点击进「关于 · 更新日志」，
+        // 悬停显示完整版本/构建提示，右键复制版本号。
+        let version_tip = format!("版本 v{VERSION}\n{}", crate::about_data::TECH_STACK_LABEL);
+        let version_badge = div()
+            .id("version-badge")
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(20.))
+            .my(px(-2.))
+            .px(px(8.))
+            .border_1()
+            .border_color(p.stroke)
+            .rounded(px(RADIUS_PILL))
+            .text_size(crate::theme::font(FONT_XS))
+            .text_color(p.muted)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|style| style.bg(p.hover).text_color(p.ink))
+            .active(|style| style.bg(p.press))
+            .aria_label("版本与更新日志")
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.about_tab = AboutTab::Changelog;
+                this.switch_page(Page::About, cx);
+            }))
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(format!("v{VERSION}")));
+                cx.stop_propagation();
+            })
+            .child(format!("v{VERSION}"));
+        left = left.child(crate::ui::tooltip::trigger(
+            "tip-version-badge",
+            version_tip,
+            version_badge,
+            cx,
+        ));
         left = left
             .child(shell::status_figure(&p, "任务", total.to_string()))
             .child(shell::status_figure(&p, "未完成", undone.to_string()))

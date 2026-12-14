@@ -950,31 +950,33 @@ impl OrbitApp {
         let mut children: Vec<AnyElement> = Vec::new();
         for (index, view) in QuickView::ALL.iter().enumerate() {
             let selected = self.selection == Selection::QuickView(*view);
-            let mut button =
-                widgets::icon_button(&p, ("rail-view", index), view.icon(), 32., selected);
-            button = button.child(div());
+            let button = widgets::rail_item(&p, ("rail-view", index), view.icon(), selected)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.selection = Selection::QuickView(*view);
+                    this.page = Page::Todo;
+                    this.sync_views(cx);
+                    cx.notify();
+                }));
             children.push(
                 div()
                     .my(px(2.))
-                    .child(button.on_click(cx.listener(
-                        move |this, _: &ClickEvent, _window, cx| {
-                            this.selection = Selection::QuickView(*view);
-                            this.page = Page::Todo;
-                            this.sync_views(cx);
-                            cx.notify();
-                        },
-                    )))
+                    // Argus 侧导航每项带页面名 tooltip（折叠态只剩图标）。
+                    .child(crate::ui::tooltip::trigger(
+                        ("rail-tip-view", index),
+                        view.label(),
+                        button,
+                        cx,
+                    ))
                     .into_any_element(),
             );
         }
         // A18：折叠条补未分组 / 保存筛选器 / 项目直达（Tauri rail 同口径）。
         if let Some(snapshot) = self.snapshot.as_ref() {
             if snapshot.ungrouped_undone > 0 {
-                let button = widgets::icon_button(
+                let button = widgets::rail_item(
                     &p,
                     "rail-ungrouped",
                     icons::INBOX,
-                    32.,
                     self.selection == Selection::Ungrouped,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -997,7 +999,7 @@ impl OrbitApp {
                 );
             }
             // 保存当前筛选：与侧栏展开态同名同动作（Tauri rail 同口径）。
-            let save_filter = widgets::icon_button(&p, "rail-save-filter", icons::PLUS, 32., false)
+            let save_filter = widgets::rail_item(&p, "rail-save-filter", icons::PLUS, false)
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.open_saved_filter(window, cx);
                 }));
@@ -1018,11 +1020,10 @@ impl OrbitApp {
                     .as_ref()
                     .is_some_and(|(active_id, _, _)| *active_id == id);
                 let tip_name = name.clone();
-                let button = widgets::icon_button(
+                let button = widgets::rail_item(
                     &p,
                     ("rail-filter", id as usize),
                     icons::FILTER,
-                    32.,
                     active,
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -1052,11 +1053,10 @@ impl OrbitApp {
                 let color = project_color(&project.hex_color);
                 let count = snapshot.project_undone.get(&id).copied().unwrap_or(0);
                 let selected = self.selection == Selection::Project(id);
-                let button = widgets::icon_button(
+                let button = widgets::rail_item(
                     &p,
                     ("rail-project", id as usize),
                     icons::FOLDER,
-                    32.,
                     selected,
                 )
                 .text_color(color)
@@ -1110,7 +1110,7 @@ impl OrbitApp {
                     .child(crate::ui::tooltip::trigger(
                         id,
                         tip,
-                        widgets::icon_button(&p, id, icon, 32., false).on_click(cx.listener(
+                        widgets::rail_item(&p, id, icon, false).on_click(cx.listener(
                             move |this, _: &ClickEvent, window, cx| match action {
                                 RailAction::Expand => this.toggle_sidebar(cx),
                                 RailAction::Trash => {
@@ -1141,7 +1141,7 @@ impl OrbitApp {
             .border_r_1()
             .border_color(p.stroke)
             .child(
-                widgets::icon_button(&p, "rail-expand", "icons/panel-left-open.svg", 32., false)
+                widgets::rail_item(&p, "rail-expand", "icons/panel-left-open.svg", false)
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx)),
                     ),

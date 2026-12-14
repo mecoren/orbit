@@ -4233,20 +4233,37 @@ impl Render for OrbitApp {
                 sidebar_box = sidebar_box.child(sidebar);
                 if !collapsed {
                     let resize_focused = self.sidebar_resize_focus.is_focused(window);
+                    let resizing = self.sidebar_drag.is_some();
                     sidebar_box = sidebar_box.child(
                         div()
                             .id("sidebar-resize")
+                            .group("sidebar-splitter")
                             .absolute()
                             .right_0()
                             .top_0()
                             .bottom_0()
-                            .w(px(5.))
+                            // Argus layout.rs 170-210：8px 热区 + 2×32 握把，握把平时
+                            // 隐藏，hover/focus/拖拽时才显示；热区本身不整条染色。
+                            .w(px(8.))
                             .track_focus(&self.sidebar_resize_focus)
                             .role(Role::Splitter)
                             .aria_label("侧栏宽度")
                             .cursor(CursorStyle::ResizeLeftRight)
-                            .when(resize_focused, |element| element.bg(p.accent.opacity(0.4)))
-                            .hover(move |style| style.bg(p.accent.opacity(0.35)))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(relative(0.5))
+                                    .mt(px(-16.))
+                                    .left(px(3.))
+                                    .w(px(2.))
+                                    .h(px(32.))
+                                    .rounded(px(1.))
+                                    .bg(if resizing { p.accent } else { p.stroke_strong })
+                                    .when(!resizing && !resize_focused, |grip| {
+                                        grip.opacity(0.)
+                                            .group_hover("sidebar-splitter", |style| style.opacity(1.))
+                                    }),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

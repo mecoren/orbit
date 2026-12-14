@@ -331,6 +331,56 @@ pub fn icon_button(
     )
 }
 
+/// 折叠侧栏条目（Argus 侧导航折叠态）：40×36、圆角 4、选中 `hover_strong`
+/// 底 + ink 图标（不是强调色软底 + 强调色图标），悬停出同档底色并转 ink。
+pub fn rail_item(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    selected: bool,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let hover_id = id.clone();
+    let bg = if selected {
+        palette.hover_strong
+    } else {
+        palette.hover.opacity(0.)
+    };
+    let fg = if selected { palette.ink } else { palette.muted };
+    let hover = if selected {
+        palette.hover_strong
+    } else {
+        palette.hover
+    };
+    keyboard_focus(
+        div()
+            .id(id.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(40.))
+            .h(px(36.))
+            .rounded(px(RADIUS))
+            .bg(bg)
+            .text_color(fg)
+            .role(Role::Button)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(palette.ink))
+            .active(move |style| style.bg(palette.press).text_color(palette.ink))
+            .on_hover(move |hovered, _, _| {
+                if *hovered {
+                    super::icon_motion::hover(&hover_id);
+                }
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(super::icon_motion::moving_icon(
+                id, icon_path, ICON_MD, None,
+            )),
+        palette.accent,
+    )
+}
+
 /// 标题栏/页签栏的动作图标钮（32×32，hover 出 control 面）。
 pub fn toolbar_icon_button(
     palette: &Palette,
