@@ -807,6 +807,11 @@ pub struct OrbitApp {
     edit_project_leaving: bool,
     /// 根级对话框共享遮罩（167ms 双向/反向续播；四个根级对话框共用一条时钟）。
     scrim: std::rc::Rc<crate::ui::scrim::ScrimState>,
+    /// 四个根级对话框各自的出入场时钟（A29-8：入场未播完即关闭时从当前姿态继续）。
+    help_presence: crate::ui::presence::Presence,
+    comment_presence: crate::ui::presence::Presence,
+    edit_project_presence: crate::ui::presence::Presence,
+    confirm_presence: crate::ui::presence::Presence,
     notice: Option<SharedString>,
     /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
     search_seq: u64,
@@ -1409,6 +1414,10 @@ impl OrbitApp {
             comment_leaving: false,
             edit_project_leaving: false,
             scrim: std::rc::Rc::new(crate::ui::scrim::ScrimState::default()),
+            help_presence: crate::ui::presence::Presence::default(),
+            comment_presence: crate::ui::presence::Presence::default(),
+            edit_project_presence: crate::ui::presence::Presence::default(),
+            confirm_presence: crate::ui::presence::Presence::default(),
             notice: None,
             search_seq: 0,
             toolbar_brand_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
@@ -3784,6 +3793,8 @@ impl OrbitApp {
     /// 右键「添加评论」：打开多行输入弹层。
     fn open_comment(&mut self, task_id: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_target = Some(task_id);
+        self.comment_leaving = false;
+        self.comment_presence.open();
         self.comment_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         let handle = self.comment_input.read(cx).focus_handle(cx);
@@ -3796,13 +3807,15 @@ impl OrbitApp {
             return;
         }
         self.comment_leaving = true;
+        self.comment_presence.begin_leave();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(100))
                 .await;
             this.update(cx, |this, cx| {
-                if this.comment_leaving {
+                // 退场窗内被重新打开时 presence 已复位，旧定时器不得关掉新弹层。
+                if this.comment_leaving && this.comment_presence.is_leaving() {
                     this.comment_target = None;
                     this.comment_leaving = false;
                     cx.notify();
@@ -3819,13 +3832,14 @@ impl OrbitApp {
             return;
         }
         self.help_leaving = true;
+        self.help_presence.begin_leave();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(100))
                 .await;
             this.update(cx, |this, cx| {
-                if this.help_leaving {
+                if this.help_leaving && this.help_presence.is_leaving() {
                     this.help_open = false;
                     this.help_leaving = false;
                     cx.notify();
@@ -3842,13 +3856,14 @@ impl OrbitApp {
             return;
         }
         self.edit_project_leaving = true;
+        self.edit_project_presence.begin_leave();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(100))
                 .await;
             this.update(cx, |this, cx| {
-                if this.edit_project_leaving {
+                if this.edit_project_leaving && this.edit_project_presence.is_leaving() {
                     this.edit_project = None;
                     this.edit_project_leaving = false;
                     cx.notify();
@@ -4066,6 +4081,7 @@ impl Render for OrbitApp {
             self.confirm_was_open = self.confirm.is_some();
             if self.confirm.is_some() {
                 self.confirm_started = std::time::Instant::now();
+                self.confirm_presence.open();
                 // P0-4：记录打开前的焦点，关闭后归还触发钮/行。
                 self.confirm_return_focus = window.focused(cx);
                 let handle = self.confirm_focus.clone();
@@ -4697,6 +4713,7 @@ impl Render for OrbitApp {
                         this.close_help(cx);
                     } else {
                         this.help_open = true;
+                        this.help_presence.open();
                         // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
                         // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。
                         window.focus(&this.overlay_focus, cx);

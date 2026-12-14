@@ -470,6 +470,8 @@ impl OrbitApp {
             review_days: project.review_interval_days.unwrap_or(0),
             error: None,
         });
+        self.edit_project_leaving = false;
+        self.edit_project_presence.open();
         self.edit_project_title.update(cx, |input, cx| {
             input.set_value(project.title.clone(), window, cx)
         });

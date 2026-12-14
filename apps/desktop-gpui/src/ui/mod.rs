@@ -8,6 +8,7 @@
 //! - [`segmented`] Argus 分段控件（滑动胶囊）；
 //! - [`menu`] Argus 规格弹出菜单（根级 MenuHost）；
 //! - [`scrim`] 对话框共享遮罩（167ms 双向/反向续播/合成层）；
+//! - [`presence`] 对话框出入场姿态（96%↔100%、关闭从当前姿态继续）；
 //! - [`toggle`] 40×20 开关；
 //! - [`tooltip`] 12px 系统提示浮层；
 //! - [`scrollbar`] Argus 自绘滚动条（10px 槽 / 4px 拇指 / 轨道按压连翻）；
@@ -18,6 +19,7 @@ pub mod flip;
 pub mod icon_motion;
 pub mod menu;
 pub mod motion;
+pub mod presence;
 pub mod scrim;
 pub mod scrollbar;
 pub mod segmented;

@@ -7,8 +7,8 @@
 use super::*;
 
 // 对话框卡面动效：入场 96%→100%（250ms settle，前 83ms 淡入）；退场回缩到
-// 96%（167ms），前 100ms 淡出。与 `confirm_overlay` 同一口径；三个弹层的
-// 卡面类型不同（`Div` / `FocusTrapContainer`），逐处就地套用。
+// 96%（167ms），前 100ms 淡出。姿态由 `ui::presence` 的时钟计算——入场未播完
+// 就关闭时从当前姿态继续收（A29-8），四层统一走 [`dialog_card`]。
 
 impl OrbitApp {
     pub(super) fn toast_layer(
@@ -246,7 +246,6 @@ impl OrbitApp {
         }
         card = card.child(body);
 
-        let leaving = self.help_leaving;
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_help(cx));
         div()
             .id("help-overlay")
@@ -256,32 +255,7 @@ impl OrbitApp {
             .items_center()
             .justify_center()
             .on_click(close)
-            .child({
-                let settle = motion::dialog_settle();
-                if leaving {
-                    card.with_animation(
-                        "help-card-out",
-                        Animation::new(motion::duration(motion::FAST)),
-                        move |card, delta| {
-                            let scale = 1. - 0.04 * settle(delta);
-                            let opacity =
-                                1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
-                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                        },
-                    )
-                } else {
-                    card.with_animation(
-                        "help-card-in",
-                        Animation::new(motion::duration(motion::SLOW)),
-                        move |card, delta| {
-                            let scale = 1. - 0.04 * (1. - settle(delta));
-                            let opacity =
-                                (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
-                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                        },
-                    )
-                }
-            })
+            .child(dialog_card("help-card", card, self.help_presence))
             .into_any_element()
     }
     /// 右键「添加评论」弹层（多行输入 + 取消/保存）。
@@ -290,7 +264,6 @@ impl OrbitApp {
             return div().into_any_element();
         }
         let input = self.comment_input.clone();
-        let leaving = self.comment_leaving;
         let card = div()
             .id("comment-card")
             .w(px(420.))
@@ -361,32 +334,7 @@ impl OrbitApp {
             .items_center()
             .justify_center()
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_comment(cx)))
-            .child({
-                let settle = motion::dialog_settle();
-                if leaving {
-                    card.with_animation(
-                        "comment-card-out",
-                        Animation::new(motion::duration(motion::FAST)),
-                        move |card, delta| {
-                            let scale = 1. - 0.04 * settle(delta);
-                            let opacity =
-                                1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
-                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                        },
-                    )
-                } else {
-                    card.with_animation(
-                        "comment-card-in",
-                        Animation::new(motion::duration(motion::SLOW)),
-                        move |card, delta| {
-                            let scale = 1. - 0.04 * (1. - settle(delta));
-                            let opacity =
-                                (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
-                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                        },
-                    )
-                }
-            })
+            .child(dialog_card("comment-card", card, self.comment_presence))
             .into_any_element()
     }
     /// 关闭确认弹层：先播 167ms 退场（卡片淡出 + 下移 6px、遮罩淡出），再清空。
@@ -395,14 +343,17 @@ impl OrbitApp {
             return;
         }
         self.confirm_leaving = true;
+        self.confirm_presence.begin_leave();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 // Argus presence.rs：卡片淡出 100ms 完成即移除（不再多拦 67ms）。
-                .timer(std::time::Duration::from_millis(100))
+                .timer(std::time::Duration::from_millis(
+                    crate::ui::presence::EXIT_FADE_MS,
+                ))
                 .await;
             this.update(cx, |this, cx| {
-                if this.confirm_leaving {
+                if this.confirm_leaving && this.confirm_presence.is_leaving() {
                     this.confirm = None;
                     this.confirm_leaving = false;
                     cx.notify();
@@ -592,28 +543,7 @@ impl OrbitApp {
         // 入/退场按 Argus `dialogs/presence.rs`：96%→100% 落位（250ms，settle 曲线），
         // 淡入在前 83ms 完成；退场 167ms 回缩到 96%，淡出在前 100ms 完成。
         // vendor 的 live transform 让阴影/底/内容整体缩放，且不改变布局。
-        let settle = motion::dialog_settle();
-        let card = if self.confirm_leaving {
-            card.with_animation(
-                "confirm-card-exit",
-                Animation::new(motion::duration(motion::FAST)),
-                move |card, delta| {
-                    let scale = 1. - 0.04 * settle(delta);
-                    let opacity = 1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
-                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                },
-            )
-        } else {
-            card.with_animation(
-                "confirm-card-enter",
-                Animation::new(motion::duration(motion::SLOW)),
-                move |card, delta| {
-                    let scale = 1. - 0.04 * (1. - settle(delta));
-                    let opacity = (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
-                    card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                },
-            )
-        };
+        let card = dialog_card("confirm-card", card, self.confirm_presence);
         div()
             .id("confirm-overlay")
             .absolute()
@@ -913,7 +843,6 @@ impl OrbitApp {
                 ),
         );
 
-        let leaving = self.edit_project_leaving;
         div()
             .id("edit-project-overlay")
             .absolute()
@@ -924,32 +853,34 @@ impl OrbitApp {
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.close_project_edit(cx);
             }))
-            .child({
-                let settle = motion::dialog_settle();
-                if leaving {
-                    card.with_animation(
-                        "edit-project-card-out",
-                        Animation::new(motion::duration(motion::FAST)),
-                        move |card, delta| {
-                            let scale = 1. - 0.04 * settle(delta);
-                            let opacity =
-                                1. - (delta * motion::FAST.as_secs_f32() / 0.100).clamp(0., 1.);
-                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                        },
-                    )
-                } else {
-                    card.with_animation(
-                        "edit-project-card-in",
-                        Animation::new(motion::duration(motion::SLOW)),
-                        move |card, delta| {
-                            let scale = 1. - 0.04 * (1. - settle(delta));
-                            let opacity =
-                                (delta * motion::SLOW.as_secs_f32() / 0.083).clamp(0., 1.);
-                            card.paint_transform(gpui_kit::LiveTransformValue::zoom(scale, opacity))
-                        },
-                    )
-                }
-            })
+            .child(dialog_card(
+                "edit-project-card",
+                card,
+                self.edit_project_presence,
+            ))
             .into_any_element()
     }
+}
+
+/// 根级对话框卡面：按共享 presence 时钟套入场/退场动画。
+///
+/// `with_animation` 只负责持续出帧；姿态每帧从时钟重算，关闭发生在入场
+/// 250ms 窗内时从当前缩放/不透明度继续收场（Argus `dialogs/presence.rs`）。
+fn dialog_card<T>(id: &'static str, card: T, presence: crate::ui::presence::Presence) -> AnyElement
+where
+    T: gpui::Element + gpui::Styled + 'static,
+{
+    if crate::theme::reduced_motion() {
+        return card.into_any_element();
+    }
+    let (anim_id, length) = if presence.is_leaving() {
+        (format!("{id}-out"), motion::duration(motion::FAST))
+    } else {
+        (format!("{id}-in"), motion::duration(motion::SLOW))
+    };
+    card.with_animation(anim_id, Animation::new(length), move |card, _delta| {
+        let pose = presence.pose();
+        card.paint_transform(gpui_kit::LiveTransformValue::zoom(pose.scale, pose.opacity))
+    })
+    .into_any_element()
 }

@@ -2624,3 +2624,64 @@ fn default_project_color_rotates_through_presets() {
     assert_eq!(default_project_color(10), "#EF4444");
     assert_eq!(default_project_color(23), "#3B82F6");
 }
+
+// A33-1：对话框出入场姿态（Argus `dialogs/presence.rs` 1:1）。
+// 入场未播完即关闭时必须从当前姿态继续收，不能跳回满不透明重新收场。
+
+#[test]
+fn dialog_presence_entrance_grows_in_and_settles() {
+    use orbit_gpui::ui::presence::{ENTER_FADE_MS, ENTER_SCALE_MS, SMALL, pose};
+
+    let first = pose(0., None);
+    assert!((first.scale - SMALL).abs() < 1e-6 && first.opacity == 0.);
+    let faded_in = pose(ENTER_FADE_MS as f32, None);
+    assert_eq!(faded_in.opacity, 1.);
+    assert!(faded_in.scale > 0.98 && faded_in.scale < 1. && !faded_in.settled);
+    let rest = pose(ENTER_SCALE_MS as f32, None);
+    assert!(rest.settled && (rest.scale - 1.).abs() < 1e-6 && rest.opacity == 1.);
+}
+
+#[test]
+fn dialog_presence_exit_recedes_and_fades_out() {
+    use orbit_gpui::ui::presence::{EXIT_FADE_MS, EXIT_SCALE_MS, SMALL, pose};
+
+    let start = pose(1000., Some(0.));
+    assert!((start.scale - 1.).abs() < 1e-6 && start.opacity == 1. && !start.gone);
+    let half = pose(1050., Some(50.));
+    assert!((half.opacity - 0.5).abs() < 1e-6);
+    assert!(half.scale < 0.98 && half.scale > SMALL);
+    let end = pose(1100., Some(EXIT_FADE_MS as f32));
+    assert!(end.gone && end.opacity == 0.);
+    let settled = pose(1100., Some(EXIT_SCALE_MS as f32));
+    assert!((settled.scale - SMALL).abs() < 1e-6);
+}
+
+#[test]
+fn dialog_presence_closing_during_entrance_continues_from_current_pose() {
+    use orbit_gpui::ui::presence::pose;
+
+    for close in [8., 40., 120.] {
+        let mut previous = pose(close, None);
+        let resumed = pose(close, Some(0.));
+        assert!((resumed.scale - previous.scale).abs() < 1e-6);
+        assert!((resumed.opacity - previous.opacity).abs() < 1e-6);
+        for left in 1..=100 {
+            let next = pose(close + left as f32, Some(left as f32));
+            assert!(next.opacity <= previous.opacity && next.scale <= previous.scale + 1e-6);
+            previous = next;
+        }
+    }
+}
+
+#[test]
+fn dialog_presence_never_grows_past_its_size() {
+    use orbit_gpui::ui::presence::{SMALL, pose};
+
+    for entered in (0..400).step_by(7) {
+        for left in [None, Some(0.), Some(40.), Some(90.), Some(200.)] {
+            let value = pose(entered as f32, left);
+            assert!(value.scale <= 1. && value.scale >= SMALL - 1e-6);
+            assert!((0. ..=1.).contains(&value.opacity));
+        }
+    }
+}
