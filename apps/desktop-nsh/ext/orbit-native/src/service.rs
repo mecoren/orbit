@@ -12,12 +12,17 @@ use std::sync::{Mutex, OnceLock};
 use base64::Engine as _;
 use chrono::{Local, TimeZone};
 use orbit_core::api::{
-    asset_api, business_api, cloud_sync_api, csv_import_api, full_sync_backup_api, ics_export_api,
-    notification_log_api, plaintext_export_api, saved_filter_api, stats_api, template_api, todo_api,
-    trash_api,
+    activity_log_api, asset_api, business_api, changelog_api, cloud_sync_api, csv_import_api,
+    day_planner_api, db_maintenance_api, diagnostics_api, digest_api, full_sync_backup_api,
+    holiday_api, ics_export_api, notification_log_api, plaintext_export_api, project_review_api,
+    saved_filter_api, stats_api, sync_conflict_api, template_api, todo_api, trash_api,
 };
-use orbit_core::crypto::master_auth::{db_key_to_hex, unlock_master_auth};
+use orbit_core::crypto::master_auth::{
+    change_master_auth_password, db_key_to_hex, init_master_auth, unlock_master_auth,
+    verify_master_auth,
+};
 use orbit_core::db::lifecycle;
+use orbit_core::db::migrate;
 use orbit_core::db::pool::{init_pool, init_pool_unencrypted};
 use orbit_core::db::repository::sync_config_repo::SyncConfigRepo;
 use orbit_core::models::business::{
@@ -28,7 +33,7 @@ use orbit_core::models::business::{
     TodoTemplateCreateInput, TodoTemplateUpdateInput,
 };
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 /// 正式数据目录标识（与 tauri.conf.json identifier 一致）
@@ -123,7 +128,10 @@ fn ensure_device_id(dir: &std::path::Path) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     root["device_id"] = json!(id);
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(&root).unwrap_or_default());
+    let _ = std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&root).unwrap_or_default(),
+    );
     id
 }
 
@@ -148,8 +156,7 @@ fn take_pool() -> Result<SqlitePool, String> {
 
 fn store_pool(pool: SqlitePool) {
     let svc = service();
-    *svc
-        .pool
+    *svc.pool
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(pool);
 }
@@ -178,6 +185,172 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| "unlock 缺少 password".to_string())?;
             unlock(password).await
+        }
+        // ─────────── 主密码（数据库加密启停）───────────
+        "master.has" => Ok(json!({
+            "hasPassword": lifecycle::has_master_auth(&service().data_dir),
+        })),
+        "master.verify" => {
+            let dir = service().data_dir.clone();
+            let password = str_field(&body, "password");
+            let meta = lifecycle::load_master_auth(&dir)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "未设置主密码".to_string())?;
+            Ok(json!({"valid": verify_master_auth(&password, &meta)}))
+        }
+        "master.change" => {
+            let dir = service().data_dir.clone();
+            let old_password = str_field(&body, "old_password");
+            let new_password = str_field(&body, "new_password");
+            if new_password.trim().is_empty() {
+                return Err("新主密码不能为空".to_string());
+            }
+            let meta = lifecycle::load_master_auth(&dir)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "未设置主密码".to_string())?;
+            let (new_meta, _) = change_master_auth_password(&old_password, &new_password, &meta)
+                .map_err(|e| e.to_string())?;
+            lifecycle::save_master_auth(&dir, &new_meta).map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}))
+        }
+        "master.init" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let password = str_field(&body, "password");
+            if password.trim().is_empty() {
+                return Err("主密码不能为空".to_string());
+            }
+            if lifecycle::has_master_auth(&dir) {
+                return Err("主密码已设置".to_string());
+            }
+            let (meta, db_key) = init_master_auth(&password).map_err(|e| e.to_string())?;
+            lifecycle::save_master_auth(&dir, &meta).map_err(|e| e.to_string())?;
+            let key_hex = db_key_to_hex(&db_key);
+            let db_path = lifecycle::db_path(&dir);
+            migrate::migrate_to_encrypted(&pool, &db_path, &key_hex)
+                .await
+                .map_err(|e| format!("[database] 加密迁移失败：{e}"))?;
+            pool.close().await;
+            migrate::finalize_encrypted_migration(&db_path)
+                .map_err(|e| format!("[database] 加密迁移收尾失败：{e}"))?;
+            let pragma_key = format!("x'{}'", key_hex);
+            let new_pool = init_pool(&db_path, Some(&pragma_key))
+                .await
+                .map_err(|e| format!("[database] 加密库重开失败：{e}"))?;
+            store_pool(new_pool.clone());
+            snapshot(&new_pool).await
+        }
+        "master.clear" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            if !lifecycle::has_master_auth(&dir) {
+                return Err("未设置主密码".to_string());
+            }
+            let db_path = lifecycle::db_path(&dir);
+            migrate::migrate_to_plaintext(&pool, &db_path)
+                .await
+                .map_err(|e| format!("[database] 明文迁移失败：{e}"))?;
+            pool.close().await;
+            migrate::finalize_migration(&db_path)
+                .map_err(|e| format!("[database] 明文迁移收尾失败：{e}"))?;
+            lifecycle::clear_master_auth(&dir).map_err(|e| e.to_string())?;
+            let new_pool = init_pool_unencrypted(&db_path)
+                .await
+                .map_err(|e| format!("[database] 明文库重开失败：{e}"))?;
+            store_pool(new_pool.clone());
+            snapshot(&new_pool).await
+        }
+        // ─────────── 关联任务 / 活动流 ───────────
+        "relation.list" => {
+            let pool = take_pool()?;
+            let rows = business_api::list_todo_task_relations(
+                &pool,
+                &ListFilter {
+                    page: 1,
+                    page_size: 2_000,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!(rows))
+        }
+        "relation.create" => {
+            let pool = take_pool()?;
+            let input: orbit_core::models::business::TodoTaskRelationCreateInput = from_body(body)?;
+            let row = business_api::create_todo_task_relation(&pool, &input)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(row))
+        }
+        "relation.delete" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            business_api::delete_todo_task_relation(&pool, id)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}))
+        }
+        "activity.list" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            let limit = body.get("limit").and_then(Value::as_i64).or(Some(100));
+            let rows = activity_log_api::list_task_activity(&pool, id, limit)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(rows))
+        }
+        // ─────────── 同步冲突留档 ───────────
+        "conflict.count" => {
+            let pool = take_pool()?;
+            let resolution = body
+                .get("resolution")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let count = sync_conflict_api::count_conflicts(&pool, resolution)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"count": count}))
+        }
+        "conflict.list" => {
+            let pool = take_pool()?;
+            let resolution = body
+                .get("resolution")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(100);
+            let offset = body.get("offset").and_then(Value::as_i64).unwrap_or(0);
+            let rows = sync_conflict_api::list_conflicts(&pool, resolution, limit, offset)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(rows))
+        }
+        "conflict.restore" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            let affected = sync_conflict_api::restore_conflict(&pool, id)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"affected": affected}))
+        }
+        "conflict.dismiss" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            sync_conflict_api::dismiss_conflict(&pool, id)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}))
+        }
+        "conflict.clear" => {
+            let pool = take_pool()?;
+            let resolution = body
+                .get("resolution")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let removed = sync_conflict_api::clear_conflicts(&pool, resolution)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"removed": removed}))
         }
         "snapshot" => {
             let pool = take_pool()?;
@@ -523,7 +696,8 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             let row = business_api::create_todo_reminder(&pool, &input)
                 .await
                 .map_err(|e| e.to_string())?;
-            let payload = json!({"remind_at": row.remind_at, "snooze_until": row.remind_at}).to_string();
+            let payload =
+                json!({"remind_at": row.remind_at, "snooze_until": row.remind_at}).to_string();
             let _ = notification_log_api::log_notification(
                 &pool,
                 "snooze",
@@ -616,13 +790,44 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .map_err(|e| format!("[sync_crypto] {e}"))?;
             Ok(json!({"ok": true}))
         }
+        "sync.crypto.lock" => {
+            let dir = service().data_dir.clone();
+            sync_crypto(&dir).lock();
+            Ok(json!({"ok": true}))
+        }
+        "sync.crypto.change" => {
+            let old_password = str_field(&body, "old_password");
+            let new_password = str_field(&body, "new_password");
+            if new_password.trim().is_empty() {
+                return Err("新同步密码不能为空".to_string());
+            }
+            let dir = service().data_dir.clone();
+            sync_crypto(&dir)
+                .change_sync_password(&old_password, &new_password)
+                .map_err(|e| format!("[sync_crypto] {e}"))?;
+            Ok(json!({"ok": true}))
+        }
+        "sync.crypto.bundle.export" => {
+            let dir = service().data_dir.clone();
+            let bundle = sync_crypto(&dir)
+                .export_crypto_bundle()
+                .map_err(|e| format!("[sync_crypto] {e}"))?;
+            Ok(json!(bundle))
+        }
+        "sync.crypto.bundle.import" => {
+            let dir = service().data_dir.clone();
+            let bundle: orbit_core::sync_crypto::SyncCryptoMeta = from_field(&body, "bundle")?;
+            let password = str_field(&body, "password");
+            let force = body.get("force").and_then(Value::as_bool).unwrap_or(false);
+            sync_crypto(&dir)
+                .import_crypto_bundle(&bundle, &password, force)
+                .map_err(|e| format!("[sync_crypto] {e}"))?;
+            Ok(json!({"ok": true}))
+        }
         "sync.config.get" => {
             let pool = take_pool()?;
             let record = sync_config_record(&pool).await?;
-            Ok(record
-                .as_ref()
-                .map(sync_config_view)
-                .unwrap_or(Value::Null))
+            Ok(record.as_ref().map(sync_config_view).unwrap_or(Value::Null))
         }
         "sync.config.save" => {
             let pool = take_pool()?;
@@ -656,12 +861,31 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             .map_err(|e| format!("[{}] {e}", e.category_tag()))?;
             Ok(json!(result))
         }
+        "sync.rekey" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let record = sync_config_record(&pool)
+                .await?
+                .ok_or_else(|| "[config] 尚未配置云同步".to_string())?;
+            let config = full_sync_backup_api::engine_config_from_record(&record)
+                .ok_or_else(|| "[config] 当前配置不支持云同步".to_string())?;
+            let engine = sync_engine(&pool, &dir)?;
+            let device_id = orbit_core::context::require_device_id()?;
+            let attachments = dir.join("attachments").to_string_lossy().into_owned();
+            let result = cloud_sync_api::rekey_cloud(
+                &engine,
+                &config,
+                orbit_core::cloud_sync::progress::SyncOrigin::Manual,
+                &device_id,
+                &attachments,
+            )
+            .await
+            .map_err(|e| format!("[{}] {e}", e.category_tag()))?;
+            Ok(json!(result))
+        }
         "sync.history" => {
             let pool = take_pool()?;
-            let scope = body
-                .get("scope")
-                .and_then(Value::as_str)
-                .unwrap_or("all");
+            let scope = body.get("scope").and_then(Value::as_str).unwrap_or("all");
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(20);
             let rows = cloud_sync_api::incremental_history(&pool, scope, limit)
                 .await
@@ -698,8 +922,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             Ok(json!(prefs))
         }
         "backup.prefs.save" => {
-            let prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs =
-                from_body(body)?;
+            let prefs: orbit_core::full_sync_backup::backup_prefs::BackupPrefs = from_body(body)?;
             full_sync_backup_api::save_backup_prefs(&service().data_dir, &prefs)
                 .await
                 .map_err(|e| format!("[backup] 保存备份偏好失败：{e}"))?;
@@ -782,6 +1005,80 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .map_err(|e| format!("[backup] 删除失败：{e}"))?;
             Ok(json!({"ok": true}))
         }
+        "backup.cloud.list" => {
+            let pool = take_pool()?;
+            let config = full_sync_backup_api::get_active_cloud_config_from_db(&pool)
+                .await
+                .map_err(|e| format!("[backup] {e}"))?
+                .ok_or_else(|| "[config] 尚未配置云同步，无法列出云端备份".to_string())?;
+            let adapter = orbit_core::sync::engine::create_adapter(&config)
+                .map_err(|e| format!("[backup] 创建云适配器失败：{e}"))?;
+            let files = full_sync_backup_api::list_cloud_backups(&*adapter, &config.base_path)
+                .await
+                .map_err(|e| format!("[backup] 列出云端备份失败：{e}"))?;
+            let entries: Vec<Value> = files
+                .into_iter()
+                .map(|file| {
+                    json!({
+                        "name": file.name,
+                        "cloud_path": format!(
+                            "{}/backups/{}",
+                            config.base_path.trim_end_matches('/'),
+                            file.name
+                        ),
+                        "size_bytes": file.size,
+                        "modified_at": file.last_modified,
+                    })
+                })
+                .collect();
+            Ok(json!(entries))
+        }
+        "backup.cloud.preview" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let cloud_path = str_field(&body, "cloud_path");
+            let config = full_sync_backup_api::get_active_cloud_config_from_db(&pool)
+                .await
+                .map_err(|e| format!("[backup] {e}"))?
+                .ok_or_else(|| "[config] 尚未配置云同步，无法读取云端备份".to_string())?;
+            let adapter = orbit_core::sync::engine::create_adapter(&config)
+                .map_err(|e| format!("[backup] 创建云适配器失败：{e}"))?;
+            let bytes = full_sync_backup_api::download_cloud_backup(&*adapter, &cloud_path)
+                .await
+                .map_err(|e| format!("[backup] 下载云端备份失败：{e}"))?;
+            let preview =
+                full_sync_backup_api::peek_backup_preview(&pool, &sync_crypto(&dir), &bytes)
+                    .await
+                    .map_err(|e| format!("[backup] 预览失败：{e}"))?;
+            Ok(json!(preview))
+        }
+        "backup.cloud.restore" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let cloud_path = str_field(&body, "cloud_path");
+            let ignore_schema_mismatch = body
+                .get("ignore_schema_mismatch")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let config = full_sync_backup_api::get_active_cloud_config_from_db(&pool)
+                .await
+                .map_err(|e| format!("[backup] {e}"))?
+                .ok_or_else(|| "[config] 尚未配置云同步，无法读取云端备份".to_string())?;
+            let adapter = orbit_core::sync::engine::create_adapter(&config)
+                .map_err(|e| format!("[backup] 创建云适配器失败：{e}"))?;
+            let bytes = full_sync_backup_api::download_cloud_backup(&*adapter, &cloud_path)
+                .await
+                .map_err(|e| format!("[backup] 下载云端备份失败：{e}"))?;
+            let result = full_sync_backup_api::import_full_sync_backup(
+                &pool,
+                &sync_crypto(&dir),
+                &bytes,
+                ignore_schema_mismatch,
+            )
+            .await
+            .map_err(|e| format!("[backup] 云端恢复失败：{e}"))?;
+            Ok(json!(result))
+        }
 
         // ─────────── 导出（ICS / 明文 JSON / 明文 CSV）───────────
         "export.ics" => {
@@ -802,10 +1099,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
         }
         "export.plaintext" => {
             let pool = take_pool()?;
-            let format = body
-                .get("format")
-                .and_then(Value::as_str)
-                .unwrap_or("json");
+            let format = body.get("format").and_then(Value::as_str).unwrap_or("json");
             let exclude_deleted = body
                 .get("exclude_deleted")
                 .or_else(|| body.get("excludeDeleted"))
@@ -892,10 +1186,7 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
         "attachment.add" => {
             let pool = take_pool()?;
             let task_id = id_of(&body)?;
-            let name = body
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("附件");
+            let name = body.get("name").and_then(Value::as_str).unwrap_or("附件");
             let mime = body
                 .get("mime")
                 .and_then(Value::as_str)
@@ -929,13 +1220,10 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             let pool = take_pool()?;
             let hash = str_field(&body, "hash");
             let attachments = service().data_dir.join("attachments");
-            let bytes = asset_api::read_task_attachment(
-                &pool,
-                &attachments.to_string_lossy(),
-                &hash,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            let bytes =
+                asset_api::read_task_attachment(&pool, &attachments.to_string_lossy(), &hash)
+                    .await
+                    .map_err(|e| e.to_string())?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
             Ok(json!({"bytes": bytes.len(), "data_base64": encoded}))
         }
@@ -949,6 +1237,342 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(json!({"ok": true}))
+        }
+
+        // ─────────── 节假日 / 规划今天 / 周回顾 / 摘要 ───────────
+        "holiday.list" => {
+            let pool = take_pool()?;
+            Ok(json!(
+                holiday_api::list_holidays(&pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+            ))
+        }
+        "holiday.meta" => {
+            let pool = take_pool()?;
+            Ok(json!(
+                holiday_api::holiday_meta(&pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+            ))
+        }
+        "holiday.auto.set" => {
+            let pool = take_pool()?;
+            let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            holiday_api::set_holiday_auto_enabled(&pool, enabled)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}))
+        }
+        "holiday.update" => {
+            let pool = take_pool()?;
+            let meta = holiday_api::update_holidays(&pool)
+                .await
+                .map_err(|e| format!("[holiday] 更新失败：{e}"))?;
+            Ok(json!(meta))
+        }
+        "holiday.year" => {
+            let pool = take_pool()?;
+            let year = body
+                .get("year")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "holiday.year 缺少 year".to_string())? as i32;
+            let outcome = holiday_api::fetch_holiday_year(&pool, year)
+                .await
+                .map_err(|e| format!("[holiday] 拉取失败：{e}"))?;
+            Ok(json!(outcome))
+        }
+        "planner.prefs.get" => {
+            let pool = take_pool()?;
+            Ok(json!(
+                day_planner_api::get_day_plan_prefs(&pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+            ))
+        }
+        "planner.prefs.set" => {
+            let pool = take_pool()?;
+            let prefs: day_planner_api::DayPlanPrefs = from_body(body)?;
+            let saved = day_planner_api::set_day_plan_prefs(&pool, &prefs)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(saved))
+        }
+        "planner.plan" => {
+            let pool = take_pool()?;
+            let prefs = day_planner_api::get_day_plan_prefs(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let now_ms = body
+                .get("now_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| Local::now().timestamp_millis());
+            let plan = day_planner_api::plan_day(&pool, &prefs, now_ms)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(plan))
+        }
+        "planner.apply" => {
+            let pool = take_pool()?;
+            let day_start_ms = body
+                .get("day_start_ms")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "planner.apply 缺少 day_start_ms".to_string())?;
+            let slots: Vec<day_planner_api::ApplySlotInput> = from_field(&body, "slots")?;
+            let result = day_planner_api::apply_day_plan(&pool, day_start_ms, &slots)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
+        "review.list" => {
+            let pool = take_pool()?;
+            let now_ms = body
+                .get("now_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| Local::now().timestamp_millis());
+            let rows = project_review_api::list_projects_due_for_review(&pool, now_ms)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(rows))
+        }
+        "review.mark" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            let row = project_review_api::mark_project_reviewed(&pool, id)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(row))
+        }
+        "review.snooze" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            let days = body.get("days").and_then(Value::as_i64).unwrap_or(7);
+            let now_ms = body
+                .get("now_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| Local::now().timestamp_millis());
+            let row = project_review_api::snooze_project_review(&pool, id, days, now_ms)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(row))
+        }
+        "review.interval" => {
+            let pool = take_pool()?;
+            let id = id_of(&body)?;
+            let days = body.get("days").and_then(Value::as_i64);
+            let row = project_review_api::set_project_review_interval(&pool, id, days)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(row))
+        }
+        "digest.prefs.get" => {
+            let pool = take_pool()?;
+            Ok(json!(
+                digest_api::digest_prefs(&pool)
+                    .await
+                    .map_err(|e| e.to_string())?
+            ))
+        }
+        "digest.prefs.set" => {
+            let pool = take_pool()?;
+            let enabled = body
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let hour = body.get("hour").and_then(Value::as_i64).unwrap_or(9);
+            let minute = body.get("minute").and_then(Value::as_i64).unwrap_or(0);
+            digest_api::set_digest_prefs(&pool, enabled, hour, minute)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}))
+        }
+        "digest.summary" => {
+            let pool = take_pool()?;
+            let now_ms = body
+                .get("now_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| Local::now().timestamp_millis());
+            let summary = digest_api::digest_summary(&pool, now_ms)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({
+                "due_today": summary.due_today,
+                "overdue": summary.overdue,
+                "done_today": summary.done_today,
+                "body": digest_api::summary_body(&summary),
+            }))
+        }
+        "digest.take" => {
+            let pool = take_pool()?;
+            let now_ms = body
+                .get("now_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| Local::now().timestamp_millis());
+            let summary = digest_api::take_due_digest(&pool, now_ms)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(summary))
+        }
+
+        // ─────────── 诊断 / 维护 / 附件清理 / 回收站 TTL ───────────
+        "diagnostics.snapshot" => {
+            let pool = take_pool()?;
+            let attachments = service().data_dir.join("attachments");
+            let snapshot =
+                diagnostics_api::diagnostics_snapshot(&pool, &attachments.to_string_lossy())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            Ok(json!(snapshot))
+        }
+        "maintenance.run" => {
+            let pool = take_pool()?;
+            let attachments = service().data_dir.join("attachments");
+            let result = db_maintenance_api::db_maintenance(&pool, &attachments.to_string_lossy())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
+        "maintenance.logs.prune" => {
+            let pool = take_pool()?;
+            let activity_days = body
+                .get("activity_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(90);
+            let notification_days = body
+                .get("notification_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(90);
+            let activity = activity_log_api::prune_old(&pool, activity_days)
+                .await
+                .map_err(|e| e.to_string())?;
+            let notifications = notification_log_api::prune_old(&pool, notification_days)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"activity": activity, "notifications": notifications}))
+        }
+        "maintenance.assets.list" => {
+            let pool = take_pool()?;
+            let rows = asset_api::list_unused_attachments(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(rows))
+        }
+        "maintenance.assets.delete" => {
+            let pool = take_pool()?;
+            let attachments = service().data_dir.join("attachments");
+            let hashes: Vec<String> = from_field(&body, "hashes")?;
+            let cleaned = asset_api::delete_unused_attachments(
+                &pool,
+                &attachments.to_string_lossy(),
+                &hashes,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!({"cleaned": cleaned}))
+        }
+        "maintenance.assets.gc" => {
+            let pool = take_pool()?;
+            let attachments = service().data_dir.join("attachments");
+            let cleaned = asset_api::gc_local_attachments(&pool, &attachments.to_string_lossy())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"cleaned": cleaned}))
+        }
+        "maintenance.cloud.scan" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let record = sync_config_record(&pool)
+                .await?
+                .ok_or_else(|| "[config] 尚未配置云同步".to_string())?;
+            let config = full_sync_backup_api::engine_config_from_record(&record)
+                .ok_or_else(|| "[config] 当前配置不支持云同步".to_string())?;
+            let engine = sync_engine(&pool, &dir)?;
+            let result = cloud_sync_api::cloud_unused_attachments_scan(&engine, &config)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
+        "maintenance.cloud.delete" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let record = sync_config_record(&pool)
+                .await?
+                .ok_or_else(|| "[config] 尚未配置云同步".to_string())?;
+            let config = full_sync_backup_api::engine_config_from_record(&record)
+                .ok_or_else(|| "[config] 当前配置不支持云同步".to_string())?;
+            let engine = sync_engine(&pool, &dir)?;
+            let hashes: Vec<String> = from_field(&body, "hashes")?;
+            let epoch = body
+                .get("epoch")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "maintenance.cloud.delete 缺少 epoch".to_string())?;
+            let attachments = dir.join("attachments").to_string_lossy().into_owned();
+            let result = cloud_sync_api::cloud_unused_attachments_delete(
+                &engine,
+                &config,
+                &attachments,
+                hashes,
+                epoch,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
+        "maintenance.cloud.gc" => {
+            let pool = take_pool()?;
+            let dir = service().data_dir.clone();
+            let record = sync_config_record(&pool)
+                .await?
+                .ok_or_else(|| "[config] 尚未配置云同步".to_string())?;
+            let config = full_sync_backup_api::engine_config_from_record(&record)
+                .ok_or_else(|| "[config] 当前配置不支持云同步".to_string())?;
+            let engine = sync_engine(&pool, &dir)?;
+            let result = cloud_sync_api::cloud_orphan_chunks_gc(&engine, &config)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(result))
+        }
+        "trash.retention.set" => {
+            let pool = take_pool()?;
+            let days = body
+                .get("days")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "trash.retention.set 缺少 days".to_string())?;
+            trash_api::set_trash_retention_days(&pool, days)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}))
+        }
+        "trash.purge_expired" => {
+            let pool = take_pool()?;
+            let stats = trash_api::maybe_purge_expired(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!(stats))
+        }
+
+        // ─────────── 版本日志 / 任务行角标 ───────────
+        "changelog.versions" => Ok(json!(changelog_api::changelog_versions())),
+        "task.flags" => {
+            let pool = take_pool()?;
+            let attachments = todo_api::task_attachment_flags(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let open_subtasks = todo_api::task_open_subtask_flags(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let dependencies = todo_api::task_dependency_flags(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let described = todo_api::task_description_flags(&pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({
+                "attachments": attachments,
+                "openSubtasks": open_subtasks,
+                "dependencies": dependencies,
+                "described": described,
+            }))
         }
 
         other => Err(format!("未知路由：{other}")),
@@ -1075,7 +1699,10 @@ async fn snapshot(pool: &SqlitePool) -> Result<Value, String> {
         if task.is_favorite != 0 {
             favorite += 1;
         }
-        if task.my_day_date.is_some_and(|day| day >= today_zero && day < today_end) {
+        if task
+            .my_day_date
+            .is_some_and(|day| day >= today_zero && day < today_end)
+        {
             my_day += 1;
         }
     }
@@ -1135,8 +1762,7 @@ fn sync_engine(
     if let Some(engine) = SYNC_ENGINE.get() {
         return Ok(engine.clone());
     }
-    let engine =
-        cloud_sync_api::create_engine_noop(pool.clone(), sync_crypto(data_dir), data_dir);
+    let engine = cloud_sync_api::create_engine_noop(pool.clone(), sync_crypto(data_dir), data_dir);
     Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
 }
 
@@ -1169,10 +1795,7 @@ fn sync_config_view(record: &SyncConfigRecord) -> Value {
 }
 
 /// 保存同步配置（保留既有 id 与未回显凭据，激活互斥交仓储层）。
-async fn save_sync_config(
-    pool: &SqlitePool,
-    body: &Value,
-) -> Result<SyncConfigRecord, String> {
+async fn save_sync_config(pool: &SqlitePool, body: &Value) -> Result<SyncConfigRecord, String> {
     let engine = str_field(body, "engine").to_lowercase();
     if engine != "webdav" && engine != "s3" {
         return Err("[config] 不支持的引擎类型，仅支持 webdav/s3".to_string());
@@ -1214,7 +1837,10 @@ async fn save_sync_config(
         endpoint: endpoint.trim().to_string(),
         bucket: bucket.trim().to_string(),
         region: str_field(body, "region").trim().to_string(),
-        path: str_field(body, "base_path").trim().trim_matches('/').to_string(),
+        path: str_field(body, "base_path")
+            .trim()
+            .trim_matches('/')
+            .to_string(),
         device_id: str_field(body, "username"),
         credential,
         encryption_key_id: String::new(),
