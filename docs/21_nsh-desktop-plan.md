@@ -3,7 +3,7 @@
 > 状态：**本批交付**（2026-12-12 立项）。
 > 目标一句话：在 `apps/desktop-nsh/` 用 **Native Shell（nsh 0.9.0）+ nsh-miuix 0.1.5**
 > 复刻 Orbit 桌面端；信息架构与功能面以本仓 **Tauri 桌面版**为准，共享组件几何/布局/
-> 交互语义以 **GPUI 壳**（`apps/desktop-gpui`，其视觉基线为本地 `C:\Develop\project\00_AI\Argus`）
+> 交互语义以 **GPUI 壳**（`apps/desktop-gpui`，其视觉基线为本地 `D:\DevTools\project\Argus`）
 > 为 1:1 基准；视觉表面（材质/控件外观/圆角/动效）按用户口径全量走 **nsh-miuix**
 > （HyperOS 4 设计语言）。最终产出可直接启动、可打包为 Windows 安装目录的
 > `Orbit.exe`。
@@ -296,3 +296,105 @@ nsh-miuix 原生组件。
 品牌角标）仍取 `themes/miuix.json` 的根变量——两套色板**不混写**，避免同一强调色出现
 两种深浅。字号/字重档位（Tauri 的 `font_size_level/font_weight_level`）仍未接，用统一
 界面缩放替代（本轮口径），缺口维持 §9.1 的 ◐。
+
+---
+
+## 12. 第 12 轮：Argus 1:1 与 Tauri 功能/发版全量对齐（2026-12-14）
+
+触发：用户再次要求「全程 nsh + nsh-miuix 最新版、以本地 Argus 为唯一 1:1 基准、
+布局先对齐 GPUI/Tauri、功能与发版流程全面看齐 Tauri、分阶段提交并入 main、
+交付可直接投产版本」。
+
+### 12.1 基线与环境（N12-0）
+
+| 项 | 事实 |
+| --- | --- |
+| 框架版本 | nsh **0.9.0**（2026-12-09 官方 release，24aaed6）+ nsh-miuix **0.1.5**（2026-12-11，crates.io 最新） |
+| 本机恢复 | 上一轮安装的 nsh 已不在 PATH；本轮下载官方 `nsh-windows-x86_64.zip`（SHA256 `2fded0e8…a8c4` 与官方 `.sha256` 一致）解到本机 `D:\DevTools\tools\nsh-0.9.0\bin\nsh`，含 `bin/nsh.exe` 与 `runtime/windows/{nsh-windows-host,nsh-windows-app}.exe` |
+| 工具链坑 | Git Bash 的 `D:\DevTools\Git\usr\bin` 排在 PATH 前会污染 cargo 子进程：`ring` 的 `cl` 与 `openssl-sys` 的 `perl` 以 0xc0000142/2 退出且无 stderr。以 vcvars64 的 `INCLUDE`/`LIB` + **无 Git 目录的 PATH** 运行 `nsh check` 即恢复 |
+| 基线命令 | `nsh check apps/desktop-nsh`、`node apps/desktop-nsh/scripts/test.mjs`、`node perf-metrics/nsh-parity.mjs` |
+
+### 12.2 三路只读审计差距（2026-12-14）
+
+#### A. UI 1:1（Argus / GPUI → NSH）
+
+已对齐：标题栏 48、详情默认 348、表格行 30、标题字号 13。
+真正偏差（完整 30 项证据见本节审计记录）：
+
+| 优先级 | 项 | 目标（Argus/GPUI） | 当前 NSH | 批次 |
+| --- | --- | --- | --- | --- |
+| P0 | 侧栏 | 展开 184 / 折叠 48（`layout.rs:12-15`、GPUI `theme.rs:207-209`） | miuix Rail 240 / clamp 64 | N12-1 |
+| P0 | 顶部动作行 | 48 标题栏下独立 **32** 行（GPUI `chrome.rs:285-407`） | TopAppBar 固定 52 | N12-1 |
+| P0 | 列表结构 | 8 圆角卡 + 40 卡头 + 34 表头 + 30 行 | 无卡片/卡头，裸 ScrollArea | N12-1 |
+| P0 | 状态栏 | 31 高（GPUI `theme.rs:190-204`） | 缺失 | N12-1 |
+| P1 | 导航/项目行 | 36 / 30，选中 accent 软底 | 42/42、r16 | N12-1 |
+| P1 | 任务行 | 30 单行、元信息内联、选中无圆角 | ~40 两行、r10 | N12-1 |
+| P1 | 勾选框/卡片/强调色 | 18 方 r4；卡片 r8；#0067c0/#4cc2ff | 26 圆；r16；#3482ff | N12-1 |
+| P1 | 控件/菜单/弹层 | 32 高 r4；菜单 r8/行 30；面 r8 | 36/42 r12；菜单行 46；面 r16 | N12-1/N12-2 |
+| P1 | 标题栏搜索 | 居中 32 高 280–480、Ctrl+F | 无，独立 48+ 行 | N12-1 |
+| P1 | 设置页 | 184 左导航 + 720 内容 + 13 分区、行 68 | 单列 10 分区、行 48 | N12-2 |
+| P1 | FAB | 无 FAB，新建在动作行 | 右下玻璃 FAB | N12-1 |
+| P2 | 空态/表格列/看板/详情拖宽/滚动条/Tooltip/页面动效/指示条/品牌/窗口钮/设置行 | 见审计 | 见审计 | N12-1/N12-8 |
+
+**miuix 不可覆写边界**：NavigationRail 折叠 clamp 64、TopAppBar 固定 52、Checkbox 内部
+26/圆形、DropdownMenu 行 46、TextField 最低 48、ScrollArea thumb 写死、IconButton 圆形。
+这些位置改用 nsh 原生 `View/Text` 自绘成 Argus 几何（仍属 nsh 框架，不引第三方 UI 库），
+可覆写的材质/圆角/字号走 `themes/miuix.json` token。
+
+#### B. Tauri 功能面（35 项，P0 4 / P1 18 / P2 13）
+
+| 批次 | 功能 |
+| --- | --- |
+| N7 投产阻塞 | 主密码设置/修改/清除；同步密钥改密/锁定/密钥包导入导出/忘记缓存；KeyMismatch/rekey 恢复；冲突败方副本列表/差异/恢复/忽略/清空 |
+| N8 业务对齐 | 关联任务展示/增删；活动流；云端备份列表/预览/恢复/下载；自动备份频率/时刻/下次执行 + 定时执行；节假日/农历缓存与日历标注；规划今天；周回顾；项目回顾中心；回收站保留档位 + 到期清理；通知/活动日志 TTL；每日摘要；`sync_on_change` 事件链；任务行附件/依赖/子任务角标；附件粘贴/拖放/导出；子任务改名/提升；提醒任意时刻/间隔编辑 |
+| N9 系统集成 | 全局快捷键 Alt+Shift+O；单实例唤起；开机自启（含 --hidden）；应用内更新链 |
+| N10 长尾 | 同步取消/强制/仅推送/进度；诊断快照/日志目录；数据库维护；本地/云端孤儿清理；字号/字重档位；描述悬浮预览/持续提醒默认间隔；更新日志页；快捷键帮助；云备份来源设备 |
+
+Tauri 证据：主密码 `crypto_cmd.rs:83-187`、同步密钥 `sync_crypto_cmd.rs:94-299`、rekey
+`cloud_sync_cmd.rs:212-247`、冲突 `sync_conflict_cmd.rs:24-75`、关联 `business_cmd.rs:357-391`、
+活动 `activity_log_cmd.rs:13-20`、云备份 `full_sync_cmd.rs:112-238`、调度
+`backup_scheduler.rs:42-202`、节假日 `holiday_cmd.rs:23-98`、规划 `planner_cmd.rs:13-50`、
+回顾 `business_cmd.rs:70-107`、摘要 `digest_cmd.rs:18-43`、诊断 `diagnostics_cmd.rs:15-28`、
+维护 `db_maintenance_cmd.rs:36-77`、快捷键 `use-global-quick-add.ts:25-50`。
+
+#### C. 发版/更新链
+
+| 优先级 | 项 | 证据 | 批次 |
+| --- | --- | --- | --- |
+| P0 | `nsh.json` 的 `updater.github` 读的是 Tauri `latest.json`，NSH 清单 `latest-nsh.json` 成孤儿 | `nsh.json:17-19`；`release.yml:967-1017` | N12-7 |
+| P0 | 无 `publicKey`、缺 `NSH_UPDATER_SECRET` 只 warning、可发布未签名清单 | `release.yml:112-121,1000-1006` | N12-7 |
+| P1 | 仅 Windows 打包/无安装器签名；`canInstall=false` 无 `openUrl` 兜底；无 NSH 回滚 runbook；dry_run 不校验清单 | `release.yml:910-964`；`settings.tsx:1417-1420`；docs/08 | N12-7 |
+| P1 | 对齐报告只查文件存在，P0 时仍可绿；PR CI 不跑 package/smoke | `nsh-parity.mjs:236-276`；`ci.yml:429-436` | N12-7 |
+| P2 | build 语义漂移（nsh build=1 vs pubspec +10）；文档路径/数量漂移 | `sync-version.mjs`、`bump-version.mjs:195-198`、AGENTS/docs/08 | N12-7 |
+
+### 12.3 分阶段实施计划（每阶段独立 commit）
+
+Oracle（本轮）：`nsh check` 0；`test.mjs` 全绿且只增不减（≥17）；`nsh-parity` 在**删除
+已落地项白名单后**仍 0；`sync-version --check` 与 `bump --check` 0；打包 + 启动冒烟通过；
+每阶段 check/test 有输出；UI 改动有截图或几何断言；未闭环宿主边界如实登记。
+
+| 阶段 | 交付 | 验收 | 预估 |
+| --- | --- | --- | --- |
+| N12-0 | 环境恢复 + 三路审计 + 本计划入库；修正 docs/21 Argus 路径 | 本节提交；`nsh check` 0；test 基线 17/17 | 0.5h（已完成） |
+| N12-1 | 壳层 1:1：`themes/miuix.json` Argus token（#0067c0/#4cc2ff、r4/6/8、控件 32、勾选 18 方、字号 13/11/10、菜单/卡片/弹层 8）；自绘侧栏 184/48、32 动作行、31 状态栏、8 卡 + 40 卡头 + 34 表头、30 单行任务行、18 方勾选、去 FAB、标题栏搜索 | `nsh check` 0；现有 17 用例全绿；新增布局/主题断言；打包版 PrintWindow 截图目检 | 3h |
+| N12-2 | 设置页 184 左导航 + 720 内容 + 分区切换；行 68；外观页字号 5 档 + 字重 5 档（落盘，替换界面缩放）；描述预览/持续提醒默认间隔 | `nsh check` 0；新用例（档位落盘/分区切换/行高断言） | 2.5h |
+| N12-3 | 详情：关联任务（列表/新增/删除）、活动流、附件/依赖/子任务角标、子任务改名/提升、提醒任意时刻与间隔、附件粘贴/导出；路由 relation/activity/flags | check 0；新增 4 用例（关联/活动/角标/子任务） | 3.5h |
+| N12-4 | 主密码启用/修改/清除；同步密钥改密/锁定/密钥包导入导出/忘记缓存；KeyMismatch/rekey 恢复；冲突页；云备份列表/下载/恢复；备份调度；`sync_on_change` 5s 防抖执行 | check 0；新增 4 用例（主密码、rekey 路由、冲突注入、云备份注入） | 4h |
+| N12-5 | 节假日缓存/自动更新/日历休班标注；规划今天；周回顾；项目回顾中心；回收站保留档位 + TTL；通知/活动日志 TTL；每日摘要 | check 0；新增 4 用例（节假日、规划、回顾、摘要落盘） | 4h |
+| N12-6 | 全局快捷键/单实例/自启动；诊断快照/日志目录；数据库维护；本地/云端孤儿清理；更新日志/快捷键帮助 | check 0；新增 3 用例（自启开关、诊断、维护） | 3h |
+| N12-7 | 更新源改 `latest-nsh.json` + publicKey；audit 硬门禁；release 静态护栏 + 发布后校验；dry_run 清单校验；NSH 回滚 runbook；`nsh-parity` 流程项扩展与白名单收缩；docs/08/AGENTS/CHANGELOG | `nsh-parity` 0；vitest release-consistency/workflow 绿；`bump --check` 0；文档核对 | 2h |
+| N12-8 | 终验：check/test ×2、package、smoke、parity、截图、性能采样（启动/内存/交互）、文档回填 | 全部命令退出码 0；截图与基线并排目检；性能不劣于上一轮 | 1.5h |
+
+合计预估约 24h 工作量；本轮按 N12-0 → N12-8 顺序推进，每阶段完成即提交，不把多域改动
+混进同一 commit。
+
+### 12.4 诚实边界（施工前登记）
+
+- nsh-miuix 内部写死的几何（Rail 折叠 64、TopAppBar 52、Checkbox 26、菜单行 46、
+  TextField 48、IconButton 圆形、ScrollArea thumb）不能逐实例覆写；主壳已改用 nsh
+  原生 View/Text 自绘 Argus 几何，设置页表单仍保留 miuix 原语（可用 token 的部分走 token）。
+- Mica 透壁纸、Windows 系统强调色跟随、原生窗口阴影等平台能力 nsh 0.9 Win32 后端没有
+  公开 API；以实色背景/固定强调色近似并在此登记，不伪造截图证据。
+- macOS/Linux 打包、安装器 Authenticode 签名、真机 IME/读屏需外部宿主/证书；release.yml
+  接线与 runbook 落地，但不宣称本机已产出对应产物。
+
