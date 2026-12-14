@@ -12,7 +12,9 @@ import kotlinx.serialization.json.jsonPrimitive
  * 应用内「检查更新」只读能力（对齐 Flutter `update_api` 口径）。
  *
  * - 只在用户点「检查更新」时发一次请求，不轮询、不上报设备标识；
- * - 清单复用桌面 updater 的 `latest.json`（GitHub Releases 单点合成）；
+ * - 清单是本端自有的 `latest-cmp.json`（由 CMP 发版作业生成并随 Release 上传），
+ *   不复用桌面 `latest.json`：桌面清单不保证 Android 资产存在，且两者的
+ *   applicationId / APK 资产名不同（`Orbit-CMP_<ver>.apk` 才是本端）。
  * - 下载/安装归 Android 壳层（缓存目录 + FileProvider + 系统安装器），
  *   本文件不落文件、不静默安装。
  */
@@ -27,14 +29,14 @@ data class UpdateInfo(
 object UpdateService {
 
     const val LATEST_JSON_URL =
-        "https://github.com/mecoren/orbit/releases/latest/download/latest.json"
+        "https://github.com/mecoren/orbit/releases/latest/download/latest-cmp.json"
     const val RELEASES_PAGE_URL =
         "https://github.com/mecoren/orbit/releases/latest"
 
-    /** 由清单版本号拼 Android APK 直链（与 release 资产命名逐字一致）。 */
+    /** 由清单版本号拼 Android APK 直链（与 CMP 发版资产命名逐字一致）。 */
     fun apkDownloadUrl(version: String): String {
         val normalized = version.trim().trimStart('v', 'V').trim()
-        return "https://github.com/mecoren/orbit/releases/download/v$normalized/Orbit_$normalized.apk"
+        return "https://github.com/mecoren/orbit/releases/download/v$normalized/Orbit-CMP_$normalized.apk"
     }
 
     /** 只比前三段数字；`v` 前缀与 `-beta`/`+42` 后缀忽略。 */
