@@ -1,0 +1,74 @@
+{
+  "$comment": "CMP / Flutter Android 同口径性能门禁（2026-12-14）。thresholds=拦停值（今天必须过），targets=期望值（可以不过），measured=最近一次实测。无设备时脚本 exit 2 SKIP，不得读成通过。",
+  "$measurement": "冷启动：force-stop 后 `am start -W` 10 次取 p50/p95；PSS：冷启动后 `dumpsys meminfo` 取 TOTAL PSS 3 次中位；jank：`dumpsys gfxinfo` 的 Janky frames 比例（UIAutomator 定位场景）。",
+  "thresholds": {
+    "coldStartP50Ms": 7000,
+    "coldStartP95Ms": 12000,
+    "pssMedianMb": 60,
+    "jankPercent": 3
+  },
+  "targets": {
+    "coldStartP95Ms": 2500,
+    "pssMedianMb": 60,
+    "jankPercent": 2
+  },
+  "$rationale": {
+    "coldStartP50Ms": "无头 swiftshader 下 p95 方差过大（实测 5.7–9.5s），门禁用 p50 守回归；p95 仅记录。target 2500 仍为真机目标。",
+    "coldStartP95Ms": "记录口径，不作软件 GPU 环境门禁。",
+    "pssMedianMb": "Release PSS 实测 37.9MB；阈值 60MB 留约 1.6× 余量。",
+    "jankPercent": "Flutter mobile-jank 以 2% 为门禁；CMP 首版按 3%。software-gpu 环境自动跳过 jank 判定，真机有数据后再收紧。"
+  },
+  "$ab": {
+    "cmpReleaseApkBytes": 3321411,
+    "flutterReleaseApkBytes": 95658288,
+    "flutterPerAbiApkBytes": {
+      "arm64-v8a": 36877544,
+      "armeabi-v7a": 32419760,
+      "x86_64": 39821020
+    },
+    "flutterBuild": "flutter 3.50.2 + Gradle 9.1 + --android-skip-build-dependency-validation；Rust Android targets 已装；universal 91.2MB / per-ABI 30.9–38.0MB",
+    "flutterRuntime": "universal APK 在本机 Android 37.1 16KB/SwiftShader 模拟器启动即 libflutter.so SIGSEGV（reason=5）；x86_64 split 首次冷启动 6466ms 且进程存活，但 10 次冷启动/PSS 被系统「闹钟与提醒」权限页与 ANR 打断，未取得同口径基线；需稳定真机或非 16KB 镜像复测"
+  },
+  "measured": {
+    "label": "cmp-release-final",
+    "pkg": "cn.wait.orbit.cmp",
+    "measuredAt": "2026-12-14T07:05:42.778Z",
+    "coldStart": {
+      "runs": [
+        6823,
+        5923,
+        6407,
+        5497,
+        5236,
+        5878,
+        5391,
+        5503,
+        5685,
+        4635
+      ],
+      "p50": 5503,
+      "p95": 6823
+    },
+    "pssMb": {
+      "samples": [
+        37.4,
+        37.3,
+        37.3
+      ],
+      "median": 37.3
+    },
+    "jank": {
+      "list_scroll": {
+        "ratio": 100,
+        "frames": 1,
+        "gpuP50Ms": 4950,
+        "environment": "software-gpu"
+      },
+      "view_switch": null,
+      "calendar_page": null,
+      "sheet_open": null,
+      "menu_morph": null
+    }
+  },
+  "$measuredAt": "2026-12-14T07:05:42.778Z"
+}

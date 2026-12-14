@@ -56,6 +56,9 @@ jobs:
       - name: Feature parity gate
         run: node scripts/parity-check.mjs
 
+      - name: UI token audit
+        run: node scripts/style-check.mjs
+
       - name: Unit tests（纯逻辑 + 仓库 + 离屏 UI + 性能探针）
         run: |
           chmod +x gradlew
@@ -66,6 +69,10 @@ jobs:
 
       - name: Android release APK（R8 规则校验，不签名）
         run: ./gradlew :androidApp:assembleRelease --console=plain
+
+      - name: Android perf probe（无设备时 SKIP，不读成通过）
+        continue-on-error: true
+        run: node ../../perf-metrics/cmp-mobile.mjs --gate
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -103,3 +110,10 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 --console=plain
+      - name: Link iOS release framework
+        run: ./gradlew :composeApp:linkReleaseFrameworkIosSimulatorArm64 --console=plain
+      - name: iOS shell files present
+        run: |
+          test -f iosApp/iosApp/iOSApp.swift
+          test -f iosApp/iosApp/Info.plist
+          echo "IOS_SHELL_OK"
