@@ -13,7 +13,6 @@ import {
   IconButton,
   MiuixText,
   ScrollArea,
-  SliderPreference,
   SmallTitle,
   SwitchPreference,
   Tab,
@@ -39,6 +38,10 @@ import {
   exportIcs,
   exportPlaintext,
   formatBytes,
+  FONT_SIZE_LABELS,
+  FONT_WEIGHT_LABELS,
+  fontSizeLevel,
+  fontWeightLevel,
   initSyncPassword,
   importBusy,
   loadBackups,
@@ -47,7 +50,6 @@ import {
   notifyEnabled,
   parseFilterConditions,
   parseTemplate,
-  persistUiScale,
   pickCsvFile,
   previewBackup,
   previewCsv,
@@ -63,8 +65,9 @@ import {
   savedFilters,
   setAccentColor,
   setAppearance,
+  setFontSizeLevel,
+  setFontWeightLevel,
   setNotifyEnabled,
-  setUiScale,
   showDone,
   showToast,
   sidebarCollapsed,
@@ -76,7 +79,6 @@ import {
   syncHistory,
   templates,
   testSync,
-  uiScale,
   unlockSyncPassword,
   updateProject,
   projects,
@@ -98,13 +100,25 @@ import type {
 } from "./types";
 import { formatDateTime, PRIORITY_LABEL } from "./format";
 import { PROJECT_COLORS } from "./dialogs";
+import {
+  CalendarSection,
+  CloudBackupSection,
+  ConflictSection,
+  DiagnosticsSection,
+  DigestSection,
+  ReviewSection,
+  SecuritySection,
+  SyncRecoverySection,
+} from "./settings_advanced";
 
 const INTERVAL_OPTIONS = [0, 15, 30, 60, 120, 360];
 const TIMEOUT_OPTIONS = [15, 30, 60, 120];
+const FONT_SIZE_OPTIONS = FONT_SIZE_LABELS.map((label, level) => ({ label, level }));
+const FONT_WEIGHT_OPTIONS = FONT_WEIGHT_LABELS.map((label, level) => ({ label, level }));
 
 function Row(props: { title: string; summary?: string; children?: unknown }) {
   return (
-    <View class="h-[48px] flex-row items-center gap-[10px] px-[12px]">
+    <View class="h-[68px] flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
         <Text class="text-[13px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
@@ -137,7 +151,7 @@ function AppearanceSection() {
         </View>
         <SwitchPreference
           title="折叠侧栏"
-          summary="只保留 64 宽的图标栏"
+          summary="只保留 48 宽的图标栏"
           checked={sidebarCollapsed()}
           onChange={(e) => sidebarCollapsed.set(e.checked)}
         />
@@ -147,19 +161,48 @@ function AppearanceSection() {
           checked={showDone()}
           onChange={(e) => showDone.set(e.checked)}
         />
-        <SliderPreference
-          title="界面缩放"
-          summary="整页控件与字号的统一缩放（80–110%）"
-          valueText={`${Math.round(uiScale())}%`}
-          value={uiScale()}
-          min={80}
-          max={110}
-          step={5}
-          keyPoints={[80, 100, 110]}
-          showKeyPoints
-          onChange={(e) => setUiScale(Math.round(e.value))}
-          onChangeEnd={persistUiScale}
-        />
+        <DropdownMenu
+          trigger={
+            <Row title="字号" summary="全局文字五档（几何不缩放）">
+              <Text class="text-[11px] text-muted-foreground">
+                {FONT_SIZE_LABELS[fontSizeLevel()]}
+              </Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={FONT_SIZE_OPTIONS} key={(item) => item.label}>
+            {(item) => (
+              <DropdownMenuItem
+                checked={fontSizeLevel() === item().level}
+                onSelect={() => setFontSizeLevel(item().level)}
+              >
+                {item().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
+        <DropdownMenu
+          trigger={
+            <Row title="字重" summary="全局基础字重五档">
+              <Text class="text-[11px] text-muted-foreground">
+                {FONT_WEIGHT_LABELS[fontWeightLevel()]}
+              </Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={FONT_WEIGHT_OPTIONS} key={(item) => item.label}>
+            {(item) => (
+              <DropdownMenuItem
+                checked={fontWeightLevel() === item().level}
+                onSelect={() => setFontWeightLevel(item().level)}
+              >
+                {item().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
         <View class="p-[12px] flex-col gap-[10px]">
           <View class="flex-row items-center justify-between gap-[8px]">
             <MiuixText textType="body2">强调色</MiuixText>
@@ -1452,10 +1495,18 @@ export function SettingsView() {
     <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
       <View class="p-[16px] flex-col gap-[14px] max-w-[860px]">
         <AppearanceSection />
+        <SecuritySection />
         <NotificationSection />
         <SyncSection />
+        <SyncRecoverySection />
+        <ConflictSection />
         <BackupSection />
+        <CloudBackupSection />
         <DataSection />
+        <CalendarSection />
+        <DigestSection />
+        <ReviewSection />
+        <DiagnosticsSection />
         <TemplateSection />
         <FilterSection />
         <LabelSection />

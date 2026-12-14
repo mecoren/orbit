@@ -4,6 +4,8 @@ import {
   Button,
   Card,
   Dialog,
+  DropdownMenu,
+  DropdownMenuItem,
   Icon,
   IconButton,
   MiuixText,
@@ -16,6 +18,7 @@ import {
   emptyTrash,
   purgeTask,
   restoreTask,
+  setTrashRetention,
   trash,
   trashRetentionDays,
   unlock,
@@ -79,9 +82,27 @@ export function TrashView() {
       <ScrollArea class="flex-1 min-h-0">
         <View class="p-[16px] flex-col gap-[6px] max-w-[860px]">
           <View class="flex-row items-center justify-between">
-            <MiuixText textType="body2" tone="secondary">
-              保留 {trashRetentionDays()} 天 · {trash().length} 项
-            </MiuixText>
+            <DropdownMenu
+              trigger={
+                <View class="h-[28px] flex-row items-center gap-[4px] px-[6px] rounded-[4px] active:bg-muted">
+                  <Text class="text-[11px] text-muted-foreground">
+                    保留 {trashRetentionDays()} 天 · {trash().length} 项
+                  </Text>
+                  <Icon name="ChevronRight" size="xs" />
+                </View>
+              }
+            >
+              <Each of={[0, 7, 30, 90]} key={(days) => days}>
+                {(days) => (
+                  <DropdownMenuItem
+                    checked={trashRetentionDays() === days()}
+                    onSelect={() => void setTrashRetention(days())}
+                  >
+                    {days() === 0 ? "永久保留" : `${days()} 天`}
+                  </DropdownMenuItem>
+                )}
+              </Each>
+            </DropdownMenu>
             <Button
               variant="destructive"
               size="sm"

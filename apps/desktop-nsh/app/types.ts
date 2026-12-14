@@ -327,3 +327,154 @@ export interface DueReminderRow {
   is_constant: number;
   constant_interval_ms: number;
 }
+
+// ── 关联 / 活动 / 冲突 / 云端备份 / 节假日 / 规划 / 回顾 / 摘要 ──
+export interface TaskRelation {
+  id: number;
+  uuid: string;
+  task_id: number;
+  other_task_id: number;
+  relation_type: string;
+  is_deleted: number;
+  created_at: number;
+}
+
+export interface ActivityRow {
+  id: number;
+  task_id?: number | null;
+  task_title: string;
+  action: string;
+  detail: string;
+  created_at: number;
+}
+
+export interface SyncConflict {
+  id: number;
+  table_name: string;
+  record_uuid: string;
+  record_title: string;
+  decision: string;
+  loser_side: string;
+  winner_side: string;
+  loser_payload: string;
+  winner_payload: string;
+  loser_updated_at: number;
+  winner_updated_at: number;
+  resolution: string;
+  created_at: number;
+  resolved_at: number;
+}
+
+export interface CloudBackupEntry {
+  name: string;
+  cloud_path: string;
+  size_bytes: number;
+  modified_at: number;
+}
+
+export interface HolidayInfo {
+  date: string;
+  year: number;
+  is_holiday: boolean;
+  name: string;
+}
+
+export interface HolidayMeta {
+  last_update_ms: number;
+  last_attempt_ms: number;
+  failure_count: number;
+  auto_enabled: boolean;
+}
+
+export interface DayPlanPrefs {
+  work_start_minute: number;
+  work_end_minute: number;
+  lunch_start_minute: number;
+  lunch_end_minute: number;
+  granularity_minutes: number;
+  default_task_minutes: number;
+  include_overdue: boolean;
+}
+
+export interface PlanSlot {
+  task_id: number;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  duration_minutes: number;
+  reason: string;
+}
+
+export interface UnscheduledTask {
+  task_id: number;
+  title: string;
+  reason: string;
+}
+
+export interface DayPlan {
+  slots: PlanSlot[];
+  unscheduled: UnscheduledTask[];
+  capacity_minutes: number;
+  load_minutes: number;
+  overloaded: boolean;
+  day_start_ms: number;
+}
+
+export interface ProjectReviewStatus {
+  project: Project;
+  due_day_index: number;
+  overdue_days: number;
+  open_task_count: number;
+}
+
+export interface DigestPrefs {
+  enabled: boolean;
+  hour: number;
+  minute: number;
+}
+
+export interface DigestSummary {
+  due_today: number;
+  overdue: number;
+  done_today: number;
+  body?: string;
+}
+
+export interface TableRowCount {
+  table: string;
+  rows: number;
+}
+
+export interface DiagnosticsSnapshot {
+  db_size_bytes: number;
+  table_rows: TableRowCount[];
+  tombstone_rows: number;
+  attachment_cache_bytes: number;
+  attachment_cache_files: number;
+}
+
+export interface DbMaintenanceResult {
+  wal_bytes_after_checkpoint: number;
+  attachments_cleaned: number;
+  log_rows_pruned: number;
+  freelist_before: number;
+  freelist_after: number;
+  pages_reclaimed: number;
+}
+
+export interface UnusedAttachment {
+  hash: string;
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
+  is_uploaded: number;
+  is_local_cached: number;
+  created_at: number;
+}
+
+export interface TaskFlags {
+  attachments: { task_id: number }[];
+  openSubtasks: { task_id: number }[];
+  dependencies: { task_id: number; relation_count: number }[];
+  described: { task_id: number }[];
+}

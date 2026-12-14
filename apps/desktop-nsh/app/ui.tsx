@@ -11,19 +11,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
-  FloatingActionButton,
   Icon,
   IconButton,
-  MiuixText,
   NavigationBar,
   NavigationBarItem,
-  NavigationRail,
-  NavigationRailItem,
   ScrollArea,
   SearchBar,
   Snackbar,
   TextField,
-  TopAppBar,
 } from "nsh-miuix";
 import {
   activeFilterId,
@@ -53,6 +48,7 @@ import {
   searchQuery,
   layout,
   nextDue,
+  taskHasFlag,
   taskReminders,
   toast,
   toggleTask,
@@ -63,6 +59,7 @@ import {
 import type { ViewKey } from "./store";
 import type { Task } from "./types";
 import { formatDue, isOverdue, PRIORITY_COLOR } from "./format";
+import { planDayOpen } from "./dialogs";
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
@@ -92,23 +89,24 @@ type Counts = {
   inbox: number;
 };
 
-/** 顶部 48 高自绘标题栏（系统标题栏已隐藏，caption 由 TitleBar 让位）。 */
+/** 顶部 48 高自绘标题栏（系统标题栏已隐藏，caption 由 TitleBar 让位）；品牌块 184。 */
 export function Titlebar() {
   const info = appInfo();
   return (
-    <TitleBar class="h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-background border-b border-border">
-      <View class="w-[20px] h-[20px] rounded-[6px] bg-primary items-center justify-center">
-        <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
+    <TitleBar class="h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-background">
+      <View class="w-[184px] shrink-0 flex-row items-center gap-[8px]">
+        <View class="w-[24px] h-[24px] rounded-[6px] bg-primary items-center justify-center">
+          <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
+        </View>
+        <Text class="text-[14px] text-foreground">Orbit</Text>
+        <Text class="text-[10px] text-muted-foreground">{info.version ?? ""}</Text>
       </View>
-      <Text class="text-[13px] font-semibold text-foreground">Orbit</Text>
-      <Text class="text-[11px] text-muted-foreground">NSH · {info.version ?? ""}</Text>
       <View class="flex-1" />
-      <Text class="text-[11px] text-muted-foreground">{viewTitle()}</Text>
     </TitleBar>
   );
 }
 
-/** 项目/标签业务行：保留色点语义，几何与官方 NavigationRailItem（42 高 / 16 圆角）对齐。 */
+/** 项目/标签行：Argus 30 高、6 圆角、色点 7；选中用 accent 8% 软底。 */
 function DataRow(props: {
   label: string;
   dotColor: string;
@@ -120,28 +118,29 @@ function DataRow(props: {
     <View
       class={
         props.selected
-          ? "h-[42px] w-full shrink-0 flex-row items-center gap-[14px] px-[14px] rounded-[16px] bg-secondary"
-          : "h-[42px] w-full shrink-0 flex-row items-center gap-[14px] px-[14px] rounded-[16px] active:bg-muted"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[6px] bg-accent"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[6px] active:bg-muted"
       }
+      accessibilityLabel={props.label}
       onPress={props.onPress}
     >
-      <View class="w-[28px] h-[28px] shrink-0 items-center justify-center">
+      <View class="w-[18px] shrink-0 items-center justify-center">
         <View
-          class="w-[10px] h-[10px] rounded-full"
+          class="w-[7px] h-[7px] rounded-full"
           style={{ backgroundColor: props.dotColor }}
         />
       </View>
       <Text
         class={
           props.selected
-            ? "flex-1 min-w-0 text-[13px] font-medium text-foreground"
-            : "flex-1 min-w-0 text-[13px] text-foreground"
+            ? "flex-1 min-w-0 text-[12px] font-medium text-foreground"
+            : "flex-1 min-w-0 text-[12px] text-foreground"
         }
       >
         {props.label}
       </Text>
       <If when={(props.count ?? 0) > 0}>
-        <Text class="text-[11px] text-muted-foreground">{props.count}</Text>
+        <Text class="text-[10px] text-muted-foreground">{props.count}</Text>
       </If>
     </View>
   );
@@ -149,8 +148,8 @@ function DataRow(props: {
 
 function SidebarSection(props: { title: string; action?: () => void; actionLabel?: string }) {
   return (
-    <View class="h-[26px] flex-row items-center justify-between px-[14px] pt-[8px]">
-      <Text class="text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
+    <View class="h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]">
+      <Text class="text-[10px] font-semibold text-muted-foreground">{props.title}</Text>
       <If when={props.action != null}>
         <IconButton
           icon="Add"
@@ -165,136 +164,184 @@ function SidebarSection(props: { title: string; action?: () => void; actionLabel
 
 /**
  * 官方三档响应式断点（`AdaptiveUtils.kt`，nsh-miuix `responsive.rs` 同源）：
- * ≥840 显示侧栏（≥1200 自动展开，840–1199 图标栏），<840 隐藏侧栏改底部 `NavigationBar`。
+ * ≥840 显示侧栏（≥1200 展开 184，840–1199 折叠 48），<840 隐藏侧栏改底部 `NavigationBar`。
  */
 export function railVisible(): boolean {
   return windowSize().width >= 840;
 }
 
-/** ≥1200 才允许展开侧栏（`EXPAND_RAIL_WIDTH`）；以下宽度强制图标栏。 */
+/** ≥1200 才允许展开侧栏（`EXPAND_RAIL_WIDTH`）；以下宽度强制折叠 48。 */
 export function railExpanded(): boolean {
   return windowSize().width >= 1200;
 }
 
+/** 单个导航目标：Argus 36 高、4 圆角，图标 16 位。 */
+function NavRow(props: {
+  label: string;
+  icon: string;
+  selected: boolean;
+  count?: number;
+  collapsed: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <View
+      class={
+        props.selected
+          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] bg-accent"
+          : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[8px] rounded-[4px] active:bg-muted"
+      }
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+    >
+      <View
+        class={
+          props.collapsed
+            ? "w-[32px] shrink-0 items-center justify-center"
+            : "w-[18px] shrink-0 items-center justify-center"
+        }
+      >
+        <Icon name={props.icon as never} size="sm" />
+      </View>
+      <If when={!props.collapsed}>
+        <Text
+          class={
+            props.selected
+              ? "flex-1 min-w-0 text-[13px] font-medium text-primary"
+              : "flex-1 min-w-0 text-[13px] text-foreground"
+          }
+        >
+          {props.label}
+        </Text>
+        <If when={(props.count ?? 0) > 0}>
+          <Text class="text-[10px] text-muted-foreground">{props.count}</Text>
+        </If>
+      </If>
+    </View>
+  );
+}
+
 /**
- * 官方 NavigationRail（docked Original 档，glass=false）：智能视图 + 项目/标签树 + 底部入口。
- * 宽度 <1200 时强制折叠为图标栏（官方 `shouldExpandNavigationRail`），折叠钮只在可展开档出现。
+ * Argus 侧导航：展开 184 / 折叠 48（自绘，nsh-miuix NavigationRail 的 240/64 与 42 行
+ * 无法覆写）；智能视图 + 项目/标签树 + 底部统计·回收站·设置。
  */
 export function Sidebar() {
   const collapsed = () => sidebarCollapsed() || !railExpanded();
   return (
-    <NavigationRail
-      glass={false}
-      collapsedWidth={64}
-      collapsed={collapsed()}
-      header={
-        <View class="w-full h-[40px] flex-row items-center gap-[8px]">
-          <If when={collapsed() && railExpanded()}>
-            <View class="flex-1 items-center">
-              <IconButton
-                icon="SidebarExpand"
-                size="sm"
-                glass={false}
-                accessibilityLabel="展开侧栏"
-                onPress={() => sidebarCollapsed.set(false)}
-              />
-            </View>
-          </If>
-          <If when={!collapsed()}>
-            <View class="w-[22px] h-[22px] rounded-[7px] bg-primary items-center justify-center">
-              <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
-            </View>
-            <Text class="flex-1 text-[13px] font-semibold text-foreground">Orbit</Text>
-            <IconButton
-              icon="SidebarCollapse"
-              size="xs"
-              glass={false}
-              accessibilityLabel="折叠侧栏"
-              onPress={() => sidebarCollapsed.set(true)}
-            />
-          </If>
-        </View>
+    <View
+      class={
+        collapsed()
+          ? "w-[48px] h-full shrink-0 flex-col bg-background border-r border-border py-[6px]"
+          : "w-[184px] h-full shrink-0 flex-col bg-background border-r border-border py-[6px]"
       }
-      footer={
-        <View class="w-full flex-col gap-[4px] pt-[8px] border-t border-border">
-          <NavigationRailItem
+    >
+      <View class="h-[36px] shrink-0 flex-row items-center gap-[8px] px-[8px]">
+        <View class="w-[24px] h-[24px] shrink-0 rounded-[6px] bg-primary items-center justify-center">
+          <Text class="text-[11px] font-bold text-primary-foreground">O</Text>
+        </View>
+        <If when={!collapsed()}>
+          <Text class="flex-1 text-[14px] text-foreground">Orbit</Text>
+          <IconButton
+            icon="SidebarCollapse"
+            size="xs"
+            accessibilityLabel="折叠侧栏"
+            onPress={() => sidebarCollapsed.set(true)}
+          />
+        </If>
+        <If when={collapsed() && railExpanded()}>
+          <IconButton
+            icon="SidebarExpand"
+            size="xs"
+            accessibilityLabel="展开侧栏"
+            onPress={() => sidebarCollapsed.set(false)}
+          />
+        </If>
+      </View>
+
+      <View class="flex-1 min-h-0 flex-col gap-[1px] px-[4px] pt-[6px]">
+        <Each of={NAV_ITEMS} key={(item) => item.key}>
+          {(item) => (
+            <NavRow
+              label={item().label}
+              icon={item().icon}
+              selected={view() === item().key}
+              count={counts()[item().countKey]}
+              collapsed={collapsed()}
+              onPress={() => selectView(item().key)}
+            />
+          )}
+        </Each>
+
+        <If when={!collapsed()}>
+          <ScrollArea class="flex-1 min-h-0">
+            <View class="pb-[6px] flex-col gap-[1px]">
+              <SidebarSection
+                title="项目"
+                actionLabel="新建项目"
+                action={() => newProjectOpen.set(true)}
+              />
+              <Each of={projects()} key={(project) => project.id}>
+                {(project) => (
+                  <DataRow
+                    label={project().title}
+                    dotColor={project().hex_color}
+                    selected={view() === "project" && activeProjectId() === project().id}
+                    count={projectCount(project().id)}
+                    onPress={() => selectView("project", project().id)}
+                  />
+                )}
+              </Each>
+
+              <SidebarSection
+                title="标签"
+                actionLabel="新建标签"
+                action={() => newLabelOpen.set(true)}
+              />
+              <Each of={labels()} key={(label) => label.id}>
+                {(label) => (
+                  <DataRow
+                    label={label().title}
+                    dotColor={label().hex_color}
+                    selected={view() === "label" && activeLabelId() === label().id}
+                    onPress={() => selectView("label", null, label().id)}
+                  />
+                )}
+              </Each>
+            </View>
+          </ScrollArea>
+        </If>
+        <If when={collapsed()}>
+          <View class="flex-1" />
+        </If>
+
+        <View class="shrink-0 flex-col gap-[1px] pt-[6px] border-t border-border">
+          <NavRow
             label="统计"
             icon="DigitalStatistics"
             selected={view() === "stats"}
+            collapsed={collapsed()}
             onPress={() => selectView("stats")}
           />
-          <NavigationRailItem
+          <NavRow
             label="回收站"
             icon="Delete"
             selected={view() === "trash"}
+            collapsed={collapsed()}
             onPress={() => selectView("trash")}
           />
-          <NavigationRailItem
+          <NavRow
             label="设置"
             icon="Settings"
             selected={view() === "settings"}
+            collapsed={collapsed()}
             onPress={() => selectView("settings")}
           />
         </View>
-      }
-    >
-      <Each of={NAV_ITEMS} key={(item) => item.key}>
-        {(item) => (
-          <NavigationRailItem
-            label={item().label}
-            icon={item().icon as never}
-            selected={view() === item().key}
-            badge={
-              counts()[item().countKey] > 0 ? (
-                <Badge variant="secondary" text={String(counts()[item().countKey])} />
-              ) : undefined
-            }
-            onPress={() => selectView(item().key)}
-          />
-        )}
-      </Each>
-
-      <If when={!collapsed()}>
-        <ScrollArea class="flex-1 min-h-0">
-          <View class="pb-[8px] flex-col gap-[2px]">
-            <SidebarSection
-              title="项目"
-              actionLabel="新建项目"
-              action={() => newProjectOpen.set(true)}
-            />
-            <Each of={projects()} key={(project) => project.id}>
-              {(project) => (
-                <DataRow
-                  label={project().title}
-                  dotColor={project().hex_color}
-                  selected={view() === "project" && activeProjectId() === project().id}
-                  count={projectCount(project().id)}
-                  onPress={() => selectView("project", project().id)}
-                />
-              )}
-            </Each>
-
-            <SidebarSection
-              title="标签"
-              actionLabel="新建标签"
-              action={() => newLabelOpen.set(true)}
-            />
-            <Each of={labels()} key={(label) => label.id}>
-              {(label) => (
-                <DataRow
-                  label={label().title}
-                  dotColor={label().hex_color}
-                  selected={view() === "label" && activeLabelId() === label().id}
-                  onPress={() => selectView("label", null, label().id)}
-                />
-              )}
-            </Each>
-          </View>
-        </ScrollArea>
-      </If>
-    </NavigationRail>
+      </View>
+    </View>
   );
 }
+
 
 /** <840 官方底部导航：五个常驻目的地；其余视图与项目/标签走页头「更多」的窄窗补位条目。 */
 export function BottomNav() {
@@ -325,81 +372,79 @@ export function ViewHeader() {
   const currentProject = () => projects().find((project) => project.id === activeProjectId()) ?? null;
   return (
     <View class="w-full flex-col shrink-0 border-b border-border">
-      <TopAppBar
-        title={viewTitle()}
-        glass={false}
-        actions={
-          <View class="flex-row items-center gap-[4px]">
+      <View class="h-[32px] w-full flex-row items-center gap-[6px] px-[12px]">
+        <Text class="flex-1 min-w-0 text-[13px] font-semibold text-foreground">
+          {viewTitle()}
+        </Text>
+        <View class="flex-row items-center gap-[2px]">
+          <DropdownMenu
+            trigger={
+              <Button
+                size="sm"
+                variant={activeFilterId() != null ? "primary" : "default"}
+              >
+                筛选
+              </Button>
+            }
+          >
+            <DropdownMenuItem
+              checked={activeFilterId() == null}
+              onSelect={() => applySavedFilter(null)}
+            >
+              无筛选
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <Each of={savedFilters()} key={(filter) => filter.id}>
+              {(filter) => (
+                <DropdownMenuItem
+                  checked={activeFilterId() === filter().id}
+                  onSelect={() => applySavedFilter(filter().id)}
+                >
+                  {filter().name}
+                </DropdownMenuItem>
+              )}
+            </Each>
+            <If when={savedFilters().length === 0}>
+              <DropdownMenuItem disabled>还没有保存的筛选器</DropdownMenuItem>
+            </If>
+          </DropdownMenu>
+          <IconButton
+            icon="Search"
+            accessibilityLabel="搜索"
+            onPress={() => {
+              searchOpen.update((v) => !v);
+              if (!searchOpen()) searchQuery.set("");
+            }}
+          />
+          <IconButton
+            icon="Add"
+            accessibilityLabel="新建任务"
+            onPress={() => newTaskOpen.set(true)}
+          />
+          <If when={view() === "project"}>
             <DropdownMenu
               trigger={
-                <Button
-                  size="sm"
-                  variant={activeFilterId() != null ? "primary" : "default"}
-                >
-                  筛选
-                </Button>
+                <IconButton icon="More" accessibilityLabel="项目操作" />
               }
             >
               <DropdownMenuItem
-                checked={activeFilterId() == null}
-                onSelect={() => applySavedFilter(null)}
+                onSelect={() => {
+                  const project = currentProject();
+                  if (project) void archiveProject(project);
+                }}
               >
-                无筛选
+                归档 / 恢复项目
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <Each of={savedFilters()} key={(filter) => filter.id}>
-                {(filter) => (
-                  <DropdownMenuItem
-                    checked={activeFilterId() === filter().id}
-                    onSelect={() => applySavedFilter(filter().id)}
-                  >
-                    {filter().name}
-                  </DropdownMenuItem>
-                )}
-              </Each>
-              <If when={savedFilters().length === 0}>
-                <DropdownMenuItem disabled>还没有保存的筛选器</DropdownMenuItem>
-              </If>
+              <DropdownMenuItem destructive onSelect={() => confirmProjectDelete.set(true)}>
+                删除项目
+              </DropdownMenuItem>
             </DropdownMenu>
-            <IconButton
-              icon="Search"
-              glass={false}
-              accessibilityLabel="搜索"
-              onPress={() => {
-                searchOpen.update((v) => !v);
-                if (!searchOpen()) searchQuery.set("");
-              }}
-            />
-            <IconButton
-              icon="Add"
-              glass={false}
-              accessibilityLabel="新建"
-              onPress={() => newTaskOpen.set(true)}
-            />
-            <If when={view() === "project"}>
-              <DropdownMenu
-                trigger={
-                  <IconButton icon="More" glass={false} accessibilityLabel="项目操作" />
-                }
-              >
-                <DropdownMenuItem
-                  onSelect={() => {
-                    const project = currentProject();
-                    if (project) void archiveProject(project);
-                  }}
-                >
-                  归档 / 恢复项目
-                </DropdownMenuItem>
-                <DropdownMenuItem destructive onSelect={() => confirmProjectDelete.set(true)}>
-                  删除项目
-                </DropdownMenuItem>
-              </DropdownMenu>
-            </If>
-            <DropdownMenu
-              trigger={
-                <IconButton icon="More" glass={false} accessibilityLabel="更多操作" />
-              }
-            >
+          </If>
+          <DropdownMenu
+            trigger={
+              <IconButton icon="More" accessibilityLabel="更多操作" />
+            }
+          >
               <DropdownMenuItem
                 checked={showDone()}
                 onSelect={() => showDone.update((v) => !v)}
@@ -473,13 +518,13 @@ export function ViewHeader() {
                 </DropdownMenuSub>
               </If>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => planDayOpen.set(true)}>规划今天</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => selectView("stats")}>统计</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => selectView("trash")}>回收站</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => selectView("settings")}>设置</DropdownMenuItem>
             </DropdownMenu>
-          </View>
-        }
-      />
+        </View>
+      </View>
       <If when={searchOpen()}>
         <View class="px-[12px] pb-[8px]">
           <SearchBar
@@ -510,29 +555,32 @@ export function ViewHeader() {
 
 function EmptyState(props: { title: string; subtitle?: string }) {
   return (
-    <View class="items-center justify-center gap-[6px] py-[72px]">
+    <View class="items-center justify-center gap-[6px] py-[48px]">
       <Icon name="Tasks" size="lg" />
-      <MiuixText textType="title4">{props.title}</MiuixText>
-      <MiuixText textType="body2" tone="muted">
-        {props.subtitle ?? ""}
-      </MiuixText>
+      <Text class="text-[13px] font-semibold text-foreground">{props.title}</Text>
+      <Text class="text-[12px] text-muted-foreground">{props.subtitle ?? ""}</Text>
     </View>
   );
 }
 
+/** Argus 30 高单行任务：勾选 18、标题 13、元信息内联 11，选中 accent 软底无圆角。 */
 function TaskRow(props: { task: Task }) {
   const overdue = isOverdue(props.task.due_date, todayZero());
+  const project =
+    props.task.project_id == null
+      ? "收件箱"
+      : (projects().find((row) => row.id === props.task.project_id)?.title ?? "收件箱");
   return (
     <View
       class={
         selectedTaskId() === props.task.id
-          ? "flex-row items-center gap-[8px] pl-[6px] pr-[10px] py-[5px] rounded-[10px] bg-secondary"
-          : "flex-row items-center gap-[8px] pl-[6px] pr-[10px] py-[5px] rounded-[10px] active:bg-muted"
+          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent"
+          : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] active:bg-muted"
       }
       onPress={() => selectTask(props.task.id)}
     >
       <CheckboxHost task={props.task} />
-      <View class="flex-1 min-w-0 flex-col gap-[1px]">
+      <View class="flex-1 min-w-0 flex-row items-center gap-[6px]">
         <Text
           class={
             props.task.done !== 0
@@ -542,42 +590,60 @@ function TaskRow(props: { task: Task }) {
         >
           {props.task.title}
         </Text>
-        <View class="flex-row items-center gap-[6px]">
-          <If when={props.task.due_date != null}>
-            <Text
-              class={
-                overdue ? "text-[11px] text-destructive" : "text-[11px] text-muted-foreground"
-              }
-            >
-              {formatDue(props.task.due_date, todayZero())}
-            </Text>
-          </If>
-          <If when={props.task.my_day_date != null}>
-            <Text class="text-[11px] text-primary">我的一天</Text>
-          </If>
-          <If when={taskReminders(props.task.id).length > 0}>
-            <Icon name="Schedule" size="xs" />
-          </If>
-          <If when={props.task.repeat_mode > 0}>
-            <Icon name="Refresh" size="xs" />
-          </If>
-          <TagChips taskId={props.task.id} />
-        </View>
+        <If when={props.task.my_day_date != null}>
+          <Text class="text-[10px] text-primary">我的一天</Text>
+        </If>
+        <If when={taskReminders(props.task.id).length > 0}>
+          <Icon name="Schedule" size="xs" />
+        </If>
+        <If when={props.task.repeat_mode > 0}>
+          <Icon name="Refresh" size="xs" />
+        </If>
+        <If when={taskHasFlag("described", props.task.id)}>
+          <Icon name="Notes" size="xs" />
+        </If>
+        <If when={taskHasFlag("attachments", props.task.id)}>
+          <Icon name="File" size="xs" />
+        </If>
+        <If when={taskHasFlag("openSubtasks", props.task.id)}>
+          <Icon name="Tasks" size="xs" />
+        </If>
+        <If when={taskHasFlag("dependencies", props.task.id)}>
+          <Icon name="Link" size="xs" />
+        </If>
+        <TagChips taskId={props.task.id} />
       </View>
-      <If when={props.task.priority > 0}>
-        <View
-          class="w-[3px] h-[16px] rounded-full"
-          style={{ backgroundColor: PRIORITY_COLOR[props.task.priority] }}
-        />
+      <Text class="w-[110px] shrink-0 text-[11px] text-muted-foreground">{project}</Text>
+      <If when={props.task.due_date != null}>
+        <Text
+          class={
+            overdue
+              ? "w-[92px] shrink-0 text-[11px] text-destructive"
+              : "w-[92px] shrink-0 text-[11px] text-muted-foreground"
+          }
+        >
+          {formatDue(props.task.due_date, todayZero())}
+        </Text>
       </If>
-      <If when={props.task.is_favorite !== 0}>
-        <Icon name="Star" size="xs" />
+      <If when={props.task.due_date == null}>
+        <Text class="w-[92px] shrink-0 text-[11px] text-muted-foreground">—</Text>
       </If>
+      <View class="w-[52px] shrink-0 flex-row items-center gap-[4px]">
+        <If when={props.task.priority > 0}>
+          <View
+            class="w-[3px] h-[14px] rounded-full"
+            style={{ backgroundColor: PRIORITY_COLOR[props.task.priority] }}
+          />
+        </If>
+        <If when={props.task.is_favorite !== 0}>
+          <Icon name="Star" size="xs" />
+        </If>
+      </View>
     </View>
   );
 }
 
-/** 任务行勾选框：miuix Checkbox + core 完成引擎。 */
+/** 任务行勾选框：miuix Checkbox（主题 token 18 方）+ core 完成引擎。 */
 function CheckboxHost(props: { task: Task }) {
   return (
     <Checkbox
@@ -607,13 +673,29 @@ function TagChips(props: { taskId: number }) {
   );
 }
 
-/** 任务列表：扁平行（分组头 + 任务），单 `<Each>` 保持响应式。 */
+/** 分组头：Argus 30 高、accent 8% 底、下边线、chevron + 7px 点 + 计数。 */
+function GroupHeader(props: { label: string; count: number }) {
+  return (
+    <View class="h-[30px] w-full shrink-0 flex-row items-center gap-[6px] px-[10px] bg-accent border-b border-border">
+      <Icon name="ChevronRight" size="xs" />
+      <View class="w-[7px] h-[7px] rounded-full bg-primary" />
+      <Text class="flex-1 text-[12px] font-semibold text-primary">{props.label}</Text>
+      <Text class="text-[10px] text-muted-foreground">{props.count}</Text>
+    </View>
+  );
+}
+
+/** 任务列表：8 圆角卡 + 40 卡头 + 快速添加 + 34 列表头 + 30 行。 */
 export function TaskList() {
   const quickTitle = signal("");
   return (
-    <ScrollArea class="flex-1 min-h-0">
-      <View class="px-[12px] py-[10px] flex-col gap-[1px]">
-        <View class="px-[6px] pb-[6px]">
+    <View class="flex-1 min-h-0 px-[12px] py-[8px] flex-col">
+      <View class="flex-1 min-h-0 flex-col rounded-[8px] bg-card border border-border overflow-hidden">
+        <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] border-b border-border">
+          <Text class="flex-1 text-[13px] font-semibold text-foreground">{viewTitle()}</Text>
+          <Text class="text-[11px] text-muted-foreground">{listRows().filter((row) => row.kind === "task").length} 项</Text>
+        </View>
+        <View class="w-full shrink-0 px-[10px] py-[4px] border-b border-border">
           <TextField
             placeholder="添加任务，回车创建"
             accessibilityLabel="快速添加"
@@ -633,37 +715,51 @@ export function TaskList() {
             }}
           />
         </View>
-        <If when={listRows().length === 0}>
-          <EmptyState
-            title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}
-            subtitle={searchQuery().trim() ? "换个关键词试试" : "按 + 新建一个任务"}
-          />
-        </If>
-        <Each of={listRows()} key={(row) => row.key}>
-          {(row) =>
-            row().kind === "header" ? (
-              <Text class="px-[10px] pt-[10px] pb-[3px] text-[11px] font-semibold text-muted-foreground">
-                {row().label} · {row().count}
-              </Text>
-            ) : (
-              <TaskRow task={row().task!} />
-            )
-          }
-        </Each>
+        <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
+          <View class="w-[18px] shrink-0" />
+          <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">任务</Text>
+          <Text class="w-[110px] shrink-0 text-[11px] font-semibold text-muted-foreground">项目</Text>
+          <Text class="w-[92px] shrink-0 text-[11px] font-semibold text-muted-foreground">截止</Text>
+          <Text class="w-[52px] shrink-0 text-[11px] font-semibold text-muted-foreground">优先级</Text>
+        </View>
+        <ScrollArea class="flex-1 min-h-0">
+          <View class="flex-col">
+            <If when={listRows().length === 0}>
+              <EmptyState
+                title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}
+                subtitle={searchQuery().trim() ? "换个关键词试试" : "按 + 新建一个任务"}
+              />
+            </If>
+            <Each of={listRows()} key={(row) => row.key}>
+              {(row) =>
+                row().kind === "header" ? (
+                  <GroupHeader label={row().label} count={row().count} />
+                ) : (
+                  <TaskRow task={row().task!} />
+                )
+              }
+            </Each>
+          </View>
+        </ScrollArea>
       </View>
-    </ScrollArea>
+    </View>
   );
 }
 
-/** 右下角悬浮新建按钮（Scaffold 插槽）。 */
-export function NewTaskFab() {
+/** 底部状态栏：Argus 31 高，左侧版本胶囊与计数，右侧本地优先口径。 */
+export function StatusBar() {
+  const info = appInfo();
   return (
-    <FloatingActionButton
-      icon="Add"
-      glass
-      accessibilityLabel="新建任务"
-      onPress={() => newTaskOpen.set(true)}
-    />
+    <View class="h-[31px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] border-t border-border bg-background">
+      <View class="h-[20px] px-[6px] rounded-[4px] bg-muted items-center justify-center">
+        <Text class="text-[10px] text-muted-foreground">v{info.version ?? ""}</Text>
+      </View>
+      <Text class="text-[10px] text-muted-foreground">
+        {counts().undone} 项未完成 · {counts().today} 项今天
+      </Text>
+      <View class="flex-1" />
+      <Text class="text-[10px] text-muted-foreground">本地优先 · 无账号 · 无遥测</Text>
+    </View>
   );
 }
 

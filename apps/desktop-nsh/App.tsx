@@ -2,12 +2,13 @@
 import { mount, Text, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "nsh-miuix";
-import { NewLabelDialog, NewProjectDialog, NewTaskDialog } from "./app/dialogs";
+import { NewLabelDialog, NewProjectDialog, NewTaskDialog, PlanDayDialog } from "./app/dialogs";
 import { DetailPanel } from "./app/detail";
 import {
   accentColor,
   appearanceMode,
   ensureBoot,
+  fontWeightLevel,
   layout,
   phase,
   selectedTaskId,
@@ -18,9 +19,9 @@ import {
 import { readableOnColor } from "./app/format";
 import {
   BottomNav,
-  NewTaskFab,
   railVisible,
   Sidebar,
+  StatusBar,
   TaskList,
   Titlebar,
   ToastHost,
@@ -91,12 +92,23 @@ function forcedAppearance(): "light" | "dark" | null {
   return mode === "system" ? null : mode;
 }
 
+/** 根级基础字重（Tailwind 静态类，保证编译器可枚举）。 */
+const FONT_WEIGHT_CLASSES = [
+  "font-light",
+  "font-normal",
+  "font-medium",
+  "font-semibold",
+  "font-bold",
+];
+
 function App() {
   ensureBoot();
   startBackgroundServices();
   return (
     <ThemeScope
-      class="w-full h-full flex-1 min-h-0 flex-col bg-background"
+      class={`w-full h-full flex-1 min-h-0 flex-col bg-background ${
+        FONT_WEIGHT_CLASSES[fontWeightLevel()]
+      }`}
       surface
       appearance={forcedAppearance()}
       globalScale={uiScale() / 100}
@@ -120,21 +132,26 @@ function App() {
       </If>
 
       <If when={phase() === "ready"}>
-        <Scaffold
-          showNavigationRail={railVisible()}
-          navigationRail={<Sidebar />}
-          bottomBar={<BottomNav />}
-          showBottomBar={!railVisible()}
-          floatingActionButton={<NewTaskFab />}
-          snackbar={<ToastHost />}
-        >
-          <Content />
-        </Scaffold>
+        <View class="flex-1 min-h-0 flex-col">
+          <View class="flex-1 min-h-0">
+            <Scaffold
+              showNavigationRail={railVisible()}
+              navigationRail={<Sidebar />}
+              bottomBar={<BottomNav />}
+              showBottomBar={!railVisible()}
+              snackbar={<ToastHost />}
+            >
+              <Content />
+            </Scaffold>
+          </View>
+          <StatusBar />
+        </View>
       </If>
 
       <NewTaskDialog />
       <NewProjectDialog />
       <NewLabelDialog />
+      <PlanDayDialog />
     </ThemeScope>
   );
 }

@@ -2,6 +2,7 @@
 import { effect, signal, Text, View } from "nsh";
 import {
   Button,
+  Checkbox,
   ColorPalette,
   Dialog,
   DropdownMenu,
@@ -14,9 +15,13 @@ import {
 import {
   activeProjectId,
   addReminder,
+  applyDayPlan,
   createLabel,
   createProject,
   createTask,
+  dayPlan,
+  loadDayPlan,
+  loadDayPlanPrefs,
   newLabelOpen,
   newProjectOpen,
   newTaskOpen,
@@ -27,7 +32,7 @@ import {
   todayZero,
   view,
 } from "./store";
-import { DAY, PRIORITY_LABEL } from "./format";
+import { DAY, formatDueTime, PRIORITY_LABEL } from "./format";
 
 export const PROJECT_COLORS = [
   "#3b82f6",
@@ -263,6 +268,86 @@ export function NewTaskDialog() {
             明天 09:00
           </DropdownMenuItem>
         </DropdownMenu>
+      </View>
+    </Dialog>
+  );
+}
+
+/** 规划今天：core 排程预览 → 勾选 → 写入我的一天/开始时间。 */
+export const planDayOpen = signal(false);
+
+export function PlanDayDialog() {
+  const selected = signal<number[]>([]);
+
+  effect(() => {
+    if (!planDayOpen()) return;
+    void loadDayPlanPrefs();
+    void loadDayPlan();
+  });
+
+  effect(() => {
+    const plan = dayPlan();
+    if (plan) selected.set(plan.slots.map((slot) => slot.task_id));
+  });
+
+  return (
+    <Dialog
+      open={planDayOpen()}
+      title="规划今天"
+      cancelText="取消"
+      confirmText="应用"
+      onOpenChange={(e) => planDayOpen.set(e.open)}
+      onConfirm={async () => {
+        const plan = dayPlan();
+        if (!plan) return;
+        const chosen = plan.slots
+          .filter((slot) => selected().includes(slot.task_id))
+          .map((slot) => ({ task_id: slot.task_id, start_ms: slot.start_ms }));
+        await applyDayPlan(plan.day_start_ms, chosen);
+        planDayOpen.set(false);
+      }}
+    >
+      <View class="flex-col gap-[8px]">
+        <MiuixText textType="body2" tone="secondary">
+          {dayPlan()
+            ? `可用 ${dayPlan()!.capacity_minutes} 分钟 · 负载 ${dayPlan()!.load_minutes} 分钟${
+                dayPlan()!.overloaded ? " · 已超载" : ""
+              }`
+            : "正在计算…"}
+        </MiuixText>
+        <If when={dayPlan()?.slots.length === 0}>
+          <MiuixText textType="body2" tone="muted">
+            今天没有可排的任务
+          </MiuixText>
+        </If>
+        <View class="flex-col gap-[2px] max-h-[340px] overflow-auto">
+          <Each of={dayPlan()?.slots ?? []} key={(slot) => slot.task_id}>
+            {(slot) => (
+              <View class="h-[30px] flex-row items-center gap-[8px] px-[4px]">
+                <Checkbox
+                  checked={selected().includes(slot().task_id)}
+                  onChange={() =>
+                    selected.update((rows) =>
+                      rows.includes(slot().task_id)
+                        ? rows.filter((id) => id !== slot().task_id)
+                        : [...rows, slot().task_id],
+                    )
+                  }
+                  accessibilityLabel={`选择 ${slot().title}`}
+                />
+                <Text class="flex-1 text-[12px] text-foreground">{slot().title}</Text>
+                <Text class="text-[11px] text-muted-foreground">
+                  {formatDueTime(slot().start_ms)}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+        <If when={(dayPlan()?.unscheduled.length ?? 0) > 0}>
+          <MiuixText textType="footnote2" tone="muted">
+            {dayPlan()!.unscheduled.length} 项未排入（容量不足或无可排时段）
+          </MiuixText>
+        </If>
       </View>
     </Dialog>
   );

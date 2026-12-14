@@ -1,5 +1,5 @@
 // 表格 / 看板 / 四象限 / 日历四个替代视图（数据同源，只换呈现）。
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import {
   Checkbox,
   IconButton,
@@ -7,13 +7,15 @@ import {
   ScrollArea,
 } from "nsh-miuix";
 import {
+  holidayOn,
+  loadHolidays,
   projects,
   selectTask,
   todayZero,
   toggleTask,
   visibleTasks,
 } from "./store";
-import type { Task } from "./types";
+import type { Task, HolidayInfo } from "./types";
 import { DAY, formatDue, isOverdue, localDayZero, PRIORITY_LABEL } from "./format";
 
 function projectName(task: Task): string {
@@ -40,7 +42,7 @@ export function TableView() {
   return (
     <ScrollArea class="flex-1 min-h-0">
       <View class="px-[12px] py-[8px] flex-col">
-        <View class="h-[28px] flex-row items-center gap-[8px] px-[10px] border-b border-border">
+        <View class="h-[34px] flex-row items-center gap-[8px] px-[10px] border-b border-border">
           <View class="w-[22px]" />
           <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">任务</Text>
           <Text class="w-[110px] text-[11px] font-semibold text-muted-foreground">项目</Text>
@@ -102,7 +104,7 @@ function columnTasks(key: string): Task[] {
 function BoardCard(props: { task: Task }) {
   return (
     <View
-      class="w-full flex-col gap-[3px] p-[8px] rounded-[10px] bg-background border border-border active:bg-muted"
+      class="w-full flex-col gap-[3px] p-[8px] rounded-[8px] bg-background border border-border active:bg-muted"
       onPress={() => selectTask(props.task.id)}
     >
       <Text
@@ -129,7 +131,7 @@ export function BoardView() {
       <View class="flex-row items-start gap-[10px] p-[12px]">
         <Each of={BOARD_COLUMNS} key={(column) => column.key}>
           {(column) => (
-            <View class="w-[260px] shrink-0 flex-col gap-[6px] p-[8px] rounded-[14px] bg-muted">
+            <View class="w-[248px] shrink-0 flex-col gap-[6px] p-[8px] rounded-[8px] bg-muted">
               <View class="flex-row items-center justify-between px-[4px]">
                 <Text class="text-[12px] font-semibold text-foreground">{column().label}</Text>
                 <Text class="text-[11px] text-muted-foreground">
@@ -167,7 +169,7 @@ const QUADRANTS = [
 
 function QuadrantCard(props: { index: number; title: string; tint: string }) {
   return (
-    <View class="flex-1 min-w-[280px] flex-col gap-[6px] p-[8px] rounded-[14px] bg-card border border-border">
+    <View class="flex-1 min-w-[280px] flex-col gap-[6px] p-[8px] rounded-[8px] bg-card border border-border">
       <View class="flex-row items-center gap-[6px] px-[4px]">
         <View class="w-[8px] h-[8px] rounded-full" style={{ backgroundColor: props.tint }} />
         <Text class="flex-1 text-[12px] font-semibold text-foreground">{props.title}</Text>
@@ -202,11 +204,15 @@ interface CalendarCell {
   key: string;
   day: number | null;
   isToday: boolean;
+  holiday: HolidayInfo | null;
   tasks: Task[];
 }
 
-/** 日历：月网格 + 当日任务（点击任务进详情）。 */
+/** 日历：月网格 + 节假日休/班标记 + 当日任务（点击任务进详情）。 */
 export function CalendarView() {
+  effect(() => {
+    void loadHolidays();
+  });
   const cursor = signal({
     year: new Date(todayZero()).getFullYear(),
     month: new Date(todayZero()).getMonth(),
@@ -222,7 +228,13 @@ export function CalendarView() {
     for (let i = 0; i < 42; i += 1) {
       const day = i - startWeekday + 1;
       if (day < 1 || day > days) {
-        list.push({ key: `empty-${i}`, day: null, isToday: false, tasks: [] });
+        list.push({
+          key: `empty-${i}`,
+          day: null,
+          isToday: false,
+          holiday: null,
+          tasks: [],
+        });
         continue;
       }
       const dayMs = new Date(year, month, day).getTime();
@@ -233,6 +245,7 @@ export function CalendarView() {
         key: `${year}-${month}-${day}`,
         day,
         isToday: dayMs === today,
+        holiday: holidayOn(dayMs),
         tasks,
       });
     }
@@ -294,15 +307,28 @@ export function CalendarView() {
                     : "w-[14.28%] h-[86px] flex-col gap-[2px] p-[4px] border border-border"
                 }
               >
-                <Text
-                  class={
-                    cell().isToday
-                      ? "text-[11px] font-semibold text-primary"
-                      : "text-[11px] text-muted-foreground"
-                  }
-                >
-                  {cell().day ?? ""}
-                </Text>
+                <View class="flex-row items-center gap-[4px]">
+                  <Text
+                    class={
+                      cell().isToday
+                        ? "text-[11px] font-semibold text-primary"
+                        : "text-[11px] text-muted-foreground"
+                    }
+                  >
+                    {cell().day ?? ""}
+                  </Text>
+                  <If when={cell().holiday != null}>
+                    <Text
+                      class={
+                        cell().holiday?.is_holiday
+                          ? "text-[9px] text-destructive"
+                          : "text-[9px] text-muted-foreground"
+                      }
+                    >
+                      {cell().holiday?.is_holiday ? "休" : "班"}
+                    </Text>
+                  </If>
+                </View>
                 <Each of={cell().tasks} key={(task) => task.id}>
                   {(task) => (
                     <View

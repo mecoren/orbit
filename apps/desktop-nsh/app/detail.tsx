@@ -16,10 +16,13 @@ import {
   TextField,
 } from "nsh-miuix";
 import {
+  ACTIVITY_LABELS,
+  activities,
   addAttachment,
   addComment,
   addReminder,
   addSubtask,
+  addTaskRelation,
   attachments,
   detail,
   labels,
@@ -28,14 +31,17 @@ import {
   projects,
   quickDue,
   readAttachment,
+  relationsForTask,
   removeAttachment,
   removeReminder,
+  removeTaskRelation,
   REPEAT_LABELS,
   REPEAT_END_LABELS,
   selectTask,
   setRepeat,
   setStartDate,
   snoozeReminder,
+  tasks,
   toggleLabel,
   toggleSubtask,
   toggleTask,
@@ -59,9 +65,9 @@ import {
 
 function FieldTrigger(props: { label: string; value: string }) {
   return (
-    <View class="h-[36px] w-full flex-row items-center gap-[8px] px-[8px] rounded-[8px] active:bg-muted">
-      <Text class="w-[52px] text-[12px] text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-[12px] text-foreground">{props.value}</Text>
+    <View class="h-[26px] w-full flex-row items-center gap-[8px] px-[4px] rounded-[4px] active:bg-muted">
+      <Text class="w-[52px] text-[10px] text-muted-foreground">{props.label}</Text>
+      <Text class="flex-1 text-[13px] text-foreground">{props.value}</Text>
       <Icon name="ChevronRight" size="xs" />
     </View>
   );
@@ -69,8 +75,8 @@ function FieldTrigger(props: { label: string; value: string }) {
 
 function Meta(props: { label: string; value: string }) {
   return (
-    <View class="flex-row items-center gap-[8px] px-[8px] h-[28px]">
-      <Text class="w-[52px] text-[11px] text-muted-foreground">{props.label}</Text>
+    <View class="flex-row items-center gap-[8px] px-[4px] h-[26px]">
+      <Text class="w-[52px] text-[10px] text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-[11px] text-muted-foreground">{props.value}</Text>
     </View>
   );
@@ -131,6 +137,13 @@ function LabelToggle(props: { task: TaskDetail; label: Label; checked: boolean }
       {props.label.title}
     </Checkbox>
   );
+}
+
+/** 关联候选：未完成、非自身，最多 30 条（菜单长度有界）。 */
+function relationCandidates(taskId: number) {
+  return tasks()
+    .filter((task) => task.id !== taskId && task.done === 0)
+    .slice(0, 30);
 }
 
 /** 348 宽详情面板；未选中任务时显示占位。 */
@@ -613,6 +626,60 @@ export function DetailPanel() {
                   内容寻址 · 单文件 ≤ 20MB
                 </MiuixText>
               </View>
+
+              <HorizontalDivider inset={0} />
+              <SmallTitle text="关联任务" />
+              <Each of={relationsForTask(current().id)} key={(row) => row.link.id}>
+                {(row) => (
+                  <View class="h-[26px] flex-row items-center gap-[6px] px-[4px]">
+                    <Icon name="Link" size="xs" />
+                    <Text class="flex-1 text-[12px] text-foreground">
+                      {tasks().find((task) => task.id === row().otherId)?.title ?? "任务"}
+                    </Text>
+                    <IconButton
+                      icon="Delete"
+                      size="xs"
+                      accessibilityLabel="移除关联"
+                      onPress={() => void removeTaskRelation(current().id, row().link.id)}
+                    />
+                  </View>
+                )}
+              </Each>
+              <DropdownMenu
+                trigger={<FieldTrigger label="关联" value="添加关联任务" />}
+              >
+                <If when={relationCandidates(current().id).length === 0}>
+                  <DropdownMenuItem disabled>没有可关联的任务</DropdownMenuItem>
+                </If>
+                <Each of={relationCandidates(current().id)} key={(task) => task.id}>
+                  {(task) => (
+                    <DropdownMenuItem
+                      onSelect={() => void addTaskRelation(current().id, task().id)}
+                    >
+                      {task().title}
+                    </DropdownMenuItem>
+                  )}
+                </Each>
+              </DropdownMenu>
+
+              <SmallTitle text="活动" />
+              <If when={activities().length === 0}>
+                <MiuixText textType="footnote2" tone="muted">
+                  暂无操作记录
+                </MiuixText>
+              </If>
+              <Each of={activities()} key={(row) => row.id}>
+                {(row) => (
+                  <View class="h-[26px] flex-row items-center gap-[6px] px-[4px]">
+                    <Text class="flex-1 text-[11px] text-foreground">
+                      {ACTIVITY_LABELS[row().action] ?? row().action}
+                    </Text>
+                    <Text class="text-[10px] text-muted-foreground">
+                      {formatDateTime(row().created_at)}
+                    </Text>
+                  </View>
+                )}
+              </Each>
 
               <HorizontalDivider inset={0} />
               <Meta label="创建" value={formatDateTime(current().created_at)} />

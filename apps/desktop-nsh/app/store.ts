@@ -12,32 +12,47 @@ import {
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import { OrbitCore } from "orbit-native";
 import type {
+  ActivityRow,
   Attachment,
   BackupEntry,
   BackupPrefs,
   BackupPreview,
+  CloudBackupEntry,
+  Comment,
   CsvImportPreview,
   CsvImportStatus,
-  Comment,
+  DayPlan,
+  DayPlanPrefs,
+  DbMaintenanceResult,
+  DiagnosticsSnapshot,
+  DigestPrefs,
+  DigestSummary,
   DueReminderRow,
+  HolidayInfo,
+  HolidayMeta,
   Label,
   NotificationRow,
   Project,
+  ProjectReviewStatus,
   Reminder,
   SavedFilter,
   Snapshot,
   StatsAggregate,
   Subtask,
   SyncConfigView,
+  SyncConflict,
   SyncCryptoStatus,
   SyncHistoryRow,
   Task,
   TaskDetail,
+  TaskFlags,
   TaskLabelProjection,
+  TaskRelation,
   TaskRemindersProjection,
   TaskSummary,
   Template,
   TrashList,
+  UnusedAttachment,
 } from "./types";
 import { DAY, localDayZero, todayZeroMs } from "./format";
 
@@ -132,6 +147,22 @@ export const notifications = signal<NotificationRow[]>([]);
 export const attachments = signal<Attachment[]>([]);
 export const attachmentsLoading = signal(false);
 
+// ── 关联任务 / 活动流 / 冲突 / 云端备份 / 节假日 / 规划 / 回顾 / 摘要 / 维护 ──
+export const allRelations = signal<TaskRelation[]>([]);
+export const activities = signal<ActivityRow[]>([]);
+export const conflicts = signal<SyncConflict[]>([]);
+export const cloudBackups = signal<CloudBackupEntry[]>([]);
+export const holidays = signal<HolidayInfo[]>([]);
+export const holidayMeta = signal<HolidayMeta | null>(null);
+export const dayPlan = signal<DayPlan | null>(null);
+export const dayPlanPrefs = signal<DayPlanPrefs | null>(null);
+export const reviewDue = signal<ProjectReviewStatus[]>([]);
+export const digestPrefs = signal<DigestPrefs | null>(null);
+export const diagnostics = signal<DiagnosticsSnapshot | null>(null);
+export const maintenanceResult = signal<DbMaintenanceResult | null>(null);
+export const unusedAttachments = signal<UnusedAttachment[]>([]);
+export const taskFlags = signal<TaskFlags | null>(null);
+
 let toastSeq = 0;
 export function showToast(message: string, actionLabel?: string, onAction?: () => void) {
   toast.set({ id: ++toastSeq, message, actionLabel, onAction });
@@ -202,6 +233,7 @@ function applySnapshot(snap: Snapshot) {
     reminderMap[row.task_id] = row.reminders;
   }
   remindersByTask.set(reminderMap);
+  void loadTaskFlags();
 }
 
 export async function refresh() {
@@ -561,7 +593,14 @@ export async function selectTask(id: number | null) {
 export async function loadDetail(id: number) {
   detailLoading.set(true);
   try {
-    detail.set(await request<TaskDetail>("task.detail", { id }));
+    const detailRow = await request<TaskDetail>("task.detail", { id });
+    detail.set(detailRow);
+    const [relations, activity] = await Promise.all([
+      request<TaskRelation[]>("relation.list").catch(() => []),
+      request<ActivityRow[]>("activity.list", { id, limit: 100 }).catch(() => []),
+    ]);
+    allRelations.set(relations);
+    activities.set(activity);
   } catch (err) {
     showToast(`详情加载失败：${errText(err)}`);
     detail.set(null);
@@ -682,6 +721,18 @@ export async function emptyTrash() {
   await request("trash.empty");
   await loadTrash();
   await refresh();
+}
+
+/** 回收站保留档位（0 永久 / 7 / 30 / 90 天）。 */
+export async function setTrashRetention(days: number) {
+  try {
+    await request("trash.retention.set", { days });
+    trashRetentionDays.set(days);
+    await loadTrash();
+    showToast(days === 0 ? "已设为永久保留" : `回收站保留 ${days} 天`);
+  } catch (err) {
+    showToast(`设置保留天数失败：${errText(err)}`);
+  }
 }
 
 // ══════════════ 提醒 / 重复 / 开始日期 ══════════════
@@ -1026,6 +1077,64 @@ export async function unlockSyncPassword(password: string) {
   }
 }
 
+export async function changeSyncPassword(oldPassword: string, newPassword: string) {
+  try {
+    await request("sync.crypto.change", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    });
+    await loadSyncState();
+    showToast("同步密码已修改；v2 密钥需执行一次「重加密云端」");
+  } catch (err) {
+    showToast(`修改同步密码失败：${errText(err)}`);
+  }
+}
+
+export function lockSyncCrypto() {
+  void request("sync.crypto.lock")
+    .then(() => loadSyncState())
+    .then(() => showToast("同步加密已锁定"));
+}
+
+export async function exportSyncBundle(): Promise<unknown | null> {
+  try {
+    return await request<unknown>("sync.crypto.bundle.export");
+  } catch (err) {
+    showToast(`导出密钥包失败：${errText(err)}`);
+    return null;
+  }
+}
+
+export async function importSyncBundle(bundle: unknown, password: string, force: boolean) {
+  try {
+    await request("sync.crypto.bundle.import", { bundle, password, force });
+    await loadSyncState();
+    showToast("密钥包已导入");
+  } catch (err) {
+    showToast(`导入密钥包失败：${errText(err)}`);
+  }
+}
+
+/** KeyMismatch 恢复：本机密钥为准，全量重传覆盖云端。 */
+export async function rekeyCloud() {
+  syncBusy.set(true);
+  try {
+    const result = await request<{
+      pushed_modules: number;
+      uploaded_attachments: number;
+      duration_ms: number;
+    }>("sync.rekey");
+    showToast(
+      `云端已按本机密钥重加密：${result.pushed_modules} 个模块 / ${result.uploaded_attachments} 个附件，${result.duration_ms}ms`,
+    );
+    await loadSyncState();
+  } catch (err) {
+    showToast(`重加密失败：${errText(err)}`);
+  } finally {
+    syncBusy.set(false);
+  }
+}
+
 export async function runSyncNow(silent = false) {
   if (syncBusy()) return;
   syncBusy.set(true);
@@ -1237,6 +1346,16 @@ export const notifyEnabled = signal(false);
 export const appearanceMode = signal<"system" | "light" | "dark">("system");
 /** 界面缩放百分比（ThemeScope.globalScale，80–110，官方档位）。 */
 export const uiScale = signal(100);
+
+/** 字号五档（Argus/GPUI 0.923 / 1 / 1.077 / 1.154 / 1.231）。 */
+export const FONT_SIZE_SCALES = [0.923, 1, 1.077, 1.154, 1.231];
+export const FONT_SIZE_LABELS = ["很小", "小", "标准", "大", "很大"];
+export const fontSizeLevel = signal(1);
+
+/** 字重五档（300 / 400 / 500 / 600 / 700，默认常规）。 */
+export const FONT_WEIGHTS = [300, 400, 500, 600, 700];
+export const FONT_WEIGHT_LABELS = ["细", "常规", "中粗", "半粗", "粗"];
+export const fontWeightLevel = signal(1);
 /** 强调色（CSS hex，null = 跟随 miuix 主题默认 primary）。 */
 export const accentColor = signal<string | null>(null);
 
@@ -1266,13 +1385,27 @@ export function setAppearance(mode: "system" | "light" | "dark") {
   void Storage.setItem("orbit_appearance", mode);
 }
 
-/** 界面缩放：拖动期只改内存（ThemeScope 弹簧跟随），松手才落盘。 */
+/** 界面缩放：字号档位映射到 ThemeScope.globalScale。 */
 export function setUiScale(scale: number) {
   uiScale.set(scale);
 }
 
 export function persistUiScale() {
   void Storage.setItem("orbit_ui_scale", String(Math.round(uiScale())));
+}
+
+/** 字号五档：写档位并映射全局缩放（持久化档位本身，便于跨壳对齐）。 */
+export function setFontSizeLevel(level: number) {
+  const next = Math.max(0, Math.min(4, level));
+  fontSizeLevel.set(next);
+  uiScale.set(FONT_SIZE_SCALES[next] * 100);
+  void Storage.setItem("orbit_font_size_level", String(next));
+}
+
+export function setFontWeightLevel(level: number) {
+  const next = Math.max(0, Math.min(4, level));
+  fontWeightLevel.set(next);
+  void Storage.setItem("orbit_font_weight_level", String(next));
 }
 
 export function setAccentColor(color: string | null) {
@@ -1288,8 +1421,30 @@ export async function loadPreferences() {
     if (appearance === "light" || appearance === "dark" || appearance === "system") {
       setAppearance(appearance);
     }
-    const scale = Number(await Storage.getItem("orbit_ui_scale"));
-    if (Number.isFinite(scale) && scale >= 80 && scale <= 110) uiScale.set(scale);
+    const level = Number(await Storage.getItem("orbit_font_size_level"));
+    if (Number.isFinite(level) && level >= 0 && level <= 4) {
+      setFontSizeLevel(level);
+    } else {
+      // 兼容上一版「界面缩放」持久化：按最接近的档位映射。
+      const scale = Number(await Storage.getItem("orbit_ui_scale"));
+      if (Number.isFinite(scale) && scale >= 80 && scale <= 110) {
+        uiScale.set(scale);
+        let nearest = 0;
+        for (let i = 1; i < FONT_SIZE_SCALES.length; i += 1) {
+          if (
+            Math.abs(FONT_SIZE_SCALES[i] * 100 - scale) <
+            Math.abs(FONT_SIZE_SCALES[nearest] * 100 - scale)
+          ) {
+            nearest = i;
+          }
+        }
+        fontSizeLevel.set(nearest);
+      }
+    }
+    const weight = Number(await Storage.getItem("orbit_font_weight_level"));
+    if (Number.isFinite(weight) && weight >= 0 && weight <= 4) {
+      fontWeightLevel.set(weight);
+    }
     const accent = await Storage.getItem("orbit_accent");
     if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);
   } catch {
@@ -1406,6 +1561,8 @@ export function startBackgroundServices() {
   if (!platform.desktop) return;
   setInterval(() => void pollReminders(), 20_000);
   setInterval(() => void autoSyncTick(), 60_000);
+  setInterval(() => void pollDigest(), 60_000);
+  setInterval(() => void request("trash.purge_expired").catch(() => {}), 3_600_000);
 }
 
 /** 自动同步 tick：仅自动同步开启、间隔已到且加密已解锁时静默执行。 */
@@ -1494,3 +1651,398 @@ export async function readAttachment(hash: string): Promise<string | null> {
     return null;
   }
 }
+
+// ══════════════ 主密码（数据库加密启停）══════════════
+
+export async function initMasterPassword(password: string) {
+  const snapshot = await request<Snapshot>("master.init", { password });
+  applySnapshot(snapshot);
+  showToast("主密码已设置，数据库已加密");
+}
+
+export async function changeMasterPassword(oldPassword: string, newPassword: string) {
+  await request("master.change", {
+    old_password: oldPassword,
+    new_password: newPassword,
+  });
+  showToast("主密码已修改");
+}
+
+export async function clearMasterPassword() {
+  const snapshot = await request<Snapshot>("master.clear");
+  applySnapshot(snapshot);
+  showToast("主密码已清除，数据库恢复明文");
+}
+
+// ══════════════ 关联任务 / 活动流 ══════════════
+
+/** 当前任务的关联行（双向都归到本任务视角）。 */
+export function relationsForTask(taskId: number): { link: TaskRelation; otherId: number }[] {
+  return allRelations()
+    .filter((row) => row.task_id === taskId || row.other_task_id === taskId)
+    .map((link) => ({
+      link,
+      otherId: link.task_id === taskId ? link.other_task_id : link.task_id,
+    }));
+}
+
+export async function addTaskRelation(taskId: number, otherTaskId: number) {
+  try {
+    await request("relation.create", {
+      task_id: taskId,
+      other_task_id: otherTaskId,
+      relation_type: "related",
+    });
+    await loadDetail(taskId);
+  } catch (err) {
+    showToast(`添加关联失败：${errText(err)}`);
+  }
+}
+
+export async function removeTaskRelation(taskId: number, relationId: number) {
+  try {
+    await request("relation.delete", { id: relationId });
+    await loadDetail(taskId);
+  } catch (err) {
+    showToast(`移除关联失败：${errText(err)}`);
+  }
+}
+
+export const ACTIVITY_LABELS: Record<string, string> = {
+  create: "创建任务",
+  update: "更新任务",
+  complete: "完成任务",
+  uncomplete: "取消完成",
+  delete: "删除任务",
+  restore: "恢复任务",
+  link_add: "添加关联",
+  link_remove: "移除关联",
+};
+
+// ══════════════ 冲突留档 ══════════════
+
+export async function loadConflicts() {
+  try {
+    const rows = await request<SyncConflict[]>("conflict.list", {
+      resolution: "unresolved",
+      limit: 100,
+      offset: 0,
+    });
+    conflicts.set(rows);
+  } catch (err) {
+    showToast(`冲突记录加载失败：${errText(err)}`);
+  }
+}
+
+export async function restoreConflict(id: number) {
+  try {
+    await request("conflict.restore", { id });
+    await refresh();
+    await loadConflicts();
+    showToast("已用败方副本覆盖当前记录");
+  } catch (err) {
+    showToast(`恢复冲突失败：${errText(err)}`);
+  }
+}
+
+export async function dismissConflict(id: number) {
+  try {
+    await request("conflict.dismiss", { id });
+    await loadConflicts();
+  } catch (err) {
+    showToast(`忽略冲突失败：${errText(err)}`);
+  }
+}
+
+export async function clearConflicts() {
+  try {
+    await request("conflict.clear", {});
+    await loadConflicts();
+    showToast("冲突记录已清空");
+  } catch (err) {
+    showToast(`清空冲突失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 云端备份 ══════════════
+
+export async function loadCloudBackups() {
+  try {
+    cloudBackups.set(await request<CloudBackupEntry[]>("backup.cloud.list"));
+  } catch {
+    // 未配置云同步时静默（与本地备份列表并存）
+    cloudBackups.set([]);
+  }
+}
+
+export async function previewCloudBackup(entry: CloudBackupEntry): Promise<BackupPreview | null> {
+  try {
+    return await request<BackupPreview>("backup.cloud.preview", {
+      cloud_path: entry.cloud_path,
+    });
+  } catch (err) {
+    showToast(`云端备份预览失败：${errText(err)}`);
+    return null;
+  }
+}
+
+export async function restoreCloudBackup(entry: CloudBackupEntry, ignoreSchemaMismatch: boolean) {
+  try {
+    await request("backup.cloud.restore", {
+      cloud_path: entry.cloud_path,
+      ignore_schema_mismatch: ignoreSchemaMismatch,
+    });
+    await refresh();
+    await loadBackups();
+    showToast("已从云端备份恢复");
+  } catch (err) {
+    showToast(`云端恢复失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 节假日 ══════════════
+
+export async function loadHolidays() {
+  try {
+    const [rows, meta] = await Promise.all([
+      request<HolidayInfo[]>("holiday.list"),
+      request<HolidayMeta>("holiday.meta"),
+    ]);
+    holidays.set(rows);
+    holidayMeta.set(meta);
+  } catch (err) {
+    showToast(`节假日加载失败：${errText(err)}`);
+  }
+}
+
+export async function updateHolidays() {
+  try {
+    const meta = await request<HolidayMeta>("holiday.update");
+    holidayMeta.set(meta);
+    holidays.set(await request<HolidayInfo[]>("holiday.list"));
+    showToast("节假日数据已更新");
+  } catch (err) {
+    showToast(`节假日更新失败：${errText(err)}`);
+  }
+}
+
+export async function setHolidayAuto(enabled: boolean) {
+  try {
+    await request("holiday.auto.set", { enabled });
+    holidayMeta.update((meta) => (meta ? { ...meta, auto_enabled: enabled } : meta));
+  } catch (err) {
+    showToast(`节假日自动更新设置失败：${errText(err)}`);
+  }
+}
+
+/** 日界 → 节假日标注（YYYY-MM-DD 本地口径）。 */
+export function holidayOn(dayMs: number): HolidayInfo | null {
+  const date = new Date(dayMs);
+  const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate(),
+  ).padStart(2, "0")}`;
+  return holidays().find((row) => row.date === key) ?? null;
+}
+
+// ══════════════ 规划今天 ══════════════
+
+export async function loadDayPlanPrefs() {
+  try {
+    dayPlanPrefs.set(await request<DayPlanPrefs>("planner.prefs.get"));
+  } catch (err) {
+    showToast(`排程偏好加载失败：${errText(err)}`);
+  }
+}
+
+export async function saveDayPlanPrefs(prefs: DayPlanPrefs) {
+  try {
+    dayPlanPrefs.set(await request<DayPlanPrefs>("planner.prefs.set", prefs));
+    showToast("排程偏好已保存");
+  } catch (err) {
+    showToast(`保存排程偏好失败：${errText(err)}`);
+  }
+}
+
+export async function loadDayPlan() {
+  try {
+    dayPlan.set(await request<DayPlan>("planner.plan"));
+  } catch (err) {
+    showToast(`规划今天失败：${errText(err)}`);
+  }
+}
+
+export async function applyDayPlan(dayStart: number, taskStarts: { task_id: number; start_ms: number }[]) {
+  try {
+    await request("planner.apply", {
+      day_start_ms: dayStart,
+      slots: taskStarts,
+    });
+    await refresh();
+    showToast("已按预览写入我的一天");
+  } catch (err) {
+    showToast(`应用排程失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 项目回顾 ══════════════
+
+export async function loadReviewDue() {
+  try {
+    reviewDue.set(await request<ProjectReviewStatus[]>("review.list"));
+  } catch (err) {
+    showToast(`回顾列表加载失败：${errText(err)}`);
+  }
+}
+
+export async function markReviewed(projectId: number) {
+  try {
+    await request("review.mark", { id: projectId });
+    await loadReviewDue();
+    await refresh();
+  } catch (err) {
+    showToast(`标记回顾失败：${errText(err)}`);
+  }
+}
+
+export async function snoozeReview(projectId: number, days = 7) {
+  try {
+    await request("review.snooze", { id: projectId, days });
+    await loadReviewDue();
+  } catch (err) {
+    showToast(`暂缓回顾失败：${errText(err)}`);
+  }
+}
+
+export async function setReviewInterval(projectId: number, days: number | null) {
+  try {
+    await request("review.interval", { id: projectId, days });
+    await loadReviewDue();
+    await refresh();
+  } catch (err) {
+    showToast(`回顾周期保存失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 每日摘要 ══════════════
+
+export async function loadDigestPrefs() {
+  try {
+    digestPrefs.set(await request<DigestPrefs>("digest.prefs.get"));
+  } catch (err) {
+    showToast(`摘要偏好加载失败：${errText(err)}`);
+  }
+}
+
+export async function saveDigestPrefs(enabled: boolean, hour: number, minute: number) {
+  try {
+    await request("digest.prefs.set", { enabled, hour, minute });
+    digestPrefs.set({ enabled, hour, minute });
+    showToast("每日摘要偏好已保存");
+  } catch (err) {
+    showToast(`保存摘要偏好失败：${errText(err)}`);
+  }
+}
+
+/** 轮询到期摘要（每日一次），弹系统通知并写通知历史。 */
+export async function pollDigest() {
+  if (phase() !== "ready") return;
+  try {
+    const summary = await request<DigestSummary | null>("digest.take");
+    if (!summary) return;
+    if (notifyEnabled()) {
+      await Notifications.show({
+        id: "digest:daily",
+        title: "每日回顾",
+        body: summary.body ?? `今日 ${summary.due_today} 项 · 逾期 ${summary.overdue} 项`,
+      });
+    }
+  } catch {
+    // 数据库未就绪等瞬态错误
+  }
+}
+
+// ══════════════ 诊断 / 维护 / 附件清理 ══════════════
+
+export async function loadDiagnostics() {
+  try {
+    diagnostics.set(await request<DiagnosticsSnapshot>("diagnostics.snapshot"));
+  } catch (err) {
+    showToast(`诊断加载失败：${errText(err)}`);
+  }
+}
+
+export async function runMaintenance() {
+  try {
+    maintenanceResult.set(await request<DbMaintenanceResult>("maintenance.run"));
+    await loadDiagnostics();
+    showToast("数据库维护完成");
+  } catch (err) {
+    showToast(`维护失败：${errText(err)}`);
+  }
+}
+
+export async function loadUnusedAttachments() {
+  try {
+    unusedAttachments.set(await request<UnusedAttachment[]>("maintenance.assets.list"));
+  } catch (err) {
+    showToast(`孤儿附件加载失败：${errText(err)}`);
+  }
+}
+
+export async function cleanupUnusedAttachments(hashes: string[]) {
+  try {
+    const result = await request<{ cleaned: number }>("maintenance.assets.delete", { hashes });
+    await loadUnusedAttachments();
+    showToast(`已清理 ${result.cleaned} 个孤儿附件`);
+  } catch (err) {
+    showToast(`清理孤儿附件失败：${errText(err)}`);
+  }
+}
+
+export async function pruneLogs() {
+  try {
+    const result = await request<{ activity: number; notifications: number }>(
+      "maintenance.logs.prune",
+    );
+    showToast(`日志清理完成：活动 ${result.activity} 条 / 通知 ${result.notifications} 条`);
+  } catch (err) {
+    showToast(`日志清理失败：${errText(err)}`);
+  }
+}
+
+// ══════════════ 任务行角标 ══════════════
+
+export async function loadTaskFlags() {
+  try {
+    taskFlags.set(await request<TaskFlags>("task.flags"));
+  } catch {
+    // 旧库/未迁移时忽略
+  }
+}
+
+export const taskFlagSets = computed(() => {
+  const flags = taskFlags();
+  return {
+    attachments: new Set((flags?.attachments ?? []).map((row) => row.task_id)),
+    openSubtasks: new Set((flags?.openSubtasks ?? []).map((row) => row.task_id)),
+    dependencies: new Set((flags?.dependencies ?? []).map((row) => row.task_id)),
+    described: new Set((flags?.described ?? []).map((row) => row.task_id)),
+  };
+});
+
+export function taskHasFlag(kind: "attachments" | "openSubtasks" | "dependencies" | "described", taskId: number) {
+  return taskFlagSets()[kind].has(taskId);
+}
+
+// ══════════════ 更新日志 ══════════════
+
+export const changelog = signal<unknown[]>([]);
+
+export async function loadChangelog() {
+  try {
+    changelog.set(await request<unknown[]>("changelog.versions"));
+  } catch {
+    // 关于页日志不可用不影响主流程
+  }
+}
+

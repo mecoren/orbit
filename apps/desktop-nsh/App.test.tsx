@@ -146,9 +146,11 @@ test("switches the appearance theme from the official tab row", async () => {
     timeout: 15000,
   });
 
-  // 缩放档位行常驻当前值，强调色区未选色时显示「跟随主题」。
-  expect(app.texts()).toContain("界面缩放");
-  expect(app.texts()).toContain("100%");
+  // 字号/字重五档行常驻当前值，强调色区未选色时显示「跟随主题」。
+  expect(app.texts()).toContain("字号");
+  expect(app.texts()).toContain("标准");
+  expect(app.texts()).toContain("字重");
+  expect(app.texts()).toContain("常规");
   expect(app.texts()).toContain("强调色");
   expect(app.texts()).toContain("跟随主题");
 
@@ -377,5 +379,126 @@ test("initializes sync encryption and exports a local backup", async () => {
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("备份已生成")),
     { timeout: 30000 },
+  );
+});
+
+test("links tasks and records activity", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("label:更多操作");
+
+  const first = `关联A ${Date.now()}`;
+  const second = `关联B ${Date.now()}`;
+  for (const title of [first, second]) {
+    await app.type("label:快速添加", title);
+    await app.submit("label:快速添加");
+    await app.waitFor(`text:${title}`, { timeout: 15000 });
+  }
+
+  await app.press(`text:${first}`);
+  await app.waitFor("id:detail-title", { timeout: 15000 });
+  await app.press("text:添加关联任务");
+  await app.waitFor(`text:${second}`, { timeout: 15000 });
+  await app.press(`text:${second}`);
+  await app.waitFor("text:添加关联", { timeout: 15000 });
+  expect(app.texts()).toContain("添加关联");
+
+  await app.type("id:detail-title", " 已更新");
+  await app.submit("id:detail-title");
+  await app.waitFor("text:更新任务", { timeout: 15000 });
+  expect(app.texts()).toContain("更新任务");
+});
+
+test("renders sync conflict records from the bridge", async () => {
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "conflict.list") {
+            return JSON.stringify([
+              {
+                id: 7,
+                table_name: "todo_tasks",
+                record_uuid: "conflict-uuid",
+                record_title: "冲突任务 X",
+                decision: "lww",
+                loser_side: "cloud",
+                winner_side: "local",
+                loser_payload: "{}",
+                winner_payload: "{}",
+                loser_updated_at: 1,
+                winner_updated_at: 2,
+                resolution: "unresolved",
+                created_at: 3,
+                resolved_at: 0,
+              },
+            ]);
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("text:全部任务");
+  await app.press("text:设置");
+  await app.waitFor("text:同步冲突", { timeout: 15000 });
+  expect(app.texts()).toContain("冲突任务 X");
+});
+
+test("shows holiday badges in the calendar", async () => {
+  const now = new Date();
+  const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate(),
+  ).padStart(2, "0")}`;
+  const realRequest = OrbitCore.request.bind(OrbitCore);
+  const app = await open("./App.tsx", {
+    width: 1280,
+    height: 832,
+    modules: {
+      "orbit-native": {
+        "OrbitCore.request": async (route: string, body: string) => {
+          if (route === "holiday.list") {
+            return JSON.stringify([
+              { date: key, year: now.getFullYear(), is_holiday: true, name: "测试节" },
+            ]);
+          }
+          if (route === "holiday.meta") {
+            return JSON.stringify({
+              last_update_ms: Date.now(),
+              last_attempt_ms: Date.now(),
+              failure_count: 0,
+              auto_enabled: true,
+              next_retry_ms: 0,
+            });
+          }
+          return realRequest(route, body);
+        },
+      },
+    },
+  });
+  await app.waitFor("label:更多操作");
+  await app.press("label:更多操作");
+  await app.waitFor("text:日历");
+  await app.press("text:日历");
+  await app.waitFor("text:休", { timeout: 15000 });
+  expect(app.texts()).toContain("休");
+});
+
+test("opens the plan-today preview", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  await app.waitFor("label:更多操作");
+  const title = `规划任务 ${Date.now()}`;
+  await app.type("label:快速添加", title);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${title}`, { timeout: 15000 });
+
+  await app.press("label:更多操作");
+  await app.waitFor("text:规划今天");
+  await app.press("text:规划今天");
+  await app.waitFor("text:应用", { timeout: 15000 });
+  expect(app.texts().some((text) => text.includes("可用") || text.includes("正在计算"))).toBe(
+    true,
   );
 });
