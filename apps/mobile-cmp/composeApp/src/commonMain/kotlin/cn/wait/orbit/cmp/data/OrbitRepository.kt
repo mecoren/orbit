@@ -103,7 +103,7 @@ class OrbitRepository(
         private set
 
 
-    var data: OrbitData by mutableStateOf(load())
+    var data: OrbitData by mutableStateOf(backfillSyncKeys(load()))
 
     // 分域修订号：派生缓存键用它替代整份 data（O(1) 比较，避免 remember 深比较
     // 整个 OrbitData；且只在对应表引用变化时重算派生）。
@@ -118,6 +118,41 @@ class OrbitRepository(
         if (data.tasks !== previous.tasks) tasksRevision++
         if (data.projects !== previous.projects) projectsRevision++
         if (data.labels !== previous.labels) labelsRevision++
+    }
+
+    /**
+     * 旧库/旧备份迁移：标签、模板、筛选器补同步主键与修订日。
+     *
+     * 以 id 派生稳定 uuid（同一库重复迁移结果一致），避免跨设备合并时
+     * 空 uuid 全部撞成一个键。
+     */
+    private fun backfillSyncKeys(source: OrbitData): OrbitData {
+        var changed = false
+        val labels = source.labels.map {
+            if (it.uuid.isBlank()) {
+                changed = true
+                it.copy(uuid = "label-${it.id}", updatedAt = it.updatedAt)
+            } else {
+                it
+            }
+        }
+        val templates = source.templates.map {
+            if (it.uuid.isBlank()) {
+                changed = true
+                it.copy(uuid = "template-${it.id}")
+            } else {
+                it
+            }
+        }
+        val filters = source.savedFilters.map {
+            if (it.uuid.isBlank()) {
+                changed = true
+                it.copy(uuid = "filter-${it.id}")
+            } else {
+                it
+            }
+        }
+        return if (changed) source.copy(labels = labels, templates = templates, savedFilters = filters) else source
     }
 
     /**
@@ -1152,12 +1187,29 @@ class OrbitRepository(
     fun createLabel(title: String, hexColor: String): Long {
         var next = data.nextId
         val id = next++
-        mutate { it.copy(labels = it.labels + Label(id, title.trim(), hexColor), nextId = next) }
+        val today = todayLocal().epochDay()
+        mutate {
+            it.copy(
+                labels = it.labels + Label(
+                    id = id,
+                    title = title.trim(),
+                    hexColor = hexColor,
+                    uuid = "label-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    updatedAt = today,
+                ),
+                nextId = next,
+            )
+        }
         return id
     }
 
     fun updateLabel(id: Long, title: String, hexColor: String) {
-        mutate { d -> d.copy(labels = d.labels.map { if (it.id == id) it.copy(title = title, hexColor = hexColor) else it }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(labels = d.labels.map {
+                if (it.id == id) it.copy(title = title, hexColor = hexColor, updatedAt = today) else it
+            })
+        }
     }
 
     fun deleteLabel(id: Long) {
@@ -1174,7 +1226,17 @@ class OrbitRepository(
     fun createTemplate(template: TaskTemplate): Long {
         var next = data.nextId
         val id = next++
-        mutate { it.copy(templates = it.templates + template.copy(id = id), nextId = next) }
+        val today = todayLocal().epochDay()
+        mutate {
+            it.copy(
+                templates = it.templates + template.copy(
+                    id = id,
+                    uuid = if (template.uuid.isBlank()) "template-$id-${Clock.System.now().toEpochMilliseconds()}" else template.uuid,
+                    updatedAt = today,
+                ),
+                nextId = next,
+            )
+        }
         return id
     }
 
@@ -1183,7 +1245,12 @@ class OrbitRepository(
     }
 
     fun updateTemplate(id: Long, block: (TaskTemplate) -> TaskTemplate) {
-        mutate { d -> d.copy(templates = d.templates.map { if (it.id == id) block(it) else it }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(templates = d.templates.map {
+                if (it.id == id) block(it).copy(updatedAt = today) else it
+            })
+        }
     }
 
     fun applyTemplate(templateId: Long): Long? {
@@ -1516,9 +1583,16 @@ class OrbitRepository(
     fun createSavedFilter(name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions): Long {
         var next = data.nextId
         val id = next++
+        val today = todayLocal().epochDay()
         mutate {
             it.copy(
-                savedFilters = it.savedFilters + cn.wait.orbit.cmp.data.model.SavedFilter(id, name.trim(), conditions),
+                savedFilters = it.savedFilters + cn.wait.orbit.cmp.data.model.SavedFilter(
+                    id = id,
+                    name = name.trim(),
+                    conditions = conditions,
+                    uuid = "filter-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    updatedAt = today,
+                ),
                 nextId = next,
             )
         }
@@ -1526,9 +1600,10 @@ class OrbitRepository(
     }
 
     fun updateSavedFilter(id: Long, name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions) {
+        val today = todayLocal().epochDay()
         mutate { d ->
             d.copy(savedFilters = d.savedFilters.map {
-                if (it.id == id) it.copy(name = name.trim(), conditions = conditions) else it
+                if (it.id == id) it.copy(name = name.trim(), conditions = conditions, updatedAt = today) else it
             })
         }
     }
@@ -1596,7 +1671,7 @@ class OrbitRepository(
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
     fun importJson(text: String): Int {
-        val imported = json.decodeFromString(OrbitData.serializer(), text)
+        val imported = backfillSyncKeys(json.decodeFromString(OrbitData.serializer(), text))
         val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +
             imported.labels.map { it.id } + imported.savedFilters.map { it.id }).maxOrNull() ?: 0L
         val previous = data
@@ -1790,7 +1865,8 @@ class OrbitRepository(
      * settings 保留本机（凭据/外观不跨设备覆盖）。
      */
     /** 合并远端快照；返回本轮新增的冲突留档条数（同步历史用）。 */
-    fun mergeFromRemote(remote: OrbitData, baselineDay: Int? = null): Int {
+    fun mergeFromRemote(remoteInput: OrbitData, baselineDay: Int? = null): Int {
+        val remote = backfillSyncKeys(remoteInput)
         val now = Clock.System.now().toEpochMilliseconds()
         var next = maxOf(data.nextId, remote.nextId)
         val recorded = mutableListOf<SyncConflict>()
@@ -1880,14 +1956,48 @@ class OrbitRepository(
             title = { "#${it.taskId}→#${it.otherTaskId}" },
             encode = { json.encodeToString(TaskRelation.serializer(), it) },
         )
+        // 标签/模板/筛选器：按同步主键做 LWW 合并（此前整表替换会在远端非空时
+        // 覆盖本机新增；删除仍为本地即时删，不生成墓碑——已登记为残余）。
+        val mergedLabels = merge(
+            table = "label",
+            localList = data.labels,
+            remoteList = remote.labels,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.title },
+            encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.Label.serializer(), it) },
+        )
+        val mergedTemplates = merge(
+            table = "template",
+            localList = data.templates,
+            remoteList = remote.templates,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.name },
+            encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.TaskTemplate.serializer(), it) },
+        )
+        val mergedSavedFilters = merge(
+            table = "saved_filter",
+            localList = data.savedFilters,
+            remoteList = remote.savedFilters,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.name },
+            encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.SavedFilter.serializer(), it) },
+        )
         val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id } +
-            mergedRelations.map { it.id }).maxOrNull() ?: 0L
+            mergedRelations.map { it.id } + mergedLabels.map { it.id } +
+            mergedTemplates.map { it.id } + mergedSavedFilters.map { it.id }).maxOrNull() ?: 0L
         val previous = data
         data = data.copy(
             tasks = mergedTasks,
             projects = mergedProjects,
-            labels = if (remote.labels.isNotEmpty()) remote.labels else data.labels,
-            savedFilters = if (remote.savedFilters.isNotEmpty()) remote.savedFilters else data.savedFilters,
+            labels = mergedLabels,
+            savedFilters = mergedSavedFilters,
+            templates = mergedTemplates,
             relations = mergedRelations,
             syncConflicts = (recorded + data.syncConflicts).take(CONFLICT_LIMIT),
             nextId = maxOf(next, maxId + 1),

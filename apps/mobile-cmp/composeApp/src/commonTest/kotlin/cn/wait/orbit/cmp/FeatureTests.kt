@@ -8,6 +8,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.model.Label
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
@@ -64,6 +65,24 @@ class LunarAndHolidayTest {
         assertEquals(1, spawned.reminders.size)
         assertEquals(remindAt + 86_400_000L, spawned.reminders.first().remindAt)
         assertTrue(spawned.reminders.first().id > taskId)
+    }
+
+    @Test
+    fun syncMergeMergesLabelsByUuidInsteadOfReplacingTable() {
+        val repo = emptyRepo()
+        val localId = repo.createLabel("本机标签", "#111111")
+        val local = repo.labels.first { it.id == localId }
+        val remote = OrbitData(
+            labels = listOf(
+                local.copy(title = "远端改名", updatedAt = local.updatedAt + 1),
+                Label(id = 999, title = "远端新增", hexColor = "#222222", uuid = "remote-label-1", updatedAt = 5),
+            ),
+            nextId = 1000,
+        )
+        repo.mergeFromRemote(remote)
+        assertEquals(2, repo.labels.size)
+        assertEquals("远端改名", repo.labels.first { it.uuid == local.uuid }.title)
+        assertNotNull(repo.labels.firstOrNull { it.uuid == "remote-label-1" })
     }
 
     @Test

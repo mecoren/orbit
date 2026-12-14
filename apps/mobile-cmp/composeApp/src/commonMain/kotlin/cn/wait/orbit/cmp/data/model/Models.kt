@@ -211,6 +211,10 @@ data class Label(
     val id: Long,
     val title: String,
     val hexColor: String,
+    /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
+    val uuid: String = "",
+    /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
+    val updatedAt: Int = 0,
 )
 
 @Serializable
@@ -225,6 +229,10 @@ data class TaskTemplate(
     val subtaskTitles: List<String> = emptyList(),
     /** 备注（套用模板时预填任务描述；对齐 Flutter payload 的 notes）。 */
     val notes: String? = null,
+    /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
+    val uuid: String = "",
+    /** 最后修改日（epochDay；合并裁决用）。 */
+    val updatedAt: Int = 0,
 )
 
 @Serializable
@@ -431,6 +439,10 @@ data class SavedFilter(
     val id: Long,
     val name: String,
     val conditions: TaskFilterConditions,
+    /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
+    val uuid: String = "",
+    /** 最后修改日（epochDay；合并裁决用）。 */
+    val updatedAt: Int = 0,
 )
 
 /** 筛选条件集合（保存筛选器、任务列表筛选共用）。 */
