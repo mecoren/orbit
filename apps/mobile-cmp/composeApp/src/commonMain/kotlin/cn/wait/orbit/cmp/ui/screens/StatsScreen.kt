@@ -3,10 +3,11 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -54,6 +54,7 @@ import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
@@ -115,10 +116,7 @@ fun StatsScreen(state: OrbitAppState) {
                         Text("$year 年 · ${summary.heatmap.values.sum()} 个完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         summary.availableYears.forEach { y ->
                             OrbitChip("$y", year == y, onClick = { if (y <= today.year) year = y })
                         }

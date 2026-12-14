@@ -18,7 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -156,16 +156,16 @@ class OrbitUiSmokeTest {
         onNodeWithText("子任务").assertExists()
         capture("06-detail")
 
-        // 从详情返回今天，再左滑完成逾期任务
+        // 从详情返回今天，再右滑完成逾期任务（左滑=删除，右滑=完成/恢复）
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
         onNodeWithText("视图").performClick()
         waitForIdle()
         val overdueTitle = "回复客户邮件"
         val overdueBefore = repo.activeTasks.first { it.title == overdueTitle }
-        onNodeWithText(overdueTitle).performTouchInput { swipeLeft() }
+        onNodeWithText(overdueTitle).performTouchInput { swipeRight() }
         waitForIdle()
-        assertTrue(repo.task(overdueBefore.id)!!.done, "左滑应完成 $overdueTitle")
+        assertTrue(repo.task(overdueBefore.id)!!.done, "右滑应完成 $overdueTitle")
         mainClock.advanceTimeBy(4_000)
         waitForIdle()
 
