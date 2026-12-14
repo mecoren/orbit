@@ -100,6 +100,26 @@ pub async fn get_todo_task_detail(pool: &SqlitePool, id: i64) -> CoreResult<Todo
     })
 }
 
+/// 单任务的双向关联（出边 `task_id = ?` 与入边 `other_task_id = ?` 合并，按 id 升序）。
+///
+/// 详情抽屉两侧都展示：分页通道 `list_todo_task_relations` 只能整表拉取后在壳层
+/// 内存过滤，关系表超过一页时会静默漏行；本函数把谓词下推并命中
+/// `todo_task_relations` 两端索引，供双端详情直接使用。
+pub async fn list_task_relations(
+    pool: &SqlitePool,
+    task_id: i64,
+) -> CoreResult<Vec<TodoTaskRelation>> {
+    let rows: Vec<TodoTaskRelation> = sqlx::query_as(
+        "SELECT * FROM todo_task_relations \
+         WHERE (task_id = ? OR other_task_id = ?) AND is_deleted = 0 ORDER BY id",
+    )
+    .bind(task_id)
+    .bind(task_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 // ============================================================================
 // 任务列表投影聚合（A4，只读）
 //
@@ -1135,7 +1155,13 @@ pub async fn complete_todo_task(pool: &SqlitePool, id: i64) -> CoreResult<Comple
         None => Vec::new(),
         Some(plan) => old_reminders
             .iter()
-            .map(|r| (r.remind_at + plan.delta_ms, r.is_constant, r.constant_interval_ms))
+            .map(|r| {
+                (
+                    r.remind_at + plan.delta_ms,
+                    r.is_constant,
+                    r.constant_interval_ms,
+                )
+            })
             .collect(),
     };
     // 事务内写、提交后发的事件队列（todo_reminders 增删为本命令新增发射点）
@@ -2583,7 +2609,7 @@ mod repeat_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: chrono::Utc::now().timestamp_millis() + HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -2635,7 +2661,7 @@ mod repeat_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -2678,7 +2704,7 @@ mod repeat_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: local_midnight_days_ago(1) - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3170,7 +3196,7 @@ mod reminder_poll_tests {
                 &TodoReminderCreateInput {
                     task_id: t.id,
                     remind_at: now - HOUR,
-                    is_constant: 0, // G2：测试夹具按一次性提醒落地
+                    is_constant: 0,          // G2：测试夹具按一次性提醒落地
                     constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
                 },
             )
@@ -3230,7 +3256,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: past_window.id,
                 remind_at: now - DAY - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3241,7 +3267,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: future.id,
                 remind_at: now + HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3252,7 +3278,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: due.id,
                 remind_at: now - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3302,7 +3328,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: now - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3342,7 +3368,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: now - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3382,7 +3408,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: now - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3394,7 +3420,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: now + 2 * HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -3436,7 +3462,7 @@ mod reminder_poll_tests {
             &TodoReminderCreateInput {
                 task_id: t.id,
                 remind_at: now - HOUR,
-                is_constant: 0, // G2：测试夹具按一次性提醒落地
+                is_constant: 0,          // G2：测试夹具按一次性提醒落地
                 constant_interval_ms: 0, // 0 = 落地按默认 5 分钟
             },
         )
@@ -4482,6 +4508,24 @@ mod task_projection_tests {
             .expect("t2 应有 flags");
         assert_eq!(f2.relation_count, 1);
         assert!(flags.iter().all(|f| f.task_id != t3));
+    }
+
+    #[tokio::test]
+    async fn list_task_relations_covers_both_directions() {
+        let pool = setup_db().await;
+        let a = mk_task(&pool, "A").await;
+        let b = mk_task(&pool, "B").await;
+        let c = mk_task(&pool, "C").await;
+        link_relation(&pool, a, b, "blocks").await;
+        link_relation(&pool, c, a, "blocked_by").await;
+
+        let rows = super::list_task_relations(&pool, a).await.unwrap();
+        assert_eq!(rows.len(), 2, "出边与入边都要出现：{rows:?}");
+        assert!(rows.iter().any(|r| r.task_id == a && r.other_task_id == b));
+        assert!(rows.iter().any(|r| r.task_id == c && r.other_task_id == a));
+        // 另一端只看到自己那条，不把无关关系带出来
+        let only_b = super::list_task_relations(&pool, b).await.unwrap();
+        assert_eq!(only_b.len(), 1);
     }
 
     #[tokio::test]

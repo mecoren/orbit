@@ -838,6 +838,25 @@ fn compare_option(a: Option<i64>, b: Option<i64>) -> std::cmp::Ordering {
     }
 }
 
+/// 手动排序档下切片是否已按 `(position, id)` 有序。
+///
+/// 默认数据源（快照按 position 升序）与「过滤只 retain 保持原序」都命中，50k 列表
+/// 每次重建可跳过整表排序；插入/拖拽后乱序时返回 false 走完整排序。
+fn manual_order_sorted(tasks: &[&TaskRef], desc: bool) -> bool {
+    tasks.windows(2).all(|pair| {
+        let (a, b) = (pair[0], pair[1]);
+        let position = a
+            .position
+            .partial_cmp(&b.position)
+            .unwrap_or(std::cmp::Ordering::Equal);
+        match if desc { position.reverse() } else { position } {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Greater => false,
+            std::cmp::Ordering::Equal => a.id <= b.id,
+        }
+    })
+}
+
 /// 按全局排序档排序任务引用（id 兜底保证稳定；无值排最后再按方向翻转）。
 ///
 /// 泛型收 `TaskRef` 或 `&TaskRef`：列表/表格用引用切片排序，避免克隆。
@@ -922,8 +941,11 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
         })
         .collect();
 
-    // 全局排序档（默认手动 = position 升序，id 兜底）。
-    sort_task_refs(&mut filtered, q.sort, q.sort_desc);
+    // 全局排序档（默认手动 = position 升序，id 兜底）。手动档已有序时跳过整表排序：
+    // 快照装载与过滤 retain 都保持 position 顺序，50k 每次重建省一次 O(n log n)。
+    if !matches!(q.sort, SortKey::Manual) || !manual_order_sorted(&filtered, q.sort_desc) {
+        sort_task_refs(&mut filtered, q.sort, q.sort_desc);
+    }
 
     let mut rows = Vec::new();
     if view == QuickView::Done {
@@ -1532,6 +1554,19 @@ mod tests {
             vec![2, 1, 3],
             "降序翻转（无日期最前）"
         );
+    }
+
+    #[test]
+    fn manual_order_sorted_matches_position_and_id() {
+        let low = task(2, false, None, 1.0);
+        let high = task(1, false, None, 2.0);
+        assert!(manual_order_sorted(&[&low, &high], false));
+        assert!(!manual_order_sorted(&[&high, &low], false));
+        // 同 position 时 id 升序兜底（与 sort_task_refs 的 .then 一致）。
+        let id_four = task(4, false, None, 3.0);
+        let id_five = task(5, false, None, 3.0);
+        assert!(manual_order_sorted(&[&id_four, &id_five], false));
+        assert!(!manual_order_sorted(&[&id_five, &id_four], false));
     }
 
     #[test]

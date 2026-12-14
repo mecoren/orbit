@@ -189,13 +189,7 @@ fn properties(
     let due_value = task.due_date;
     let start_value = task.start_date;
     let priority = task.priority.clamp(0, 5);
-    let project = task.project_id.and_then(|pid| {
-        s.snapshot
-            .as_ref()?
-            .projects
-            .iter()
-            .find(|proj| proj.id == pid)
-    });
+    let project = task.project_id.and_then(|pid| s.project_of(pid));
     let project_name = project
         .map(|p| p.title.clone())
         .unwrap_or_else(|| "未分组".to_string());
@@ -909,7 +903,8 @@ fn labels_section(
             .w_full()
             .gap(2.0)
             .pt(SPACE_XS);
-        let linked: Vec<i64> = detail.labels.iter().map(|l| l.label.id).collect();
+        let linked: std::collections::HashSet<i64> =
+            detail.labels.iter().map(|l| l.label.id).collect();
         let labels = s
             .snapshot
             .as_ref()
@@ -917,12 +912,13 @@ fn labels_section(
             .unwrap_or(&[]);
         for label in labels {
             let id = label.id;
+            let title = label.title.as_str();
             let on = linked.contains(&id);
             picker = picker.child(
                 row()
                     .key(format!("detail-label-pick-{id}"))
                     .role("checkbox")
-                    .label(label.title.clone())
+                    .label(title)
                     .checked(on)
                     .w_full()
                     .h(26.0)
@@ -943,7 +939,7 @@ fn labels_section(
                             .fill(parse_hex(&label.hex_color, p.accent)),
                     )
                     .child(
-                        text(label.title.clone())
+                        text(title)
                             .font(theme::style(theme::TEXT_SMALL))
                             .color(if on { p.accent } else { p.muted })
                             .grow(1.0),
@@ -1634,7 +1630,7 @@ fn comments_section(
                         .min_w(0.0)
                         .gap(2.0)
                         .child(
-                            text(item.content.clone())
+                            text(item.content.as_str())
                                 .font(theme::style(theme::TEXT_SMALL))
                                 .color(p.ink)
                                 .wrap(),

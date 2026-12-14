@@ -264,6 +264,7 @@ fn popup_menu_layers(s: &State, p: &Palette, dark: bool) -> Vec<El> {
         &current_open,
         &open_path,
         &anchor_key,
+        p,
     );
 
     let close_open = open_path.clone();
@@ -323,6 +324,7 @@ fn menu_entries(
     current_open: &[usize],
     open_path: &std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     anchor_key: &Option<String>,
+    p: &Palette,
 ) -> Vec<rune_kit::MenuEntry> {
     entries
         .iter()
@@ -335,12 +337,20 @@ fn menu_entries(
                 let mut row = rune_kit::MenuItem::new(title.clone())
                     .key(format!("{menu_key}-item-{id}"))
                     .disabled(!item.is_enabled());
-                if let Some(icon) = menu_icon(&id, &title) {
-                    row = row.icon(icon);
-                } else {
-                    // Argus 每行恒留 16px 前置槽（`.size(px(ICON))`）：无图标条目
-                    // 也补等宽占位，避免同一菜单里标签左缘参差。
-                    row = row.lead(el().size(14.0, 14.0));
+                // 与 Argus 菜单同槽语义：勾选行的前置槽画 Check，不再叠加动作图标
+                // （库内 checked + icon 会同时画勾槽与内容图标，标签右移 24）。
+                if !item.is_checked() {
+                    if let Some(glyph) = menu_icon(&id, &title) {
+                        // 图标 16 走 lead：行内 padding 12 + 16 + gap 8，标签左缘与
+                        // Argus（10 + 16 + 10）同为 36；无图标条目补 16 等宽占位。
+                        row = row.lead(icon(glyph, 16.0).color(if menu_danger(&id) {
+                            p.danger
+                        } else {
+                            p.muted
+                        }));
+                    } else {
+                        row = row.lead(el().size(16.0, 16.0));
+                    }
                 }
                 if menu_danger(&id) {
                     row = row.danger(true);
@@ -390,6 +400,7 @@ fn menu_entries(
                     current_open,
                     open_path,
                     anchor_key,
+                    p,
                 );
                 let sub_key = {
                     let mut key = format!("{menu_key}-sub");
@@ -1886,12 +1897,13 @@ fn sidebar(s: &State, p: &Palette) -> El {
     let _ = active_filter_index;
     for filter in saved_filters {
         let id = filter.id;
-        let title = filter.name.clone();
+        let title = filter.name.as_str();
+        // 条件借用快照（F 个筛选器不再逐帧克隆条件集合）；摘要只在构造 help 时格式化。
         let conditions = s
             .snapshot
             .as_ref()
-            .and_then(|snap| snap.filter_conditions.get(&filter.id).cloned())
-            .flatten();
+            .and_then(|snap| snap.filter_conditions.get(&filter.id))
+            .and_then(Option::as_ref);
         let broken = conditions.is_none();
         let active = s
             .active_filter
@@ -1901,10 +1913,9 @@ fn sidebar(s: &State, p: &Palette) -> El {
             row()
                 .key(format!("filter-{id}"))
                 .role("button")
-                .label(title.clone())
+                .label(title)
                 .help(
                     conditions
-                        .as_ref()
                         .map(logic::saved_filter_summary)
                         .unwrap_or_else(|| "条件损坏，点击管理修复".to_string()),
                 )
@@ -1937,7 +1948,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     text(if broken {
                         format!("{title}（条件损坏）")
                     } else {
-                        title
+                        title.to_string()
                     })
                     .font(theme::style(theme::TEXT_UI))
                     .color(p.ink)
@@ -2188,12 +2199,12 @@ fn project_row(
     let id = project.id;
     let color = parse_hex(&project.hex, p.accent);
     let collapsed = project.collapsed;
-    let title = project.title.clone();
+    let title = project.title.as_str();
     let row_count = drag_ids.len();
     let mut line = row()
         .key(format!("project-{id}"))
         .role("button")
-        .label(title.clone())
+        .label(title)
         .focusable(true)
         .w_full()
         .h(PROJECT_ROW_HEIGHT)

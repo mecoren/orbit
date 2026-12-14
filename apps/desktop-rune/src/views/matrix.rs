@@ -1,6 +1,6 @@
 //! 四象限（艾森豪威尔）：紧急 = 截止 < 明天；重要 = 优先级 ≥ 3。
 
-use rune::{Color, El, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, col, el, icon, row, text};
 
 use crate::logic;
 use crate::state::State;
@@ -17,9 +17,10 @@ pub fn render(s: &State, p: &Palette) -> El {
         ("紧急不重要", true, false, p.warn),
         ("不紧急不重要", false, false, p.muted),
     ];
-    // 四象限分桶走 State 缓存（按 rows_gen + 今日边界失效）；渲染端只 take 80。
+    // 四象限分桶走 State 缓存（按 rows_gen + 今日边界失效）；格内行表虚拟化。
     let buckets = s.matrix_buckets(today_end);
     let now = logic::now_ms();
+    let palette = *p;
     let mut grid = col()
         .key("matrix-grid")
         .w_full()
@@ -33,32 +34,27 @@ pub fn render(s: &State, p: &Palette) -> El {
         for &slot in &[pair, pair + 1] {
             let (label, _urgent, _important, color) = quadrants[slot];
             let items = &buckets[slot];
-            let mut rows = col().key("matrix-rows").w_full().gap(2.0);
-            let limit = s.matrix_limits[slot];
-            for idx in items.iter().take(limit) {
-                let task = &s.task_refs[*idx];
-                rows = rows.child(matrix_row(s, p, task, now));
-            }
-            // 超过上限不再静默截断：底部「显示更多」每次 +80（Tauri 虚拟窗外的兜底）。
-            if items.len() > limit {
-                let remaining = items.len() - limit;
-                rows = rows.child(
-                    el().key(format!("matrix-more-{slot}"))
-                        .role("button")
-                        .label(format!("显示更多（剩余 {remaining} 条）"))
-                        .h(26.0)
-                        .px(SPACE_SM)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .on_press(move |s: &mut State| s.matrix_more(slot))
-                        .child(
-                            text(format!("显示更多 · 剩余 {remaining} 条"))
-                                .font(theme::style(theme::TEXT_MICRO))
-                                .color(p.accent),
-                        ),
-                );
-            }
+            let count = items.len();
+            let rows = col()
+                .key(format!("matrix-rows-{slot}"))
+                .w_full()
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    52.0,
+                    move |s: &State, i| {
+                        let buckets = s.matrix_buckets(today_end);
+                        let index = buckets[slot][i];
+                        format!("matrix-task-{}", s.task_refs[index].id).into()
+                    },
+                    move |s: &State, i| {
+                        let buckets = s.matrix_buckets(today_end);
+                        let index = buckets[slot][i];
+                        matrix_row(s, &palette, &s.task_refs[index], now)
+                    },
+                )
+                // 行表未变时跳过每格全行 key 重算（工具栏切换/滚动帧省 format）。
+                .virtual_rows_version(s.rows_gen);
             line = line.child(
                 col()
                     .key(format!("matrix-cell-{slot}"))
