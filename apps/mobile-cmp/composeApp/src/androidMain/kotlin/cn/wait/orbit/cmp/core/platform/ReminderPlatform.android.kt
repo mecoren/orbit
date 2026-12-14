@@ -204,7 +204,15 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        // 开机、应用更新、部分 OEM 快速启动：都按同一套恢复逻辑重排闹钟。
+        val action = intent.action
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != "android.intent.action.QUICKBOOT_POWERON" &&
+            action != "com.htc.intent.action.QUICKBOOT_POWERON"
+        ) {
+            return
+        }
         if (!AndroidAppContext.isInitialized()) {
             AndroidAppContext.context = context.applicationContext
         }
