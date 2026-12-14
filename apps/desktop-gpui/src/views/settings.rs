@@ -500,6 +500,8 @@ pub struct SettingsPage {
     sync_new_password: Entity<InputState>,
     /// 断开云同步的行内确认态。
     confirm_disconnect: bool,
+    /// 清除本机同步密码缓存的行内确认态（Tauri「忘记此设备的同步密码缓存」）。
+    confirm_forget_cache: bool,
     /// 本地备份列表与恢复确认。
     backups: Vec<BackupEntry>,
     backups_loaded: bool,
@@ -717,6 +719,7 @@ impl SettingsPage {
             sync_old_password,
             sync_new_password,
             confirm_disconnect: false,
+            confirm_forget_cache: false,
             crypto_version: None,
             recovery_open: false,
             recovery_password,
@@ -2610,13 +2613,19 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// 忘记会话：锁定并清空密码输入，同时删除钥匙串缓存（下次启动需重输）。
-    fn forget_sync_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.lock_sync(cx);
+    /// 清除本机记住的同步密码缓存（Tauri `sync_crypto_forget_session` 同语义：
+    /// 只删钥匙串缓存，不锁定当前会话、不清内存 Data Key；锁定态也可用）。
+    fn forget_sync_cache(&mut self, cx: &mut Context<Self>) {
         crate::keystore::clear_cached_sync_password();
-        self.sync_password
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.sync_message = Some("已清除本机会话：同步密码与内存密钥均已清空".into());
+        self.confirm_forget_cache = false;
+        self.sync_message = Some(
+            if self.sync_status.1 {
+                "已清除本机同步密码缓存（当前会话仍保持解锁）"
+            } else {
+                "已清除本机同步密码缓存，下次启动需重新输入"
+            }
+            .into(),
+        );
         cx.notify();
     }
 
@@ -8094,16 +8103,54 @@ impl SettingsPage {
                                         |this, _: &ClickEvent, _window, cx| this.lock_sync(cx),
                                     )),
                             )
-                            .child(
+                        })
+                        // Tauri「忘记此设备的同步密码缓存」与解锁态无关：
+                        // 只清钥匙串缓存，当前会话仍可继续同步。
+                        .when(self.confirm_forget_cache, |row| {
+                            row.child(
                                 widgets::button(
                                     p,
-                                    "sync-forget",
-                                    "忘记会话",
+                                    "sync-forget-cache-cancel",
+                                    "取消",
                                     ButtonKind::Ghost,
                                 )
                                 .on_click(cx.listener(
-                                    |this, _: &ClickEvent, window, cx| {
-                                        this.forget_sync_session(window, cx)
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_forget_cache = false;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                widgets::button(
+                                    p,
+                                    "sync-forget-cache-confirm",
+                                    "确认清除",
+                                    ButtonKind::Danger,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.forget_sync_cache(cx)
+                                    },
+                                )),
+                            )
+                        })
+                        .when(has_password && !self.confirm_forget_cache, |row| {
+                            row.child(
+                                widgets::button(
+                                    p,
+                                    "sync-forget-cache",
+                                    "忘记密码缓存",
+                                    ButtonKind::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.confirm_forget_cache = true;
+                                        this.sync_message = Some(
+                                            "将清除系统钥匙串缓存：下次启动需手动输入同步密码；当前会话仍保持解锁。"
+                                                .into(),
+                                        );
+                                        cx.notify();
                                     },
                                 )),
                             )
