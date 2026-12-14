@@ -267,6 +267,7 @@ struct SelectState {
 /// 焦点始终留在触发钮（Argus widgets.rs 1379 `track_focus` 同口径）：宿主
 /// 不持焦点、不抢焦点；键位由触发钮的 `on_key_down` 转给
 /// [`SelectHost::handle_key`]，保证触发钮的焦点环在展开期间不丢。
+#[derive(Default)]
 pub struct SelectHost {
     state: Option<SelectState>,
     seq: u64,
@@ -274,10 +275,7 @@ pub struct SelectHost {
 
 impl SelectHost {
     pub fn new() -> Self {
-        Self {
-            state: None,
-            seq: 0,
-        }
+        Self::default()
     }
 
     pub fn is_open(&self) -> bool {
