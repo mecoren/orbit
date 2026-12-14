@@ -625,8 +625,10 @@ jobs:
   # ────────────────────────────────────────────────────────────────────────
   rune-windows:
     name: rune windows installer
-    needs: [audit, ci]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    # 等 desktop 先建 Release：Rune 资产直接 gh release upload，不等会 404。
+    needs: [audit, ci, desktop]
+    # dry_run 也要构建（预演安装包/冒烟）；上传与清单由各步条件收紧。
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -695,6 +697,7 @@ jobs:
           test -s "${SETUP}.sig"
 
       - name: 上传 Rune 安装包与签名
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -704,10 +707,18 @@ jobs:
           SETUP="apps/desktop-rune/target/release/Orbit-Rune_${VER}_x64-setup.exe"
           gh release upload "${GITHUB_REF_NAME}" "$SETUP" "${SETUP}.sig" --clobber
 
+      - name: 上传 dry_run 安装包
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: rune-windows-dry-run
+          path: apps/desktop-rune/target/release/Orbit-Rune_*_x64-setup.exe*
+          if-no-files-found: error
+
   rune-macos:
     name: rune macos app
-    needs: [audit, ci]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    needs: [audit, ci, desktop]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: macos-latest
     timeout-minutes: 150
     permissions:
@@ -748,6 +759,7 @@ jobs:
           pnpm --filter orbit tauri signer sign "$ASSET"
           test -s "${ASSET}.sig"
       - name: 上传 macOS 包与签名
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -758,10 +770,18 @@ jobs:
           ASSET="apps/desktop-rune/target/release/Orbit-Rune_${VER}_${ARCH}.app.tar.gz"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
 
+      - name: 上传 dry_run macOS 包
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: rune-macos-dry-run
+          path: apps/desktop-rune/target/release/Orbit-Rune_*.app.tar.gz*
+          if-no-files-found: error
+
   rune-linux:
     name: rune linux appimage
-    needs: [audit, ci]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    needs: [audit, ci, desktop]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     permissions:
@@ -807,6 +827,7 @@ jobs:
           pnpm --filter orbit tauri signer sign "$ASSET"
           test -s "${ASSET}.sig"
       - name: 上传 Linux 包与签名
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -815,6 +836,14 @@ jobs:
           VER=$(node -p "require('./apps/desktop/package.json').version")
           ASSET="apps/desktop-rune/target/release/Orbit-Rune_${VER}_x86_64.AppImage"
           gh release upload "${GITHUB_REF_NAME}" "$ASSET" "${ASSET}.sig" --clobber
+
+      - name: 上传 dry_run Linux 包
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: rune-linux-dry-run
+          path: apps/desktop-rune/target/release/Orbit-Rune_*_x86_64.AppImage*
+          if-no-files-found: error
 
   publish-rune-manifest:
     name: 生成 Rune 更新清单 latest-rune.json
@@ -880,8 +909,9 @@ jobs:
   # ────────────────────────────────────────────────────────────────────────
   nsh-windows:
     name: nsh windows package
-    needs: [audit, ci]
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+    # 等 desktop 先建 Release：NSH 资产直接 gh release upload，不等会 404。
+    needs: [audit, ci, desktop]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true
     runs-on: windows-latest
     timeout-minutes: 180
     permissions:
@@ -916,6 +946,7 @@ jobs:
         run: node apps/desktop-nsh/scripts/smoke-packaged.mjs
 
       - name: 上传 NSH 产物
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -924,6 +955,14 @@ jobs:
           ZIP="apps/desktop-nsh/.nsh/out/Orbit.zip"
           test -s "$ZIP"
           gh release upload "${GITHUB_REF_NAME}" "$ZIP" --clobber
+
+      - name: 上传 dry_run NSH 产物
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: nsh-windows-dry-run
+          path: apps/desktop-nsh/.nsh/out/Orbit.zip
+          if-no-files-found: error
 
   publish-nsh-manifest:
     name: 生成 NSH 更新清单 latest-nsh.json
@@ -1148,7 +1187,7 @@ jobs:
     name: 上传 APK 与 SHA256SUMS
     # 等 GPUI 清单作业：SHA256SUMS 与 `gh release download` 必须覆盖三平台 GPUI 资产，
     # 否则 sums 会漏项（GPUI 资产由并行 job 上传）。
-    needs: [android, publish-updater-manifest, publish-gpui-manifest]
+    needs: [android, publish-updater-manifest, publish-gpui-manifest, publish-rune-manifest, publish-nsh-manifest]
     if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
     runs-on: ubuntu-latest
     permissions:
