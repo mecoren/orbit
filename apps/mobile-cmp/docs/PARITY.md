@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十一轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十二轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -129,7 +129,7 @@
 | 模板套用（P2） | ✅ | 改为预填快速添加表单（标题/备注/项目/优先级/标签/子任务/截止偏移），不再直接落库 |
 | 逾期顺延（P2） | ✅ | 落 18:00；18 点后顺延到明天 18:00（原只改日期会原地留在逾期桶） |
 
-## 二、仍存差距
+## 二、差距与平台边界（第十二轮复核 2026-12-15）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
@@ -149,15 +149,16 @@
 | 回收站手势 | ✅ | 永久保留/立即清理过期 + 行内右滑恢复/左滑彻底删除（二次确认+撤销） |
 | 图片管理 | ✅ | 快速添加来源二选一（相册/拍照，Android FileProvider）、待挂图点按移除/一键清空、附件删除二次确认 |
 
-| 同步删除墓碑（第十一轮残余） | 🟡 | 标签/模板/筛选器合并已按 uuid LWW，但删除仍是本地即时删、不生成墓碑；项目删除同理（远端可能复活）。补齐需三表加 `deletedAt` 并全链路过滤，单独立项 |
-| 每日摘要任意时分与内容 | 🟡 | 仍是 5 个整点档；通知正文固定文案，未带今日截止/逾期/完成计数，设置页无口径预览 |
-| 任务进度语义 | 🟡 | 详情进度可手动改，Flutter 为只读由子任务完成度派生 |
-| 排序档 | 🟡 | 缺「开始日期」档；截止排序不含时刻 |
-| 搜索上限 | 🟡 | 任务结果最多展示 50 条并提示细化关键词（Flutter 全量）；防止 20k 全量渲染的取舍 |
-| 热力图细节 | 🟡 | 无月份标签与点按 tooltip |
-| 诊断细节 | 🟡 | 无场景采样/RSS 峰值；开源组件无来源筛选/排序 |
-| 启动器图标角标 | ⛔ | 未接（需 LauncherApps 短cut/角标权限，非主路径） |
-| 同步/下载进度 | 🟡 | 同步无进度条与取消；应用内更新 APK 下载无进度 |
+| 同步删除墓碑（第十二轮关闭） | ✅ | 项目/标签/模板/筛选器加 `deletedAt` 软删墓碑，随整份 JSON 同步参与 LWW；同刻删除胜出、更新日编辑可复活；读路径/备份/搜索/诊断过滤；加载期 90 天过期回收（`Tombstones.prune`）；`TombstoneTest` 4 例 |
+| 每日摘要任意时分与内容（关闭） | ✅ | 任意 0–23 时 / 0–59 分滚轮 + 正文预览；正文按 core `summary_body`（今日 N 项 · 逾期 M 项 · 已完成 K 项）；独立 `todo_digest` 渠道，权限未授予不排闹钟；`DigestLogicTest` 3 例 |
+| 任务进度语义（关闭） | ✅ | 详情只读；仅子任务勾选/转独立时重算（对齐 core），新增/删除子任务不重算、完成不强制 100%；快速添加移除手动进度档 |
+| 排序档（关闭） | ✅ | 新增「开始时间」档；截止/开始按日+分钟复合键（含时刻）；方向只翻主键、空值恒沉底、同值回 created 降序；priority/created 默认降序（baseSortDir）；`ResidualParityTest` |
+| 搜索上限（关闭） | ✅ | 对齐 Flutter `globalSearch` 每类 20 条（任务 updatedAt 倒序/项目 sortOrder/评论 createdAt 倒序），结果改只读行 + Lazy 虚拟化（比 Flutter 全构建更省） |
+| 热力图细节（关闭） | ✅ | 当前年滚动 365 天窗口、月份标签/周一三五标签/年份列、点选描边 + 「YYYY-MM-DD: N 个完成」、固定四档色阶（22/45/68/90%） |
+| 诊断细节（关闭） | ✅ | 进程 PSS/JVM 堆峰值（进入页与刷新采样）+ 七档场景标签 + 软删墓碑计数；JSON 体积口径显式标注 |
+| 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
+| 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
+| Miuix 原语 | 🟡 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / SnackbarHost 仍为自绘同风格件（视觉与 Flutter 规格一致；迁移需逐张截图回归，登记后续） |
 | ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
@@ -191,7 +192,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 200/200（连跑两遍）
+./gradlew :composeApp:desktopTest        # 210/210（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,826,907 B，含小组件/磁贴）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,504,495 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
@@ -211,15 +212,15 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 200/200，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 210/210，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十一轮按新一轮三路审计（功能 1×P0/10×P1、UI 5×P0、性能 4×P1）落地——修掉
-> **应用内更新装错包**与**持续提醒只响一次**两个 P0，关闭提醒生命周期、备份凭据泄露、
-> 发版竞态/门禁、同步实体合并、看板表格多选、平板导航轨与五组 UI 几何差距。
-> 终验 **200 例 ×2** 全绿、Debug/Release APK 可构建、五门禁 0。剩余为**平台边界**
-> （iOS 文件选择/提醒/备份/生物识别/WidgetKit，桌面/iOS 生物识别）与已逐条登记的
-> 残余 P2（删除墓碑、摘要任意时分、进度派生、开始日期排序、搜索 50 上限、热力图月份
-> 标签、诊断采样、开源组件筛选、启动器角标、同步进度/取消、APK 下载进度）。
+> 结论：第十二轮按 Flutter/core 参照**清零第十一轮登记的残余 P2**——删除墓碑（四表软删
+> + LWW + 90 天回收）、每日摘要任意时分与计数正文、进度只读派生语义、开始时间排序与
+> 截止含时刻、搜索每类 20 条（对齐 core 默认 limit）、热力图滚动年窗口/月份标签/点选信息、
+> 诊断峰值与场景标签、启动器角标（Android）、同步与 APK 下载进度/取消；列表/统计接入
+> Miuix 原生 `PullToRefresh`。终验 **210 例 ×2** 全绿、Debug/Release 可构建、五门禁 0。
+> 剩余为**平台边界**（iOS 文件选择/提醒/备份/生物识别/WidgetKit，桌面/iOS 生物识别与角标）
+> 与 Miuix Card/SmallTitle/SnackbarHost 三个自绘同风格原语（迁移需逐张截图回归，登记后续）。
