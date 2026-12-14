@@ -1072,6 +1072,8 @@ fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEn
             .grow(1.0)
             .min_h(0.0)
             .gap(0.0)
+            // virtual_rows 要求同一元素带 growth（与表格视图同口径）。
+            .growth(rune::GrowthSpec::default())
             .virtual_rows(
                 count,
                 30.0,
@@ -1216,7 +1218,9 @@ fn mini_month(
     }
     col()
         .key(format!("mini-month-{year}-{month}"))
-        .w_full()
+        // 一行三张迷你月：按比例分宽（w_full 会各占满行宽、把后两月挤出可视区）。
+        .grow(1.0)
+        .min_w(0.0)
         .gap(SPACE_XS)
         .padding(SPACE_SM)
         .radius(RADIUS_CARD)
