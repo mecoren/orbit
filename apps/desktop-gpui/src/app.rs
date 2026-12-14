@@ -804,8 +804,12 @@ pub struct OrbitApp {
     confirm_was_open: bool,
     /// 确认弹层打开时刻（危险操作冷静期倒计时起点）。
     confirm_started: std::time::Instant,
+    /// 确认弹层正文滚动句柄（打开时重置；长删除清单带滚动条）。
+    confirm_scroll: ScrollHandle,
     /// 快捷键帮助面板（`?` 呼出）。
     help_open: bool,
+    /// 帮助面板正文滚动句柄（打开时重置；条目多时带滚动条）。
+    help_scroll: ScrollHandle,
     /// 帮助面板正在播 167ms 退场。
     help_leaving: bool,
     /// 评论弹层正在播 167ms 退场。
@@ -1418,7 +1422,9 @@ impl OrbitApp {
             overlay_focus,
             confirm_was_open: false,
             confirm_started: std::time::Instant::now(),
+            confirm_scroll: ScrollHandle::new(),
             help_open: false,
+            help_scroll: ScrollHandle::new(),
             help_leaving: false,
             comment_leaving: false,
             edit_project_leaving: false,
@@ -4093,6 +4099,7 @@ impl Render for OrbitApp {
             self.confirm_was_open = self.confirm.is_some();
             if self.confirm.is_some() {
                 self.confirm_started = std::time::Instant::now();
+                self.confirm_scroll = ScrollHandle::new();
                 self.confirm_presence.open();
                 // P0-4：记录打开前的焦点，关闭后归还触发钮/行。
                 self.confirm_return_focus = window.focused(cx);
@@ -4752,6 +4759,7 @@ impl Render for OrbitApp {
                         this.close_help(cx);
                     } else {
                         this.help_open = true;
+                        this.help_scroll = ScrollHandle::new();
                         this.help_presence.open();
                         // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
                         // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。

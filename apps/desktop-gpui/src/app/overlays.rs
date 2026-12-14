@@ -216,6 +216,10 @@ impl OrbitApp {
             .flex_col()
             .gap(px(SPACE_LG))
             .min_h_0()
+            // Argus dialogs/frame.rs 514-570：正文可滚时右侧让出 10px 滚动槽，
+            // 由卡面叠加共享自绘滚动条，用户才知道还能继续滚。
+            .pr(px(crate::ui::scrollbar::SIZE))
+            .track_scroll(&self.help_scroll)
             .overflow_y_scroll();
         for (title, entries) in logic::SHORTCUT_GROUPS {
             let mut group = div().flex().flex_col().gap(px(2.)).child(
@@ -244,7 +248,11 @@ impl OrbitApp {
             }
             body = body.child(group);
         }
-        card = card.child(body);
+        card = card.child(body).child(crate::ui::scrollbar::scrollbar(
+            "help-scrollbar",
+            &self.help_scroll,
+            p.dark,
+        ));
 
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_help(cx));
         div()
@@ -506,6 +514,8 @@ impl OrbitApp {
                             .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.muted)
                             .max_h(px(body_max))
+                            .pr(px(crate::ui::scrollbar::SIZE))
+                            .track_scroll(&self.confirm_scroll)
                             .overflow_y_scroll()
                             .child(message),
                     ),
@@ -549,7 +559,13 @@ impl OrbitApp {
                                 this.close_confirm(cx);
                             })),
                     ),
-            );
+            )
+            // 长正文（批量删除清单等）可滚时叠加共享滚动条，槽位已由正文右侧让出。
+            .child(crate::ui::scrollbar::scrollbar(
+                "confirm-scrollbar",
+                &self.confirm_scroll,
+                p.dark,
+            ));
         // 入/退场按 Argus `dialogs/presence.rs`：96%→100% 落位（250ms，settle 曲线），
         // 淡入在前 83ms 完成；退场 167ms 回缩到 96%，淡出在前 100ms 完成。
         // vendor 的 live transform 让阴影/底/内容整体缩放，且不改变布局。
