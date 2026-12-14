@@ -92,7 +92,11 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
     }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
-    var viewMode by remember(spec) { mutableStateOf(spec.viewMode) }
+    var viewMode by remember(spec) {
+        mutableStateOf(
+            spec.projectId?.let { state.repo.projectViewMode(it) } ?: spec.viewMode,
+        )
+    }
     var boardGroup by remember { mutableStateOf(BoardGroupBy.STATUS) }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
@@ -127,7 +131,12 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                         showListMenu(
                             state, overlay, spec, options, { options = it },
                             viewMode = viewMode,
-                            onViewMode = { viewMode = it },
+                            onViewMode = {
+                                viewMode = it
+                                spec.projectId?.let { projectId ->
+                                    state.repo.setProjectViewMode(projectId, it)
+                                }
+                            },
                             boardGroup = boardGroup,
                             onBoardGroup = { boardGroup = it },
                             onSelectMode = {

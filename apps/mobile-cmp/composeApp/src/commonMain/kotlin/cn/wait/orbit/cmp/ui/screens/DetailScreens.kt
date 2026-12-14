@@ -656,15 +656,24 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
     var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#3B82F6") }
     var parentId by remember(existing) { mutableStateOf(existing?.parentId) }
     var reviewDays by remember(existing) { mutableStateOf(existing?.reviewIntervalDays) }
+    var viewMode by remember(existing) {
+        mutableStateOf(projectId?.let { state.repo.projectViewMode(it) })
+    }
 
     fun save() {
         if (name.isBlank()) return
         if (existing == null) {
             val id = state.repo.createProject(name, colorHex, parentId)
             if (reviewDays != null) state.repo.updateProject(id) { it.copy(reviewIntervalDays = reviewDays) }
+            viewMode?.let { state.repo.setProjectViewMode(id, it) }
         } else {
             state.repo.updateProject(existing.id) {
                 it.copy(title = name.trim(), hexColor = colorHex, parentId = parentId, reviewIntervalDays = reviewDays)
+            }
+            if (viewMode == null) {
+                state.repo.clearProjectViewMode(existing.id)
+            } else {
+                state.repo.setProjectViewMode(existing.id, viewMode!!)
             }
         }
         state.back()
@@ -717,6 +726,24 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(null to "关闭", 7 to "每周", 14 to "每两周", 30 to "每月").forEach { (days, label) ->
                             OrbitChip(label, reviewDays == days, onClick = { reviewDays = days })
+                        }
+                    }
+                }
+            }
+            item(key = "view") {
+                OrbitCardBox {
+                    Text("默认视图", color = colors.secondaryText, fontSize = 12.sp)
+                    Text(
+                        "打开该清单时使用的视图档；未选则跟随全局默认。",
+                        color = colors.deactivatedText,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cn.wait.orbit.cmp.data.model.TaskViewMode.entries.forEach { mode ->
+                            OrbitChip(mode.label, viewMode == mode, onClick = {
+                                viewMode = if (viewMode == mode) null else mode
+                            })
                         }
                     }
                 }
