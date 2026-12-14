@@ -1798,8 +1798,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
     let mut projects = col().key("sidebar-projects").w_full().gap(2.0).pt(SPACE_MD);
     projects = projects.child(widgets::nav_section::<State>(p, "项目", None));
     if let Some(snap) = &s.snapshot {
-        let rows = project_tree(snap, &s.collapsed_projects, false);
-        let drag_ids: std::rc::Rc<Vec<i64>> = std::rc::Rc::new(rows.iter().map(|r| r.id).collect());
+        let (rows, drag_ids) = project_tree_cached(s, snap, false);
         // 选中条统一绘制在项目区（与视图区同款 3×16 弹簧条）；归档行仍行内画。
         let active_project_index = rows
             .iter()
@@ -1818,7 +1817,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
             project_row_plain(p, "未分组", p.faint, snap.ungrouped_undone, active),
             active,
         ));
-        let archived = project_tree(snap, &s.collapsed_projects, true);
+        let (archived, archived_drag_ids) = project_tree_cached(s, snap, true);
         if !archived.is_empty() {
             projects = projects.child(
                 text("已归档")
@@ -1828,8 +1827,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     .pt(SPACE_MD)
                     .pb(SPACE_XS),
             );
-            let drag_ids: std::rc::Rc<Vec<i64>> =
-                std::rc::Rc::new(archived.iter().map(|r| r.id).collect());
+            let drag_ids = archived_drag_ids;
             for (index, row) in archived.iter().enumerate() {
                 let active = s.project_filter == Some(Some(row.id));
                 projects = projects.child(project_row(p, row, active, index, drag_ids.clone()));
@@ -2017,6 +2015,59 @@ struct SidebarProject {
     has_children: bool,
     archived: bool,
     collapsed: bool,
+}
+
+struct ProjectTreeEntry {
+    snapshot_gen: u64,
+    collapsed_hash: u64,
+    rows: std::rc::Rc<Vec<SidebarProject>>,
+    drag_ids: std::rc::Rc<Vec<i64>>,
+}
+
+thread_local! {
+    /// 侧栏项目树缓存：`[活动, 已归档]` 两个槽，按快照代次 + 折叠集指纹失效。
+    // bounded-by-lifecycle: 固定两槽，键变化即整体替换。
+    static PROJECT_TREE_CACHE: std::cell::RefCell<[Option<ProjectTreeEntry>; 2]> =
+        const { std::cell::RefCell::new([None, None]) };
+}
+
+/// 折叠集指纹（集合很小；排序后混入，避免依赖 HashSet 迭代顺序）。
+fn collapsed_hash(collapsed: &std::collections::HashSet<i64>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut ids: Vec<i64> = collapsed.iter().copied().collect();
+    ids.sort_unstable();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ids.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 带缓存的 `project_tree`：同一（快照代次, 折叠集）内复用树与拖拽 id 表，
+/// 侧栏逐帧重绘不再重建两级 HashMap、也不再复制项目标题/颜色。
+fn project_tree_cached(
+    s: &State,
+    snap: &crate::service::Snapshot,
+    archived: bool,
+) -> (std::rc::Rc<Vec<SidebarProject>>, std::rc::Rc<Vec<i64>>) {
+    let slot = archived as usize;
+    let key = collapsed_hash(&s.collapsed_projects);
+    PROJECT_TREE_CACHE.with(|cache| {
+        if let Some(entry) = &cache.borrow()[slot]
+            && entry.snapshot_gen == s.snapshot_gen
+            && entry.collapsed_hash == key
+        {
+            return (entry.rows.clone(), entry.drag_ids.clone());
+        }
+        let rows = std::rc::Rc::new(project_tree(snap, &s.collapsed_projects, archived));
+        let drag_ids: std::rc::Rc<Vec<i64>> =
+            std::rc::Rc::new(rows.iter().map(|row| row.id).collect());
+        cache.borrow_mut()[slot] = Some(ProjectTreeEntry {
+            snapshot_gen: s.snapshot_gen,
+            collapsed_hash: key,
+            rows: rows.clone(),
+            drag_ids: drag_ids.clone(),
+        });
+        (rows, drag_ids)
+    })
 }
 
 /// 项目树拍平（按 parent_uuid 建层级；折叠节点的后代不输出）。

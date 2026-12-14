@@ -102,7 +102,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             p.control
         }));
     }
-    let current = s.weekly_review_current();
+    let current = s.weekly_review_current(Some(80));
     let mut list = col().key("weekly-list").w_full().gap(0.0);
     if current.is_empty() {
         list = list.child(
@@ -116,7 +116,7 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             .py(SPACE_LG),
         );
     }
-    for (id, title_text) in current.iter().take(80) {
+    for (id, title_text) in current.iter() {
         let task_id = *id;
         let mut line = row()
             .key(format!("weekly-row-{task_id}"))

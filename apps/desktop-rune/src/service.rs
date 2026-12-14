@@ -129,6 +129,12 @@ pub struct DetailData {
     pub detail: Option<orbit_core::api::todo_api::TodoTaskDetail>,
     pub attachments: Vec<orbit_core::api::asset_api::TaskAttachmentView>,
     pub activity: Vec<orbit_core::api::activity_log_api::ActivityLogRow>,
+    /// 活动流摘要（与 `activity` 同序；装载时一次解析 detail JSON，渲染期不再逐行重算）。
+    pub activity_summaries: Vec<Option<String>>,
+    /// 子任务树拍平（`(subtasks 下标, 缩进深度)`；装载时一次 DFS）。
+    pub subtask_rows: Vec<(usize, usize)>,
+    /// 子任务完成数（装载时一次计数）。
+    pub subtask_done: usize,
     /// 关联任务（双向：本任务是 task_id 或 other_task_id）。
     pub relations: Vec<orbit_core::models::business::TodoTaskRelation>,
 }
@@ -1116,11 +1122,23 @@ pub async fn load_detail_with_activity(
         .into_iter()
         .filter(|row| row.task_id == task_id || row.other_task_id == task_id)
         .collect();
+    let activity = activity.unwrap_or_default();
+    // 活动摘要 / 子任务树都在装载时一次算好（渲染期只读，避免逐帧 JSON parse 与 DFS）。
+    let activity_summaries = activity
+        .iter()
+        .map(|row| crate::logic::activity_changes(&row.detail))
+        .collect();
+    let detail = detail.map_err(|e| e.to_string())?;
+    let subtask_rows = crate::logic::flatten_subtask_indices(&detail.subtasks);
+    let subtask_done = detail.subtasks.iter().filter(|item| item.done != 0).count();
     Ok(DetailData {
         task_id,
-        detail: Some(detail.map_err(|e| e.to_string())?),
+        detail: Some(detail),
         attachments: attachments.map_err(|e| e.to_string())?,
-        activity: activity.unwrap_or_default(),
+        activity,
+        activity_summaries,
+        subtask_rows,
+        subtask_done,
         relations,
     })
 }

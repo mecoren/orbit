@@ -489,7 +489,10 @@ pub struct WeeklyReviewBuckets {
 
 const REVIEW_STALL_DAYS: i64 = 7;
 
-pub fn collect_weekly_review(tasks: &[TodoTaskListItem], now_ms: i64) -> WeeklyReviewBuckets {
+pub fn collect_weekly_review<'a>(
+    tasks: impl IntoIterator<Item = &'a TodoTaskListItem>,
+    now_ms: i64,
+) -> WeeklyReviewBuckets {
     let today = day_start(now_ms);
     let stall_cutoff = now_ms - REVIEW_STALL_DAYS * 86_400_000;
     let mut buckets = WeeklyReviewBuckets::default();
@@ -1155,6 +1158,71 @@ pub fn weekday_counts<I: IntoIterator<Item = i64>>(done_at_ms: I) -> [i64; 7] {
         counts[weekday.min(6)] += 1;
     }
     counts
+}
+
+/// 热力图 count → 色阶档（0 = 空；1–4 = 强调色 alpha 22/45/68/90%）。
+///
+/// 与 Tauri `heatmap.ts::heatLevel` / GPUI 同源：`effectiveMax` 至少 4，
+/// 少量完成映射到浅色档，避免单条完成直接吃最深色。
+pub fn heat_level(value: i64, max_value: i64) -> u8 {
+    if value <= 0 || max_value <= 0 {
+        return 0;
+    }
+    let effective_max = max_value.max(4);
+    let ratio = value as f64 / effective_max as f64;
+    if ratio <= 0.25 {
+        1
+    } else if ratio <= 0.5 {
+        2
+    } else if ratio <= 0.75 {
+        3
+    } else {
+        4
+    }
+}
+
+/// 子任务树 DFS 拍平（返回 `(subtasks 下标, 缩进深度)`；父 uuid 缺失/悬空
+/// 按顶层，环兜底深度上限 64）。返回下标而非复制行，供详情装载时一次计算。
+pub fn flatten_subtask_indices(
+    items: &[orbit_core::models::business::TodoSubtask],
+) -> Vec<(usize, usize)> {
+    use std::collections::{HashMap, HashSet};
+    let known: HashSet<&str> = items.iter().map(|item| item.uuid.as_str()).collect();
+    let mut children: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        let parent = item
+            .parent_uuid
+            .as_deref()
+            .filter(|parent| known.contains(parent))
+            .unwrap_or("");
+        children.entry(parent).or_default().push(index);
+    }
+    fn walk(
+        items: &[orbit_core::models::business::TodoSubtask],
+        map: &HashMap<&str, Vec<usize>>,
+        key: &str,
+        depth: usize,
+        out: &mut Vec<(usize, usize)>,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        if let Some(list) = map.get(key) {
+            for &index in list {
+                out.push((index, depth));
+                walk(items, map, items[index].uuid.as_str(), depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(items, &children, "", 0, &mut out);
+    out
+}
+
+/// spinner 重绘节流：距上次重绘不足 1/60s 时只续 poll、不重提交视图
+/// （高刷屏 160Hz 下加载/同步期不再整壳每帧重绘）。
+pub fn spinner_frame_due(last_s: f64, now_s: f64) -> bool {
+    now_s - last_s >= 1.0 / 60.0
 }
 
 /// 命令面板「最近任务」：过滤软删 / 空标题，按 `updated_at` 降序取前 N
@@ -3043,5 +3111,32 @@ mod r9_logic_tests {
         let long = r#"{"changes":[{"field":"description","from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","to":null}]}"#;
         let summary = activity_changes(long).expect("long");
         assert_eq!(summary, "描述 aaaaaaaaaaaaaaaaaa…→空");
+    }
+
+    /// 热力图色阶：effectiveMax 至少 4，四档边界与 Tauri `heatLevel` 一致。
+    #[test]
+    fn heat_level_quantizes_with_floor_at_four() {
+        assert_eq!(heat_level(0, 10), 0);
+        assert_eq!(heat_level(1, 0), 0);
+        // 少量完成（max=1..4）映射到浅档。
+        assert_eq!(heat_level(1, 1), 1);
+        assert_eq!(heat_level(2, 2), 2);
+        // effectiveMax = max(max, 4) 后按 25/50/75% 分档。
+        assert_eq!(heat_level(1, 8), 1);
+        assert_eq!(heat_level(2, 8), 1);
+        assert_eq!(heat_level(3, 8), 2);
+        assert_eq!(heat_level(4, 8), 2);
+        assert_eq!(heat_level(5, 8), 3);
+        assert_eq!(heat_level(6, 8), 3);
+        assert_eq!(heat_level(7, 8), 4);
+        assert_eq!(heat_level(8, 8), 4);
+    }
+
+    /// spinner 节流：60Hz 栅格内不重提交（高刷屏省重绘），跨栅格才重绘。
+    #[test]
+    fn spinner_frame_due_quantizes_to_60hz() {
+        assert!(!spinner_frame_due(10.0, 10.010));
+        assert!(spinner_frame_due(10.0, 10.0167));
+        assert!(spinner_frame_due(0.0, 0.1));
     }
 }

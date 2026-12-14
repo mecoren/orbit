@@ -749,6 +749,8 @@ pub struct State {
     pub keyword_pending: Option<std::time::Instant>,
     /// 单调动画秒（spinner 等连续动画的相位源；poll 每帧更新）。
     pub anim_t: f64,
+    /// spinner 上次重绘时刻（60Hz 节流；`logic::spinner_frame_due`）。
+    pub spinner_tick_at: f64,
     /// 图标一次性 hover 动效（控件键 → 播放起点；空 = 零动画开销）。
     // bounded: 512 条上限，超出清空（与 Argus `IconMotions` 同策略）
     pub icon_plays: std::collections::HashMap<String, crate::icon_motion::IconPlay>,
@@ -921,6 +923,8 @@ pub struct State {
     pub relation_input: TextEdit,
     /// 活动流当前条数上限（「加载更多」每次 +30）。
     pub detail_activity_limit: i64,
+    /// 评论当前渲染上限（详情逐帧路径不全量构建；「显示更多」每次 +30）。
+    pub detail_comment_limit: usize,
     /// 设置页数据与表单（同步/备份/安全/日历/通知）。
     pub settings_data: Option<service::SettingsData>,
     pub settings_loading: bool,
@@ -1083,8 +1087,10 @@ pub struct State {
     /// `?` 快捷键手册弹层。
     pub shortcut_help_open: bool,
     pub palette_query: TextEdit,
-    /// 命令面板「最近任务」（打开面板时按 updated_at 降序重建，最多 5 条）。
+    /// 命令面板「最近任务」（按 `snapshot_gen` 缓存，最多 5 条；快照未变不重排 50k）。
     pub palette_recent: Vec<(i64, String)>,
+    /// `palette_recent` 对应的快照代次。
+    pub palette_recent_gen: u64,
     pub palette_selected: usize,
     /// 应用内浮层菜单请求（`App::in_window_popup_menus` 路由后由根视图渲染）。
     pub popup: Option<rune::PopupMenuRequest>,
@@ -1202,6 +1208,7 @@ impl Default for State {
             search_pending: None,
             keyword_pending: None,
             anim_t: 0.0,
+            spinner_tick_at: 0.0,
             icon_plays: std::collections::HashMap::new(),
             viewport_h: 832.0,
             viewport_w: 1280.0,
@@ -1330,6 +1337,7 @@ impl Default for State {
             repeat_end_input: TextEdit::new(""),
             relation_input: TextEdit::new(""),
             detail_activity_limit: 30,
+            detail_comment_limit: 30,
             settings_data: None,
             settings_loading: false,
             cloud_orphans: None,
@@ -1451,6 +1459,7 @@ impl Default for State {
             shortcut_help_open: false,
             palette_query: TextEdit::new(""),
             palette_recent: Vec::new(),
+            palette_recent_gen: 0,
             palette_selected: 0,
             popup: None,
             trash: Vec::new(),
@@ -1792,6 +1801,8 @@ impl State {
         }
         self.rows = logic::apply_collapsed(rows, &self.collapsed);
         self.rows_gen = self.rows_gen.wrapping_add(1);
+        // 矩阵「显示更多」按数据代次复位：避免多次追加后单象限上限无界增长。
+        self.matrix_limits = [80; 4];
         self.visible_tasks = 0;
         self.visible_done = 0;
         for row in &self.rows {
@@ -3665,13 +3676,12 @@ impl State {
             return;
         };
         let scope = self.project_scope_of(project_id);
-        let tasks: Vec<orbit_core::models::business::TodoTaskListItem> = snapshot
+        // 只传作用域内任务的引用，避免先把项目全部任务（可达 50k）深拷贝一份。
+        let tasks = snapshot
             .tasks
             .iter()
-            .filter(|task| task.project_id.is_some_and(|id| scope.contains(&id)))
-            .cloned()
-            .collect();
-        let buckets = logic::collect_weekly_review(&tasks, logic::now_ms());
+            .filter(|task| task.project_id.is_some_and(|id| scope.contains(&id)));
+        let buckets = logic::collect_weekly_review(tasks, logic::now_ms());
         self.weekly_review = WeeklyReviewState {
             open: true,
             step: 0,
@@ -3730,17 +3740,23 @@ impl State {
     }
 
     /// 当前步骤下未处置的行（向导一次只处理未处置项）。
-    pub fn weekly_review_current(&self) -> Vec<(i64, String)> {
+    ///
+    /// `limit` 限制克隆行数：向导渲染只显示前 80 行，不必把整桶标题全部复制；
+    /// 批量处置传 `None` 取全量 id。
+    pub fn weekly_review_current(&self, limit: Option<usize>) -> Vec<(i64, String)> {
         let buckets = &self.weekly_review.buckets;
         let list = match self.weekly_review.step {
             0 => &buckets.overdue,
             1 => &buckets.undated,
             _ => &buckets.stalled,
         };
-        list.iter()
-            .filter(|(id, _)| !self.weekly_review.handled.contains(id))
-            .cloned()
-            .collect()
+        let rows = list
+            .iter()
+            .filter(|(id, _)| !self.weekly_review.handled.contains(id));
+        match limit {
+            Some(limit) => rows.take(limit).cloned().collect(),
+            None => rows.cloned().collect(),
+        }
     }
 
     fn weekly_review_preset_due(preset: u8) -> i64 {
@@ -3767,7 +3783,7 @@ impl State {
 
     pub fn weekly_review_bulk(&mut self, preset: u8) {
         let ids: Vec<i64> = self
-            .weekly_review_current()
+            .weekly_review_current(None)
             .into_iter()
             .map(|(id, _)| id)
             .collect();
@@ -4894,6 +4910,7 @@ impl State {
         self.detail_repeat_open = false;
         self.relation_input = TextEdit::new("");
         self.detail_activity_limit = 30;
+        self.detail_comment_limit = 30;
         self.selected = Some(id);
         self.detail_open = true;
         self.desc_hover_since = None;
@@ -9855,11 +9872,15 @@ impl State {
         self.palette_open = true;
         self.palette_query = TextEdit::new("");
         self.palette_selected = 0;
-        self.palette_recent = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| logic::recent_tasks(&snapshot.tasks, 5))
-            .unwrap_or_default();
+        // 最近任务按快照代次缓存：同一快照内反复打开不再对 50k 全量排序。
+        if self.palette_recent_gen != self.snapshot_gen {
+            self.palette_recent = self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| logic::recent_tasks(&snapshot.tasks, 5))
+                .unwrap_or_default();
+            self.palette_recent_gen = self.snapshot_gen;
+        }
         tx.focus("palette-input", false);
         tx.request_poll();
     }
@@ -10460,10 +10481,13 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
             tx.request_poll();
         }
     }
-    // 加载期连续动画（环形 spinner）：每帧重提交。
+    // 加载期连续动画（环形 spinner）：按 60Hz 重绘（高刷屏省 2/3 重绘），仍每帧续 poll。
     if s.detail_loading || s.settings_loading || s.plan_day.loading || s.csv_import.busy {
+        if logic::spinner_frame_due(s.spinner_tick_at, t) {
+            s.spinner_tick_at = t;
+            changed = true;
+        }
         tx.request_poll();
-        changed = true;
     }
     // 列表关键字防抖：输入停顿 120ms 后才重建行表。
     if s.keyword_pending

@@ -325,39 +325,63 @@ fn push_buffer(buffer: &mut String, style: InlineStyle, spans: &mut Vec<MdSpan>)
     });
 }
 
+// 最近一次 Markdown 解析缓存（单条目，键 = 输入文本）。
+// 详情展示态与描述悬浮预览渲染同一段文本；此前两者每帧各自 `parse_markdown`，
+// 这里共享一次解析结果（输入变化即整体替换）。
+// bounded-by-lifecycle: 单条目，输入变化即整体替换。
+thread_local! {
+    static MD_CACHE: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<Block>>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn cached_parse(input: &str) -> std::rc::Rc<Vec<Block>> {
+    if let Some(blocks) = MD_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(text, _)| text == input)
+            .map(|(_, blocks)| blocks.clone())
+    }) {
+        return blocks;
+    }
+    let blocks = std::rc::Rc::new(parse_markdown(input));
+    MD_CACHE.with(|cache| *cache.borrow_mut() = Some((input.to_string(), blocks.clone())));
+    blocks
+}
+
 /// 渲染 Markdown 为 Rune 元素（详情描述只读态）。
 pub fn render(input: &str, p: &Palette, base_size: f32) -> El {
-    let blocks = parse_markdown(input);
+    let blocks = cached_parse(input);
     let mut column = col().key("detail-markdown").w_full().gap(SPACE_XS);
-    for block in blocks {
+    for block in blocks.iter() {
         let child = match block {
             Block::Heading(level, spans) => {
-                let size = match level {
+                let size = match *level {
                     1 => base_size + 6.0,
                     2 => base_size + 4.0,
                     3 => base_size + 2.0,
                     4 => base_size + 1.0,
                     _ => base_size,
                 };
-                styled_line(&spans, p, size, WEIGHT_SEMIBOLD, p.ink)
+                styled_line(spans, p, size, WEIGHT_SEMIBOLD, p.ink)
             }
-            Block::Paragraph(spans) => styled_line(&spans, p, base_size, WEIGHT_NORMAL, p.ink),
+            Block::Paragraph(spans) => styled_line(spans, p, base_size, WEIGHT_NORMAL, p.ink),
             Block::ListItem {
                 ordered,
                 checked,
                 marker,
                 spans,
             } => {
-                let marker = if ordered {
-                    marker
+                let marker = if *ordered {
+                    marker.clone()
                 } else if checked.is_some() {
                     String::new()
                 } else {
-                    marker
+                    marker.clone()
                 };
                 let mut line = row().w_full().gap(SPACE_SM).items_start();
                 if let Some(done) = checked {
-                    line = line.child(md_checkbox(p, done));
+                    line = line.child(md_checkbox(p, *done));
                 } else {
                     line = line.child(
                         el().w(16.0).child(
@@ -368,7 +392,7 @@ pub fn render(input: &str, p: &Palette, base_size: f32) -> El {
                     );
                 }
                 line.child(el().grow(1.0).min_w(0.0).child(styled_line(
-                    &spans,
+                    spans,
                     p,
                     base_size,
                     WEIGHT_NORMAL,
@@ -380,7 +404,7 @@ pub fn render(input: &str, p: &Palette, base_size: f32) -> El {
                 .border_sides([0.0, 0.0, 0.0, 2.0], p.accent)
                 .pl(SPACE_MD)
                 .py(SPACE_XXS)
-                .child(styled_line(&spans, p, base_size, WEIGHT_NORMAL, p.muted)),
+                .child(styled_line(spans, p, base_size, WEIGHT_NORMAL, p.muted)),
             Block::Code(code) => {
                 let len = code.len();
                 col()
@@ -390,7 +414,7 @@ pub fn render(input: &str, p: &Palette, base_size: f32) -> El {
                     .fill(p.control)
                     .padding(SPACE_SM)
                     .child(
-                        text(code)
+                        text(code.clone())
                             .font(
                                 TextStyle::new(base_size - 1.0, WEIGHT_NORMAL).lh(base_size * 1.4),
                             )
