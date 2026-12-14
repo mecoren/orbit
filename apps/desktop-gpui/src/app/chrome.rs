@@ -271,10 +271,7 @@ impl OrbitApp {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            .child(
-                actions
-                    .on_prepaint(move |bounds, _window, _cx| actions_slot.set(Some(bounds))),
-            )
+            .child(actions.on_prepaint(move |bounds, _window, _cx| actions_slot.set(Some(bounds))))
             .child(widgets::v_divider(&p))
             .child(shell::caption_buttons(
                 &p,

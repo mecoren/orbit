@@ -440,10 +440,7 @@ pub fn submenu_placement(
     let y = (top - 5.)
         .min(viewport_height - MARGIN - full_height)
         .max(MARGIN);
-    (
-        x.min(viewport_width - full_width - MARGIN).max(MARGIN),
-        y,
-    )
+    (x.min(viewport_width - full_width - MARGIN).max(MARGIN), y)
 }
 
 /// 视口钳制（Argus `constrain_menu_layout`）：超高时限高并加 10px 滚动条槽，

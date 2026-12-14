@@ -4260,8 +4260,9 @@ impl Render for OrbitApp {
                                     .rounded(px(1.))
                                     .bg(if resizing { p.accent } else { p.stroke_strong })
                                     .when(!resizing && !resize_focused, |grip| {
-                                        grip.opacity(0.)
-                                            .group_hover("sidebar-splitter", |style| style.opacity(1.))
+                                        grip.opacity(0.).group_hover("sidebar-splitter", |style| {
+                                            style.opacity(1.)
+                                        })
                                     }),
                             )
                             .on_mouse_down(

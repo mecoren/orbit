@@ -117,8 +117,6 @@ pub fn scrim_layer(
     div()
         .absolute()
         .inset_0()
-        .when(level > 0., |layer| {
-            layer.bg(color.opacity(level))
-        })
+        .when(level > 0., |layer| layer.bg(color.opacity(level)))
         .into_any_element()
 }

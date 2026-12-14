@@ -1020,21 +1020,18 @@ impl OrbitApp {
                     .as_ref()
                     .is_some_and(|(active_id, _, _)| *active_id == id);
                 let tip_name = name.clone();
-                let button = widgets::rail_item(
-                    &p,
-                    ("rail-filter", id as usize),
-                    icons::FILTER,
-                    active,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    let Some(conditions) = conditions.clone() else {
-                        this.notice =
-                            Some(format!("筛选器「{name}」的条件无法解析，请重新保存").into());
-                        cx.notify();
-                        return;
-                    };
-                    this.apply_saved_filter(id, name.clone(), conditions, cx);
-                }));
+                let button =
+                    widgets::rail_item(&p, ("rail-filter", id as usize), icons::FILTER, active)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let Some(conditions) = conditions.clone() else {
+                                this.notice = Some(
+                                    format!("筛选器「{name}」的条件无法解析，请重新保存").into(),
+                                );
+                                cx.notify();
+                                return;
+                            };
+                            this.apply_saved_filter(id, name.clone(), conditions, cx);
+                        }));
                 children.push(
                     div()
                         .my(px(2.))
@@ -1053,21 +1050,17 @@ impl OrbitApp {
                 let color = project_color(&project.hex_color);
                 let count = snapshot.project_undone.get(&id).copied().unwrap_or(0);
                 let selected = self.selection == Selection::Project(id);
-                let button = widgets::rail_item(
-                    &p,
-                    ("rail-project", id as usize),
-                    icons::FOLDER,
-                    selected,
-                )
-                .text_color(color)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.selection = Selection::Project(id);
-                    this.active_filter = None;
-                    this.page = Page::Todo;
-                    this.selected_task = None;
-                    this.sync_views(cx);
-                    cx.notify();
-                }));
+                let button =
+                    widgets::rail_item(&p, ("rail-project", id as usize), icons::FOLDER, selected)
+                        .text_color(color)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.selection = Selection::Project(id);
+                            this.active_filter = None;
+                            this.page = Page::Todo;
+                            this.selected_task = None;
+                            this.sync_views(cx);
+                            cx.notify();
+                        }));
                 children.push(
                     div()
                         .my(px(2.))
@@ -1141,10 +1134,9 @@ impl OrbitApp {
             .border_r_1()
             .border_color(p.stroke)
             .child(
-                widgets::rail_item(&p, "rail-expand", "icons/panel-left-open.svg", false)
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx)),
-                    ),
+                widgets::rail_item(&p, "rail-expand", "icons/panel-left-open.svg", false).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sidebar(cx)),
+                ),
             )
             .child(
                 div()

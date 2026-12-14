@@ -274,7 +274,10 @@ pub struct SelectHost {
 
 impl SelectHost {
     pub fn new() -> Self {
-        Self { state: None, seq: 0 }
+        Self {
+            state: None,
+            seq: 0,
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -400,12 +403,7 @@ impl SelectHost {
     /// 触发钮转来的键位（Argus widgets.rs 1468-1538：键处理在触发钮上）。
     ///
     /// 返回是否消费了该键；未开/收场中一律 false，交调用方继续按关闭态处理。
-    pub fn handle_key(
-        &mut self,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn handle_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(len) = self.state.as_ref().map(|state| state.options.len()) else {
             return false;
         };
