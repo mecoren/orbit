@@ -454,15 +454,36 @@ fun BackupScreen(state: OrbitAppState) {
                             fileIO.importBytes(mimeTypes) { bytes, name ->
                                 if (bytes == null) {
                                     state.showToast("已取消导入")
+                                } else if (bytes.size > cn.wait.orbit.cmp.data.CsvImportLimits.MAX_BYTES) {
+                                    state.showToast("文件过大（上限 20 MB），请拆分后分批导入")
                                 } else {
-                                    val content = bytes.decodeToString()
-                                    runCatching { previewCsvImport(content, importPreset) }
-                                        .onSuccess { preview ->
-                                            overlay.show {
-                                                CsvImportPreviewSheet(state, overlay, content, preview, name)
+                                    // 解码与预览移到后台线程：20 MB 文件不再卡住 UI。
+                                    scope.launch {
+                                        val outcome = withContext(Dispatchers.Default) {
+                                            runCatching {
+                                                val text = bytes.decodeToString()
+                                                text to previewCsvImport(
+                                                    content = text,
+                                                    preset = importPreset,
+                                                    byteSize = bytes.size,
+                                                )
                                             }
                                         }
-                                        .onFailure { state.showToast("导入失败：${it.message ?: "格式错误"}") }
+                                        outcome.onSuccess { (text, preview) ->
+                                            overlay.show {
+                                                CsvImportPreviewSheet(
+                                                    state = state,
+                                                    overlay = overlay,
+                                                    content = text,
+                                                    preview = preview,
+                                                    fileName = name,
+                                                    byteSize = bytes.size,
+                                                )
+                                            }
+                                        }.onFailure {
+                                            state.showToast("导入失败：${it.message ?: "格式错误"}")
+                                        }
+                                    }
                                 }
                             }
                         },

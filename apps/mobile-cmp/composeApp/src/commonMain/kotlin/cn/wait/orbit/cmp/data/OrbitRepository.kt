@@ -1308,77 +1308,110 @@ class OrbitRepository(
     }
 
     /**
-     * CSV / ICS 导入（预设档位）。返回统计；跳过行原因写进 notes。
+     * CSV / ICS 导入（预设档位，同步入口）。返回统计；跳过行原因写进 notes。
      * 项目/标签按标题不区分大小写匹配，缺失即自动创建；整批一次 mutation。
      */
     fun importCsvPreset(text: String, preset: CsvImportPreset): CsvImportStats {
         val rows = mapCsvRows(text, preset)
+        return importCsvRowsIncremental(rows, batchSize = Int.MAX_VALUE)
+    }
+
+    /**
+     * 分批追加已映射的行（导入任务用）。
+     *
+     * 每 [batchSize] 行落一次 mutation：进度/取消边界都在批次之间，
+     * 取消时已提交批次保留（对齐 Flutter `csv_import_job` 的行边界取消）。
+     * 项目/标签在同一份注册表里跨批次复用，不会重复创建。
+     */
+    fun importCsvRowsIncremental(
+        rows: List<CsvImportRow>,
+        batchSize: Int = 500,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (processed: Int, imported: Int, skipped: Int) -> Unit = { _, _, _ -> },
+    ): CsvImportStats {
         val today = todayLocal().epochDay()
         var next = data.nextId
         val newProjects = data.projects.toMutableList()
         val newLabels = data.labels.toMutableList()
-        val newTasks = mutableListOf<Task>()
+        val batch = mutableListOf<Task>()
         val notes = mutableListOf<String>()
+        var imported = 0
         var skipped = 0
         var position = (data.tasks.maxOfOrNull { it.position } ?: 0) + 1
-        for (row in rows) {
-            if (row.skipReason != null) {
-                skipped++
-                if (notes.size < 20) notes += "第 ${row.sourceLine} 行跳过：${row.skipReason}"
-                continue
-            }
-            val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
-                newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
-                    val id = next++
-                    newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
-                    id
-                }
-            }
-            val labelIds = row.labelNames.mapNotNull { name ->
-                if (name.isBlank()) {
-                    null
-                } else {
-                    newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
-                        val id = next++
-                        newLabels += Label(id, name, "#3B82F6")
-                        id
-                    }
-                }
-            }
-            val id = next++
-            val status = row.status ?: TaskStatus.PENDING
-            newTasks += Task(
-                id = id,
-                uuid = "import-$id-${Clock.System.now().toEpochMilliseconds()}",
-                title = row.title,
-                description = row.description?.takeIf { it.isNotBlank() },
-                projectId = projectId,
-                priority = (row.priority ?: 0).coerceIn(0, 5),
-                status = status,
-                doneAt = row.doneDay ?: if (status == TaskStatus.DONE) today else null,
-                dueDate = row.dueDate,
-                dueTime = row.dueTime,
-                startDate = row.startDate,
-                startTime = row.startTime,
-                myDayDate = if (row.myDay) today else null,
-                repeatDays = row.repeatDays.coerceAtLeast(0),
-                labelIds = labelIds,
-                createdAt = today,
-                updatedAt = today,
-                position = position++,
-            )
-        }
-        if (newTasks.isNotEmpty() || newProjects.size != data.projects.size || newLabels.size != data.labels.size) {
+        var cancelled = false
+
+        fun flushBatch() {
+            if (batch.isEmpty() && newProjects.size == data.projects.size && newLabels.size == data.labels.size) return
             mutate { d ->
                 d.copy(
-                    tasks = d.tasks + newTasks,
+                    tasks = d.tasks + batch,
                     projects = newProjects.toList(),
                     labels = newLabels.toList(),
                     nextId = next,
                 )
             }
+            batch.clear()
         }
-        return CsvImportStats(success = newTasks.size, skipped = skipped, notes = notes)
+
+        for ((index, row) in rows.withIndex()) {
+            if (isCancelled()) {
+                cancelled = true
+                break
+            }
+            if (row.skipReason != null) {
+                skipped++
+                if (notes.size < 20) notes += "第 ${row.sourceLine} 行跳过：${row.skipReason}"
+            } else {
+                val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
+                    newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                        val id = next++
+                        newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
+                        id
+                    }
+                }
+                val labelIds = row.labelNames.mapNotNull { name ->
+                    if (name.isBlank()) {
+                        null
+                    } else {
+                        newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                            val id = next++
+                            newLabels += Label(id, name, "#3B82F6")
+                            id
+                        }
+                    }
+                }
+                val id = next++
+                val status = row.status ?: TaskStatus.PENDING
+                batch += Task(
+                    id = id,
+                    uuid = "import-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    title = row.title,
+                    description = row.description?.takeIf { it.isNotBlank() },
+                    projectId = projectId,
+                    priority = (row.priority ?: 0).coerceIn(0, 5),
+                    status = status,
+                    doneAt = row.doneDay ?: if (status == TaskStatus.DONE) today else null,
+                    dueDate = row.dueDate,
+                    dueTime = row.dueTime,
+                    startDate = row.startDate,
+                    startTime = row.startTime,
+                    myDayDate = if (row.myDay) today else null,
+                    repeatDays = row.repeatDays.coerceAtLeast(0),
+                    labelIds = labelIds,
+                    createdAt = today,
+                    updatedAt = today,
+                    position = position++,
+                )
+                imported++
+                if (batch.size >= batchSize) {
+                    flushBatch()
+                    onProgress(index + 1, imported, skipped)
+                }
+            }
+        }
+        flushBatch()
+        onProgress(rows.size, imported, skipped)
+        return CsvImportStats(success = imported, skipped = skipped, notes = notes, cancelled = cancelled)
     }
 
     /** 兼容旧入口：Orbit 自家 CSV 追加导入，返回成功条数。 */

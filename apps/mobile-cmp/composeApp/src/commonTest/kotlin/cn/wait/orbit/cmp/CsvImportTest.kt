@@ -194,4 +194,45 @@ class CsvImportTest {
         assertEquals(1, preview.stats.skipped)
         assertTrue(preview.stats.notes.single().startsWith("第 2 行跳过：标题为空"))
     }
+
+    @Test
+    fun parseCancelsCooperatively() {
+        var calls = 0
+        val preview = runCatching {
+            previewCsvImport(
+                content = "title\n" + (1..5000).joinToString("\n") { "任务 $it" },
+                preset = CsvImportPreset.ORBIT,
+                isCancelled = { calls++ > 0 },
+            )
+        }
+        assertTrue(preview.exceptionOrNull() is cn.wait.orbit.cmp.data.ImportCancelledException)
+    }
+
+    @Test
+    fun incrementalImportKeepsCommittedBatchesOnCancel() {
+        val csv = "title\n" + (1..10).joinToString("\n") { "任务 $it" }
+        val repo = importRepo()
+        val rows = mapCsvRows(csv, CsvImportPreset.ORBIT)
+        var processed = 0
+        val stats = repo.importCsvRowsIncremental(
+            rows = rows,
+            batchSize = 3,
+            isCancelled = { processed >= 6 },
+            onProgress = { p, _, _ -> processed = p },
+        )
+        assertTrue(stats.cancelled)
+        assertEquals(6, stats.success)
+        assertEquals(6, repo.activeTasks.size)
+        assertTrue(repo.activeTasks.all { it.title.startsWith("任务 ") })
+    }
+
+    @Test
+    fun incrementalImportCommitsAllWithoutCancel() {
+        val csv = "title\n" + (1..7).joinToString("\n") { "任务 $it" }
+        val repo = importRepo()
+        val stats = repo.importCsvRowsIncremental(mapCsvRows(csv, CsvImportPreset.ORBIT), batchSize = 2)
+        assertTrue(!stats.cancelled)
+        assertEquals(7, stats.success)
+        assertEquals(7, repo.activeTasks.size)
+    }
 }

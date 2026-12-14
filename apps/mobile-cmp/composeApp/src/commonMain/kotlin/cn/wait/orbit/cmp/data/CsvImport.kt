@@ -54,6 +54,8 @@ data class CsvImportStats(
     val skipped: Int,
     val failed: Int = 0,
     val notes: List<String> = emptyList(),
+    /** 导入被用户取消（已提交批次保留，对齐 Flutter 后台 job 语义）。 */
+    val cancelled: Boolean = false,
 )
 
 data class CsvImportPreview(
@@ -69,8 +71,8 @@ object CsvImportLimits {
     const val PREVIEW_MAX_ROWS = 50
 }
 
-private fun checkLimits(content: String, rowCount: Int?) {
-    require(content.encodeToByteArray().size <= CsvImportLimits.MAX_BYTES) {
+private fun checkLimits(content: String, rowCount: Int?, byteSize: Int? = null) {
+    require((byteSize ?: content.encodeToByteArray().size) <= CsvImportLimits.MAX_BYTES) {
         "文件过大（上限 ${CsvImportLimits.MAX_BYTES / 1024 / 1024} MB），请拆分后分批导入"
     }
     if (rowCount != null) {
@@ -78,13 +80,20 @@ private fun checkLimits(content: String, rowCount: Int?) {
     }
 }
 
+/** 用户取消导入（解析/映射阶段协作式退出；不视为错误）。 */
+class ImportCancelledException : Exception("已取消导入")
+
 /** 解析并预览（不写库）：前 [limit] 行 + 全量统计。 */
 fun previewCsvImport(
     content: String,
     preset: CsvImportPreset,
     limit: Int = 20,
+    byteSize: Int? = null,
+    onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    isCancelled: () -> Boolean = { false },
 ): CsvImportPreview {
-    val rows = mapCsvRows(content, preset)
+    checkLimits(content, null, byteSize)
+    val rows = mapCsvRows(content, preset, byteSize = byteSize, onProgress = onProgress, isCancelled = isCancelled)
     val success = rows.count { it.skipReason == null }
     val skipped = rows.size - success
     val notes = rows.filter { it.skipReason != null }
@@ -97,19 +106,31 @@ fun previewCsvImport(
     )
 }
 
-/** 解析 CSV / ICS → 映射行（含跳过标记）。 */
-fun mapCsvRows(content: String, preset: CsvImportPreset): List<CsvImportRow> {
+/**
+ * 解析 CSV / ICS → 映射行（含跳过标记）。
+ *
+ * [onProgress] 以字符进度回调（解析阶段，UI 进度条用）；[isCancelled] 每
+ * 8K 字符/512 行检查一次，取消抛 [ImportCancelledException]。
+ */
+fun mapCsvRows(
+    content: String,
+    preset: CsvImportPreset,
+    byteSize: Int? = null,
+    onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    isCancelled: () -> Boolean = { false },
+): List<CsvImportRow> {
     if (preset == CsvImportPreset.ICS) {
-        checkLimits(content, null)
-        val rows = mapIcsRows(content)
-        checkLimits(content, rows.size)
+        checkLimits(content, null, byteSize)
+        val rows = mapIcsRows(content, onProgress, isCancelled)
+        checkLimits(content, rows.size, byteSize)
         return rows
     }
-    val csv = parseCsvRows(content)
+    val csv = parseCsvRows(content, onProgress, isCancelled)
     if (csv.isEmpty()) throw IllegalArgumentException("CSV 为空（无表头行）")
-    checkLimits(content, csv.size - 1)
+    checkLimits(content, csv.size - 1, byteSize)
     val header = csv.first().map { it.trim().lowercase() }
     return csv.drop(1).mapIndexed { index, row ->
+        if (index % 512 == 0 && isCancelled()) throw ImportCancelledException()
         val line = index + 2
         when (preset) {
             CsvImportPreset.ORBIT -> mapOrbitRow(header, row, line)
@@ -122,7 +143,11 @@ fun mapCsvRows(content: String, preset: CsvImportPreset): List<CsvImportRow> {
 
 // ── CSV 解析（引号/转义/BOM/CRLF） ─────────────────────────
 
-internal fun parseCsvRows(text: String): List<List<String>> {
+internal fun parseCsvRows(
+    text: String,
+    onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    isCancelled: () -> Boolean = { false },
+): List<List<String>> {
     val rows = mutableListOf<List<String>>()
     var row = mutableListOf<String>()
     val cell = StringBuilder()
@@ -130,6 +155,10 @@ internal fun parseCsvRows(text: String): List<List<String>> {
     var i = 0
     val src = text.removePrefix("\uFEFF")
     while (i < src.length) {
+        if ((i and 0x1FFF) == 0) {
+            if (isCancelled()) throw ImportCancelledException()
+            onProgress(i, src.length)
+        }
         val ch = src[i]
         when {
             quoted && ch == '"' && i + 1 < src.length && src[i + 1] == '"' -> {
@@ -155,6 +184,7 @@ internal fun parseCsvRows(text: String): List<List<String>> {
         row += cell.toString()
         rows += row
     }
+    onProgress(src.length, src.length)
     return rows
 }
 
@@ -398,12 +428,21 @@ private fun parseIcsDateTime(value: String?): Pair<Int, Int?>? {
     return local.date.epochDay() to (local.hour * 60 + local.minute)
 }
 
-private fun mapIcsRows(content: String): List<CsvImportRow> {
+private fun mapIcsRows(
+    content: String,
+    onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    isCancelled: () -> Boolean = { false },
+): List<CsvImportRow> {
     val out = mutableListOf<CsvImportRow>()
     val props = mutableMapOf<String, String>()
     var inTodo = false
     var blockNo = 0
-    for (line in unfoldIcs(content)) {
+    val lines = unfoldIcs(content)
+    for ((index, line) in lines.withIndex()) {
+        if (index % 512 == 0) {
+            if (isCancelled()) throw ImportCancelledException()
+            onProgress(index, lines.size)
+        }
         val (field, value) = splitIcsLine(line) ?: continue
         val name = propName(field)
         when {
@@ -422,6 +461,7 @@ private fun mapIcsRows(content: String): List<CsvImportRow> {
             inTodo -> props[name] = value // 同名属性后写覆盖先写
         }
     }
+    onProgress(lines.size, lines.size)
     return out
 }
 
