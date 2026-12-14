@@ -90,7 +90,12 @@ impl OrbitApp {
         }
         let field = outer;
 
-        let mut actions = div().flex().items_center().gap(px(2.)).pr(px(4.));
+        let mut actions = div()
+            .id("toolbar-actions")
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .pr(px(4.));
         {
             let entity = cx.entity();
 
@@ -212,6 +217,21 @@ impl OrbitApp {
             ));
         }
 
+        let brand_slot = self.toolbar_brand_bounds.clone();
+        let actions_slot = self.toolbar_actions_bounds.clone();
+        // 搜索框按**视口**居中（Argus layout.rs 1012-1033），再钳在品牌块与
+        // 动作组之间；不再按中部剩余空间居中（1280 宽时会左偏约 76px）。
+        let viewport_width = f32::from(window.viewport_size().width);
+        let centered = (viewport_width - width) / 2.;
+        let search_left = match (brand_slot.get(), actions_slot.get()) {
+            (Some(brand), Some(actions)) => {
+                let min = f32::from(brand.right()) + 8.;
+                let max = (f32::from(actions.left()) - 8. - width).max(min);
+                centered.clamp(min, max)
+            }
+            _ => centered,
+        };
+
         div()
             .id("toolbar")
             .relative()
@@ -221,10 +241,11 @@ impl OrbitApp {
             .w_full()
             // Argus layout.rs：标题栏无底部分隔线（内容自身留白分层）。
             .bg(p.background)
-            // 拖拽区只标在品牌块与中部空白：整条 toolbar 若也挂 Drag，
-            // 其命中框先于子级 caption 按钮注册，右上三键会被抢成拖动。
+            // 品牌块与中部空白都可拖动窗口（Argus caption.rs 46-90：标题行除
+            // 控件外整条为 Drag 区）。caption 三键自己注册命中的区域。
             .child(
                 div()
+                    .id("toolbar-brand")
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -233,6 +254,7 @@ impl OrbitApp {
                     .pl(px(16.))
                     .w(px(theme::NAV_WIDTH))
                     .window_control_area(WindowControlArea::Drag)
+                    .on_prepaint(move |bounds, _window, _cx| brand_slot.set(Some(bounds)))
                     .child(img(APP_ICON).size(px(24.)).flex_shrink_0())
                     .child(
                         div()
@@ -242,20 +264,31 @@ impl OrbitApp {
                     ),
             )
             .child(
+                // 中部空白：搜索框绝对定位盖在其上，其余位置整段可拖动。
                 div()
+                    .id("toolbar-drag")
                     .flex_1()
-                    .flex()
-                    .justify_center()
-                    .px(px(12.))
-                    .child(field),
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
             )
-            .child(actions)
+            .child(
+                actions
+                    .on_prepaint(move |bounds, _window, _cx| actions_slot.set(Some(bounds))),
+            )
             .child(widgets::v_divider(&p))
             .child(shell::caption_buttons(
                 &p,
                 window.is_maximized(),
                 self.caption_pin(&p, cx),
             ))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(search_left))
+                    .top(px((theme::TOOLBAR_HEIGHT - 32.) / 2.))
+                    .w(px(width))
+                    .child(field),
+            )
     }
 
     /// 标题栏第 4 钮：窗口置顶（Argus `caption.rs`）。

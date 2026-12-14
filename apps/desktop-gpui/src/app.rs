@@ -813,6 +813,10 @@ pub struct OrbitApp {
     notice: Option<SharedString>,
     /// 搜索防抖代次：旧 timer 醒来发现代次已变就丢弃（避免每键全量重建）。
     search_seq: u64,
+    /// 标题栏品牌块 / 动作组上一帧 bounds：搜索框按视口居中并钳在两者之间
+    /// （X32-1；`on_prepaint` 每帧写入，下一帧生效）。
+    toolbar_brand_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    toolbar_actions_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 右下角操作反馈（Argus Toast 栈；独立宿主，ticker 只重绘自身，P14）。
     toast_host: Entity<crate::ui::toast::ToastHost>,
     /// 验收探针：Toast 场景只推一次。
@@ -1410,6 +1414,8 @@ impl OrbitApp {
             scrim: std::rc::Rc::new(crate::ui::scrim::ScrimState::default()),
             notice: None,
             search_seq: 0,
+            toolbar_brand_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            toolbar_actions_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             toast_host: cx.new(|_| crate::ui::toast::ToastHost::new()),
             toast_probed: false,
             focus_probe: 0,
