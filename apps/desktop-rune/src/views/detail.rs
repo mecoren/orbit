@@ -1224,6 +1224,8 @@ fn reminders_section(
     for item in &detail.reminders {
         let id = item.id;
         let constant = item.is_constant != 0;
+        // Tauri 同口径：未完成任务且已到期 → BellRing + destructive 文案。
+        let fired = detail.task.done == 0 && item.remind_at <= now;
         list = list.child(
             row()
                 .key(format!("detail-reminder-{id}"))
@@ -1232,11 +1234,21 @@ fn reminders_section(
                 .px(SPACE_SM)
                 .gap(SPACE_SM)
                 .center_y()
-                .child(icon(&icons::BELL, ICON_XS).color(p.warn))
+                .child(
+                    icon(
+                        if fired {
+                            &icons::BELL_RING
+                        } else {
+                            &icons::BELL
+                        },
+                        ICON_XS,
+                    )
+                    .color(if fired { p.danger } else { p.warn }),
+                )
                 .child(
                     text(logic::format_relative(item.remind_at, now))
                         .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink),
+                        .color(if fired { p.danger } else { p.ink }),
                 )
                 .child(
                     text(if constant {
@@ -1268,7 +1280,7 @@ fn reminders_section(
                     &icons::X,
                     "删除提醒",
                     false,
-                    move |s: &mut State| s.delete_reminder(id),
+                    move |s: &mut State| s.open_reminder_delete(id),
                 )),
         );
         if s.reminder_edit_id == Some(id) {
@@ -1639,7 +1651,7 @@ fn comments_section(
                     &icons::X,
                     "删除评论",
                     false,
-                    move |s: &mut State| s.delete_comment(id),
+                    move |s: &mut State| s.open_comment_delete(id),
                 )),
         );
     }

@@ -116,13 +116,25 @@ pub fn render(s: &State, p: &Palette) -> El {
             ));
         }
         if group.items.len() > MAX_CARDS {
+            // 列满出口（Tauri `onOpenColumnInList` 同口径）：切列表，优先级/状态列带筛选。
+            let remaining = group.items.len() - MAX_CARDS;
+            let column_key = group.key.clone();
             cards = cards.child(
-                text(format!(
-                    "还有 {} 条 · 在列表查看",
-                    group.items.len() - MAX_CARDS
-                ))
-                .font(theme::style(theme::TEXT_MICRO))
-                .color(p.accent),
+                el().key(format!("board-more-{}", group.key))
+                    .role("button")
+                    .label(format!("在列表中查看（还有 {remaining} 条）"))
+                    .w_full()
+                    .h(26.0)
+                    .px(SPACE_SM)
+                    .center()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .on_press(move |s: &mut State| s.open_board_column_in_list(&column_key))
+                    .child(
+                        text(format!("还有 {remaining} 条 · 在列表查看"))
+                            .font(theme::style(theme::TEXT_MICRO))
+                            .color(p.accent),
+                    ),
             );
         }
         columns = columns.child(

@@ -120,6 +120,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.detail_delete_open {
         modal_layers.push(views::dialogs::detail_delete_modal(s, &p));
     }
+    if s.comment_delete_confirm.is_some() {
+        modal_layers.push(views::dialogs::comment_delete_modal(s, &p));
+    }
+    if s.reminder_delete_confirm.is_some() {
+        modal_layers.push(views::dialogs::reminder_delete_modal(s, &p));
+    }
+    if s.holiday_range_open {
+        modal_layers.push(views::dialogs::holiday_range_modal(s, &p));
+    }
     root = root.child(
         el().key("modal-layer-host")
             .absolute(0.0, 0.0)
@@ -1247,6 +1256,30 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
 
 // ── 标题栏 ───────────────────────────────────────────────────────────────────
 
+/// 同步按钮提示（Tauri `sync-status-button` 同口径）：未配置 → 配置同步；
+/// 已配置 → 上次同步时间；开启定时同步时附下次自动同步时间。
+fn sync_help_text(s: &State, sync_configured: bool) -> String {
+    if !sync_configured {
+        return "配置同步".to_string();
+    }
+    let Some(ledger) = &s.sync_ledger else {
+        return "立即同步".to_string();
+    };
+    if ledger.last_synced_at <= 0 {
+        return "立即同步".to_string();
+    }
+    let last = logic::format_local_datetime(ledger.last_synced_at);
+    if s.sync_auto_sync && s.sync_interval > 0 {
+        let next = ledger.last_synced_at + s.sync_interval * 60_000;
+        format!(
+            "立即同步（上次同步 {last} · 下次自动同步 {}）",
+            logic::format_local_datetime(next)
+        )
+    } else {
+        format!("立即同步（上次同步 {last}）")
+    }
+}
+
 /// 同步进行中的标题栏徽标：阶段文案 + 百分比 + 取消钮（替代云图标按钮）。
 fn sync_status_pill(s: &State, p: &Palette) -> El {
     row()
@@ -1443,14 +1476,10 @@ fn titlebar(
                         p,
                         "sync",
                         &icons::CLOUD,
-                        if sync_configured {
-                            "立即同步"
-                        } else {
-                            "配置同步"
-                        },
+                        sync_help_text(s, sync_configured),
                         sync_configured,
                         s.icon_pose("sync"),
-                        |s: &mut State| {
+                        |s: &mut State, _tx: &mut rune::Tx| {
                             if s.settings_data
                                 .as_ref()
                                 .and_then(|data| data.sync_config.as_ref())
@@ -1471,7 +1500,7 @@ fn titlebar(
                     "刷新",
                     false,
                     s.icon_pose("refresh"),
-                    |s: &mut State| s.reload(),
+                    |s: &mut State, _| s.reload(),
                 ))
                 .child(widgets::toolbar_icon_button(
                     p,
@@ -1480,7 +1509,7 @@ fn titlebar(
                     s.theme_mode.label(),
                     s.theme_mode != ThemeMode::System,
                     s.icon_pose("theme"),
-                    |s: &mut State| {
+                    |s: &mut State, _| {
                         s.theme_mode = s.theme_mode.cycle();
                         state::save_prefs(s);
                     },
@@ -1496,7 +1525,7 @@ fn titlebar(
                     },
                     s.sidebar_collapsed,
                     s.icon_pose("sidebar-toggle"),
-                    |s: &mut State| {
+                    |s: &mut State, _| {
                         s.sidebar_collapsed = !s.sidebar_collapsed;
                         state::save_prefs(s);
                     },
@@ -2671,42 +2700,36 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                         || s.status_filter != 0
                         || s.priority_filter.is_some()
                         || s.label_filter.is_some();
-                    el().key("sort-filter")
-                        .role("button")
-                        .label("排序与筛选")
-                        .help("排序与筛选")
-                        .focusable(true)
-                        .size(CONTROL_SMALL, CONTROL_SMALL)
-                        .radius(RADIUS)
-                        .center()
-                        .fill(if active { p.accent_soft() } else { NONE })
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_sort_filter_menu(tx))
-                        .child(icon(&icons::ARROW_UP_DOWN, ICON_SM).color(if active {
-                            p.accent
-                        } else {
-                            p.muted
-                        }))
+                    widgets::toolbar_icon_button(
+                        p,
+                        "sort-filter",
+                        &icons::ARROW_UP_DOWN,
+                        "排序与筛选",
+                        active,
+                        s.icon_pose("sort-filter"),
+                        |s: &mut State, tx: &mut rune::Tx| s.open_sort_filter_menu(tx),
+                    )
                 })
-                .child(widgets::icon_button_small(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "multi-toggle",
                     &icons::SQUARE,
                     "多选",
                     s.multi_mode,
-                    |s: &mut State| {
+                    None,
+                    |s: &mut State, _| {
                         s.multi_mode = !s.multi_mode;
                         s.multi.clear();
                     },
                 ))
-                .child(widgets::icon_button_small(
+                .child(widgets::toolbar_icon_button(
                     p,
                     "toggle-details",
                     &icons::PANEL_LEFT,
                     "任务详情",
                     s.detail_open,
-                    |s: &mut State| {
+                    None,
+                    |s: &mut State, _| {
                         s.detail_open = !s.detail_open;
                         if !s.detail_open {
                             s.selected = None;
@@ -2714,20 +2737,15 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                     },
                 ))
                 .child(widgets::v_divider(p))
-                .child(
-                    el().key("page-more")
-                        .role("button")
-                        .label("更多")
-                        .help("更多")
-                        .focusable(true)
-                        .size(24.0, 24.0)
-                        .radius(RADIUS)
-                        .center()
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_page_menu(tx))
-                        .child(icon(&icons::ELLIPSIS, ICON_SM).color(p.muted)),
-                ),
+                .child(widgets::toolbar_icon_button(
+                    p,
+                    "page-more",
+                    &icons::ELLIPSIS,
+                    "更多",
+                    false,
+                    None,
+                    |s: &mut State, tx: &mut rune::Tx| s.open_page_menu(tx),
+                )),
         )
 }
 
@@ -2978,6 +2996,11 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
         .child(
             widgets::status_badge(
                 p,
+                Some(if s.encrypted {
+                    &icons::SHIELD
+                } else {
+                    &icons::LOCK
+                }),
                 if s.encrypted {
                     "SQLCipher 加密"
                 } else {
@@ -3040,6 +3063,11 @@ fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
             .child(
                 widgets::status_badge(
                     p,
+                    Some(if s.encrypted {
+                        &icons::SHIELD
+                    } else {
+                        &icons::LOCK
+                    }),
                     if s.encrypted {
                         "SQLCipher 加密"
                     } else {

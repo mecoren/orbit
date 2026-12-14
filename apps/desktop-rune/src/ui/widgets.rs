@@ -140,11 +140,12 @@ pub fn toolbar_icon_button(
     p: &Palette,
     key: &'static str,
     ic: &'static Icon,
-    name: &'static str,
+    name: impl Into<String>,
     active: bool,
     pose: Option<crate::icon_motion::Pose>,
-    on_press: impl Fn(&mut crate::state::State) + 'static,
+    on_press: impl Fn(&mut crate::state::State, &mut rune::Tx) + 'static,
 ) -> El {
+    let name = name.into();
     // 指针进入播一次 Argus 同款图标动作；rest 时按原样绘制（不建变换层）。
     let glyph = icon(ic, ICON_MD).color(if active { p.accent } else { p.ink });
     let glyph = match pose {
@@ -153,7 +154,7 @@ pub fn toolbar_icon_button(
     };
     el().key(key)
         .role("button")
-        .label(name)
+        .label(name.clone())
         .help(name)
         .focusable(true)
         .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
@@ -429,8 +430,16 @@ pub fn status_figure(p: &Palette, name: impl Into<String>, value: impl ToString)
 }
 
 /// 状态栏胶囊：20 高、px 8、圆角 999、1px 边框；`active` = 强调态。
-pub fn status_badge(p: &Palette, name: impl Into<String>, active: bool) -> El {
-    el().h(20.0)
+/// 可选 12px 图标（Argus 状态栏胶囊内带图标，不是裸文字）。
+pub fn status_badge(
+    p: &Palette,
+    ic: Option<&'static Icon>,
+    name: impl Into<String>,
+    active: bool,
+) -> El {
+    let fg = if active { p.accent } else { p.muted };
+    let mut badge = el()
+        .h(20.0)
         .my(-2.0)
         .px(SPACE_MD)
         .radius(RADIUS_PILL)
@@ -450,12 +459,15 @@ pub fn status_badge(p: &Palette, name: impl Into<String>, active: bool) -> El {
         } else {
             NONE
         })
-        .center()
-        .child(
-            text(name.into())
-                .font(crate::theme::style(crate::theme::TEXT_SMALL))
-                .color(if active { p.accent } else { p.muted }),
-        )
+        .center();
+    if let Some(ic) = ic {
+        badge = badge.child(icon(ic, 12.0).color(fg));
+    }
+    badge.child(
+        text(name.into())
+            .font(crate::theme::style(crate::theme::TEXT_SMALL))
+            .color(fg),
+    )
 }
 
 /// 竖分隔线：1×20、mx 6、`stroke`。

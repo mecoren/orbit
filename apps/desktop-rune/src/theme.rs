@@ -206,6 +206,12 @@ pub fn style(base: TextStyle) -> TextStyle {
     scaled(base, font_scale(), body_weight())
 }
 
+/// Display 字族样式（Argus `display_font()`：Segoe UI Variable Display）：
+/// 用于对话框标题等展示型文案；字体缺失时 Rune 自动回落 sans 槽。
+pub fn display_style(base: TextStyle) -> TextStyle {
+    style(base).family(rune::Family::Named("Segoe UI Variable Display"))
+}
+
 /// `style` 的纯函数内核（测试注入固定档位，不碰全局原子量）。
 pub fn scaled(base: TextStyle, scale: f32, level_weight: f32) -> TextStyle {
     let scale = if scale.is_finite() {

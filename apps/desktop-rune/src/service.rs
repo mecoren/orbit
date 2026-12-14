@@ -155,6 +155,8 @@ pub enum Msg {
     Logs(Box<LogOverview>),
     /// 同步分区：账本（`sync_state.json`）；读取失败保留错误文案。
     SyncLedger(Result<Box<orbit_core::cloud_sync::state::SyncState>, String>),
+    /// 节假日范围补写进度（core 广播订阅转发；`Done` 后监听任务退出）。
+    HolidayProgress(Box<orbit_core::api::holiday_api::HolidayProgress>),
     /// 写路径失败：页面顶部错误横幅显示。
     Error(String),
     /// 写路径成功、正在重载（仅用于状态栏/忙碌提示）。
@@ -256,6 +258,10 @@ pub enum Msg {
         task_id: i64,
         next_due: Option<i64>,
         next_instance: Option<i64>,
+    },
+    /// 批量完成：逐任务下一期 id（供批量撤销回填回收）。
+    BatchCompleted {
+        items: Vec<(i64, Option<i64>)>,
     },
     /// 退出前同步完成（成功/失败/超时都继续退出，失败原因只进日志）。
     ExitSyncDone(Result<String, String>),
@@ -499,6 +505,13 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         page_size: 500,
         ..Default::default()
     };
+    // 标签选择器展示全量（Tauri 侧 page_size 1000 + `allLabels.map`）；
+    // 其余实体仍按 500 上限装载，避免快照整体放大。
+    let label_filter = ListFilter {
+        page: 1,
+        page_size: 1000,
+        ..Default::default()
+    };
     let (
         projects,
         archived_projects,
@@ -514,7 +527,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     ) = tokio::join!(
         business_api::list_todo_projects(pool, &list_filter),
         business_api::list_archived_todo_projects(pool),
-        business_api::list_todo_labels(pool, &list_filter),
+        business_api::list_todo_labels(pool, &label_filter),
         orbit_core::api::template_api::list_templates(pool),
         orbit_core::api::holiday_api::list_holidays(pool),
         orbit_core::api::todo_api::task_labels_projection(pool),

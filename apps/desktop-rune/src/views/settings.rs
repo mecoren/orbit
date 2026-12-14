@@ -578,9 +578,9 @@ fn calendar_card(s: &State, p: &Palette) -> El {
             action_row(
                 p,
                 "预取节假日",
-                "今年起三年（比按年补更稳；与 GPUI 日历同口径）",
-                "更新三年",
-                |s: &mut State| s.refresh_holidays_three_years(),
+                "按范围补写（支持进度与取消；2013 至今年+1）",
+                "按范围更新",
+                |s: &mut State| s.open_holiday_range(),
             ),
         ],
     )
@@ -2294,38 +2294,99 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
         }
         list = list.child(line);
         if expanded {
-            let loser = pretty_payload(&conflict.loser_payload);
-            let winner = pretty_payload(&conflict.winner_payload);
-            list = list.child(
-                col()
-                    .key(format!("conflict-detail-{id}"))
-                    .w_full()
-                    .gap(SPACE_SM)
-                    .px(SPACE_XL)
-                    .py(SPACE_MD)
-                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                    .fill(p.hover)
-                    .child(
-                        text("本机被覆盖的版本")
-                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                            .color(p.muted),
-                    )
-                    .child(
-                        text(loser)
+            // 逐字段差异表（Tauri `diffFields` 三列：字段 / 当前胜方 / 被覆盖败方）；
+            // 载荷损坏时明确提示，不把空差异当成「无改动」。
+            let winner_side = if conflict.winner_side == "local" {
+                "本端"
+            } else {
+                "他端"
+            };
+            let loser_side = if conflict.loser_side == "local" {
+                "本端"
+            } else {
+                "他端"
+            };
+            let mut detail = col()
+                .key(format!("conflict-detail-{id}"))
+                .w_full()
+                .gap(SPACE_XS)
+                .px(SPACE_XL)
+                .py(SPACE_MD)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .fill(p.hover)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(SPACE_MD)
+                        .child(
+                            text("字段")
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted)
+                                .w(112.0),
+                        )
+                        .child(
+                            text(format!("当前（胜方 · {winner_side}）"))
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted)
+                                .grow(1.0),
+                        )
+                        .child(
+                            text(format!("被覆盖（败方 · {loser_side}）"))
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted)
+                                .grow(1.0),
+                        ),
+                );
+            match logic::conflict_diff(&conflict.loser_payload, &conflict.winner_payload) {
+                None => {
+                    detail = detail.child(
+                        text("载荷损坏，无法比较字段。")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.danger),
+                    );
+                }
+                Some(diffs) if diffs.is_empty() => {
+                    detail = detail.child(
+                        text("两侧业务字段无可见差异（差异可能只存在于记录元数据）。")
                             .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint),
-                    )
-                    .child(
-                        text("云端胜出版本")
-                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                            .color(p.muted),
-                    )
-                    .child(
-                        text(winner)
-                            .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.faint),
-                    ),
-            );
+                    );
+                }
+                Some(diffs) => {
+                    for diff in diffs {
+                        detail = detail.child(
+                            row()
+                                .w_full()
+                                .gap(SPACE_MD)
+                                .items_start()
+                                .child(
+                                    text(diff.label)
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.muted)
+                                        .w(112.0)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(diff.winner)
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.ink)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .wrap(),
+                                )
+                                .child(
+                                    text(diff.loser)
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.warn)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .wrap(),
+                                ),
+                        );
+                    }
+                }
+            }
+            list = list.child(detail);
         }
     }
 
@@ -2429,13 +2490,6 @@ fn conflict_table_label(table: &str) -> &str {
         "todo_templates" => "任务模板",
         other => other,
     }
-}
-
-fn pretty_payload(raw: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|value| serde_json::to_string_pretty(&value).ok())
-        .unwrap_or_else(|| "载荷损坏，无法解析".to_string())
 }
 
 // ── 模板 ────────────────────────────────────────────────────────────────────

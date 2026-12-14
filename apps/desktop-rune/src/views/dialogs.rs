@@ -61,7 +61,7 @@ fn dialog_frame(p: &Palette, title: &str, body: &str, buttons: Vec<El>) -> El {
                 .gap(10.0)
                 .child(
                     text(title.to_string())
-                        .font(theme::style(theme::TEXT_20_MEDIUM))
+                        .font(theme::display_style(theme::TEXT_20_MEDIUM))
                         .color(p.ink),
                 )
                 .child(
@@ -734,7 +734,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
     }
     let mut labels = row().key("filter-labels").gap(SPACE_XS);
     if let Some(snap) = &s.snapshot {
-        for label in snap.labels.iter().take(20) {
+        for label in snap.labels.iter() {
             let id = label.id;
             let on = editor.labels.contains(&id);
             labels = labels.child(
@@ -1014,6 +1014,112 @@ fn action_button(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     widgets::action_button(p, key, label, primary, on_press)
+}
+
+/// 节假日范围更新弹层（Tauri `calendar-section` 同口径：起止年份 + 进度 + 取消）。
+pub fn holiday_range_modal(s: &State, p: &Palette) -> El {
+    let year_row = |label: &'static str, key_prefix: &'static str, value: i64, start: bool| {
+        row()
+            .w_full()
+            .gap(SPACE_MD)
+            .center_y()
+            .child(
+                text(label)
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.muted)
+                    .w(72.0),
+            )
+            .child(widgets::icon_button_small(
+                p,
+                format!("{key_prefix}-minus"),
+                &icons::MINUS,
+                "上一年",
+                false,
+                move |s: &mut State| s.shift_holiday_range_year(start, -1),
+            ))
+            .child(
+                text(value.to_string())
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                    .color(p.ink),
+            )
+            .child(widgets::icon_button_small(
+                p,
+                format!("{key_prefix}-plus"),
+                &icons::PLUS,
+                "下一年",
+                false,
+                move |s: &mut State| s.shift_holiday_range_year(start, 1),
+            ))
+    };
+    let progress_text = match s.holiday_range_progress {
+        Some((done, total)) if total > 0 && s.holiday_range_busy => {
+            let percent = (done as f32 / total as f32 * 100.0).round() as u32;
+            format!("正在更新：{done}/{total} 年（{percent}%）")
+        }
+        Some((done, total)) if total > 0 => {
+            format!("已更新 {done}/{total} 年")
+        }
+        _ => "选择起止年份后开始；更新中可取消。".to_string(),
+    };
+    let mut footer = row()
+        .w_full()
+        .gap(SPACE_MD)
+        .center_y()
+        .child(el().grow(1.0))
+        .child(action_button(
+            p,
+            "holiday-range-close",
+            "关闭",
+            false,
+            |s| s.close_holiday_range(),
+        ));
+    footer = footer.child(if s.holiday_range_busy {
+        action_button(p, "holiday-range-cancel", "取消更新", false, |s| {
+            s.cancel_holiday_range()
+        })
+    } else {
+        action_button(p, "holiday-range-start", "开始更新", true, |s| {
+            s.start_holiday_range()
+        })
+    });
+    let card = col()
+        .key("holiday-range-card")
+        .w(480.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("更新节假日")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text("按年份范围补写节假日数据（2013 至今年+1）；一次操作内共享进度与取消。")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(year_row(
+            "开始年份",
+            "holiday-start",
+            s.holiday_range_start,
+            true,
+        ))
+        .child(year_row(
+            "结束年份",
+            "holiday-end",
+            s.holiday_range_end,
+            false,
+        ))
+        .child(
+            text(progress_text)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(if s.holiday_range_busy {
+                    p.accent
+                } else {
+                    p.faint
+                }),
+        )
+        .child(footer);
+    modal_root(p, "holiday-range", State::close_holiday_range, card)
 }
 
 /// 项目回顾中心：待回顾项目 + 已回顾/暂缓/周期三动作（不做批量）。
@@ -1363,7 +1469,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         .as_ref()
         .map(|snap| snap.labels.as_slice())
         .unwrap_or(&[]);
-    for label in all_labels.iter().take(10) {
+    for label in all_labels.iter() {
         let id = label.id;
         let on = s.create_labels.contains(&id);
         labels = labels.child(
@@ -2247,4 +2353,134 @@ pub fn detail_delete_modal(s: &State, p: &Palette) -> El {
                 ),
         );
     modal_root(p, "detail-delete", State::close_detail_delete, card)
+}
+
+/// 评论删除二次确认（Tauri `ConfirmPopover` 同口径：标题 + 预览 + 取消/删除）。
+pub fn comment_delete_modal(s: &State, p: &Palette) -> El {
+    let Some(id) = s.comment_delete_confirm else {
+        return el().key("comment-delete-empty");
+    };
+    let preview = s
+        .detail_data
+        .as_ref()
+        .and_then(|data| data.detail.as_ref())
+        .and_then(|detail| detail.comments.iter().find(|item| item.id == id))
+        .map(|item| {
+            let text: String = item.content.chars().take(60).collect();
+            if item.content.chars().count() > 60 {
+                format!("{text}…")
+            } else {
+                text
+            }
+        })
+        .unwrap_or_default();
+    let card = col()
+        .key("comment-delete-card")
+        .w(440.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("删除评论")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text(format!("确定要删除这条评论吗？\n「{preview}」"))
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(
+                    p,
+                    "comment-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_comment_delete(),
+                ))
+                .child(danger_button(p, "comment-delete-confirm", "删除", |s| {
+                    s.confirm_comment_delete()
+                })),
+        );
+    modal_root(p, "comment-delete", State::close_comment_delete, card)
+}
+
+/// 提醒删除二次确认（Tauri `ConfirmPopover` 同口径）。
+pub fn reminder_delete_modal(s: &State, p: &Palette) -> El {
+    let Some(id) = s.reminder_delete_confirm else {
+        return el().key("reminder-delete-empty");
+    };
+    let label = s
+        .detail_data
+        .as_ref()
+        .and_then(|data| data.detail.as_ref())
+        .and_then(|detail| detail.reminders.iter().find(|item| item.id == id))
+        .map(|item| logic::format_local_datetime(item.remind_at))
+        .unwrap_or_default();
+    let card = col()
+        .key("reminder-delete-card")
+        .w(440.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("删除提醒")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text(format!("确定要删除提醒「{label}」吗？"))
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(
+                    p,
+                    "reminder-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_reminder_delete(),
+                ))
+                .child(danger_button(p, "reminder-delete-confirm", "删除", |s| {
+                    s.confirm_reminder_delete()
+                })),
+        );
+    modal_root(p, "reminder-delete", State::close_reminder_delete, card)
+}
+
+/// 危险操作确认钮（红底白字，Rune 既有对话框口径）。
+fn danger_button(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    action: fn(&mut State),
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .h(CONTROL_HEIGHT)
+        .min_w(96.0)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(p.danger)
+        .hover(Color {
+            a: 0.88,
+            ..p.danger
+        })
+        .on_press(action)
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_UI))
+                .color(p.on_danger),
+        )
 }

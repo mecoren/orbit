@@ -1225,6 +1225,111 @@ pub fn spinner_frame_due(last_s: f64, now_s: f64) -> bool {
     now_s - last_s >= 1.0 / 60.0
 }
 
+/// 冲突载荷逐字段差异（Tauri `diffFields` 同口径）。
+pub struct ConflictFieldDiff {
+    pub label: String,
+    pub winner: String,
+    pub loser: String,
+}
+
+/// 同步元字段不展示（两侧必然因同步推进而不同）。
+const CONFLICT_SKIP_FIELDS: &[&str] = &[
+    "uuid",
+    "updated_at",
+    "version",
+    "deleted_at",
+    "is_deleted",
+    "id",
+];
+
+/// 冲突载荷字段中文名（与 Tauri `FIELD_LABELS` 同源；未知字段回落原键名）。
+pub fn conflict_field_label(key: &str) -> &'static str {
+    match key {
+        "title" => "标题",
+        "name" => "名称",
+        "content" => "内容",
+        "description" => "描述",
+        "priority" => "优先级",
+        "status" => "状态",
+        "done" => "已完成",
+        "done_at" => "完成时间",
+        "due_date" => "截止日期",
+        "start_date" => "开始日期",
+        "my_day_date" => "我的一天",
+        "is_favorite" => "收藏",
+        "percent_done" => "完成度",
+        "hex_color" => "颜色",
+        "is_archived" => "已归档",
+        "project_id" => "所属项目",
+        "sort_order" => "排序",
+        "position" => "排序",
+        "payload" => "模板内容",
+        "conditions" => "筛选条件",
+        "remind_at" => "提醒时间",
+        "relation_type" => "关系类型",
+        "hash" => "附件",
+        "repeat_mode" => "重复模式",
+        "repeat_after" => "重复间隔",
+        _ => "",
+    }
+}
+
+fn conflict_value_text(key: &str, value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let text = match value {
+        Value::Null => "（空）".to_string(),
+        Value::Number(number)
+            if (key.ends_with("_at") || key.ends_with("_date"))
+                && number.as_i64().is_some_and(|ms| ms > 100_000_000_000) =>
+        {
+            format_local_datetime(number.as_i64().unwrap_or(0))
+        }
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if text.chars().count() > 120 {
+        let head: String = text.chars().take(120).collect();
+        format!("{head}…")
+    } else {
+        text
+    }
+}
+
+/// 解析胜/败两段载荷并逐字段比较；任一侧非法 JSON 或非对象返回 `None`
+/// （调用方显示「载荷损坏」，不再把空差异当成「无改动」）。
+pub fn conflict_diff(loser_raw: &str, winner_raw: &str) -> Option<Vec<ConflictFieldDiff>> {
+    let loser: serde_json::Value = serde_json::from_str(loser_raw).ok()?;
+    let winner: serde_json::Value = serde_json::from_str(winner_raw).ok()?;
+    let (serde_json::Value::Object(loser), serde_json::Value::Object(winner)) = (loser, winner)
+    else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for (key, loser_value) in loser.iter() {
+        if CONFLICT_SKIP_FIELDS.contains(&key.as_str()) {
+            continue;
+        }
+        // 单侧缺键是 schema 差异（旧版本同步包少一列），不是用户可见改动。
+        let Some(winner_value) = winner.get(key) else {
+            continue;
+        };
+        if loser_value == winner_value {
+            continue;
+        }
+        let label = conflict_field_label(key);
+        out.push(ConflictFieldDiff {
+            label: if label.is_empty() {
+                key.clone()
+            } else {
+                label.to_string()
+            },
+            winner: conflict_value_text(key, winner_value),
+            loser: conflict_value_text(key, loser_value),
+        });
+    }
+    Some(out)
+}
+
 /// 命令面板「最近任务」：过滤软删 / 空标题，按 `updated_at` 降序取前 N
 /// （与 Tauri `command-palette.tsx` 同口径：updated_at desc, slice 5）。
 pub fn recent_tasks(
