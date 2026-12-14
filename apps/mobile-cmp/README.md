@@ -114,7 +114,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
 | 单测 | `:composeApp:desktopTest` **105/105 通过**（第五轮新增同步口令会话/同步历史/加密全量备份/项目视图档/小组件快照 17 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
-| Android | `assembleDebug` **16.6MB**（第五轮含小组件/磁贴，manifest 注册通过）；历史 Release R8 **3.27MB**（debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
+| Android | `assembleDebug` **17.2MB**（第五轮含小组件/磁贴，manifest 注册通过）；历史 Release R8 **3.27MB**（debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 左滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关均自动化断言 |
