@@ -194,3 +194,53 @@ fn menu_escape_closes_without_action(cx: &mut TestAppContext) {
         "Esc 应关闭菜单"
     );
 }
+
+/// A29-11：选择浮层的键盘路径由宿主 `handle_key` 承担（焦点由触发钮保留）。
+#[gpui::test]
+fn select_host_steps_and_picks_with_keyboard(cx: &mut TestAppContext) {
+    use orbit_gpui::ui::select::{SelectHost, SelectOption};
+
+    let picked = Rc::new(Cell::new(None::<usize>));
+    let (host, cx) = cx.add_window_view(|_window, _cx| SelectHost::new());
+    let options = vec![
+        SelectOption::new("第一项", true),
+        SelectOption::new("第二项", false),
+        SelectOption::new("第三项", false),
+    ];
+    let pick = picked.clone();
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                gpui::Bounds {
+                    origin: point(px(24.), px(24.)),
+                    size: gpui::size(px(120.), px(32.)),
+                },
+                options,
+                0,
+                Rc::new(move |index, _, _| pick.set(Some(index))),
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.update(|_, cx| host.read(cx).is_open()),
+        "listbox 应处于展开态"
+    );
+
+    cx.update(|window, cx| {
+        host.update(cx, |host, cx| {
+            assert!(host.handle_key("down", window, cx), "↓ 应被宿主消费");
+            assert!(host.handle_key("end", window, cx), "End 应被宿主消费");
+            assert!(host.handle_key("enter", window, cx), "Enter 应选中并收起");
+        });
+    });
+    assert_eq!(picked.get(), Some(2), "End 应把高亮移到最后一项");
+    assert!(
+        !cx.update(|window, cx| host.update(cx, |host, cx| host.handle_key("down", window, cx))),
+        "选中后 83ms 收起窗内不再消费键"
+    );
+}

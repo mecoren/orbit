@@ -154,11 +154,23 @@ pub fn select_button(
     let key_bounds = trigger_bounds.clone();
     widgets::keyboard_focus(button, p.accent)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let key = event.keystroke.key.as_str();
+            // 展开期间键位交宿主处理，但焦点始终留在本钮（A29-11 / Argus
+            // widgets.rs 1468-1538：↑↓/Home/End/Enter/Esc/Tab 都挂在触发钮）。
+            if let Some(handle) = cx.try_global::<SelectHostGlobal>() {
+                let host = handle.0.clone();
+                let is_ours = key_bounds
+                    .get()
+                    .is_some_and(|bounds| host.read(cx).matches_trigger(&bounds));
+                if is_ours {
+                    if host.update(cx, |host, cx| host.handle_key(key, window, cx)) {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+            }
             // Argus SelectUp/SelectDown：关闭态按 ↑/↓ 也直接展开 listbox。
-            if matches!(
-                event.keystroke.key.as_str(),
-                "enter" | "space" | "down" | "up"
-            ) {
+            if matches!(key, "enter" | "space" | "down" | "up") {
                 let anchor = key_bounds.get().unwrap_or(Bounds {
                     origin: window.mouse_position(),
                     size: size(px(120.), px(32.)),
@@ -174,6 +186,12 @@ pub fn select_button(
             }
         })
         .on_click(move |event: &ClickEvent, window, cx| {
+            // 键盘 Enter/Space 已由 `on_key_down` 处理（开/选/收都由宿主键路径
+            // 走完）；忽略库内合成的键盘 click，避免减少动效下「选中即摘层 →
+            // 同一按键的 click 又把列表重开」。
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                return;
+            }
             let fallback = match event {
                 ClickEvent::Mouse(click) => click.down.position,
                 _ => window.mouse_position(),
@@ -240,26 +258,23 @@ struct SelectState {
     opened: Instant,
     scroll: ScrollHandle,
     on_pick: SelectPick,
-    /// 打开前的焦点：关闭/选中后归还触发钮（Argus widgets.rs 1604-1609）。
-    previous_focus: Option<FocusHandle>,
     /// 收起动画起点（83ms 高度收拢；None = 展开中/已落定）。
     leaving_at: Option<Instant>,
 }
 
 /// 根级 listbox 宿主：独立实体，列表状态不触发整页重绘。
+///
+/// 焦点始终留在触发钮（Argus widgets.rs 1379 `track_focus` 同口径）：宿主
+/// 不持焦点、不抢焦点；键位由触发钮的 `on_key_down` 转给
+/// [`SelectHost::handle_key`]，保证触发钮的焦点环在展开期间不丢。
 pub struct SelectHost {
-    focus: FocusHandle,
     state: Option<SelectState>,
     seq: u64,
 }
 
 impl SelectHost {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            focus: cx.focus_handle(),
-            state: None,
-            seq: 0,
-        }
+    pub fn new() -> Self {
+        Self { state: None, seq: 0 }
     }
 
     pub fn is_open(&self) -> bool {
@@ -273,7 +288,7 @@ impl SelectHost {
             .is_some_and(|state| state.trigger_origin == anchor.origin)
     }
 
-    fn open(
+    pub fn open(
         &mut self,
         anchor: Bounds<Pixels>,
         options: Vec<SelectOption>,
@@ -332,7 +347,6 @@ impl SelectHost {
             opened: Instant::now(),
             scroll: ScrollHandle::new(),
             on_pick,
-            previous_focus: window.focused(cx),
             leaving_at: None,
         });
         // 菜单/下拉打开期间收起背景提示（Argus 同口径）。
@@ -340,7 +354,7 @@ impl SelectHost {
             let host = handle.0.clone();
             host.update(cx, |host, cx| host.dismiss(cx));
         }
-        self.focus.focus(window, cx);
+        // 焦点保持在触发钮（点击/回车打开时它已聚焦）；宿主不接管键盘。
         // 打开即把当前项滚进可视区（Argus widgets.rs 1549；60 项分钟列表必需）。
         if let Some(state) = &self.state {
             state.scroll.scroll_to_item(active);
@@ -352,8 +366,8 @@ impl SelectHost {
         self.begin_leave(window, cx);
     }
 
-    /// 收起：83ms 高度收拢后摘层；同样先把焦点还给触发钮。
-    fn begin_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 收起：83ms 高度收拢后摘层；焦点始终在触发钮，无需归还。
+    fn begin_leave(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = &mut self.state else {
             return;
         };
@@ -361,9 +375,6 @@ impl SelectHost {
             return;
         }
         state.leaving_at = Some(Instant::now());
-        if let Some(focus) = state.previous_focus.clone() {
-            focus.focus(window, cx);
-        }
         if theme::reduced_motion() {
             self.state = None;
         }
@@ -386,18 +397,26 @@ impl SelectHost {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// 触发钮转来的键位（Argus widgets.rs 1468-1538：键处理在触发钮上）。
+    ///
+    /// 返回是否消费了该键；未开/收场中一律 false，交调用方继续按关闭态处理。
+    pub fn handle_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(len) = self.state.as_ref().map(|state| state.options.len()) else {
-            return;
+            return false;
         };
         if self
             .state
             .as_ref()
             .is_some_and(|state| state.leaving_at.is_some())
         {
-            return;
+            return false;
         }
-        match event.keystroke.key.as_str() {
+        match key {
             "escape" | "tab" => self.close(window, cx),
             "down" => {
                 if let Some(state) = &mut self.state {
@@ -428,12 +447,13 @@ impl SelectHost {
                     self.pick(index, window, cx);
                 }
             }
-            _ => {}
+            _ => return false,
         }
         // 键盘移动后把高亮行滚进可视区（Argus widgets.rs 60-64）。
         if let Some(state) = &self.state {
             state.scroll.scroll_to_item(state.active);
         }
+        true
     }
 }
 
@@ -604,9 +624,8 @@ impl Render for SelectHost {
             .inset_0()
             // B1：列表外遮罩吞掉点击（否则关掉 listbox 的同一次点击会穿透到背景控件）。
             // 收起窗内不拦截（Argus 仅 interactive 时 occlude）。
+            // 不挂 track_focus：焦点始终留在触发钮（A29-11）。
             .when(interactive, |overlay| overlay.occlude())
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key_down))
             // Argus widgets.rs 1755-1768：列表外滚轮收起 listbox 且不滚背后页面。
             .on_scroll(cx.listener(|this, _: &ScrollEvent, window, cx| {
                 this.close(window, cx);

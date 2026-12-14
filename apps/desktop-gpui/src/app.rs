@@ -1296,7 +1296,7 @@ impl OrbitApp {
         let settings_view = cx.new(|cx| SettingsPage::new(service.handle(), dark, window, cx));
         let menu_host = cx.new(|cx| MenuHost::new(window, cx));
         cx.set_global(crate::ui::menu::MenuHostGlobal(menu_host.clone()));
-        let select_host = cx.new(SelectHost::new);
+        let select_host = cx.new(|_| SelectHost::new());
         cx.set_global(crate::ui::select::SelectHostGlobal(select_host.clone()));
         let tooltip_host = cx.new(|_| TooltipHost::new());
         cx.set_global(crate::ui::tooltip::TooltipHostGlobal(tooltip_host.clone()));
