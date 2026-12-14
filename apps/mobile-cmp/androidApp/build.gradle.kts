@@ -49,5 +49,5 @@ dependencies {
     implementation(project(":composeApp"))
     implementation(libs.androidx.activity.compose)
     // MainActivity 继承 OrbitActivity(FragmentActivity)，编译期需要 fragment 类。
-    implementation("androidx.fragment:fragment:1.7.1")
+    implementation(libs.androidx.fragment)
 }

@@ -36,7 +36,8 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                     col()
                         .key("settings-column")
                         .w_full()
-                        .max_w(720.0)
+                        // Argus：内容列 780 基准、最宽 960（窄窗按 780 收缩）。
+                        .max_w(960.0)
                         .gap(SPACE_XL)
                         .child(if let Some((ok, message)) = &s.settings_message {
                             message_banner(p, *ok, message)
@@ -72,19 +73,32 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             .label(name)
             .focusable(true)
             .w_full()
-            .h(44.0)
-            .px(SPACE_LG)
-            .gap(SPACE_LG)
+            // Argus 设置分区轨：行 36、选中 layer_strong 中性底 + 1px 描边 +
+            // 左侧 3×18 主题条（top 8 / r2）；pl14/pr12/gap10、13px。
+            .h(36.0)
+            .pl(14.0)
+            .pr(SPACE_LG)
+            .gap(SPACE_TEN)
             .center_y()
             .radius(RADIUS_MENU)
-            .fill(if on { p.accent_soft() } else { NONE })
-            .hover(if on { p.accent_on_control() } else { p.hover })
+            .fill(if on { p.layer_strong } else { NONE })
+            .border(1.0, if on { p.stroke } else { NONE })
+            .hover_fill(if on { p.layer_strong } else { p.hover })
             .on_press(move |s: &mut State| s.open_settings(idx))
-            .child(icon(ic, ICON_MD).color(if on { p.accent } else { p.muted }))
+            .child(if on {
+                el().absolute(0.0, 8.0)
+                    .w(3.0)
+                    .h(18.0)
+                    .radius(2.0)
+                    .fill(p.accent)
+            } else {
+                el()
+            })
+            .child(icon(ic, ICON_MD).color(if on { p.ink } else { p.muted }))
             .child(
                 text(name)
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(if on { p.accent } else { p.ink })
+                    .font(theme::style(theme::TEXT_UI))
+                    .color(if on { p.ink } else { p.muted })
                     .grow(1.0),
             )
     };
@@ -400,6 +414,13 @@ fn todo_card(s: &State, p: &Palette) -> El {
         .iter()
         .position(|ms| *ms == s.desc_preview_delay_ms)
         .unwrap_or(2);
+    // 持续提醒默认间隔档（Tauri CONSTANT_INTERVAL_PRESETS_MIN 同值；只作新建初值）。
+    const CONSTANT_PRESETS: [i64; 6] = [1, 5, 10, 15, 30, 60];
+    const CONSTANT_LABELS: [&str; 6] = ["1 分", "5 分", "10 分", "15 分", "30 分", "60 分"];
+    let constant_index = CONSTANT_PRESETS
+        .iter()
+        .position(|minutes| *minutes == s.constant_interval_default_min)
+        .unwrap_or(1);
     settings_card(
         p,
         "待办",
@@ -421,6 +442,19 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(p, "回收站保留", Some(segment)),
+            setting_row(
+                p,
+                "持续提醒间隔",
+                Some(widgets::segmented(
+                    p,
+                    "constant-interval-default",
+                    &CONSTANT_LABELS,
+                    constant_index,
+                    |s: &mut State, index| {
+                        s.set_constant_interval_default(CONSTANT_PRESETS[index]);
+                    },
+                )),
+            ),
             setting_row(
                 p,
                 "描述预览",
@@ -544,9 +578,9 @@ fn calendar_card(s: &State, p: &Palette) -> El {
             action_row(
                 p,
                 "预取节假日",
-                "今年起三年（比按年补更稳；与 GPUI 日历同口径）",
-                "更新三年",
-                |s: &mut State| s.refresh_holidays_three_years(),
+                "按范围补写（支持进度与取消；2013 至今年+1）",
+                "按范围更新",
+                |s: &mut State| s.open_holiday_range(),
             ),
         ],
     )
@@ -801,7 +835,19 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         |s: &mut State, index| s.set_sync_history_scope(index),
     );
     let mut history_rows = col().key("sync-history").w_full();
-    for row_ in history.iter().take(10) {
+    // 同步类型按行为命名（Tauri SYNC_TYPE_LABELS 同口径；未知值原样显示）。
+    let type_label = |sync_type: &str| match sync_type {
+        "incremental" => "完整同步".to_string(),
+        "push_only" => "仅推送".to_string(),
+        "pull_only" => "先拉后推".to_string(),
+        other => other.to_string(),
+    };
+    for row_ in history.iter().take(50) {
+        let duration = row_
+            .finished_at
+            .filter(|finished| *finished > row_.started_at)
+            .map(|finished| format!(" · {:.1}s", (finished - row_.started_at) as f64 / 1000.0))
+            .unwrap_or_default();
         history_rows = history_rows.child(
             row()
                 .key(format!("sync-history-{}", row_.id))
@@ -811,35 +857,65 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .gap(SPACE_MD)
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                // N33：成功绿点、主动取消中灰点、失败红点。
                 .child(
-                    text(row_.sync_type.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.muted)
-                        .w(80.0),
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(if row_.status == "success" {
+                            p.ok
+                        } else if row_.status == "cancelled" {
+                            p.muted
+                        } else {
+                            p.danger
+                        })
+                        .help(match row_.status.as_str() {
+                            "success" => "成功",
+                            "cancelled" => "已取消",
+                            _ => "失败",
+                        }),
                 )
                 .child(
-                    text(logic::format_local_datetime(row_.started_at))
+                    text(type_label(&row_.sync_type))
                         .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint)
-                        .w(130.0),
+                        .color(p.muted)
+                        .w(64.0),
                 )
                 .child(
                     text(format!(
-                        "{} 推 / {} 拉",
-                        row_.pushed_count, row_.pulled_count
+                        "{}{duration}",
+                        logic::format_local_datetime(row_.started_at)
                     ))
                     .font(theme::style(theme::TEXT_CAPTION))
                     .color(p.faint)
-                    .grow(1.0),
+                    .w(178.0)
+                    .truncate(),
                 )
                 .child(
-                    text(row_.status.clone())
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(if row_.status == "success" {
-                            p.ok
+                    text(format!(
+                        "拉取 {} 项 / 推送 {} 项{}{}",
+                        row_.pulled_count,
+                        row_.pushed_count,
+                        if row_.conflict_count > 0 {
+                            format!(" / 冲突 {}", row_.conflict_count)
                         } else {
-                            p.danger
-                        }),
+                            String::new()
+                        },
+                        row_.error_message
+                            .as_deref()
+                            .filter(|_| row_.status != "cancelled")
+                            .map(|error| format!(" · {error}"))
+                            .unwrap_or_default(),
+                    ))
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(if row_.status == "success" {
+                        p.faint
+                    } else if row_.status == "cancelled" {
+                        p.muted
+                    } else {
+                        p.danger
+                    })
+                    .grow(1.0)
+                    .truncate(),
                 ),
         );
     }
@@ -929,6 +1005,15 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .secure()
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.sync_password)
+                .build(kit),
+        ),
+        text_field_row(
+            p,
+            "会话令牌 / Session Token",
+            TextInput::new(&s.sync_session_token)
+                .placeholder("S3 STS 临时凭据（可选，留空沿用）")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.sync_session_token)
                 .build(kit),
         ),
         text_field_row(
@@ -1399,6 +1484,111 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                     .child(history_scope),
             )
             .child(history_rows),
+    )
+    .child(
+        // 同步账本（Tauri `SyncLedgerCard` 同口径）：水位线 / epoch / 设备 / 桶指纹。
+        settings_card(p, "同步账本", "桶指纹与水位线（排障用）", {
+            let mut rows = Vec::new();
+            match (&s.sync_ledger, &s.sync_ledger_error) {
+                (Some(state), _) => {
+                    rows.push(setting_row(
+                        p,
+                        "上次同步",
+                        Some(info_text(
+                            p,
+                            logic::format_local_datetime(state.last_synced_at),
+                        )),
+                    ));
+                    rows.push(setting_row(
+                        p,
+                        "推送水位线",
+                        Some(info_text(
+                            p,
+                            logic::format_local_datetime(state.last_pushed_clock_ms),
+                        )),
+                    ));
+                    rows.push(setting_row(
+                        p,
+                        "拉取水位线",
+                        Some(info_text(
+                            p,
+                            logic::format_local_datetime(state.last_synced_clock_ms),
+                        )),
+                    ));
+                    rows.push(setting_row(
+                        p,
+                        "远端清单",
+                        Some(info_text(
+                            p,
+                            if state.manifest_epoch > 0 {
+                                format!("epoch {}", state.manifest_epoch)
+                            } else {
+                                "未建立".to_string()
+                            },
+                        )),
+                    ));
+                    rows.push(setting_row(
+                        p,
+                        "本机设备",
+                        Some(info_text(
+                            p,
+                            if state.device_id.is_empty() {
+                                "—".to_string()
+                            } else {
+                                state.device_id.clone()
+                            },
+                        )),
+                    ));
+                    for (table, buckets) in state.remote_tables.iter().take(8) {
+                        let first = buckets
+                            .iter()
+                            .next()
+                            .map(|(_, fingerprint)| fingerprint.chars().take(8).collect::<String>())
+                            .unwrap_or_default();
+                        rows.push(setting_row(
+                            p,
+                            &format!("桶·{table}"),
+                            Some(
+                                text(format!("{} 桶 · 首个 {first}", buckets.len()))
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint)
+                                    .max_w(420.0)
+                                    .truncate(),
+                            ),
+                        ));
+                    }
+                    for (table, buckets) in state.remote_tombstones.iter().take(4) {
+                        rows.push(setting_row(
+                            p,
+                            &format!("墓碑·{table}"),
+                            Some(
+                                text(format!("{} 个桶键", buckets.len()))
+                                    .font(theme::style(theme::TEXT_CAPTION))
+                                    .color(p.faint),
+                            ),
+                        ));
+                    }
+                }
+                (None, Some(error)) => rows.push(setting_row(
+                    p,
+                    "读取失败",
+                    Some(info_text(p, error.clone())),
+                )),
+                _ => rows.push(setting_row(
+                    p,
+                    "读取中",
+                    Some(info_text(p, "…".to_string())),
+                )),
+            }
+            rows.push(action_row(
+                p,
+                "刷新账本",
+                "读取 sync_state.json（同步完成后自动刷新）",
+                "刷新",
+                |s: &mut State| s.load_sync_ledger(),
+            ));
+            rows
+        }),
     )
 }
 
@@ -2104,38 +2294,99 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
         }
         list = list.child(line);
         if expanded {
-            let loser = pretty_payload(&conflict.loser_payload);
-            let winner = pretty_payload(&conflict.winner_payload);
-            list = list.child(
-                col()
-                    .key(format!("conflict-detail-{id}"))
-                    .w_full()
-                    .gap(SPACE_SM)
-                    .px(SPACE_XL)
-                    .py(SPACE_MD)
-                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                    .fill(p.hover)
-                    .child(
-                        text("本机被覆盖的版本")
-                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                            .color(p.muted),
-                    )
-                    .child(
-                        text(loser)
+            // 逐字段差异表（Tauri `diffFields` 三列：字段 / 当前胜方 / 被覆盖败方）；
+            // 载荷损坏时明确提示，不把空差异当成「无改动」。
+            let winner_side = if conflict.winner_side == "local" {
+                "本端"
+            } else {
+                "他端"
+            };
+            let loser_side = if conflict.loser_side == "local" {
+                "本端"
+            } else {
+                "他端"
+            };
+            let mut detail = col()
+                .key(format!("conflict-detail-{id}"))
+                .w_full()
+                .gap(SPACE_XS)
+                .px(SPACE_XL)
+                .py(SPACE_MD)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .fill(p.hover)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(SPACE_MD)
+                        .child(
+                            text("字段")
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted)
+                                .w(112.0),
+                        )
+                        .child(
+                            text(format!("当前（胜方 · {winner_side}）"))
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted)
+                                .grow(1.0),
+                        )
+                        .child(
+                            text(format!("被覆盖（败方 · {loser_side}）"))
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(p.muted)
+                                .grow(1.0),
+                        ),
+                );
+            match logic::conflict_diff(&conflict.loser_payload, &conflict.winner_payload) {
+                None => {
+                    detail = detail.child(
+                        text("载荷损坏，无法比较字段。")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.danger),
+                    );
+                }
+                Some(diffs) if diffs.is_empty() => {
+                    detail = detail.child(
+                        text("两侧业务字段无可见差异（差异可能只存在于记录元数据）。")
                             .font(theme::style(theme::TEXT_CAPTION))
                             .color(p.faint),
-                    )
-                    .child(
-                        text("云端胜出版本")
-                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                            .color(p.muted),
-                    )
-                    .child(
-                        text(winner)
-                            .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.faint),
-                    ),
-            );
+                    );
+                }
+                Some(diffs) => {
+                    for diff in diffs {
+                        detail = detail.child(
+                            row()
+                                .w_full()
+                                .gap(SPACE_MD)
+                                .items_start()
+                                .child(
+                                    text(diff.label)
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.muted)
+                                        .w(112.0)
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(diff.winner)
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.ink)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .wrap(),
+                                )
+                                .child(
+                                    text(diff.loser)
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.warn)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .wrap(),
+                                ),
+                        );
+                    }
+                }
+            }
+            list = list.child(detail);
         }
     }
 
@@ -2239,13 +2490,6 @@ fn conflict_table_label(table: &str) -> &str {
         "todo_templates" => "任务模板",
         other => other,
     }
-}
-
-fn pretty_payload(raw: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|value| serde_json::to_string_pretty(&value).ok())
-        .unwrap_or_else(|| "载荷损坏，无法解析".to_string())
 }
 
 // ── 模板 ────────────────────────────────────────────────────────────────────
@@ -2626,6 +2870,74 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             ));
         }
     }
+    // 日志清单（Tauri 诊断同口径）：目录可打开，文件按修改时间倒序、截断 20。
+    rows.push(action_row(
+        p,
+        "日志清单",
+        if s.log_overview.is_some() {
+            "进入分区时已重采；点此再次刷新".to_string()
+        } else {
+            "读取目录中…".to_string()
+        },
+        "刷新",
+        |s: &mut State| s.load_log_overview(),
+    ));
+    if let Some(logs) = &s.log_overview {
+        if !logs.readable {
+            rows.push(setting_row(
+                p,
+                "日志可读性",
+                Some(info_text(
+                    p,
+                    logs.reason.clone().unwrap_or_else(|| "不可读".to_string()),
+                )),
+            ));
+        }
+        let dir_path = std::path::PathBuf::from(&logs.dir);
+        rows.push(action_row(
+            p,
+            "日志目录",
+            if logs.dir.is_empty() {
+                "—".to_string()
+            } else {
+                logs.dir.clone()
+            },
+            "打开",
+            move |_s: &mut State| {
+                let _ = rune::open_path(&dir_path);
+            },
+        ));
+        // 打开最新日志（files 已按修改时间倒序；与 Tauri「最新日志」同口径）。
+        if let Some(latest) = logs.files.first() {
+            let path = std::path::Path::new(&logs.dir).join(&latest.name);
+            rows.push(action_row(
+                p,
+                "最新日志",
+                latest.name.clone(),
+                "打开",
+                move |_s: &mut State| {
+                    let _ = rune::open_path(&path);
+                },
+            ));
+        }
+        for file in logs.files.iter().take(20) {
+            let path = std::path::Path::new(&logs.dir).join(&file.name);
+            let desc = format!(
+                "{} · {}",
+                format_size(file.size_bytes),
+                logic::format_local_datetime(file.modified_ms)
+            );
+            rows.push(action_row(
+                p,
+                &file.name,
+                desc,
+                "打开",
+                move |_s: &mut State| {
+                    let _ = rune::open_path(&path);
+                },
+            ));
+        }
+    }
     rows.push(action_row(
         p,
         "数据库维护",
@@ -2860,12 +3172,6 @@ const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
         "MIT / Apache-2.0",
         "github.com/microsoft/windows-rs",
     ),
-    (
-        "anyhow",
-        "1.x",
-        "MIT / Apache-2.0",
-        "github.com/dtolnay/anyhow",
-    ),
     ("log", "0.4", "MIT / Apache-2.0", "github.com/rust-lang/log"),
     (
         "env_logger",
@@ -2990,19 +3296,109 @@ fn about_card(s: &State, p: &Palette) -> El {
             ));
         }
         1 => {
-            for version in versions.iter().take(8) {
-                let summary = format!("{} · {} 项变更", version.summary, version.changes.len());
-                rows.push(setting_row(
-                    p,
-                    &format!("{} · {}", version.version, version.date),
-                    Some(
-                        text(summary)
+            // 原地两段式（Tauri 关于页同口径）：版本列表 ←→ 单版详情；详情内逐条
+            // 展示分类徽标 + 描述，标题行给「返回版本列表」。
+            match s
+                .about_version
+                .as_deref()
+                .and_then(|selected| versions.iter().find(|v| v.version == selected))
+            {
+                Some(version) => {
+                    let back = version.version.clone();
+                    let _ = back;
+                    rows.push(action_row(
+                        p,
+                        "版本详情",
+                        format!(
+                            "v{} · {} · {} 项更新",
+                            version.version,
+                            version.date,
+                            version.changes.len()
+                        ),
+                        "返回列表",
+                        |s: &mut State| s.close_about_version(),
+                    ));
+                    rows.push(setting_row(
+                        p,
+                        "摘要",
+                        Some(
+                            text(if version.summary.trim().is_empty() {
+                                "本版本未提供摘要。".to_string()
+                            } else {
+                                version.summary.clone()
+                            })
                             .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.faint)
-                            .max_w(420.0)
+                            .color(p.muted)
+                            .max_w(560.0)
                             .truncate(),
-                    ),
-                ));
+                        ),
+                    ));
+                    if version.changes.is_empty() {
+                        rows.push(setting_row(
+                            p,
+                            "变更",
+                            Some(info_text(p, "本版本未逐条记录变更。".to_string())),
+                        ));
+                    }
+                    for (index, change) in version.changes.iter().enumerate() {
+                        let (label, color) = match change.category {
+                            orbit_core::models::changelog::ChangelogCategory::Feature => {
+                                ("新增", p.accent)
+                            }
+                            orbit_core::models::changelog::ChangelogCategory::Fix => {
+                                ("修复", p.danger)
+                            }
+                            orbit_core::models::changelog::ChangelogCategory::Refactor => {
+                                ("优化", p.ok)
+                            }
+                            orbit_core::models::changelog::ChangelogCategory::Chore => {
+                                ("其他", p.muted)
+                            }
+                        };
+                        rows.push(
+                            row()
+                                .key(format!("about-change-{index}"))
+                                .w_full()
+                                .min_h(36.0)
+                                .px(SPACE_XL)
+                                .py(SPACE_SM)
+                                .gap(SPACE_MD)
+                                .center_y()
+                                .child(
+                                    el().w(40.0)
+                                        .py(2.0)
+                                        .radius(3.0)
+                                        .center()
+                                        .fill(Color { a: 0.14, ..color })
+                                        .child(
+                                            text(label)
+                                                .font(theme::style(theme::TEXT_MICRO))
+                                                .color(color),
+                                        ),
+                                )
+                                .child(
+                                    text(change.description.clone())
+                                        .font(theme::style(theme::TEXT_CAPTION))
+                                        .color(p.ink)
+                                        .grow(1.0),
+                                ),
+                        );
+                    }
+                }
+                None => {
+                    for version in versions.iter() {
+                        let summary =
+                            format!("{} · {} 项变更", version.summary, version.changes.len());
+                        let selected = version.version.clone();
+                        rows.push(action_row(
+                            p,
+                            &format!("{} · {}", version.version, version.date),
+                            summary,
+                            "查看",
+                            move |s: &mut State| s.open_about_version(selected.clone()),
+                        ));
+                    }
+                }
             }
         }
         2 => {

@@ -9,6 +9,8 @@ data class ReminderSchedule(
     val atMillis: Long,
     val title: String,
     val body: String,
+    /** 持续提醒的间隔毫秒；0 = 单次。后台触发后按它自动续排下一次。 */
+    val intervalMs: Long = 0L,
 )
 
 /** 后台已触发的提醒轨迹（Android 广播接收器无法打开仓库，先落本地，启动时导入）。 */

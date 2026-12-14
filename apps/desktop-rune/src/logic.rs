@@ -489,7 +489,10 @@ pub struct WeeklyReviewBuckets {
 
 const REVIEW_STALL_DAYS: i64 = 7;
 
-pub fn collect_weekly_review(tasks: &[TodoTaskListItem], now_ms: i64) -> WeeklyReviewBuckets {
+pub fn collect_weekly_review<'a>(
+    tasks: impl IntoIterator<Item = &'a TodoTaskListItem>,
+    now_ms: i64,
+) -> WeeklyReviewBuckets {
     let today = day_start(now_ms);
     let stall_cutoff = now_ms - REVIEW_STALL_DAYS * 86_400_000;
     let mut buckets = WeeklyReviewBuckets::default();
@@ -1074,6 +1077,27 @@ pub fn due_label(due: Option<i64>, today: i64, now: i64) -> (String, bool) {
     (text, overdue)
 }
 
+/// 行内提醒徽标取哪一条 + 是否已到期（与 Tauri `reminder-meta` 同口径）：
+/// 有未来行 → 最近未来一条（下一个将响的时刻）；全部已过期 → 最早一条（展示
+/// 「错过了什么」而非最后一响）；fired 叠加任务完成态——完成实例不再警示。
+/// 返回 `(remind_at, fired)`；无存活提醒行返回 None（调用方不渲染）。
+pub fn display_reminder(
+    rows: &[orbit_core::api::todo_api::ProjectedReminder],
+    now: i64,
+    done: bool,
+) -> Option<(i64, bool)> {
+    if rows.is_empty() {
+        return None;
+    }
+    let future = rows
+        .iter()
+        .filter(|row| row.remind_at > now)
+        .map(|row| row.remind_at)
+        .min();
+    let pick = future.unwrap_or_else(|| rows.iter().map(|row| row.remind_at).min().unwrap_or(0));
+    Some((pick, !done && pick <= now))
+}
+
 /// 时长列文案：45m / 2h / 2h30m。
 pub fn duration_label(minutes: Option<i64>) -> String {
     let Some(minutes) = minutes.filter(|m| *m > 0) else {
@@ -1091,18 +1115,28 @@ pub fn duration_label(minutes: Option<i64>) -> String {
 }
 
 /// 折叠的分组：返回过滤后的行（跳过被折叠头之后的同组任务）。
-pub fn apply_collapsed(rows: &[ListRow], collapsed: &HashSet<String>) -> Vec<ListRow> {
+/// 无折叠组时原样返回入参（不复制整表；50k 行每帧省一份 1.6MB 克隆）。
+pub fn apply_collapsed(rows: Vec<ListRow>, collapsed: &HashSet<String>) -> Vec<ListRow> {
+    if collapsed.is_empty() {
+        return rows;
+    }
     let mut out = Vec::with_capacity(rows.len());
     // 只跳过该组头声明的 count 条任务；「其余扁平」没有组头，不能被上一组吃掉。
     let mut skip_remaining = 0usize;
     for row in rows {
-        match row {
+        let skip = match &row {
             ListRow::Header { key, count, .. } => {
                 skip_remaining = if collapsed.contains(key) { *count } else { 0 };
-                out.push(row.clone());
+                false
             }
-            ListRow::Task(_) if skip_remaining > 0 => skip_remaining -= 1,
-            ListRow::Task(_) => out.push(row.clone()),
+            ListRow::Task(_) if skip_remaining > 0 => {
+                skip_remaining -= 1;
+                true
+            }
+            ListRow::Task(_) => false,
+        };
+        if !skip {
+            out.push(row);
         }
     }
     out
@@ -1124,6 +1158,176 @@ pub fn weekday_counts<I: IntoIterator<Item = i64>>(done_at_ms: I) -> [i64; 7] {
         counts[weekday.min(6)] += 1;
     }
     counts
+}
+
+/// 热力图 count → 色阶档（0 = 空；1–4 = 强调色 alpha 22/45/68/90%）。
+///
+/// 与 Tauri `heatmap.ts::heatLevel` / GPUI 同源：`effectiveMax` 至少 4，
+/// 少量完成映射到浅色档，避免单条完成直接吃最深色。
+pub fn heat_level(value: i64, max_value: i64) -> u8 {
+    if value <= 0 || max_value <= 0 {
+        return 0;
+    }
+    let effective_max = max_value.max(4);
+    let ratio = value as f64 / effective_max as f64;
+    if ratio <= 0.25 {
+        1
+    } else if ratio <= 0.5 {
+        2
+    } else if ratio <= 0.75 {
+        3
+    } else {
+        4
+    }
+}
+
+/// 子任务树 DFS 拍平（返回 `(subtasks 下标, 缩进深度)`；父 uuid 缺失/悬空
+/// 按顶层，环兜底深度上限 64）。返回下标而非复制行，供详情装载时一次计算。
+pub fn flatten_subtask_indices(
+    items: &[orbit_core::models::business::TodoSubtask],
+) -> Vec<(usize, usize)> {
+    use std::collections::{HashMap, HashSet};
+    let known: HashSet<&str> = items.iter().map(|item| item.uuid.as_str()).collect();
+    let mut children: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        let parent = item
+            .parent_uuid
+            .as_deref()
+            .filter(|parent| known.contains(parent))
+            .unwrap_or("");
+        children.entry(parent).or_default().push(index);
+    }
+    fn walk(
+        items: &[orbit_core::models::business::TodoSubtask],
+        map: &HashMap<&str, Vec<usize>>,
+        key: &str,
+        depth: usize,
+        out: &mut Vec<(usize, usize)>,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        if let Some(list) = map.get(key) {
+            for &index in list {
+                out.push((index, depth));
+                walk(items, map, items[index].uuid.as_str(), depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(items, &children, "", 0, &mut out);
+    out
+}
+
+/// spinner 重绘节流：距上次重绘不足 1/60s 时只续 poll、不重提交视图
+/// （高刷屏 160Hz 下加载/同步期不再整壳每帧重绘）。
+pub fn spinner_frame_due(last_s: f64, now_s: f64) -> bool {
+    now_s - last_s >= 1.0 / 60.0
+}
+
+/// 冲突载荷逐字段差异（Tauri `diffFields` 同口径）。
+pub struct ConflictFieldDiff {
+    pub label: String,
+    pub winner: String,
+    pub loser: String,
+}
+
+/// 同步元字段不展示（两侧必然因同步推进而不同）。
+const CONFLICT_SKIP_FIELDS: &[&str] = &[
+    "uuid",
+    "updated_at",
+    "version",
+    "deleted_at",
+    "is_deleted",
+    "id",
+];
+
+/// 冲突载荷字段中文名（与 Tauri `FIELD_LABELS` 同源；未知字段回落原键名）。
+pub fn conflict_field_label(key: &str) -> &'static str {
+    match key {
+        "title" => "标题",
+        "name" => "名称",
+        "content" => "内容",
+        "description" => "描述",
+        "priority" => "优先级",
+        "status" => "状态",
+        "done" => "已完成",
+        "done_at" => "完成时间",
+        "due_date" => "截止日期",
+        "start_date" => "开始日期",
+        "my_day_date" => "我的一天",
+        "is_favorite" => "收藏",
+        "percent_done" => "完成度",
+        "hex_color" => "颜色",
+        "is_archived" => "已归档",
+        "project_id" => "所属项目",
+        "sort_order" => "排序",
+        "position" => "排序",
+        "payload" => "模板内容",
+        "conditions" => "筛选条件",
+        "remind_at" => "提醒时间",
+        "relation_type" => "关系类型",
+        "hash" => "附件",
+        "repeat_mode" => "重复模式",
+        "repeat_after" => "重复间隔",
+        _ => "",
+    }
+}
+
+fn conflict_value_text(key: &str, value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let text = match value {
+        Value::Null => "（空）".to_string(),
+        Value::Number(number)
+            if (key.ends_with("_at") || key.ends_with("_date"))
+                && number.as_i64().is_some_and(|ms| ms > 100_000_000_000) =>
+        {
+            format_local_datetime(number.as_i64().unwrap_or(0))
+        }
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if text.chars().count() > 120 {
+        let head: String = text.chars().take(120).collect();
+        format!("{head}…")
+    } else {
+        text
+    }
+}
+
+/// 解析胜/败两段载荷并逐字段比较；任一侧非法 JSON 或非对象返回 `None`
+/// （调用方显示「载荷损坏」，不再把空差异当成「无改动」）。
+pub fn conflict_diff(loser_raw: &str, winner_raw: &str) -> Option<Vec<ConflictFieldDiff>> {
+    let loser: serde_json::Value = serde_json::from_str(loser_raw).ok()?;
+    let winner: serde_json::Value = serde_json::from_str(winner_raw).ok()?;
+    let (serde_json::Value::Object(loser), serde_json::Value::Object(winner)) = (loser, winner)
+    else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for (key, loser_value) in loser.iter() {
+        if CONFLICT_SKIP_FIELDS.contains(&key.as_str()) {
+            continue;
+        }
+        // 单侧缺键是 schema 差异（旧版本同步包少一列），不是用户可见改动。
+        let Some(winner_value) = winner.get(key) else {
+            continue;
+        };
+        if loser_value == winner_value {
+            continue;
+        }
+        let label = conflict_field_label(key);
+        out.push(ConflictFieldDiff {
+            label: if label.is_empty() {
+                key.clone()
+            } else {
+                label.to_string()
+            },
+            winner: conflict_value_text(key, winner_value),
+            loser: conflict_value_text(key, loser_value),
+        });
+    }
+    Some(out)
 }
 
 /// 命令面板「最近任务」：过滤软删 / 空标题，按 `updated_at` 降序取前 N
@@ -1495,7 +1699,7 @@ mod tests {
         );
         let mut collapsed = HashSet::new();
         collapsed.insert("overdue".to_string());
-        let visible = apply_collapsed(&rows, &collapsed);
+        let visible = apply_collapsed(rows, &collapsed);
         let task_count = visible
             .iter()
             .filter(|r| matches!(r, ListRow::Task(_)))
@@ -1670,6 +1874,56 @@ pub struct QuickParse {
     pub repeat: Option<crate::quick_input::ParsedRepeat>,
 }
 
+/// 快捷视图内新增的默认标记（Tauri `view-create-defaults.ts` 同口径）。
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewCreateDefaults {
+    pub due: Option<i64>,
+    pub my_day: Option<i64>,
+    pub favorite: bool,
+}
+
+/// 视图新建默认：我的一天 → 当天零点；今天/计划内 → 当天 18:00；
+/// 近7天 → 本周五 18:00（周末 → 周日 18:00）；收藏 → favorite。
+/// 其它视图（全部/未完成/已完成）不注入。日期在提交/打开瞬间重算，跨零点不落昨天。
+pub fn view_create_defaults(view: crate::state::QuickView, today_zero: i64) -> ViewCreateDefaults {
+    const H18: i64 = 18 * 3_600_000;
+    match view {
+        crate::state::QuickView::MyDay => ViewCreateDefaults {
+            my_day: Some(today_zero),
+            ..Default::default()
+        },
+        crate::state::QuickView::Today | crate::state::QuickView::Planned => ViewCreateDefaults {
+            due: Some(today_zero + H18),
+            ..Default::default()
+        },
+        crate::state::QuickView::Week => ViewCreateDefaults {
+            due: Some(week_default_due(today_zero)),
+            ..Default::default()
+        },
+        crate::state::QuickView::Favorite => ViewCreateDefaults {
+            favorite: true,
+            ..Default::default()
+        },
+        _ => ViewCreateDefaults::default(),
+    }
+}
+
+/// 本周默认截止：周一~周五锚当周周五 18:00；周六/周日锚周日 18:00。
+pub fn week_default_due(today_zero: i64) -> i64 {
+    use chrono::{Datelike, Local, TimeZone};
+    const H18: i64 = 18 * 3_600_000;
+    let Some(dt) = Local.timestamp_millis_opt(today_zero).single() else {
+        return today_zero + H18;
+    };
+    let weekday = dt.weekday().num_days_from_monday() as i64; // 周一=0…周日=6
+    let days = if weekday <= 4 {
+        4 - weekday
+    } else {
+        6 - weekday
+    };
+    today_zero + days * 86_400_000 + H18
+}
+
 /// 解析快速添加（NLP v2，逐条移植 Tauri `parse-quick-input.ts`；共享向量见
 /// `crate::quick_input` 的测试）。无候选表版本保留内联创建语义：未命中的
 /// `#项目` / `@标签` 也剥离并回传名称。
@@ -1792,6 +2046,48 @@ mod quick_tests {
         assert_eq!(
             (repeat.mode, repeat.after, repeat.weekdays),
             (2, 1, 0b010000)
+        );
+    }
+
+    /// 视图新建默认（Tauri view-create-defaults 同口径）：今天/计划内 18:00、
+    /// 近7天 周五 18:00（周末→周日 18:00）、我的一天/收藏标记。
+    #[test]
+    fn view_create_defaults_match_tauri_semantics() {
+        use crate::state::QuickView;
+        use chrono::{Local, TimeZone};
+        let tuesday = Local
+            .with_ymd_and_hms(2026, 12, 15, 0, 0, 0)
+            .single()
+            .expect("local tz")
+            .timestamp_millis();
+        let h18 = 18 * 3_600_000;
+        assert_eq!(
+            view_create_defaults(QuickView::Today, tuesday).due,
+            Some(tuesday + h18)
+        );
+        assert_eq!(
+            view_create_defaults(QuickView::Planned, tuesday).due,
+            Some(tuesday + h18)
+        );
+        // 周二 → 本周五 12-18 18:00。
+        assert_eq!(
+            view_create_defaults(QuickView::Week, tuesday).due,
+            Some(tuesday + 3 * 86_400_000 + h18)
+        );
+        let saturday = tuesday + 4 * 86_400_000;
+        // 周六 → 周日 18:00。
+        assert_eq!(
+            view_create_defaults(QuickView::Week, saturday).due,
+            Some(saturday + 86_400_000 + h18)
+        );
+        assert_eq!(
+            view_create_defaults(QuickView::MyDay, tuesday).my_day,
+            Some(tuesday)
+        );
+        assert!(view_create_defaults(QuickView::Favorite, tuesday).favorite);
+        assert_eq!(
+            view_create_defaults(QuickView::All, tuesday),
+            ViewCreateDefaults::default()
         );
     }
 }
@@ -2887,6 +3183,25 @@ mod r9_logic_tests {
         assert_eq!(due_on_day(None, day), day + eighteen);
     }
 
+    /// 行内提醒徽标口径：未来最近 / 全过期最早 / 完成态不警示（Tauri reminder-meta 同款）。
+    #[test]
+    fn display_reminder_picks_future_nearest_or_earliest_past() {
+        use orbit_core::api::todo_api::ProjectedReminder;
+        let row = |id: i64, at: i64| ProjectedReminder { id, remind_at: at };
+        assert!(display_reminder(&[], 1_000, false).is_none());
+        // 有未来：取最近未来一条，未到期不警示。
+        let rows = [row(1, 900), row(2, 5_000), row(3, 2_000)];
+        assert_eq!(display_reminder(&rows, 1_000, false), Some((2_000, false)));
+        // 全部过期：取最早一条并警示。
+        let rows = [row(1, 900), row(2, 1_000)];
+        assert_eq!(display_reminder(&rows, 1_500, false), Some((900, true)));
+        // 完成实例不警示（沿用同一选取）。
+        assert_eq!(display_reminder(&rows, 1_500, true), Some((900, false)));
+        // 恰好在 now 的提醒按已到期处理（未来要求严格大于 now）。
+        let rows = [row(1, 1_000)];
+        assert_eq!(display_reminder(&rows, 1_000, false), Some((1_000, true)));
+    }
+
     /// 活动明细 diff：解析 core `detail.changes` 并截断（最多 3 条、值 18 字）。
     #[test]
     fn activity_changes_parses_and_truncates() {
@@ -2901,5 +3216,32 @@ mod r9_logic_tests {
         let long = r#"{"changes":[{"field":"description","from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","to":null}]}"#;
         let summary = activity_changes(long).expect("long");
         assert_eq!(summary, "描述 aaaaaaaaaaaaaaaaaa…→空");
+    }
+
+    /// 热力图色阶：effectiveMax 至少 4，四档边界与 Tauri `heatLevel` 一致。
+    #[test]
+    fn heat_level_quantizes_with_floor_at_four() {
+        assert_eq!(heat_level(0, 10), 0);
+        assert_eq!(heat_level(1, 0), 0);
+        // 少量完成（max=1..4）映射到浅档。
+        assert_eq!(heat_level(1, 1), 1);
+        assert_eq!(heat_level(2, 2), 2);
+        // effectiveMax = max(max, 4) 后按 25/50/75% 分档。
+        assert_eq!(heat_level(1, 8), 1);
+        assert_eq!(heat_level(2, 8), 1);
+        assert_eq!(heat_level(3, 8), 2);
+        assert_eq!(heat_level(4, 8), 2);
+        assert_eq!(heat_level(5, 8), 3);
+        assert_eq!(heat_level(6, 8), 3);
+        assert_eq!(heat_level(7, 8), 4);
+        assert_eq!(heat_level(8, 8), 4);
+    }
+
+    /// spinner 节流：60Hz 栅格内不重提交（高刷屏省重绘），跨栅格才重绘。
+    #[test]
+    fn spinner_frame_due_quantizes_to_60hz() {
+        assert!(!spinner_frame_due(10.0, 10.010));
+        assert!(spinner_frame_due(10.0, 10.0167));
+        assert!(spinner_frame_due(0.0, 0.1));
     }
 }

@@ -4,11 +4,11 @@ import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
 
 /** 各平台引擎共用的超时/非抛错配置。 */
-fun HttpClientConfig<*>.applyOrbitHttpDefaults() {
+fun HttpClientConfig<*>.applyOrbitHttpDefaults(timeoutMillis: Long = 20_000) {
     expectSuccess = false
     install(HttpTimeout) {
-        requestTimeoutMillis = 20_000
-        connectTimeoutMillis = 10_000
-        socketTimeoutMillis = 20_000
+        requestTimeoutMillis = timeoutMillis
+        connectTimeoutMillis = minOf(timeoutMillis, 10_000)
+        socketTimeoutMillis = timeoutMillis
     }
 }

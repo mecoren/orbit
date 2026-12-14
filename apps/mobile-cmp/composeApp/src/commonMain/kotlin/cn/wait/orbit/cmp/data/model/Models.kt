@@ -90,7 +90,10 @@ data class Comment(
 data class Reminder(
     val id: Long,
     val remindAt: Long,
+    /** 持续提醒间隔（关闭持续时仍保留，便于重新开启还原）。 */
     val intervalMs: Long? = null,
+    /** 是否开启持续提醒（intervalMs 非空只表示“上次用过的间隔”）。 */
+    val isConstant: Boolean = false,
     val title: String? = null,
     val notified: Boolean = false,
 )
@@ -154,6 +157,18 @@ data class Task(
     val repeatDays: Int = 0,
     val repeatWeekdays: Int = 0,
     val repeatFromDone: Boolean = false,
+    /** 重复模式：0 不重复 / 1 每天 / 2 每周 / 3 每月 / 4 每年（对齐 Flutter repeat_mode）。 */
+    val repeatMode: Int = 0,
+    /** 模式内间隔（>=1，单位由模式决定）。 */
+    val repeatAfter: Int = 1,
+    /** 结束类型：0 永不 / 1 指定日期 / 2 执行次数。 */
+    val repeatEndType: Int = 0,
+    /** 结束参数：日期=epochDay；次数=剩余执行次数（含当前实例）。 */
+    val repeatEndParam: Int = 0,
+    /** 每月模式：0 按日号 / 1 按第 N 个星期。 */
+    val repeatMonthMode: Int = 0,
+    /** 第 N 个星期：1..5，6=最后一个。 */
+    val repeatNthWeek: Int = 0,
     val percentDone: Int = 0,
     val position: Int = 0,
     val favorite: Boolean = false,
@@ -196,6 +211,10 @@ data class Label(
     val id: Long,
     val title: String,
     val hexColor: String,
+    /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
+    val uuid: String = "",
+    /** 最后修改日（epochDay；合并裁决用，0 = 旧数据未知）。 */
+    val updatedAt: Int = 0,
 )
 
 @Serializable
@@ -208,6 +227,12 @@ data class TaskTemplate(
     val labelIds: List<Long> = emptyList(),
     val dueOffsetDays: Int? = null,
     val subtaskTitles: List<String> = emptyList(),
+    /** 备注（套用模板时预填任务描述；对齐 Flutter payload 的 notes）。 */
+    val notes: String? = null,
+    /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
+    val uuid: String = "",
+    /** 最后修改日（epochDay；合并裁决用）。 */
+    val updatedAt: Int = 0,
 )
 
 @Serializable
@@ -232,10 +257,21 @@ data class SyncConfig(
      */
     val syncPassword: String = "",
     val remotePath: String = "orbit/orbit-sync.enc",
+    /** 定时同步总开关与间隔（分钟；0 = 不按间隔调度）。 */
+    val autoSyncEnabled: Boolean = true,
+    val intervalMinutes: Int = 60,
+    /** 修改后立即同步（5s 防抖；需定时同步总开关同时开启）。 */
+    val syncOnChange: Boolean = false,
+    /** 单请求超时（秒，5–600）。 */
+    val timeoutSeconds: Int = 30,
+    /** 跳过 TLS 证书校验（自签名场景；有中间人风险）。 */
+    val skipTlsVerify: Boolean = false,
     val lastSyncAt: Long = 0L,
     val lastError: String? = null,
 ) {
     val isS3: Boolean get() = protocol.equals("s3", ignoreCase = true)
+
+    val timeoutMillis: Long get() = timeoutSeconds.coerceIn(5, 600) * 1000L
 }
 
 /**
@@ -298,6 +334,9 @@ data class BackupPrefs(
     val dayOfMonth: Int = 1,
     val month: Int = 1,
     val keepLatest: Boolean = false,
+    /** 备份目标：本机文件 / 云端加密副本（可双开；至少开一个）。 */
+    val targetLocal: Boolean = true,
+    val targetCloud: Boolean = false,
     val lastBackupAt: Long = 0L,
     val nextBackupAt: Long = 0L,
 )
@@ -309,6 +348,10 @@ data class AppSettings(
     val fontWeight: Int = 400,
     val accentHex: String = "#4E8CFF",
     val hideCompleted: Boolean = true,
+    /** 列表显示偏好（对齐 Flutter display_prefs，本机偏好）。 */
+    val showDetail: Boolean = true,
+    val showProject: Boolean = true,
+    val showTags: Boolean = true,
     val enabledModules: List<NavModule> = NavModule.entries.toList(),
     val sortKey: SortKey = SortKey.DUE,
     val sortDirection: SortDirection = SortDirection.ASC,
@@ -362,6 +405,20 @@ data class SyncConflict(
     val resolvedAt: Long? = null,
 )
 
+/** 任务关联（独立边表，对齐 Flutter todo_task_relations）：A→B 只在 A 侧展示。 */
+@Serializable
+data class TaskRelation(
+    val id: Long,
+    val uuid: String,
+    val taskId: Long,
+    val otherTaskId: Long,
+    /** relates_to / blocks / blocked_by / duplicates / duplicated_by。 */
+    val relationType: String = "relates_to",
+    val createdAt: Int,
+    val updatedAt: Int,
+    val deletedAt: Int? = null,
+)
+
 @Serializable
 data class OrbitData(
     val tasks: List<Task> = emptyList(),
@@ -373,6 +430,7 @@ data class OrbitData(
     val holidays: List<HolidayEntry> = emptyList(),
     val notificationLog: List<NotificationLogEntry> = emptyList(),
     val syncConflicts: List<SyncConflict> = emptyList(),
+    val relations: List<TaskRelation> = emptyList(),
     val nextId: Long = 1L,
 )
 
@@ -381,6 +439,10 @@ data class SavedFilter(
     val id: Long,
     val name: String,
     val conditions: TaskFilterConditions,
+    /** 同步主键（跨设备合并用；旧数据加载时按 id 回填）。 */
+    val uuid: String = "",
+    /** 最后修改日（epochDay；合并裁决用）。 */
+    val updatedAt: Int = 0,
 )
 
 /** 筛选条件集合（保存筛选器、任务列表筛选共用）。 */
@@ -432,6 +494,7 @@ data class TaskDraft(
     val description: String? = null,
     val projectId: Long? = null,
     val priority: Int = 0,
+    val status: TaskStatus = TaskStatus.PENDING,
     val dueDate: Int? = null,
     val dueTime: Int? = null,
     val startDate: Int? = null,
@@ -440,6 +503,18 @@ data class TaskDraft(
     val repeatDays: Int = 0,
     val repeatWeekdays: Int = 0,
     val repeatFromDone: Boolean = false,
+    /** 重复模式：0 不重复 / 1 每天 / 2 每周 / 3 每月 / 4 每年（对齐 Flutter repeat_mode）。 */
+    val repeatMode: Int = 0,
+    /** 模式内间隔（>=1，单位由模式决定）。 */
+    val repeatAfter: Int = 1,
+    /** 结束类型：0 永不 / 1 指定日期 / 2 执行次数。 */
+    val repeatEndType: Int = 0,
+    /** 结束参数：日期=epochDay；次数=剩余执行次数（含当前实例）。 */
+    val repeatEndParam: Int = 0,
+    /** 每月模式：0 按日号 / 1 按第 N 个星期。 */
+    val repeatMonthMode: Int = 0,
+    /** 第 N 个星期：1..5，6=最后一个。 */
+    val repeatNthWeek: Int = 0,
     val myDay: Boolean = false,
     val labelIds: List<Long> = emptyList(),
     val subtaskTitles: List<String> = emptyList(),

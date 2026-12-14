@@ -24,9 +24,11 @@ compose.desktop {
     application {
         mainClass = "cn.wait.orbit.cmp.DesktopMainKt"
         nativeDistributions {
-            packageName = "Orbit"
+            // 与 Tauri 主桌面壳（packageName=Orbit）区分：两者同 Release 分发，
+            // 同名会互相覆盖安装目录/开始菜单，故 CMP 壳固定带 CMP 后缀。
+            packageName = "Orbit CMP"
             packageVersion = "0.1.4"
-            description = "循迹 Orbit —— 本地优先的任务管理"
+            description = "循迹 Orbit（CMP 壳）—— 本地优先的任务管理"
             vendor = "cn.wait"
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,
@@ -37,7 +39,7 @@ compose.desktop {
                 bundleID = "cn.wait.orbit.cmp"
             }
             windows {
-                menuGroup = "Orbit"
+                menuGroup = "Orbit CMP"
                 upgradeUuid = "6E7F1B52-3F6C-4A8E-9E7A-2F5D1C8B9A10"
             }
         }

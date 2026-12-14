@@ -73,9 +73,9 @@ pub fn on_close_request(s: &mut State, _tx: &mut rune::Tx) -> rune::CloseRespons
     rune::CloseResponse::Defer
 }
 
-/// 窗口位置变化：节流落盘（物理像素；Wayland/无头不回调）。
+/// 窗口位置变化：异步节流落盘（物理像素；Wayland/无头不回调）。
 pub fn on_placement(s: &mut State, placement: rune::WindowPlacement, _tx: &mut rune::Tx) -> bool {
-    crate::settings::save_placement(&s.data_dir, placement_from(placement));
+    crate::settings::queue_placement(&s.data_dir, placement_from(placement));
     false
 }
 

@@ -4,7 +4,7 @@
 //! 周起始与周数/节假日显示取 `rune_settings.json`；节假日名称来自 core 快照。
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
-use rune::{El, GrowthSpec, col, el, row, text};
+use rune::{Color, El, GrowthSpec, col, el, row, text};
 
 use crate::logic;
 use crate::state::{AgendaEntry, CalendarMode, State};
@@ -77,6 +77,35 @@ fn header(s: &State, p: &Palette) -> El {
             |s: &mut State, index| s.set_calendar_date_field(index as u8),
         ));
     }
+    // 节假日手动更新（Tauri 日历头部动作同口径；tooltip 带上次成功与自动更新口径）。
+    let holiday_auto = s
+        .settings_data
+        .as_ref()
+        .map(|data| data.holiday_auto)
+        .unwrap_or(true);
+    let holiday_last = s
+        .settings_data
+        .as_ref()
+        .map(|data| logic::format_local_datetime(data.holiday_last_update_ms))
+        .unwrap_or_else(|| "从未".to_string());
+    bar = bar.child(
+        widgets::icon_button_small(
+            p,
+            "cal-holiday-refresh",
+            &icons::REFRESH_CW,
+            "更新节假日数据",
+            false,
+            |s: &mut State| s.refresh_holidays(),
+        )
+        .help(format!(
+            "更新节假日数据 · 上次成功 {holiday_last} · {}",
+            if holiday_auto {
+                "每月自动更新"
+            } else {
+                "已关闭每月自动更新"
+            }
+        )),
+    );
     bar.child(widgets::icon_button_small(
         p,
         "cal-prev",
@@ -305,14 +334,39 @@ fn week_view(s: &State, p: &Palette) -> El {
                         ),
                 )
                 .child(
-                    text(
-                        holidays
-                            .and_then(|m| m.get(&date.format("%Y-%m-%d").to_string()))
-                            .map(|(_, name)| name.clone())
-                            .unwrap_or_default(),
-                    )
-                    .font(theme::style(theme::TEXT_MICRO))
-                    .color(p.warn),
+                    // 周列同一份休/班徽标（月格已用；名称跟在徽标后弱显）。
+                    if let Some((rest, name)) =
+                        holidays.and_then(|m| m.get(&date.format("%Y-%m-%d").to_string()))
+                    {
+                        row()
+                            .key("cal-week-holiday")
+                            .w_full()
+                            .gap(SPACE_XS)
+                            .center_y()
+                            .child(
+                                row()
+                                    .px(3.0)
+                                    .radius(2.0)
+                                    .fill(Color {
+                                        a: 0.14,
+                                        ..(if *rest { p.ok } else { p.warn })
+                                    })
+                                    .child(
+                                        text(if *rest { "休" } else { "班" })
+                                            .font(theme::style(theme::TEXT_MICRO))
+                                            .color(if *rest { p.ok } else { p.warn }),
+                                    ),
+                            )
+                            .child(
+                                text(name.clone())
+                                    .font(theme::style(theme::TEXT_MICRO))
+                                    .color(p.muted)
+                                    .grow(1.0)
+                                    .truncate(),
+                            )
+                    } else {
+                        el()
+                    },
                 )
                 .child(
                     col()
@@ -572,16 +626,22 @@ fn timeline_view(s: &State, p: &Palette) -> El {
                     .color(if date == today { p.accent } else { p.muted }),
             ),
         );
+        // 拖拽预览只对正在拖的那一块求值；标题分配移到「当天过滤」之后——
+        // 时间轴每帧 D×B 次循环里，绝大多数块都不属于这一天。
+        let drag_task_id = s.timeline_drag.as_ref().map(|drag| drag.task_id);
         for &(orig_start, orig_duration, task_index) in blocks.iter() {
             let task = &s.task_refs[task_index];
             let id = task.id;
-            let title = task.title.to_string();
-            let (start_ms, duration) = s
-                .timeline_preview(id)
-                .unwrap_or((orig_start, orig_duration));
+            let (start_ms, duration) = if drag_task_id == Some(id) {
+                s.timeline_preview(id)
+                    .unwrap_or((orig_start, orig_duration))
+            } else {
+                (orig_start, orig_duration)
+            };
             if start_ms < day_start || start_ms >= day_end {
                 continue;
             }
+            let title = task.title.to_string();
             let dt = Local
                 .timestamp_millis_opt(start_ms)
                 .single()
@@ -865,14 +925,231 @@ fn year_view(s: &State, p: &Palette) -> El {
         }
         rows = rows.child(row_);
     }
-    col()
+    let grid = col()
         .key("cal-year-scroll")
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
         .padding(SPACE_LG)
         .child(rows)
-        .scroll_with_bar(p)
+        .scroll_with_bar(p);
+    // 右栏：当年任务（Tauri 年视图右半区同口径：按月分节 + 虚拟行）。
+    let entries = year_entries(s, year, &by_day);
+    row()
+        .key("cal-year-split")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(grid)
+        .child(year_panel(s, p, year, entries))
+}
+
+/// 年视图右栏条目：`Month` = 月份标题（含该月条数），`Task` = `task_refs` 下标。
+enum YearEntry {
+    Month(u32, usize),
+    Task(usize),
+}
+
+/// 年视图右栏缓存条目：(快照代次, 日期口径, 年份, 条目)。
+type YearEntriesCache = (u64, u8, i32, std::rc::Rc<Vec<YearEntry>>);
+
+thread_local! {
+    /// 年视图右栏条目缓存（单条目；键 = 快照代次 + 日期口径 + 年份）。
+    // bounded-by-lifecycle: 单条目，键变化即整体替换。
+    static YEAR_ENTRIES: std::cell::RefCell<Option<YearEntriesCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn year_entries(
+    s: &State,
+    year: i32,
+    by_day: &std::collections::HashMap<i64, Vec<usize>>,
+) -> std::rc::Rc<Vec<YearEntry>> {
+    let field = s.calendar_date_field;
+    YEAR_ENTRIES.with(|cache| {
+        if let Some((cached_gen, cached_field, cached_year, entries)) = cache.borrow().as_ref()
+            && *cached_gen == s.rows_gen
+            && *cached_field == field
+            && *cached_year == year
+        {
+            return entries.clone();
+        }
+        let mut months: std::collections::BTreeMap<u32, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for (day, list) in by_day {
+            let Some(date) = Local
+                .timestamp_millis_opt(*day)
+                .single()
+                .map(|dt| dt.date_naive())
+            else {
+                continue;
+            };
+            if date.year() != year {
+                continue;
+            }
+            months
+                .entry(date.month())
+                .or_default()
+                .extend(list.iter().copied());
+        }
+        let mut entries = Vec::new();
+        for (month, list) in months {
+            entries.push(YearEntry::Month(month, list.len()));
+            for idx in list {
+                entries.push(YearEntry::Task(idx));
+            }
+        }
+        let entries = std::rc::Rc::new(entries);
+        *cache.borrow_mut() = Some((s.rows_gen, field, year, entries.clone()));
+        entries
+    })
+}
+
+fn year_panel(s: &State, p: &Palette, year: i32, entries: std::rc::Rc<Vec<YearEntry>>) -> El {
+    let total = entries
+        .iter()
+        .filter(|entry| matches!(entry, YearEntry::Task(_)))
+        .count();
+    let field_label = if s.calendar_date_field == 1 {
+        "开始日期"
+    } else {
+        "截止日期"
+    };
+    let palette = *p;
+    let panel = col()
+        .key("cal-year-panel")
+        .w(300.0)
+        .h_full()
+        .min_h(0.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .child(
+            row()
+                .w_full()
+                .h(41.0)
+                .px(SPACE_MD)
+                .gap(SPACE_SM)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(
+                    text(format!("{year}年的任务"))
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.ink),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    text(format!("{total} 条"))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                ),
+        );
+    if entries.is_empty() {
+        return panel.child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .center()
+                .gap(SPACE_XS)
+                .padding(SPACE_XL)
+                .child(
+                    text(format!("本年没有带{field_label}的任务"))
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.muted),
+                )
+                .child(
+                    text("切换年份，或右键日历日期快速新增")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                ),
+        );
+    }
+    let count = entries.len();
+    let key_entries = entries.clone();
+    let version = s.rows_gen ^ ((year as u64) << 32) ^ u64::from(s.calendar_date_field);
+    panel.child(
+        col()
+            .key("cal-year-panel-list")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(0.0)
+            // virtual_rows 要求同一元素带 growth（与表格视图同口径）。
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                count,
+                30.0,
+                move |_s: &State, index| std::borrow::Cow::Owned(format!("yp-{index}")),
+                move |s: &State, index| match &key_entries[index] {
+                    YearEntry::Month(month, total) => row()
+                        .w_full()
+                        .h(30.0)
+                        .px(SPACE_MD)
+                        .gap(SPACE_SM)
+                        .center_y()
+                        .child(
+                            text(format!("{month} 月"))
+                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                .color(palette.muted)
+                                .grow(1.0),
+                        )
+                        .child(
+                            text(format!("{total} 条"))
+                                .font(theme::style(theme::TEXT_MICRO))
+                                .color(palette.faint),
+                        ),
+                    YearEntry::Task(idx) => {
+                        let Some(task) = s.task_refs.get(*idx) else {
+                            return el();
+                        };
+                        let id = task.id;
+                        let day = if s.calendar_date_field == 1 {
+                            task.start
+                        } else {
+                            task.due
+                        };
+                        let day_text = day
+                            .and_then(|ms| {
+                                Local
+                                    .timestamp_millis_opt(ms)
+                                    .single()
+                                    .map(|dt| dt.date_naive().day())
+                            })
+                            .map(|day| format!("{day} 日"))
+                            .unwrap_or_else(|| "—".to_string());
+                        row()
+                            .key(format!("yp-task-{id}"))
+                            .w_full()
+                            .h(30.0)
+                            .px(SPACE_MD)
+                            .gap(SPACE_SM)
+                            .center_y()
+                            .hover(palette.hover)
+                            .on_press(move |s: &mut State| s.open_detail(id))
+                            .child(el().size(6.0, 6.0).radius(3.0).fill(if task.done {
+                                palette.faint
+                            } else {
+                                palette.priority(task.priority)
+                            }))
+                            .child(
+                                text(&*task.title)
+                                    .font(theme::style(theme::TEXT_SMALL))
+                                    .color(if task.done {
+                                        palette.faint
+                                    } else {
+                                        palette.ink
+                                    })
+                                    .grow(1.0)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(day_text)
+                                    .font(theme::style(theme::TEXT_MICRO))
+                                    .color(palette.faint),
+                            )
+                    }
+                },
+            )
+            .virtual_rows_version(version),
+    )
 }
 
 fn mini_month(
@@ -941,7 +1218,9 @@ fn mini_month(
     }
     col()
         .key(format!("mini-month-{year}-{month}"))
-        .w_full()
+        // 一行三张迷你月：按比例分宽（w_full 会各占满行宽、把后两月挤出可视区）。
+        .grow(1.0)
+        .min_w(0.0)
         .gap(SPACE_XS)
         .padding(SPACE_SM)
         .radius(RADIUS_CARD)
@@ -1042,7 +1321,13 @@ fn day_cell(
         } else {
             NONE
         })
+        // Argus hover 反馈（非选中格轻微加深；今天/选中保持自身底色）。
+        .hover(if is_today || selected { NONE } else { p.hover })
         .on_press(move |s: &mut State| s.select_calendar_day(day_ms))
+        // 右键空白格以该日期新建（Tauri `onDayContextMenu` → `openCreateFormOnDate`）。
+        .on_secondary_press(move |s: &mut State, _press, tx: &mut rune::Tx| {
+            s.open_create_on_date(day_ms, tx);
+        })
         .on_layout_tx(|s: &mut State, rect: [f32; 4], _: &mut rune::Tx| {
             s.calendar_cell_w = rect[2];
             s.calendar_cell_h = rect[3];
@@ -1080,9 +1365,22 @@ fn day_cell(
                         .child(if holiday_name.is_empty() {
                             el()
                         } else {
-                            text(holiday_name)
-                                .font(theme::style(theme::TEXT_MICRO))
-                                .color(if rest { p.warn } else { p.muted })
+                            // 休/班徽标（Tauri 日历同口径：放假绿「休」/调休橙「班」；
+                            // 节日全名走 tooltip，日格内只留单字徽标避免挤压农历）。
+                            row()
+                                .key("holiday-badge")
+                                .px(3.0)
+                                .radius(2.0)
+                                .fill(Color {
+                                    a: 0.14,
+                                    ..(if rest { p.ok } else { p.warn })
+                                })
+                                .help(holiday_name.to_string())
+                                .child(
+                                    text(if rest { "休" } else { "班" })
+                                        .font(theme::style(theme::TEXT_MICRO))
+                                        .color(if rest { p.ok } else { p.warn }),
+                                )
                         }),
                 )
                 .child(

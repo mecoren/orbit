@@ -114,6 +114,11 @@ impl Motion {
             "sidebar-toggle" => Motion::Nudge(-2.0, 0.0),
             "sync" => Motion::Swing(12.0),
             "previous" | "next" | "chevron-left" | "chevron-right" => Motion::Nudge(2.0, 0.0),
+            // Argus 其余会动的控件名（回收站摆动、上下箭头跟随、下载/眼睛轻浮）。
+            "trash" | "delete" => Motion::Swing(-14.0),
+            "chevron-up" => Motion::Nudge(0.0, -2.0),
+            "chevron-down" => Motion::Nudge(0.0, 2.0),
+            "update" | "download" => Motion::Nudge(0.0, 2.0),
             _ => Motion::Pop,
         }
     }

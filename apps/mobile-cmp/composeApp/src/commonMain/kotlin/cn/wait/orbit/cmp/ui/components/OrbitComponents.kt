@@ -85,6 +85,7 @@ fun OrbitPageHeader(
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     progress: Float? = null,
+    titleWidget: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = OrbitTheme.colors
@@ -99,27 +100,38 @@ fun OrbitPageHeader(
             if (onBack != null) {
                 OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack)
             }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = if (onBack == null) 12.dp else 0.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = colors.titleText,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitle != null) {
+            if (titleWidget != null) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (onBack == null) 12.dp else 0.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    titleWidget()
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (onBack == null) 12.dp else 0.dp),
+                ) {
                     Text(
-                        text = subtitle,
-                        color = colors.secondaryText,
-                        fontSize = 11.sp,
+                        text = title,
+                        color = colors.titleText,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            color = colors.secondaryText,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, content = actions)
@@ -260,7 +272,7 @@ fun OrbitCheckbox(
         Box(
             modifier = if (ring != null) {
                 Modifier
-                    .size(30.dp)
+                    .size(26.dp)
                     .border(1.5.dp, ring, shape)
                     .padding(2.dp)
             } else {
@@ -270,7 +282,7 @@ fun OrbitCheckbox(
             Checkbox(
                 state = if (checked) ToggleableState.On else ToggleableState.Off,
                 onClick = null,
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -456,6 +468,8 @@ fun TaskRow(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     showProject: Boolean = true,
+    showDetail: Boolean = true,
+    showTags: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
@@ -470,7 +484,7 @@ fun TaskRow(
                 onClick = if (selectionMode) onToggle else onOpen,
                 onLongClick = onLongPress,
             )
-            .padding(start = 4.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OrbitCheckbox(
@@ -487,19 +501,29 @@ fun TaskRow(
             Text(
                 text = task.title,
                 color = if (task.done) colors.deactivatedText else colors.titleText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Normal,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
                 textDecoration = if (task.done) TextDecoration.LineThrough else null,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val meta = buildList {
                 if (dueText != null) add(dueText to (if (overdue) colors.destructive else colors.secondaryText))
-                if (showProject && project != null) add(project.title to hexColor(project.hexColor))
-                val openSubs = task.subtasks.count { !it.done }
-                if (task.subtasks.isNotEmpty()) add("${task.subtasks.size - openSubs}/${task.subtasks.size}" to colors.secondaryText)
-                if (task.reminders.isNotEmpty()) add("提醒" to colors.secondaryText)
-                if (task.repeatDays > 0) add(repeatText(task.repeatDays) to colors.secondaryText)
+                if (showDetail) {
+                    if (showProject && project != null) add(project.title to hexColor(project.hexColor))
+                    if (showTags) {
+                        repo.labelsOf(task).take(3).forEach { add(it.title to hexColor(it.hexColor)) }
+                        val extra = task.labelIds.size - 3
+                        if (extra > 0) add("+$extra" to colors.secondaryText)
+                    }
+                    val openSubs = task.subtasks.count { !it.done }
+                    if (task.subtasks.isNotEmpty()) add("${task.subtasks.size - openSubs}/${task.subtasks.size}" to colors.secondaryText)
+                    if (task.reminders.isNotEmpty()) add("提醒" to colors.secondaryText)
+                    if (task.repeatMode > 0 || task.repeatDays > 0 || task.repeatWeekdays != 0) {
+                        add(cn.wait.orbit.cmp.data.repeatLabel(task) to colors.secondaryText)
+                    }
+                    if (repo.relationCount(task.id) > 0) add("关联" to colors.secondaryText)
+                }
             }
             if (meta.isNotEmpty() || task.favorite || task.myDayDate != null) {
                 Row(
@@ -690,8 +714,8 @@ fun OrbitStatTile(label: String, value: String, modifier: Modifier = Modifier) {
             .background(colors.surface)
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
-        Text(value, color = colors.titleText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = colors.secondaryText, fontSize = 11.sp)
+        Text(label, color = colors.secondaryText, fontSize = 12.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = colors.titleText, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
     }
 }

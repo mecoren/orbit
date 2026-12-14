@@ -94,4 +94,35 @@ class BackupSchedulerTest {
             AutoBackupService.restore(OrbitRepository(BackupMem()), content, "wrong-pass")
         }
     }
+
+    @Test
+    fun bothTargetsOffSkipsAndCloudOnlyReportsLocked() {
+        val repo = OrbitRepository(BackupMem())
+        repo.updateSettings {
+            it.copy(
+                backup = BackupPrefs(
+                    enabled = true,
+                    targetLocal = false,
+                    targetCloud = false,
+                    nextBackupAt = 1L,
+                ),
+            )
+        }
+        assertEquals(null, AutoBackupService.tick(repo, now).message)
+
+        repo.updateSettings {
+            it.copy(
+                backup = BackupPrefs(
+                    enabled = true,
+                    targetLocal = false,
+                    targetCloud = true,
+                    nextBackupAt = 1L,
+                ),
+            )
+        }
+        val cloudOnly = AutoBackupService.tick(repo, now)
+        // 未设置同步密码：本轮不产出云端载荷，但要如实提示跳过原因。
+        assertEquals(null, cloudOnly.cloudPayload)
+        assertEquals(true, cloudOnly.message?.contains("云端跳过") == true)
+    }
 }

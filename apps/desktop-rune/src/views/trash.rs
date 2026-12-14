@@ -37,8 +37,10 @@ pub fn render(s: &State, p: &Palette) -> El {
         .virtual_rows_version(trash_version(s))
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
-            if s.trash_visible != next {
-                s.trash_visible = next;
+            // 与列表/表格同口径：可见窗变化 ≤1 行不请求重跑，防分数像素抖动自旋。
+            let delta = next.0.abs_diff(s.trash_visible.0) + next.1.abs_diff(s.trash_visible.1);
+            s.trash_visible = next;
+            if delta > 1 {
                 s.virtual_thumb_drag.is_none()
             } else {
                 false

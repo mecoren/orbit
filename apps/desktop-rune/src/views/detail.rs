@@ -20,12 +20,10 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let Some(id) = s.selected else {
         return empty_panel(s, p);
     };
-    let detail = s
-        .detail_data
-        .as_ref()
-        .filter(|data| data.task_id == id)
-        .and_then(|data| data.detail.as_ref());
-    let Some(detail) = detail else {
+    let Some(data) = s.detail_data.as_ref().filter(|data| data.task_id == id) else {
+        return loading_panel(s, p, s.detail_loading);
+    };
+    let Some(detail) = data.detail.as_ref() else {
         return loading_panel(s, p, s.detail_loading);
     };
     let task = &detail.task;
@@ -84,7 +82,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             &icons::TRASH_2,
             "删除",
             false,
-            move |s: &mut State| s.delete_task(id),
+            move |s: &mut State| s.open_detail_delete(),
         ))
         .child(widgets::icon_button_small(
             p,
@@ -108,7 +106,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(description(s, p, kit))
         .child(labels_section(s, p, detail, kit))
         .child(relations_section(s, p, kit))
-        .child(subtasks_section(s, p, detail, kit))
+        .child(subtasks_section(s, p, detail, kit, data))
         .child(reminders_section(s, p, detail, kit))
         .child(attachments_section(s, p))
         .child(comments_section(s, p, detail, kit))
@@ -1071,52 +1069,19 @@ fn relations_section(s: &State, p: &Palette, kit: &rune_kit::Kit) -> El {
     section
 }
 
-/// 子任务树 DFS 拍平（父 uuid 缺失/悬空按顶层，环兜底深度上限 64）。
-fn flatten_subtasks(
-    items: &[orbit_core::models::business::TodoSubtask],
-) -> Vec<(&orbit_core::models::business::TodoSubtask, usize)> {
-    use std::collections::{HashMap, HashSet};
-    let known: HashSet<&str> = items.iter().map(|item| item.uuid.as_str()).collect();
-    let mut children: HashMap<&str, Vec<&orbit_core::models::business::TodoSubtask>> =
-        HashMap::new();
-    for item in items {
-        let parent = item
-            .parent_uuid
-            .as_deref()
-            .filter(|parent| known.contains(parent))
-            .unwrap_or("");
-        children.entry(parent).or_default().push(item);
-    }
-    fn walk<'a>(
-        map: &HashMap<&str, Vec<&'a orbit_core::models::business::TodoSubtask>>,
-        key: &str,
-        depth: usize,
-        out: &mut Vec<(&'a orbit_core::models::business::TodoSubtask, usize)>,
-    ) {
-        if depth > 64 {
-            return;
-        }
-        if let Some(list) = map.get(key) {
-            for item in list {
-                out.push((item, depth));
-                walk(map, &item.uuid, depth + 1, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&children, "", 0, &mut out);
-    out
-}
-
 fn subtasks_section(
     s: &State,
     p: &Palette,
     detail: &orbit_core::api::todo_api::TodoTaskDetail,
     kit: &rune_kit::Kit,
+    data: &DetailData,
 ) -> El {
-    let done = detail.subtasks.iter().filter(|t| t.done != 0).count();
+    let done = data.subtask_done;
     let mut list = col().key("detail-subtasks").w_full().gap(2.0);
-    for (item, depth) in flatten_subtasks(&detail.subtasks) {
+    for &(index, depth) in &data.subtask_rows {
+        let Some(item) = detail.subtasks.get(index) else {
+            continue;
+        };
         let id = item.id;
         let is_done = item.done != 0;
         let editing = s.subtask_edit_id == Some(id);
@@ -1259,6 +1224,8 @@ fn reminders_section(
     for item in &detail.reminders {
         let id = item.id;
         let constant = item.is_constant != 0;
+        // Tauri 同口径：未完成任务且已到期 → BellRing + destructive 文案。
+        let fired = detail.task.done == 0 && item.remind_at <= now;
         list = list.child(
             row()
                 .key(format!("detail-reminder-{id}"))
@@ -1267,11 +1234,21 @@ fn reminders_section(
                 .px(SPACE_SM)
                 .gap(SPACE_SM)
                 .center_y()
-                .child(icon(&icons::BELL, ICON_XS).color(p.warn))
+                .child(
+                    icon(
+                        if fired {
+                            &icons::BELL_RING
+                        } else {
+                            &icons::BELL
+                        },
+                        ICON_XS,
+                    )
+                    .color(if fired { p.danger } else { p.warn }),
+                )
                 .child(
                     text(logic::format_relative(item.remind_at, now))
                         .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink),
+                        .color(if fired { p.danger } else { p.ink }),
                 )
                 .child(
                     text(if constant {
@@ -1303,7 +1280,7 @@ fn reminders_section(
                     &icons::X,
                     "删除提醒",
                     false,
-                    move |s: &mut State| s.delete_reminder(id),
+                    move |s: &mut State| s.open_reminder_delete(id),
                 )),
         );
         if s.reminder_edit_id == Some(id) {
@@ -1640,7 +1617,10 @@ fn comments_section(
 ) -> El {
     let now = chrono::Local::now().timestamp_millis();
     let mut list = col().key("detail-comments").w_full().gap(SPACE_SM);
-    for item in &detail.comments {
+    // 评论默认只渲染前 30 条（详情逐帧路径不再全量构建）；「显示更多」每次 +30。
+    let total = detail.comments.len();
+    let limit = s.detail_comment_limit.max(1);
+    for item in detail.comments.iter().take(limit) {
         let id = item.id;
         list = list.child(
             row()
@@ -1671,8 +1651,29 @@ fn comments_section(
                     &icons::X,
                     "删除评论",
                     false,
-                    move |s: &mut State| s.delete_comment(id),
+                    move |s: &mut State| s.open_comment_delete(id),
                 )),
+        );
+    }
+    if total > limit {
+        let remaining = total - limit;
+        list = list.child(
+            el().key("comments-more")
+                .role("button")
+                .label(format!("显示更多评论（剩余 {remaining} 条）"))
+                .h(26.0)
+                .px(SPACE_SM)
+                .center()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .on_press(|s: &mut State| {
+                    s.detail_comment_limit = (s.detail_comment_limit + 30).min(600);
+                })
+                .child(
+                    text(format!("显示更多 · 剩余 {remaining} 条"))
+                        .font(theme::style(theme::TEXT_MICRO))
+                        .color(p.accent),
+                ),
         );
     }
     if detail.comments.is_empty() {
@@ -1705,8 +1706,11 @@ fn activity_section(s: &State, p: &Palette, data: Option<&DetailData>) -> El {
     let now = chrono::Local::now().timestamp_millis();
     let mut list = col().key("detail-activity").w_full().gap(2.0);
     let rows = data.map(|d| d.activity.as_slice()).unwrap_or(&[]);
-    for item in rows {
-        let changes = logic::activity_changes(&item.detail);
+    for (index, item) in rows.iter().enumerate() {
+        // 摘要由装载期一次解析（`activity_summaries`），渲染期不再逐行 JSON parse。
+        let changes = data
+            .and_then(|d| d.activity_summaries.get(index))
+            .and_then(|summary| summary.as_deref());
         let mut entry = col()
             .key(format!("activity-{}", item.id))
             .w_full()
@@ -1962,9 +1966,9 @@ mod tests {
             sub(4, "d", None),
             sub(5, "e", Some("missing")),
         ];
-        let ids: Vec<(i64, usize)> = flatten_subtasks(&items)
+        let ids: Vec<(i64, usize)> = logic::flatten_subtask_indices(&items)
             .iter()
-            .map(|(item, depth)| (item.id, *depth))
+            .map(|(index, depth)| (items[*index].id, *depth))
             .collect();
         assert_eq!(ids, vec![(1, 0), (2, 1), (3, 2), (4, 0), (5, 0)]);
     }

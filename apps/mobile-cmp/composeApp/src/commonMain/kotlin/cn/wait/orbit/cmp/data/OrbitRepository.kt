@@ -23,16 +23,19 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Subtask
+import cn.wait.orbit.cmp.data.model.SyncConfig
 import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.SyncCryptoMeta
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.TaskViewMode
 import cn.wait.orbit.cmp.data.model.statusLabel
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.datetime.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,13 +94,79 @@ class OrbitRepository(
     private var salt: ByteArray? = null
     private var iterations: Int = OrbitCrypto.MASTER_ITERATIONS
 
-    var data: OrbitData by mutableStateOf(load())
+    /** 启动加载异常（主文件损坏/从备份恢复）的可读说明；UI 首帧提示一次。 */
+    var loadError: String? by mutableStateOf(null)
+        private set
+
+    /** 最近一次后台写盘失败原因；成功写盘后清空。 */
+    var lastPersistError: String? by mutableStateOf(null)
+        private set
+
+
+    var data: OrbitData by mutableStateOf(backfillSyncKeys(load()))
+
+    // 分域修订号：派生缓存键用它替代整份 data（O(1) 比较，避免 remember 深比较
+    // 整个 OrbitData；且只在对应表引用变化时重算派生）。
+    var tasksRevision by mutableStateOf(0L)
+        private set
+    var projectsRevision by mutableStateOf(0L)
+        private set
+    var labelsRevision by mutableStateOf(0L)
+        private set
+
+    private fun bumpRevisions(previous: OrbitData) {
+        if (data.tasks !== previous.tasks) tasksRevision++
+        if (data.projects !== previous.projects) projectsRevision++
+        if (data.labels !== previous.labels) labelsRevision++
+    }
+
+    /**
+     * 旧库/旧备份迁移：标签、模板、筛选器补同步主键与修订日。
+     *
+     * 以 id 派生稳定 uuid（同一库重复迁移结果一致），避免跨设备合并时
+     * 空 uuid 全部撞成一个键。
+     */
+    private fun backfillSyncKeys(source: OrbitData): OrbitData {
+        var changed = false
+        val labels = source.labels.map {
+            if (it.uuid.isBlank()) {
+                changed = true
+                it.copy(uuid = "label-${it.id}", updatedAt = it.updatedAt)
+            } else {
+                it
+            }
+        }
+        val templates = source.templates.map {
+            if (it.uuid.isBlank()) {
+                changed = true
+                it.copy(uuid = "template-${it.id}")
+            } else {
+                it
+            }
+        }
+        val filters = source.savedFilters.map {
+            if (it.uuid.isBlank()) {
+                changed = true
+                it.copy(uuid = "filter-${it.id}")
+            } else {
+                it
+            }
+        }
+        return if (changed) source.copy(labels = labels, templates = templates, savedFilters = filters) else source
+    }
+
+    /**
+     * 本地业务写序号：只在 [mutate] 自增（同步合并/撤销恢复/导入不动它）。
+     * 「修改后立即同步」调度只看它，避免 pull 后的合并把本机再次推成回环。
+     */
+    var localWriteSeq: Long by mutableStateOf(0L)
         private set
 
     /** 同步口令的进程内会话（lock 即清；永不落明文）。 */
     private var syncPasswordCache: String? = null
 
     init {
+        active = this
         // 旧版把同步口令明文存在 SyncConfig 里：首次加载迁成校验器 + 会话，
         // 并清掉明文字段（同一份 settings 会随导出 JSON 落盘）。
         val legacy = data.settings.syncConfig.syncPassword
@@ -127,20 +196,40 @@ class OrbitRepository(
             return json.decodeFromString(OrbitData.serializer(), plain.decodeToString())
         }
         if (!raw.isNullOrBlank()) {
-            runCatching { return json.decodeFromString(OrbitData.serializer(), raw) }
+            decodeOrNull(raw)?.let { return it }
+            // 主文件损坏：优先回退备份；两者都不可用则隔离原文后以空库启动，
+            // 绝不再用种子数据覆盖用户文件（旧实现的数据丢失路径）。
+            decodeOrNull(storage.readBackup())?.let {
+                loadError = "数据文件损坏，已从备份恢复"
+                return it
+            }
+            val saved = storage.quarantine(raw)
+            loadError = if (saved != null) {
+                "数据文件无法解析，已留存至 $saved 并以空库启动"
+            } else {
+                "数据文件无法解析，已跳过（原文件未覆盖）"
+            }
         }
-        return SeedData.build().also { persist(it) }
+        return SeedData.build()
     }
+
+    private fun decodeOrNull(raw: String?): OrbitData? =
+        raw?.takeIf { it.isNotBlank() }?.let {
+            runCatching { json.decodeFromString(OrbitData.serializer(), it) }.getOrNull()
+        }
 
     private fun persist(value: OrbitData = data) {
         val plain = json.encodeToString(OrbitData.serializer(), value)
         val key = secretKey
         val currentSalt = salt
-        if (key != null && currentSalt != null) {
+        val result = if (key != null && currentSalt != null) {
             val cipher = OrbitCrypto.encrypt(key, plain.encodeToByteArray())
             runCatching { storage.write(EncryptedPayload.encode(currentSalt, iterations, cipher)) }
         } else {
             runCatching { storage.write(plain) }
+        }
+        lastPersistError = result.exceptionOrNull()?.let {
+            "本机写盘失败：${it.message ?: it::class.simpleName}"
         }
     }
 
@@ -158,7 +247,10 @@ class OrbitRepository(
             // 16ms 合批窗：同一帧/同一次批量操作内的多次 mutation 只落最后一次。
             delay(16)
             writeMutex.withLock {
-                // 排队期间已有更晚代次落盘 → 本次快照已被覆盖，跳过。
+                // 排队期间已有更晚的 mutation → 让更晚代次落盘，本次跳过；
+                // 只按 writtenGeneration 判断会让同批 N 次 mutation 逐个落盘（合批失效）。
+                if (target < generation) return@withLock
+                // 已有同代或更晚代次落盘 → 跳过。
                 if (target <= writtenGeneration) return@withLock
                 persist(data)
                 writtenGeneration = target
@@ -298,14 +390,60 @@ class OrbitRepository(
     }
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
-        data = block(data)
+        val previous = data
+        data = block(previous)
+        bumpRevisions(previous)
+        localWriteSeq += 1
         schedulePersist()
+        scheduleReminderSync()
     }
 
     /** 撤销用：整体恢复变更前快照（列表结构共享，成本极低）。 */
     fun restore(snapshot: OrbitData) {
+        val previous = data
         data = snapshot
+        bumpRevisions(previous)
         schedulePersist()
+        scheduleReminderSync()
+    }
+
+    // ── 系统闹钟重排（提醒生命周期）────────────────────────
+
+    private var reminderSyncJob: Job? = null
+
+    /**
+     * 任务/提醒变更后 400ms 合并重排系统闹钟。
+     *
+     * 对齐 Flutter 的 dbChange → cancelAll + 全量重排口径：勾选/删除/改
+     * 截止/改提醒都会撤销旧闹钟并只保留「未完成任务的未来未通知」提醒；
+     * 400ms 防抖避免标题逐键编辑时每键重排。
+     */
+    private fun scheduleReminderSync() {
+        reminderSyncJob?.cancel()
+        reminderSyncJob = saveScope.launch {
+            delay(400)
+            runCatching { syncRemindersNow() }
+        }
+    }
+
+    private fun syncRemindersNow() {
+        ReminderPlatform.cancelAll()
+        if (!settings.notificationEnabled) return
+        val now = Clock.System.now().toEpochMilliseconds()
+        activeTasks.filter { !it.done }.forEach { task ->
+            task.reminders.filter { !it.notified && it.remindAt > now }.forEach { reminder ->
+                ReminderPlatform.schedule(
+                    ReminderSchedule(
+                        reminderId = reminder.id,
+                        taskId = task.id,
+                        atMillis = reminder.remindAt,
+                        title = task.title,
+                        body = if (reminder.isConstant) "持续提醒" else "提醒时间到",
+                        intervalMs = if (reminder.isConstant) reminder.intervalMs ?: 0L else 0L,
+                    ),
+                )
+            }
+        }
     }
 
     // ── 读 ────────────────────────────────────────────────
@@ -400,6 +538,8 @@ class OrbitRepository(
             description = draft.description?.takeIf { it.isNotBlank() },
             projectId = draft.projectId,
             priority = draft.priority.coerceIn(0, 5),
+            status = draft.status,
+            doneAt = if (draft.status == TaskStatus.DONE) today else null,
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
             startDate = draft.startDate,
@@ -408,6 +548,12 @@ class OrbitRepository(
             repeatDays = draft.repeatDays,
             repeatWeekdays = draft.repeatWeekdays,
             repeatFromDone = draft.repeatFromDone,
+            repeatMode = draft.repeatMode,
+            repeatAfter = draft.repeatAfter,
+            repeatEndType = draft.repeatEndType,
+            repeatEndParam = draft.repeatEndParam,
+            repeatMonthMode = draft.repeatMonthMode,
+            repeatNthWeek = draft.repeatNthWeek,
             myDayDate = if (draft.myDay) today else null,
             labelIds = draft.labelIds,
             subtasks = subtasks,
@@ -440,6 +586,18 @@ class OrbitRepository(
     /** 批量顺延到指定日：保留时刻，清掉逾期状态。 */
     fun batchPostpone(ids: Collection<Long>, toDay: Int) {
         batchUpdate(ids) { it.copy(dueDate = toDay) }
+    }
+
+    /**
+     * 逾期区「全部顺延」：截止落 18:00 收工时刻；18:00 已过则顺延到明天，
+     * 否则顺延到今天 18:00 会立刻重新落回逾期桶（对齐 Flutter 口径）。
+     */
+    fun postponeOverdue(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        val now = nowLocalDateTime()
+        val today = todayLocal().epochDay()
+        val targetDay = if (now.hour * 60 + now.minute >= 18 * 60) today + 1 else today
+        batchUpdate(ids) { it.copy(dueDate = targetDay, dueTime = 18 * 60) }
     }
 
     fun updateTask(id: Long, activityDetail: String? = null, block: (Task) -> Task) {
@@ -496,11 +654,21 @@ class OrbitRepository(
             activities = task.activities + Activity(now, "done", "完成了任务", now),
         )
         var nextId = data.nextId
-        val nextDue = nextRepeatDue(
-            base = if (task.repeatFromDone) today else (task.dueDate ?: today),
-            repeatDays = task.repeatDays,
-            repeatWeekdays = task.repeatWeekdays,
-        )
+        val nextDue = nextRepeatDue(task, today)
+        // 下一实例继承提醒：按到期日差整体平移（对齐 Flutter 重复任务派生口径），
+        // 提醒 id 重新分配，避免与已完成实例的闹钟/日志 id 冲突。
+        val dayShift = if (task.dueDate != null && nextDue != null) nextDue - task.dueDate!! else 0
+        val carriedReminders = if (dayShift > 0) {
+            task.reminders.filter { !it.notified }.map { reminder ->
+                reminder.copy(
+                    id = nextId++,
+                    remindAt = reminder.remindAt + dayShift * 86_400_000L,
+                    notified = false,
+                )
+            }
+        } else {
+            emptyList()
+        }
         val spawned = if (nextDue != null) {
             val id2 = nextId++
             completed.copy(
@@ -510,8 +678,13 @@ class OrbitRepository(
                 doneAt = null,
                 percentDone = 0,
                 dueDate = nextDue,
+                repeatEndParam = if (task.repeatEndType == RepeatEnd.AFTER_COUNT) {
+                    (task.repeatEndParam - 1).coerceAtLeast(0)
+                } else {
+                    task.repeatEndParam
+                },
                 myDayDate = null,
-                reminders = emptyList(),
+                reminders = carriedReminders,
                 comments = emptyList(),
                 activities = listOf(Activity(now + 1, "create", "由重复任务创建", now + 1)),
                 subtasks = task.subtasks.map { it.copy(id = nextId++, done = false) },
@@ -541,22 +714,56 @@ class OrbitRepository(
     }
 
     fun purgeTask(id: Long) {
-        mutate { d -> d.copy(tasks = d.tasks.filterNot { it.id == id }) }
+        mutate { d ->
+            d.copy(
+                tasks = d.tasks.filterNot { it.id == id },
+                relations = d.relations.filterNot { it.taskId == id || it.otherTaskId == id },
+            )
+        }
     }
 
     fun emptyTrash(): Int {
         val count = trashTasks.size
-        mutate { d -> d.copy(tasks = d.tasks.filterNot { it.inTrash }) }
+        val trashIds = data.tasks.filter { it.inTrash }.map { it.id }.toSet()
+        mutate { d ->
+            d.copy(
+                tasks = d.tasks.filterNot { it.inTrash },
+                relations = d.relations.filterNot {
+                    it.taskId in trashIds || it.otherTaskId in trashIds
+                },
+            )
+        }
         return count
     }
 
     fun purgeExpired(): Int {
-        val threshold = todayLocal().epochDay() - settings.trashRetentionDays
+        // 0 = 永久保留，不做 TTL 清理。
+        val threshold = expiredThreshold() ?: return 0
         val expired = data.tasks.filter { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }
         if (expired.isNotEmpty()) {
-            mutate { d -> d.copy(tasks = d.tasks.filterNot { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }) }
+            val expiredIds = expired.map { it.id }.toSet()
+            mutate { d ->
+                d.copy(
+                    tasks = d.tasks.filterNot { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold },
+                    relations = d.relations.filterNot {
+                        it.taskId in expiredIds || it.otherTaskId in expiredIds
+                    },
+                )
+            }
         }
         return expired.size
+    }
+
+    /** 已到期墓碑数（永久保留档恒 0）；设置页「立即清理过期」提示用。 */
+    fun trashExpiredCount(): Int {
+        val threshold = expiredThreshold() ?: return 0
+        return data.tasks.count { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }
+    }
+
+    private fun expiredThreshold(): Int? {
+        val days = settings.trashRetentionDays
+        if (days <= 0) return null
+        return todayLocal().epochDay() - days
     }
 
     fun toggleFavorite(id: Long) {
@@ -739,19 +946,103 @@ class OrbitRepository(
         }
     }
 
-    fun addReminder(taskId: Long, remindAt: Long) {
+    fun addReminder(taskId: Long, remindAt: Long, intervalMs: Long? = null, isConstant: Boolean = false) {
         var next = data.nextId
         val id = next++
+        val interval = ConstantInterval.normalize(intervalMs)
         mutate { d ->
             d.copy(
                 tasks = d.tasks.map {
-                    if (it.id == taskId) it.copy(reminders = it.reminders + Reminder(id, remindAt)) else it
+                    if (it.id == taskId) {
+                        it.copy(
+                            reminders = it.reminders + Reminder(
+                                id = id,
+                                remindAt = remindAt,
+                                intervalMs = interval,
+                                isConstant = isConstant,
+                            ),
+                        )
+                    } else {
+                        it
+                    }
                 },
                 nextId = next,
             )
         }
         val title = task(taskId)?.title ?: "任务提醒"
-        ReminderPlatform.schedule(ReminderSchedule(id, taskId, remindAt, title, "提醒时间到"))
+        ReminderPlatform.schedule(
+            ReminderSchedule(id, taskId, remindAt, title, if (isConstant) "持续提醒" else "提醒时间到"),
+        )
+    }
+
+    /** 编辑提醒时刻/持续开关（对齐 Flutter 删除旧行 + 新建，但保留同一 id 与通知槽位）。 */
+    fun updateReminder(
+        taskId: Long,
+        reminderId: Long,
+        remindAt: Long,
+        isConstant: Boolean,
+        intervalMs: Long? = null,
+    ) {
+        val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId } ?: return
+        val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id != taskId) task else task.copy(
+                    reminders = task.reminders.map {
+                        if (it.id == reminderId) {
+                            it.copy(
+                                remindAt = remindAt,
+                                intervalMs = interval,
+                                isConstant = isConstant,
+                                notified = false,
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                )
+            })
+        }
+        val title = task(taskId)?.title ?: "任务提醒"
+        ReminderPlatform.cancel(reminderId)
+        ReminderPlatform.schedule(
+            ReminderSchedule(reminderId, taskId, remindAt, title, if (isConstant) "持续提醒" else "提醒时间到"),
+        )
+    }
+
+    /** 只切换持续提醒开关：关闭保留原间隔，重新开启直接还原。 */
+    fun setReminderConstant(
+        taskId: Long,
+        reminderId: Long,
+        isConstant: Boolean,
+        intervalMs: Long? = null,
+    ) {
+        val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId } ?: return
+        val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id != taskId) task else task.copy(
+                    reminders = task.reminders.map {
+                        if (it.id == reminderId) {
+                            it.copy(isConstant = isConstant, intervalMs = interval)
+                        } else {
+                            it
+                        }
+                    },
+                )
+            })
+        }
+        val title = task(taskId)?.title ?: "任务提醒"
+        ReminderPlatform.cancel(reminderId)
+        ReminderPlatform.schedule(
+            ReminderSchedule(
+                reminderId,
+                taskId,
+                source.remindAt,
+                title,
+                if (isConstant) "持续提醒" else "提醒时间到",
+            ),
+        )
     }
 
     fun deleteReminder(taskId: Long, reminderId: Long) {
@@ -761,6 +1052,76 @@ class OrbitRepository(
             })
         }
         ReminderPlatform.cancel(reminderId)
+    }
+
+    // ── 任务关联（单向可见：A→B 只在 A 侧展示，对齐 Flutter 出边查询） ──
+
+    fun relationsOf(taskId: Long): List<TaskRelation> =
+        data.relations.filter { it.taskId == taskId && it.deletedAt == null }
+
+    /** 出边计数（行内徽标用）：按快照身份缓存，列表滚动不重复遍历关系表。 */
+    private var relationCountSnapshot: OrbitData? = null
+    private var relationCounts: Map<Long, Int> = emptyMap()
+
+    fun relationCount(taskId: Long): Int {
+        if (relationCountSnapshot !== data) {
+            relationCounts = data.relations
+                .filter { it.deletedAt == null }
+                .groupingBy { it.taskId }
+                .eachCount()
+            relationCountSnapshot = data
+        }
+        return relationCounts[taskId] ?: 0
+    }
+
+    /** 新建 A→B 关系；拒绝自关联与同向重复（与 Flutter UI 口径一致）。 */
+    fun addRelation(taskId: Long, otherTaskId: Long, relationType: String = "relates_to"): Boolean {
+        if (taskId == otherTaskId) return false
+        if (task(taskId) == null || task(otherTaskId) == null) return false
+        if (data.relations.any {
+                it.taskId == taskId && it.otherTaskId == otherTaskId && it.deletedAt == null
+            }
+        ) {
+            return false
+        }
+        val today = todayLocal().epochDay()
+        var next = data.nextId
+        val id = next++
+        mutate { d ->
+            d.copy(
+                relations = d.relations + TaskRelation(
+                    id = id,
+                    uuid = "relation-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    taskId = taskId,
+                    otherTaskId = otherTaskId,
+                    relationType = relationType,
+                    createdAt = today,
+                    updatedAt = today,
+                ),
+                nextId = next,
+            )
+        }
+        return true
+    }
+
+    /** 删除一条出边（软删墓碑，随同步保留裁决）。 */
+    fun deleteRelation(relationId: Long) {
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(relations = d.relations.map {
+                if (it.id == relationId) it.copy(deletedAt = today, updatedAt = today) else it
+            })
+        }
+    }
+
+    /** 关联类型中文标签（详情 chip 用）。 */
+    fun relationTypeLabel(type: String): String = when (type) {
+        "subtask" -> "子任务"
+        "blocks" -> "阻塞"
+        "blocked_by" -> "被阻塞"
+        "duplicates" -> "重复于"
+        "duplicated_by" -> "重复项"
+        else -> "关联"
     }
 
     // ── 项目 ───────────────────────────────────────────────
@@ -838,12 +1199,29 @@ class OrbitRepository(
     fun createLabel(title: String, hexColor: String): Long {
         var next = data.nextId
         val id = next++
-        mutate { it.copy(labels = it.labels + Label(id, title.trim(), hexColor), nextId = next) }
+        val today = todayLocal().epochDay()
+        mutate {
+            it.copy(
+                labels = it.labels + Label(
+                    id = id,
+                    title = title.trim(),
+                    hexColor = hexColor,
+                    uuid = "label-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    updatedAt = today,
+                ),
+                nextId = next,
+            )
+        }
         return id
     }
 
     fun updateLabel(id: Long, title: String, hexColor: String) {
-        mutate { d -> d.copy(labels = d.labels.map { if (it.id == id) it.copy(title = title, hexColor = hexColor) else it }) }
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(labels = d.labels.map {
+                if (it.id == id) it.copy(title = title, hexColor = hexColor, updatedAt = today) else it
+            })
+        }
     }
 
     fun deleteLabel(id: Long) {
@@ -860,12 +1238,31 @@ class OrbitRepository(
     fun createTemplate(template: TaskTemplate): Long {
         var next = data.nextId
         val id = next++
-        mutate { it.copy(templates = it.templates + template.copy(id = id), nextId = next) }
+        val today = todayLocal().epochDay()
+        mutate {
+            it.copy(
+                templates = it.templates + template.copy(
+                    id = id,
+                    uuid = if (template.uuid.isBlank()) "template-$id-${Clock.System.now().toEpochMilliseconds()}" else template.uuid,
+                    updatedAt = today,
+                ),
+                nextId = next,
+            )
+        }
         return id
     }
 
     fun deleteTemplate(id: Long) {
         mutate { d -> d.copy(templates = d.templates.filterNot { it.id == id }) }
+    }
+
+    fun updateTemplate(id: Long, block: (TaskTemplate) -> TaskTemplate) {
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(templates = d.templates.map {
+                if (it.id == id) block(it).copy(updatedAt = today) else it
+            })
+        }
     }
 
     fun applyTemplate(templateId: Long): Long? {
@@ -874,6 +1271,7 @@ class OrbitRepository(
         return createTask(
             TaskDraft(
                 title = template.title,
+                description = template.notes?.takeIf { it.isNotBlank() },
                 projectId = template.projectId,
                 priority = template.priority,
                 dueDate = template.dueOffsetDays?.let { today + it },
@@ -1109,9 +1507,13 @@ class OrbitRepository(
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task else {
                     val reminders = task.reminders.map { reminder ->
-                        if (reminder.id != reminderId) reminder
-                        else if (reminder.intervalMs != null && reminder.intervalMs > 0) {
-                            reminder.copy(remindAt = now + reminder.intervalMs, notified = false)
+                        if (reminder.id != reminderId) {
+                            reminder
+                        } else if (reminder.isConstant && (reminder.intervalMs ?: 0) > 0) {
+                            reminder.copy(
+                                remindAt = now + ConstantInterval.normalize(reminder.intervalMs),
+                                notified = false,
+                            )
                         } else {
                             reminder.copy(notified = true)
                         }
@@ -1121,9 +1523,15 @@ class OrbitRepository(
             })
         }
         val title = task(taskId)?.title ?: "任务提醒"
-        if (source?.intervalMs != null) {
+        if (source?.isConstant == true) {
             ReminderPlatform.schedule(
-                ReminderSchedule(reminderId, taskId, now + source.intervalMs, title, "持续提醒"),
+                ReminderSchedule(
+                    reminderId,
+                    taskId,
+                    now + ConstantInterval.normalize(source.intervalMs),
+                    title,
+                    "持续提醒",
+                ),
             )
         } else {
             ReminderPlatform.cancel(reminderId)
@@ -1187,9 +1595,16 @@ class OrbitRepository(
     fun createSavedFilter(name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions): Long {
         var next = data.nextId
         val id = next++
+        val today = todayLocal().epochDay()
         mutate {
             it.copy(
-                savedFilters = it.savedFilters + cn.wait.orbit.cmp.data.model.SavedFilter(id, name.trim(), conditions),
+                savedFilters = it.savedFilters + cn.wait.orbit.cmp.data.model.SavedFilter(
+                    id = id,
+                    name = name.trim(),
+                    conditions = conditions,
+                    uuid = "filter-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    updatedAt = today,
+                ),
                 nextId = next,
             )
         }
@@ -1197,9 +1612,10 @@ class OrbitRepository(
     }
 
     fun updateSavedFilter(id: Long, name: String, conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions) {
+        val today = todayLocal().epochDay()
         mutate { d ->
             d.copy(savedFilters = d.savedFilters.map {
-                if (it.id == id) it.copy(name = name.trim(), conditions = conditions) else it
+                if (it.id == id) it.copy(name = name.trim(), conditions = conditions, updatedAt = today) else it
             })
         }
     }
@@ -1210,7 +1626,37 @@ class OrbitRepository(
 
     // ── 导入 / 导出 / 备份 ────────────────────────────────
 
-    fun exportJson(): String = json.encodeToString(OrbitData.serializer(), data)
+    /**
+     * 明文 JSON；[includeDeleted] 为 false 时排除回收站任务与指向它们的关联。
+     *
+     * 安全口径：**剥离同步凭据与口令校验器**——`syncConfig` 含 WebDAV/S3
+     * 账号密码、`masterAuth`/`syncCrypto` 含主密码/同步口令校验器，明文备份
+     * 分享出去会泄露；业务数据与本地通知轨迹保留以支持整库恢复。
+     */
+    fun exportJson(includeDeleted: Boolean = true): String {
+        val payload = if (includeDeleted) {
+            data
+        } else {
+            val aliveIds = data.tasks.filterNot { it.inTrash }.map { it.id }.toSet()
+            data.copy(
+                tasks = data.tasks.filterNot { it.inTrash },
+                relations = data.relations.filter {
+                    it.taskId in aliveIds && it.otherTaskId in aliveIds
+                },
+            )
+        }
+        return json.encodeToString(
+            OrbitData.serializer(),
+            payload.copy(
+                settings = payload.settings.copy(
+                    masterAuth = MasterAuth(),
+                    syncConfig = SyncConfig(),
+                    syncCrypto = SyncCryptoMeta(),
+                    syncHistory = emptyList(),
+                ),
+            ),
+        )
+    }
 
     /**
      * 自动备份载荷：本机加密开启时输出与主库同格式的加密信封
@@ -1237,15 +1683,18 @@ class OrbitRepository(
 
     /** 覆盖式导入完整备份；返回导入的任务数。 */
     fun importJson(text: String): Int {
-        val imported = json.decodeFromString(OrbitData.serializer(), text)
+        val imported = backfillSyncKeys(json.decodeFromString(OrbitData.serializer(), text))
         val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +
             imported.labels.map { it.id } + imported.savedFilters.map { it.id }).maxOrNull() ?: 0L
+        val previous = data
         data = imported.copy(nextId = maxOf(imported.nextId, maxId + 1))
+        bumpRevisions(previous)
         persist()
         return imported.tasks.size
     }
 
-    fun exportCsv(): String {
+    fun exportCsv(includeDeleted: Boolean = true): String {
+        val source = if (includeDeleted) data.tasks else activeTasks
         val projectsById = data.projects.associateBy { it.id }
         val labelsById = data.labels.associateBy { it.id }
         fun esc(value: String?): String {
@@ -1257,7 +1706,7 @@ class OrbitRepository(
             }
         }
         val header = "title,description,project,priority,dueDate,dueTime,myDay,repeatDays,labels,status"
-        val rows = activeTasks.joinToString("\n") { task ->
+        val rows = source.joinToString("\n") { task ->
             listOf(
                 esc(task.title),
                 esc(task.description),
@@ -1275,77 +1724,110 @@ class OrbitRepository(
     }
 
     /**
-     * CSV / ICS 导入（预设档位）。返回统计；跳过行原因写进 notes。
+     * CSV / ICS 导入（预设档位，同步入口）。返回统计；跳过行原因写进 notes。
      * 项目/标签按标题不区分大小写匹配，缺失即自动创建；整批一次 mutation。
      */
     fun importCsvPreset(text: String, preset: CsvImportPreset): CsvImportStats {
         val rows = mapCsvRows(text, preset)
+        return importCsvRowsIncremental(rows, batchSize = Int.MAX_VALUE)
+    }
+
+    /**
+     * 分批追加已映射的行（导入任务用）。
+     *
+     * 每 [batchSize] 行落一次 mutation：进度/取消边界都在批次之间，
+     * 取消时已提交批次保留（对齐 Flutter `csv_import_job` 的行边界取消）。
+     * 项目/标签在同一份注册表里跨批次复用，不会重复创建。
+     */
+    fun importCsvRowsIncremental(
+        rows: List<CsvImportRow>,
+        batchSize: Int = 500,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (processed: Int, imported: Int, skipped: Int) -> Unit = { _, _, _ -> },
+    ): CsvImportStats {
         val today = todayLocal().epochDay()
         var next = data.nextId
         val newProjects = data.projects.toMutableList()
         val newLabels = data.labels.toMutableList()
-        val newTasks = mutableListOf<Task>()
+        val batch = mutableListOf<Task>()
         val notes = mutableListOf<String>()
+        var imported = 0
         var skipped = 0
         var position = (data.tasks.maxOfOrNull { it.position } ?: 0) + 1
-        for (row in rows) {
-            if (row.skipReason != null) {
-                skipped++
-                if (notes.size < 20) notes += "第 ${row.sourceLine} 行跳过：${row.skipReason}"
-                continue
-            }
-            val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
-                newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
-                    val id = next++
-                    newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
-                    id
-                }
-            }
-            val labelIds = row.labelNames.mapNotNull { name ->
-                if (name.isBlank()) {
-                    null
-                } else {
-                    newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
-                        val id = next++
-                        newLabels += Label(id, name, "#3B82F6")
-                        id
-                    }
-                }
-            }
-            val id = next++
-            val status = row.status ?: TaskStatus.PENDING
-            newTasks += Task(
-                id = id,
-                uuid = "import-$id-${Clock.System.now().toEpochMilliseconds()}",
-                title = row.title,
-                description = row.description?.takeIf { it.isNotBlank() },
-                projectId = projectId,
-                priority = (row.priority ?: 0).coerceIn(0, 5),
-                status = status,
-                doneAt = row.doneDay ?: if (status == TaskStatus.DONE) today else null,
-                dueDate = row.dueDate,
-                dueTime = row.dueTime,
-                startDate = row.startDate,
-                startTime = row.startTime,
-                myDayDate = if (row.myDay) today else null,
-                repeatDays = row.repeatDays.coerceAtLeast(0),
-                labelIds = labelIds,
-                createdAt = today,
-                updatedAt = today,
-                position = position++,
-            )
-        }
-        if (newTasks.isNotEmpty() || newProjects.size != data.projects.size || newLabels.size != data.labels.size) {
+        var cancelled = false
+
+        fun flushBatch() {
+            if (batch.isEmpty() && newProjects.size == data.projects.size && newLabels.size == data.labels.size) return
             mutate { d ->
                 d.copy(
-                    tasks = d.tasks + newTasks,
+                    tasks = d.tasks + batch,
                     projects = newProjects.toList(),
                     labels = newLabels.toList(),
                     nextId = next,
                 )
             }
+            batch.clear()
         }
-        return CsvImportStats(success = newTasks.size, skipped = skipped, notes = notes)
+
+        for ((index, row) in rows.withIndex()) {
+            if (isCancelled()) {
+                cancelled = true
+                break
+            }
+            if (row.skipReason != null) {
+                skipped++
+                if (notes.size < 20) notes += "第 ${row.sourceLine} 行跳过：${row.skipReason}"
+            } else {
+                val projectId = row.projectTitle?.takeIf { it.isNotBlank() }?.let { name ->
+                    newProjects.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                        val id = next++
+                        newProjects += Project(id, "import-p-$id", name, sortOrder = newProjects.size, hexColor = "#3B82F6")
+                        id
+                    }
+                }
+                val labelIds = row.labelNames.mapNotNull { name ->
+                    if (name.isBlank()) {
+                        null
+                    } else {
+                        newLabels.firstOrNull { it.title.equals(name, ignoreCase = true) }?.id ?: run {
+                            val id = next++
+                            newLabels += Label(id, name, "#3B82F6")
+                            id
+                        }
+                    }
+                }
+                val id = next++
+                val status = row.status ?: TaskStatus.PENDING
+                batch += Task(
+                    id = id,
+                    uuid = "import-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    title = row.title,
+                    description = row.description?.takeIf { it.isNotBlank() },
+                    projectId = projectId,
+                    priority = (row.priority ?: 0).coerceIn(0, 5),
+                    status = status,
+                    doneAt = row.doneDay ?: if (status == TaskStatus.DONE) today else null,
+                    dueDate = row.dueDate,
+                    dueTime = row.dueTime,
+                    startDate = row.startDate,
+                    startTime = row.startTime,
+                    myDayDate = if (row.myDay) today else null,
+                    repeatDays = row.repeatDays.coerceAtLeast(0),
+                    labelIds = labelIds,
+                    createdAt = today,
+                    updatedAt = today,
+                    position = position++,
+                )
+                imported++
+                if (batch.size >= batchSize) {
+                    flushBatch()
+                    onProgress(index + 1, imported, skipped)
+                }
+            }
+        }
+        flushBatch()
+        onProgress(rows.size, imported, skipped)
+        return CsvImportStats(success = imported, skipped = skipped, notes = notes, cancelled = cancelled)
     }
 
     /** 兼容旧入口：Orbit 自家 CSV 追加导入，返回成功条数。 */
@@ -1395,7 +1877,8 @@ class OrbitRepository(
      * settings 保留本机（凭据/外观不跨设备覆盖）。
      */
     /** 合并远端快照；返回本轮新增的冲突留档条数（同步历史用）。 */
-    fun mergeFromRemote(remote: OrbitData, baselineDay: Int? = null): Int {
+    fun mergeFromRemote(remoteInput: OrbitData, baselineDay: Int? = null): Int {
+        val remote = backfillSyncKeys(remoteInput)
         val now = Clock.System.now().toEpochMilliseconds()
         var next = maxOf(data.nextId, remote.nextId)
         val recorded = mutableListOf<SyncConflict>()
@@ -1475,15 +1958,63 @@ class OrbitRepository(
             title = { it.title },
             encode = { json.encodeToString(Project.serializer(), it) },
         )
-        val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id }).maxOrNull() ?: 0L
+        val mergedRelations = merge(
+            table = "task_relation",
+            localList = data.relations,
+            remoteList = remote.relations,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { it.deletedAt != null },
+            title = { "#${it.taskId}→#${it.otherTaskId}" },
+            encode = { json.encodeToString(TaskRelation.serializer(), it) },
+        )
+        // 标签/模板/筛选器：按同步主键做 LWW 合并（此前整表替换会在远端非空时
+        // 覆盖本机新增；删除仍为本地即时删，不生成墓碑——已登记为残余）。
+        val mergedLabels = merge(
+            table = "label",
+            localList = data.labels,
+            remoteList = remote.labels,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.title },
+            encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.Label.serializer(), it) },
+        )
+        val mergedTemplates = merge(
+            table = "template",
+            localList = data.templates,
+            remoteList = remote.templates,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.name },
+            encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.TaskTemplate.serializer(), it) },
+        )
+        val mergedSavedFilters = merge(
+            table = "saved_filter",
+            localList = data.savedFilters,
+            remoteList = remote.savedFilters,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { false },
+            title = { it.name },
+            encode = { json.encodeToString(cn.wait.orbit.cmp.data.model.SavedFilter.serializer(), it) },
+        )
+        val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id } +
+            mergedRelations.map { it.id } + mergedLabels.map { it.id } +
+            mergedTemplates.map { it.id } + mergedSavedFilters.map { it.id }).maxOrNull() ?: 0L
+        val previous = data
         data = data.copy(
             tasks = mergedTasks,
             projects = mergedProjects,
-            labels = if (remote.labels.isNotEmpty()) remote.labels else data.labels,
-            savedFilters = if (remote.savedFilters.isNotEmpty()) remote.savedFilters else data.savedFilters,
+            labels = mergedLabels,
+            savedFilters = mergedSavedFilters,
+            templates = mergedTemplates,
+            relations = mergedRelations,
             syncConflicts = (recorded + data.syncConflicts).take(CONFLICT_LIMIT),
             nextId = maxOf(next, maxId + 1),
         )
+        bumpRevisions(previous)
         persist()
         return recorded.size
     }
@@ -1593,11 +2124,17 @@ class OrbitRepository(
     }
 
     fun resetToSeed() {
+        val previous = data
         data = SeedData.build()
+        bumpRevisions(previous)
         persist()
     }
 
     companion object {
+        /** 进程内最近创建的仓库（Android onStop / 桌面关窗 flush 用）。 */
+        var active: OrbitRepository? = null
+            private set
+
         /** 通知轨迹本地上限（超出丢弃最旧）。 */
         const val NOTIFICATION_LOG_LIMIT = 500
 

@@ -126,6 +126,94 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                     OrbitTextField(config.remotePath, { save(config.copy(remotePath = it)) }, "远端路径 / 对象键")
                 }
             }
+            item(key = "options") {
+                OrbitCardBox {
+                    Text("同步调度", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("定时同步", color = colors.bodyText, fontSize = 13.sp)
+                            Text("应用在前台时按间隔自动同步", color = colors.secondaryText, fontSize = 10.sp)
+                        }
+                        Switch(checked = config.autoSyncEnabled, onCheckedChange = { value ->
+                            save(config.copy(autoSyncEnabled = value))
+                        })
+                    }
+                    if (config.autoSyncEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(10 to "10 分钟", 30 to "30 分钟", 60 to "1 小时", 120 to "2 小时", 360 to "6 小时")
+                                .forEach { (minutes, label) ->
+                                    OrbitChip(label, config.intervalMinutes == minutes, onClick = {
+                                        save(config.copy(intervalMinutes = minutes))
+                                    })
+                                }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("修改后立即同步", color = colors.bodyText, fontSize = 13.sp)
+                            Text(
+                                if (!config.autoSyncEnabled) "需开启上方「定时同步」总开关" else "编辑后约 5 秒自动推送（需已解锁同步密码）",
+                                color = colors.secondaryText,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        Switch(checked = config.syncOnChange, onCheckedChange = { value ->
+                            save(config.copy(syncOnChange = value))
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("跳过 TLS 验证", color = colors.bodyText, fontSize = 13.sp)
+                            Text(
+                                if (config.skipTlsVerify) "自签名证书场景专用，存在中间人风险" else "校验服务器证书（推荐）",
+                                color = if (config.skipTlsVerify) colors.destructive else colors.secondaryText,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        Switch(checked = config.skipTlsVerify, onCheckedChange = { value ->
+                            save(config.copy(skipTlsVerify = value))
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OrbitTextField(
+                        config.timeoutSeconds.toString(),
+                        { draft ->
+                            draft.toIntOrNull()?.let { seconds ->
+                                save(config.copy(timeoutSeconds = seconds.coerceIn(5, 600)))
+                            }
+                        },
+                        "请求超时（秒，5–600）",
+                    )
+                    if (config.serverUrl.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        OrbitTonalButton(
+                            "断开云同步",
+                            onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "断开云同步？",
+                                    "将清除本机保存的连接配置与凭据；本地数据与云端文件均不会删除，之后可随时重新配置。",
+                                    "断开",
+                                    true,
+                                ) {
+                                    state.repo.updateSettings { it.copy(syncConfig = SyncConfig()) }
+                                    config = SyncConfig()
+                                    result = null
+                                    state.showToast("已断开云同步（本地数据与云端文件均未删除）")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             item(key = "crypto") {
                 OrbitCardBox {
                     val configured = state.repo.syncCryptoConfigured
@@ -240,8 +328,16 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitTonalButton(
-                            "仅上传",
-                            onClick = { run { service.pushOnly(config) } },
+                            "覆盖云端",
+                            onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "以本机为准覆盖云端",
+                                    "将用本机数据替换云端同步文件；其他设备尚未拉取的改动会丢失。",
+                                    confirmLabel = "覆盖",
+                                    destructive = true,
+                                ) { run { service.pushOnly(config) } }
+                            },
                             modifier = Modifier.weight(1f),
                             enabled = !busy && state.repo.syncCryptoConfigured && state.repo.syncCryptoUnlocked,
                         )
@@ -341,6 +437,7 @@ fun BackupScreen(state: OrbitAppState) {
     val scope = rememberCoroutineScope()
     val dateTag = todayLocal().toString()
     var backupRefresh by remember { mutableStateOf(0) }
+    var includeDeleted by remember { mutableStateOf(true) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(title = "备份与恢复", subtitle = "本机文件 · 含附件 base64", onBack = { state.back() })
@@ -354,13 +451,26 @@ fun BackupScreen(state: OrbitAppState) {
                     Text("导出", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text("JSON 备份包含任务/项目/标签/模板/筛选器/附件与设置，可用于完整恢复。", color = colors.secondaryText, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OrbitChip("包含回收站条目", includeDeleted, onClick = { includeDeleted = !includeDeleted })
                     Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OrbitPrimaryButton(
                             "导出 JSON 完整备份",
                             onClick = {
-                                fileIO.exportText("orbit-backup-$dateTag.json", state.repo.exportJson(), "application/json") { ok ->
-                                    state.showToast(if (ok) "已导出 JSON 备份" else "已取消导出")
+                                showConfirm(
+                                    overlay,
+                                    "明文导出",
+                                    "导出的 JSON 未加密，任何能读取文件的人都能看到全部任务内容" +
+                                        if (includeDeleted) "（含回收站条目）。" else "（已排除回收站条目）。",
+                                    "继续导出",
+                                    false,
+                                ) {
+                                    fileIO.exportText(
+                                        "orbit-backup-$dateTag.json",
+                                        state.repo.exportJson(includeDeleted),
+                                        "application/json",
+                                    ) { ok -> state.showToast(if (ok) "已导出 JSON 备份" else "已取消导出") }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -368,8 +478,19 @@ fun BackupScreen(state: OrbitAppState) {
                         OrbitTonalButton(
                             "导出 CSV（任务表）",
                             onClick = {
-                                fileIO.exportText("orbit-tasks-$dateTag.csv", state.repo.exportCsv(), "text/csv") { ok ->
-                                    state.showToast(if (ok) "已导出 CSV" else "已取消导出")
+                                showConfirm(
+                                    overlay,
+                                    "明文导出",
+                                    "导出的 CSV 未加密，任何能读取文件的人都能看到任务标题与描述" +
+                                        if (includeDeleted) "（含回收站条目）。" else "（已排除回收站条目）。",
+                                    "继续导出",
+                                    false,
+                                ) {
+                                    fileIO.exportText(
+                                        "orbit-tasks-$dateTag.csv",
+                                        state.repo.exportCsv(includeDeleted),
+                                        "text/csv",
+                                    ) { ok -> state.showToast(if (ok) "已导出 CSV" else "已取消导出") }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -454,15 +575,36 @@ fun BackupScreen(state: OrbitAppState) {
                             fileIO.importBytes(mimeTypes) { bytes, name ->
                                 if (bytes == null) {
                                     state.showToast("已取消导入")
+                                } else if (bytes.size > cn.wait.orbit.cmp.data.CsvImportLimits.MAX_BYTES) {
+                                    state.showToast("文件过大（上限 20 MB），请拆分后分批导入")
                                 } else {
-                                    val content = bytes.decodeToString()
-                                    runCatching { previewCsvImport(content, importPreset) }
-                                        .onSuccess { preview ->
-                                            overlay.show {
-                                                CsvImportPreviewSheet(state, overlay, content, preview, name)
+                                    // 解码与预览移到后台线程：20 MB 文件不再卡住 UI。
+                                    scope.launch {
+                                        val outcome = withContext(Dispatchers.Default) {
+                                            runCatching {
+                                                val text = bytes.decodeToString()
+                                                text to previewCsvImport(
+                                                    content = text,
+                                                    preset = importPreset,
+                                                    byteSize = bytes.size,
+                                                )
                                             }
                                         }
-                                        .onFailure { state.showToast("导入失败：${it.message ?: "格式错误"}") }
+                                        outcome.onSuccess { (text, preview) ->
+                                            overlay.show {
+                                                CsvImportPreviewSheet(
+                                                    state = state,
+                                                    overlay = overlay,
+                                                    content = text,
+                                                    preview = preview,
+                                                    fileName = name,
+                                                    byteSize = bytes.size,
+                                                )
+                                            }
+                                        }.onFailure {
+                                            state.showToast("导入失败：${it.message ?: "格式错误"}")
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -477,7 +619,37 @@ fun BackupScreen(state: OrbitAppState) {
                 val syncConfig = state.repo.settings.syncConfig
                 var busy by remember { mutableStateOf(false) }
                 var localRefresh by remember { mutableStateOf(0) }
+                var cloudFiles by remember { mutableStateOf<List<cn.wait.orbit.cmp.data.CloudBackupEntry>?>(null) }
                 val localFiles = remember(localRefresh) { full.listLocal() }
+                fun restoreCloudEntry(entry: cn.wait.orbit.cmp.data.CloudBackupEntry) {
+                    if (busy) return
+                    busy = true
+                    scope.launch {
+                        val outcome = withContext(Dispatchers.Default) {
+                            runCatching { full.downloadCloud(syncConfig, entry) }
+                        }
+                        busy = false
+                        outcome.onSuccess { payload ->
+                            val preview = runCatching { full.peek(payload) }.getOrElse {
+                                state.showToast(it.message ?: "备份无法读取")
+                                return@onSuccess
+                            }
+                            showConfirm(
+                                overlay,
+                                "从云端恢复加密备份",
+                                "备份时间 ${cn.wait.orbit.cmp.core.time.formatReminderAt(preview.createdAt)}" +
+                                    " · 任务 ${preview.tasks} · 项目 ${preview.projects} · 标签 ${preview.labels}。" +
+                                    "\n恢复会覆盖当前全部本机数据且不可撤销。",
+                                "覆盖恢复",
+                                true,
+                            ) {
+                                runCatching { full.restore(payload) }
+                                    .onSuccess { state.showToast("已从云端备份恢复 $it 项任务") }
+                                    .onFailure { state.showToast("恢复失败：${it.message}") }
+                            }
+                        }.onFailure { state.showToast(it.message ?: "云端恢复失败") }
+                    }
+                }
                 fun runCloud(action: suspend () -> String) {
                     if (busy) return
                     busy = true
@@ -534,43 +706,45 @@ fun BackupScreen(state: OrbitAppState) {
                             enabled = unlocked && !busy && syncConfig.serverUrl.isNotBlank(),
                         )
                         OrbitTonalButton(
-                            if (busy) "处理中…" else "从云端恢复（最近一份）",
+                            if (busy) "处理中…" else "云端备份列表（选择恢复）",
                             onClick = {
                                 if (busy) return@OrbitTonalButton
                                 busy = true
                                 scope.launch {
                                     val outcome = withContext(Dispatchers.Default) {
-                                        runCatching {
-                                            val entry = full.listCloud(syncConfig).firstOrNull()
-                                                ?: error("云端还没有备份")
-                                            full.downloadCloud(syncConfig, entry)
-                                        }
+                                        runCatching { full.listCloud(syncConfig) }
                                     }
                                     busy = false
-                                    outcome.onSuccess { payload ->
-                                        val preview = runCatching { full.peek(payload) }.getOrElse {
-                                            state.showToast(it.message ?: "备份无法读取")
-                                            return@onSuccess
-                                        }
-                                        showConfirm(
-                                            overlay,
-                                            "从云端恢复加密备份",
-                                            "备份时间 ${cn.wait.orbit.cmp.core.time.formatReminderAt(preview.createdAt)}" +
-                                                " · 任务 ${preview.tasks} · 项目 ${preview.projects} · 标签 ${preview.labels}。" +
-                                                "\n恢复会覆盖当前全部本机数据且不可撤销。",
-                                            "覆盖恢复",
-                                            true,
-                                        ) {
-                                            runCatching { full.restore(payload) }
-                                                .onSuccess { state.showToast("已从云端备份恢复 $it 项任务") }
-                                                .onFailure { state.showToast("恢复失败：${it.message}") }
-                                        }
-                                    }.onFailure { state.showToast(it.message ?: "云端恢复失败") }
+                                    outcome.onSuccess { cloudFiles = it }
+                                        .onFailure { state.showToast(it.message ?: "云端列表读取失败") }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = unlocked && !busy && syncConfig.serverUrl.isNotBlank(),
                         )
+                        cloudFiles?.let { entries ->
+                            if (entries.isEmpty()) {
+                                Text("云端还没有备份", color = colors.secondaryText, fontSize = 11.sp)
+                            } else {
+                                entries.take(8).forEach { entry ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(entry.name, color = colors.bodyText, fontSize = 11.sp, maxLines = 1)
+                                            Text(
+                                                "${entry.sizeBytes / 1024} KB",
+                                                color = colors.deactivatedText,
+                                                fontSize = 10.sp,
+                                            )
+                                        }
+                                        OrbitTonalButton(
+                                            "恢复",
+                                            onClick = { restoreCloudEntry(entry) },
+                                            enabled = unlocked && !busy,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         OrbitTonalButton(
                             "从文件恢复加密备份",
                             onClick = {
@@ -686,6 +860,34 @@ fun BackupScreen(state: OrbitAppState) {
                     }
                     if (prefs.enabled) {
                         Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("备份到本机", color = colors.bodyText, fontSize = 13.sp)
+                                Text("backups/ 目录，加密库写主密码信封", color = colors.secondaryText, fontSize = 10.sp)
+                            }
+                            Switch(checked = prefs.targetLocal, onCheckedChange = { value ->
+                                if (!value && !prefs.targetCloud) {
+                                    state.showToast("至少保留一个备份目标")
+                                } else {
+                                    saveBackup(prefs.copy(targetLocal = value))
+                                }
+                            })
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("备份到云端", color = colors.bodyText, fontSize = 13.sp)
+                                Text("加密副本上传到云同步目录（需同步密码解锁）", color = colors.secondaryText, fontSize = 10.sp)
+                            }
+                            Switch(checked = prefs.targetCloud, onCheckedChange = { value ->
+                                if (!value && !prefs.targetLocal) {
+                                    state.showToast("至少保留一个备份目标")
+                                } else {
+                                    saveBackup(prefs.copy(targetCloud = value))
+                                }
+                            })
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -770,9 +972,27 @@ fun BackupScreen(state: OrbitAppState) {
                             Spacer(Modifier.height(8.dp))
                             OrbitTonalButton("立即备份", onClick = {
                                 runCatching { AutoBackupService.backupNow(state.repo) }
-                                    .onSuccess {
+                                    .onSuccess { outcome ->
                                         backupRefresh += 1
-                                        state.showToast(it)
+                                        outcome.message?.let { state.showToast(it) }
+                                        val payload = outcome.cloudPayload
+                                        if (payload != null) {
+                                            val config = state.repo.settings.syncConfig
+                                            if (config.serverUrl.isBlank()) {
+                                                state.showToast("云端备份跳过：尚未配置云同步")
+                                            } else {
+                                                scope.launch {
+                                                    val result = withContext(Dispatchers.Default) {
+                                                        runCatching {
+                                                            cn.wait.orbit.cmp.data.FullBackupService(state.repo)
+                                                                .uploadCloud(config, payload)
+                                                        }
+                                                    }
+                                                    result.onSuccess { state.showToast(it) }
+                                                        .onFailure { state.showToast("云端备份失败：${it.message}") }
+                                                }
+                                            }
+                                        }
                                     }
                                     .onFailure { state.showToast("备份失败：${it.message}") }
                             }, modifier = Modifier.fillMaxWidth())

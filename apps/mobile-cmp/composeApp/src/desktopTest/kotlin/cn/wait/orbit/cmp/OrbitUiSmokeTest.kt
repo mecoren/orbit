@@ -18,7 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
@@ -47,6 +47,20 @@ private class UiMemoryStorage : OrbitStorage {
 class OrbitUiSmokeTest {
 
     @Test
+    fun wideLayoutRendersNavigationRailAndKeepsNavigation() = runSkikoComposeUiTest(size = Size(1200f, 800f)) {
+        val repo = OrbitRepository(UiMemoryStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+
+        // ≥840dp 走常驻导航轨：模块项仍在、可切换，不出现崩溃。
+        onNodeWithContentDescription("视图").assertExists()
+        onNodeWithContentDescription("清单").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("搜索").assertExists()
+        capture("18-wide-rail")
+    }
+
+    @Test
     fun rendersAndNavigatesAllModules() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
         val repo = OrbitRepository(UiMemoryStorage())
         setContent { OrbitApp(repo) }
@@ -68,7 +82,7 @@ class OrbitUiSmokeTest {
         waitForIdle()
 
         // 清单：页头循迹 + 快捷视图 + 项目
-        onNodeWithText("清单").performClick()
+        onNodeWithContentDescription("清单").performClick()
         waitForIdle()
         onNodeWithText("循迹").assertExists()
         onNodeWithText("我的一天").assertExists()
@@ -76,35 +90,35 @@ class OrbitUiSmokeTest {
         onNodeWithText("工作").assertExists()
         capture("02-sidebar")
 
-        // 日历：月历（页头标题与导航标签同名，用 all 节点）
-        onNodeWithText("日历").performClick()
+        // 日历：月历（页头标题为月份大字 + 左右翻页）
+        onNodeWithContentDescription("日历").performClick()
         waitForIdle()
-        onAllNodesWithText("日历")[0].assertExists()
+        onNodeWithContentDescription("上一页").assertExists()
         capture("03-calendar")
 
         // 日历四档：周 / 议程 / 时间 / 回月历
-        onNodeWithContentDescription("日历视图").performClick()
+        onNodeWithContentDescription("切换日历视图", substring = true).performClick()
         waitForIdle()
         onNodeWithText("周").performClick()
         waitForIdle()
         capture("03a-calendar-week")
-        onNodeWithContentDescription("日历视图").performClick()
+        onNodeWithContentDescription("切换日历视图", substring = true).performClick()
         waitForIdle()
         onNodeWithText("议程").performClick()
         waitForIdle()
         capture("03b-calendar-agenda")
-        onNodeWithContentDescription("日历视图").performClick()
+        onNodeWithContentDescription("切换日历视图", substring = true).performClick()
         waitForIdle()
         onNodeWithText("时间").performClick()
         waitForIdle()
         capture("03c-calendar-timeline")
-        onNodeWithContentDescription("日历视图").performClick()
+        onNodeWithContentDescription("切换日历视图", substring = true).performClick()
         waitForIdle()
         onNodeWithText("月历").performClick()
         waitForIdle()
 
         // 更多 → 统计
-        onNodeWithText("更多").performClick()
+        onNodeWithContentDescription("更多").performClick()
         waitForIdle()
         onNodeWithText("统计").performClick()
         waitForIdle()
@@ -114,7 +128,7 @@ class OrbitUiSmokeTest {
         capture("04-stats")
 
         // 更多 → 设置 → 外观
-        onNodeWithText("更多").performClick()
+        onNodeWithContentDescription("更多").performClick()
         waitForIdle()
         onNodeWithText("设置").performClick()
         waitForIdle()
@@ -148,7 +162,7 @@ class OrbitUiSmokeTest {
         // 返回 → 视图 → 打开任务详情
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNodeWithText("视图").performClick()
+        onNodeWithContentDescription("视图").performClick()
         waitForIdle()
         onNodeWithText("写移动端对齐方案").performClick()
         waitForIdle()
@@ -156,21 +170,21 @@ class OrbitUiSmokeTest {
         onNodeWithText("子任务").assertExists()
         capture("06-detail")
 
-        // 从详情返回今天，再左滑完成逾期任务
+        // 从详情返回今天，再右滑完成逾期任务（左滑=删除，右滑=完成/恢复）
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
-        onNodeWithText("视图").performClick()
+        onNodeWithContentDescription("视图").performClick()
         waitForIdle()
         val overdueTitle = "回复客户邮件"
         val overdueBefore = repo.activeTasks.first { it.title == overdueTitle }
-        onNodeWithText(overdueTitle).performTouchInput { swipeLeft() }
+        onNodeWithText(overdueTitle).performTouchInput { swipeRight() }
         waitForIdle()
-        assertTrue(repo.task(overdueBefore.id)!!.done, "左滑应完成 $overdueTitle")
+        assertTrue(repo.task(overdueBefore.id)!!.done, "右滑应完成 $overdueTitle")
         mainClock.advanceTimeBy(4_000)
         waitForIdle()
 
         // 看板 / 表格：清单 → 项目 → 视图切换
-        onNodeWithText("清单").performClick()
+        onNodeWithContentDescription("清单").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
         onNodeWithText("工作").performClick()
@@ -215,7 +229,7 @@ class OrbitUiSmokeTest {
         waitForIdle()
         onNodeWithContentDescription("创建任务").performClick()
         waitForIdle()
-        onNodeWithText("视图").performClick()
+        onNodeWithContentDescription("视图").performClick()
         waitForIdle()
         onAllNodesWithText("开周会")[0].assertExists()
         val created = repo.activeTasks.firstOrNull { it.title == "开周会" }

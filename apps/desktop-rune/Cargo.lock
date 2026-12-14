@@ -219,12 +219,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyhow"
-version = "1.0.105"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
-
-[[package]]
 name = "ar_archive_writer"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -240,13 +234,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
- "image",
  "log",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "parking_lot",
  "percent-encoding",
  "windows-sys 0.61.2",
@@ -554,20 +545,11 @@ dependencies = [
 
 [[package]]
 name = "block2"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c132eebf10f5cad5289222520a4a058514204aed6d791f1cf4fe8088b82d15f"
-dependencies = [
- "objc2 0.5.3",
-]
-
-[[package]]
-name = "block2"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
- "objc2 0.6.5",
+ "objc2",
 ]
 
 [[package]]
@@ -849,44 +831,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "core-foundation"
-version = "0.9.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91e195e091a93c46f7102ec7818a2aa394e1e1771c3ab4825963fa03e45afb8f"
-dependencies = [
- "core-foundation-sys",
- "libc",
-]
-
-[[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
-name = "core-graphics"
-version = "0.23.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c07782be35f9e1140080c6b96f0d44b739e2278479f64e02fdab4e32dfd8b081"
-dependencies = [
- "bitflags 1.3.2",
- "core-foundation",
- "core-graphics-types",
- "foreign-types",
- "libc",
-]
-
-[[package]]
-name = "core-graphics-types"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45390e6114f68f718cc7a830514a96f903cccd70d02a8f6d9f643ac4ba45afaf"
-dependencies = [
- "bitflags 1.3.2",
- "core-foundation",
- "libc",
-]
 
 [[package]]
 name = "cpufeatures"
@@ -1034,21 +982,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "dispatch"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd0c93bb4b0c6d9b77f4435b0ae98c24d17f1c45b2ff844c6151a07256ca923b"
-
-[[package]]
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.6.2",
+ "block2",
  "libc",
- "objc2 0.6.5",
+ "objc2",
 ]
 
 [[package]]
@@ -1226,12 +1168,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
-name = "fax"
-version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
-
-[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1310,10 +1246,10 @@ dependencies = [
  "hashbrown 0.17.2",
  "linebender_resource_handle",
  "memmap2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-text",
- "objc2-foundation 0.3.2",
+ "objc2-foundation",
  "parlance",
  "read-fonts",
  "roxmltree",
@@ -1322,33 +1258,6 @@ dependencies = [
  "windows-core 0.62.2",
  "yeslogic-fontconfig-sys",
 ]
-
-[[package]]
-name = "foreign-types"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965"
-dependencies = [
- "foreign-types-macros",
- "foreign-types-shared",
-]
-
-[[package]]
-name = "foreign-types-macros"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea5190182e6915eb873ddbc16e23b711b6eb1f9c00a0d0a3a91b5f6228475225"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "foreign-types-shared"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
@@ -1967,25 +1876,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "image"
-version = "0.25.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
-dependencies = [
- "bytemuck",
- "byteorder-lite",
- "color_quant",
- "gif",
- "image-webp",
- "moxcms",
- "num-traits",
- "png",
- "tiff",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
 name = "image-webp"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2158,12 +2048,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
-
-[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2329,8 +2213,8 @@ checksum = "3742d444d053d3eef0787b08bebde4839dd4540195c8313d119dc4eccbc444a5"
 dependencies = [
  "cc",
  "log",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
+ "objc2",
+ "objc2-foundation",
  "time",
  "uuid",
 ]
@@ -2419,7 +2303,7 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "30.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -2592,22 +2476,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc-sys"
-version = "0.3.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdb91bdd390c7ce1a8607f35f3ca7151b65afc0ff5ff3b34fa350f7d7c7e4310"
-
-[[package]]
-name = "objc2"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19d5490aaf8f1d7cf7688dfa9b0ce07900e168852c45cd2c03f534dfd27cfd0b"
-dependencies = [
- "objc-sys",
- "objc2-encode",
-]
-
-[[package]]
 name = "objc2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2618,32 +2486,16 @@ dependencies = [
 
 [[package]]
 name = "objc2-app-kit"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4e89ad9e3d7d297152b17d39ed92cd50ca8063a89a9fa569046d41568891eff"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "libc",
- "objc2 0.5.3",
- "objc2-core-data",
- "objc2-core-image",
- "objc2-foundation 0.2.2",
- "objc2-quartz-core 0.2.2",
-]
-
-[[package]]
-name = "objc2-app-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.6.2",
- "objc2 0.6.5",
+ "block2",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
- "objc2-foundation 0.3.2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -2654,36 +2506,12 @@ checksum = "478ae33fcac9df0a18db8302387c666b8ef08a3e2d62b510ca4fc278a384b6c0"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
  "objc2-core-video",
- "objc2-foundation 0.3.2",
-]
-
-[[package]]
-name = "objc2-cloud-kit"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74dd3b56391c7a0596a295029734d3c1c5e7e510a4cb30245f8221ccea96b009"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-core-location",
- "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "objc2-contacts"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5ff520e9c33812fd374d8deecef01d4a840e7b41862d849513de77e44aa4889"
-dependencies = [
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -2693,7 +2521,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
 dependencies = [
  "dispatch2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-audio-types",
  "objc2-core-foundation",
 ]
@@ -2705,19 +2533,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c"
 dependencies = [
  "bitflags 2.13.2",
- "objc2 0.6.5",
-]
-
-[[package]]
-name = "objc2-core-data"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "617fbf49e071c178c0b24c080767db52958f716d9eabdf0890523aeae54773ef"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
+ "objc2",
 ]
 
 [[package]]
@@ -2727,8 +2543,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
+ "block2",
  "dispatch2",
- "objc2 0.6.5",
+ "objc2",
 ]
 
 [[package]]
@@ -2739,33 +2556,10 @@ checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
- "objc2 0.6.5",
+ "libc",
+ "objc2",
  "objc2-core-foundation",
  "objc2-io-surface",
-]
-
-[[package]]
-name = "objc2-core-image"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55260963a527c99f1819c4f8e3b47fe04f9650694ef348ffd2227e8196d34c80"
-dependencies = [
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
- "objc2-metal 0.2.2",
-]
-
-[[package]]
-name = "objc2-core-location"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "000cfee34e683244f284252ee206a27953279d370e309649dc3ee317b37e5781"
-dependencies = [
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-contacts",
- "objc2-foundation 0.2.2",
 ]
 
 [[package]]
@@ -2776,7 +2570,7 @@ checksum = "05ec576860167a15dd9fce7fbee7512beb4e31f532159d3482d1f9c6caedf31d"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",
@@ -2801,11 +2595,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d425caf1df73233f29fd8a5c3e5edbc30d2d4307870f802d18f00d83dc5141a6"
 dependencies = [
  "bitflags 2.13.2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-io-surface",
- "objc2-metal 0.3.2",
+ "objc2-metal",
 ]
 
 [[package]]
@@ -2816,27 +2610,14 @@ checksum = "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33"
 
 [[package]]
 name = "objc2-foundation"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ee638a5da3799329310ad4cfa62fbf045d5f56e3ef5ba4149e7452dcf89d5a8"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "dispatch",
- "libc",
- "objc2 0.5.3",
-]
-
-[[package]]
-name = "objc2-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.6.2",
+ "block2",
  "libc",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
 ]
 
@@ -2847,32 +2628,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags 2.13.2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
-]
-
-[[package]]
-name = "objc2-link-presentation"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1a1ae721c5e35be65f01a03b6d2ac13a54cb4fa70d8a5da293d7b0020261398"
-dependencies = [
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-app-kit 0.2.2",
- "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "objc2-metal"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd0cba1276f6023976a406a14ffa85e1fdd19df6b0f737b063b95f6c8c7aadd6"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
 ]
 
 [[package]]
@@ -2882,23 +2639,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.6.2",
- "objc2 0.6.5",
+ "block2",
+ "objc2",
  "objc2-core-foundation",
- "objc2-foundation 0.3.2",
-]
-
-[[package]]
-name = "objc2-quartz-core"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e42bee7bff906b14b167da2bac5efe6b6a07e6f7c0a21a7308d40c960242dc7a"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
- "objc2-metal 0.2.2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -2908,66 +2652,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96c1358452b371bf9f104e21ec536d37a650eb10f7ee379fff67d2e08d537f1f"
 dependencies = [
  "bitflags 2.13.2",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
-]
-
-[[package]]
-name = "objc2-symbols"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc"
-dependencies = [
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
+ "objc2-foundation",
+ "objc2-metal",
 ]
 
 [[package]]
 name = "objc2-ui-kit"
-version = "0.2.2"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8bb46798b20cd6b91cbd113524c490f1686f4c4e8f49502431415f3512e2b6f"
+checksum = "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-cloud-kit",
- "objc2-core-data",
- "objc2-core-image",
- "objc2-core-location",
- "objc2-foundation 0.2.2",
- "objc2-link-presentation",
- "objc2-quartz-core 0.2.2",
- "objc2-symbols",
- "objc2-uniform-type-identifiers",
- "objc2-user-notifications",
-]
-
-[[package]]
-name = "objc2-uniform-type-identifiers"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44fa5f9748dbfe1ca6c0b79ad20725a11eca7c2218bceb4b005cb1be26273bfe"
-dependencies = [
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "objc2-user-notifications"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76cfcbf642358e8689af64cee815d139339f3ed8ad05103ed5eaf73db8d84cb3"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.5.1",
- "objc2 0.5.3",
- "objc2-core-location",
- "objc2-foundation 0.2.2",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -3076,7 +2777,6 @@ dependencies = [
 name = "orbit-rune"
 version = "0.1.4"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "chrono",
  "dirs",
@@ -3205,7 +2905,7 @@ checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "fontique",
  "harfrust",
@@ -3517,7 +3217,7 @@ dependencies = [
 [[package]]
 name = "procwatch"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "libc",
 ]
@@ -3730,10 +3430,10 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40d213455a5f1dc59214213c7330e074ddf8114c9a42411eb890c767357ce135"
 dependencies = [
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
+ "objc2-foundation",
+ "objc2-quartz-core",
 ]
 
 [[package]]
@@ -3875,7 +3575,7 @@ dependencies = [
  "pico-args",
  "rgb",
  "svgtypes",
- "tiny-skia 0.12.0",
+ "tiny-skia",
  "usvg",
  "zune-jpeg",
 ]
@@ -3886,15 +3586,15 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20dafead71c16a34e1ff357ddefc8afc11e7d51d6d2b9fbd07eaa48e3e540220"
 dependencies = [
- "block2 0.6.2",
+ "block2",
  "dispatch2",
  "js-sys",
  "libc",
  "log",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
+ "objc2",
+ "objc2-app-kit",
  "objc2-core-foundation",
- "objc2-foundation 0.3.2",
+ "objc2-foundation",
  "percent-encoding",
  "raw-window-handle",
  "wasm-bindgen",
@@ -3958,7 +3658,7 @@ dependencies = [
 [[package]]
 name = "rune"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -3966,23 +3666,22 @@ dependencies = [
  "async-executor",
  "async-io",
  "blake3",
- "block2 0.6.2",
+ "block2",
  "bytemuck",
  "console_error_panic_hook",
  "futures-lite",
- "image",
  "jni-sys 0.3.1",
  "js-sys",
  "libc",
  "libloading",
  "ndk-sys",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
+ "objc2",
+ "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-video",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
+ "objc2-foundation",
+ "objc2-metal",
  "parley",
  "png",
  "pollster",
@@ -4036,7 +3735,7 @@ dependencies = [
 [[package]]
 name = "rune-accesskit-atspi-common"
 version = "0.21.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -4049,20 +3748,20 @@ dependencies = [
 [[package]]
 name = "rune-accesskit-macos"
 version = "0.27.2"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
  "hashbrown 0.17.2",
- "objc2 0.5.3",
- "objc2-app-kit 0.2.2",
- "objc2-foundation 0.2.2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
 ]
 
 [[package]]
 name = "rune-accesskit-unix"
 version = "0.24.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "accesskit",
  "async-channel",
@@ -4079,7 +3778,7 @@ dependencies = [
 [[package]]
 name = "rune-accesskit-windows"
 version = "0.35.2"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -4092,7 +3791,7 @@ dependencies = [
 [[package]]
 name = "rune-core"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "js-sys",
  "libc",
@@ -4111,7 +3810,7 @@ dependencies = [
 [[package]]
 name = "rune-edit"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "js-sys",
  "parley",
@@ -4125,17 +3824,18 @@ dependencies = [
 [[package]]
 name = "rune-gpu"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "blake3",
  "bytemuck",
  "libc",
- "objc2 0.6.5",
+ "naga",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
+ "objc2-foundation",
+ "objc2-metal",
+ "objc2-quartz-core",
  "parking_lot",
  "pollster",
  "procwatch",
@@ -4145,6 +3845,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wgpu",
+ "wgpu-core",
  "wgpu-naga-bridge",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -4153,7 +3854,7 @@ dependencies = [
 [[package]]
 name = "rune-headless"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "rune",
 ]
@@ -4161,9 +3862,10 @@ dependencies = [
 [[package]]
 name = "rune-highlights"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "js-sys",
+ "procwatch",
  "rustc-hash 2.1.4",
  "unicode-ident",
  "wasm-bindgen",
@@ -4175,15 +3877,15 @@ dependencies = [
 [[package]]
 name = "rune-image"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "blake3",
- "image",
- "jpeg-decoder",
+ "gif",
+ "image-webp",
  "js-sys",
  "moxcms",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
+ "objc2",
+ "objc2-foundation",
  "png",
  "procwatch",
  "resvg",
@@ -4191,17 +3893,19 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "windows-sys 0.61.2",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "rune-justify"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 
 [[package]]
 name = "rune-kit"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "rune-kit-core",
 ]
@@ -4209,7 +3913,7 @@ dependencies = [
 [[package]]
 name = "rune-kit-core"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "icu_normalizer",
  "procwatch",
@@ -4223,24 +3927,24 @@ dependencies = [
 [[package]]
 name = "rune-media"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "ash",
  "blake3",
- "block2 0.6.2",
+ "block2",
  "bytemuck",
  "dispatch2",
  "js-sys",
  "libc",
- "objc2 0.6.5",
+ "objc2",
  "objc2-av-foundation",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
  "objc2-core-video",
- "objc2-foundation 0.3.2",
+ "objc2-foundation",
  "objc2-io-surface",
- "objc2-metal 0.3.2",
+ "objc2-metal",
  "pollster",
  "rune-core",
  "rune-gpu",
@@ -4258,15 +3962,14 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 
 [[package]]
 name = "rune-paint"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "bytemuck",
- "half",
  "rune-core",
  "rune-motion",
 ]
@@ -4274,7 +3977,7 @@ dependencies = [
 [[package]]
 name = "rune-present"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "bytemuck",
  "procwatch",
@@ -4287,7 +3990,7 @@ dependencies = [
 [[package]]
 name = "rune-preview"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "blake3",
  "libc",
@@ -4297,12 +4000,12 @@ dependencies = [
 [[package]]
 name = "rune-render"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "blake3",
  "bytemuck",
  "libc",
- "objc2 0.6.5",
+ "objc2",
  "pollster",
  "procwatch",
  "rune-core",
@@ -4323,13 +4026,13 @@ dependencies = [
 [[package]]
 name = "rune-spell"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
- "block2 0.6.2",
+ "block2",
  "js-sys",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "procwatch",
  "rune-core",
  "rustc-hash 2.1.4",
@@ -4345,7 +4048,7 @@ dependencies = [
 [[package]]
 name = "rune-staging"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "wgpu",
  "windows 0.62.2",
@@ -4354,8 +4057,9 @@ dependencies = [
 [[package]]
 name = "rune-taffy"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
+ "procwatch",
  "stacker",
  "taffy",
 ]
@@ -4363,7 +4067,7 @@ dependencies = [
 [[package]]
 name = "rune-text"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "brotli-decompressor",
  "bytemuck",
@@ -4398,7 +4102,7 @@ dependencies = [
 [[package]]
 name = "rune-tiny-skia-path"
 version = "0.11.4"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "arrayref",
  "bytemuck",
@@ -4408,17 +4112,16 @@ dependencies = [
 [[package]]
 name = "rune-transfer"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "arboard",
- "block2 0.6.2",
- "image",
+ "block2",
  "js-sys",
  "libc",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
+ "objc2",
+ "objc2-app-kit",
  "objc2-core-foundation",
- "objc2-foundation 0.3.2",
+ "objc2-foundation",
  "png",
  "rune-core",
  "rune-edit",
@@ -4562,13 +4265,13 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sctk-adwaita"
 version = "0.10.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "ab_glyph",
  "log",
  "memmap2",
  "smithay-client-toolkit",
- "tiny-skia 0.11.4",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -5223,20 +4926,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tiff"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
-dependencies = [
- "fax",
- "flate2",
- "half",
- "quick-error",
- "weezl",
- "zune-jpeg",
-]
-
-[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5268,20 +4957,6 @@ dependencies = [
 
 [[package]]
 name = "tiny-skia"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83d13394d44dae3207b52a326c0c85a8bf87f1541f23b0d143811088497b09ab"
-dependencies = [
- "arrayref",
- "arrayvec",
- "bytemuck",
- "cfg-if",
- "log",
- "tiny-skia-path 0.11.4",
-]
-
-[[package]]
-name = "tiny-skia"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47ffee5eaaf5527f630fb0e356b90ebdec84d5d18d937c5e440350f88c5a91ea"
@@ -5292,18 +4967,7 @@ dependencies = [
  "cfg-if",
  "log",
  "png",
- "tiny-skia-path 0.12.0",
-]
-
-[[package]]
-name = "tiny-skia-path"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c9e7fc0c2e86a30b117d0462aa261b72b7a99b7ebd7deb3a14ceda95c5bdc93"
-dependencies = [
- "arrayref",
- "bytemuck",
- "strict-num",
+ "tiny-skia-path",
 ]
 
 [[package]]
@@ -5642,7 +5306,7 @@ dependencies = [
  "siphasher",
  "strict-num",
  "svgtypes",
- "tiny-skia-path 0.12.0",
+ "tiny-skia-path",
 ]
 
 [[package]]
@@ -5791,9 +5455,9 @@ dependencies = [
 
 [[package]]
 name = "wasmparser"
-version = "0.245.1"
+version = "0.239.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f08c9adee0428b7bddf3890fc27e015ac4b761cc608c822667102b8bfd6995e"
+checksum = "8c9d90bb93e764f6beabf1d02028c70a2156a6583e63ac4218dd07ef733368b0"
 dependencies = [
  "bitflags 2.13.2",
  "indexmap",
@@ -6037,14 +5701,14 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
  "bit-set",
  "bitflags 2.13.2",
- "block2 0.6.2",
+ "block2",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
@@ -6060,12 +5724,12 @@ dependencies = [
  "naga",
  "naga-types",
  "ndk-sys",
- "objc2 0.6.5",
+ "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
+ "objc2-foundation",
+ "objc2-metal",
+ "objc2-quartz-core",
  "once_cell",
  "ordered-float",
  "parking_lot",
@@ -6669,28 +6333,29 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/anomalyco/rune?rev=861363b587f58623ce345c2816f49cc5b22607f9#861363b587f58623ce345c2816f49cc5b22607f9"
+source = "git+https://github.com/anomalyco/rune?rev=ae4d6ab25fc0e73576005435a2f52af0942fe314#ae4d6ab25fc0e73576005435a2f52af0942fe314"
 dependencies = [
  "ahash",
  "android-activity",
  "atomic-waker",
  "bitflags 2.13.2",
- "block2 0.5.1",
+ "block2",
  "bytemuck",
  "calloop",
  "cfg_aliases",
  "concurrent-queue",
- "core-foundation",
- "core-graphics",
  "cursor-icon",
+ "dispatch2",
  "dpi",
  "js-sys",
  "libc",
  "memmap2",
  "ndk",
- "objc2 0.5.3",
- "objc2-app-kit 0.2.2",
- "objc2-foundation 0.2.2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
  "objc2-ui-kit",
  "orbclient",
  "percent-encoding",
@@ -6711,7 +6376,7 @@ dependencies = [
  "wayland-protocols-plasma",
  "web-sys",
  "web-time",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11-dl",
  "x11rb",
  "xkbcommon-dl",

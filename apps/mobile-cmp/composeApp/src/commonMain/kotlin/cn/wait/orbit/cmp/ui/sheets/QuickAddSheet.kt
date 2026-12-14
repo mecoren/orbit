@@ -53,6 +53,7 @@ import cn.wait.orbit.cmp.navigation.QuickAddDefaults
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitChip
+import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
@@ -64,6 +65,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.TimePresetRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.time.Clock
 
@@ -85,6 +87,7 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var durationMinutes by mutableStateOf<Int?>(null)
     var percentDone by mutableStateOf(0)
     var priority by mutableStateOf(0)
+    var status by mutableStateOf(cn.wait.orbit.cmp.data.model.TaskStatus.PENDING)
     var projectId by mutableStateOf(defaults.projectId)
     var labelIds by mutableStateOf(emptyList<Long>())
     var reminderAt by mutableStateOf<Long?>(null)
@@ -151,16 +154,61 @@ fun QuickAddSheet(
     val (enabled, hidden) = state.repo.quickActions()
     val fileIO = remember { createPlatformFileIO() }
 
-    fun pickImage() {
-        fileIO.importBytes(arrayOf("image/*")) { bytes, name ->
-            if (bytes == null) return@importBytes
-            if (bytes.size > 5 * 1024 * 1024) {
-                state.showToast("图片超过 5MB，暂不支持")
-                return@importBytes
+    fun addImage(bytes: ByteArray?, name: String?) {
+        if (bytes == null) return
+        if (bytes.size > 5 * 1024 * 1024) {
+            state.showToast("图片超过 5MB，暂不支持")
+            return
+        }
+        val fileName = name ?: "图片"
+        val mime = if (fileName.contains('.')) "image/${fileName.substringAfterLast('.').lowercase()}" else "image/*"
+        draft.images = draft.images + PendingImage(fileName, mime, bytes.b64(), bytes.size.toLong())
+    }
+
+    fun pickImage(camera: Boolean) {
+        if (camera) {
+            fileIO.captureImage { bytes, name -> addImage(bytes, name) }
+        } else {
+            fileIO.importBytes(arrayOf("image/*")) { bytes, name -> addImage(bytes, name) }
+        }
+    }
+
+    /** 图片来源二选一（相册 / 拍照），已有待挂图时顺带提供清空。 */
+    fun showImageActions() {
+        overlay.show {
+            OrbitSheet(title = "图片", onDismiss = overlay::dismiss) {
+                OrbitActionRow(
+                    icon = OrbitIconName.folder,
+                    title = "从相册选择",
+                    onClick = {
+                        overlay.dismiss()
+                        pickImage(camera = false)
+                    },
+                    trailing = null,
+                )
+                OrbitActionRow(
+                    icon = OrbitIconName.plus,
+                    title = "拍照",
+                    onClick = {
+                        overlay.dismiss()
+                        pickImage(camera = true)
+                    },
+                    trailing = null,
+                )
+                if (draft.images.isNotEmpty()) {
+                    OrbitDivider()
+                    OrbitActionRow(
+                        icon = OrbitIconName.x,
+                        title = "清空待挂图片（${draft.images.size}）",
+                        danger = true,
+                        onClick = {
+                            draft.images = emptyList()
+                            reopen()
+                        },
+                        trailing = null,
+                    )
+                }
             }
-            val fileName = name ?: "图片"
-            val mime = if (fileName.contains('.')) "image/${fileName.substringAfterLast('.').lowercase()}" else "image/*"
-            draft.images = draft.images + PendingImage(fileName, mime, bytes.b64(), bytes.size.toLong())
         }
     }
 
@@ -184,7 +232,7 @@ fun QuickAddSheet(
                 draft.projectId = pid
                 reopen()
             }
-            QuickActionId.IMAGE -> pickImage()
+            QuickActionId.IMAGE -> showImageActions()
             QuickActionId.TEMPLATE -> showTemplatePicker(state, overlay) { template ->
                 draft.title = template.title
                 draft.priority = template.priority
@@ -289,11 +337,18 @@ fun QuickAddSheet(
         }
         if (draft.images.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                "待上传图片：${draft.images.joinToString("、") { it.fileName }}",
-                color = colors.secondaryText,
-                fontSize = 11.sp,
-            )
+            // 待挂图胶囊：点单个移除，尾部「清空」整批移除（对齐 Flutter 图片管理）。
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                draft.images.forEach { image ->
+                    OrbitChip(image.fileName.take(10), true, onClick = {
+                        draft.images = draft.images - image
+                    })
+                }
+                OrbitChip("清空", false, onClick = { draft.images = emptyList() })
+            }
         }
     }
 }
@@ -513,6 +568,27 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             OrbitInfoRow(OrbitIconName.flag, "优先级", if (form.priority == 0) "无" else "P${form.priority} ${cn.wait.orbit.cmp.data.Priority.label(form.priority)}", onClick = {
                 showPriorityPicker(overlay, form.priority) { form.priority = it; openFullForm(state, overlay, form) }
             })
+            OrbitInfoRow(
+                OrbitIconName.checkCircle2,
+                "状态",
+                cn.wait.orbit.cmp.data.model.statusLabel(form.status),
+                onClick = {
+                    val statuses = listOf(
+                        cn.wait.orbit.cmp.data.model.TaskStatus.PENDING,
+                        cn.wait.orbit.cmp.data.model.TaskStatus.DOING,
+                        cn.wait.orbit.cmp.data.model.TaskStatus.DONE,
+                    )
+                    showSelectSheet(
+                        overlay,
+                        "状态",
+                        statuses.map { cn.wait.orbit.cmp.data.model.statusLabel(it) },
+                        statuses.indexOf(form.status).coerceAtLeast(0),
+                    ) { index ->
+                        form.status = statuses[index]
+                        openFullForm(state, overlay, form)
+                    }
+                },
+            )
             OrbitInfoRow(OrbitIconName.calendar, "开始日期", form.startDate?.let { cn.wait.orbit.cmp.core.time.dateFromEpochDay(it).monthDayText() }, onClick = {
                 showDatePicker(overlay, form.startDate, null) { day, _ ->
                     form.startDate = day; openFullForm(state, overlay, form)
@@ -538,6 +614,12 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 listOf(null to "无", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h").forEach { (minutes, label) ->
                     OrbitChip(label, form.durationMinutes == minutes, onClick = { form.durationMinutes = minutes })
                 }
+                OrbitChip("自定义…", form.durationMinutes != null && form.durationMinutes !in listOf(15, 30, 60, 120), onClick = {
+                    showDurationPicker(overlay, form.durationMinutes ?: 45) { minutes ->
+                        form.durationMinutes = minutes
+                        openFullForm(state, overlay, form)
+                    }
+                })
             }
             Spacer(Modifier.height(8.dp))
             Text("进度", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -621,10 +703,55 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
     }
 }
 
-/** 模板快捷条目（保留 FAB 长按入口的旧行为）。 */
+/** 套用模板 = 预填快速添加表单（对齐 Flutter：用户可再编辑后才落库）。 */
+fun showQuickAddFromTemplate(
+    state: OrbitAppState,
+    overlay: OrbitOverlayState,
+    template: cn.wait.orbit.cmp.data.model.TaskTemplate,
+) {
+    val draft = QuickAddDraft(state.quickAddDefaults())
+    draft.title = template.title
+    draft.description = template.notes.orEmpty()
+    draft.priority = template.priority
+    draft.projectId = template.projectId
+    draft.labelIds = template.labelIds
+    draft.subtasks = template.subtaskTitles.joinToString("\n")
+    template.dueOffsetDays?.let {
+        draft.dueDate = cn.wait.orbit.cmp.core.time.todayLocal().epochDay() + it
+    }
+    openQuickAdd(state, overlay, draft)
+}
+
+/** 模板快捷条目：选模板后预填快速添加表单。 */
 fun showTemplatesForQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
     showTemplatePicker(state, overlay) { template ->
-        state.undoable("已从模板创建任务") { state.repo.applyTemplate(template.id) }
-        overlay.dismiss()
+        showQuickAddFromTemplate(state, overlay, template)
+    }
+}
+
+/** 自定义预计时长（1..480 分钟），确认后回填完整表单。 */
+fun showDurationPicker(
+    overlay: OrbitOverlayState,
+    current: Int,
+    onPick: (Int) -> Unit,
+) {
+    overlay.show {
+        var minutes by remember { mutableStateOf(current.coerceIn(1, 480)) }
+        OrbitSheet(title = "预计时长", onDismiss = overlay::dismiss) {
+            NumberPicker(
+                value = minutes,
+                onValueChange = { minutes = it },
+                range = 1..480,
+                label = { if (it % 60 == 0) "${it / 60} 小时" else "$it 分钟" },
+                visibleItemCount = 3,
+                itemHeight = 40.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton("确定", onClick = { onPick(minutes); overlay.dismiss() }, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }

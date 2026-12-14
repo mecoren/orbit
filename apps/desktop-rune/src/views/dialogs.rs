@@ -61,7 +61,7 @@ fn dialog_frame(p: &Palette, title: &str, body: &str, buttons: Vec<El>) -> El {
                 .gap(10.0)
                 .child(
                     text(title.to_string())
-                        .font(theme::style(theme::TEXT_20_MEDIUM))
+                        .font(theme::display_style(theme::TEXT_20_MEDIUM))
                         .color(p.ink),
                 )
                 .child(
@@ -289,10 +289,10 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                 .items_center()
                 .justify_center()
                 .child(
-                    // Argus `presence`：卡面缩放 250ms `(0,0,0,1)`、淡入独立 83ms。
+                    // Argus `presence`：卡面缩放 250ms `(0,0,0,1)`、淡入独立 83ms（线性）。
                     el().transition(rune::Transition::opacity())
                         .transition_motion(
-                            rune::Curve::tween(0.083, rune::Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+                            rune::Curve::tween(0.083, rune::Easing::LINEAR),
                             rune::Anim::INSTANT,
                         )
                         .child(
@@ -300,7 +300,18 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                                 .border(1.0, p.stroke_strong)
                                 .fill(p.flyout)
                                 .clip_rounded(RADIUS_CARD)
-                                .shadow(16.0, 32.0, p.scrim)
+                                // Argus 对话框双层投影：亮 8/28 .14 + 2/6 .06，
+                                // 暗 12/32 .42 + 2/8 .25（`shadow` 按调用累积）。
+                                .shadow(
+                                    if p.dark { 12.0 } else { 8.0 },
+                                    if p.dark { 32.0 } else { 28.0 },
+                                    crate::theme::rgba(0x000000, if p.dark { 0.42 } else { 0.14 }),
+                                )
+                                .shadow(
+                                    2.0,
+                                    if p.dark { 8.0 } else { 6.0 },
+                                    crate::theme::rgba(0x000000, if p.dark { 0.25 } else { 0.06 }),
+                                )
                                 .transition(rune::Transition::scale(0.96))
                                 .transition_motion(
                                     rune::Curve::tween(
@@ -723,7 +734,7 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
     }
     let mut labels = row().key("filter-labels").gap(SPACE_XS);
     if let Some(snap) = &s.snapshot {
-        for label in snap.labels.iter().take(20) {
+        for label in snap.labels.iter() {
             let id = label.id;
             let on = editor.labels.contains(&id);
             labels = labels.child(
@@ -1003,6 +1014,112 @@ fn action_button(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     widgets::action_button(p, key, label, primary, on_press)
+}
+
+/// 节假日范围更新弹层（Tauri `calendar-section` 同口径：起止年份 + 进度 + 取消）。
+pub fn holiday_range_modal(s: &State, p: &Palette) -> El {
+    let year_row = |label: &'static str, key_prefix: &'static str, value: i64, start: bool| {
+        row()
+            .w_full()
+            .gap(SPACE_MD)
+            .center_y()
+            .child(
+                text(label)
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.muted)
+                    .w(72.0),
+            )
+            .child(widgets::icon_button_small(
+                p,
+                format!("{key_prefix}-minus"),
+                &icons::MINUS,
+                "上一年",
+                false,
+                move |s: &mut State| s.shift_holiday_range_year(start, -1),
+            ))
+            .child(
+                text(value.to_string())
+                    .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                    .color(p.ink),
+            )
+            .child(widgets::icon_button_small(
+                p,
+                format!("{key_prefix}-plus"),
+                &icons::PLUS,
+                "下一年",
+                false,
+                move |s: &mut State| s.shift_holiday_range_year(start, 1),
+            ))
+    };
+    let progress_text = match s.holiday_range_progress {
+        Some((done, total)) if total > 0 && s.holiday_range_busy => {
+            let percent = (done as f32 / total as f32 * 100.0).round() as u32;
+            format!("正在更新：{done}/{total} 年（{percent}%）")
+        }
+        Some((done, total)) if total > 0 => {
+            format!("已更新 {done}/{total} 年")
+        }
+        _ => "选择起止年份后开始；更新中可取消。".to_string(),
+    };
+    let mut footer = row()
+        .w_full()
+        .gap(SPACE_MD)
+        .center_y()
+        .child(el().grow(1.0))
+        .child(action_button(
+            p,
+            "holiday-range-close",
+            "关闭",
+            false,
+            |s| s.close_holiday_range(),
+        ));
+    footer = footer.child(if s.holiday_range_busy {
+        action_button(p, "holiday-range-cancel", "取消更新", false, |s| {
+            s.cancel_holiday_range()
+        })
+    } else {
+        action_button(p, "holiday-range-start", "开始更新", true, |s| {
+            s.start_holiday_range()
+        })
+    });
+    let card = col()
+        .key("holiday-range-card")
+        .w(480.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("更新节假日")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text("按年份范围补写节假日数据（2013 至今年+1）；一次操作内共享进度与取消。")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(year_row(
+            "开始年份",
+            "holiday-start",
+            s.holiday_range_start,
+            true,
+        ))
+        .child(year_row(
+            "结束年份",
+            "holiday-end",
+            s.holiday_range_end,
+            false,
+        ))
+        .child(
+            text(progress_text)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(if s.holiday_range_busy {
+                    p.accent
+                } else {
+                    p.faint
+                }),
+        )
+        .child(footer);
+    modal_root(p, "holiday-range", State::close_holiday_range, card)
 }
 
 /// 项目回顾中心：待回顾项目 + 已回顾/暂缓/周期三动作（不做批量）。
@@ -1352,7 +1469,7 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
         .as_ref()
         .map(|snap| snap.labels.as_slice())
         .unwrap_or(&[]);
-    for label in all_labels.iter().take(10) {
+    for label in all_labels.iter() {
         let id = label.id;
         let on = s.create_labels.contains(&id);
         labels = labels.child(
@@ -1562,6 +1679,31 @@ pub fn create_drawer(s: &State, p: &Palette, dark: bool) -> El {
                     },
                 )),
         ))
+        // 持续提醒间隔（开启时才显示；初值取设置页默认档，单次可改）。
+        .child(if s.create_reminder_constant {
+            const PRESETS: [i64; 6] = [1, 5, 10, 15, 30, 60];
+            const LABELS: [&str; 6] = ["1 分", "5 分", "10 分", "15 分", "30 分", "60 分"];
+            let index = PRESETS
+                .iter()
+                .position(|minutes| *minutes == s.create_reminder_interval_min)
+                .unwrap_or(1);
+            text_field(
+                p,
+                kit,
+                "持续间隔",
+                widgets::segmented(
+                    p,
+                    "create-reminder-interval",
+                    &LABELS,
+                    index,
+                    |s: &mut State, index| {
+                        s.create_reminder_interval_min = PRESETS[index];
+                    },
+                ),
+            )
+        } else {
+            el()
+        })
         .child(text_field(p, kit, "优先级", priorities))
         .child(text_field(
             p,
@@ -1966,4 +2108,379 @@ pub(crate) fn parse_hex(hex: &str, fallback: Color) -> Color {
         b: (value & 0xff) as f32 / 255.0,
         a: 1.0,
     }
+}
+
+/// 右键「设置提醒」弹层（列表/看板/日历通用；与详情提醒区同一创建路径）。
+pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
+    let Some(editor) = &s.quick_reminder else {
+        return el().key("quick-reminder-empty");
+    };
+    let kit = s.kit(dark);
+    let card = col()
+        .key("quick-reminder-card")
+        .w(420.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("设置提醒")
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                )
+                .child(
+                    text(format!("· {}", editor.title))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            text("提醒时间")
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    row().grow(1.0).min_w(0.0).child(
+                        TextInput::new(&editor.input)
+                            .placeholder("YYYY-MM-DD HH:mm")
+                            .width(None)
+                            .height(32.0)
+                            .on_edit(|s: &mut State| {
+                                &mut s.quick_reminder.as_mut().expect("弹层已关闭不应编辑").input
+                            })
+                            .on_submit(|s: &mut State, _| s.save_quick_reminder())
+                            .build(kit)
+                            .key("quick-reminder-input"),
+                    ),
+                )
+                // 日历/时分弹层（与详情/新建同一个原语，Tauri DateTimePicker 同口径）。
+                .child(
+                    el().key("quick-reminder-pick")
+                        .role("button")
+                        .label("选择提醒时间")
+                        .help("选择提醒时间")
+                        .size(32.0, 32.0)
+                        .center()
+                        .radius(RADIUS)
+                        .border(1.0, p.stroke)
+                        .fill(p.control)
+                        .hover(p.hover)
+                        .on_press(|s: &mut State, _tx: &mut rune::Tx| {
+                            let initial = s.quick_reminder.as_ref().and_then(|editor| {
+                                logic::parse_local_datetime(editor.input.text.trim())
+                            });
+                            s.open_date_picker(crate::state::DateTarget::QuickReminder, initial);
+                        })
+                        .child(icon(&icons::CALENDAR_CLOCK, ICON_XS).color(p.muted)),
+                ),
+        )
+        .child(if let Some(error) = &editor.error {
+            text(error.clone())
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.danger)
+        } else {
+            text("保存后进入提醒队列；已在详情内创建的提醒不受影响。")
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint)
+        })
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(
+                    p,
+                    "quick-reminder-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_quick_reminder(),
+                ))
+                .child(action_button(
+                    p,
+                    "quick-reminder-save",
+                    "保存",
+                    true,
+                    |s| s.save_quick_reminder(),
+                )),
+        );
+    modal_root(p, "quick-reminder", State::close_quick_reminder, card)
+}
+
+/// 右键「添加评论」弹层（多行输入；空白不提交，关闭丢弃草稿）。
+pub fn quick_comment_modal(s: &State, p: &Palette, dark: bool) -> El {
+    let Some(editor) = &s.quick_comment else {
+        return el().key("quick-comment-empty");
+    };
+    let kit = s.kit(dark);
+    let card = col()
+        .key("quick-comment-card")
+        .w(420.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(
+                    text("添加评论")
+                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                        .color(p.ink),
+                )
+                .child(
+                    text(format!("· {}", editor.title))
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(widgets::kbd(p, "Esc")),
+        )
+        .child(
+            TextArea::new(&editor.input)
+                .plain()
+                .width(None)
+                .rows(5)
+                .placeholder("输入评论…")
+                .on_edit(|s: &mut State| {
+                    &mut s.quick_comment.as_mut().expect("弹层已关闭不应编辑").input
+                })
+                .build(kit),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(
+                    text("提交后显示在详情页评论区。")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint)
+                        .grow(1.0),
+                )
+                .child(action_button(
+                    p,
+                    "quick-comment-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_quick_comment(),
+                ))
+                .child(action_button(
+                    p,
+                    "quick-comment-save",
+                    "保存",
+                    true,
+                    |s| s.save_quick_comment(),
+                )),
+        );
+    modal_root(p, "quick-comment", State::close_quick_comment, card)
+}
+
+/// 详情删除二次确认（Tauri AlertDialog 同口径：标题 + 撤销说明 + 取消/删除）。
+pub fn detail_delete_modal(s: &State, p: &Palette) -> El {
+    if !s.detail_delete_open {
+        return el().key("detail-delete-empty");
+    }
+    let title = s
+        .detail_data
+        .as_ref()
+        .and_then(|data| data.detail.as_ref())
+        .map(|detail| detail.task.title.clone())
+        .unwrap_or_default();
+    let card = col()
+        .key("detail-delete-card")
+        .w(440.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("删除待办")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text(format!(
+                "确定要删除「{title}」吗？删除后移入回收站，可在状态栏撤销。"
+            ))
+            .font(theme::style(theme::TEXT_SMALL))
+            .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(
+                    p,
+                    "detail-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_detail_delete(),
+                ))
+                .child(
+                    el().key("detail-delete-confirm")
+                        .role("button")
+                        .label("删除")
+                        .help("删除")
+                        .h(CONTROL_HEIGHT)
+                        .min_w(96.0)
+                        .px(SPACE_LG)
+                        .center()
+                        .radius(RADIUS)
+                        .fill(p.danger)
+                        .hover(Color {
+                            a: 0.88,
+                            ..p.danger
+                        })
+                        .on_press(|s: &mut State| s.confirm_detail_delete())
+                        .child(
+                            text("删除")
+                                .font(theme::style(theme::TEXT_UI))
+                                .color(p.on_danger),
+                        ),
+                ),
+        );
+    modal_root(p, "detail-delete", State::close_detail_delete, card)
+}
+
+/// 评论删除二次确认（Tauri `ConfirmPopover` 同口径：标题 + 预览 + 取消/删除）。
+pub fn comment_delete_modal(s: &State, p: &Palette) -> El {
+    let Some(id) = s.comment_delete_confirm else {
+        return el().key("comment-delete-empty");
+    };
+    let preview = s
+        .detail_data
+        .as_ref()
+        .and_then(|data| data.detail.as_ref())
+        .and_then(|detail| detail.comments.iter().find(|item| item.id == id))
+        .map(|item| {
+            let text: String = item.content.chars().take(60).collect();
+            if item.content.chars().count() > 60 {
+                format!("{text}…")
+            } else {
+                text
+            }
+        })
+        .unwrap_or_default();
+    let card = col()
+        .key("comment-delete-card")
+        .w(440.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("删除评论")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text(format!("确定要删除这条评论吗？\n「{preview}」"))
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(
+                    p,
+                    "comment-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_comment_delete(),
+                ))
+                .child(danger_button(p, "comment-delete-confirm", "删除", |s| {
+                    s.confirm_comment_delete()
+                })),
+        );
+    modal_root(p, "comment-delete", State::close_comment_delete, card)
+}
+
+/// 提醒删除二次确认（Tauri `ConfirmPopover` 同口径）。
+pub fn reminder_delete_modal(s: &State, p: &Palette) -> El {
+    let Some(id) = s.reminder_delete_confirm else {
+        return el().key("reminder-delete-empty");
+    };
+    let label = s
+        .detail_data
+        .as_ref()
+        .and_then(|data| data.detail.as_ref())
+        .and_then(|detail| detail.reminders.iter().find(|item| item.id == id))
+        .map(|item| logic::format_local_datetime(item.remind_at))
+        .unwrap_or_default();
+    let card = col()
+        .key("reminder-delete-card")
+        .w(440.0)
+        .padding(SPACE_XXL)
+        .gap(SPACE_LG)
+        .child(
+            text("删除提醒")
+                .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+                .color(p.ink),
+        )
+        .child(
+            text(format!("确定要删除提醒「{label}」吗？"))
+                .font(theme::style(theme::TEXT_SMALL))
+                .color(p.muted),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_MD)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(action_button(
+                    p,
+                    "reminder-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_reminder_delete(),
+                ))
+                .child(danger_button(p, "reminder-delete-confirm", "删除", |s| {
+                    s.confirm_reminder_delete()
+                })),
+        );
+    modal_root(p, "reminder-delete", State::close_reminder_delete, card)
+}
+
+/// 危险操作确认钮（红底白字，Rune 既有对话框口径）。
+fn danger_button(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    action: fn(&mut State),
+) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .h(CONTROL_HEIGHT)
+        .min_w(96.0)
+        .px(SPACE_LG)
+        .center()
+        .radius(RADIUS)
+        .fill(p.danger)
+        .hover(Color {
+            a: 0.88,
+            ..p.danger
+        })
+        .on_press(action)
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_UI))
+                .color(p.on_danger),
+        )
 }

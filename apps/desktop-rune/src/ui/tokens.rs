@@ -41,7 +41,8 @@ pub const NAV_RAIL_WIDTH: f32 = 48.;
 pub const NAV_INSET: f32 = 4.;
 pub const NAV_ROW_HEIGHT: f32 = 36.;
 pub const NAV_SECTION_HEIGHT: f32 = 28.;
-pub const PROJECT_ROW_HEIGHT: f32 = 30.;
+// 项目行与导航行同高（Argus 侧栏统一 36；2026-12-15 审计纠偏）。
+pub const PROJECT_ROW_HEIGHT: f32 = NAV_ROW_HEIGHT;
 pub const STATUS_BAR_HEIGHT: f32 = 31.;
 pub const DETAILS_WIDTH: f32 = 348.;
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.;

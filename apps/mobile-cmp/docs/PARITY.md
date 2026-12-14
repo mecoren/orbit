@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第八轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十一轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -23,13 +23,13 @@
 | S3 / 阿里云 OSS 同步 | ✅ | SigV4 单文件同步（AWS 官方向量校验）；OSS `*.aliyuncs.com` 自动 service=oss，AWS/OSS virtual-host、自建 path-style；STS 会话令牌支持 |
 | 自动备份 | ✅ | 六档频率（时/日/周/月/年）进程内 60s tick + 下次打开补做；加密库写主密码可解信封，保留最新 10 份或仅 1 份；列表可恢复 |
 | 日历周档 / 议程 | ✅ | 月历/周/议程三档；周档单周条 + 本周按日分组（周位移翻页），议程整月按日分组；空日不生成组 |
-| 日历时间轴档 | ✅ | 24h 时段轴 + 1/3/7/14 天跨度；按时长倒推起点、无时长零长度；长按拖拽 15 分钟吸附改期（可撤销） |
+| 日历时间轴档 | 🟡 | 24h 时段轴 + 1/3/7/14 天跨度与 15 分钟拖拽已有；仍缺 startDate 优先、无时长 30 分钟块、并行泳道与项目色（第九轮审计登记） |
 | 生物识别解锁 | ✅ Android | BiometricPrompt 闸门 + Android Keystore AES-GCM 保存主密码；启动门「指纹解锁」、设置页开启/关闭、改密/关密自动清理；真机指纹待人工验收 |
 | 附件 | ✅ | 添加（≤5MB）/列表/删除/导出，随 JSON 备份迁移；图片 32dp 缩略图 + 全屏预览（双指缩放、点按关闭） |
 | 导入导出 | ✅ | 见「备份」；CSV 项目/标签按名称自动创建；ICS 仅未完成任务 |
 | 农历 / 节气 | ✅ | 1900–2100 全量 lunarInfo/lTermInfo 离线表；月历显示农历日/初一称月/节气 |
 | 节假日 | ✅ | 内置 2025–2026（NateScarlet/holiday-cn 快照）+ 设置页按年联网更新缓存；月历「休/班」标记 |
-| 左滑 / 右滑 | ✅ | 左滑完成、右滑顺延明天（删除走长按菜单，避免误删）；组件级 UI 测试断言 |
+| 左滑 / 右滑 | ✅ | 右滑完成/恢复、左滑删除（确认 + 可撤销），两向统一 56dp 阈值；回弹走 folmeSpring |
 | 拖拽排序 | ✅ | 手动排序档行尾手柄长按拖拽，落库 `reorderTasks`；支持撤销 |
 | 版本最新稳定线 | ✅ | CMP 1.13.0 + Miuix 0.9.4 + Kotlin 2.5.0 + AGP 9.5.3 + AndroidX activity 1.13.0 / fragment 1.9.1 / biometric 1.4.0（Miuix 0.9.5 仅 RC，无稳定版） |
 | 模块结构 | ✅ | AGP 9 官方拆分：`composeApp`(KMP 库) + `androidApp` + `desktopApp` |
@@ -65,6 +65,70 @@
 | 开始时刻（第八轮） | ✅ | `Task.startTime`（当日分钟数）；详情显示「M月d日 HH:mm」；Flutter DTO `start_date` 毫秒 → epochDay + 分钟（零点映射 null），跨端夹具不变 |
 | 导入预设（第八轮补充） | ✅ | Orbit/Todoist/TickTick/ICS 四档映射（对齐 core `csv_import_api` + `ics_import_api`）；CSV 引号/BOM/CRLF 与 ICS 续行/TEXT 转义解析；预览统计 + 跳过行原因；执行按标题自动建项目/标签；ICS 导出优先级 5→1、DTSTART/CATEGORIES 修正后可往返；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例（预览→确认落库） |
 
+## 一之二、第九轮关闭项（2026-12-14）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 数据安全 | ✅ | 损坏主文件先回退 `.bak`、再隔离 `.corrupt-*`，启动期不写盘；桌面/Android 临时文件 + fsync + ATOMIC_MOVE；`DataSafetyTest` |
+| 后台合批落盘 | ✅ | 按「最新代次」去重（50 次连写从 35 次降到合批），`AsyncPersistTest` 连跑 3 次通过 |
+| 导入任务 | ✅ | 解析/映射/分批落库在 Default 线程，进度条 + 取消（解析 8K 字符、导入批次边界），字节预检 20MB；`ImportJob.kt` + `CsvImportTest` |
+| 任意时分 | ✅ | Miuix NumberPicker 时/分双滚轮，非整档时间自动展开；`OrbitMonthGrid.kt` |
+| 提醒编辑 / 持续提醒 | ✅ | 点时间改期、持续/单次开关与 1/5/10/15/30/60 分钟间隔、关闭保留间隔、删除确认、默认间隔设置；`ReminderTest` |
+| 重复规则 | ✅ | 日/周/月/年 + 间隔 + 周几掩码 + 每月第 N/最后个星期 + 结束日期/次数 + 按完成日；`RepeatEngineTest` 13 例 |
+| 任务关联 | ✅ | 独立边表（单向可见）、搜索添加、移除确认、行内徽标、同步 LWW 合并、Json 往返；`RelationTest` 5 例 |
+| 计划内分组 | ✅ | 先前/今天/明天/稍后 + 分组折叠；已完成按本地完成日倒序分组；`TaskGroupingTest` 5 例 |
+| 统计补项 | ✅ | 历史最长连续、今日完成状态、可用年份芯片、已完成/未完成双段分布；`StatsBreakdownTest` 4 例 |
+| 描述 Markdown | ✅ | 标题/粗体/斜体/行内代码/链接/无序列表/段距；解析纯函数 + `MarkdownTest` 4 例 |
+| 云端备份列表 | ✅ | WebDAV/S3 历史条目列表（名称/大小）逐条预览后恢复 |
+| 自定义取色 | ✅ | 外观/项目色色板「+」展开 Miuix ColorPicker（HSV + 预览） |
+| 列表显示偏好 | ✅ | 显示详细/所属清单/标签三项开关；紧凑行只留标题+截止时间 |
+| 四象限展开 | ✅ | 象限内独立滚动（上限 280dp），移除「+N」折叠 |
+| 分诊增强 | ✅ | 今天/明天快捷、页头撤销快照栈、清空摘要（已分诊/跳过/删除） |
+| Android Manifest | ✅ | 补 MY_PACKAGE_REPLACED/QUICKBOOT 恢复、VIBRATE/WAKE_LOCK、安装器 queries、singleTop/taskAffinity/adjustResize |
+| 静态审计 | ✅ | style-check 扩到全 commonMain：0 裸 hex/Duration/println/TODO/Material 组件 |
+| 发版链 | ✅ | iOS job（模拟器+真机）、macOS DMG/Linux DEB 矩阵、产物版本化命名、`SHA256SUMS.cmp-*`、更新日志同源门禁 |
+| 明文导出选项 | ✅ | JSON/CSV 支持包含或排除回收站条目，导出前弹明文风险确认；`ExportOptionsTest` |
+| 回收站永久保留 | ✅ | 保留档 0=永久（TTL 不清理）、设置页「立即清理过期任务」、文案随档位切换；`TrashRetentionTest` 2 例 |
+| 完整表单字段 | ✅ | 状态（待办/进行中/已完成）与自定义时长（1–480 分钟滚轮）随创建落库；`FullFormTest` 2 例 |
+| 项目树交互 | ✅ | 并行会话 `9c2ff14`：折叠、横向改层级、父级候选排除自身与后代（`ProjectTreeTest`） |
+| 年视图 | ✅ | 并行会话 `34648fe`：1901–2100 横向翻年、干支/生肖、春节与农历初一标记 |
+| 时间轴完整性 | ✅ | 并行会话 `8e7791b`：startDate 优先 / 无时长 30 分钟 / 重叠车道 / 项目色（未纳入本轮 187 例终验） |
+| 模板编辑 | ✅ | 并行会话 `2b256d4`：编辑入口 + notes/子任务字段 + 套用预填 |
+| 日历月交互 | ✅ | `850db40`：左右滑翻月、长按新建、4+N 圆点、点圆点改期（保留原时刻/无时刻 18:00） |
+| 图片管理 | ✅ | `f339955`：相册/拍照二选一（Android FileProvider）、待挂图移除/清空、附件删除确认 |
+| 同步设置 | ✅ | `fee9423`：自动同步/间隔/变更即同步/超时/跳过 TLS/断开；`localWriteSeq` 去 pull→push 回环；`SyncSettingsTest` 2 例 |
+| 自动备份双目标 | ✅ | `9cd67d6`：本机/云端开关、云端 `.orfullsync` 异步上传、未解锁提示；`BackupSchedulerTest` +2 例 |
+| 节假日管理 | ✅ | `b60d6f6`：每月自动更新开关、缓存年份列表、2013–明年按年补更、今年/次年一键更新 |
+| 回收站滑动手势 | ✅ | `8d48163`：行内右滑恢复/左滑彻底删除（二次确认+撤销），与待办列表同手势语言 |
+
+> 第十轮终验：`:composeApp:desktopTest` **194/194 ×2**；`:androidApp:assembleDebug` **17,826,907 B**；
+> `:androidApp:assembleRelease` **3,504,495 B**；`PARITY_OK` / `VERSION_SYNC_OK 0.1.4 (10)` / `style-check 通过`。
+
+## 一之三、第十一轮关闭项（2026-12-15）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 应用内更新装错包（P0） | ✅ | 改读自有 `latest-cmp.json`、APK 直链 `Orbit-CMP_<ver>.apk`（原拼 Flutter 的 `Orbit_<ver>.apk`，applicationId 不同）；发版作业生成清单并随 Release 上传 |
+| 发版链竞态与门禁（P1） | ✅ | publish 等主链创建 Release 后用 `gh release upload` 挂载（不再抢跑公开半套）；非 tag 禁正式发布；versionCode 单调硬门禁；keystore 别名/口令与可选证书指纹复核；iOS framework 只编译验证不上传；桌面壳改名 Orbit CMP 避免覆盖 Tauri |
+| Android 持续提醒只响一次（P0） | ✅ | 接收器后台续排下一次 + 冷启动注入 context；开机/启动重排口径一致（`ReminderPlatform.android.kt`） |
+| 提醒生命周期（P1） | ✅ | 勾选/删除/改期后 400ms 合并 `cancelAll + 全量重排`；重复任务下一实例继承提醒并按到期差平移；声明 `SCHEDULE_EXACT_ALARM` 优先 `setAlarmClock` 回落 `setAndAllowWhileIdle` |
+| 明文备份泄露同步凭据（P1） | ✅ | `exportJson` 剥离 `syncConfig`/`masterAuth`/`syncCrypto`/`syncHistory`，业务与通知轨迹保留；用例断言密码/服务地址不出现 |
+| 同步覆盖入口（P1） | ✅ | 「仅上传」改「覆盖云端」+ 破坏性二次确认（pushOnly 本就存在） |
+| 侧栏入口（P1） | ✅ | 补「未分组」清单与云同步状态入口（失败态红图标） |
+| 同步实体合并（P1） | 🟡 | 标签/模板/筛选器补 uuid+updatedAt 并按实体 LWW 合并（不再整表替换）；**删除仍为本地即时删、无墓碑**（残余登记 §二） |
+| 看板/表格多选（P1） | ✅ | 两视图透传选择/长按，点击切换勾选、长按进入多选；看板选中描边 |
+| 平板/横屏适配（P1） | ✅ | ≥840dp 常驻 Miuix NavigationRail（88/280、今日计数、无障碍描述），手机保留悬浮底栏；1200×800 离屏用例与 `18-wide-rail` 截图 |
+| 月历几何（P0） | ✅ | 日格 74dp / 日号 19.5 / 副标 12 / 圆点 4dp+16 行 / 今天 10dp 圆角块；周末识别蓝、休班徽标与底色 |
+| 日历页骨架（P0） | ✅ | 去卡片化（横 12 + 520 封顶）；页头月份大字 20/w800 + 左右翻页 + 相对日，动作槽收敛，点标题进年视图 |
+| 底部导航（P0） | ✅ | Miuix FloatingNavigationBar 纯图标（27 圆角/左右 12/阴影 6dp），角标破坏红 9sp 99+；底部留白 96→32 |
+| 列表行几何（P0） | ✅ | 标题 16/w500、勾选框 22、优先级环 26；滑动改 26% 相对宽度、动作层常驻、拖动去协程风暴与每帧重组、补触感 |
+| 统计版式（P0） | ✅ | 3+2 卡、值 24sp、连续图标 22dp、分布条 6dp |
+| 农历节日副标（P1） | ✅ | 公历/农历节日与除夕（优先级对齐 `ChineseAlmanac.daySubLabel`） |
+| 派生缓存与虚拟化（P1） | ✅ | tasks/projects/labels 分域修订号替代整份 data 深比较；四象限改 LazyColumn |
+| 通知推迟三档（P2） | ✅ | 通知动作「完成 + 推迟10/30/60分钟」 |
+| 模板套用（P2） | ✅ | 改为预填快速添加表单（标题/备注/项目/优先级/标签/子任务/截止偏移），不再直接落库 |
+| 逾期顺延（P2） | ✅ | 落 18:00；18 点后顺延到明天 18:00（原只改日期会原地留在逾期桶） |
+
 ## 二、仍存差距
 
 | 项 | 状态 | 说明 |
@@ -75,9 +139,26 @@
 | 弹层容器 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`：原生遮罩/folme 弹簧/拖拽下滑/返回键/IME 避让；根 `Miuix Scaffold` 提供弹层宿主（ADR 0016）。实时玻璃仍按 ADR 0015 暂不接 |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
-| ktlint / detekt 静态分析 | 🟡 | `style-check.mjs` + `OrbitA11yTest` 已接入；ktlint/detekt 仍未接（离线无插件缓存） |
-| 导入进度 / 取消 | 🟡 | CMP 在 20MB/200k 行上限内同步解析并一次性落库；Flutter 另有后台 job 进度轮询与取消（体验差异，功能结果一致） |
+| ktlint / detekt 静态分析 | 🟡 | 以 `style-check.mjs`（全源集 token/println/TODO/Material）+ `OrbitA11yTest` 替代；ktlint/detekt 仍因离线无插件缓存未接 |
+| 导入进度 / 取消 | ✅ | 解析/映射/分批落库在后台任务（`ImportJob`），进度条 + 取消；20MB 字节预检；`CsvImportTest` 取消与分批用例 |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
+| 日历月交互 | ✅ | 左右滑翻月（60dp 阈值）、长按日期新建（预填该日）、4+N 圆点、点圆点改期（今天/明天/下周/选日期，保留原时刻） |
+| 同步设置 | ✅ | 自动同步/五档间隔/修改后立即同步（本地写序号去回环）/请求超时/跳过 TLS/断开同步；Android 与桌面实现 insecure TLS，iOS 显式边界 |
+| 自动备份云端目标 | ✅ | 本机/云端双目标开关（至少保留一个）；云端目标产出 `.orfullsync` 异步上传，未解锁/未配置如实提示跳过 |
+| 节假日管理 | ✅ | 每月自动更新开关、缓存年份列表、2013–明年按年补更、今年与次年一键更新 |
+| 回收站手势 | ✅ | 永久保留/立即清理过期 + 行内右滑恢复/左滑彻底删除（二次确认+撤销） |
+| 图片管理 | ✅ | 快速添加来源二选一（相册/拍照，Android FileProvider）、待挂图点按移除/一键清空、附件删除二次确认 |
+
+| 同步删除墓碑（第十一轮残余） | 🟡 | 标签/模板/筛选器合并已按 uuid LWW，但删除仍是本地即时删、不生成墓碑；项目删除同理（远端可能复活）。补齐需三表加 `deletedAt` 并全链路过滤，单独立项 |
+| 每日摘要任意时分与内容 | 🟡 | 仍是 5 个整点档；通知正文固定文案，未带今日截止/逾期/完成计数，设置页无口径预览 |
+| 任务进度语义 | 🟡 | 详情进度可手动改，Flutter 为只读由子任务完成度派生 |
+| 排序档 | 🟡 | 缺「开始日期」档；截止排序不含时刻 |
+| 搜索上限 | 🟡 | 任务结果最多展示 50 条并提示细化关键词（Flutter 全量）；防止 20k 全量渲染的取舍 |
+| 热力图细节 | 🟡 | 无月份标签与点按 tooltip |
+| 诊断细节 | 🟡 | 无场景采样/RSS 峰值；开源组件无来源筛选/排序 |
+| 启动器图标角标 | ⛔ | 未接（需 LauncherApps 短cut/角标权限，非主路径） |
+| 同步/下载进度 | 🟡 | 同步无进度条与取消；应用内更新 APK 下载无进度 |
+| ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
 
@@ -99,8 +180,8 @@
 | 环节 | 状态 |
 | --- | --- |
 | 版本单一来源 + sync-version | ✅ `apps/desktop/package.json` → androidApp/desktopApp |
-| CI：版本门禁 + 对标门禁 + 单测 + APK | ✅ `.github/workflows/mobile-cmp.yml` |
-| Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml` |
+| CI：版本门禁 + 对标门禁 + 单测 + APK + 日志同源 | ✅ `.github/workflows/mobile-cmp.yml` |
+| Release：AAB/APK + 桌面产物 + GitHub Release | ✅ `mobile-cmp-release.yml`：等主链 Release 就绪后 `gh release upload`，挂载 `latest-cmp.json` 与 `SHA256SUMS.cmp-*`；非 tag 禁正式发布 |
 | 签名密钥环境变量注入 | ✅ 仓库不存密钥 |
 | MSI/DMG/DEB | ✅ 配置完成；Windows MSI 本机产出 |
 | iOS framework CI | ✅ macOS job：debug + release framework 链接 + iOS shell 文件断言（本机未跑） |
@@ -110,12 +191,15 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 138/138
-./gradlew :androidApp:assembleDebug      # Debug APK（含小组件/磁贴）
-./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
+./gradlew :composeApp:desktopTest        # 200/200（连跑两遍）
+./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,826,907 B，含小组件/磁贴）
+./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,504,495 B，未签名；签名走发版密钥）
+./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
+node scripts/version-monotonic.mjs      # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
 node scripts/parity-check.mjs            # PARITY_OK
-node scripts/style-check.mjs             # 0 裸 hex / 0 裸 Duration
+node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
+node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
 ```
 
 ## 六、常态化对齐度校验机制
@@ -124,15 +208,18 @@ node scripts/style-check.mjs             # 0 裸 hex / 0 裸 Duration
 | --- | --- | --- | --- |
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
+| versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
+| 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 129/129，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 200/200，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第八轮补齐 Flutter 端「规划今天 + 排程作息」用户功能面（含开始时刻落库），
-> 并在补充审计中关闭四档导入预设（Orbit/Todoist/TickTick/ICS + 预览/跳过原因）与
-> ICS 导出往返修正；功能面断言全部纳入 `parity-check` 常态门禁。剩余边界仍是
-> iOS 平台能力（无 macOS 宿主）、实时玻璃（ADR 0015 有意差异）、ktlint/detekt
-> （离线无插件缓存）、Rust 核心 FRB（ADR 0014 独立实现边界）；核心日常工作流与
-> 发版链路可完整使用。
+> 结论：第十一轮按新一轮三路审计（功能 1×P0/10×P1、UI 5×P0、性能 4×P1）落地——修掉
+> **应用内更新装错包**与**持续提醒只响一次**两个 P0，关闭提醒生命周期、备份凭据泄露、
+> 发版竞态/门禁、同步实体合并、看板表格多选、平板导航轨与五组 UI 几何差距。
+> 终验 **200 例 ×2** 全绿、Debug/Release APK 可构建、五门禁 0。剩余为**平台边界**
+> （iOS 文件选择/提醒/备份/生物识别/WidgetKit，桌面/iOS 生物识别）与已逐条登记的
+> 残余 P2（删除墓碑、摘要任意时分、进度派生、开始日期排序、搜索 50 上限、热力图月份
+> 标签、诊断采样、开源组件筛选、启动器角标、同步进度/取消、APK 下载进度）。

@@ -9,3 +9,6 @@ local.properties
 captures/
 
 docs/screenshots/
+
+# 本机构建工具（WiX 等），不入库
+.tools/

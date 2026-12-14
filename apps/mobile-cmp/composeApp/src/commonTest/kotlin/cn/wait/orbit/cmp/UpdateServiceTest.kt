@@ -18,9 +18,9 @@ class UpdateServiceTest {
     }
 
     @Test
-    fun apkUrlMatchesReleaseAssetNaming() {
+    fun apkUrlMatchesCmpReleaseAssetNaming() {
         assertEquals(
-            "https://github.com/mecoren/orbit/releases/download/v0.1.5/Orbit_0.1.5.apk",
+            "https://github.com/mecoren/orbit/releases/download/v0.1.5/Orbit-CMP_0.1.5.apk",
             UpdateService.apkDownloadUrl("0.1.5"),
         )
         assertEquals(

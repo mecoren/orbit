@@ -69,7 +69,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
     /** 只读探针：401/403 认证失败；404 表示可达但远端还没有数据。 */
     suspend fun testConnection(config: SyncConfig): String {
         if (config.isS3) return S3SyncClient(config).testConnection()
-        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             val response = client.requestWithAuth(config, HttpMethod.Get, remoteUrl(config))
             return when (response.status.value) {
@@ -86,7 +86,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
     suspend fun sync(config: SyncConfig): String {
         if (config.isS3) return syncS3(config)
         val key = sessionKey()
-        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             ensureCollections(client, config)
             val remote = download(client, config, key)
@@ -116,7 +116,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
     suspend fun pushOnly(config: SyncConfig): String {
         if (config.isS3) return pushS3(config)
         val key = sessionKey()
-        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             ensureCollections(client, config)
             val sent = upload(client, config, key)
@@ -136,7 +136,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
     suspend fun pullOnly(config: SyncConfig): String {
         if (config.isS3) return pullS3(config)
         val key = sessionKey()
-        val client = cn.wait.orbit.cmp.core.net.createHttpClient()
+        val client = cn.wait.orbit.cmp.core.net.createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             val remote = download(client, config, key) ?: run {
                 record("pull", config, true, "远端没有同步数据")

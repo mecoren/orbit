@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +45,7 @@ import cn.wait.orbit.cmp.data.DistributionSlice
 import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
+import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
@@ -51,12 +54,13 @@ import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(state: OrbitAppState) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
     var year by remember { mutableStateOf(today.year) }
-    val summary = remember(state.repo.data, year) {
+    val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
         StatsCalc.aggregate(state.repo.tasks, state.repo.projects, year, today)
     }
 
@@ -67,18 +71,18 @@ fun StatsScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "overview-1") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OrbitStatTile("总任务", summary.total.toString(), Modifier.weight(1f))
                     OrbitStatTile("已完成", summary.done.toString(), Modifier.weight(1f))
+                    OrbitStatTile("未完成", summary.pending.toString(), Modifier.weight(1f))
                 }
             }
             item(key = "overview-2") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OrbitStatTile("未完成", summary.pending.toString(), Modifier.weight(1f))
                     OrbitStatTile("近 7 天完成", summary.doneLast7.toString(), Modifier.weight(1f))
                     OrbitStatTile("近 30 天完成", summary.doneLast30.toString(), Modifier.weight(1f))
                 }
@@ -86,24 +90,20 @@ fun StatsScreen(state: OrbitAppState) {
             item(key = "streak") {
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.flame, hexColor("#F59E0B"), size = 28.dp)
+                        OrbitIcon(OrbitIconName.flame, hexColor("#F59E0B"), size = 22.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("连续完成", color = colors.secondaryText, fontSize = 12.sp)
                             Text(
-                                "${summary.streak} 天",
+                                "${summary.streak} 天　历史最长 ${summary.bestStreak} 天",
                                 color = colors.titleText,
-                                fontSize = 22.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                         Text(
-                            "今日完成 ${
-                                state.repo.activeTasks.count {
-                                    it.done && it.doneAt == today.epochDay()
-                                }
-                            } 项",
-                            color = colors.secondaryText,
+                            if (summary.doneToday) "今天已完成" else "今天还没完成任何任务",
+                            color = if (summary.doneToday) colors.success else colors.secondaryText,
                             fontSize = 12.sp,
                         )
                     }
@@ -113,12 +113,17 @@ fun StatsScreen(state: OrbitAppState) {
                 OrbitCardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("完成热力图", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        OrbitIconButton(OrbitIconName.chevronLeft, "上一年", onClick = { year-- })
-                        Text("$year", color = colors.bodyText, fontSize = 13.sp)
-                        OrbitIconButton(OrbitIconName.chevronRight, "下一年", onClick = { if (year < today.year) year++ })
+                        Text("$year 年 · ${summary.heatmap.values.sum()} 个完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        summary.availableYears.forEach { y ->
+                            OrbitChip("$y", year == y, onClick = { if (y <= today.year) year = y })
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     OrbitHeatmap(year = year, counts = summary.heatmap)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("少", color = colors.deactivatedText, fontSize = 10.sp)
                         Spacer(Modifier.width(4.dp))
@@ -133,8 +138,6 @@ fun StatsScreen(state: OrbitAppState) {
                         }
                         Spacer(Modifier.width(4.dp))
                         Text("多", color = colors.deactivatedText, fontSize = 10.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("年度 ${summary.heatmap.values.sum()} 次完成", color = colors.secondaryText, fontSize = 11.sp)
                     }
                 }
             }
@@ -142,14 +145,14 @@ fun StatsScreen(state: OrbitAppState) {
                 DistributionCard(
                     title = "项目分布",
                     slices = summary.projectDist,
-                    emptyHint = "还没有未完成任务",
+                    emptyHint = "暂无任务",
                 )
             }
             item(key = "priority-dist") {
                 DistributionCard(
                     title = "优先级分布",
-                    slices = summary.priorityDist.filter { it.value > 0 },
-                    emptyHint = "还没有未完成任务",
+                    slices = summary.priorityDist.filter { it.value + it.done > 0 },
+                    emptyHint = "暂无任务",
                 )
             }
             item(key = "weekday-dist") {
@@ -211,34 +214,56 @@ private fun DistributionCard(title: String, slices: List<DistributionSlice>, emp
     OrbitCardBox {
         Text(title, color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
-        if (slices.isEmpty()) {
+        val visible = slices.filter { it.value + it.done > 0 }
+        if (visible.isEmpty()) {
             Text(emptyHint, color = colors.deactivatedText, fontSize = 12.sp)
             return@OrbitCardBox
         }
-        val max = slices.maxOf { it.value }.coerceAtLeast(1)
-        slices.forEach { slice ->
+        val max = visible.maxOf { it.value + it.done }.coerceAtLeast(1)
+        visible.forEach { slice ->
+            val total = slice.value + slice.done
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(slice.label, color = colors.secondaryText, fontSize = 12.sp, modifier = Modifier.width(72.dp), maxLines = 1)
+                Text(slice.label, color = colors.bodyText, fontSize = 12.sp, modifier = Modifier.width(72.dp), maxLines = 1)
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
                         .background(colors.surfaceSecondary),
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .fillMaxWidth(slice.value.toFloat() / max)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(hexColor(slice.colorHex)),
-                    )
+                            .fillMaxWidth(total.toFloat() / max)
+                            .height(6.dp),
+                    ) {
+                        if (slice.done > 0) {
+                            Box(
+                                Modifier
+                                    .weight(slice.done.toFloat())
+                                    .height(6.dp)
+                                    .background(hexColor(slice.colorHex)),
+                            )
+                        }
+                        if (slice.value > 0) {
+                            Box(
+                                Modifier
+                                    .weight(slice.value.toFloat())
+                                    .height(6.dp)
+                                    .background(hexColor(slice.colorHex).copy(alpha = 0.25f)),
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(slice.value.toString(), color = colors.bodyText, fontSize = 12.sp, modifier = Modifier.width(28.dp))
+                Text(
+                    "${slice.done} / $total",
+                    color = colors.secondaryText,
+                    fontSize = 11.sp,
+                    modifier = Modifier.width(52.dp),
+                )
             }
         }
     }

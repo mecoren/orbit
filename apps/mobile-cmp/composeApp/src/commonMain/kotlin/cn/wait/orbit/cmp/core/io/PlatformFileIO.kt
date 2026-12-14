@@ -8,6 +8,14 @@ interface PlatformFileIO {
     fun exportBytes(fileName: String, bytes: ByteArray, mimeType: String, onDone: (Boolean) -> Unit)
     fun importBytes(mimeTypes: Array<String>, onResult: (bytes: ByteArray?, fileName: String?) -> Unit)
 
+    /**
+     * 拍照取图；平台无相机端口时回落为文件选择（桌面/iOS）。
+     * 回调语义与 [importBytes] 一致：null = 取消。
+     */
+    fun captureImage(onResult: (bytes: ByteArray?, fileName: String?) -> Unit) {
+        importBytes(arrayOf("image/*"), onResult)
+    }
+
     fun exportText(fileName: String, content: String, mimeType: String = "text/plain", onDone: (Boolean) -> Unit = {}) {
         exportBytes(fileName, content.encodeToByteArray(), mimeType, onDone)
     }

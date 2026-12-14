@@ -60,7 +60,7 @@ class S3SyncClient(private val config: SyncConfig) {
     /** 只读探针：200 已有数据；404 可达但远端为空；401/403 认证失败。 */
     suspend fun testConnection(): String {
         validate()
-        val client = createHttpClient()
+        val client = createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             val signed = sign(HttpMethod.Get.value, ByteArray(0))
             val response = client.request(signed.url) {
@@ -86,7 +86,7 @@ class S3SyncClient(private val config: SyncConfig) {
      */
     suspend fun listObjects(prefix: String, continuationToken: String? = null): S3ObjectPage {
         validate()
-        val client = createHttpClient()
+        val client = createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             val query = linkedMapOf(
                 "list-type" to "2",
@@ -145,7 +145,7 @@ class S3SyncClient(private val config: SyncConfig) {
 
     suspend fun download(): ByteArray? {
         validate()
-        val client = createHttpClient()
+        val client = createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             val signed = sign(HttpMethod.Get.value, ByteArray(0))
             val response = client.request(signed.url) {
@@ -165,7 +165,7 @@ class S3SyncClient(private val config: SyncConfig) {
 
     suspend fun upload(bytes: ByteArray) {
         validate()
-        val client = createHttpClient()
+        val client = createHttpClient(config.timeoutMillis, config.skipTlsVerify)
         try {
             val signed = sign(HttpMethod.Put.value, bytes)
             val response = client.request(signed.url) {

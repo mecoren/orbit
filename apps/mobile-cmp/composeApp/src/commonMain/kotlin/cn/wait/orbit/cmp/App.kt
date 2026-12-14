@@ -147,6 +147,10 @@ private fun OrbitRoot(repo: OrbitRepository) {
     val state = remember { OrbitAppState(repo) }
     val overlay = remember { OrbitOverlayState() }
     val settings = repo.settings
+    // 启动加载异常（主文件损坏/备份恢复）只在首帧提示一次，避免每帧重弹。
+    LaunchedEffect(state) {
+        repo.loadError?.let { state.showToast(it) }
+    }
     val dark = when (settings.themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -212,9 +216,14 @@ private fun OrbitRoot(repo: OrbitRepository) {
                     }
                     state.showToast("已完成")
                 }
-                "snooze" -> intent.reminderId?.let { reminderId ->
-                    repo.snoozeReminder(intent.taskId, reminderId, 60)
-                    state.showToast("已稍后 1 小时")
+                "snooze", "snooze10", "snooze30", "snooze60" -> intent.reminderId?.let { reminderId ->
+                    val minutes = when (intent.action) {
+                        "snooze10" -> 10
+                        "snooze30" -> 30
+                        else -> 60
+                    }
+                    repo.snoozeReminder(intent.taskId, reminderId, minutes)
+                    state.showToast("已推迟 $minutes 分钟")
                 }
             }
             is NavIntent.Shortcut -> when (intent.action) {
@@ -242,12 +251,26 @@ private fun OrbitRoot(repo: OrbitRepository) {
         ReminderPlatform.consumeFiredLogs().forEach {
             repo.logNotification("reminder_due", it.taskId, it.title, it.atMillis)
         }
+        val now = Clock.System.now().toEpochMilliseconds()
         if (repo.settings.notificationEnabled) {
-            val now = Clock.System.now().toEpochMilliseconds()
+            // 应用被杀期间由闹钟触发过的提醒：持续档推进到下一次、单次档标记已通知。
+            // 不先清掉过期态的话，下面的「只排未来」重排会把它永久卡在已过期未通知。
+            repo.activeTasks.filter { !it.done }.forEach { task ->
+                task.reminders
+                    .filter { !it.notified && it.remindAt <= now }
+                    .forEach { repo.markReminderNotified(task.id, it.id, now) }
+            }
             ReminderPlatform.rescheduleAll(
-                repo.activeTasks.flatMap { task ->
+                repo.activeTasks.filter { !it.done }.flatMap { task ->
                     task.reminders.filter { !it.notified && it.remindAt > now }.map {
-                        ReminderSchedule(it.id, task.id, it.remindAt, task.title, "提醒时间到")
+                        ReminderSchedule(
+                            reminderId = it.id,
+                            taskId = task.id,
+                            atMillis = it.remindAt,
+                            title = task.title,
+                            body = if (it.isConstant) "持续提醒" else "提醒时间到",
+                            intervalMs = if (it.isConstant) it.intervalMs ?: 0L else 0L,
+                        )
                     }
                 },
             )
@@ -275,12 +298,57 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    // 自动备份：进程内 60s tick（应用被杀不执行，下次打开补做）。
+    // 自动备份：进程内 60s tick（应用被杀不执行，下次打开补做）；云端目标异步上传。
     LaunchedEffect(state) {
+        val fullBackup = cn.wait.orbit.cmp.data.FullBackupService(repo)
         while (true) {
             delay(60_000)
-            runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
-                .onSuccess { message -> if (message != null) state.showToast(message) }
+            val outcome = runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
+                .getOrNull() ?: continue
+            outcome.message?.let { state.showToast(it) }
+            val payload = outcome.cloudPayload ?: continue
+            val config = repo.settings.syncConfig
+            if (config.serverUrl.isBlank()) {
+                state.showToast("云端备份跳过：尚未配置云同步")
+                continue
+            }
+            runCatching { withContext(Dispatchers.Default) { fullBackup.uploadCloud(config, payload) } }
+                .onSuccess { state.showToast(it) }
+                .onFailure { state.showToast("云端备份失败：${it.message}") }
+        }
+    }
+
+    // 云同步调度：5s tick。定时同步按配置间隔；「修改后立即同步」只看本地写序号
+    // （同步合并/历史记账不触发，避免 pull→push 回环）。未配置/未解锁一律跳过。
+    LaunchedEffect(state) {
+        val service = cn.wait.orbit.cmp.data.CloudSyncService(repo)
+        var lastWrite = repo.localWriteSeq
+        while (true) {
+            delay(5_000)
+            val config = repo.settings.syncConfig
+            val ready = config.serverUrl.isNotBlank() &&
+                repo.syncCryptoConfigured && repo.syncCryptoUnlocked
+            if (!ready) {
+                lastWrite = repo.localWriteSeq
+                continue
+            }
+            val wrote = repo.localWriteSeq != lastWrite
+            val now = Clock.System.now().toEpochMilliseconds()
+            val intervalDue = config.autoSyncEnabled && config.intervalMinutes > 0 &&
+                (config.lastSyncAt <= 0L || now - config.lastSyncAt >= config.intervalMinutes * 60_000L)
+            val pushOnChange = config.autoSyncEnabled && config.syncOnChange && wrote
+            if (!pushOnChange && !intervalDue) continue
+            try {
+                val message = withContext(Dispatchers.Default) {
+                    if (pushOnChange) service.pushOnly(config) else service.sync(config)
+                }
+                state.showToast(message)
+            } catch (e: Throwable) {
+                state.showToast(e.message ?: "自动同步失败")
+            } finally {
+                // 同步自身的设置/历史写入不算业务变更，重置基线避免连续推送。
+                lastWrite = repo.localWriteSeq
+            }
         }
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
@@ -84,7 +86,7 @@ fun SettingsScreen(state: OrbitAppState) {
         OrbitPageHeader(title = "设置", subtitle = "循迹 · 本地优先")
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "appearance-group") {
@@ -265,39 +267,77 @@ fun SettingsScreen(state: OrbitAppState) {
                             subtitle = "内置 2025–2026，可联网更新",
                             onClick = {
                                 overlay.show {
-                                    OrbitSheet(title = "节假日数据", onDismiss = overlay::dismiss) {
+                                    OrbitSheet(title = "节假日数据", subtitle = "自动更新与按年缓存", onDismiss = overlay::dismiss) {
                                         val years = state.repo.holidayYears()
+                                        val today = cn.wait.orbit.cmp.core.time.todayLocal()
+                                        var updating by remember { mutableStateOf<Int?>(null) }
+                                        fun updateYear(year: Int) {
+                                            if (updating != null) return
+                                            updating = year
+                                            scope.launch {
+                                                val outcome = withContext(Dispatchers.Default) {
+                                                    runCatching { holidayService.fetchYear(year) }
+                                                }
+                                                updating = null
+                                                outcome.onSuccess {
+                                                    state.repo.saveHolidays(it)
+                                                    state.showToast("已更新 $year 年节假日 ${it.size} 天")
+                                                }.onFailure {
+                                                    state.showToast("更新失败：${it.message}")
+                                                }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("每月自动更新", color = colors.bodyText, fontSize = 13.sp)
+                                                Text(
+                                                    "打开日历时自动补当前年与次年；关闭后仅手动更新",
+                                                    color = colors.secondaryText,
+                                                    fontSize = 10.sp,
+                                                )
+                                            }
+                                            top.yukonga.miuix.kmp.basic.Switch(
+                                                checked = state.repo.settings.holidayAutoEnabled,
+                                                onCheckedChange = { value ->
+                                                    state.repo.updateSettings { it.copy(holidayAutoEnabled = value) }
+                                                    state.showToast(if (value) "已开启每月自动更新" else "已关闭每月自动更新")
+                                                },
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
                                         Text(
-                                            "已缓存年份：" + years.joinToString(" / "),
+                                            if (years.isEmpty()) "暂无缓存" else
+                                                "已缓存 ${years.size} 年：" + years.sorted().joinToString(" / "),
                                             color = colors.secondaryText,
                                             fontSize = 12.sp,
                                         )
                                         Spacer(Modifier.height(8.dp))
-                                        val current = cn.wait.orbit.cmp.core.time.todayLocal().year
-                                        (current..current + 1).forEach { year ->
-                                            OrbitActionRow(
-                                                icon = OrbitIconName.calendarCheck,
-                                                title = "更新 $year 年",
-                                                subtitle = if (year in years) "已缓存，可覆盖更新" else "尚未缓存",
-                                                onClick = {
-                                                    overlay.dismiss()
-                                                    scope.launch {
-                                                        val outcome = withContext(Dispatchers.Default) {
-                                                            runCatching { holidayService.fetchYear(year) }
-                                                        }
-                                                        outcome.onSuccess {
-                                                            state.repo.saveHolidays(it)
-                                                            state.showToast("已更新 $year 年节假日 ${it.size} 天")
-                                                        }.onFailure {
-                                                            state.showToast("更新失败：${it.message}")
-                                                        }
-                                                    }
-                                                },
-                                                trailing = null,
-                                            )
+                                        cn.wait.orbit.cmp.ui.components.OrbitTonalButton(
+                                            if (updating == today.year || updating == today.year + 1) "更新中…" else "更新 ${today.year} 与 ${today.year + 1} 年",
+                                            onClick = {
+                                                updateYear(if (today.month.number == 12) today.year + 1 else today.year)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = updating == null,
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        Text("按年份补更（2013 – ${today.year + 1}）", color = colors.bodyText, fontSize = 12.sp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            (2013..today.year + 1).forEach { year ->
+                                                OrbitChip(
+                                                    if (updating == year) "$year…" else "$year",
+                                                    year in years,
+                                                    onClick = { updateYear(year) },
+                                                )
+                                            }
                                         }
+                                        Spacer(Modifier.height(10.dp))
                                         Text(
-                                            "数据源：NateScarlet/holiday-cn（国务院公告整理）",
+                                            "数据源：NateScarlet/holiday-cn（国务院公告整理）；缓存只存本机，不进云同步。",
                                             color = colors.deactivatedText,
                                             fontSize = 10.sp,
                                         )
@@ -312,17 +352,28 @@ fun SettingsScreen(state: OrbitAppState) {
                             "回收站保留时间",
                             subtitle = "到期自动清理",
                             onClick = {
-                                val options = listOf(7, 14, 30, 60, 90)
+                                val options = listOf(0, 7, 14, 30, 60, 90)
                                 showSelectSheet(
                                     overlay,
                                     "回收站保留时间",
-                                    options.map { "$it 天" },
+                                    options.map { if (it == 0) "永久保留" else "$it 天" },
                                     options.indexOf(settings.trashRetentionDays).coerceAtLeast(0),
                                 ) { index ->
                                     state.repo.updateSettings { it.copy(trashRetentionDays = options[index]) }
                                 }
                             },
-                            trailing = "${settings.trashRetentionDays} 天",
+                            trailing = if (settings.trashRetentionDays <= 0) "永久" else "${settings.trashRetentionDays} 天",
+                        )
+                        OrbitDivider(Modifier.padding(start = 48.dp))
+                        OrbitActionRow(
+                            OrbitIconName.trash2,
+                            "立即清理过期任务",
+                            subtitle = if (settings.trashRetentionDays <= 0) "当前为永久保留，无需清理" else "按保留时间清理回收站",
+                            onClick = {
+                                val count = state.repo.purgeExpired()
+                                state.showToast(if (count > 0) "已清理 $count 项过期任务" else "没有过期任务")
+                            },
+                            trailing = null,
                         )
                         OrbitDivider(Modifier.padding(start = 48.dp))
                         OrbitActionRow(
@@ -442,7 +493,7 @@ fun AppearanceScreen(state: OrbitAppState) {
                     Text("强调色", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("只影响主按钮与选中态，不影响待办模块蓝", color = colors.secondaryText, fontSize = 11.sp)
                     Spacer(Modifier.padding(top = 10.dp))
-                    ColorSwatchRow(settings.accentHex) { hex ->
+                    ColorSwatchRow(settings.accentHex, allowCustom = true) { hex ->
                         state.repo.updateSettings { it.copy(accentHex = hex) }
                     }
                 }
@@ -469,28 +520,58 @@ val AccentPalette = listOf(
 )
 
 @Composable
-fun ColorSwatchRow(selected: String, onSelect: (String) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        AccentPalette.forEach { hex ->
-            val color = hexColor(hex)
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(color)
-                    .then(if (selected == hex) Modifier.border(2.dp, OrbitTheme.colors.titleText, CircleShape) else Modifier)
-                    .clickable { onSelect(hex) },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected == hex) {
-                    OrbitIcon(OrbitIconName.check, Color.White, size = 14.dp, strokeWidth = 3f)
+fun ColorSwatchRow(selected: String, allowCustom: Boolean = false, onSelect: (String) -> Unit) {
+    var customOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AccentPalette.forEach { hex ->
+                val color = hexColor(hex)
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .then(if (selected == hex) Modifier.border(2.dp, OrbitTheme.colors.titleText, CircleShape) else Modifier)
+                        .clickable { onSelect(hex) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected == hex) {
+                        OrbitIcon(OrbitIconName.check, Color.White, size = 14.dp, strokeWidth = 3f)
+                    }
+                }
+            }
+            if (allowCustom) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(OrbitTheme.colors.surfaceSecondary)
+                        .border(1.dp, OrbitTheme.colors.divider, CircleShape)
+                        .clickable { customOpen = !customOpen },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OrbitIcon(OrbitIconName.plus, OrbitTheme.colors.secondaryText, size = 16.dp, strokeWidth = 2.4f)
                 }
             }
         }
+        if (allowCustom && customOpen) {
+            Spacer(Modifier.height(10.dp))
+            top.yukonga.miuix.kmp.basic.ColorPicker(
+                color = hexColor(selected),
+                onColorChanged = { onSelect(it.toHexString()) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
+}
+
+private fun Color.toHexString(): String {
+    val rgb = toArgb() and 0xFFFFFF
+    return "#" + rgb.toString(16).padStart(6, '0').uppercase()
 }
 
 /** 标签管理：新建/编辑（名称+色板）/删除。 */
@@ -580,7 +661,7 @@ private fun showLabelEditor(
     }
 }
 
-/** 任务模板：列表 + 新建（名称/标题/优先级/截止偏移）。 */
+/** 任务模板：列表 + 新建/编辑（名称/标题/备注/优先级/截止偏移/子任务）。 */
 @Composable
 fun TemplateManagerScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
@@ -588,7 +669,7 @@ fun TemplateManagerScreen(state: OrbitAppState) {
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "任务模板",
-            subtitle = "${state.repo.templates.size} 个模板 · 长按 FAB 使用",
+            subtitle = "${state.repo.templates.size} 个模板 · 点击套用 / 铅笔编辑",
             onBack = { state.back() },
             actions = {
                 OrbitIconButton(OrbitIconName.plus, "新建模板", onClick = { showTemplateEditor(state, overlay) })
@@ -605,21 +686,26 @@ fun TemplateManagerScreen(state: OrbitAppState) {
             state.repo.templates.forEach { template ->
                 item(key = template.id) {
                     OrbitCardBox(padding = PaddingValues(14.dp), onClick = {
-                        state.undoable("已从模板创建任务") { state.repo.applyTemplate(template.id) }
+                        cn.wait.orbit.cmp.ui.sheets.showQuickAddFromTemplate(state, overlay, template)
                     }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(template.name, color = colors.bodyText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    listOf(
-                                        template.title,
-                                        "P${template.priority}",
-                                        template.dueOffsetDays?.let { "今天+$it" } ?: "无日期",
-                                    ).joinToString(" · "),
+                                    buildList {
+                                        add(template.title)
+                                        add("P${template.priority}")
+                                        add(template.dueOffsetDays?.let { "今天+$it" } ?: "无日期")
+                                        if (!template.notes.isNullOrBlank()) add("备注")
+                                        if (template.subtaskTitles.isNotEmpty()) add("${template.subtaskTitles.size} 子任务")
+                                    }.joinToString(" · "),
                                     color = colors.secondaryText,
                                     fontSize = 11.sp,
                                 )
                             }
+                            OrbitIconButton(OrbitIconName.pencil, "编辑模板", onClick = {
+                                showTemplateEditor(state, overlay, template)
+                            }, size = 16.dp)
                             OrbitIconButton(OrbitIconName.trash2, "删除模板", onClick = {
                                 showConfirm(overlay, "删除模板", "确定删除「${template.name}」？", "删除", true) {
                                     state.repo.deleteTemplate(template.id)
@@ -636,16 +722,37 @@ fun TemplateManagerScreen(state: OrbitAppState) {
 private fun showTemplateEditor(
     state: OrbitAppState,
     overlay: cn.wait.orbit.cmp.ui.components.OrbitOverlayState,
+    existing: TaskTemplate? = null,
 ) {
     overlay.show {
-        var name by remember { mutableStateOf("") }
-        var title by remember { mutableStateOf("") }
-        var priority by remember { mutableStateOf(0) }
-        var offset by remember { mutableStateOf(0) }
-        OrbitSheet(title = "新建模板", onDismiss = overlay::dismiss) {
+        var name by remember { mutableStateOf(existing?.name ?: "") }
+        var title by remember { mutableStateOf(existing?.title ?: "") }
+        var notes by remember { mutableStateOf(existing?.notes ?: "") }
+        var subtasks by remember { mutableStateOf(existing?.subtaskTitles?.joinToString("\n") ?: "") }
+        var priority by remember { mutableStateOf(existing?.priority ?: 0) }
+        var offset by remember { mutableStateOf(existing?.dueOffsetDays) }
+        OrbitSheet(title = if (existing == null) "新建模板" else "编辑模板", onDismiss = overlay::dismiss) {
             OrbitTextField(name, { name = it }, "模板名称（如：周报）")
             Spacer(Modifier.padding(top = 8.dp))
             OrbitTextField(title, { title = it }, "任务标题（如：写周报）")
+            Spacer(Modifier.padding(top = 8.dp))
+            OrbitTextField(
+                notes,
+                { notes = it },
+                "备注（可选，套用时预填任务描述）",
+                singleLine = false,
+                minLines = 2,
+                maxLines = 4,
+            )
+            Spacer(Modifier.padding(top = 8.dp))
+            OrbitTextField(
+                subtasks,
+                { subtasks = it },
+                "子任务（每行一条，可选）",
+                singleLine = false,
+                minLines = 2,
+                maxLines = 4,
+            )
             Spacer(Modifier.padding(top = 12.dp))
             Text("优先级", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -661,23 +768,30 @@ private fun showTemplateEditor(
             Spacer(Modifier.padding(top = 12.dp))
             Text("截止偏移", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "今天", 1 to "明天", 7 to "下周").forEach { (days, label) ->
+                listOf(null to "不设置", 0 to "今天", 1 to "明天", 7 to "下周").forEach { (days, label) ->
                     OrbitChip(label, offset == days, onClick = { offset = days })
                 }
             }
             Spacer(Modifier.padding(top = 16.dp))
             OrbitPrimaryButton(
-                "保存模板",
+                if (existing == null) "保存模板" else "保存修改",
                 onClick = {
-                    state.repo.createTemplate(
-                        TaskTemplate(
-                            id = 0,
-                            name = name.ifBlank { title },
-                            title = title.ifBlank { name },
-                            priority = priority,
-                            dueOffsetDays = offset,
-                        ),
+                    val payload = TaskTemplate(
+                        id = existing?.id ?: 0,
+                        name = name.ifBlank { title },
+                        title = title.ifBlank { name },
+                        priority = priority,
+                        dueOffsetDays = offset,
+                        notes = notes.ifBlank { null },
+                        subtaskTitles = subtasks.lines().filter { it.isNotBlank() },
+                        projectId = existing?.projectId,
+                        labelIds = existing?.labelIds ?: emptyList(),
                     )
+                    if (existing == null) {
+                        state.repo.createTemplate(payload)
+                    } else {
+                        state.repo.updateTemplate(existing.id) { payload }
+                    }
                     overlay.dismiss()
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -972,6 +1086,30 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                                 cn.wait.orbit.cmp.core.platform.ReminderPlatform.cancelAll()
                             }
                             state.showToast(if (value) "提醒已开启" else "提醒已关闭（仅记历史）")
+                        })
+                    }
+                }
+            }
+            item(key = "interval") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("持续提醒默认间隔", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                cn.wait.orbit.cmp.data.ConstantInterval.label(state.repo.settings.reminderIntervalMs),
+                                color = colors.secondaryText,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        cn.wait.orbit.cmp.ui.components.OrbitTonalButton("更改", onClick = {
+                            cn.wait.orbit.cmp.ui.sheets.showConstantIntervalSheet(
+                                overlay,
+                                currentMs = state.repo.settings.reminderIntervalMs,
+                                isConstant = true,
+                            ) { _, interval ->
+                                state.repo.updateSettings { it.copy(reminderIntervalMs = interval) }
+                                state.showToast("默认间隔已更新")
+                            }
                         })
                     }
                 }

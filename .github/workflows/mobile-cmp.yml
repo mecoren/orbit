@@ -59,6 +59,9 @@ jobs:
       - name: UI token audit
         run: node scripts/style-check.mjs
 
+      - name: Release log gate（CHANGELOG + core 版本日志同源，日常也拦）
+        run: node scripts/release-log-check.mjs
+
       - name: Unit tests（纯逻辑 + 仓库 + 离屏 UI + 性能探针）
         run: |
           chmod +x gradlew
@@ -112,6 +115,8 @@ jobs:
           ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 --console=plain
       - name: Link iOS release framework
         run: ./gradlew :composeApp:linkReleaseFrameworkIosSimulatorArm64 --console=plain
+      - name: Link iOS device framework（真机 arm64 编译验证）
+        run: ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --console=plain
       - name: iOS shell files present
         run: |
           test -f iosApp/iosApp/iOSApp.swift

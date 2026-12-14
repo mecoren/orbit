@@ -23,6 +23,7 @@ import cn.wait.orbit.cmp.data.AndroidAppContext
 open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
     private lateinit var exportLauncher: ActivityResultLauncher<String>
     private lateinit var importLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var cameraLauncher: ActivityResultLauncher<Uri>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -35,7 +36,10 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
             AndroidFileIO.onImportResult(it)
         }
-        AndroidFileIO.attach(exportLauncher, importLauncher)
+        cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+            AndroidFileIO.onCameraResult(ok)
+        }
+        AndroidFileIO.attach(exportLauncher, importLauncher, cameraLauncher)
         if (Build.VERSION.SDK_INT >= 33) {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 .launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -56,6 +60,15 @@ open class OrbitActivity : androidx.fragment.app.FragmentActivity() {
         super.onResume()
         // 小组件勾选队列：广播只入 SharedPreferences，回到前台再落库。
         cn.wait.orbit.cmp.core.platform.WidgetEvents.notifyResume()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 后台合批窗内可能还有未落盘的快照：退后台时用独立线程 flush（不阻塞主线程）。
+        val repo = cn.wait.orbit.cmp.data.OrbitRepository.active ?: return
+        Thread {
+            kotlinx.coroutines.runBlocking { repo.flush() }
+        }.start()
     }
 
     private fun handleIntent(intent: Intent?) {

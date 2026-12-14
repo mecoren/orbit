@@ -1964,3 +1964,229 @@ P1 对话框入场拆分（scale 250ms + fade 83ms）、分段控件 32/30/r5/r4
 GPU 呈现路径 + 桌面干扰，不是本轮壳层回归。`perf_probe.py` 已改为默认 Mica 口径、
 `--opaque` 仅截屏（opaque 可见桌面会自由提交 160Hz）；50k 空闲沿用 §26 的 0.9s/5s，
 待控制遮挡的专用探针复采。
+
+## 二十八、R17 登记项清零与全链复验（2026-12-14）
+
+延续 R16 的三路审计登记项（§27.3 每路末尾「登记未做」），本轮目标：把功能 P1/P2、
+Argus 原语、性能长尾逐项关闭；上游追新到当日可编译最新 dev rev；全门禁与发版链复验。
+用户口径不变：以 Argus 为唯一 1:1 视觉/交互/性能基准，功能与发版流程全面看齐 Tauri。
+
+### 28.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R17-0 基线+审计 | R16 归属核对；基线构建/用例；三路只读审计定档 | 命令输出 + §28.2 | 0.5h |
+| R17-1 上游追新 | `861363b` → 当日最新可编译 dev rev（本机缓存/网络）；七处 rev + lock 同步；API 漂移适配 | `check --all-targets` 0；`cargo test --lib` 全绿；空闲 CPU 不回归 | 1.5h |
+| R17-2 功能批 | 右键「设置提醒」「添加评论」；表格我的一天；四象限行项目/标签/提醒；看板提醒徽标；日历休/班徽标与更新入口；详情删除二次确认 | 每项有落点 + 用例/截图 | 2h |
+| R17-3 设置/关于批 | 关于页变更展开；诊断日志清单；持续提醒默认档；同步账本卡 | 每项有落点 + 用例/截图 | 1.5h |
+| R17-4 原语批 | 窗控 46×32/置顶入组；标题栏搜索聚焦底线；开关 hover；对话框退场；设置页 68/960；侧栏选中中性 | 用例 + 截图目检 | 2h |
+| R17-5 原语二批 | Mica 分层；菜单行 icon/gap/滚动条；日历日格；图标动效覆盖；Tooltip 材质裁决 | 用例 + 截图目检 | 2h |
+| R17-6 性能批 | 写路径 reload、侧栏 JSON、时间轴分桶、日历月/年、行内零拷贝、四象限虚拟化、快加缓存、窗口尺寸 IO（按审计排序取前 6 项） | 20k/50k 读数不回归 + 代码级证据 | 2.5h |
+| R17-7 终验 | check/clippy/fmt/test×2/parity/audit/ui-entry/cross-shell/rune-gate/bump/release/截图；docs/19 + CHANGELOG + 账本回填 | 全绿 | 2h |
+
+### 28.2 R17-0 基线
+
+- R16 收口提交 `90a3052` 已确认在 `origin/main`（`git merge-base --is-ancestor` 通过）。
+- 基线构建为**全新 target**（R16 的 target 已被清理），vendored OpenSSL 从零编译，
+  首轮构建耗时显著高于 R16；并发会话另有 5 个 cargo 进程争用 CPU（非本壳进程）。
+- 三路只读审计（Tauri 功能 P2 / Argus 原语 / 性能长尾）与基线构建并行，结论回填 §28.3。
+
+### 28.3 三路审计回传与实施（2026-12-14）
+
+| 路 | 关键纠正/结论 | 本批落地 |
+| --- | --- | --- |
+| Tauri 功能面 | 右键提醒/评论入口、四象限行信息、表格我的一天、日历休班/更新、详情删除确认、关于展开、诊断日志、持续提醒默认档、同步账本均确认缺口；提醒 Dialog 无「清除」钮（清除在截止 Dialog） | 全部落地（见 §28.4 提交）；详情删除弹层文案对齐 Rune 的软删+状态栏撤销机制（不写不存在的「5 秒延迟提交」） |
+| Argus 原语 | 纠偏：设置**导航行 36**（68 是卡片行最小高）、内容列 780 基准/最宽 960；侧栏选中为 `hover_strong` + 3×16 主题条；窗控 46×32 共 4 钮（pin 入组）；对话框退场 scale 167ms + fade 100ms；搜索聚焦为底部 accent 底线（非整圈 ring）；开关 12→hover 14→press 17×14 | Mica 分层/设置 36·68·960/侧栏中性/窗控 pin/退场拆分/搜索底线/开关 hover 档全落地；17×14 非等比按压档库内无 API（只有等比 `group_scale`），登记未做；菜单行 icon 16/gap 10 由 rune-kit `MenuItem` 内部硬编码（新 rev 仍 gap 8/icon 14），非 metrics 可配，登记上游限制；日历日格为「任务日历 84 高卡片」而非 Argus 历史日期选择器语义，仅补 hover 反馈与休/班徽标，选中/今天保持 Tauri 口径；Tooltip 保持 AGENTS「主题色底白字」（跨壳统一口径，优先于 Argus 材质） |
+| 性能架构 | 建议顺序：侧栏缓存 → 折叠快路/定向 patch → 写路径单飞去重 → 时间轴分桶 → 日历缓存/虚拟化 → 快加缓存 → 象限分页 → Rc 零拷贝 → 子树 memo | 已落：侧栏筛选器条件装载期预解析 + 列表借用快照、折叠空集直接复用行表、时间轴预览/标题分配后移、每帧 `outer_size` 合并、设置 3s tick 无变化不读盘、四象限分页（80/次）；「同步单飞去重」随 `spawn_write` 既有 1s 覆盖窗保留，`base_refs` 定向 patch 与 `Rc<str>` 零拷贝风险较高、登记下一轮 |
+
+### 28.4 实现记录（提交）
+
+| 批次 | 提交 | 内容 |
+| --- | --- | --- |
+| R17-1 功能+原语+性能 | `1493a98` | 右键设置提醒/添加评论（含日历时分弹层）、四象限 h-50 行信息+分页、看板提醒徽标/进度、表格我的一天、日历休/班徽标+页头更新入口、详情删除二次确认；持续提醒默认档（设置+新建抽屉）、关于页原地两段式、诊断日志清单、同步历史四档丰富化、同步账本卡；Mica 分层、设置 36/68/960、侧栏中性选中+主题条、pin 入窗控组、对话框退场拆分、搜索聚焦底线、开关 hover 档；侧栏条件预解析、折叠快路、时间轴裁剪、窗口尺寸合并、设置读盘门控 |
+
+
+### 28.5 R17-2 上游追新（`ae4d6ab`）
+
+- 本机 `git fetch-pack` 对大仓 pack 报 `invalid index-pack output`，codeload 断点续传
+  不支持 Range；改用 GitHub codeload tarball（106,613,510 B）取当日 dev tip
+  `ae4d6ab25fc0e73576005435a2f52af0942fe314`，解压为独立源码树后经
+  `.cargo/local.toml` 的 `[patch]` 指向，Cargo.toml 七处 rev 与 Cargo.lock 的
+  32 个 git 源条目同步。
+- **lock 口径**：`[patch]` 激活时 cargo 会把被 patch 的包解析成 path 源并重写
+  Cargo.lock（`git+…` 行丢失）；提交前必须把 lock 还原为 git 源版本（本批从
+  cargo 在 ae4d6ab 上解析出的依赖图机械补回 32 条 `source = "git+…rev=ae4d6ab#…"`，
+  与在线解析等价）。**本地 `--config .cargo/local.toml` 构建后不要直接提交 lock**。
+- 新 rev 带来 `MenuMetrics`（`check_placement`/`border_color`/`fill`/`selected_fill`）、
+  overlay `Transition::scale`、IME 候选区定位、Win32 compositor clock 等；本壳沿用
+  R16 的 menu metrics 接线（行首勾选），菜单行 icon 16/gap 10 仍由 rune-kit
+  `MenuItem` 内部硬编码（新 rev 仍 14/8），非 metrics 可配，登记上游限制。
+
+
+### 28.6 R17 终验证据（`ae4d6ab` 上）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test --lib --offline --config .cargo/local.toml` | **126 passed / 0 failed ×2**（R16 124 → +2：`display_reminder` 选取规则、Mica `composite` 合成） |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（仅第三方 wgpu-hal 提示 + manifest 未用依赖提示；随即将 `anyhow` 从依赖与开源组件清单移除后复跑 0） |
+| `cargo fmt --check` | 0 |
+| `cargo check --all-targets` | 0（clippy 前置检查同口径） |
+| `node perf-metrics/rune-parity.mjs` | `RUNE_PARITY_OK`（双侧 117 项；流程 21 项） |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 / 拦停 0 |
+| `node perf-metrics/ui-entry-parity.mjs` / `cross-shell-geometry.mjs` | `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` |
+| `node perf-metrics/rune-gate.mjs --gate` | `RUNE_GATE_OK（9 项）`（R17 复采回写：20k 107ms/142.2MB、50k 100ms/177.4MB、idle 0/0、exe 73.4MB、installer 19.4MB——exe/安装包沿用正式包口径，见下行） |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| release（tooling，官方 stable cargo 1.100 + `RUSTUP_TOOLCHAIN=1.99.1` + `target-official`） | `orbit-rune.exe` **82,347,008 B（78.5MiB）**，sha256 前 16 `e61dcc7193e4204b`（`Finished release in 8m51s` / 增量 3m25s） |
+| NSIS 安装包 | tooling exe 口径实测 `Orbit-Rune_0.1.4_x64-setup.exe` **21,318,307 B（20.33MiB）**——较 R16 19.4MiB 增约 1MB（上游 rev 代码增量 + tooling CLI）。**该值不代表发货包**：`release.yml` 的 rune-windows 走 `cargo build --release`（无 tooling）后同脚本打包；正式包 1:1 复核需本机并发 cargo 构建锁释放后重跑（本轮多次尝试被其他会话 `cargo` 锁阻塞，登记不冒充）。`rune-gate` 的 20MiB 阈值与 `measured` 保持正式包口径，不因 tooling 读数放宽。 |
+| 无头出帧 | 3 帧（本机 `docs/screenshots/rune/`，gitignore）：`r17-list.png`（556 instances / 476 nodes / 375 glyphs）、`r17-matrix.png`（四象限 h-50 行 + 标签/截止/星标）、`r17-settings-sync.png`（设置 36 导航 + 960 列 + 68 行 + 搜索底线 + 开关档） |
+| 20k 探针复采（Mica 口径 ×2，`target/rune-20k`） | 窗口可见 **131/83ms**；WS **147.6/136.8MB**；private 110.6/107.2MB；迟到 WS 146.9/136.2MB；30s 空闲 **0.0s/5s ×2** |
+| 50k 探针复采（Mica 口径 ×2，`target/rune-50k`） | 窗口可见 **86/113ms**；WS **177.3/177.4MB**；private 147.3/145.7MB；迟到 WS 176.5/176.7MB；30s 空闲 **0.0s/5s ×2** |
+
+### 28.7 R17 登记未做（不静默）
+
+- 菜单行 icon 16/gap 10：rune-kit `MenuItem` 内部硬编码（新 rev 仍 14/8），`MenuMetrics`
+  不暴露该字段；需上游 API 或 vendored patch，本轮登记。
+- 开关按压 17×14 非等比档：库内只有等比 `group_scale`，已做 12→hover 14。
+- 图标动效覆盖非标题栏控件：通用原语无 `State` 入参，沿用 paint-only `group_scale`
+  近似；减少动效无宿主 API，未做。
+- 日历日格：Argus 的 30×28 历史日期选择器语义不适用于任务日历（84 高卡片），
+  仅补 hover 与休/班徽标，选中/今天保持 Tauri 口径。
+- 性能长尾：写路径单飞已有 1s 覆盖窗、`base_refs` 定向 patch、`Rc<str>` 零拷贝、
+  日历 memo/右栏虚拟化、快加 chips 缓存、稳定子树 memo 等留待下一轮（审计建议的
+  中高风险项）。
+- 20k/50k 真机复采已补（见 §28.6）；**正式（无 tooling）release 与安装包复核**受本机并发
+  cargo 构建锁阻塞（多次重试均在依赖编译后停等另一会话的共享缓存锁，非代码失败），
+  登记下一批首项；CI/release.yml 的 `cargo build --release` 即该口径，发货包不受影响。
+
+## 二十九、R18 三路审计实施（2026-12-15）
+
+触发：用户再次要求「执行完整的开发任务：全程 rune + Rune Kit、以 Argus 为唯一 1:1
+基准、功能与发版流程全面看齐 Tauri、分阶段提交并交付可投产版本」。R17 收口后由
+三路只读审计（Tauri 功能面 / Argus 原语 / 性能架构）重新定差距并逐项落地。
+
+Oracle：check/clippy/fmt 0；`cargo test --lib` ≥127 ×2；rune-parity / audit-unbounded /
+ui-entry-parity / cross-shell-geometry / rune-gate / bump:check 0；release 可出帧；
+20k/50k 不回归；每批独立 commit 进 main。
+
+### 29.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R18-0 基线+审计 | R17 复采证据（20k/50k 探针、rune-gate 基线回写）+ 三路只读审计定档 | 命令输出 + §29.2 | 1h |
+| R18-1 性能批 | 通知单 worker/有界队列、详情写覆盖标记、同步期事件合并、可见行守卫、关联搜索索引、窗口位置异步落盘 | `test --lib` + 代码级证据 | 2.5h |
+| R18-2 功能批 | 视图新建默认、撤销白名单（项目/标题/描述）、重复完成撤销回收下一期、S3 会话令牌、看板同列排序 | 用例/落点 | 2.5h |
+| R18-3 原语批 | 窗控置顶、关闭红外色、搜索居中/提示、侧栏/项目/筛选行、rail 钮、按钮材质与底缘、开关行程、设置轨、分段、spinner、对话框投影/曲线 | 截图目检 + 几何门禁 | 2.5h |
+| R18-4 终验 | check/clippy/fmt/test×2/parity/audit/ui-entry/cross-shell/rune-gate/bump/出帧/截图；docs/CHANGELOG/账本回填 | 全绿 | 1.5h |
+
+### 29.2 三路审计回传（2026-12-15）
+
+| 路 | 定档 | 关键证据 |
+| --- | --- | --- |
+| Tauri 功能面 | P0 0 / P1 5 / P2 12 | 新建视图/项目默认缺失；Ctrl+Z 白名单仅 6 字段；重复完成撤销不回收下一期；S3 无会话令牌字段；看板无同列排序；P2 长尾（看板 60 条入口/日历右键/年视图右栏/详情提醒态/复制任务/标签全量/批量撤销/冲突 diff/节假日范围/分诊键盘/删除确认/同步空闲信息） |
+| Argus 原语 | P0 1 / P1 14 / P2 11 | 窗控被 modal scrim 吞（P0）；关闭钮线性值偏亮、搜索左偏 69px、侧栏行 px8/gap8/500、选中行叠层加深、次钮 hover 叠层、rail 钮 accent 选中、页头 24×24 平铺、设置轨 px8/12px、设置行 44、「窗控 16」、品牌 pl12/600、开关行程 24、spinner 1.2s/0.12、对话框单层投影、搜索 hint 过重、分段 r5/4、状态栏胶囊无图标、危险/主钮 press 反馈、对话框 display 字体、对话框曲线 |
+| 性能架构 | 高 3 / 中 12 / 低 5 | 通知线程无界（288/天/条）、详情写双全量 reload、同步期每秒全量 reload；中：关联搜索逐键 to_lowercase、周回顾/项目回顾 clone、矩阵无上限、窗口位置每事件落盘、详情 markdown/活动/子任务逐帧解析、表格/回收站可见行无守卫、spinner 160Hz 轮询、门禁缺交互场景 |
+
+### 29.3 实施批次
+
+| 批次 | 内容 | 落点 |
+| --- | --- | --- |
+| 性能批 | ① 通知：单 worker 串行 show + 有界队列 64 + 按提醒行 id 去重（活动集 data-bounded），`show` 与等待线程全部移出 UI 线程；② 详情写/编辑器写补 1s 覆盖标记（一次写不再双全量 reload）；③ 同步运行期 `DbChanged` 3s 合并 + 结束补一次最终 reload；④ 表格/回收站可见行守卫（delta ≤1 不重跑，与列表同口径）；⑤ 关联任务搜索按 `snapshot_gen` 缓存小写索引（输入清空/详情关闭即释放）；⑥ 窗口拖动/缩放位置改后台 200ms 合并落盘（关闭/退出仍同步写） | `notify.rs` / `state.rs` / `settings.rs` / `views/{table,trash}.rs` / `lib.rs` |
+| 功能批 | ① 视图新建默认与 Tauri `view-create-defaults` 同口径（今天/计划内 18:00、近7天周五 18:00 周末→周日、我的一天/收藏静默标记），快加与新建抽屉共用，含单测；② Ctrl+Z 白名单扩到项目归属与标题/描述；③ 重复任务完成撤销时软删推进生成的下一期；④ S3 STS 会话令牌表单字段（回填/留空沿用）；⑤ 看板同列纵向拖拽排序（manual 档，邻位中值写 position） | `state.rs` / `logic.rs` / `service.rs` / `views/{settings,board}.rs` |
+| 原语批 | 窗控组提升为根级覆盖层（modal scrim 不再吞关闭/最小化/最大化/置顶）；关闭钮红 `theme::rgb(0xc42b1c)`（sRGB→线性）；窗控图标 14；pin 走 `icon_pose`；标题栏搜索按窗口居中并夹取、聚焦/填充不叠 hover、轻量 11px 提示；品牌 pl16/400；侧栏导航行 px12/gap12/400、指示条 r2、选中 hover/press 替换语义；项目/筛选行 36/r4/13/ink；rail 钮 40×36 选中 `hover_strong`+ink；次钮/工具钮 hover 替换、次钮补底缘 `control_edge`、主钮 press 用 accent→bg 10% 混合；开关拇指 off3/on23（行程 20）、标签 13；设置轨 pl14/pr12/gap10/13px/未选中 muted/选中 1px 描边+bar top8/r2；分段 6/5 + 亮色阴影 blur2；spinner 轨道 .22、800ms/圈；对话框双层投影 + 入场 fade LINEAR + 退场 scale `(0,0,0,1)` | `app.rs` / `ui/{widgets,tokens}.rs` / `theme.rs` / `views/{settings,dialogs}.rs` |
+
+### 29.4 R18 登记未做（不静默）
+
+- 菜单行 icon 16/gap 10、开关 17×14 非等比按压、图标动效非标题栏通用化：rune-kit 内部
+  硬编码/无 API，沿用 R17 登记（需上游或 vendor 补丁）。
+- 设置行 68 + 单项卡重排、设置输入框 Argus boxed 面（清 `button_neutral` elevation）、
+  状态栏胶囊图标/去底、对话框 Segoe UI Variable Display、页头动作 32×32 tool face：
+  可见但与 Tauri 信息密度取舍相关，登记下一批（本轮不动布局骨架）。
+- 性能中长尾：周回顾/项目回顾 clone、详情 markdown/活动/子任务缓存、矩阵 1600 行上限、
+  评论上限/虚拟化、spinner 降频到 30–60Hz、侧栏项目树缓存、命令面板 top-5、热力图键
+  取整、交互场景门禁（滚动/勾选/详情写/拖窗）：登记下一批（需交互探针配合复测）。
+- Tauri P2 长尾（看板 60 条入口/日历右键新建/年视图右栏/详情提醒到期态/复制任务/标签
+  全量/批量撤销/冲突字段 diff/节假日范围/分诊键盘/评论提醒删除确认/标题栏同步空闲
+  信息）：登记，逐项按 Tauri 侧证据落地。
+- 正式（无 tooling）release 与安装包复核：本机并发 cargo 共享缓存锁阻塞（R17 起登记）。
+
+### 29.5 R18 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（一处 let-chain 收口） |
+| `cargo fmt --check` | 0（改动文件已 `cargo fmt`） |
+| `cargo test --lib --offline --config .cargo/local.toml` | **127 passed / 0 failed ×2**（R17 126 → +1 视图新建默认） |
+| 六门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 命中 0 拦停 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK`（8 项）/ `RUNE_GATE_OK（9 项）` 20k 107ms·142.2MB、50k 100ms·177.4MB、idle 0/0 / `VERSION_SYNC_OK: 0.1.4` |
+| 出帧目检（debug+tooling，4 帧） | `r18-list.png`：搜索按窗口居中、Ctrl K 轻量提示、侧栏行 px12/gap12/400、项目行 36；`r18-board.png`：看板卡列正常；`r18-sync.png`：设置轨选中 1px 描边 + 3×18 主题条、新增「会话令牌 / Session Token」行；`r18-modal.png`：新建抽屉打开（遮罩覆盖内容）时窗控四钮仍亮、可点，且「今天」视图截止预填 `2026-12-15 18:00` |
+| release | tooling release 重建受本机并发 cargo 共享缓存锁阻塞（R17 起同一环境问题，非代码失败）；本轮截图用 debug+tooling 出帧，正式包仍由 CI `cargo build --release` 口径产出 |
+
+## 三十、R19 §29.4 登记项落地与正式包复核（2026-12-15）
+
+触发：用户再次要求「执行完整的开发任务：全程 rune + Rune Kit、以 Argus 为唯一 1:1
+基准、功能与发版流程全面看齐 Tauri、分阶段提交并交付可投产版本」。R18 收口后由
+三路只读审计（Tauri P2 12 项 / 性能中长尾 A–J / Argus 原语 5 项）逐项复核并落地。
+
+Oracle：check/clippy/fmt 0；`cargo test --lib` ≥127 ×2；rune-parity / audit-unbounded /
+ui-entry-parity / cross-shell-geometry / rune-gate / bump:check 0；正式（无 tooling）
+release 可出帧 + NSIS 安装包；20k/50k 不回归；每批独立 commit 进 main。
+
+### 30.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R19-0 基线+审计 | 六门禁基线 + 三路只读审计定档 | 命令输出 + §30.2 | 1h |
+| R19-1 性能批 | 回顾/详情/侧栏/命令面板缓存、矩阵上限复位、spinner 60Hz、热力图四档 | test + 代码级证据 | 2h |
+| R19-2 Tauri P2 批 | 看板列表出口/日历右键/年视图右栏/提醒到期态/标签全量/批量撤销/冲突 diff/节假日范围/分诊键盘/删除确认/同步提示 | 用例或落点 + 编译 | 3h |
+| R19-3 原语批 | 状态栏胶囊图标、对话框 Display 字族、页头 32 tool face | 截图目检 | 1h |
+| R19-4 终验 | 正式 release + 安装包 + test ×2 + 六门禁 + 20k/50k + 截图 | 全绿 | 2h |
+
+### 30.2 审计定档（2026-12-15）
+
+| 路 | 定档 | 关键证据 |
+| --- | --- | --- |
+| Tauri P2 | 12 项中 10 缺失 + 1 降级（复制任务已实现） | 看板 60 截断不可点、日历格无右键、年视图无右栏、提醒无到期态、标签 take(10/20)、批量无撤销、冲突整段 JSON、节假日仅固定三年、分诊无键盘、删除无确认、同步提示无时间 |
+| 性能中长尾 | A 部分 / B–C 缺口 / D 已实现（分页）/ E–H 缺口 / I key 已实现、色阶缺 / J 缺口 | 见审计 file:line（周回顾 clone 全桶、Markdown 逐帧 parse、活动逐帧 JSON、评论全量、spinner 每帧、项目树逐帧重建、palette 全量排序、门禁无交互场景） |
+| Argus 原语 | 设置行 68/输入框面 不本批（涉骨架与上游 API）；胶囊图标/Display 字体/页头 tool face 可做 | Argus `cards.rs:182-190`、`field.rs:848-878`、`layout.rs:783-835` |
+
+### 30.3 实施批次
+
+| 批次 | 内容 | 落点 |
+| --- | --- | --- |
+| 性能批 `1816ac2` | 周回顾按显示上限克隆 + 项目回顾引用迭代；Markdown 单条目缓存；活动摘要/子任务树/完成数装载期预计算；评论 30 条 + 显示更多；项目树按（快照代次, 折叠指纹）双槽缓存；命令面板最近任务按快照代次缓存；矩阵「显示更多」随数据代次复位；spinner 60Hz 栅格节流；热力图 22/45/68/90% 四档（effectiveMax≥4） | `logic.rs` / `state.rs` / `service.rs` / `views/{review,detail,markdown,stats}.rs` / `app.rs` |
+| 功能批 `09c22c4` | 看板列满「在列表查看」（优先级/状态列带筛选）；日历日格右键新建（按截止/开始口径预填）；年视图右栏按月分节虚拟行；详情提醒到期 BellRing+destructive；标签全量（快照 1000）；批量撤销（完成/收藏/改期/优先级/项目/标签/删除，LIFO，下一期回填回收）；冲突逐字段 diff；节假日范围弹层（进度/取消）；分诊键盘流；评论/提醒删除确认；标题栏同步上次/下次时间 | `views/{board,calendar,detail,dialogs,settings}.rs` / `state.rs` / `service.rs` |
+| 原语批（并入功能批） | 状态栏胶囊 12px 图标；对话框 Display 字族；页头四钮 32×32 tool face | `ui/widgets.rs` / `theme.rs` / `app.rs` |
+
+### 30.4 R19 登记未做（不静默）
+
+- 设置行 68 + 单项卡重排、输入框显式 boxed 面（`control_face`/`control_edge`/仅底边聚焦）：
+  前者是「每项一张设置卡」的信息密度重构，后者需 rune-kit 字段边框 API 或 vendor 补丁，
+  继续登记（本轮不改布局骨架/上游）。
+- 菜单行 icon 16/gap 10、开关 17×14 非等比按压、图标动效非标题栏通用化：rune-kit 硬编码。
+- 性能中长尾剩余：矩阵虚拟化（分页已在上限内）、侧栏项目树跨快照增量、评论虚拟化、
+  交互场景门禁（rune 未暴露 render_us，本轮未伪造 p95；`perf_probe` 的滚轮场景留待
+  与上游帧计时一并立项）。
+- 正式包复核：本轮已重建无 tooling release（见 §30.5）并复建 NSIS；应用内更新链与
+  CI release 仍按既有流程（tag 触发）。
+
+### 30.5 R19 终验证据
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo check --all-targets --offline --config .cargo/local.toml` | 0 |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0 |
+| `cargo fmt --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **129 passed / 0 failed ×2**（127 → +2：heat_level / spinner_frame_due） |
+| 六门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK` / `RUNE_GATE_OK（9 项）` / `VERSION_SYNC_OK: 0.1.4` |
+| 正式 release（无 tooling） | 官方 cargo 1.100 + RUSTUP_TOOLCHAIN=1.99.1 + `target-official`；终版 77,364,736 B（05:09，sha256 前 16 `1dd6f77357b640e6`，含年视图修复） |
+| 安装包 | NSIS `Orbit-Rune_0.1.4_x64-setup.exe` 20,120,899 B（19.2 MiB，终版 exe 复建） |
+| 20k / 50k 探针（正式包，暖机样本） | 20k 89/129ms、WS 135.9/135.4MB、private 106.3/103.2MB、idle 0×2；50k 89/127ms、WS 173.1/176.8MB、private 133.7/145.4MB、idle 0×2；`rune-gate` 9 项 OK（首轮冷采样 2800/362ms 为 Defender 扫描，按既有口径丢弃首跑） |
+| 截图 | `r19-list-20k.png`（20k 列表 + 页头 32 tool face + 状态栏胶囊图标）、`r19-board.png`（看板）、`r19-cal-year.png`（年视图 12 月 + 右栏按月分节 11 条）、`r19-settings-cal.png`（节假日「按范围更新」入口）、`r19-detail-reminder.png`（滚动至提醒区：已到期 BellRing + destructive） |
+
+### 30.6 截图目检发现并修复的真实缺陷
+
+- **年视图打开即 panic**：右栏 `virtual_rows` 缺 `.growth(GrowthSpec::default())`，
+  headless `--snap` 报 "needs .growth(GrowthSpec) on the same element"（exit 101）；
+  已在同一元素补 `growth`（与表格视图同口径）。
+- **年视图每季只显示首月**：迷你月容器 `w_full()` 在行内各占满宽、后两月被挤出可视区；
+  改 `.grow(1.0).min_w(0.0)` 后 12 个月三列完整可见（历史截图未覆盖年视图，属存量缺陷）。

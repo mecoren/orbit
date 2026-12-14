@@ -1,7 +1,10 @@
 package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,9 +102,13 @@ fun TaskBoardView(
     groupBy: BoardGroupBy,
     onOpen: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onToggleSelect: (Long) -> Unit = {},
+    onLongPress: (Long) -> Unit = {},
 ) {
     val colors = OrbitTheme.colors
-    val columns = remember(tasks, groupBy, state.repo.data) { boardColumns(tasks, groupBy, state) }
+    val columns = remember(tasks, groupBy, state.repo.projectsRevision, state.repo.labelsRevision) { boardColumns(tasks, groupBy, state) }
     Row(
         modifier = modifier
             .fillMaxSize()
@@ -130,14 +137,19 @@ fun TaskBoardView(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 96.dp),
+                    contentPadding = PaddingValues(bottom = 32.dp),
                 ) {
                     items(column.tasks, key = { it.id }) { task ->
                         OrbitBoardCard(
                             task = task,
                             repo = state,
-                            onOpen = { onOpen(task.id) },
-                            onToggle = { state.completeTaskWithUndo(task.id) },
+                            selected = selectionMode && task.id in selectedIds,
+                            onOpen = { if (selectionMode) onToggleSelect(task.id) else onOpen(task.id) },
+                            onToggle = {
+                                if (selectionMode) onToggleSelect(task.id)
+                                else state.completeTaskWithUndo(task.id)
+                            },
+                            onLongPress = { onLongPress(task.id) },
                         )
                     }
                     if (column.tasks.isEmpty()) {
@@ -150,20 +162,25 @@ fun TaskBoardView(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun OrbitBoardCard(
     task: Task,
     repo: OrbitAppState,
+    selected: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
     val project = repo.repo.project(task.projectId)
+    val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(colors.surface)
-            .clickable(onClick = onOpen)
+            .then(if (selected) Modifier.border(1.5.dp, colors.accent, shape) else Modifier)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
             .padding(10.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -203,6 +220,10 @@ fun TaskTableView(
     tasks: List<Task>,
     onOpen: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onToggleSelect: (Long) -> Unit = {},
+    onLongPress: (Long) -> Unit = {},
 ) {
     val colors = OrbitTheme.colors
     Column(modifier = modifier.fillMaxSize()) {
@@ -217,19 +238,27 @@ fun TaskTableView(
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             items(tasks, key = { it.id }) { task ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpen(task.id) }
+                        .combinedClickable(
+                            onClick = {
+                                if (selectionMode) onToggleSelect(task.id) else onOpen(task.id)
+                            },
+                            onLongClick = { onLongPress(task.id) },
+                        )
                         .padding(end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OrbitCheckbox(
-                        checked = task.done,
-                        onClick = { state.completeTaskWithUndo(task.id) },
+                        checked = if (selectionMode) task.id in selectedIds else task.done,
+                        onClick = {
+                            if (selectionMode) onToggleSelect(task.id)
+                            else state.completeTaskWithUndo(task.id)
+                        },
                         priority = task.priority,
                     )
                     Text(

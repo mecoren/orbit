@@ -16,6 +16,7 @@ import kotlinx.datetime.toLocalDateTime
  * 打开补做」语义）。
  *
  * 备份为整份 JSON：本机加密开启时写加密信封（主密码可恢复），否则明文。
+ * 目标双档：本机文件（默认）与云端加密副本（.orfullsync，需同步密码解锁）。
  * 保留策略：keepLatest 只留 1 份，否则保留最近 10 份；只清理自动备份，
  * 不动用户手动导出的文件。
  */
@@ -25,37 +26,61 @@ object AutoBackupService {
     private const val PREFIX = "orbit-auto-"
     private const val SUFFIX = ".orbitbak"
 
+    /**
+     * 一轮自动备份结果：message 用于轻提示；cloud 非空表示需调用方上传云端
+     * （上传是 suspend，tick 本身保持同步以便测试与调度共用）。
+     */
+    data class Outcome(val message: String?, val cloudPayload: String? = null)
+
     fun autoFiles(): List<BackupFileInfo> =
         BackupStore.list().filter { it.name.startsWith(PREFIX) && it.name.endsWith(SUFFIX) }
 
-    /** 每 60s 调用；返回非空表示本轮真的产出了备份（用于轻提示）。 */
-    fun tick(repo: OrbitRepository, now: Long = Clock.System.now().toEpochMilliseconds()): String? {
+    /** 每 60s 调用；message 非空表示本轮真的产出了备份（用于轻提示）。 */
+    fun tick(repo: OrbitRepository, now: Long = Clock.System.now().toEpochMilliseconds()): Outcome {
         val prefs = repo.settings.backup
-        if (!prefs.enabled || prefs.scheduleType.equals("off", ignoreCase = true)) return null
-        if (BackupStore.dir().isEmpty()) return null
+        if (!prefs.enabled || prefs.scheduleType.equals("off", ignoreCase = true)) return Outcome(null)
+        if (!prefs.targetLocal && !prefs.targetCloud) return Outcome(null)
+        if (prefs.targetLocal && BackupStore.dir().isEmpty()) return Outcome(null)
         if (prefs.nextBackupAt <= 0L) {
             repo.updateSettings {
                 it.copy(backup = prefs.copy(nextBackupAt = nextBackupAt(prefs, now)))
             }
-            return null
+            return Outcome(null)
         }
-        if (now < prefs.nextBackupAt) return null
-        val name = writeBackup(repo, now)
+        if (now < prefs.nextBackupAt) return Outcome(null)
+        val outcome = runOnce(repo, prefs, now)
         val next = nextBackupAt(prefs.copy(lastBackupAt = now), now)
         repo.updateSettings {
             it.copy(backup = prefs.copy(lastBackupAt = now, nextBackupAt = next))
         }
-        return "已自动备份：$name"
+        return outcome
     }
 
     /** 立即备份一次（不改变排期，只更新 lastBackupAt）。 */
-    fun backupNow(repo: OrbitRepository, now: Long = Clock.System.now().toEpochMilliseconds()): String {
-        val name = writeBackup(repo, now)
+    fun backupNow(repo: OrbitRepository, now: Long = Clock.System.now().toEpochMilliseconds()): Outcome {
         val prefs = repo.settings.backup
+        val outcome = runOnce(repo, prefs, now)
         repo.updateSettings {
             it.copy(backup = prefs.copy(lastBackupAt = now, nextBackupAt = nextBackupAt(prefs, now)))
         }
-        return "已备份：$name"
+        return outcome
+    }
+
+    private fun runOnce(repo: OrbitRepository, prefs: cn.wait.orbit.cmp.data.model.BackupPrefs, now: Long): Outcome {
+        val parts = mutableListOf<String>()
+        if (prefs.targetLocal) {
+            parts += "本机已备份：${writeBackup(repo, now)}"
+        }
+        var payload: String? = null
+        if (prefs.targetCloud) {
+            if (repo.syncCryptoConfigured && repo.syncCryptoUnlocked) {
+                payload = runCatching { FullBackupService(repo).exportPayload() }.getOrNull()
+                parts += if (payload != null) "云端备份就绪" else "云端备份失败（同步密码/导出异常）"
+            } else {
+                parts += "云端跳过：同步密码未解锁"
+            }
+        }
+        return Outcome(parts.joinToString(" · ").ifBlank { null }, payload)
     }
 
     /** 恢复自动备份：加密信封需要主密码；返回导入任务数。 */

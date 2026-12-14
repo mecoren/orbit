@@ -550,14 +550,21 @@ pub fn render(s: &State, p: &Palette) -> El {
             let date = grid_start_date + chrono::Duration::days((week * 7 + weekday) as i64);
             let in_window = date >= start_date && date <= end_date;
             let count = heat_counts.get(&day_index(date)).copied().unwrap_or(0);
-            let level = count as f32 / max_count as f32;
+            // 色阶按 22/45/68/90% 四档取整（Tauri `heatLevel` / GPUI 同源：
+            // effectiveMax 至少 4，少量完成映射到浅色档，不再按连续比例插值）。
+            let alpha = match logic::heat_level(count, max_count) {
+                1 => 0.22,
+                2 => 0.45,
+                3 => 0.68,
+                _ => 0.90,
+            };
             let fill = if !in_window {
                 NONE
             } else if count == 0 {
                 p.stroke
             } else {
                 rune::Color {
-                    a: 0.25 + 0.75 * level,
+                    a: alpha,
                     ..p.accent
                 }
             };

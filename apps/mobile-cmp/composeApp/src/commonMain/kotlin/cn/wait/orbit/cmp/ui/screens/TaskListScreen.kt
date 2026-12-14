@@ -107,7 +107,14 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
     val filtered = remember(snapshot, spec, options) {
         TaskQuery.filter(state.repo.activeTasks, spec, options, projectIds)
     }
-    val groups = remember(filtered) { TaskGrouping.group(filtered) }
+    val groups = remember(filtered, spec.quickView) {
+        when (spec.quickView) {
+            QuickView.UPCOMING -> TaskGrouping.groupPlanned(filtered)
+            QuickView.DONE -> TaskGrouping.groupDoneByDay(filtered)
+            else -> TaskGrouping.group(filtered)
+        }
+    }
+    var collapsedGroups by remember(spec) { mutableStateOf(emptySet<String>()) }
     val openCount = remember(filtered) { filtered.count { !it.done } }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -176,6 +183,15 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                     groupBy = boardGroup,
                     onOpen = { state.openTask(it) },
                     modifier = Modifier.fillMaxSize(),
+                    selectionMode = selectionMode,
+                    selectedIds = selectedIds,
+                    onToggleSelect = { id ->
+                        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    },
+                    onLongPress = { id ->
+                        selectionMode = true
+                        selectedIds = setOf(id)
+                    },
                 )
                 return@Box
             }
@@ -185,20 +201,45 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                     tasks = filtered,
                     onOpen = { state.openTask(it) },
                     modifier = Modifier.fillMaxSize(),
+                    selectionMode = selectionMode,
+                    selectedIds = selectedIds,
+                    onToggleSelect = { id ->
+                        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    },
+                    onLongPress = { id ->
+                        selectionMode = true
+                        selectedIds = setOf(id)
+                    },
                 )
                 return@Box
             }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 88.dp else 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 24.dp else 32.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 groups.forEach { group ->
+                    val collapsed = group.title in collapsedGroups
                     item(key = "h-${group.title}") {
-                        Row(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .padding(top = 12.dp, bottom = 4.dp)
+                                .clickable {
+                                    collapsedGroups = if (collapsed) {
+                                        collapsedGroups - group.title
+                                    } else {
+                                        collapsedGroups + group.title
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                group.title,
-                                color = if (group.title == "逾期") OrbitTheme.colors.destructive else OrbitTheme.colors.secondaryText,
+                                (if (collapsed) "▸ " else "▾ ") + group.title,
+                                color = if (group.title == "逾期" || group.title == "先前") {
+                                    OrbitTheme.colors.destructive
+                                } else {
+                                    OrbitTheme.colors.secondaryText
+                                },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -212,9 +253,8 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(OrbitTheme.colors.accent.copy(alpha = 0.10f))
                                         .clickable {
-                                            val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
                                             state.undoable("已顺延 ${group.tasks.size} 项") {
-                                                state.repo.batchPostpone(group.tasks.map { it.id }, today)
+                                                state.repo.postponeOverdue(group.tasks.map { it.id })
                                             }
                                         }
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -224,10 +264,13 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                             Text("${group.tasks.size}", color = OrbitTheme.colors.deactivatedText, fontSize = 12.sp)
                         }
                     }
+                    if (collapsed) return@forEach
                     items(group.tasks, key = { it.id }) { task ->
                         SwipeableTaskRow(
                             state = state,
                             task = task,
+                            showDetail = state.repo.settings.showDetail,
+                            showTags = state.repo.settings.showTags,
                             modifier = if (draggingId == task.id) {
                                 Modifier.offset { IntOffset(0, dragOffset.roundToInt()) }.zIndex(1f)
                             } else {
@@ -291,7 +334,7 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                             },
                             selectionMode = selectionMode,
                             selected = task.id in selectedIds,
-                            showProject = spec.projectId == null,
+                            showProject = spec.projectId == null && state.repo.settings.showProject,
                         )
                     }
                 }
@@ -547,6 +590,43 @@ private fun showListMenu(
                     trailing = null,
                 )
             }
+            OrbitDivider()
+            Text("显示", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            val display = state.repo.settings
+            OrbitActionRow(
+                icon = OrbitIconName.fileText,
+                title = "显示详细",
+                subtitle = "关闭后行内只保留标题与截止时间",
+                trailing = if (display.showDetail) "开" else "关",
+                onClick = {
+                    state.repo.updateSettings { it.copy(showDetail = !it.showDetail) }
+                },
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.folder,
+                title = "显示所属清单",
+                trailing = if (display.showProject) "开" else "关",
+                onClick = {
+                    if (!display.showDetail) {
+                        state.showToast("先开启「显示详细」")
+                    } else {
+                        state.repo.updateSettings { it.copy(showProject = !it.showProject) }
+                    }
+                },
+            )
+            OrbitActionRow(
+                icon = OrbitIconName.tag,
+                title = "显示标签",
+                trailing = if (display.showTags) "开" else "关",
+                onClick = {
+                    if (!display.showDetail) {
+                        state.showToast("先开启「显示详细」")
+                    } else {
+                        state.repo.updateSettings { it.copy(showTags = !it.showTags) }
+                    }
+                },
+            )
+            OrbitDivider()
             OrbitActionRow(
                 icon = OrbitIconName.squareCheck,
                 title = "批量选择",

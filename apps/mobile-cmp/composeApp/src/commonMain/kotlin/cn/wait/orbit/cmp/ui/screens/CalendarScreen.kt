@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,8 +17,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -25,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +56,7 @@ import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.data.HolidayService
+import cn.wait.orbit.cmp.data.TimelineBlock
 import cn.wait.orbit.cmp.data.timelineBlocksForDay
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
@@ -61,11 +67,15 @@ import cn.wait.orbit.cmp.ui.components.OrbitMonthGrid
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
+import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.sheets.showDatePicker
+import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 
 private enum class CalendarViewMode(val label: String) {
@@ -129,6 +139,16 @@ fun CalendarScreen(state: OrbitAppState) {
             }
             .toSet()
     }
+    // 每日圆点挂的任务 id（最多显示 4 个 +「+N」；点圆点改期）
+    val dotTasksByDay = remember(tasks, year, month) {
+        tasks.filter { !it.done && it.dueDate != null && !it.inTrash }
+            .groupBy { task ->
+                val d = dateFromEpochDay(task.dueDate!!)
+                if (d.year == year && d.month.number == month) d.day else -1
+            }
+            .filterKeys { it > 0 }
+            .mapValues { (_, list) -> list.sortedBy { it.id }.map { it.id } }
+    }
     val weekDotDays = remember(tasks, weekStart) {
         tasks.filter { !it.done && it.dueDate != null && it.dueDate in weekStart..weekEnd }
             .map { it.dueDate!! }
@@ -189,60 +209,253 @@ fun CalendarScreen(state: OrbitAppState) {
         state.calendarMonth = date.month.number
     }
 
+    /**
+     * 点圆点改期（对齐 Flutter `_rescheduleFromDot`）：原截止带时刻保留时分，
+     * 无时刻按目标日 18:00 收口；同日不写库。
+     */
+    fun applyReschedule(task: Task, targetDay: Int) {
+        if (targetDay == task.dueDate) return
+        state.undoable("已改期") {
+            state.repo.setDue(task.id, targetDay, task.dueTime ?: (18 * 60))
+        }
+    }
+
+    fun rescheduleTask(taskId: Long) {
+        val task = state.repo.task(taskId) ?: return
+        val today = todayLocal().epochDay()
+        showSelectSheet(overlay, "改期到", listOf("今天", "明天", "下周", "选择日期…"), 0) { index ->
+            when (index) {
+                0 -> applyReschedule(task, today)
+                1 -> applyReschedule(task, today + 1)
+                2 -> applyReschedule(task, today + 7)
+                else -> showDatePicker(overlay, task.dueDate, task.dueTime) { day, _ ->
+                    if (day != null) applyReschedule(task, day)
+                }
+            }
+        }
+    }
+
+    /**
+     * 时间轴块：项目色圆点 + 时段 + 标题；长按上下拖 15 分钟吸附。
+     *
+     * startTime 优先的块改开始时刻，截止倒推块改截止时刻（与详情写入口径一致）。
+     */
+    @Composable
+    fun TimelineBlockItem(block: TimelineBlock) {
+        val projectColor = state.repo.project(block.task.projectId)?.let { hexColor(it.hexColor) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .pointerInput(block.task.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            draggingBlockId = block.task.id
+                            dragDy = 0f
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragDy += amount.y
+                        },
+                        onDragEnd = {
+                            val steps = (dragDy / hourHeightPx * 4).roundToInt()
+                            val current = block.task.startTime ?: block.task.dueTime
+                            if (steps != 0 && current != null) {
+                                val next = (current + steps * 15).coerceIn(0, 1439)
+                                if (next != current) {
+                                    state.undoable("已调整时段") {
+                                        if (block.task.startTime != null) {
+                                            state.repo.updateTask(block.task.id) { it.copy(startTime = next) }
+                                        } else {
+                                            state.repo.setDue(block.task.id, block.task.dueDate, next)
+                                        }
+                                    }
+                                }
+                            }
+                            draggingBlockId = null
+                            dragDy = 0f
+                        },
+                        onDragCancel = {
+                            draggingBlockId = null
+                            dragDy = 0f
+                        },
+                    )
+                }
+                .background(
+                    when {
+                        draggingBlockId == block.task.id -> colors.accent.copy(alpha = 0.26f)
+                        block.task.done -> colors.surfaceSecondary
+                        projectColor != null -> projectColor.copy(alpha = 0.16f)
+                        else -> colors.accent.copy(alpha = 0.10f)
+                    },
+                )
+                .clickable { state.openTask(block.task.id) }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (projectColor != null) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(projectColor))
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(
+                "${formatMinutes(block.startMinute)}-${formatMinutes(block.endMinute)}",
+                color = colors.secondaryText,
+                fontSize = 10.sp,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                block.task.title,
+                color = if (block.task.done) colors.deactivatedText else colors.bodyText,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
     val weekStartDate = dateFromEpochDay(weekStart)
     val weekEndDate = dateFromEpochDay(weekEnd)
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val scope = rememberCoroutineScope()
+        val today = todayLocal()
         OrbitPageHeader(
             title = "日历",
-            subtitle = when (viewMode) {
-                CalendarViewMode.MONTH -> monthTitle(year, month)
-                CalendarViewMode.WEEK -> "${weekStartDate.month.number}月${weekStartDate.day}日 - " +
-                    "${weekEndDate.month.number}月${weekEndDate.day}日"
-                CalendarViewMode.AGENDA -> "${year}年${month}月"
-                CalendarViewMode.TIMELINE -> "${selectedDate.month.number}月${selectedDate.day}日 起 $timelineSpan 天"
+            titleWidget = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OrbitIconButton(OrbitIconName.chevronLeft, "上一页", onClick = {
+                        if (viewMode == CalendarViewMode.WEEK) shift(-7) else shiftMonth(-1)
+                    })
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { state.navigate(Screen.YearOverview(year)) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (year != today.year) {
+                            Text(
+                                "${year}年",
+                                color = colors.secondaryText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.width(3.dp))
+                        }
+                        Text(
+                            "${month}月",
+                            color = colors.titleText,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            monthRelativeLabel(selectedDate, year, month, today),
+                            color = colors.secondaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                    OrbitIconButton(OrbitIconName.chevronRight, "下一页", onClick = {
+                        if (viewMode == CalendarViewMode.WEEK) shift(7) else shiftMonth(1)
+                    })
+                }
             },
             actions = {
-                OrbitIconButton(OrbitIconName.ellipsis, "日历视图", onClick = {
-                    showSelectSheet(
-                        overlay,
-                        "日历视图",
-                        CalendarViewMode.entries.map { it.label },
-                        viewMode.ordinal,
-                    ) { index -> viewMode = CalendarViewMode.entries[index] }
-                })
-                OrbitIconButton(OrbitIconName.chevronLeft, "上一页", onClick = { shift(-1) })
-                OrbitIconButton(OrbitIconName.chevronRight, "下一页", onClick = { shift(1) })
                 OrbitIconButton(OrbitIconName.calendarCheck, "回到今天", onClick = {
-                    val today = todayLocal()
-                    state.calendarYear = today.year
-                    state.calendarMonth = today.month.number
-                    state.calendarSelectedDay = today.epochDay()
+                    val now = todayLocal()
+                    state.calendarYear = now.year
+                    state.calendarMonth = now.month.number
+                    state.calendarSelectedDay = now.epochDay()
                 })
-                OrbitIconButton(OrbitIconName.calendarDays, "年视图", onClick = {
-                    state.navigate(Screen.YearOverview(year))
+                OrbitIconButton(
+                    when (viewMode) {
+                        CalendarViewMode.MONTH -> OrbitIconName.calendar
+                        CalendarViewMode.WEEK -> OrbitIconName.calendarDays
+                        CalendarViewMode.AGENDA -> OrbitIconName.list
+                        CalendarViewMode.TIMELINE -> OrbitIconName.clock
+                    },
+                    "切换日历视图（当前：${viewMode.label}）",
+                    onClick = {
+                        showSelectSheet(
+                            overlay,
+                            "日历视图",
+                            CalendarViewMode.entries.map { it.label },
+                            viewMode.ordinal,
+                        ) { index -> viewMode = CalendarViewMode.entries[index] }
+                    },
+                )
+                OrbitIconButton(OrbitIconName.calendarDays, "更新节假日", onClick = {
+                    scope.launch {
+                        val y = todayLocal().year
+                        runCatching { holidayService.fetchYear(y) }
+                            .onSuccess {
+                                state.repo.saveHolidays(it)
+                                state.showToast("已更新 $y 年节假日 ${it.size} 天")
+                            }
+                            .onFailure { state.showToast("更新失败：${it.message}") }
+                    }
                 })
             },
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (viewMode) {
                 CalendarViewMode.MONTH -> {
                     item(key = "grid") {
-                        OrbitCardBox(padding = PaddingValues(12.dp)) {
-                            OrbitMonthGrid(
-                                year = year,
-                                month = month,
-                                selectedDay = selectedDate.let {
-                                    if (it.year == year && it.month.number == month) it.day else null
-                                },
-                                taskDotDays = dotDays,
-                                holidayMarkers = holidayMarkers,
-                                onSelectDay = { day -> selectDay(LocalDate(year, month, day).epochDay()) },
-                            )
+                        val swipeThreshold = with(LocalDensity.current) { 60.dp.toPx() }
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .pointerInput(year, month) {
+                                        var dx = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { dx = 0f },
+                                            onHorizontalDrag = { change, amount ->
+                                                change.consume()
+                                                dx += amount
+                                            },
+                                            onDragEnd = {
+                                                if (kotlin.math.abs(dx) >= swipeThreshold) {
+                                                    shiftMonth(if (dx < 0) 1 else -1)
+                                                }
+                                                dx = 0f
+                                            },
+                                            onDragCancel = { dx = 0f },
+                                        )
+                                    },
+                            ) {
+                                OrbitMonthGrid(
+                                    year = year,
+                                    month = month,
+                                    selectedDay = selectedDate.let {
+                                        if (it.year == year && it.month.number == month) it.day else null
+                                    },
+                                    taskDotDays = dotDays,
+                                    dayDotTasks = dotTasksByDay,
+                                    holidayMarkers = holidayMarkers,
+                                    onSelectDay = { day -> selectDay(LocalDate(year, month, day).epochDay()) },
+                                    onDotClick = { _, taskId -> rescheduleTask(taskId) },
+                                    onLongPressDay = { day ->
+                                        selectDay(LocalDate(year, month, day).epochDay())
+                                        showQuickAdd(state, overlay)
+                                    },
+                                )
+                            }
                         }
                     }
                     item(key = "day-header") { DayHeader(state, selectedDate, dayTasks.size) }
@@ -354,76 +567,18 @@ fun CalendarScreen(state: OrbitAppState) {
                                                             .background(colors.divider),
                                                     )
                                                 } else {
-                                                    hourBlocks.forEach { block ->
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(vertical = 2.dp)
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .pointerInput(block.task.id) {
-                                                                    detectDragGesturesAfterLongPress(
-                                                                        onDragStart = {
-                                                                            draggingBlockId = block.task.id
-                                                                            dragDy = 0f
-                                                                        },
-                                                                        onDrag = { change, amount ->
-                                                                            change.consume()
-                                                                            dragDy += amount.y
-                                                                        },
-                                                                        onDragEnd = {
-                                                                            val steps = (dragDy / hourHeightPx * 4).roundToInt()
-                                                                            val current = block.task.dueTime
-                                                                            if (steps != 0 && current != null) {
-                                                                                val next = (current + steps * 15).coerceIn(0, 1439)
-                                                                                if (next != current) {
-                                                                                    state.undoable("已调整时段") {
-                                                                                        state.repo.setDue(
-                                                                                            block.task.id,
-                                                                                            block.task.dueDate,
-                                                                                            next,
-                                                                                        )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                            draggingBlockId = null
-                                                                            dragDy = 0f
-                                                                        },
-                                                                        onDragCancel = {
-                                                                            draggingBlockId = null
-                                                                            dragDy = 0f
-                                                                        },
-                                                                    )
+                                                    // 同日重叠按车道并排：每车道一个等宽槽，空槽留白。
+                                                    val laneSlots = (hourBlocks.maxOf { it.lane } + 1).coerceAtLeast(1)
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        for (lane in 0 until laneSlots) {
+                                                            Box(Modifier.weight(1f)) {
+                                                                hourBlocks.firstOrNull { it.lane == lane }?.let { block ->
+                                                                    TimelineBlockItem(block)
                                                                 }
-                                                                .background(
-                                                                    when {
-                                                                        draggingBlockId == block.task.id ->
-                                                                            colors.accent.copy(alpha = 0.22f)
-                                                                        block.task.done -> colors.surfaceSecondary
-                                                                        else -> colors.accent.copy(alpha = 0.10f)
-                                                                    },
-                                                                )
-                                                                .clickable { state.openTask(block.task.id) }
-                                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                        ) {
-                                                            Text(
-                                                                if (block.startMinute == block.endMinute) {
-                                                                    formatMinutes(block.endMinute)
-                                                                } else {
-                                                                    "${formatMinutes(block.startMinute)}-${formatMinutes(block.endMinute)}"
-                                                                },
-                                                                color = colors.secondaryText,
-                                                                fontSize = 10.sp,
-                                                            )
-                                                            Spacer(Modifier.width(8.dp))
-                                                            Text(
-                                                                block.task.title,
-                                                                color = if (block.task.done) colors.deactivatedText else colors.bodyText,
-                                                                fontSize = 12.sp,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.weight(1f),
-                                                            )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -540,39 +695,65 @@ private fun WeekStrip(
     }
 }
 
-/** 年视图：12 个迷你月历，点月回到日历并定位该月。 */
+private const val YEAR_MIN = 1901
+private const val YEAR_MAX = 2100
+
+/**
+ * 年视图：左右滑动翻年（1901–2100），12 个迷你月历 3 列。
+ *
+ * 标记口径对齐 Flutter：今天 = 强调色圆角实心 + 白字；春节（正月初一）红杠；
+ * 农历每月初一蓝杠；周末数字走强调色。点任意日期回月历并定位到该日。
+ */
 @Composable
 fun YearOverviewScreen(state: OrbitAppState, year: Int) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
+    val safeYear = year.coerceIn(YEAR_MIN, YEAR_MAX)
+    val pager = rememberPagerState(initialPage = safeYear - YEAR_MIN) { YEAR_MAX - YEAR_MIN + 1 }
+    val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
-            title = "$year 年",
-            subtitle = "全年完成 ${state.repo.activeTasks.count { it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year }} 项",
+            title = "年视图",
+            subtitle = "左右滑动翻年 · 点击日期回到月历",
             onBack = { state.back() },
+            actions = {
+                OrbitIconButton(OrbitIconName.chevronLeft, "上一年", onClick = {
+                    scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
+                })
+                OrbitIconButton(OrbitIconName.chevronRight, "下一年", onClick = {
+                    scope.launch {
+                        pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(YEAR_MAX - YEAR_MIN))
+                    }
+                })
+                OrbitIconButton(OrbitIconName.calendarCheck, "回到今年", onClick = {
+                    scope.launch {
+                        pager.animateScrollToPage(today.year.coerceIn(YEAR_MIN, YEAR_MAX) - YEAR_MIN)
+                    }
+                })
+            },
         )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items((1..12).toList(), key = { it }) { month ->
-                OrbitCardBox(
-                    padding = PaddingValues(12.dp),
-                    onClick = {
-                        state.calendarYear = year
-                        state.calendarMonth = month
-                        state.back()
-                    },
-                ) {
-                    Text(
-                        "$month 月",
-                        color = colors.titleText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
-                    MiniMonthGrid(year, month)
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+            val shownYear = YEAR_MIN + page
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                item(key = "year-head") { YearHead(state, shownYear) }
+                items((0 until 4).toList(), key = { it }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0 until 3) {
+                            val month = row * 3 + col + 1
+                            Box(Modifier.weight(1f)) {
+                                MiniMonth(shownYear, month) { day ->
+                                    state.calendarYear = shownYear
+                                    state.calendarMonth = month
+                                    state.calendarSelectedDay = LocalDate(shownYear, month, day).epochDay()
+                                    state.back()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -580,31 +761,106 @@ fun YearOverviewScreen(state: OrbitAppState, year: Int) {
 }
 
 @Composable
-private fun MiniMonthGrid(year: Int, month: Int) {
+private fun YearHead(state: OrbitAppState, year: Int) {
+    val colors = OrbitTheme.colors
+    val done = state.repo.activeTasks.count {
+        it.done && it.doneAt != null && dateFromEpochDay(it.doneAt!!).year == year
+    }
+    Row(verticalAlignment = Alignment.Top) {
+        Text(
+            "$year",
+            color = colors.titleText,
+            fontSize = 44.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.padding(top = 10.dp)) {
+            LegendLine(colors.destructive, cn.wait.orbit.cmp.core.lunar.LunarCalendar.lunarYearLabel(year))
+            Spacer(Modifier.height(6.dp))
+            LegendLine(colors.accent, "农历初一")
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "全年完成 $done 项",
+            color = colors.secondaryText,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun LegendLine(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(16.dp).height(2.dp).background(color, RoundedCornerShape(1.dp)))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = OrbitTheme.colors.secondaryText, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MiniMonth(year: Int, month: Int, onPick: (Int) -> Unit) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
     val offset = cn.wait.orbit.cmp.core.time.firstDayOffsetOfMonth(year, month)
     val days = cn.wait.orbit.cmp.core.time.daysInMonth(year, month)
+    val isCurrentMonth = today.year == year && today.month.number == month
     Column {
+        Text(
+            "$month 月",
+            color = if (isCurrentMonth) colors.accent else colors.titleText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.clickable { onPick(1) }.padding(vertical = 2.dp),
+        )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Text(label, color = colors.deactivatedText, fontSize = 8.sp)
+                }
+            }
+        }
         for (row in 0 until 6) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 for (col in 0 until 7) {
                     val day = row * 7 + col - offset + 1
-                    Box(modifier = Modifier.weight(1f).padding(vertical = 1.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         if (day in 1..days) {
-                            val isToday = today.year == year && today.month.number == month && today.day == day
+                            val date = LocalDate(year, month, day)
+                            val isToday = date == today
+                            val isWeekend = col >= 5
+                            val lunar = cn.wait.orbit.cmp.core.lunar.LunarCalendar.info(date)
+                            val mark = lunar?.takeIf { it.day == 1 && !it.isLeap }?.let {
+                                if (it.month == 1) colors.destructive else colors.accent
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isToday) colors.accent else androidx.compose.ui.graphics.Color.Transparent),
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isToday) colors.accent else Color.Transparent)
+                                    .clickable { onPick(day) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     "$day",
-                                    color = if (isToday) androidx.compose.ui.graphics.Color.White else colors.secondaryText,
+                                    color = when {
+                                        isToday -> colors.onAccent
+                                        isWeekend -> colors.accent
+                                        else -> colors.secondaryText
+                                    },
                                     fontSize = 9.sp,
+                                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
                                 )
+                                if (mark != null) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 1.dp)
+                                            .width(10.dp)
+                                            .height(2.dp)
+                                            .background(mark, RoundedCornerShape(1.dp)),
+                                    )
+                                }
                             }
                         } else {
                             Box(Modifier.size(18.dp))
@@ -613,5 +869,23 @@ private fun MiniMonthGrid(year: Int, month: Int) {
                 }
             }
         }
+    }
+}
+
+/**
+ * 页头月份相对日文案（对齐 Flutter `_monthRelativeLabel`）：
+ * 选中日在本月时锚定选中日，否则锚定当月 1 号，显示「今天 / N天前 / N天后」。
+ */
+private fun monthRelativeLabel(selected: LocalDate, year: Int, month: Int, today: LocalDate): String {
+    val anchor = if (selected.year == year && selected.month.number == month) {
+        selected
+    } else {
+        LocalDate(year, month, 1)
+    }
+    val diff = anchor.epochDay() - today.epochDay()
+    return when {
+        diff == 0 -> "今天"
+        diff < 0 -> "${-diff}天前"
+        else -> "${diff}天后"
     }
 }

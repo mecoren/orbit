@@ -3,25 +3,33 @@ package cn.wait.orbit.cmp.core.io
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResultLauncher
+import androidx.core.content.FileProvider
 import cn.wait.orbit.cmp.data.AndroidAppContext
+import java.io.File
 
 /**
  * Android SAF 承载：launcher 由 OrbitActivity 注册后 attach 进来；
- * 导出先缓存字节，用户选完目标文件再写入。
+ * 导出先缓存字节，用户选完目标文件再写入。拍照走 FileProvider + 系统相机，
+ * 结果落 cacheDir/camera 后读回字节并清理临时文件。
  */
 object AndroidFileIO : PlatformFileIO {
     private var exportLauncher: ActivityResultLauncher<String>? = null
     private var importLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var cameraLauncher: ActivityResultLauncher<Uri>? = null
     private var pendingExport: ByteArray? = null
     private var pendingExportCallback: ((Boolean) -> Unit)? = null
     private var pendingImportCallback: ((ByteArray?, String?) -> Unit)? = null
+    private var pendingCameraFile: File? = null
+    private var pendingCameraCallback: ((ByteArray?, String?) -> Unit)? = null
 
     fun attach(
         export: ActivityResultLauncher<String>,
         import: ActivityResultLauncher<Array<String>>,
+        camera: ActivityResultLauncher<Uri>? = null,
     ) {
         exportLauncher = export
         importLauncher = import
+        cameraLauncher = camera
     }
 
     override fun exportBytes(fileName: String, bytes: ByteArray, mimeType: String, onDone: (Boolean) -> Unit) {
@@ -39,6 +47,40 @@ object AndroidFileIO : PlatformFileIO {
         pendingImportCallback = onResult
         val launcher = importLauncher
         if (launcher == null) onResult(null, null) else launcher.launch(mimeTypes)
+    }
+
+    override fun captureImage(onResult: (bytes: ByteArray?, fileName: String?) -> Unit) {
+        val launcher = cameraLauncher ?: run {
+            importBytes(arrayOf("image/*"), onResult)
+            return
+        }
+        runCatching {
+            val dir = File(AndroidAppContext.context.cacheDir, "camera").apply { mkdirs() }
+            val file = File(dir, "orbit-${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                AndroidAppContext.context,
+                "${AndroidAppContext.context.packageName}.fileprovider",
+                file,
+            )
+            pendingCameraFile = file
+            pendingCameraCallback = onResult
+            launcher.launch(uri)
+        }.onFailure { onResult(null, null) }
+    }
+
+    fun onCameraResult(success: Boolean) {
+        val file = pendingCameraFile
+        val callback = pendingCameraCallback
+        pendingCameraFile = null
+        pendingCameraCallback = null
+        if (!success || file == null) {
+            file?.delete()
+            callback?.invoke(null, null)
+            return
+        }
+        val bytes = runCatching { file.readBytes() }.getOrNull()
+        callback?.invoke(bytes, if (bytes == null) null else "拍照-${System.currentTimeMillis()}.jpg")
+        file.delete()
     }
 
     fun onExportResult(uri: Uri?) {

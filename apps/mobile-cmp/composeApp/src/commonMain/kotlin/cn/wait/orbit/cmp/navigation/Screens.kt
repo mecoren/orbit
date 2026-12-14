@@ -37,7 +37,7 @@ sealed interface Screen {
     data object Backup : Screen
     data class TaskList(val spec: TaskListSpec) : Screen
     data class Detail(val taskId: Long) : Screen
-    data class ProjectEdit(val projectId: Long?) : Screen
+    data class ProjectEdit(val projectId: Long?, val parentId: Long? = null) : Screen
     data class YearOverview(val year: Int) : Screen
     data class ReviewCenter(val projectId: Long? = null) : Screen
 }

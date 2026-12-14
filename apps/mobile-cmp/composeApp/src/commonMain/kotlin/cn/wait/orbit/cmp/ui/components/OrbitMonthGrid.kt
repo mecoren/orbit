@@ -3,6 +3,8 @@ package cn.wait.orbit.cmp.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,12 +15,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,13 +40,18 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.firstDayOffsetOfMonth
 import cn.wait.orbit.cmp.core.time.daysInMonth
 import cn.wait.orbit.cmp.core.time.todayLocal
+import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
  * 月历网格（周一为周首）：今日实心强调色、选中描边、任务圆点。
  *
- * 几何与 Flutter OrbitMonthCalendar 对齐：7 列等宽、日格 40dp、
- * 数字 14sp、圆点 3dp；上下月补齐格留空不可点。
+ * 几何与 Flutter `OrbitMonthCalendar(size=large)` 逐值对齐：日格高 74dp、
+ * 日号 19.5sp（今天/选中 w700）、农历副标 12sp、圆点 4dp + 16dp 行高、
+ * 今天块为 10dp 圆角矩形；休/班为 14dp 右上角圆徽标 + 低透明识别底。
+ *
+ * 圆点最多 4 个，超出显示「+N」；[onDotClick] 供点圆点改期，
+ * [onLongPressDay] 供长按新建（与 Flutter 月历手势同口径）。
  */
 @Composable
 fun OrbitMonthGrid(
@@ -46,8 +60,11 @@ fun OrbitMonthGrid(
     selectedDay: Int?,
     modifier: Modifier = Modifier,
     taskDotDays: Set<Int> = emptySet(),
+    dayDotTasks: Map<Int, List<Long>> = emptyMap(),
     holidayMarkers: Map<Int, HolidayEntry> = emptyMap(),
     onSelectDay: (Int) -> Unit,
+    onDotClick: ((Int, Long) -> Unit)? = null,
+    onLongPressDay: ((Int) -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
@@ -60,8 +77,8 @@ fun OrbitMonthGrid(
                 Text(
                     label,
                     modifier = Modifier.weight(1f),
-                    color = colors.deactivatedText,
-                    fontSize = 11.sp,
+                    color = colors.secondaryText,
+                    fontSize = 14.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
@@ -74,72 +91,161 @@ fun OrbitMonthGrid(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp),
-                        contentAlignment = Alignment.Center,
+                            .height(74.dp)
+                            .padding(horizontal = 3.dp, vertical = 3.dp),
                     ) {
                         if (day in 1..days) {
+                            val date = LocalDate(year, month, day)
                             val isToday = today.year == year && today.month.number == month && today.day == day
                             val isSelected = selectedDay == day
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
+                            val holiday = holidayMarkers[day]
+                            val isOffDay = holiday?.isOffDay == true
+                            val isWorkday = holiday != null && !isOffDay
+                            val dotIds = dayDotTasks[day].orEmpty().take(4)
+                            val dotTotal = dayDotTasks[day]?.size ?: 0
+                            val cellShape = RoundedCornerShape(10.dp)
+                            // 今天 = 强调色实心块；选中（非今天）= 强调色描边；
+                            // 休/班底色为低透明识别底（Flutter 同款）。
+                            val cellBackground = when {
+                                isToday -> colors.accent
+                                isOffDay -> colors.calendarWeekend.copy(alpha = 0.10f)
+                                isWorkday -> colors.warning.copy(alpha = 0.08f)
+                                else -> Color.Transparent
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(day) {
+                                        detectTapGestures(
+                                            onTap = { onSelectDay(day) },
+                                            onLongPress = { onLongPressDay?.invoke(day) },
+                                        )
+                                    },
+                            ) {
+                                Column(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
+                                        .fillMaxWidth()
+                                        .clip(cellShape)
+                                        .background(cellBackground)
                                         .then(
-                                            when {
-                                                isToday -> Modifier.background(colors.accent)
-                                                isSelected -> Modifier.border(1.5.dp, colors.accent, CircleShape)
-                                                else -> Modifier
+                                            if (isSelected && !isToday) {
+                                                Modifier.border(1.5.dp, colors.accent, cellShape)
+                                            } else {
+                                                Modifier
                                             },
                                         )
-                                        .clickable { onSelectDay(day) },
-                                    contentAlignment = Alignment.Center,
+                                        .padding(vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
                                         text = day.toString(),
                                         color = when {
-                                            isToday -> Color.White
+                                            isToday -> colors.onAccent
                                             isSelected -> colors.accent
-                                            col >= 5 -> colors.secondaryText
-                                            else -> colors.bodyText
+                                            col >= 5 -> colors.calendarWeekend
+                                            else -> colors.titleText
                                         },
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontSize = 19.5.sp,
+                                        fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = LunarCalendar.label(date) ?: "",
+                                        color = if (isToday) {
+                                            colors.onAccent.copy(alpha = 0.9f)
+                                        } else {
+                                            colors.secondaryText
+                                        },
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     )
                                 }
-                                val lunar = LunarCalendar.info(LocalDate(year, month, day))
-                                val lunarLabel = if (lunar == null) null else {
-                                    lunar.solarTerm ?: if (lunar.day == 1) {
-                                        (if (lunar.isLeap) "闰" else "") + lunar.monthName
-                                    } else {
-                                        lunar.dayName
+                                Spacer(Modifier.weight(1f))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().height(16.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (dotIds.isNotEmpty()) {
+                                        dotIds.forEach { taskId ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(16.dp)
+                                                    .then(
+                                                        if (onDotClick != null) {
+                                                            Modifier.pointerInput(day, taskId) {
+                                                                detectTapGestures {
+                                                                    onDotClick(day, taskId)
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.accent)
+                                                        .then(
+                                                            if (isToday) {
+                                                                Modifier.border(
+                                                                    1.dp,
+                                                                    colors.onAccent.copy(alpha = 0.45f),
+                                                                    CircleShape,
+                                                                )
+                                                            } else {
+                                                                Modifier
+                                                            },
+                                                        ),
+                                                )
+                                            }
+                                        }
+                                        if (dotTotal > 4) {
+                                            Text(
+                                                "+${dotTotal - 4}",
+                                                color = if (isToday) {
+                                                    colors.onAccent.copy(alpha = 0.9f)
+                                                } else {
+                                                    colors.secondaryText
+                                                },
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(start = 2.dp),
+                                            )
+                                        }
+                                    } else if (day in taskDotDays) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accent),
+                                        )
                                     }
                                 }
-                                val holiday = holidayMarkers[day]
-                                val label = when {
-                                    holiday != null -> if (holiday.isOffDay) "休" else "班"
-                                    else -> lunarLabel
-                                }
-                                Text(
-                                    text = label ?: "",
-                                    color = when {
-                                        holiday?.isOffDay == true -> colors.destructive
-                                        holiday != null -> colors.secondaryText
-                                        lunar?.solarTerm != null -> colors.accent
-                                        else -> colors.deactivatedText
-                                    },
-                                    fontSize = 8.sp,
-                                    maxLines = 1,
-                                )
-                                if (day in taskDotDays) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(3.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent),
+                            }
+                            if (holiday != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isOffDay) colors.calendarWeekend else colors.calendarWorkdayBadge,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (isOffDay) "休" else "班",
+                                        color = colors.onAccent,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
                                     )
-                                } else {
-                                    Spacer(Modifier.size(3.dp))
                                 }
                             }
                         }
@@ -157,16 +263,66 @@ fun TimePresetRow(
     modifier: Modifier = Modifier,
 ) {
     val presets = listOf(null to "无时刻", 9 * 60 to "09:00", 12 * 60 to "12:00", 18 * 60 to "18:00", 21 * 60 to "21:00")
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        presets.forEach { (minutes, label) ->
+    val presetValues = presets.mapNotNull { it.first }
+    // 非整档时间（如 07:30）自动展开滚轮，保证任意时分都能看到/调整。
+    var customOpen by remember { mutableStateOf(false) }
+    val isCustom = selectedMinutes != null && selectedMinutes !in presetValues
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            presets.forEach { (minutes, label) ->
+                OrbitChip(
+                    text = label,
+                    selected = selectedMinutes == minutes && !customOpen,
+                    onClick = {
+                        customOpen = false
+                        onSelect(minutes)
+                    },
+                )
+            }
             OrbitChip(
-                text = label,
-                selected = selectedMinutes == minutes,
-                onClick = { onSelect(minutes) },
+                text = "自定义",
+                selected = customOpen || isCustom,
+                onClick = {
+                    if (!customOpen) {
+                        if (selectedMinutes == null || selectedMinutes in presetValues) onSelect(9 * 60)
+                        customOpen = true
+                    } else {
+                        customOpen = false
+                    }
+                },
             )
+        }
+        if (customOpen || isCustom) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val current = selectedMinutes ?: (9 * 60)
+                NumberPicker(
+                    value = current / 60,
+                    onValueChange = { hour -> onSelect(hour * 60 + current % 60) },
+                    range = 0..23,
+                    label = { it.toString().padStart(2, '0') + " 时" },
+                    visibleItemCount = 3,
+                    wrapAround = true,
+                    itemHeight = 40.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                NumberPicker(
+                    value = current % 60,
+                    onValueChange = { minute -> onSelect((current / 60) * 60 + minute) },
+                    range = 0..59,
+                    label = { it.toString().padStart(2, '0') + " 分" },
+                    visibleItemCount = 3,
+                    wrapAround = true,
+                    itemHeight = 40.dp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

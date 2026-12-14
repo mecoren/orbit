@@ -37,7 +37,8 @@ object TaskQuery {
         return when (view) {
             QuickView.MY_DAY -> !task.done && task.myDayDate == today
             QuickView.TODAY -> !task.done && task.dueDate != null && task.dueDate <= today
-            QuickView.UPCOMING -> !task.done && task.dueDate != null && task.dueDate > today
+            // 计划内：所有有截止日的未完成任务（含逾期与今天），按 先前/今天/明天/稍后 分组。
+            QuickView.UPCOMING -> !task.done && task.dueDate != null
             QuickView.NEXT_7_DAYS -> !task.done && task.dueDate != null &&
                 task.dueDate in today..(today + 6)
             QuickView.ALL -> true

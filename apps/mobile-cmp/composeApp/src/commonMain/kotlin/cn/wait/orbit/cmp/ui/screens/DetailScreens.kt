@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +44,10 @@ import cn.wait.orbit.cmp.core.io.decodeImageBitmap
 import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.formatMinutes
+import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -51,6 +55,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.repeatLabel
 import cn.wait.orbit.cmp.data.flattenSubtasks
 import cn.wait.orbit.cmp.data.model.Attachment
 import cn.wait.orbit.cmp.data.model.Subtask
@@ -66,20 +71,22 @@ import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
+import cn.wait.orbit.cmp.ui.components.OrbitMarkdown
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
-import cn.wait.orbit.cmp.ui.components.repeatText
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
+import cn.wait.orbit.cmp.ui.sheets.showConstantIntervalSheet
 import cn.wait.orbit.cmp.ui.sheets.showDatePicker
 import cn.wait.orbit.cmp.ui.sheets.showLabelPicker
 import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
 import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
+import cn.wait.orbit.cmp.ui.sheets.showRelationPicker
 import cn.wait.orbit.cmp.ui.sheets.showReminderPickerAdvanced
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
-import cn.wait.orbit.cmp.ui.sheets.showRepeatPicker
+import cn.wait.orbit.cmp.ui.sheets.showRepeatEditor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
@@ -106,7 +113,7 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "title") {
@@ -212,10 +219,23 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         OrbitInfoRow(OrbitIconName.checkCircle2, "完成时间", dateFromEpochDay(task.doneAt).monthDayText(), onClick = null)
                     }
                     OrbitDivider(Modifier.padding(start = 44.dp))
-                    OrbitInfoRow(OrbitIconName.repeat, "重复", repeatSummary(task), onClick = {
-                        showRepeatPicker(overlay, task.repeatDays, task.repeatWeekdays, task.repeatFromDone) { days, weekdays, fromDone ->
-                            state.repo.updateTask(taskId, if (days == 0 && weekdays == 0) "关闭重复" else "更新了重复规则") {
-                                it.copy(repeatDays = days, repeatWeekdays = weekdays, repeatFromDone = fromDone)
+                    OrbitInfoRow(OrbitIconName.repeat, "重复", repeatLabel(task), onClick = {
+                        showRepeatEditor(overlay, cn.wait.orbit.cmp.data.RepeatDraft.fromTask(task)) { draft ->
+                            state.repo.updateTask(
+                                taskId,
+                                if (draft.mode == cn.wait.orbit.cmp.data.RepeatMode.NONE) "关闭重复" else "更新了重复规则",
+                            ) {
+                                it.copy(
+                                    repeatMode = draft.mode,
+                                    repeatAfter = draft.after,
+                                    repeatWeekdays = draft.weekdays,
+                                    repeatMonthMode = draft.monthMode,
+                                    repeatNthWeek = draft.nthWeek,
+                                    repeatEndType = draft.endType,
+                                    repeatEndParam = draft.endParam,
+                                    repeatFromDone = draft.fromDone,
+                                    repeatDays = 0,
+                                )
                             }
                         }
                     })
@@ -239,20 +259,37 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             ) { value -> state.repo.setDescription(taskId, value) }
                         }, size = 16.dp)
                     }
-                    Text(
-                        task.description ?: "添加描述…",
-                        color = if (task.description == null) colors.deactivatedText else colors.secondaryText,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable {
-                            showTextInputSheet(
-                                overlay,
-                                "编辑描述",
-                                task.description.orEmpty(),
-                                "补充说明、链接或验收标准…",
-                                multiline = true,
-                            ) { value -> state.repo.setDescription(taskId, value) }
-                        },
-                    )
+                    if (task.description == null) {
+                        Text(
+                            "添加描述…",
+                            color = colors.deactivatedText,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable {
+                                showTextInputSheet(
+                                    overlay,
+                                    "编辑描述",
+                                    "",
+                                    "补充说明、链接或验收标准…",
+                                    multiline = true,
+                                ) { value -> state.repo.setDescription(taskId, value) }
+                            },
+                        )
+                    } else {
+                        OrbitMarkdown(
+                            source = task.description,
+                            bodyColor = colors.bodyText,
+                            accentColor = colors.accent,
+                            modifier = Modifier.clickable {
+                                showTextInputSheet(
+                                    overlay,
+                                    "编辑描述",
+                                    task.description,
+                                    "补充说明、链接或验收标准…",
+                                    multiline = true,
+                                ) { value -> state.repo.setDescription(taskId, value) }
+                            },
+                        )
+                    }
                 }
             }
             item(key = "labels") {
@@ -358,7 +395,15 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                 }
                             }, size = 14.dp)
                             OrbitIconButton(OrbitIconName.x, "删除附件", onClick = {
-                                state.repo.deleteAttachment(taskId, attachment.id)
+                                cn.wait.orbit.cmp.ui.sheets.showConfirm(
+                                    overlay,
+                                    "删除附件",
+                                    "「${attachment.fileName}」将从任务与备份中移除，删除后不可恢复。",
+                                    "删除",
+                                    true,
+                                ) {
+                                    state.repo.deleteAttachment(taskId, attachment.id)
+                                }
                             }, size = 14.dp)
                         }
                     }
@@ -384,7 +429,54 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         ) {
                             OrbitIcon(OrbitIconName.bell, colors.accent, size = 16.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Column(
+                                modifier = Modifier.weight(1f).clickable {
+                                    val (day, minutes) = millisToDayAndMinutes(reminder.remindAt)
+                                    showDatePicker(overlay, day, minutes) { pickedDay, pickedTime ->
+                                        if (pickedDay != null) {
+                                            state.repo.updateReminder(
+                                                taskId = taskId,
+                                                reminderId = reminder.id,
+                                                remindAt = dayAndMinutesToMillis(pickedDay, pickedTime ?: minutes),
+                                                isConstant = reminder.isConstant,
+                                            )
+                                            state.showToast("已更新提醒")
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp)
+                                if (reminder.isConstant) {
+                                    Text(
+                                        "持续提醒 · ${cn.wait.orbit.cmp.data.ConstantInterval.label(reminder.intervalMs ?: 0)}",
+                                        color = colors.accent,
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                            }
+                            Text(
+                                if (reminder.isConstant) "持续" else "单次",
+                                color = if (reminder.isConstant) colors.accent else colors.deactivatedText,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        (if (reminder.isConstant) colors.accent else colors.secondaryText)
+                                            .copy(alpha = 0.10f),
+                                    )
+                                    .clickable {
+                                        showConstantIntervalSheet(
+                                            overlay,
+                                            currentMs = reminder.intervalMs,
+                                            isConstant = reminder.isConstant,
+                                        ) { enabled, interval ->
+                                            state.repo.setReminderConstant(taskId, reminder.id, enabled, interval)
+                                            state.showToast(if (enabled) "已开启持续提醒" else "已关闭持续提醒")
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 "稍后 1h",
                                 color = colors.accent,
@@ -399,7 +491,69 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                             OrbitIconButton(OrbitIconName.x, "删除提醒", onClick = {
-                                state.repo.deleteReminder(taskId, reminder.id)
+                                showConfirm(
+                                    overlay,
+                                    "删除提醒",
+                                    "「${formatReminderAt(reminder.remindAt)}」删除后该时间不再通知。",
+                                    "删除",
+                                    true,
+                                ) {
+                                    state.repo.deleteReminder(taskId, reminder.id)
+                                }
+                            }, size = 14.dp)
+                        }
+                    }
+                }
+            }
+            item(key = "relations") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("关联", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        OrbitIconButton(OrbitIconName.plus, "添加关联", onClick = {
+                            showRelationPicker(state, overlay, taskId)
+                        }, size = 16.dp)
+                    }
+                    val relations = state.repo.relationsOf(taskId)
+                    if (relations.isEmpty()) {
+                        Text("暂无关联", color = colors.deactivatedText, fontSize = 12.sp)
+                    }
+                    relations.forEach { relation ->
+                        val peer = state.repo.task(relation.otherTaskId)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f).clickable {
+                                    peer?.let {
+                                        overlay.dismiss()
+                                        state.openTask(it.id)
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    (peer?.title ?: "任务 #${relation.otherTaskId}") +
+                                        if (peer?.done == true) "（已完成）" else "",
+                                    color = if (peer?.done == true) colors.deactivatedText else colors.bodyText,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    state.repo.relationTypeLabel(relation.relationType),
+                                    color = colors.secondaryText,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                            OrbitIconButton(OrbitIconName.x, "移除关联", onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "移除关联",
+                                    "将从本任务移除与「${peer?.title ?: "任务 #${relation.otherTaskId}"}」的关联。",
+                                    "移除",
+                                    true,
+                                ) {
+                                    state.repo.deleteRelation(relation.id)
+                                }
                             }, size = 14.dp)
                         }
                     }
@@ -646,26 +800,17 @@ private fun countDescendants(all: List<Subtask>, parentId: Long): Int {
     return count
 }
 
-/** 重复摘要：星期掩码优先于等间隔天数。 */
-private fun repeatSummary(task: Task): String {
-    if (task.repeatWeekdays != 0) {
-        val names = listOf("一", "二", "三", "四", "五", "六", "日")
-        val picked = names.filterIndexed { index, _ -> task.repeatWeekdays and (1 shl index) != 0 }
-        return "每周" + picked.joinToString("、") + if (task.repeatFromDone) "（完成后）" else ""
-    }
-    if (task.repeatDays > 0) return repeatText(task.repeatDays) + if (task.repeatFromDone) "（完成后）" else ""
-    return "不重复"
-}
-
-/** 项目编辑：名称、颜色、上级、回顾周期；新建与编辑共用。 */
+/** 项目编辑：名称、颜色、上级、回顾周期；新建与编辑共用（parentId 预填子项目）。 */
 @Composable
-fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
+fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: Long? = null) {
     val overlay = LocalOverlay.current
     val colors = OrbitTheme.colors
     val existing = projectId?.let { id -> state.repo.projects.firstOrNull { it.id == id } }
     var name by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var colorHex by remember(existing) { mutableStateOf(existing?.hexColor ?: "#3B82F6") }
-    var parentId by remember(existing) { mutableStateOf(existing?.parentId) }
+    var parentId by remember(existing, initialParentId) {
+        mutableStateOf(existing?.parentId ?: initialParentId)
+    }
     var reviewDays by remember(existing) { mutableStateOf(existing?.reviewIntervalDays) }
     var viewMode by remember(existing) {
         mutableStateOf(projectId?.let { state.repo.projectViewMode(it) })
@@ -714,18 +859,36 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
                 OrbitCardBox {
                     Text("清单颜色", color = colors.secondaryText, fontSize = 12.sp)
                     Spacer(Modifier.padding(top = 8.dp))
-                    ColorSwatchRow(colorHex) { colorHex = it }
+                    ColorSwatchRow(colorHex, allowCustom = true) { colorHex = it }
                 }
             }
             item(key = "parent") {
                 OrbitCardBox {
                     Text("上级项目", color = colors.secondaryText, fontSize = 12.sp)
+                    Text(
+                        "候选已排除本项目与其全部后代，避免形成环。",
+                        color = colors.deactivatedText,
+                        fontSize = 11.sp,
+                    )
                     Spacer(Modifier.padding(top = 8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val excluded = projectId?.let { id ->
+                        cn.wait.orbit.cmp.data.descendantProjectIds(state.repo.projects, id) + id
+                    } ?: emptySet()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
                         OrbitChip("无", parentId == null, onClick = { parentId = null })
-                        state.repo.projects.filter { it.id != projectId }.take(5).forEach { project ->
-                            OrbitChip(project.title, parentId == project.id, onClick = { parentId = project.id }, dotColor = hexColor(project.hexColor))
-                        }
+                        state.repo.projects
+                            .filter { it.id !in excluded && !it.archived }
+                            .forEach { project ->
+                                OrbitChip(
+                                    project.title,
+                                    parentId == project.id,
+                                    onClick = { parentId = project.id },
+                                    dotColor = hexColor(project.hexColor),
+                                )
+                            }
                     }
                 }
             }

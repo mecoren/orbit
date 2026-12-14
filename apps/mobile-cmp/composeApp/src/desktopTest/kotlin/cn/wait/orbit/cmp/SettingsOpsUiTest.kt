@@ -40,7 +40,7 @@ class SettingsOpsUiTest {
         setContent { OrbitApp(repo) }
         waitForIdle()
 
-        onNodeWithText("更多").performClick()
+        onNodeWithContentDescription("更多").performClick()
         waitForIdle()
         onNodeWithText("设置").performClick()
         waitForIdle()

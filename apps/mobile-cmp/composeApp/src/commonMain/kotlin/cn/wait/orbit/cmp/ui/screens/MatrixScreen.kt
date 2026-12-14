@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -71,7 +72,7 @@ fun MatrixScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val quadrants = EisenhowerQuadrant.entries
@@ -126,37 +127,36 @@ private fun QuadrantCard(
                 modifier = Modifier.padding(vertical = 12.dp),
             )
         } else {
-            tasks.take(4).forEach { task ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(OrbitShapesSmall)
-                        .clickable { state.openTask(task.id) }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OrbitCheckbox(
-                        checked = false,
-                        onClick = { state.completeTaskWithUndo(task.id) },
-                        priority = task.priority,
-                    )
-                    Text(
-                        task.title,
-                        color = colors.bodyText,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+            // 象限内独立滚动：第 5 项起不再被 “+N” 折叠，四象限高度仍保持稳定。
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp),
+            ) {
+                items(tasks, key = { it.id }) { task ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(OrbitShapesSmall)
+                            .clickable { state.openTask(task.id) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OrbitCheckbox(
+                            checked = false,
+                            onClick = { state.completeTaskWithUndo(task.id) },
+                            priority = task.priority,
+                        )
+                        Text(
+                            task.title,
+                            color = colors.bodyText,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-            }
-            if (tasks.size > 4) {
-                Text(
-                    "+${tasks.size - 4} 项",
-                    color = colors.secondaryText,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
             }
         }
     }

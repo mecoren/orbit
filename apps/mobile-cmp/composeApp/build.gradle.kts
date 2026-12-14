@@ -45,8 +45,8 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.cryptography.provider.jdk)
-            implementation("androidx.fragment:fragment:1.9.1")
-            implementation("androidx.biometric:biometric:1.4.0")
+            implementation(libs.androidx.fragment)
+            implementation(libs.androidx.biometric)
         }
         val desktopMain by getting {
             dependencies {
