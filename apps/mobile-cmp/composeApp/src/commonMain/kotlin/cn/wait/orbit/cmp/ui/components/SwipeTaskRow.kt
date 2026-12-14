@@ -1,7 +1,6 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -18,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -37,19 +35,19 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
- * 左滑 / 右滑任务行（对齐 Flutter 侧滑动作）：
- * - 左滑露出「完成 / 删除」（红/蓝）
- * - 右滑露出「延期」（琥珀，顺延到明天）
- * 滑动超过阈值松手即触发；未过阈值回弹。行本体保持点击/长按语义。
+ * 左滑 / 右滑任务行（对齐 Flutter `Slidable` 口径）：
+ * - 右滑露出「完成 / 恢复」（主题蓝，等价勾选框）
+ * - 左滑露出「删除」（红，入回收站可撤销）
+ * 两个方向都需超过阈值才触发，未过阈值回弹；行本体保持点击/长按语义。
  */
 @Composable
 fun SwipeTaskRow(
     onComplete: () -> Unit,
     onDelete: () -> Unit,
-    onPostpone: () -> Unit,
     modifier: Modifier = Modifier,
     rowBackground: Color = OrbitTheme.colors.background,
     content: @Composable () -> Unit,
@@ -58,10 +56,13 @@ fun SwipeTaskRow(
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
     val density = LocalDensity.current
-    val actionWidthPx = with(density) { 152.dp.toPx() }
-    val thresholdPx = with(density) { 64.dp.toPx() }
-    var dragging by remember { mutableStateOf(false) }
+    val actionWidthPx = with(density) { 96.dp.toPx() }
+    val thresholdPx = with(density) { 56.dp.toPx() }
     var rawOffset by remember { mutableFloatStateOf(0f) }
+    fun settle(target: Float) {
+        rawOffset = 0f
+        scope.launch { offset.animateTo(target, folmeSpring(damping = 0.9f, response = 0.35f)) }
+    }
     val dragState = rememberDraggableState { delta ->
         val next = (rawOffset + delta).coerceIn(-actionWidthPx, actionWidthPx)
         rawOffset = next
@@ -71,42 +72,34 @@ fun SwipeTaskRow(
     LaunchedEffect(Unit) { offset.snapTo(0f) }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        // 背景动作层：左滑显示完成/删除（贴右），右滑显示延期（贴左）
+        // 背景动作层：右滑完成（贴左）、左滑删除（贴右）。
         Row(modifier = Modifier.matchParentSize().clip(RoundedCornerShape(12.dp))) {
             if (offset.value > 0f) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .width(with(density) { (offset.value).coerceAtMost(actionWidthPx).toDp() })
-                        .background(colors.warning.copy(alpha = 0.14f))
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .background(colors.accent),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitIcon(OrbitIconName.calendar, colors.warning, size = 16.dp)
-                        Text("明天", color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+                        OrbitIcon(OrbitIconName.check, Color.White, size = 18.dp)
+                        Text("完成", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }
             Box(Modifier.weight(1f))
             if (offset.value < 0f) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(with(density) { (-offset.value).coerceAtMost(actionWidthPx).toDp() }),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .width(with(density) { (-offset.value).coerceAtMost(actionWidthPx).toDp() })
+                        .background(colors.destructive),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxHeight().background(colors.accent.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        OrbitIcon(OrbitIconName.check, colors.accent, size = 18.dp)
-                    }
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxHeight().background(colors.destructive.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        OrbitIcon(OrbitIconName.trash2, colors.destructive, size = 18.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OrbitIcon(OrbitIconName.trash2, Color.White, size = 18.dp)
+                        Text("删除", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }
@@ -120,14 +113,13 @@ fun SwipeTaskRow(
                     orientation = Orientation.Horizontal,
                     state = dragState,
                     onDragStopped = {
-                        dragging = false
+
                         val value = rawOffset
-                        rawOffset = 0f
                         when {
-                            value < 0 -> onComplete()
-                            value >= thresholdPx -> onPostpone()
+                            value >= thresholdPx -> onComplete()
+                            value <= -thresholdPx -> onDelete()
                         }
-                        offset.animateTo(0f, tween(160))
+                        settle(0f)
                     },
                 ),
         ) {
@@ -150,15 +142,9 @@ fun SwipeableTaskRow(
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val today = cn.wait.orbit.cmp.core.time.todayLocal().toEpochDays().toInt()
     SwipeTaskRow(
         onComplete = { state.completeTaskWithUndo(task.id) },
         onDelete = { state.deleteTaskWithUndo(task.id) },
-        onPostpone = {
-            state.undoable("已顺延到明天") {
-                state.repo.setDue(task.id, today + 1, task.dueTime)
-            }
-        },
         modifier = modifier,
         rowBackground = rowBackground,
     ) {
