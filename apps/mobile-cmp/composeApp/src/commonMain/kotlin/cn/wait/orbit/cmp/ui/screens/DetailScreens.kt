@@ -66,6 +66,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
+import cn.wait.orbit.cmp.ui.components.OrbitMarkdown
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
@@ -239,20 +240,37 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                             ) { value -> state.repo.setDescription(taskId, value) }
                         }, size = 16.dp)
                     }
-                    Text(
-                        task.description ?: "添加描述…",
-                        color = if (task.description == null) colors.deactivatedText else colors.secondaryText,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable {
-                            showTextInputSheet(
-                                overlay,
-                                "编辑描述",
-                                task.description.orEmpty(),
-                                "补充说明、链接或验收标准…",
-                                multiline = true,
-                            ) { value -> state.repo.setDescription(taskId, value) }
-                        },
-                    )
+                    if (task.description == null) {
+                        Text(
+                            "添加描述…",
+                            color = colors.deactivatedText,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable {
+                                showTextInputSheet(
+                                    overlay,
+                                    "编辑描述",
+                                    "",
+                                    "补充说明、链接或验收标准…",
+                                    multiline = true,
+                                ) { value -> state.repo.setDescription(taskId, value) }
+                            },
+                        )
+                    } else {
+                        OrbitMarkdown(
+                            source = task.description,
+                            bodyColor = colors.bodyText,
+                            accentColor = colors.accent,
+                            modifier = Modifier.clickable {
+                                showTextInputSheet(
+                                    overlay,
+                                    "编辑描述",
+                                    task.description,
+                                    "补充说明、链接或验收标准…",
+                                    multiline = true,
+                                ) { value -> state.repo.setDescription(taskId, value) }
+                            },
+                        )
+                    }
                 }
             }
             item(key = "labels") {
