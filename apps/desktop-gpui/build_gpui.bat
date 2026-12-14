@@ -16,8 +16,9 @@ for /d %%d in ("%~dp0target\debug\build\openssl-sys-*") do (
     set "OPENSSL_DIR=%%~d\out\openssl-build\install"
   )
 )
-rem 新版 cargo 把 openssl-sys 构建目录改成 `openssl-sys\<hash>`（无连字符）；
-rem 不扫这一层的话 debug 已编好的 OpenSSL 不会被 release 复用，白等约 20 分钟。
+rem Newer cargo lays openssl-sys build dirs out as `openssl-sys\<hash>` (no dash).
+rem Without scanning that level the debug OpenSSL build is not reused for release
+rem and the build waits another ~20 minutes.
 for /d %%d in ("%~dp0target\debug\build\openssl-sys\*") do (
   if exist "%%~d\out\openssl-build\install\lib\libssl.lib" (
     set "OPENSSL_NO_VENDOR=1"
