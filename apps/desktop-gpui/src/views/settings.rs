@@ -9102,6 +9102,36 @@ impl SettingsPage {
             )
             .into_any_element()
     }
+    /// 重启当前进程：先起一个 2s 后拉起同 exe 的助手，再退出自身。
+    ///
+    /// 主密码启用/清除后旧连接池已关闭，页面只剩只读快照；用户点「立即重启」
+    /// 即可重新进入解锁页（与 Tauri relaunch 同语义）。延迟 2s 让单实例互斥量/
+    /// 托盘先释放，避免新进程被判成「已有实例」而退出。
+    fn relaunch_app() {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let exe = exe.display().to_string();
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", &format!("timeout /t 2 >nul & start \"\" \"{exe}\"")])
+                .spawn();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &format!("sleep 2; open \"{exe}\"")])
+                .spawn();
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &format!("sleep 2; \"{exe}\" &")])
+                .spawn();
+        }
+    }
+
     /// 关于分区：版本 / 渲染引擎 / 检查更新 + 更新日志（core `models::changelog`）。
     ///
     /// 检查更新只在用户点按钮时发一次请求（与移动端同口径：不轮询、不上报）。
@@ -9136,7 +9166,18 @@ impl SettingsPage {
                 "数据",
                 SharedString::from("全部本地存储 · 无账号 · 无遥测"),
                 false,
-            ));
+            ))
+            .child(
+                row_frame(p, false).child(label_cell(p, "运行时")).child(
+                    div().flex().flex_1().items_center().justify_end().child(
+                        widgets::button(p, "settings-restart", "立即重启", ButtonKind::Secondary)
+                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                Self::relaunch_app();
+                                cx.quit();
+                            })),
+                    ),
+                ),
+            );
 
         // ── 检查更新 ──
         let status = if self.update_downloading {
