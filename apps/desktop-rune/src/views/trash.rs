@@ -16,8 +16,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .settings_data
         .as_ref()
         .map(|data| data.trash_retention_days)
-        .unwrap_or(30)
-        .max(1);
+        .unwrap_or(30);
     // 虚拟行：回收站可能积压数千行，只挂可见窗（行高 30）。
     let p_copy = *p;
     let rows = col()
@@ -62,7 +61,33 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .color(p.ink),
         )
         .child(widgets::count_pill(p, s.trash.len()))
+        .child(
+            text(if retention <= 0 {
+                "永久保留，可在设置 - 待办中调整".to_string()
+            } else {
+                format!("保留 {retention} 天，可在设置 - 待办中调整")
+            })
+            .font(theme::style(theme::TEXT_CAPTION))
+            .color(p.faint),
+        )
         .child(el().grow(1.0))
+        .child(action(
+            p,
+            "purge-expired",
+            if s.trash_purge_expired_confirm {
+                "确认清理"
+            } else {
+                "清理过期"
+            },
+            |s: &mut State| {
+                if s.trash_purge_expired_confirm {
+                    s.purge_expired_trash();
+                } else {
+                    s.trash_purge_expired_confirm = true;
+                    s.trash_confirm = false;
+                }
+            },
+        ))
         .child(action_danger(
             p,
             "purge-all",
@@ -77,6 +102,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                     s.purge_all_trash();
                 } else {
                     s.trash_confirm = true;
+                    s.trash_purge_expired_confirm = false;
                 }
             },
         ));
@@ -101,7 +127,11 @@ pub fn render(s: &State, p: &Palette) -> El {
                             p,
                             &icons::TRASH_2,
                             "回收站是空的",
-                            "删除的任务会在这里保留 30 天，可随时恢复。",
+                            &if retention <= 0 {
+                                "删除的任务会在这里永久保留，可随时恢复。".to_string()
+                            } else {
+                                format!("删除的任务会在这里保留 {retention} 天，可随时恢复。")
+                            },
                         ))
                 } else {
                     let total = s.trash.len();
@@ -228,9 +258,13 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
                 .truncate(),
         )
         .child(
-            text(format!("{deleted} · {retention} 天后清理"))
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint),
+            text(if retention <= 0 {
+                format!("{deleted} · 永久保留")
+            } else {
+                format!("{deleted} · {retention} 天后清理")
+            })
+            .font(theme::style(theme::TEXT_CAPTION))
+            .color(p.faint),
         )
         .child(action(
             p,

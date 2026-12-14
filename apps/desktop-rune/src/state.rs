@@ -291,6 +291,8 @@ pub struct FilterEditor {
     pub has_attachment: u8,
     pub has_open_subtask: u8,
     pub message: Option<String>,
+    /// 原条件 JSON 损坏：只读提示并禁止保存（避免空条件覆盖原设置）。
+    pub broken: bool,
 }
 
 impl Default for FilterEditor {
@@ -314,6 +316,7 @@ impl Default for FilterEditor {
             has_attachment: 0,
             has_open_subtask: 0,
             message: None,
+            broken: false,
         }
     }
 }
@@ -1024,6 +1027,8 @@ pub struct State {
     /// 撤销代次：每次挂起/撤销递增，过期定时器按代次丢弃。
     pub purge_generation: u64,
     pub trash_confirm: bool,
+    /// 「清理过期」二次确认（过期墓碑删除不会撤销，与清空同档）。
+    pub trash_purge_expired_confirm: bool,
     /// 回收站单行彻底删除的行内确认（行 id）。
     pub purge_confirm: Option<i64>,
     pub last_deleted: Option<(i64, String)>,
@@ -1367,6 +1372,7 @@ impl Default for State {
             pending_project_delete: None,
             purge_generation: 0,
             trash_confirm: false,
+            trash_purge_expired_confirm: false,
             purge_confirm: None,
             last_deleted: None,
             field_undo: Vec::new(),
@@ -2587,6 +2593,9 @@ impl State {
             _ => "pending",
         };
         let done = self.create_status == 2;
+        // 完成态由 core 完成引擎派生（重复任务要推进下一期、done_at/状态联动），
+        // 不能在建单时直接写 done=1：先按 pending 建，再调 complete（Tauri 同口径）。
+        let create_status = if done { "pending" } else { status };
         let my_day = self
             .create_my_day
             .then(|| logic::day_start(logic::local_today_zero()));
@@ -2608,9 +2617,9 @@ impl State {
             description: (!description.is_empty()).then_some(description),
             project_id: self.create_project,
             priority: Some(self.create_priority.clamp(0, 5)),
-            status: Some(status.to_string()),
-            done: done.then_some(1),
-            done_at: done.then(logic::now_ms),
+            status: Some(create_status.to_string()),
+            done: None,
+            done_at: None,
             due_date: due,
             start_date: start,
             repeat_mode: Some(repeat.mode),
@@ -2638,6 +2647,9 @@ impl State {
             }
             if let Some(at) = remind_at {
                 service::create_reminder_full(&pool, id, at, reminder_constant).await?;
+            }
+            if done {
+                service::complete(&pool, id).await?;
             }
             Ok(())
         });
@@ -3512,6 +3524,11 @@ impl State {
             1 => logic::due_at_local(1, 18),
             _ => logic::next_monday_due(),
         }
+    }
+
+    /// 跳过当前条目：不改任务，只移出本轮向导（Tauri 周回顾「跳过」同口径）。
+    pub fn weekly_review_skip(&mut self, id: i64) {
+        self.weekly_review.handled.insert(id);
     }
 
     pub fn weekly_review_set_due(&mut self, id: i64, preset: u8) {
@@ -4453,6 +4470,41 @@ impl State {
         self.flush_pending_purge();
         self.trash.clear();
         self.arm_purge(ids, format!("已清空回收站（{count} 条）"));
+    }
+
+    /// 立即清理过期墓碑（Tauri `trash_purge_expired` 同入口；永久保留档 core
+    /// 自然跳过，删除尚未同步的墓碑按 guarded 保留并如实提示）。
+    pub fn purge_expired_trash(&mut self) {
+        self.trash_purge_expired_confirm = false;
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        if let (Some(rt), Some(tx), Some(waker)) =
+            (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        {
+            service::kick(&rt, &tx, &waker, async move {
+                match service::purge_expired(&pool).await {
+                    Ok(stats) => {
+                        let message = if stats.purged == 0 {
+                            if stats.guarded > 0 {
+                                format!("没有可清理的过期任务（{} 条因未同步保留）", stats.guarded)
+                            } else {
+                                "没有可清理的过期任务".to_string()
+                            }
+                        } else if stats.guarded > 0 {
+                            format!(
+                                "已清理 {} 条过期任务（{} 条因未同步保留）",
+                                stats.purged, stats.guarded
+                            )
+                        } else {
+                            format!("已清理 {} 条过期任务", stats.purged)
+                        };
+                        Msg::Toast(message, ToastKind::Success)
+                    }
+                    Err(error) => Msg::Error(error),
+                }
+            });
+        }
     }
 
     fn arm_purge(&mut self, ids: Vec<i64>, message: String) {
@@ -6173,6 +6225,23 @@ impl State {
         });
     }
 
+    /// 锁定同步加密（Tauri `sync_crypto_lock`）：清内存 Data Key，保留钥匙串缓存。
+    pub fn lock_sync_crypto(&mut self) {
+        let dir = self.data_dir.clone();
+        self.spawn_operation(async move {
+            service::sync_crypto_lock(&dir);
+            Ok("同步密钥已锁定（本机缓存保留）".to_string())
+        });
+    }
+
+    /// 忘记本机同步密码缓存（Tauri `sync_crypto_forget_session`）。
+    pub fn forget_sync_password(&mut self) {
+        self.spawn_operation(async move {
+            service::sync_crypto_forget_session();
+            Ok("已忘记本机同步密码缓存".to_string())
+        });
+    }
+
     pub fn test_sync_connection(&mut self) {
         let Some(pool) = self.pool.clone() else {
             return;
@@ -7015,6 +7084,7 @@ impl State {
         match logic::parse_saved_filter_conditions(&filter.conditions) {
             Some(conditions) => self.apply_conditions_to_editor(&conditions),
             None => {
+                self.filter_editor.broken = true;
                 self.filter_editor.message = Some(
                     "条件 JSON 损坏；为避免用空条件覆盖原设置，已禁止保存，请删除后重新创建"
                         .to_string(),
@@ -7069,6 +7139,12 @@ impl State {
     }
 
     pub fn save_filter_editor(&mut self) {
+        // 条件损坏的既有筛选器不允许保存（空条件会覆盖原设置）。
+        if self.filter_editor.broken {
+            self.filter_editor.message =
+                Some("条件 JSON 损坏；保存会覆盖原设置，已禁止。请删除后重新创建".to_string());
+            return;
+        }
         let name = self.filter_editor.name.text.trim().to_string();
         if name.is_empty() {
             self.filter_editor.message = Some("请输入筛选器名称".to_string());

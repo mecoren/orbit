@@ -1099,6 +1099,21 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             "重置云端",
             |s: &mut State| s.sync_rekey_confirm = true,
         ));
+        // 锁定/忘记缓存：Tauri 同步分区同款两动作（锁定保留钥匙串，忘记需重输）。
+        fields.push(action_row(
+            p,
+            "锁定同步加密",
+            "清除内存 Data Key，保留本机钥匙串缓存",
+            "锁定",
+            |s: &mut State| s.lock_sync_crypto(),
+        ));
+        fields.push(action_row(
+            p,
+            "忘记本机同步密码",
+            "删除钥匙串缓存，下次同步需重新输入",
+            "忘记",
+            |s: &mut State| s.forget_sync_password(),
+        ));
     }
     let mut card = settings_card(p, "同步", "WebDAV / S3 / OSS", fields);
     card = card.child(

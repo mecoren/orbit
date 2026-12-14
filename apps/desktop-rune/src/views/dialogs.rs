@@ -33,6 +33,46 @@ pub const SWATCHES: [(&str, &str); 12] = [
 const LABEL_SHEET_WIDTH: f32 = 480.0;
 const FILTER_SHEET_WIDTH: f32 = 520.0;
 
+/// Argus 对话框卡面（`dialog_body` + `dialog_footer`，`dialogs/frame.rs`）：
+/// 标题 20/500、正文 13 muted、正文区 pt22/px24/pb20 gap10；
+/// 页脚 px24/py16 gap8 + 1px 顶边 stroke + layer 底；按钮最小宽 96。
+/// 卡面描边/圆角由 `modal_root` 统一（stroke_strong + 8）。
+fn dialog_frame(p: &Palette, title: &str, body: &str, buttons: Vec<El>) -> El {
+    let mut footer = row()
+        .w_full()
+        .px(24.0)
+        .py(16.0)
+        .gap(8.0)
+        .justify_end()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.stroke)
+        .fill(p.layer);
+    for button in buttons {
+        footer = footer.child(button);
+    }
+    col()
+        .key("dialog-frame")
+        .gap(0.0)
+        .child(
+            col()
+                .w_full()
+                .pt(22.0)
+                .px(24.0)
+                .pb(20.0)
+                .gap(10.0)
+                .child(
+                    text(title.to_string())
+                        .font(theme::style(theme::TEXT_20_MEDIUM))
+                        .color(p.ink),
+                )
+                .child(
+                    text(body.to_string())
+                        .font(theme::style(theme::TEXT_UI))
+                        .color(p.muted),
+                ),
+        )
+        .child(footer)
+}
+
 /// 不可逆操作 5 秒冷静期确认（Tauri DangerousConfirmDialog 同口径）：
 /// 确认钮在倒计时走完前禁用，文案随剩余秒数变化。
 pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
@@ -53,6 +93,7 @@ pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
         .focusable(remaining == 0)
         .disabled(remaining > 0)
         .h(CONTROL_HEIGHT)
+        .min_w(96.0)
         .px(SPACE_LG)
         .center()
         .radius(RADIUS)
@@ -64,75 +105,45 @@ pub(crate) fn danger_modal(s: &State, p: &Palette) -> El {
                 .font(theme::style(theme::TEXT_UI))
                 .color(if remaining > 0 { p.faint } else { p.on_danger }),
         );
-    let card = col()
-        .key("danger-card")
-        .w(420.0)
-        .gap(SPACE_LG)
-        .padding(SPACE_XL)
-        .child(
-            text(danger.title.clone())
-                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                .color(p.ink),
-        )
-        .child(
-            text(danger.message.clone())
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.muted),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(SPACE_MD)
-                .justify_end()
-                .child(widgets::action_button(
-                    p,
-                    "danger-cancel",
-                    "取消",
-                    false,
-                    |s: &mut State| s.cancel_danger(),
-                ))
-                .child(confirm),
-        );
+    // Argus 页脚顺序：确认在左、取消最右（右对齐）。
+    let card = dialog_frame(
+        p,
+        &danger.title,
+        &danger.message,
+        vec![
+            confirm,
+            widgets::action_button(p, "danger-cancel", "取消", false, |s: &mut State| {
+                s.cancel_danger()
+            })
+            .min_w(96.0),
+        ],
+    )
+    .w(420.0);
     modal_root(p, "danger-modal", |s| s.cancel_danger(), card)
 }
 
 /// 新建抽屉草稿保护：「放弃这份草稿？」（Tauri task-create-drawer 同口径）。
 pub(crate) fn discard_create_modal(_s: &State, p: &Palette) -> El {
-    let card = col()
-        .key("create-discard-card")
-        .w(420.0)
-        .gap(SPACE_MD)
-        .padding(SPACE_XL)
-        .child(
-            text("放弃这份草稿？")
-                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                .color(p.ink),
-        )
-        .child(
-            text("已填写的标题、描述、日期、标签等不会保存。")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.muted),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(SPACE_MD)
-                .justify_end()
-                .child(widgets::action_button(
-                    p,
-                    "create-keep",
-                    "继续编辑",
-                    false,
-                    |s: &mut State| s.keep_create(),
-                ))
-                .child(widgets::action_button(
-                    p,
-                    "create-discard",
-                    "放弃草稿",
-                    true,
-                    |s: &mut State| s.discard_create(),
-                )),
-        );
+    let card = dialog_frame(
+        p,
+        "放弃这份草稿？",
+        "已填写的标题、描述、日期、标签等不会保存。",
+        vec![
+            widgets::action_button(
+                p,
+                "create-discard",
+                "放弃草稿",
+                true,
+                |s: &mut State| s.discard_create(),
+            )
+            .min_w(96.0),
+            widgets::action_button(p, "create-keep", "继续编辑", false, |s: &mut State| {
+                s.keep_create()
+            })
+            .min_w(96.0),
+        ],
+    )
+    .w(420.0);
     modal_root(p, "create-discard", State::keep_create, card)
 }
 
@@ -279,7 +290,7 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                 .justify_center()
                 .child(
                     card.radius(RADIUS_CARD)
-                        .border(1.0, p.stroke)
+                        .border(1.0, p.stroke_strong)
                         .fill(p.flyout)
                         .clip_rounded(RADIUS_CARD)
                         .shadow(16.0, 32.0, p.scrim)
@@ -926,13 +937,13 @@ pub fn filter_editor(s: &State, p: &Palette, dark: bool) -> El {
             .child(action_button(p, "filter-cancel", "取消", false, |s| {
                 s.close_filter_editor()
             }))
-            .child(action_button(
-                p,
-                "filter-save",
-                "保存筛选器",
-                true,
-                |s| s.save_filter_editor(),
-            )),
+            .child(
+                action_button(p, "filter-save", "保存筛选器", true, |s| {
+                    s.save_filter_editor()
+                })
+                // 条件损坏时禁止保存（state 侧同样早退，按钮态双保险）。
+                .disabled(s.filter_editor.broken),
+            ),
     );
 
     modal_root(p, "filter-scrim", |s| s.close_filter_editor(), card)

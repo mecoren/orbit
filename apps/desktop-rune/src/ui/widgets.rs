@@ -453,9 +453,10 @@ pub fn v_divider(p: &Palette) -> El {
     el().size(1.0, 20.0).mx(SPACE_SM).fill(p.stroke)
 }
 
-/// 复选框：20×20、圆角 4、2px 描边；完成态实底 + 白勾。
+/// 复选框（Argus `checkbox_box`）：17×17、圆角 4、1px 描边；
+/// 选中 = 强调色实底 + 12px `on_accent` 勾；未选 = 透明底 + ring（默认 muted）。
 ///
-/// `ring` 默认取 `accent`，逾期行传 `danger`。
+/// `ring` 逾期行传 `danger`；悬停描边转强调色（无点击缩放）。
 pub fn checkbox<S: 'static>(
     p: &Palette,
     key: impl Into<String>,
@@ -464,25 +465,24 @@ pub fn checkbox<S: 'static>(
     ring: Option<Color>,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let ring = ring.unwrap_or(p.accent);
+    let ring = ring.unwrap_or(p.muted);
     let mut r = el()
         .key(key.into())
         .role("checkbox")
         .label(name)
         .checked(checked)
         .focusable(true)
-        .size(20.0, 20.0)
+        .size(17.0, 17.0)
         .radius(RADIUS)
         .center()
-        .border(2.0, if checked { p.muted } else { ring })
+        .border(1.0, if checked { p.accent } else { ring })
         .on_press(on_press);
     if checked {
         r = r
-            .fill(p.muted)
-            .child(icon(&icons::CHECK, 13.0).color(p.background));
+            .fill(p.accent)
+            .child(icon(&icons::CHECK, 12.0).color(p.on_accent));
     } else {
-        // Argus：未勾选是 card 面 + 优先级描边，悬停描边转强调色（无点击缩放）。
-        r = r.fill(p.card()).hover_border(p.accent);
+        r = r.hover_border(p.accent);
     }
     r
 }
@@ -506,7 +506,7 @@ pub fn action_button<S: 'static>(
     } else {
         (p.control, p.ink, p.control_hover, p.press)
     };
-    let mut button = el()
+    let button = el()
         .key(key.into())
         .role("button")
         .label(label)
@@ -517,13 +517,13 @@ pub fn action_button<S: 'static>(
         .center()
         .radius(RADIUS)
         .fill(bg)
+        // 次钮四边各 1px stroke（Argus `.btn`）。`border_sides` 会整体替换边框，
+        // 曾把上/左/右三边清零只剩一条 control_edge（2026-12-14 审计定位）。
+        // 底缘 control_edge 需额外 1px 内嵌线，当前无相对定位原语，登记待补。
         .border(1.0, if primary { NONE } else { p.stroke })
         .hover(hover)
         .press(press)
         .on_press(on_press);
-    if !primary {
-        button = button.border_sides([0.0, 0.0, 1.0, 0.0], p.control_edge);
-    }
     button.child(
         text(label)
             .font(crate::theme::style(crate::theme::TEXT_UI))

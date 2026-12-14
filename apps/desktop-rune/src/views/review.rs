@@ -169,6 +169,14 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
                 ));
             }
         }
+        // 逐条跳过：不改任务，只移出本轮（Tauri 周回顾「跳过」）。
+        line = line.child(action(
+            p,
+            format!("weekly-skip-{task_id}"),
+            "跳过",
+            false,
+            move |s| s.weekly_review_skip(task_id),
+        ));
         list = list.child(line);
     }
     let remaining = current.len();
@@ -180,6 +188,13 @@ pub fn weekly_review_modal(s: &State, p: &Palette) -> El {
             "全部顺延今天",
             false,
             |s| s.weekly_review_bulk(0),
+        ));
+        footer = footer.child(action(
+            p,
+            "weekly-bulk-tomorrow",
+            "全部顺延明天",
+            false,
+            |s| s.weekly_review_bulk(1),
         ));
     }
     footer = footer

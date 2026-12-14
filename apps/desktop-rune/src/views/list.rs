@@ -23,6 +23,27 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .grow(1.0)
         .h_full()
         .child(card_header(s, p, kit));
+    // 命中单次装载上限（50k）：明确告知列表不完整，收窄范围后自动消失。
+    if s.snapshot.as_ref().is_some_and(|snap| snap.tasks_truncated) {
+        card = card.child(
+            row()
+                .key("todo-truncated")
+                .w_full()
+                .min_h(26.0)
+                .px(SPACE_LG)
+                .py(SPACE_XS)
+                .gap(SPACE_SM)
+                .center_y()
+                .fill(theme::mix(p.warn, p.background, 0.9))
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                .child(icon(&icons::TRIANGLE_ALERT, 14.0).color(p.warn))
+                .child(
+                    text("任务数超过单次加载上限 50,000 条，当前列表不完整——请用搜索、项目或快捷视图收窄范围")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.warn),
+                ),
+        );
+    }
     if let Some(chips) = quick_add_chips(s, p) {
         card = card.child(chips);
     }

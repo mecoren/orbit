@@ -302,7 +302,9 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         .key(format!("table-row-{id}"))
         .w_full()
         .h(ROW_HEIGHT)
-        .px(SPACE_LG)
+        // 与表头共用 ROW_INSET=4（Argus `delegate.rs`）；行用 12 会让除首列外
+        // 每列右移 8px，表头与数据列不共线（2026-12-14 审计定位）。
+        .px(SPACE_XS)
         .center_y()
         .fill(if s.multi.contains(&id) || selected {
             widgets::selection_fill(p)

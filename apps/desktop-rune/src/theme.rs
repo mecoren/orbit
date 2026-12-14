@@ -62,6 +62,17 @@ pub fn over(base: Color, top: Color) -> Color {
     }
 }
 
+/// Argus `remainder(under, over)`：在 `under` 之上再叠一层、合成 `over` 的余量色。
+/// 两者同色不同强度（描边都是白/黑）；`control_edge` 由此保持 alpha≈0.05，
+/// 而不是用 `over` 合成出不透明的纯白/纯黑细线。
+pub fn remainder(under: Color, over: Color) -> Color {
+    let a = 1.0 - (1.0 - over.a.clamp(0.0, 1.0)) / (1.0 - under.a.clamp(0.0, 0.999));
+    Color {
+        a: a.clamp(0.0, 1.0),
+        ..over
+    }
+}
+
 // ── 字体 ─────────────────────────────────────────────────────────────────────
 
 /// Windows 正文字体族（含中文回退），与 GPUI 壳同口径。
@@ -176,6 +187,8 @@ pub const TEXT_CAPTION_MEDIUM: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_MEDI
 pub const TEXT_MICRO: TextStyle = TextStyle::new(FONT_CAPTION, WEIGHT_NORMAL).lh(14.0);
 pub const TEXT_TITLE: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
 pub const TEXT_20_SEMIBOLD: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
+/// 对话框标题（Argus `.dialog-title`：20px / 500 / 行高 1.4）。
+pub const TEXT_20_MEDIUM: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_MEDIUM).lh(28.0);
 pub const TEXT_MD_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(19.6);
 pub const TEXT_DETAIL_TITLE: TextStyle = TextStyle::new(FONT_LG, WEIGHT_SEMIBOLD).lh(19.0);
 pub const TEXT_METRIC: TextStyle = TextStyle::new(FONT_METRIC, WEIGHT_SEMIBOLD).lh(38.0);
@@ -233,7 +246,7 @@ impl Palette {
                 flyout: over(rgb(0x202020), rgba(0x282930, 0.92)),
                 stroke: rgba(0xffffff, 0.07),
                 stroke_strong: rgba(0xffffff, 0.12),
-                control_edge: over(rgba(0xffffff, 0.12), rgba(0xffffff, 0.07)),
+                control_edge: remainder(rgba(0xffffff, 0.07), rgba(0xffffff, 0.12)),
                 control: rgba(0xffffff, 0.06),
                 control_hover: rgba(0xffffff, 0.085),
                 control_checked: rgba(0xffffff, 0.12),
@@ -265,7 +278,7 @@ impl Palette {
                 flyout: over(rgb(0xf3f3f3), rgba(0xfafafc, 0.9)),
                 stroke: rgba(0x000000, 0.075),
                 stroke_strong: rgba(0x000000, 0.14),
-                control_edge: over(rgba(0x000000, 0.14), rgba(0x000000, 0.075)),
+                control_edge: remainder(rgba(0x000000, 0.075), rgba(0x000000, 0.14)),
                 control: rgba(0xffffff, 0.72),
                 control_hover: rgba(0xfafafa, 0.55),
                 control_checked: rgb(0xffffff),

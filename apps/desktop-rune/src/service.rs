@@ -1635,6 +1635,15 @@ pub async fn purge_all(pool: &SqlitePool) -> Result<u64, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 立即清理过期墓碑（与守护 tick 同入口：永久档跳过、未同步墓碑 guarded 保留）。
+pub async fn purge_expired(
+    pool: &SqlitePool,
+) -> Result<orbit_core::api::trash_api::PurgeStats, String> {
+    orbit_core::api::trash_api::maybe_purge_expired(pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 // ═════════════════════ 同步 / 备份 / 安全 / 诊断（设置页数据面） ═════════════════════
 
 static SYNC_CRYPTO: std::sync::Mutex<
@@ -1841,6 +1850,19 @@ pub fn sync_crypto_unlock(data_dir: &Path, password: &str) -> Result<(), String>
         .map_err(|error| format!("[sync_crypto] {error}"))?;
     crate::keystore::cache_sync_password(password);
     Ok(())
+}
+
+/// 锁定同步加密：清内存 Data Key（钥匙串缓存保留，下次可静默恢复）。
+pub fn sync_crypto_lock(data_dir: &Path) {
+    sync_crypto(data_dir).lock();
+    if let Some(engine) = SYNC_ENGINE.get() {
+        engine.clear_sync_password();
+    }
+}
+
+/// 忘记本机同步密码缓存：删除钥匙串条目，下次需手动输入。
+pub fn sync_crypto_forget_session() {
+    crate::keystore::clear_cached_sync_password();
 }
 
 /// 启动静默恢复同步会话：已设密码但内存未解锁时用钥匙串缓存解锁。
