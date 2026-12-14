@@ -64,6 +64,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.TimePresetRow
 import cn.wait.orbit.cmp.ui.components.hexColor
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.time.Clock
 
@@ -85,6 +86,7 @@ class QuickAddDraft(defaults: QuickAddDefaults) {
     var durationMinutes by mutableStateOf<Int?>(null)
     var percentDone by mutableStateOf(0)
     var priority by mutableStateOf(0)
+    var status by mutableStateOf(cn.wait.orbit.cmp.data.model.TaskStatus.PENDING)
     var projectId by mutableStateOf(defaults.projectId)
     var labelIds by mutableStateOf(emptyList<Long>())
     var reminderAt by mutableStateOf<Long?>(null)
@@ -513,6 +515,27 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
             OrbitInfoRow(OrbitIconName.flag, "优先级", if (form.priority == 0) "无" else "P${form.priority} ${cn.wait.orbit.cmp.data.Priority.label(form.priority)}", onClick = {
                 showPriorityPicker(overlay, form.priority) { form.priority = it; openFullForm(state, overlay, form) }
             })
+            OrbitInfoRow(
+                OrbitIconName.checkCircle2,
+                "状态",
+                cn.wait.orbit.cmp.data.model.statusLabel(form.status),
+                onClick = {
+                    val statuses = listOf(
+                        cn.wait.orbit.cmp.data.model.TaskStatus.PENDING,
+                        cn.wait.orbit.cmp.data.model.TaskStatus.DOING,
+                        cn.wait.orbit.cmp.data.model.TaskStatus.DONE,
+                    )
+                    showSelectSheet(
+                        overlay,
+                        "状态",
+                        statuses.map { cn.wait.orbit.cmp.data.model.statusLabel(it) },
+                        statuses.indexOf(form.status).coerceAtLeast(0),
+                    ) { index ->
+                        form.status = statuses[index]
+                        openFullForm(state, overlay, form)
+                    }
+                },
+            )
             OrbitInfoRow(OrbitIconName.calendar, "开始日期", form.startDate?.let { cn.wait.orbit.cmp.core.time.dateFromEpochDay(it).monthDayText() }, onClick = {
                 showDatePicker(overlay, form.startDate, null) { day, _ ->
                     form.startDate = day; openFullForm(state, overlay, form)
@@ -538,6 +561,12 @@ private fun openFullForm(state: OrbitAppState, overlay: OrbitOverlayState, form:
                 listOf(null to "无", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h").forEach { (minutes, label) ->
                     OrbitChip(label, form.durationMinutes == minutes, onClick = { form.durationMinutes = minutes })
                 }
+                OrbitChip("自定义…", form.durationMinutes != null && form.durationMinutes !in listOf(15, 30, 60, 120), onClick = {
+                    showDurationPicker(overlay, form.durationMinutes ?: 45) { minutes ->
+                        form.durationMinutes = minutes
+                        openFullForm(state, overlay, form)
+                    }
+                })
             }
             Spacer(Modifier.height(8.dp))
             Text("进度", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -626,5 +655,32 @@ fun showTemplatesForQuickAdd(state: OrbitAppState, overlay: OrbitOverlayState) {
     showTemplatePicker(state, overlay) { template ->
         state.undoable("已从模板创建任务") { state.repo.applyTemplate(template.id) }
         overlay.dismiss()
+    }
+}
+
+/** 自定义预计时长（1..480 分钟），确认后回填完整表单。 */
+fun showDurationPicker(
+    overlay: OrbitOverlayState,
+    current: Int,
+    onPick: (Int) -> Unit,
+) {
+    overlay.show {
+        var minutes by remember { mutableStateOf(current.coerceIn(1, 480)) }
+        OrbitSheet(title = "预计时长", onDismiss = overlay::dismiss) {
+            NumberPicker(
+                value = minutes,
+                onValueChange = { minutes = it },
+                range = 1..480,
+                label = { if (it % 60 == 0) "${it / 60} 小时" else "$it 分钟" },
+                visibleItemCount = 3,
+                itemHeight = 40.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitPrimaryButton("确定", onClick = { onPick(minutes); overlay.dismiss() }, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }

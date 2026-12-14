@@ -466,6 +466,7 @@ data class TaskDraft(
     val description: String? = null,
     val projectId: Long? = null,
     val priority: Int = 0,
+    val status: TaskStatus = TaskStatus.PENDING,
     val dueDate: Int? = null,
     val dueTime: Int? = null,
     val startDate: Int? = null,

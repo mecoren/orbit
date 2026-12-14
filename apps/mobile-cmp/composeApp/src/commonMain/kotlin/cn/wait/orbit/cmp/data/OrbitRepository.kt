@@ -434,6 +434,8 @@ class OrbitRepository(
             description = draft.description?.takeIf { it.isNotBlank() },
             projectId = draft.projectId,
             priority = draft.priority.coerceIn(0, 5),
+            status = draft.status,
+            doneAt = if (draft.status == TaskStatus.DONE) today else null,
             dueDate = draft.dueDate,
             dueTime = draft.dueTime,
             startDate = draft.startDate,
