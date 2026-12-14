@@ -93,3 +93,6 @@ apps/desktop-rune/target-check/
 # 例外：vendored cc-rs 的源码模块目录名恰为 target/（不是构建目录）。
 !apps/desktop-rune/vendor/cc/src/target/
 !apps/desktop-rune/vendor/cc/src/target/**
+
+# 本机构建绕开 cargo package-cache 全局锁的临时 CARGO_HOME（junctions，不入库）
+.cargo-local/
