@@ -112,6 +112,8 @@ jobs:
           ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 --console=plain
       - name: Link iOS release framework
         run: ./gradlew :composeApp:linkReleaseFrameworkIosSimulatorArm64 --console=plain
+      - name: Link iOS device framework（真机 arm64 编译验证）
+        run: ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --console=plain
       - name: iOS shell files present
         run: |
           test -f iosApp/iosApp/iOSApp.swift

@@ -44,6 +44,10 @@ jobs:
         run: node apps/mobile-cmp/scripts/sync-version.mjs --check
       - name: Feature parity check
         run: node apps/mobile-cmp/scripts/parity-check.mjs
+      - name: UI token audit
+        run: node apps/mobile-cmp/scripts/style-check.mjs
+      - name: Release log check（CHANGELOG + core 版本日志同源）
+        run: node apps/mobile-cmp/scripts/release-log-check.mjs
 
   test:
     needs: verify-version
@@ -67,6 +71,37 @@ jobs:
           ./gradlew :composeApp:desktopTest --console=plain
       - name: Debug + Release compile（R8/元数据校验）
         run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease --console=plain
+
+  ios:
+    needs: [verify-version, test]
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Link iOS frameworks（模拟器 + 真机）
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:linkReleaseFrameworkIosSimulatorArm64 :composeApp:linkReleaseFrameworkIosArm64 --console=plain
+      - name: iOS shell files present
+        run: |
+          test -f iosApp/iosApp/iOSApp.swift
+          test -f iosApp/iosApp/Info.plist
+          echo "IOS_RELEASE_FRAMEWORK_OK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-cmp-release-ios
+          path: |
+            apps/mobile-cmp/composeApp/build/bin/iosSimulatorArm64/releaseFramework/**
+            apps/mobile-cmp/composeApp/build/bin/iosArm64/releaseFramework/**
+          if-no-files-found: error
 
   android:
     needs: [verify-version, test]
@@ -117,17 +152,27 @@ jobs:
         run: |
           APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -1)
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
-      - name: SHA256SUMS
+      - name: 产物版本化命名
+        run: |
+          VERSION="${{ needs.verify-version.outputs.version }}"
+          cd androidApp/build/outputs
+          cp apk/release/*.apk "Orbit-CMP_${VERSION}.apk"
+          cp bundle/release/*.aab "Orbit-CMP_${VERSION}.aab"
+      - name: SHA256SUMS（独立文件名，避免与主 Release 合并校验和互相覆盖）
         run: |
           cd androidApp/build/outputs
-          sha256sum apk/release/*.apk bundle/release/*.aab > SHA256SUMS
+          sha256sum "Orbit-CMP_${VERSION}.apk" "Orbit-CMP_${VERSION}.aab" > SHA256SUMS.cmp-android
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-release-android
           path: |
             apps/mobile-cmp/androidApp/build/outputs/bundle/release/*.aab
             apps/mobile-cmp/androidApp/build/outputs/apk/release/*.apk
-            apps/mobile-cmp/androidApp/build/outputs/SHA256SUMS
+            apps/mobile-cmp/androidApp/build/outputs/Orbit-CMP_*.apk
+            apps/mobile-cmp/androidApp/build/outputs/Orbit-CMP_*.aab
+            apps/mobile-cmp/androidApp/build/outputs/SHA256SUMS.cmp-android
           if-no-files-found: error
 
   desktop:
@@ -149,20 +194,65 @@ jobs:
         run: |
           chcp 65001 >nul
           .\gradlew.bat :desktopApp:packageMsi --console=plain
-      - name: SHA256SUMS
+      - name: 产物版本化命名 + SHA256SUMS
         shell: bash
         working-directory: apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi
-        run: sha256sum *.msi > SHA256SUMS
+        run: |
+          VERSION="${{ needs.verify-version.outputs.version }}"
+          cp *.msi "Orbit-CMP_${VERSION}_x64.msi"
+          sha256sum "Orbit-CMP_${VERSION}_x64.msi" > SHA256SUMS.cmp-desktop
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-cmp-release-desktop
           path: |
             apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/*.msi
-            apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/SHA256SUMS
+            apps/mobile-cmp/desktopApp/build/compose/binaries/main/msi/SHA256SUMS.cmp-desktop
+          if-no-files-found: error
+
+  desktop-unix:
+    needs: [verify-version, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            task: packageDmg
+            glob: dmg/*.dmg
+          - os: ubuntu-latest
+            task: packageDeb
+            glob: deb/*.deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build ${{ matrix.task }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :desktopApp:${{ matrix.task }} --console=plain
+      - name: 产物版本化命名 + SHA256SUMS
+        run: |
+          VERSION="${{ needs.verify-version.outputs.version }}"
+          mkdir -p dist-unix
+          for f in desktopApp/build/compose/binaries/main/${{ matrix.glob }}; do
+            cp "$f" "dist-unix/Orbit-CMP_${VERSION}_$(basename "$f")"
+          done
+          cd dist-unix && sha256sum * > SHA256SUMS.cmp-unix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-cmp-release-desktop-unix-${{ matrix.os }}
+          path: apps/mobile-cmp/dist-unix/**
           if-no-files-found: error
 
   publish:
-    needs: [verify-version, android, desktop]
+    needs: [verify-version, ios, android, desktop, desktop-unix]
     if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
