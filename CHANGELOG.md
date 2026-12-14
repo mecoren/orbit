@@ -66,6 +66,10 @@
 - **发版**：`nsh.json` 更新源从 Tauri `latest.json` 改为 NSH 独立
   `latest-nsh.json`；parity 流程门禁新增更新源与签名门禁断言。签名密钥
   `NSH_UPDATER_SECRET`/`publicKey` 仍是待补边界（见 docs/21 §12.4）。
+- **验证**：`cargo check --all-targets` 28m58s、`nsh check` 27m17s（缓存 2.8s）、
+  `NSH_PARITY_OK`、`NSH_VERSION_OK`/`VERSION_SYNC_OK` 均退出码 0；无头用例与打包冒烟
+  因 `nsh test` 在独立 target 重编 vendored OpenSSL、本机 CPU 被他项目占满未在本轮完成，
+  21 个用例待安静窗口复跑（不是用例失败）。
 
 ### CMP 第六轮：对比整改（安全/更新/S3 历史/门禁/契约，2026-12-14）
 

@@ -427,8 +427,8 @@ Mica、macOS/Linux 打包与安装器签名、`NSH_UPDATER_SECRET` 与 `publicKe
 | nsh 类型检查 | `nsh check .`（PowerShell 干净 PATH + vcvars INCLUDE/LIB + `.cargo-local`） | `✓ checked orbit-native (18m 28s)` / `✓ built the Rust crates nsh-miuix, orbit-native (27m 17s)`；缓存二次运行 2.4s/2.8s，退出码 0；`.nsh/types/{nsh-miuix,orbit-native}.d.ts` 已生成 |
 | 对齐门禁 | `node perf-metrics/nsh-parity.mjs` | 功能共 116 项、Tauri 独有 45（白名单 47）、NSH 独有 8；流程 14 项 ok；`NSH_PARITY_OK` |
 | 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check`；`node scripts/bump-version.mjs --check` | `NSH_VERSION_OK 0.1.4`；`VERSION_SYNC_OK: 0.1.4` |
-| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | 见下方追加行 |
-| 打包冒烟 | `node apps/desktop-nsh/scripts/package-windows.mjs` + `smoke-packaged.mjs` | 受本机 package-cache/CPU 长时间占用未在本轮完成；接线与脚本保持可用 |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` | **未完成**：`nsh test` 在 `target/debug` 重新编译 vendored OpenSSL（55/1100 个对象后因本机他项目占满 CPU 主动停止）；不是用例失败，21 个用例（17 旧 + 4 新）待下一轮安静窗口复跑 |
+| 打包冒烟 | `node apps/desktop-nsh/scripts/package-windows.mjs` + `smoke-packaged.mjs` | **未完成**：同上受 package-cache/CPU 长时间占用；接线与脚本保持可用 |
 
 环境事实：本机其它项目长期占用 cargo package-cache 锁与 CPU，`nsh` 的 describe/test
 profile 在独立 target 下重新编译 vendored OpenSSL（本轮实测单次约 20 分钟，OpenSSL
