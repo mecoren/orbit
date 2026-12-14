@@ -4787,15 +4787,6 @@ fn format_weekday(label: &str) -> String {
     label.to_string()
 }
 
-/// 本地某天的整点（快速添加弹层用；`day_offset` 相对今天）。
-fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
-    let date = (Local::now() + chrono::Duration::days(day_offset)).date_naive();
-    date.and_hms_opt(hour, minute, 0)
-        .and_then(|naive| Local.from_local_datetime(&naive).single())
-        .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|| Local::now().timestamp_millis() + 3_600_000)
-}
-
 fn month_start(ms: i64) -> i64 {
     let dt = Local
         .timestamp_millis_opt(ms)

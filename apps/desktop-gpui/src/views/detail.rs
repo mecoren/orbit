@@ -333,43 +333,6 @@ fn repeat_summary(task: &TodoTask) -> Option<String> {
     }))
 }
 
-/// 快捷日期档（「自定义…」打开完整日期时间选择器）。
-///
-/// 与 Tauri `quick-dates` 同源：今天/明天/下周 18:00，另补「今晚」与
-/// 「一小时后」两档相对时刻；今晚已过 20:00 时不再提供（避免设成过去）。
-fn quick_dates() -> Vec<(String, Option<i64>)> {
-    use chrono::Timelike as _;
-    let now = chrono::Local::now();
-    let mut items = vec![
-        ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
-        ("明天 18:00".to_string(), Some(time_at(1, 18, 0))),
-        ("下周 18:00".to_string(), Some(time_at(7, 18, 0))),
-    ];
-    if now.hour() < 20 {
-        items.push(("今晚 20:00".to_string(), Some(time_at(0, 20, 0))));
-    }
-    items.push((
-        "一小时后".to_string(),
-        Some(now.timestamp_millis() + 3_600_000),
-    ));
-    items.push(("清除".to_string(), None));
-    items
-}
-
-/// 本地日期 + 时刻 -> 毫秒时间戳（越界回落 today_zero 偏移）。
-fn time_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
-    use chrono::TimeZone as _;
-    let date = chrono::Local::now().date_naive() + chrono::Duration::days(day_offset);
-    let Some(naive) = date.and_hms_opt(hour, minute, 0) else {
-        return logic::today_zero() + day_offset * 86_400_000;
-    };
-    chrono::Local
-        .from_local_datetime(&naive)
-        .single()
-        .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|| naive.and_utc().timestamp_millis())
-}
-
 fn status_label(status: &str) -> &'static str {
     match status {
         "pending" => "待办",
@@ -3219,22 +3182,30 @@ impl DetailDrawer {
                 .unwrap_or_else(|| "未设置".to_string()),
             if due.is_some() { p.ink } else { p.muted },
             move |entity, mut menu| {
-                for (label, value) in quick_dates() {
+                // Tauri `kind="datetime"`：一小时后 / 今晚 22:00 / 明天 09:00 / 下周一 09:00。
+                let now = chrono::Local::now().timestamp_millis();
+                for option in logic::quick_datetime_options(now) {
                     let entity = entity.clone();
-                    menu = menu.item(OrbitMenuItem::new(label).checked(due == value).on_click(
-                        move |_window, cx| {
-                            entity.update(cx, |this, cx| {
-                                // 清空不可撤销地丢日期：行内二次确认后再写。
-                                if value.is_none() {
-                                    this.clear_date_confirm = Some(true);
-                                    cx.notify();
-                                } else {
-                                    this.set_due_date(value, cx);
-                                }
-                            });
-                        },
-                    ));
+                    let value = option.value;
+                    menu = menu.item(
+                        OrbitMenuItem::new(option.label)
+                            .hint(option.hint)
+                            .checked(due == Some(value))
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.set_due_date(Some(value), cx);
+                                });
+                            }),
+                    );
                 }
+                let clear_entity = entity.clone();
+                menu = menu.item(OrbitMenuItem::new("清除").on_click(move |_window, cx| {
+                    clear_entity.update(cx, |this, cx| {
+                        // 清空不可撤销地丢日期：行内二次确认后再写。
+                        this.clear_date_confirm = Some(true);
+                        cx.notify();
+                    });
+                }));
                 let entity = entity.clone();
                 menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
                     entity.update(cx, |this, cx| this.open_date_picker(true, cx));
@@ -3265,21 +3236,29 @@ impl DetailDrawer {
                 .unwrap_or_else(|| "未设置".to_string()),
             if start.is_some() { p.ink } else { p.muted },
             move |entity, mut menu| {
-                for (label, value) in quick_dates() {
+                // Tauri `kind="date"`：日期级字段落本地零点（今天/明天/下周一）。
+                let now = chrono::Local::now().timestamp_millis();
+                for option in logic::quick_date_options(now) {
                     let entity = entity.clone();
-                    menu = menu.item(OrbitMenuItem::new(label).checked(start == value).on_click(
-                        move |_window, cx| {
-                            entity.update(cx, |this, cx| {
-                                if value.is_none() {
-                                    this.clear_date_confirm = Some(false);
-                                    cx.notify();
-                                } else {
-                                    this.set_start_date(value, cx);
-                                }
-                            });
-                        },
-                    ));
+                    let value = option.value;
+                    menu = menu.item(
+                        OrbitMenuItem::new(option.label)
+                            .hint(option.hint)
+                            .checked(start == Some(value))
+                            .on_click(move |_window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.set_start_date(Some(value), cx);
+                                });
+                            }),
+                    );
                 }
+                let clear_entity = entity.clone();
+                menu = menu.item(OrbitMenuItem::new("清除").on_click(move |_window, cx| {
+                    clear_entity.update(cx, |this, cx| {
+                        this.clear_date_confirm = Some(false);
+                        cx.notify();
+                    });
+                }));
                 let entity = entity.clone();
                 menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
                     entity.update(cx, |this, cx| this.open_date_picker(false, cx));

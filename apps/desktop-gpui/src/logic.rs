@@ -48,6 +48,129 @@ pub fn display_reminder(
     })
 }
 
+/// 快捷日期/时间档（Tauri `quick-dates.ts` 同口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuickDateOption {
+    pub label: String,
+    /// 右列提示：星期短名 / `HH:mm`。
+    pub hint: String,
+    pub value: i64,
+}
+
+const WEEKDAY_SHORT: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+fn local_day_zero(now_ms: i64) -> i64 {
+    let local = Local
+        .timestamp_millis_opt(now_ms)
+        .single()
+        .unwrap_or_else(Local::now);
+    local
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|naive| Local.from_local_datetime(&naive).single())
+        .map(|at| at.timestamp_millis())
+        .unwrap_or(now_ms)
+}
+
+fn local_at(day_zero: i64, hour: u32, minute: u32) -> i64 {
+    let local = Local
+        .timestamp_millis_opt(day_zero)
+        .single()
+        .unwrap_or_else(Local::now);
+    local
+        .date_naive()
+        .and_hms_opt(hour, minute, 0)
+        .and_then(|naive| Local.from_local_datetime(&naive).single())
+        .map(|at| at.timestamp_millis())
+        .unwrap_or(day_zero + i64::from(hour) * 3_600_000 + i64::from(minute) * 60_000)
+}
+
+fn weekday_short(at_ms: i64) -> &'static str {
+    Local
+        .timestamp_millis_opt(at_ms)
+        .single()
+        .map(|at| WEEKDAY_SHORT[at.weekday().num_days_from_monday() as usize])
+        .unwrap_or("")
+}
+
+/// 下周一零点（今天为周一也取下周一，Tauri `nextMonday` 同口径）。
+fn next_monday_zero(now_ms: i64, today_zero: i64) -> i64 {
+    let num = Local
+        .timestamp_millis_opt(now_ms)
+        .single()
+        .map(|at| at.weekday().num_days_from_monday())
+        .unwrap_or(0);
+    let mut delta = (7 - i64::from(num)) % 7;
+    if delta == 0 {
+        delta = 7;
+    }
+    today_zero + delta * DAY_MS
+}
+
+/// 日期级快捷项：今天/明天/下周，**本地零点**（Tauri `buildQuickDateOptions`）。
+///
+/// 开始日期、快速添加日期这类无时刻语义的字段用它；不要写 18:00。
+pub fn quick_date_options(now_ms: i64) -> Vec<QuickDateOption> {
+    let today = local_day_zero(now_ms);
+    let tomorrow = today + DAY_MS;
+    let next_monday = next_monday_zero(now_ms, today);
+    vec![
+        QuickDateOption {
+            label: "今天".into(),
+            hint: weekday_short(today).into(),
+            value: today,
+        },
+        QuickDateOption {
+            label: "明天".into(),
+            hint: weekday_short(tomorrow).into(),
+            value: tomorrow,
+        },
+        QuickDateOption {
+            label: "下周".into(),
+            hint: weekday_short(next_monday).into(),
+            value: next_monday,
+        },
+    ]
+}
+
+/// 日期时间级快捷项：一小时后 / 今天晚些时候 22:00 / 明天 09:00 / 下周
+/// （周一 09:00）；已过 22:00 隐藏「今天晚些时候」（Tauri
+/// `buildQuickDateTimeOptions`）。
+pub fn quick_datetime_options(now_ms: i64) -> Vec<QuickDateOption> {
+    let today = local_day_zero(now_ms);
+    let in1h = now_ms + 3_600_000;
+    let tonight = local_at(today, 22, 0);
+    let tomorrow9 = local_at(today + DAY_MS, 9, 0);
+    let next_monday9 = local_at(next_monday_zero(now_ms, today), 9, 0);
+    let mut options = vec![QuickDateOption {
+        label: "一小时后".into(),
+        hint: Local
+            .timestamp_millis_opt(in1h)
+            .single()
+            .map(|at| at.format("%H:%M").to_string())
+            .unwrap_or_default(),
+        value: in1h,
+    }];
+    if now_ms < tonight {
+        options.push(QuickDateOption {
+            label: "今天晚些时候".into(),
+            hint: "22:00".into(),
+            value: tonight,
+        });
+    }
+    options.push(QuickDateOption {
+        label: "明天".into(),
+        hint: format!("{}, 09:00", weekday_short(tomorrow9)),
+        value: tomorrow9,
+    });
+    options.push(QuickDateOption {
+        label: "下周".into(),
+        hint: format!("{}, 09:00", weekday_short(next_monday9)),
+        value: next_monday9,
+    });
+    options
+}
+
 /// 多选状态筛选：在掩码上翻转一档（0 待处理 / 1 进行中 / 2 已完成）。
 ///
 /// 空掩码 = 不限；多档可并存（Tauri `statusFilters` 数组同口径）。

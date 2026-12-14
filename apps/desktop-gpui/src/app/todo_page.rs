@@ -444,26 +444,32 @@ impl OrbitApp {
         let mut tools = div().flex().items_center().gap(px(2.));
         let entity = cx.entity().downgrade();
 
-        // 日期
+        // 日期（Tauri quick-add `kind="date"`：本地零点，下周=下周一）
         {
-            let options = [
-                ("今天 18:00", Some(local_at(0, 18, 0))),
-                ("明天 18:00", Some(local_at(1, 18, 0))),
-                ("下周", Some(now + 7 * DAY_MS)),
-                ("清除日期", None),
-            ];
-            let mut items: Vec<OrbitMenuItem> = options
+            let mut items: Vec<OrbitMenuItem> = logic::quick_date_options(now)
                 .into_iter()
-                .map(|(label, value)| {
+                .map(|option| {
                     let entity = entity.clone();
-                    OrbitMenuItem::new(label).on_click(move |_window, cx| {
-                        let _ = entity.update(cx, |this, cx| {
-                            this.qa_due = value;
-                            cx.notify();
-                        });
-                    })
+                    let value = option.value;
+                    OrbitMenuItem::new(option.label).hint(option.hint).on_click(
+                        move |_window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.qa_due = Some(value);
+                                cx.notify();
+                            });
+                        },
+                    )
                 })
                 .collect();
+            {
+                let entity = entity.clone();
+                items.push(OrbitMenuItem::new("清除日期").on_click(move |_window, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.qa_due = None;
+                        cx.notify();
+                    });
+                }));
+            }
             let pick_entity = entity.clone();
             items.push(
                 OrbitMenuItem::new("选择日期和时间…").on_click(move |_window, cx| {
@@ -510,26 +516,32 @@ impl OrbitApp {
             ));
         }
 
-        // 提醒
+        // 提醒（Tauri quick-add `kind="datetime"`：1h / 今晚 22:00 / 明天 09:00 / 下周一 09:00）
         {
-            let options = [
-                ("1 小时后", Some(now + 3_600_000)),
-                ("今晚 18:00", Some(local_at(0, 18, 0))),
-                ("明早 09:00", Some(local_at(1, 9, 0))),
-                ("不提醒", None),
-            ];
-            let mut items: Vec<OrbitMenuItem> = options
+            let mut items: Vec<OrbitMenuItem> = logic::quick_datetime_options(now)
                 .into_iter()
-                .map(|(label, value)| {
+                .map(|option| {
                     let entity = entity.clone();
-                    OrbitMenuItem::new(label).on_click(move |_window, cx| {
-                        let _ = entity.update(cx, |this, cx| {
-                            this.qa_reminder = value;
-                            cx.notify();
-                        });
-                    })
+                    let value = option.value;
+                    OrbitMenuItem::new(option.label).hint(option.hint).on_click(
+                        move |_window, cx| {
+                            let _ = entity.update(cx, |this, cx| {
+                                this.qa_reminder = Some(value);
+                                cx.notify();
+                            });
+                        },
+                    )
                 })
                 .collect();
+            {
+                let entity = entity.clone();
+                items.push(OrbitMenuItem::new("不提醒").on_click(move |_window, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.qa_reminder = None;
+                        cx.notify();
+                    });
+                }));
+            }
             let pick_entity = entity.clone();
             items.push(
                 OrbitMenuItem::new("自定义提醒…").on_click(move |_window, cx| {

@@ -2540,3 +2540,74 @@ fn display_reminder_picks_nearest_future_then_earliest_past() {
     );
     assert_eq!(display_reminder(&[], now, false), None);
 }
+
+/// Y32-2：日期级快捷档落本地零点 + 下周一；时间级档用 22:00/09:00。
+#[test]
+fn quick_date_options_split_date_and_datetime_semantics() {
+    use chrono::{Local, TimeZone};
+    use orbit_gpui::logic::{quick_date_options, quick_datetime_options};
+
+    let now = Local
+        .with_ymd_and_hms(2026, 12, 15, 10, 0, 0)
+        .single()
+        .unwrap();
+    let now_ms = now.timestamp_millis();
+    let midnight = |day: u32| {
+        Local
+            .with_ymd_and_hms(2026, 12, day, 0, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis()
+    };
+    let date_options = quick_date_options(now_ms);
+    assert_eq!(date_options.len(), 3);
+    assert_eq!(
+        date_options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["今天", "明天", "下周"]
+    );
+    assert_eq!(date_options[0].hint, "周二");
+    assert_eq!(date_options[1].hint, "周三");
+    assert_eq!(date_options[2].hint, "周一");
+    assert_eq!(date_options[0].value, midnight(15));
+    assert_eq!(date_options[1].value, midnight(16));
+    assert_eq!(
+        date_options[2].value,
+        midnight(21),
+        "下周一零点，不是 +7 天"
+    );
+
+    let time_options = quick_datetime_options(now_ms);
+    assert_eq!(
+        time_options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["一小时后", "今天晚些时候", "明天", "下周"]
+    );
+    assert_eq!(time_options[0].hint, "11:00");
+    assert_eq!(time_options[1].hint, "22:00");
+    assert_eq!(time_options[1].value, {
+        Local
+            .with_ymd_and_hms(2026, 12, 15, 22, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis()
+    });
+    assert_eq!(time_options[2].hint, "周三, 09:00");
+    assert_eq!(time_options[3].hint, "周一, 09:00");
+
+    // 已过 22:00：「今天晚些时候」不再出现，避免选中过去时刻。
+    let late = Local
+        .with_ymd_and_hms(2026, 12, 15, 23, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    assert!(
+        quick_datetime_options(late)
+            .iter()
+            .all(|o| o.label != "今天晚些时候")
+    );
+}

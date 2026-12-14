@@ -81,29 +81,8 @@ fn format_short(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// 本地日期 + 时刻 -> 毫秒时间戳（越界回落 today_zero 偏移）。
-fn time_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
-    use chrono::TimeZone as _;
-    let date = chrono::Local::now().date_naive() + chrono::Duration::days(day_offset);
-    let Some(naive) = date.and_hms_opt(hour, minute, 0) else {
-        return logic::today_zero() + day_offset * 86_400_000;
-    };
-    chrono::Local
-        .from_local_datetime(&naive)
-        .single()
-        .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|| naive.and_utc().timestamp_millis())
-}
-
-/// 本周末（下一个周六，含当天）指定时刻的毫秒时间戳。
-fn weekend_at(hour: u32) -> i64 {
-    use chrono::Datelike as _;
-    let today = chrono::Local::now().date_naive();
-    let offset = (5i64 - today.weekday().num_days_from_monday() as i64 + 7) % 7;
-    time_at(offset, hour, 0)
-}
-
-/// 本地某天的整点（`day_offset` 相对今天；草稿提醒用）。
+/// 本地某天的整点（单测用；`day_offset` 相对今天）。
+#[cfg(test)]
 fn local_at(day_offset: i64, hour: u32, minute: u32) -> i64 {
     use chrono::TimeZone as _;
     let date = (chrono::Local::now() + chrono::Duration::days(day_offset)).date_naive();
@@ -150,16 +129,6 @@ fn relative_reminder_options(due: Option<i64>) -> Vec<(String, i64)> {
         }
     });
     options
-}
-
-/// 截止/开始快捷档（「自定义…」打开完整日期时间选择器）：今天/明天/本周末 18:00 + 清除。
-fn quick_dates() -> Vec<(String, Option<i64>)> {
-    vec![
-        ("今天 18:00".to_string(), Some(time_at(0, 18, 0))),
-        ("明天 18:00".to_string(), Some(time_at(1, 18, 0))),
-        ("本周末 18:00".to_string(), Some(weekend_at(18))),
-        ("清除".to_string(), None),
-    ]
 }
 
 /// 预计时长输入解析：正整数分钟才有效（React `parseDurationMinutes` 简化口径）。
@@ -1166,12 +1135,21 @@ impl CreateDrawer {
         };
 
         let due_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
-            for (label, value) in quick_dates() {
+            // Tauri `kind="datetime"`：一小时后 / 今晚 22:00 / 明天 09:00 / 下周一 09:00。
+            let now = chrono::Local::now().timestamp_millis();
+            for option in logic::quick_datetime_options(now) {
                 let entity = entity.clone();
-                menu = menu.item(OrbitMenuItem::new(label).on_click(move |_window, cx| {
-                    entity.update(cx, |this, cx| this.set_due_date(value, cx));
-                }));
+                let value = option.value;
+                menu = menu.item(OrbitMenuItem::new(option.label).hint(option.hint).on_click(
+                    move |_window, cx| {
+                        entity.update(cx, |this, cx| this.set_due_date(Some(value), cx));
+                    },
+                ));
             }
+            let clear_entity = entity.clone();
+            menu = menu.item(OrbitMenuItem::new("清除").on_click(move |_window, cx| {
+                clear_entity.update(cx, |this, cx| this.set_due_date(None, cx));
+            }));
             let entity = entity.clone();
             menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
                 entity.update(cx, |this, cx| this.open_date_picker(true, cx));
@@ -1202,12 +1180,21 @@ impl CreateDrawer {
         };
 
         let start_menu = move |entity: Entity<CreateDrawer>, mut menu: MenuItems| {
-            for (label, value) in quick_dates() {
+            // Tauri `kind="date"`：日期级字段落本地零点（今天/明天/下周一）。
+            let now = chrono::Local::now().timestamp_millis();
+            for option in logic::quick_date_options(now) {
                 let entity = entity.clone();
-                menu = menu.item(OrbitMenuItem::new(label).on_click(move |_window, cx| {
-                    entity.update(cx, |this, cx| this.set_start_date(value, cx));
-                }));
+                let value = option.value;
+                menu = menu.item(OrbitMenuItem::new(option.label).hint(option.hint).on_click(
+                    move |_window, cx| {
+                        entity.update(cx, |this, cx| this.set_start_date(Some(value), cx));
+                    },
+                ));
             }
+            let clear_entity = entity.clone();
+            menu = menu.item(OrbitMenuItem::new("清除").on_click(move |_window, cx| {
+                clear_entity.update(cx, |this, cx| this.set_start_date(None, cx));
+            }));
             let entity = entity.clone();
             menu = menu.item(OrbitMenuItem::new("自定义…").on_click(move |_window, cx| {
                 entity.update(cx, |this, cx| this.open_date_picker(false, cx));
@@ -1541,17 +1528,17 @@ impl CreateDrawer {
             .into_any_element()
     }
 
-    /// 草稿提醒：截止相对档（有截止时间时）+ 1 小时后 / 今晚 18:00 / 明早 09:00 / 不提醒。
+    /// 草稿提醒：截止相对档（有截止时间时）+ 时间级快捷档（1 小时后 / 今晚
+    /// 22:00 / 明天 09:00 / 下周一 09:00）+ 不提醒（Tauri `kind="datetime"`）。
     fn render_reminder(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let now = chrono::Local::now().timestamp_millis();
         let relative = relative_reminder_options(self.due_date);
         let has_relative = !relative.is_empty();
-        let options = [
-            ("1 小时后", Some(now + 3_600_000)),
-            ("今晚 18:00", Some(local_at(0, 18, 0))),
-            ("明天 09:00", Some(local_at(1, 9, 0))),
-            ("不提醒", None),
-        ];
+        let mut timing: Vec<(String, Option<i64>)> = logic::quick_datetime_options(now)
+            .into_iter()
+            .map(|option| (option.label, Some(option.value)))
+            .collect();
+        timing.push(("不提醒".to_string(), None));
         let text = self
             .reminder_at
             .map(format_short)
@@ -1575,8 +1562,10 @@ impl CreateDrawer {
             if has_relative {
                 menu = menu.item(OrbitMenuItem::separator());
             }
-            for (label, value) in options {
+            for (label, value) in timing.iter() {
                 let entity = entity.clone();
+                let label = label.clone();
+                let value = *value;
                 menu = menu.item(
                     OrbitMenuItem::new(label)
                         .checked(selected == value)
@@ -1858,19 +1847,10 @@ mod tests {
     #[test]
     fn formats_short_datetime() {
         use chrono::TimeZone as _;
-        let ms = time_at(0, 18, 0);
+        let ms = local_at(0, 18, 0);
         let text = format_short(ms);
         assert_eq!(text.len(), 11, "MM-DD HH:mm 应固定 11 字符：{text}");
         let dt = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
-        assert_eq!(dt.format("%H:%M").to_string(), "18:00");
-    }
-
-    #[test]
-    fn weekend_quick_option_lands_on_saturday_evening() {
-        use chrono::{Datelike as _, TimeZone as _};
-        let ms = weekend_at(18);
-        let dt = chrono::Local.timestamp_millis_opt(ms).single().unwrap();
-        assert_eq!(dt.weekday(), chrono::Weekday::Sat);
         assert_eq!(dt.format("%H:%M").to_string(), "18:00");
     }
 
@@ -1885,18 +1865,6 @@ mod tests {
         assert_eq!(options[2].1, due - 30 * 60_000);
         assert_eq!(options[3].1, due - 15 * 60_000);
         assert!(relative_reminder_options(None).is_empty());
-    }
-
-    #[test]
-    fn quick_dates_has_four_entries_with_clear() {
-        let items = quick_dates();
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[0].0, "今天 18:00");
-        assert_eq!(items[1].0, "明天 18:00");
-        assert_eq!(items[2].0, "本周末 18:00");
-        assert_eq!(items[3].0, "清除");
-        assert_eq!(items[3].1, None);
-        assert!(items[..3].iter().all(|(_, value)| value.is_some()));
     }
 
     #[test]
