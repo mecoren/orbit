@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第五轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-14（第八轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -60,6 +60,9 @@
 | UI token/a11y（第六轮） | ✅ | `style-check.mjs`（0 裸 hex / 10 白 / 2 黑 / 0 裸 Duration）；`OrbitA11yTest` 48dp；快速添加焦点回归 |
 | 跨端契约（第六轮） | ✅ | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；`docs/adr/0014` 明确 Rust 桥边界 |
 | 桌面真实会话（第六轮） | ✅ | 真实 Windows 会话截图（今天页）；既有 10 个桌面 UI 测试 |
+| 规划今天（第八轮） | ✅ | core `day_planner_api` 同口径纯函数（四类桶排序/午休挖段/粒度对齐/今日截止硬线/容量超载）；今天与列表 ⋮ 双入口；勾选应用写 `startDate + startTime + myDayDate`、**不改 dueDate**，撤销回写 prev；`DayPlannerTest` 纯函数 12 例 + 仓库 4 例 + `PlanDaySheetTest` UI 链路 1 例 |
+| 排程作息（第八轮） | ✅ | 工作开始/结束、午休开始/结束、排程粒度、无时长兜底、逾期是否纳入七项；`sanitized()` 镜像 core 钳制（越界回落默认、无效午休清零）；只存本机偏好，不参与云同步合并 |
+| 开始时刻（第八轮） | ✅ | `Task.startTime`（当日分钟数）；详情显示「M月d日 HH:mm」；Flutter DTO `start_date` 毫秒 → epochDay + 分钟（零点映射 null），跨端夹具不变 |
 
 ## 二、仍存差距
 
@@ -105,14 +108,27 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 112/112
+./gradlew :composeApp:desktopTest        # 129/129
 ./gradlew :androidApp:assembleDebug      # Debug APK（含小组件/磁贴）
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/parity-check.mjs            # PARITY_OK
+node scripts/style-check.mjs             # 0 裸 hex / 0 裸 Duration
 ```
 
-> 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
-> a11y/token、跨端契约与桌面真实会话；剩余 iOS 平台能力（无 macOS）、弹层容器/玻璃
-> （ADR 0015 有意差异）、ktlint/detekt、Rust 核心（ADR 0014 独立实现边界）。核心日常
-> 工作流与发版链路可完整使用。
+## 六、常态化对齐度校验机制
+
+| 门禁 | 命令 / 位置 | 触发时机 | 判据 |
+| --- | --- | --- | --- |
+| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
+| 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
+| UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 129/129，连跑两遍） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
+| 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
+| 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
+
+> 结论：第八轮补齐 Flutter 端「规划今天 + 排程作息」用户功能面（含开始时刻落库），
+> 并把功能面断言纳入 `parity-check` 常态门禁。剩余边界仍是 iOS 平台能力（无 macOS
+> 宿主）、实时玻璃（ADR 0015 有意差异）、ktlint/detekt（离线无插件缓存）、Rust
+> 核心 FRB（ADR 0014 独立实现边界）；核心日常工作流与发版链路可完整使用。

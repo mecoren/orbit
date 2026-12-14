@@ -50,7 +50,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/UI，86 例）
+# 单测（逻辑/仓库/加密/同步/UI，129 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -70,6 +70,7 @@ apps/mobile-cmp/
 
 - **视图**：今天（逾期/今天/进度线/轻提示撤销）、我的一天、计划内、近 7 天、全部/未完成/已完成/收藏/无日期；**今日上下文条**（今日已达成 + 每日容量超载提示）。
 - **清单 / 列表**：9 个快捷视图、项目树、**看板（状态/优先级/项目分组）**、**表格**、多选批量。
+- **规划今天 / 排程作息**（F3 / ADR 0013）：今天与列表 ⋮ 双入口；本地启发式预览（逾期 → 今日截止 EDF → 优先级 → 我的一天 → 未排期，午休挖段/粒度对齐/今日截止硬线），勾选应用写开始时刻 + 我的一天、**不改截止**，轻提示撤销；作息七项（工作窗/午休/粒度/无时长兜底/逾期开关）存本机。
 - **筛选器**：条件构建器（状态/优先级/项目/标签/截止「N 天内」或绝对区间/创建/完成/收藏/我的一天/提醒/附件）+ 保存/编辑/应用。
 - **周回顾**：三步向导（逾期/无日期/停滞），行内顺延/排期/唤醒/跳过与整组顺延；回顾中心可对项目直接开始回顾。
 - **分诊**：收件箱一次一卡，归项目/定优先级/改日期/清日期/删除/跳过，全部带撤销。
@@ -114,7 +115,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **112/112 通过**（第六轮新增 S3 历史/应用内更新/跨端契约/a11y/焦点回归 7 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
+| 单测 | `:composeApp:desktopTest` **129/129 通过**（第八轮新增规划今天纯函数 12 例 + 仓库 4 例 + 弹层 UI 1 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
@@ -139,7 +141,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 
 > 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
 > a11y/token、跨端契约与桌面真实会话；第七轮把弹层整体迁到 Miuix 原生
-> `OverlayBottomSheet`（ADR 0016）。desktopTest 112/112、Debug/Release APK 与
-> parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、实时玻璃
-> （ADR 0015 有意差异）、ktlint/detekt、Kotlin 本地仓库替代 Rust 核心（ADR 0014 边界），
-> 见 `docs/PARITY.md`。
+> `OverlayBottomSheet`（ADR 0016）；第八轮补齐「规划今天 + 排程作息」用户功能面
+> （开始时刻落库、撤销回写、parity 常驻断言）。desktopTest 129/129、Debug/Release
+> APK 与 parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、实时
+> 玻璃（ADR 0015 有意差异）、ktlint/detekt、Kotlin 本地仓库替代 Rust 核心
+> （ADR 0014 边界），见 `docs/PARITY.md`。
