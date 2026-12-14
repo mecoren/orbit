@@ -146,12 +146,14 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 178/178
-./gradlew :androidApp:assembleDebug      # Debug APK（含小组件/磁贴）
-./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
+./gradlew :composeApp:desktopTest        # 181/181（连跑两遍）
+./gradlew :androidApp:assembleDebug      # Debug APK 17.1MB（含小组件/磁贴）
+./gradlew :androidApp:assembleRelease    # Release APK 3.47MB（未签名；签名走发版密钥）
+./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/parity-check.mjs            # PARITY_OK
-node scripts/style-check.mjs             # 0 裸 hex / 0 裸 Duration
+node scripts/style-check.mjs             # 0 裸 hex/Duration/println/TODO/Material 组件
+node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core 日志同源）
 ```
 
 ## 六、常态化对齐度校验机制
@@ -161,13 +163,13 @@ node scripts/style-check.mjs             # 0 裸 hex / 0 裸 Duration
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 178/178，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 181/181，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第九轮关闭 18 项（数据安全/导入任务/提醒/重复/关联/分组/统计/Markdown/显示偏好等），
-> 新增 43 例单测（共 181 例，连跑两遍全绿）；同时把静态审计扩到全 commonMain、
+> 新增 43 例单测（共 181 例，连跑两遍全绿；干净 worktree 复验）；同时把静态审计扩到全 commonMain、
 > Manifest 恢复动作对齐、发版链补 iOS 与 macOS/Linux 桌面产物。仍存 10 项功能差距
 > （日历月交互/时间轴细节/项目树/模板编辑/同步设置/备份云镜像/节假日管理/回收站档位/
 > 图片管理/完整表单/年视图）与 iOS 平台空实现，已在 §二 逐条登记，未冒充完成。

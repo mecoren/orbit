@@ -50,7 +50,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/导入/UI，178 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，181 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -115,7 +115,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **178/178 通过**（第九轮新增 40 例：数据安全/导入取消/持续提醒/重复引擎/任务关联/分组/统计/Markdown；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 单测 | `:composeApp:desktopTest` **181/181 通过**（第九轮新增 43 例：数据安全/导入取消/持续提醒/重复引擎/任务关联/分组/统计/Markdown；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
 | 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
@@ -144,6 +144,6 @@ node scripts/parity-check.mjs          # 功能面静态对标
 > 导入改后台任务（进度/取消），补齐提醒编辑/持续间隔、完整重复规则、任务关联、
 > 计划内四组、统计双段、Markdown 描述、任意时分、云端备份列表、列表显示偏好等；
 > 同时对齐 Android Manifest 恢复动作、扩展静态审计并把 iOS/多平台桌面产物接入发版链。
-> desktopTest 178/178（连跑两遍）、Debug/Release APK、parity/style/version/release-log 门禁全绿。
+> desktopTest 181/181（连跑两遍）、Debug/Release APK、parity/style/version/release-log 门禁全绿。
 > 剩余为日历月交互、时间轴细节、项目树、模板编辑、同步/备份高级设置、节假日管理、
 > 图片管理、完整表单、年视图与 iOS 平台能力，逐条见 `docs/PARITY.md` §二。
