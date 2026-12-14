@@ -90,6 +90,8 @@
 | 明文导出选项 | ✅ | JSON/CSV 支持包含或排除回收站条目，导出前弹明文风险确认；`ExportOptionsTest` |
 | 回收站永久保留 | ✅ | 保留档 0=永久（TTL 不清理）、设置页「立即清理过期任务」、文案随档位切换；`TrashRetentionTest` 2 例 |
 | 完整表单字段 | ✅ | 状态（待办/进行中/已完成）与自定义时长（1–480 分钟滚轮）随创建落库；`FullFormTest` 2 例 |
+| 项目树交互 | ✅ | 并行会话 `9c2ff14`：折叠、横向改层级、父级候选排除自身与后代（`ProjectTreeTest`） |
+| 年视图 | ✅ | 并行会话 `34648fe`：1901–2100 横向翻年、干支/生肖、春节与农历初一标记 |
 
 ## 二、仍存差距
 
@@ -106,14 +108,12 @@
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 | 日历月交互 | ⛔ | 缺左右滑翻月、长按日期新建、4+N 圆点与点圆点改期（第九轮审计） |
 | 时间轴完整性 | 🟡 | startDate 优先、无时长 30 分钟块、并行泳道、项目色四项未对齐（上表已降级） |
-| 项目树交互 | ⛔ | 缺折叠/拖拽/升降级；父级候选仅取前 5 且未排除后代（成环风险） |
 | 模板编辑 | 🟡 | 只能新建/删除，缺编辑与备注/子任务字段 |
 | 同步设置 | 🟡 | 缺自动同步/间隔/变更即同步/超时/跳过 TLS/断开同步 |
 | 自动备份云端目标 | 🟡 | 只能写本机 `BackupStore`，缺云端副本与双目标开关 |
 | 节假日管理 | 🟡 | 只能更新当前/下一年，缺自动更新开关与任意年份缓存列表 |
 | 回收站手势 | 🟡 | 「永久保留 / 立即清理」已补；行内仍无滑动恢复/彻底删除 |
 | 图片管理 | 🟡 | 快速添加待挂图不能移除/清空，附件删除无确认，Android 无相机入口 |
-| 年视图 | 🟡 | 单列迷你月，缺横向翻年、干支/生肖头与春节/初一标记 |
 
 ## 三、交互与数据
 
@@ -146,7 +146,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 183/183（连跑两遍）
+./gradlew :composeApp:desktopTest        # 187/187（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 17.1MB（含小组件/磁贴）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.47MB（未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
@@ -163,13 +163,13 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 183/183，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 187/187，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第九轮关闭 18 项（数据安全/导入任务/提醒/重复/关联/分组/统计/Markdown/显示偏好等），
-> 新增 45 例单测（共 183 例，连跑两遍全绿；干净 worktree 复验）；同时把静态审计扩到全 commonMain、
-> Manifest 恢复动作对齐、发版链补 iOS 与 macOS/Linux 桌面产物。仍存 9 项功能差距
+> 新增 49 例单测（共 187 例，连跑两遍全绿；干净 worktree 复验）；同时把静态审计扩到全 commonMain、
+> Manifest 恢复动作对齐、发版链补 iOS 与 macOS/Linux 桌面产物。仍存 7 项功能差距
 > （日历月交互/时间轴细节/项目树/模板编辑/同步设置/备份云镜像/节假日管理/回收站档位/
 > 图片管理/年视图）与 iOS 平台空实现，已在 §二 逐条登记，未冒充完成。
