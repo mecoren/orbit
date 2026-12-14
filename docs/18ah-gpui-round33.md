@@ -27,7 +27,7 @@
 | 项 | 结果 |
 | --- | --- |
 | `build_gpui.bat check` | 退出码 0 |
-| `pure_logic` ×2 | **122 passed / 0 failed**（1.18s / 1.09s） |
+| `pure_logic` ×2 | **122 passed / 0 failed**（两遍） |
 | `ui_behavior --features ui-test` | **5 passed / 0 failed** |
 | `clippy --lib -- -D warnings` | 退出码 0 |
 | `cargo fmt --check` | 退出码 0 |
@@ -79,11 +79,27 @@ IME/读屏/托盘真机、CI `gpui-shell-unix` artifact 复核——本机不可
 
 | 批次 | 提交 | 内容 | 验证 |
 | --- | --- | --- | --- |
-| S0 | （本文件） | 基线 + 计划 | 见 §1 |
-| S1 | — | `ui/presence.rs` + 四层接线 | pure_logic +4（126） |
-| S2 | — | 同步密码缓存清除 | 待终验 |
-| S3 | — | 页签间距 | 待终验 |
+| S0 | `b2795952` | 基线 + 计划 | 见 §1 |
+| S1 | `4146fb1f` | `ui/presence.rs` + 四层接线 | check 0；pure_logic **126**（+4）；clippy 0 |
+| S2 | `ccd47830` | 同步密码缓存清除 | check 0（随 S1 校验编译覆盖） |
+| S3 | `501c7fcb` | 页签间距 | check 0 |
 
 ## 5. 终验证据
 
-（终验后回填）
+终验代码 HEAD 为 `501c7fcb`（三个功能提交；本文档提交另计）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0 |
+| `clippy --lib -- -D warnings` | 退出码 0 |
+| `cargo fmt --check` | 退出码 0 |
+| `pure_logic` ×2 | **126 passed / 0 failed** |
+| `ui_behavior --features ui-test` | **5 passed / 0 failed** |
+| `geometry` ×2（新 exe） | OK ×2：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34 |
+| `gpui-parity` | `GPUI_PARITY_OK`（131 项） |
+| `ui-entry-parity` | `UI_ENTRY_PARITY_OK（13 / 5 / 20）` |
+| `parity-report` | `PARITY_REPORT_OK（9/9）` |
+| `audit-unbounded --gate` | 命中 0 处 / 0 组 |
+| release | `build --release --locked` 退出码 0（9m41s）；`target/release/orbit-gpui.exe` **61,315,584 B**，sha256 前 16 `a0460ac42671b0f3` |
+| 截图 | 8/8 ok（2264×1468）：01 列表、04 表格、13 新建抽屉、14 详情、21 同步设置、34 页签菜单、48 确认弹层、64 项目编辑 |
+| 20k 性能（`gpui20k`，3 runs） | 首帧 **339 / 816 / 521ms**；WS 119.6 / 120.2 / 120.3MB；private 115 / 115.8 / 115.6MB；空闲 CPU 0.031 / 0.609 / 0.016s per 5s；滚动 CPU 1.5 / 0.734 / 0.922s。run2/3 与并行会话 cargo 构建（04:04 起）重叠，首帧按低负载 run1 的 **339ms** 看与 round32 的 344/349/474ms 同档、内存同区间 |
