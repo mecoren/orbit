@@ -152,33 +152,53 @@ impl OrbitApp {
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
+                    // 逐条容错：单条失败不中止后续，并精确记录失败 id
+                    // （Tauri `batchUpdate` try/catch 同口径）。
+                    let mut failed: Vec<i64> = Vec::new();
                     for id in ids {
-                        business_api::update_todo_task(&pool, id, &patch)
+                        if business_api::update_todo_task(&pool, id, &patch)
                             .await
-                            .map_err(|error| error.to_string())?;
+                            .is_err()
+                        {
+                            failed.push(id);
+                        }
                     }
-                    Ok::<(), String>(())
+                    failed
                 })
                 .await;
             this.update(cx, |this, cx| {
-                match result.unwrap_or_else(|error| Err(error.to_string())) {
-                    Ok(()) => {
+                match result {
+                    Ok(failed) => {
                         this.selected_ids.clear();
-                        if !previous.is_empty() {
+                        let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
+                            .into_iter()
+                            .filter(|(id, _)| !failed.contains(id))
+                            .collect();
+                        if !patches.is_empty() {
                             this.arm_undo_entry(
                                 UndoKind::BatchRestoreFields {
-                                    patches: previous,
+                                    patches,
                                     label: undo_label,
                                     next_instances: Vec::new(),
                                 },
                                 cx,
                             );
                         }
-                        this.push_toast(
-                            format!("已{label} {count} 条"),
-                            crate::ui::toast::ToastKind::Success,
-                            cx,
-                        );
+                        if failed.is_empty() {
+                            this.push_toast(
+                                format!("已{label} {count} 条"),
+                                crate::ui::toast::ToastKind::Success,
+                                cx,
+                            );
+                        } else {
+                            // 失败行由 reload 收敛回库内真值；成功行已落库。
+                            this.reload(cx);
+                            this.push_toast(
+                                format!("{label}：{count} 条中 {} 条失败", failed.len()),
+                                crate::ui::toast::ToastKind::Error,
+                                cx,
+                            );
+                        }
                         // 批量纯字段写：乐观快照即真值；失败分支才 reload 回滚。
                         cx.notify();
                     }
