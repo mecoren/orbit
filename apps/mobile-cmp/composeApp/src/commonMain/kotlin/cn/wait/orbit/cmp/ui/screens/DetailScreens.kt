@@ -81,6 +81,7 @@ import cn.wait.orbit.cmp.ui.sheets.showDatePicker
 import cn.wait.orbit.cmp.ui.sheets.showLabelPicker
 import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
 import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
+import cn.wait.orbit.cmp.ui.sheets.showRelationPicker
 import cn.wait.orbit.cmp.ui.sheets.showReminderPickerAdvanced
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showRepeatEditor
@@ -488,6 +489,60 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                     true,
                                 ) {
                                     state.repo.deleteReminder(taskId, reminder.id)
+                                }
+                            }, size = 14.dp)
+                        }
+                    }
+                }
+            }
+            item(key = "relations") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("关联", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        OrbitIconButton(OrbitIconName.plus, "添加关联", onClick = {
+                            showRelationPicker(state, overlay, taskId)
+                        }, size = 16.dp)
+                    }
+                    val relations = state.repo.relationsOf(taskId)
+                    if (relations.isEmpty()) {
+                        Text("暂无关联", color = colors.deactivatedText, fontSize = 12.sp)
+                    }
+                    relations.forEach { relation ->
+                        val peer = state.repo.task(relation.otherTaskId)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f).clickable {
+                                    peer?.let {
+                                        overlay.dismiss()
+                                        state.openTask(it.id)
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    (peer?.title ?: "任务 #${relation.otherTaskId}") +
+                                        if (peer?.done == true) "（已完成）" else "",
+                                    color = if (peer?.done == true) colors.deactivatedText else colors.bodyText,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    state.repo.relationTypeLabel(relation.relationType),
+                                    color = colors.secondaryText,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                            OrbitIconButton(OrbitIconName.x, "移除关联", onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "移除关联",
+                                    "将从本任务移除与「${peer?.title ?: "任务 #${relation.otherTaskId}"}」的关联。",
+                                    "移除",
+                                    true,
+                                ) {
+                                    state.repo.deleteRelation(relation.id)
                                 }
                             }, size = 14.dp)
                         }

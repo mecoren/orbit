@@ -27,6 +27,7 @@ import cn.wait.orbit.cmp.data.model.SyncConflict
 import cn.wait.orbit.cmp.data.model.SyncCryptoMeta
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.TaskViewMode
@@ -581,12 +582,25 @@ class OrbitRepository(
     }
 
     fun purgeTask(id: Long) {
-        mutate { d -> d.copy(tasks = d.tasks.filterNot { it.id == id }) }
+        mutate { d ->
+            d.copy(
+                tasks = d.tasks.filterNot { it.id == id },
+                relations = d.relations.filterNot { it.taskId == id || it.otherTaskId == id },
+            )
+        }
     }
 
     fun emptyTrash(): Int {
         val count = trashTasks.size
-        mutate { d -> d.copy(tasks = d.tasks.filterNot { it.inTrash }) }
+        val trashIds = data.tasks.filter { it.inTrash }.map { it.id }.toSet()
+        mutate { d ->
+            d.copy(
+                tasks = d.tasks.filterNot { it.inTrash },
+                relations = d.relations.filterNot {
+                    it.taskId in trashIds || it.otherTaskId in trashIds
+                },
+            )
+        }
         return count
     }
 
@@ -594,7 +608,15 @@ class OrbitRepository(
         val threshold = todayLocal().epochDay() - settings.trashRetentionDays
         val expired = data.tasks.filter { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }
         if (expired.isNotEmpty()) {
-            mutate { d -> d.copy(tasks = d.tasks.filterNot { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold }) }
+            val expiredIds = expired.map { it.id }.toSet()
+            mutate { d ->
+                d.copy(
+                    tasks = d.tasks.filterNot { it.inTrash && (it.deletedAt ?: Int.MAX_VALUE) < threshold },
+                    relations = d.relations.filterNot {
+                        it.taskId in expiredIds || it.otherTaskId in expiredIds
+                    },
+                )
+            }
         }
         return expired.size
     }
@@ -885,6 +907,76 @@ class OrbitRepository(
             })
         }
         ReminderPlatform.cancel(reminderId)
+    }
+
+    // ── 任务关联（单向可见：A→B 只在 A 侧展示，对齐 Flutter 出边查询） ──
+
+    fun relationsOf(taskId: Long): List<TaskRelation> =
+        data.relations.filter { it.taskId == taskId && it.deletedAt == null }
+
+    /** 出边计数（行内徽标用）：按快照身份缓存，列表滚动不重复遍历关系表。 */
+    private var relationCountSnapshot: OrbitData? = null
+    private var relationCounts: Map<Long, Int> = emptyMap()
+
+    fun relationCount(taskId: Long): Int {
+        if (relationCountSnapshot !== data) {
+            relationCounts = data.relations
+                .filter { it.deletedAt == null }
+                .groupingBy { it.taskId }
+                .eachCount()
+            relationCountSnapshot = data
+        }
+        return relationCounts[taskId] ?: 0
+    }
+
+    /** 新建 A→B 关系；拒绝自关联与同向重复（与 Flutter UI 口径一致）。 */
+    fun addRelation(taskId: Long, otherTaskId: Long, relationType: String = "relates_to"): Boolean {
+        if (taskId == otherTaskId) return false
+        if (task(taskId) == null || task(otherTaskId) == null) return false
+        if (data.relations.any {
+                it.taskId == taskId && it.otherTaskId == otherTaskId && it.deletedAt == null
+            }
+        ) {
+            return false
+        }
+        val today = todayLocal().epochDay()
+        var next = data.nextId
+        val id = next++
+        mutate { d ->
+            d.copy(
+                relations = d.relations + TaskRelation(
+                    id = id,
+                    uuid = "relation-$id-${Clock.System.now().toEpochMilliseconds()}",
+                    taskId = taskId,
+                    otherTaskId = otherTaskId,
+                    relationType = relationType,
+                    createdAt = today,
+                    updatedAt = today,
+                ),
+                nextId = next,
+            )
+        }
+        return true
+    }
+
+    /** 删除一条出边（软删墓碑，随同步保留裁决）。 */
+    fun deleteRelation(relationId: Long) {
+        val today = todayLocal().epochDay()
+        mutate { d ->
+            d.copy(relations = d.relations.map {
+                if (it.id == relationId) it.copy(deletedAt = today, updatedAt = today) else it
+            })
+        }
+    }
+
+    /** 关联类型中文标签（详情 chip 用）。 */
+    fun relationTypeLabel(type: String): String = when (type) {
+        "subtask" -> "子任务"
+        "blocks" -> "阻塞"
+        "blocked_by" -> "被阻塞"
+        "duplicates" -> "重复于"
+        "duplicated_by" -> "重复项"
+        else -> "关联"
     }
 
     // ── 项目 ───────────────────────────────────────────────
@@ -1642,12 +1734,24 @@ class OrbitRepository(
             title = { it.title },
             encode = { json.encodeToString(Project.serializer(), it) },
         )
-        val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id }).maxOrNull() ?: 0L
+        val mergedRelations = merge(
+            table = "task_relation",
+            localList = data.relations,
+            remoteList = remote.relations,
+            key = { it.uuid },
+            stamp = { it.updatedAt },
+            deleted = { it.deletedAt != null },
+            title = { "#${it.taskId}→#${it.otherTaskId}" },
+            encode = { json.encodeToString(TaskRelation.serializer(), it) },
+        )
+        val maxId = (mergedTasks.map { it.id } + mergedProjects.map { it.id } +
+            mergedRelations.map { it.id }).maxOrNull() ?: 0L
         data = data.copy(
             tasks = mergedTasks,
             projects = mergedProjects,
             labels = if (remote.labels.isNotEmpty()) remote.labels else data.labels,
             savedFilters = if (remote.savedFilters.isNotEmpty()) remote.savedFilters else data.savedFilters,
+            relations = mergedRelations,
             syncConflicts = (recorded + data.syncConflicts).take(CONFLICT_LIMIT),
             nextId = maxOf(next, maxId + 1),
         )

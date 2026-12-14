@@ -377,6 +377,20 @@ data class SyncConflict(
     val resolvedAt: Long? = null,
 )
 
+/** 任务关联（独立边表，对齐 Flutter todo_task_relations）：A→B 只在 A 侧展示。 */
+@Serializable
+data class TaskRelation(
+    val id: Long,
+    val uuid: String,
+    val taskId: Long,
+    val otherTaskId: Long,
+    /** relates_to / blocks / blocked_by / duplicates / duplicated_by。 */
+    val relationType: String = "relates_to",
+    val createdAt: Int,
+    val updatedAt: Int,
+    val deletedAt: Int? = null,
+)
+
 @Serializable
 data class OrbitData(
     val tasks: List<Task> = emptyList(),
@@ -388,6 +402,7 @@ data class OrbitData(
     val holidays: List<HolidayEntry> = emptyList(),
     val notificationLog: List<NotificationLogEntry> = emptyList(),
     val syncConflicts: List<SyncConflict> = emptyList(),
+    val relations: List<TaskRelation> = emptyList(),
     val nextId: Long = 1L,
 )
 

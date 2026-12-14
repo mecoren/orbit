@@ -502,6 +502,7 @@ fun TaskRow(
                 if (task.repeatMode > 0 || task.repeatDays > 0 || task.repeatWeekdays != 0) {
                     add(cn.wait.orbit.cmp.data.repeatLabel(task) to colors.secondaryText)
                 }
+                if (repo.relationCount(task.id) > 0) add("关联" to colors.secondaryText)
             }
             if (meta.isNotEmpty() || task.favorite || task.myDayDate != null) {
                 Row(
