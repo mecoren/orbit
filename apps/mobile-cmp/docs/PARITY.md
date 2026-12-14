@@ -63,6 +63,7 @@
 | 规划今天（第八轮） | ✅ | core `day_planner_api` 同口径纯函数（四类桶排序/午休挖段/粒度对齐/今日截止硬线/容量超载）；今天与列表 ⋮ 双入口；勾选应用写 `startDate + startTime + myDayDate`、**不改 dueDate**，撤销回写 prev；`DayPlannerTest` 纯函数 12 例 + 仓库 4 例 + `PlanDaySheetTest` UI 链路 1 例 |
 | 排程作息（第八轮） | ✅ | 工作开始/结束、午休开始/结束、排程粒度、无时长兜底、逾期是否纳入七项；`sanitized()` 镜像 core 钳制（越界回落默认、无效午休清零）；只存本机偏好，不参与云同步合并 |
 | 开始时刻（第八轮） | ✅ | `Task.startTime`（当日分钟数）；详情显示「M月d日 HH:mm」；Flutter DTO `start_date` 毫秒 → epochDay + 分钟（零点映射 null），跨端夹具不变 |
+| 导入预设（第八轮补充） | ✅ | Orbit/Todoist/TickTick/ICS 四档映射（对齐 core `csv_import_api` + `ics_import_api`）；CSV 引号/BOM/CRLF 与 ICS 续行/TEXT 转义解析；预览统计 + 跳过行原因；执行按标题自动建项目/标签；ICS 导出优先级 5→1、DTSTART/CATEGORIES 修正后可往返；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例（预览→确认落库） |
 
 ## 二、仍存差距
 
@@ -75,6 +76,7 @@
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
 | ktlint / detekt 静态分析 | 🟡 | `style-check.mjs` + `OrbitA11yTest` 已接入；ktlint/detekt 仍未接（离线无插件缓存） |
+| 导入进度 / 取消 | 🟡 | CMP 在 20MB/200k 行上限内同步解析并一次性落库；Flutter 另有后台 job 进度轮询与取消（体验差异，功能结果一致） |
 | 附件云端分片 / 孤儿 GC | ✅ 不适用 | 架构差异：附件随整份加密 JSON 同步，无独立对象/分片/孤儿概念（单文件 ≤5MB） |
 
 ## 三、交互与数据
@@ -108,7 +110,7 @@
 
 ```bash
 cd apps/mobile-cmp
-./gradlew :composeApp:desktopTest        # 129/129
+./gradlew :composeApp:desktopTest        # 138/138
 ./gradlew :androidApp:assembleDebug      # Debug APK（含小组件/磁贴）
 ./gradlew :desktopApp:packageMsi         # MSI 62MB（chcp 65001 + WiX 3.11）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
@@ -129,6 +131,8 @@ node scripts/style-check.mjs             # 0 裸 hex / 0 裸 Duration
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
 > 结论：第八轮补齐 Flutter 端「规划今天 + 排程作息」用户功能面（含开始时刻落库），
-> 并把功能面断言纳入 `parity-check` 常态门禁。剩余边界仍是 iOS 平台能力（无 macOS
-> 宿主）、实时玻璃（ADR 0015 有意差异）、ktlint/detekt（离线无插件缓存）、Rust
-> 核心 FRB（ADR 0014 独立实现边界）；核心日常工作流与发版链路可完整使用。
+> 并在补充审计中关闭四档导入预设（Orbit/Todoist/TickTick/ICS + 预览/跳过原因）与
+> ICS 导出往返修正；功能面断言全部纳入 `parity-check` 常态门禁。剩余边界仍是
+> iOS 平台能力（无 macOS 宿主）、实时玻璃（ADR 0015 有意差异）、ktlint/detekt
+> （离线无插件缓存）、Rust 核心 FRB（ADR 0014 独立实现边界）；核心日常工作流与
+> 发版链路可完整使用。

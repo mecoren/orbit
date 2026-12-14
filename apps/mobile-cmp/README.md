@@ -50,7 +50,7 @@ apps/mobile-cmp/
 # 桌面运行（Windows / macOS / Linux）
 ./gradlew :desktopApp:run
 
-# 单测（逻辑/仓库/加密/同步/UI，129 例）
+# 单测（逻辑/仓库/加密/同步/导入/UI，138 例）
 ./gradlew :composeApp:desktopTest
 
 # Android Debug APK
@@ -84,7 +84,7 @@ apps/mobile-cmp/
   加标签/状态/我的一天/收藏）、状态与标签筛选、逾期整组顺延、顶部轻提示撤销。
 - **加密**：主密码（PBKDF2 600k）→ AES-256-GCM 全库加密存储；启动解锁门；开启/修改/关闭；Android 指纹解锁（Keystore 保存主密码）。
 - **云同步**：WebDAV / S3（含阿里云 OSS）单文件同步 + 同步口令端到端加密（AES-GCM / PBKDF2 210k），按 uuid 合并、远端密文校验，含本地假服务集成测试；真并发冲突本地留档，可恢复败方版本/忽略。
-- **备份 / 导入导出**：JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
+- **备份 / 导入导出**：JSON 全量（含附件 base64）、CSV 追加、ICS(VTODO)；**导入预设四档**（Orbit / Todoist / TickTick / ICS）带预览统计与跳过原因，项目/标签按名称自动创建；Android SAF / 桌面文件对话框；**自动备份**六档频率（加密库写主密码可解信封，保留 10 份或仅 1 份，可恢复）。
 - **提醒**：Android AlarmManager 闹钟 + 通知（完成/稍后 1 小时动作）+ 开机恢复；每日摘要六档闹钟；
   启动器三档快捷方式；ACTION_SEND 文本/图片分享；桌面前台轻提示；**通知历史**本地轨迹（到期/推迟/完成/跳过，
   可筛选/分页/清空，不进云同步）。
@@ -115,8 +115,9 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 项 | 证据 |
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
-| 单测 | `:composeApp:desktopTest` **129/129 通过**（第八轮新增规划今天纯函数 12 例 + 仓库 4 例 + 弹层 UI 1 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 单测 | `:composeApp:desktopTest` **138/138 通过**（第八轮新增规划今天 17 例 + 导入预设 9 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
+| 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
 | 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
@@ -142,7 +143,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 > 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
 > a11y/token、跨端契约与桌面真实会话；第七轮把弹层整体迁到 Miuix 原生
 > `OverlayBottomSheet`（ADR 0016）；第八轮补齐「规划今天 + 排程作息」用户功能面
-> （开始时刻落库、撤销回写、parity 常驻断言）。desktopTest 129/129、Debug/Release
+> （开始时刻落库、撤销回写、parity 常驻断言），并补齐四档导入预设与 ICS 往返修正。desktopTest 138/138、Debug/Release
 > APK 与 parity/style/version 门禁全绿。剩余项为 iOS 平台能力（本机无 macOS）、实时
 > 玻璃（ADR 0015 有意差异）、ktlint/detekt、Kotlin 本地仓库替代 Rust 核心
 > （ADR 0014 边界），见 `docs/PARITY.md`。
