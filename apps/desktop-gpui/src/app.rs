@@ -674,6 +674,11 @@ pub struct OrbitApp {
     /// 页面切换序号/方向：驱动 250ms 32px 滑入动画（0 = 不播）。
     page_seq: u64,
     page_dir: f32,
+    /// 页面入场时钟：只计「真正呈现」的帧（Argus `hold_entrance` 同口径；
+    /// layout-only 帧由 `page_unseen` 标记，下一帧重锚）。
+    page_switched: std::time::Instant,
+    /// 上一帧是 layout-only（未呈现）：零尺寸 canvas 在 prepaint 置位。
+    page_unseen: std::rc::Rc<std::cell::Cell<bool>>,
     selection: Selection,
     phase: Phase,
     error: Option<SharedString>,
@@ -1338,6 +1343,8 @@ impl OrbitApp {
                 .unwrap_or(Page::Todo),
             page_seq: 0,
             page_dir: 1.,
+            page_switched: std::time::Instant::now(),
+            page_unseen: std::rc::Rc::new(std::cell::Cell::new(false)),
             selection,
             phase: Phase::Checking,
             error: None,
@@ -4353,31 +4360,56 @@ impl Render for OrbitApp {
                     }
                     Page::About => self.about_page(cx),
                 };
-                // Argus 页面入场：250ms、侧导航 24px 纵向滑动、无淡入。用 vendor
-                // 的视觉变换只移动绘制，布局不随动画重排；切页序号 0 时不播。
+                // Argus 页面入场：250ms、侧导航 24px 纵向滑动、无淡入；位移只搬
+                // 绘制不改布局。首帧若只测量不呈现（大页/虚拟列表常见），快速段
+                // 不能被吞——零尺寸 canvas 在 prepaint 标记 layout-only，本帧据
+                // `page_unseen` 重锚时钟（Argus widgets.rs `hold_entrance` 同口径）。
                 let content: AnyElement = if self.page_seq == 0 {
                     content
                 } else {
+                    if self.page_unseen.replace(false) {
+                        self.page_switched = std::time::Instant::now();
+                    }
+                    let total = motion::duration(motion::SLOW).as_secs_f32();
+                    let elapsed = self.page_switched.elapsed().as_secs_f32();
+                    let progress = if total <= 0. {
+                        1.
+                    } else {
+                        (elapsed / total).min(1.)
+                    };
+                    if progress < 1. {
+                        window.request_animation_frame();
+                    }
                     let direction = self.page_dir;
                     // Argus widgets.rs 1843：入场位移先吸到整设备像素，逐帧只搬绘制。
                     let scale = window.scale_factor();
-                    content
-                        .with_animation(
-                            ("page-enter", self.page_seq),
-                            Animation::new(motion::duration(motion::SLOW))
-                                .with_easing(motion::ease_enter()),
-                            move |element, progress| {
-                                let shift = (1. - progress) * theme::PAGE_ENTER_SHIFT * direction;
-                                let shift = (shift * scale).round() / scale;
-                                div()
-                                    .child(element)
-                                    .paint_transform(gpui_kit::LiveTransformValue {
-                                        offset: point(px(0.), px(shift)),
-                                        ..Default::default()
-                                    })
-                                    .into_any_element()
-                            },
-                        )
+                    let shift =
+                        (1. - motion::ease_enter()(progress)) * theme::PAGE_ENTER_SHIFT * direction;
+                    let shift = (shift * scale).round() / scale;
+                    let mut wrapper = div().relative().size_full().child(content);
+                    // 探针只在入场窗内挂：落定后的 layout-only 帧不能再置位，
+                    // 否则下一次任意重绘会把已结束的入场重播一遍。
+                    if progress < 1. {
+                        let unseen = self.page_unseen.clone();
+                        wrapper = wrapper.child(
+                            canvas(
+                                move |_, window, _| {
+                                    // prepaint 才能读：本帧是否只测量、不会呈现。
+                                    if window.is_layout_only() {
+                                        unseen.set(true);
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_0(),
+                        );
+                    }
+                    wrapper
+                        .paint_transform(gpui_kit::LiveTransformValue {
+                            offset: point(px(0.), px(shift)),
+                            ..Default::default()
+                        })
                         .into_any_element()
                 };
                 let mut right = div().flex().flex_col().flex_1().min_w_0();
