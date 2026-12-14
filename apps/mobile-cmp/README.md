@@ -8,7 +8,7 @@
 
 | 组件 | 版本 | 说明 |
 | --- | --- | --- |
-| Kotlin | 2.4.21 | KMP + Compose 编译器 |
+| Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
 | Miuix UI | **0.9.4** | 最新稳定版（0.9.5 仅 RC），唯一 UI 组件来源 |
 | Gradle / AGP | 9.8.1 / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
@@ -16,6 +16,7 @@
 | cryptography-kotlin | 0.6.0 | AES-256-GCM + PBKDF2（JDK/Apple provider） |
 | kotlinx-datetime | 0.8.0 | 本地日界日期运算 |
 | kotlinx-serialization | 1.13.0 | 本机 JSON 持久化 |
+| AndroidX | activity-compose 1.13.0 / fragment 1.9.1 / biometric 1.4.0 | 均为 Google Maven 最新稳定版 |
 
 > AGP 9 起 `com.android.application` 不再与 KMP 插件同模块共存，本工程按官方口径拆为
 > `composeApp`（KMP 库 + Compose UI/业务）、`androidApp`（Android 应用壳，仅 manifest/
@@ -112,7 +113,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 
 | 项 | 证据 |
 | --- | --- |
-| 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / AGP 9.5.3） |
+| 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
 | 单测 | `:composeApp:desktopTest` **112/112 通过**（第六轮新增 S3 历史/应用内更新/跨端契约/a11y/焦点回归 7 例；覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/解锁门） |
 | 安全 | `allowBackup=false` + `fullBackupContent=false` + `dataExtractionRules` 全量排除；APK manifest 与 parity-check 双断言 |
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
@@ -122,7 +123,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
-| Android | `assembleDebug` **17.2MB**（第五轮含小组件/磁贴，manifest 注册通过）；历史 Release R8 **3.27MB**（debug-key 签名 3.31MB）；Pixel_9_Pro_XL 模拟器：Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
+| Android | `assembleDebug` **16,948,921 B** / `assembleRelease` **3,356,683 B**（Kotlin 2.5.0 + AndroidX 最新稳定，R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 左滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关均自动化断言 |
@@ -134,7 +135,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | Android 加密 | 模拟器实测：开启加密 → 重启出现解锁门 → 错误密码提示 → 正确密码进入 |
 | Android 提醒 | `dumpsys alarm` 确认 `cn.wait.orbit.cmp/.core.platform.ReminderReceiver` RTC_WAKEUP 已注册 |
 | 20k 性能 | 过滤排序 **7ms** / 统计 22ms / JSON 编码 27ms·解码 25ms / 堆 32MB（后台合并落盘 + 派生索引缓存后） |
-| Flutter A/B | CMP Release **3.32MB** vs Flutter universal **95.66MB（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断，未取得同口径基线，需稳定真机复测 |
+| Flutter A/B | CMP Release **3.36MB** vs Flutter universal **95.66MB（91.2MB）/ per-ABI 30.9–38.0MB**（Flutter 3.50.2 + Rust Android targets 构建成功）；Flutter universal 在本机 16KB/SwiftShader 模拟器启动即 `libflutter.so` SIGSEGV，x86_64 split 首次冷启动 6466ms 但 10 次冷启动/PSS 被系统权限页与 ANR 打断，未取得同口径基线，需稳定真机复测 |
 
 > 结论：第六轮关闭 S3 备份历史、应用内更新（检查链路）、系统备份关闭、性能门禁、
 > a11y/token、跨端契约与桌面真实会话；第七轮把弹层整体迁到 Miuix 原生

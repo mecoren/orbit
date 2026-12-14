@@ -85,7 +85,7 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.4 + Kotlin 2.4.21 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.4 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
 AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 
 | 模块 | 插件 | 职责 |
@@ -97,7 +97,7 @@ AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固
 升级时只改版本目录与 Gradle，三者保持一致；`compileSdkMinor = 1`（Compose 1.13 AAR 要求
 37.1）。验证：`desktopTest`（66 例）、`androidApp:assembleDebug/Release`、
 `desktopApp:createDistributable/packageMsi`、Android 模拟器冒烟。
-Android 指纹解锁依赖 `androidx.biometric:1.1.0` + `androidx.fragment:1.7.1`（`OrbitActivity`
+Android 指纹解锁依赖 `androidx.biometric:1.4.0` + `androidx.fragment:1.9.1`（`OrbitActivity`
 继承 `FragmentActivity`），改这两个版本需同步重跑 `assembleRelease` 验证 R8。
 Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚未暴露
 `compileSdkMinor`；应用壳按 37.1 编译，`gradle.properties` 用
