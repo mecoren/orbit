@@ -647,3 +647,61 @@ fun showRepeatPicker(
         }
     }
 }
+
+/**
+ * 持续提醒间隔选择（对齐 Flutter `持续提醒` 菜单）：
+ * 预设 1/5/10/15/30/60 分钟 + 当前自定义档；关闭时保留原间隔。
+ */
+fun showConstantIntervalSheet(
+    overlay: OrbitOverlayState,
+    currentMs: Long?,
+    isConstant: Boolean,
+    onSave: (Boolean, Long) -> Unit,
+) {
+    overlay.show {
+        val colors = OrbitTheme.colors
+        val normalized = cn.wait.orbit.cmp.data.ConstantInterval.normalize(currentMs)
+        val currentMinutes = (normalized / 60_000L).toInt()
+        val options = (
+            cn.wait.orbit.cmp.data.ConstantInterval.PRESET_MINUTES +
+                if (currentMinutes !in cn.wait.orbit.cmp.data.ConstantInterval.PRESET_MINUTES) {
+                    listOf(currentMinutes)
+                } else {
+                    emptyList()
+                }
+            ).distinct().sorted()
+        OrbitSheet(title = "持续提醒", onDismiss = overlay::dismiss) {
+            Text(
+                "到点提醒会按间隔重复，任务完成或删除后自动停止。",
+                color = colors.secondaryText,
+                fontSize = 11.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            options.forEach { minutes ->
+                val ms = minutes * 60_000L
+                OrbitActionRow(
+                    icon = OrbitIconName.bell,
+                    title = cn.wait.orbit.cmp.data.ConstantInterval.label(ms),
+                    subtitle = "每隔 $minutes 分钟提醒一次",
+                    trailing = if (isConstant && ms == normalized) "当前" else null,
+                    onClick = {
+                        onSave(true, ms)
+                        overlay.dismiss()
+                    },
+                )
+            }
+            if (isConstant) {
+                OrbitActionRow(
+                    icon = OrbitIconName.x,
+                    title = "关闭持续提醒",
+                    subtitle = "保留间隔设置，重新开启可还原",
+                    danger = true,
+                    onClick = {
+                        onSave(false, normalized)
+                        overlay.dismiss()
+                    },
+                )
+            }
+        }
+    }
+}

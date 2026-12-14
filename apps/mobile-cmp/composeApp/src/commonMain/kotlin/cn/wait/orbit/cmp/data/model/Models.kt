@@ -90,7 +90,10 @@ data class Comment(
 data class Reminder(
     val id: Long,
     val remindAt: Long,
+    /** 持续提醒间隔（关闭持续时仍保留，便于重新开启还原）。 */
     val intervalMs: Long? = null,
+    /** 是否开启持续提醒（intervalMs 非空只表示“上次用过的间隔”）。 */
+    val isConstant: Boolean = false,
     val title: String? = null,
     val notified: Boolean = false,
 )

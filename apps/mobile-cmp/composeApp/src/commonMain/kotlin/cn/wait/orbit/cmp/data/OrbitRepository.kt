@@ -772,19 +772,103 @@ class OrbitRepository(
         }
     }
 
-    fun addReminder(taskId: Long, remindAt: Long) {
+    fun addReminder(taskId: Long, remindAt: Long, intervalMs: Long? = null, isConstant: Boolean = false) {
         var next = data.nextId
         val id = next++
+        val interval = ConstantInterval.normalize(intervalMs)
         mutate { d ->
             d.copy(
                 tasks = d.tasks.map {
-                    if (it.id == taskId) it.copy(reminders = it.reminders + Reminder(id, remindAt)) else it
+                    if (it.id == taskId) {
+                        it.copy(
+                            reminders = it.reminders + Reminder(
+                                id = id,
+                                remindAt = remindAt,
+                                intervalMs = interval,
+                                isConstant = isConstant,
+                            ),
+                        )
+                    } else {
+                        it
+                    }
                 },
                 nextId = next,
             )
         }
         val title = task(taskId)?.title ?: "任务提醒"
-        ReminderPlatform.schedule(ReminderSchedule(id, taskId, remindAt, title, "提醒时间到"))
+        ReminderPlatform.schedule(
+            ReminderSchedule(id, taskId, remindAt, title, if (isConstant) "持续提醒" else "提醒时间到"),
+        )
+    }
+
+    /** 编辑提醒时刻/持续开关（对齐 Flutter 删除旧行 + 新建，但保留同一 id 与通知槽位）。 */
+    fun updateReminder(
+        taskId: Long,
+        reminderId: Long,
+        remindAt: Long,
+        isConstant: Boolean,
+        intervalMs: Long? = null,
+    ) {
+        val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId } ?: return
+        val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id != taskId) task else task.copy(
+                    reminders = task.reminders.map {
+                        if (it.id == reminderId) {
+                            it.copy(
+                                remindAt = remindAt,
+                                intervalMs = interval,
+                                isConstant = isConstant,
+                                notified = false,
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                )
+            })
+        }
+        val title = task(taskId)?.title ?: "任务提醒"
+        ReminderPlatform.cancel(reminderId)
+        ReminderPlatform.schedule(
+            ReminderSchedule(reminderId, taskId, remindAt, title, if (isConstant) "持续提醒" else "提醒时间到"),
+        )
+    }
+
+    /** 只切换持续提醒开关：关闭保留原间隔，重新开启直接还原。 */
+    fun setReminderConstant(
+        taskId: Long,
+        reminderId: Long,
+        isConstant: Boolean,
+        intervalMs: Long? = null,
+    ) {
+        val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId } ?: return
+        val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
+        mutate { d ->
+            d.copy(tasks = d.tasks.map { task ->
+                if (task.id != taskId) task else task.copy(
+                    reminders = task.reminders.map {
+                        if (it.id == reminderId) {
+                            it.copy(isConstant = isConstant, intervalMs = interval)
+                        } else {
+                            it
+                        }
+                    },
+                )
+            })
+        }
+        val title = task(taskId)?.title ?: "任务提醒"
+        ReminderPlatform.cancel(reminderId)
+        ReminderPlatform.schedule(
+            ReminderSchedule(
+                reminderId,
+                taskId,
+                source.remindAt,
+                title,
+                if (isConstant) "持续提醒" else "提醒时间到",
+            ),
+        )
     }
 
     fun deleteReminder(taskId: Long, reminderId: Long) {
@@ -1142,9 +1226,13 @@ class OrbitRepository(
             d.copy(tasks = d.tasks.map { task ->
                 if (task.id != taskId) task else {
                     val reminders = task.reminders.map { reminder ->
-                        if (reminder.id != reminderId) reminder
-                        else if (reminder.intervalMs != null && reminder.intervalMs > 0) {
-                            reminder.copy(remindAt = now + reminder.intervalMs, notified = false)
+                        if (reminder.id != reminderId) {
+                            reminder
+                        } else if (reminder.isConstant && (reminder.intervalMs ?: 0) > 0) {
+                            reminder.copy(
+                                remindAt = now + ConstantInterval.normalize(reminder.intervalMs),
+                                notified = false,
+                            )
                         } else {
                             reminder.copy(notified = true)
                         }
@@ -1154,9 +1242,15 @@ class OrbitRepository(
             })
         }
         val title = task(taskId)?.title ?: "任务提醒"
-        if (source?.intervalMs != null) {
+        if (source?.isConstant == true) {
             ReminderPlatform.schedule(
-                ReminderSchedule(reminderId, taskId, now + source.intervalMs, title, "持续提醒"),
+                ReminderSchedule(
+                    reminderId,
+                    taskId,
+                    now + ConstantInterval.normalize(source.intervalMs),
+                    title,
+                    "持续提醒",
+                ),
             )
         } else {
             ReminderPlatform.cancel(reminderId)

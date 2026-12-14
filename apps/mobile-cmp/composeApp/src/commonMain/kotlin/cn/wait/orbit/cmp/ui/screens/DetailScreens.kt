@@ -42,8 +42,10 @@ import cn.wait.orbit.cmp.core.io.decodeImageBitmap
 import cn.wait.orbit.cmp.core.io.mimeTypeOf
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
+import cn.wait.orbit.cmp.core.time.dayAndMinutesToMillis
 import cn.wait.orbit.cmp.core.time.dueDateText
 import cn.wait.orbit.cmp.core.time.formatMinutes
+import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.monthDayText
 import cn.wait.orbit.cmp.core.time.formatReminderAt
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -74,6 +76,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.repeatText
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
+import cn.wait.orbit.cmp.ui.sheets.showConstantIntervalSheet
 import cn.wait.orbit.cmp.ui.sheets.showDatePicker
 import cn.wait.orbit.cmp.ui.sheets.showLabelPicker
 import cn.wait.orbit.cmp.ui.sheets.showPriorityPicker
@@ -402,7 +405,54 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                         ) {
                             OrbitIcon(OrbitIconName.bell, colors.accent, size = 16.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Column(
+                                modifier = Modifier.weight(1f).clickable {
+                                    val (day, minutes) = millisToDayAndMinutes(reminder.remindAt)
+                                    showDatePicker(overlay, day, minutes) { pickedDay, pickedTime ->
+                                        if (pickedDay != null) {
+                                            state.repo.updateReminder(
+                                                taskId = taskId,
+                                                reminderId = reminder.id,
+                                                remindAt = dayAndMinutesToMillis(pickedDay, pickedTime ?: minutes),
+                                                isConstant = reminder.isConstant,
+                                            )
+                                            state.showToast("已更新提醒")
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(formatReminderAt(reminder.remindAt), color = colors.bodyText, fontSize = 13.sp)
+                                if (reminder.isConstant) {
+                                    Text(
+                                        "持续提醒 · ${cn.wait.orbit.cmp.data.ConstantInterval.label(reminder.intervalMs ?: 0)}",
+                                        color = colors.accent,
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                            }
+                            Text(
+                                if (reminder.isConstant) "持续" else "单次",
+                                color = if (reminder.isConstant) colors.accent else colors.deactivatedText,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        (if (reminder.isConstant) colors.accent else colors.secondaryText)
+                                            .copy(alpha = 0.10f),
+                                    )
+                                    .clickable {
+                                        showConstantIntervalSheet(
+                                            overlay,
+                                            currentMs = reminder.intervalMs,
+                                            isConstant = reminder.isConstant,
+                                        ) { enabled, interval ->
+                                            state.repo.setReminderConstant(taskId, reminder.id, enabled, interval)
+                                            state.showToast(if (enabled) "已开启持续提醒" else "已关闭持续提醒")
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 "稍后 1h",
                                 color = colors.accent,
@@ -417,7 +467,15 @@ fun DetailScreen(state: OrbitAppState, taskId: Long) {
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                             OrbitIconButton(OrbitIconName.x, "删除提醒", onClick = {
-                                state.repo.deleteReminder(taskId, reminder.id)
+                                showConfirm(
+                                    overlay,
+                                    "删除提醒",
+                                    "「${formatReminderAt(reminder.remindAt)}」删除后该时间不再通知。",
+                                    "删除",
+                                    true,
+                                ) {
+                                    state.repo.deleteReminder(taskId, reminder.id)
+                                }
                             }, size = 14.dp)
                         }
                     }

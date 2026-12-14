@@ -103,6 +103,17 @@ fun epochDayOfMillis(epochMillis: Long): Int =
 fun epochDayStartMillis(epochDay: Int): Long =
     dateFromEpochDay(epochDay).atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds()
 
+/** 毫秒时间戳 → (本地日序号, 当日分钟数)，提醒编辑回填用。 */
+fun millisToDayAndMinutes(epochMillis: Long): Pair<Int, Int> {
+    val dt = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+    return dt.date.epochDay() to (dt.hour * 60 + dt.minute)
+}
+
+/** (本地日序号, 当日分钟数) → 毫秒时间戳。 */
+fun dayAndMinutesToMillis(epochDay: Int, minutes: Int): Long =
+    epochDayStartMillis(epochDay) + minutes * 60_000L
+
 fun daysInMonth(year: Int, month: Int): Int {
     val first = LocalDate(year, month, 1)
     return if (month == 12) 31 else (LocalDate(year, month + 1, 1).epochDay() - first.epochDay())

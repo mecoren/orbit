@@ -1007,6 +1007,30 @@ fun NotificationHistoryScreen(state: OrbitAppState) {
                     }
                 }
             }
+            item(key = "interval") {
+                OrbitCardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("持续提醒默认间隔", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                cn.wait.orbit.cmp.data.ConstantInterval.label(state.repo.settings.reminderIntervalMs),
+                                color = colors.secondaryText,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        cn.wait.orbit.cmp.ui.components.OrbitTonalButton("更改", onClick = {
+                            cn.wait.orbit.cmp.ui.sheets.showConstantIntervalSheet(
+                                overlay,
+                                currentMs = state.repo.settings.reminderIntervalMs,
+                                isConstant = true,
+                            ) { _, interval ->
+                                state.repo.updateSettings { it.copy(reminderIntervalMs = interval) }
+                                state.showToast("默认间隔已更新")
+                            }
+                        })
+                    }
+                }
+            }
             item(key = "filter") {
                 OrbitCardBox {
                     OrbitSectionLabel("类型")
