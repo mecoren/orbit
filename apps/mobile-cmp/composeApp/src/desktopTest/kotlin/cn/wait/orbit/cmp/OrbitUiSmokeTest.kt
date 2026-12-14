@@ -47,6 +47,20 @@ private class UiMemoryStorage : OrbitStorage {
 class OrbitUiSmokeTest {
 
     @Test
+    fun wideLayoutRendersNavigationRailAndKeepsNavigation() = runSkikoComposeUiTest(size = Size(1200f, 800f)) {
+        val repo = OrbitRepository(UiMemoryStorage())
+        setContent { OrbitApp(repo) }
+        waitForIdle()
+
+        // ≥840dp 走常驻导航轨：模块项仍在、可切换，不出现崩溃。
+        onNodeWithContentDescription("视图").assertExists()
+        onNodeWithContentDescription("清单").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("搜索").assertExists()
+        capture("18-wide-rail")
+    }
+
+    @Test
     fun rendersAndNavigatesAllModules() = runSkikoComposeUiTest(size = Size(412f, 915f)) {
         val repo = OrbitRepository(UiMemoryStorage())
         setContent { OrbitApp(repo) }
