@@ -792,7 +792,7 @@ pub async fn clear_due_date(pool: &SqlitePool, id: i64) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// 侧栏内联新建项目（默认色 = 10 色预设的蓝色档）。
+/// 侧栏内联新建项目（默认色按现有项目数在 10 色预设中轮换，Tauri 同口径）。
 pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), String> {
     // 新项目落在树尾：sort_order = 当前最大 + 1（与 Tauri 侧「树尾插入」同口径）。
     let next: f64 = sqlx::query_scalar(
@@ -801,10 +801,16 @@ pub async fn create_project(pool: &SqlitePool, title: String) -> Result<(), Stri
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())?;
+    let existing: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM todo_projects WHERE is_deleted = 0 AND is_archived = 0",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     let input = TodoProjectCreateInput {
         title,
         description: None,
-        hex_color: Some("#3B82F6".to_string()),
+        hex_color: Some(crate::logic::default_project_color(existing.max(0) as usize).to_string()),
         sort_order: Some(next + 1.),
         parent_uuid: None,
     };

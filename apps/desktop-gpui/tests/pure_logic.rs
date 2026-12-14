@@ -2611,3 +2611,16 @@ fn quick_date_options_split_date_and_datetime_semantics() {
             .all(|o| o.label != "今天晚些时候")
     );
 }
+
+/// Y32-8：新建项目默认色按现有数量在 10 色预设中轮换。
+#[test]
+fn default_project_color_rotates_through_presets() {
+    use orbit_gpui::logic::{PROJECT_PRESET_COLORS, default_project_color};
+
+    assert_eq!(PROJECT_PRESET_COLORS.len(), 10);
+    assert_eq!(default_project_color(0), "#EF4444");
+    assert_eq!(default_project_color(3), "#3B82F6");
+    assert_eq!(default_project_color(9), "#6B7280");
+    assert_eq!(default_project_color(10), "#EF4444");
+    assert_eq!(default_project_color(23), "#3B82F6");
+}

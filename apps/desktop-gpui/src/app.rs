@@ -558,10 +558,7 @@ struct EditProjectState {
 }
 
 /// 项目颜色预设（与 Tauri `PRESET_10` 逐字一致）。
-const PROJECT_COLORS: [&str; 10] = [
-    "#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6", "#EC4899", "#14B8A6", "#F97316",
-    "#6366F1", "#6B7280",
-];
+const PROJECT_COLORS: [&str; 10] = logic::PROJECT_PRESET_COLORS;
 
 /// 项目回顾节奏档（天；0 = 关闭）。五档与 Tauri `REVIEW_INTERVAL_PRESETS` 同集。
 const REVIEW_CHOICES: [(i64, &str); 5] = [

@@ -14,6 +14,18 @@ use crate::state::{Prefs, QuickView, Selection, SortDir, SortKey};
 
 pub const DAY_MS: i64 = 86_400_000;
 
+/// 项目 10 色预设（Tauri `PRESET_10` 同集；新建项目按已有数量轮换）。
+pub const PROJECT_PRESET_COLORS: [&str; 10] = [
+    "#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#8B5CF6", "#EC4899", "#14B8A6", "#F97316",
+    "#6366F1", "#6B7280",
+];
+
+/// 新项目默认色：按现有项目数在 10 色预设中轮换（Tauri
+/// `PRESET_10[projects.length % PRESET_10.length]`）。
+pub fn default_project_color(existing: usize) -> &'static str {
+    PROJECT_PRESET_COLORS[existing % PROJECT_PRESET_COLORS.len()]
+}
+
 /// 行内提醒展示（Tauri `reminder-meta.ts` 同口径）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayReminder {
