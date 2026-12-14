@@ -852,6 +852,34 @@ fun BackupScreen(state: OrbitAppState) {
                     }
                     if (prefs.enabled) {
                         Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("备份到本机", color = colors.bodyText, fontSize = 13.sp)
+                                Text("backups/ 目录，加密库写主密码信封", color = colors.secondaryText, fontSize = 10.sp)
+                            }
+                            Switch(checked = prefs.targetLocal, onCheckedChange = { value ->
+                                if (!value && !prefs.targetCloud) {
+                                    state.showToast("至少保留一个备份目标")
+                                } else {
+                                    saveBackup(prefs.copy(targetLocal = value))
+                                }
+                            })
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("备份到云端", color = colors.bodyText, fontSize = 13.sp)
+                                Text("加密副本上传到云同步目录（需同步密码解锁）", color = colors.secondaryText, fontSize = 10.sp)
+                            }
+                            Switch(checked = prefs.targetCloud, onCheckedChange = { value ->
+                                if (!value && !prefs.targetLocal) {
+                                    state.showToast("至少保留一个备份目标")
+                                } else {
+                                    saveBackup(prefs.copy(targetCloud = value))
+                                }
+                            })
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -936,9 +964,27 @@ fun BackupScreen(state: OrbitAppState) {
                             Spacer(Modifier.height(8.dp))
                             OrbitTonalButton("立即备份", onClick = {
                                 runCatching { AutoBackupService.backupNow(state.repo) }
-                                    .onSuccess {
+                                    .onSuccess { outcome ->
                                         backupRefresh += 1
-                                        state.showToast(it)
+                                        outcome.message?.let { state.showToast(it) }
+                                        val payload = outcome.cloudPayload
+                                        if (payload != null) {
+                                            val config = state.repo.settings.syncConfig
+                                            if (config.serverUrl.isBlank()) {
+                                                state.showToast("云端备份跳过：尚未配置云同步")
+                                            } else {
+                                                scope.launch {
+                                                    val result = withContext(Dispatchers.Default) {
+                                                        runCatching {
+                                                            cn.wait.orbit.cmp.data.FullBackupService(state.repo)
+                                                                .uploadCloud(config, payload)
+                                                        }
+                                                    }
+                                                    result.onSuccess { state.showToast(it) }
+                                                        .onFailure { state.showToast("云端备份失败：${it.message}") }
+                                                }
+                                            }
+                                        }
                                     }
                                     .onFailure { state.showToast("备份失败：${it.message}") }
                             }, modifier = Modifier.fillMaxWidth())

@@ -326,6 +326,9 @@ data class BackupPrefs(
     val dayOfMonth: Int = 1,
     val month: Int = 1,
     val keepLatest: Boolean = false,
+    /** 备份目标：本机文件 / 云端加密副本（可双开；至少开一个）。 */
+    val targetLocal: Boolean = true,
+    val targetCloud: Boolean = false,
     val lastBackupAt: Long = 0L,
     val nextBackupAt: Long = 0L,
 )

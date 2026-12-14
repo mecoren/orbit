@@ -279,12 +279,23 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
     }
 
-    // 自动备份：进程内 60s tick（应用被杀不执行，下次打开补做）。
+    // 自动备份：进程内 60s tick（应用被杀不执行，下次打开补做）；云端目标异步上传。
     LaunchedEffect(state) {
+        val fullBackup = cn.wait.orbit.cmp.data.FullBackupService(repo)
         while (true) {
             delay(60_000)
-            runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
-                .onSuccess { message -> if (message != null) state.showToast(message) }
+            val outcome = runCatching { cn.wait.orbit.cmp.data.AutoBackupService.tick(repo) }
+                .getOrNull() ?: continue
+            outcome.message?.let { state.showToast(it) }
+            val payload = outcome.cloudPayload ?: continue
+            val config = repo.settings.syncConfig
+            if (config.serverUrl.isBlank()) {
+                state.showToast("云端备份跳过：尚未配置云同步")
+                continue
+            }
+            runCatching { withContext(Dispatchers.Default) { fullBackup.uploadCloud(config, payload) } }
+                .onSuccess { state.showToast(it) }
+                .onFailure { state.showToast("云端备份失败：${it.message}") }
         }
     }
 
