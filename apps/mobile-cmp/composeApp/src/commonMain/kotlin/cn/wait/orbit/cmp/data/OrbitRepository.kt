@@ -588,6 +588,18 @@ class OrbitRepository(
         batchUpdate(ids) { it.copy(dueDate = toDay) }
     }
 
+    /**
+     * 逾期区「全部顺延」：截止落 18:00 收工时刻；18:00 已过则顺延到明天，
+     * 否则顺延到今天 18:00 会立刻重新落回逾期桶（对齐 Flutter 口径）。
+     */
+    fun postponeOverdue(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        val now = nowLocalDateTime()
+        val today = todayLocal().epochDay()
+        val targetDay = if (now.hour * 60 + now.minute >= 18 * 60) today + 1 else today
+        batchUpdate(ids) { it.copy(dueDate = targetDay, dueTime = 18 * 60) }
+    }
+
     fun updateTask(id: Long, activityDetail: String? = null, block: (Task) -> Task) {
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()

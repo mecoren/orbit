@@ -138,7 +138,7 @@ fun TodayScreen(state: OrbitAppState) {
                                 .background(OrbitTheme.colors.accent.copy(alpha = 0.10f))
                                 .clickable {
                                     state.undoable("已顺延 ${overdue.size} 项") {
-                                        state.repo.batchPostpone(overdue.map { it.id }, today.epochDay())
+                                        state.repo.postponeOverdue(overdue.map { it.id })
                                     }
                                 }
                                 .padding(horizontal = 8.dp, vertical = 3.dp),

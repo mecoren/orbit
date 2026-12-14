@@ -5,6 +5,8 @@ import cn.wait.orbit.cmp.core.holiday.HolidayData
 import cn.wait.orbit.cmp.core.lunar.LunarCalendar
 import cn.wait.orbit.cmp.core.lunar.LunarDate
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.nowLocalDateTime
+import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.TaskQuery
@@ -65,6 +67,19 @@ class LunarAndHolidayTest {
         assertEquals(1, spawned.reminders.size)
         assertEquals(remindAt + 86_400_000L, spawned.reminders.first().remindAt)
         assertTrue(spawned.reminders.first().id > taskId)
+    }
+
+    @Test
+    fun postponeOverdueLandsOnSixPmAndSkipsToTomorrowWhenPast() {
+        val repo = emptyRepo()
+        val today = todayLocal().epochDay()
+        val taskId = repo.createTask(TaskDraft(title = "逾期任务", dueDate = today - 1, dueTime = 9 * 60))
+        repo.postponeOverdue(listOf(taskId))
+        val task = assertNotNull(repo.task(taskId))
+        val now = nowLocalDateTime()
+        val expectedDay = if (now.hour * 60 + now.minute >= 18 * 60) today + 1 else today
+        assertEquals(expectedDay, task.dueDate)
+        assertEquals(18 * 60, task.dueTime)
     }
 
     @Test

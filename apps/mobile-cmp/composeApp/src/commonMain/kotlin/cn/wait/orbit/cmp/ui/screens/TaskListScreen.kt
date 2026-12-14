@@ -253,9 +253,8 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(OrbitTheme.colors.accent.copy(alpha = 0.10f))
                                         .clickable {
-                                            val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
                                             state.undoable("已顺延 ${group.tasks.size} 项") {
-                                                state.repo.batchPostpone(group.tasks.map { it.id }, today)
+                                                state.repo.postponeOverdue(group.tasks.map { it.id })
                                             }
                                         }
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
