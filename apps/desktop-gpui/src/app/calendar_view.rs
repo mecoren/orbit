@@ -1216,14 +1216,17 @@ impl OrbitApp {
             .rounded(px(4.))
             .border_l_3()
             .border_color(color)
-            .bg(color.opacity(if done { 0.08 } else { 0.16 }))
+            // Tauri `timeline-panel.tsx:361-378`：块底 = 项目色 16% 淡染，左侧
+            // 3px 实色边；文字用默认前景（项目色文字在绿/橙/青淡底上几乎不可读），
+            // 完成态整块 50% 透明 + 删除线。
+            .bg(color.opacity(0.16))
             .px(px(4.))
             .py(px(2.))
             .overflow_hidden()
             .cursor_pointer()
             .text_size(crate::theme::font(11.))
-            .text_color(if done { p.faint } else { color })
-            .when(done, |style| style.line_through())
+            .text_color(p.ink)
+            .when(done, |style| style.opacity(0.5).line_through())
             .child(div().truncate().child(title))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_detail(task_id, window, cx);
@@ -1285,8 +1288,9 @@ impl OrbitApp {
             .py(px(2.))
             .overflow_hidden()
             .text_size(crate::theme::font(11.))
-            .text_color(if preview.done { p.faint } else { preview.color })
-            .when(preview.done, |style| style.line_through())
+            // 与落定块同口径：文字用默认前景，完成态整块弱化。
+            .text_color(p.ink)
+            .when(preview.done, |style| style.opacity(0.5).line_through())
             .child(div().truncate().child(preview.title.clone()))
             .into_any_element()
     }
