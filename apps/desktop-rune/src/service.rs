@@ -196,6 +196,8 @@ pub enum Msg {
     },
     /// 轻提示（异步动作的即时反馈，如提醒推迟结果）。
     Toast(String, crate::state::ToastKind),
+    /// 改后即同步（仅推送）收尾：成功静默，失败只留日志/密钥错误走恢复页。
+    PushOnlyDone(Result<(), String>),
     /// 附件图片解码句柄（缩略图 / lightbox；解码在 ImageCache worker 上完成）。
     AttachmentImage {
         hash: String,
@@ -403,8 +405,84 @@ pub enum BootOutcome {
     },
 }
 
+/// 全局加密配置存储注册状态：一次进程只注册一次（与 Tauri setup 早期同口径）。
+static GLOBAL_CONFIG_STORAGE: OnceLock<()> = OnceLock::new();
+
+/// 注册全局 `EncryptedConfigStorage`：CEK 存系统钥匙串 `orbit.sync-crypto/config-cek`，
+/// 与 Tauri/GPUI 共用同一条目与同一数据目录。
+///
+/// 必须在任何 `full_sync_backup` / `sync_config` 偏好读取之前调用：否则 Tauri 写下的
+/// `*.enc` 会被当成不存在，自动备份计划与设备名回退默认值并以明文重写。
+/// 无钥匙串（非 Windows / 权限被撤销）时静默降级明文，不阻断启动。
+fn ensure_global_config_storage(dir: &Path) {
+    if GLOBAL_CONFIG_STORAGE.get().is_some() {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let storage = orbit_core::config_enc::storage::EncryptedConfigStorage::new(
+            Arc::new(KeyringCekProvider),
+            dir.to_path_buf(),
+        );
+        let _ = orbit_core::config_enc::registry::set_global_storage(storage);
+        let _ = GLOBAL_CONFIG_STORAGE.set(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = dir;
+        let _ = GLOBAL_CONFIG_STORAGE.set(());
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct KeyringCekProvider;
+
+#[cfg(target_os = "windows")]
+impl orbit_core::config_enc::cek::CekProvider for KeyringCekProvider {
+    fn get_or_create(
+        &self,
+    ) -> Result<
+        [u8; orbit_core::config_enc::cek::CEK_LEN],
+        orbit_core::config_enc::error::ConfigEncError,
+    > {
+        use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+        use orbit_core::config_enc::cek::{CEK_LEN, generate_cek};
+        use orbit_core::config_enc::error::ConfigEncError;
+        let entry = keyring::Entry::new("orbit.sync-crypto", "config-cek")
+            .map_err(|error| ConfigEncError::CekUnavailable(format!("钥匙串不可用: {error}")))?;
+        match entry.get_password() {
+            Ok(encoded) => {
+                let bytes = BASE64
+                    .decode(encoded)
+                    .map_err(|error| ConfigEncError::Corrupted(format!("CEK 解码失败: {error}")))?;
+                let len = bytes.len();
+                bytes.try_into().map_err(|_| {
+                    ConfigEncError::Corrupted(format!("CEK 长度异常: {len} != {CEK_LEN}"))
+                })
+            }
+            Err(keyring::Error::NoEntry) => {
+                let cek = generate_cek();
+                entry.set_password(&BASE64.encode(cek)).map_err(|error| {
+                    ConfigEncError::CekUnavailable(format!("CEK 写入失败: {error}"))
+                })?;
+                Ok(cek)
+            }
+            Err(error) => Err(ConfigEncError::CekUnavailable(format!(
+                "CEK 读取失败: {error}"
+            ))),
+        }
+    }
+
+    fn is_available(&self) -> bool {
+        keyring::Entry::new("orbit.sync-crypto", "config-cek")
+            .map(|entry| matches!(entry.get_password(), Ok(_) | Err(keyring::Error::NoEntry)))
+            .unwrap_or(false)
+    }
+}
+
 /// 启动任务（需要 `'static` 才能投递到 tokio runtime）。
 pub async fn boot_dir(dir: PathBuf) -> Result<BootOutcome, String> {
+    ensure_global_config_storage(&dir);
     let _ = orbit_core::context::set_device_id(settings::ensure_device_id(&dir));
     let db_path = lifecycle::db_path(&dir);
     if lifecycle::has_master_auth(&dir) {
@@ -424,6 +502,7 @@ pub async fn boot_dir(dir: PathBuf) -> Result<BootOutcome, String> {
 }
 
 pub async fn unlock_dir(dir: PathBuf, password: String) -> Result<(SqlitePool, Snapshot), String> {
+    ensure_global_config_storage(&dir);
     let _ = orbit_core::context::set_device_id(settings::ensure_device_id(&dir));
     let meta = lifecycle::load_master_auth(&dir)
         .map_err(|e| e.to_string())?
@@ -1119,22 +1198,13 @@ pub async fn load_detail_with_activity(
     task_id: i64,
     activity_limit: i64,
 ) -> Result<DetailData, String> {
-    let filter = orbit_core::models::business::ListFilter {
-        page: 1,
-        page_size: 500,
-        ..Default::default()
-    };
     let (detail, attachments, activity, relations) = tokio::join!(
         orbit_core::api::todo_api::get_todo_task_detail(pool, task_id),
         orbit_core::api::asset_api::get_task_attachments(pool, task_id),
         orbit_core::api::activity_log_api::list_task_activity(pool, task_id, Some(activity_limit)),
-        orbit_core::api::business_api::list_todo_task_relations(pool, &filter),
+        orbit_core::api::todo_api::list_task_relations(pool, task_id),
     );
-    let relations = relations
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|row| row.task_id == task_id || row.other_task_id == task_id)
-        .collect();
+    let relations = relations.unwrap_or_default();
     let activity = activity.unwrap_or_default();
     // 活动摘要 / 子任务树都在装载时一次算好（渲染期只读，避免逐帧 JSON parse 与 DFS）。
     let activity_summaries = activity
@@ -1807,7 +1877,8 @@ static SYNC_PROGRESS: std::sync::Mutex<Option<SyncProgressView>> = std::sync::Mu
 /// 标题栏同步徽标读取的进度视图（文案/百分比/是否进行中）。
 #[derive(Clone, Debug)]
 pub struct SyncProgressView {
-    pub text: String,
+    /// `Arc<str>`：每次 poll 只做引用计数，不再克隆字符串（同步空闲也每提交读一次）。
+    pub text: std::sync::Arc<str>,
     pub percent: u32,
     pub running: bool,
 }
@@ -1823,7 +1894,7 @@ impl orbit_core::cloud_sync::progress::ProgressSender for RuneProgressSender {
             SyncProgress::Done { .. } | SyncProgress::Error { .. }
         );
         let view = SyncProgressView {
-            text: progress.display_text(),
+            text: progress.display_text().into(),
             percent: progress.percent(),
             running,
         };
@@ -2304,6 +2375,40 @@ pub async fn run_sync(
     ))
 }
 
+/// 改后即同步的轻通道：与 Tauri `useSyncOnChange` 同口径，只推送本地变更，
+/// 不拉取远端（避免每次编辑都跑完整合并与冲突扫描）。
+pub async fn run_push_only(
+    engine: &orbit_core::cloud_sync::engine::SyncEngine,
+    record: &orbit_core::models::sync_config::SyncConfigRecord,
+    data_dir: &Path,
+) -> Result<String, String> {
+    use orbit_core::api::cloud_sync_api;
+    use orbit_core::cloud_sync::progress::SyncOrigin;
+    let Some(config) = orbit_core::api::full_sync_backup_api::engine_config_from_record(record)
+    else {
+        return Err("[config] 当前配置不支持云同步（local 引擎）".to_string());
+    };
+    let device_id = orbit_core::context::require_device_id()?;
+    let attachments = data_dir.join("attachments");
+    let attachments = attachments.to_string_lossy().into_owned();
+    let result = cloud_sync_api::push_only(
+        engine,
+        &config,
+        SyncOrigin::Background,
+        &device_id,
+        &attachments,
+    )
+    .await
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    if result.skipped {
+        return Ok("已有同步在进行，已跳过".to_string());
+    }
+    Ok(format!(
+        "已推送 {} 个模块，附件 +{}，耗时 {}ms",
+        result.pushed_modules, result.uploaded_attachments, result.duration_ms
+    ))
+}
+
 /// 后台自动同步 tick（60s 调度器调用）：仅在已配置、自动同步开启、
 /// 已过间隔且同步密码已解锁时跑一次「拉取后推送」；失败交调用方退避。
 pub async fn auto_sync_once(pool: &SqlitePool, data_dir: &Path) -> Result<(), String> {
@@ -2438,6 +2543,11 @@ pub fn save_backup_prefs(
     data_dir: &Path,
     prefs: &orbit_core::full_sync_backup::backup_prefs::BackupPrefs,
 ) -> Result<(), String> {
+    // 与 core `save_backup_prefs` 同口径：先校验调度档（UI clamp 之外的兜底，
+    // 防手写配置文件/旧版本偏好把非法分钟、星期写回）。
+    prefs
+        .validate_schedule()
+        .map_err(|error| format!("[backup] 调度配置无效：{error}"))?;
     orbit_core::full_sync_backup::save_prefs(data_dir, prefs)
         .map_err(|error| format!("[backup] 保存备份偏好失败：{error}"))
 }
@@ -2748,6 +2858,29 @@ pub async fn db_maintenance(
     orbit_core::api::db_maintenance_api::db_maintenance(pool, &attachments)
         .await
         .map_err(|error| format!("[maintenance] {error}"))
+}
+
+/// 启动空闲轻维护（与 Tauri `spawn_idle_maintenance` / GPUI 同口径）：
+/// 首屏就绪后 15s 跑一次 `db_maintenance_routine`（WAL checkpoint、孤儿附件、
+/// 2GB 附件缓存 LRU、日志 TTL；不含 VACUUM）。失败只记日志，不打扰用户。
+pub fn start_idle_maintenance(rt: &Runtime, pool: SqlitePool, data_dir: PathBuf) {
+    rt.spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
+        match orbit_core::api::db_maintenance_api::db_maintenance_routine(&pool, &attachments).await
+        {
+            Ok(r) => {
+                if r.attachments_cleaned > 0 || r.log_rows_pruned > 0 {
+                    log::info!(
+                        "[maintenance] 启动轻维护完成：孤儿附件 {} 个、过期日志 {} 行",
+                        r.attachments_cleaned,
+                        r.log_rows_pruned
+                    );
+                }
+            }
+            Err(error) => log::warn!("[maintenance] 启动轻维护失败（不影响功能）: {error}"),
+        }
+    });
 }
 
 pub async fn trash_retention_days(pool: &SqlitePool) -> Result<i64, String> {

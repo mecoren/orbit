@@ -104,6 +104,12 @@ fn main() {
     )
     .ok();
     orbit_rune::TRAY_AVAILABLE.store(tray.is_some(), std::sync::atomic::Ordering::SeqCst);
+    // 自启隐藏 + 托盘注册失败（降权/沙箱拒绝 Shell_NotifyIcon）会留下无窗口无托盘的
+    // 幽灵进程：与 Tauri 同口径直接退出，避免用户只能靠全局热键找回。
+    if tray.is_none() && hidden {
+        log::warn!("[tray] 托盘不可用且以 --hidden 启动，退出进程");
+        return;
+    }
     let _tray = tray;
     // 上次退出排过计划提醒时清掉旧计划（运行中由 20s 轮询接管，防双弹）。
     orbit_rune::scheduled_toast::clear_schedule_on_startup_async();

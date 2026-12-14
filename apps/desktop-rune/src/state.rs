@@ -1045,8 +1045,6 @@ pub struct State {
     /// 设置「同步」分区：同步账本（`sync_state.json` 只读诊断）与读取错误。
     pub sync_ledger: Option<orbit_core::cloud_sync::state::SyncState>,
     pub sync_ledger_error: Option<String>,
-    /// 四象限每格显示上限（默认 80；「显示更多」每次 +80，不再静默截断）。
-    pub matrix_limits: [usize; 4],
     pub backup_time_input: TextEdit,
     pub pending_restore: Option<PendingRestore>,
     pub restore_confirming: bool,
@@ -1066,6 +1064,10 @@ pub struct State {
     pub brand_icon: Option<rune::Image>,
     // bounded: 48 张缩略图，超限整体清空（可见行下次重新解码）。
     pub attachment_thumbs: std::collections::HashMap<String, rune::Image>,
+    /// 缩略图 FIFO 次序（满 48 逐出最旧，不再整体清空导致回滚闪烁）。
+    pub attachment_thumbs_order: std::collections::VecDeque<String>,
+    /// 解码失败集合的 FIFO 次序（满 128 逐出最旧）。
+    pub attachment_failed_order: std::collections::VecDeque<String>,
     pub attachment_preview: Option<(String, String)>,
     /// 读取失败的图片附件（云端未落地/解码失败；不重试）。
     // bounded: 128 个失败哈希，超限清空重试。
@@ -1161,19 +1163,24 @@ pub struct State {
     /// 今日条聚合缓存（快照代际, 聚合）；逐帧全扫退化为快照变更时一次。
     pub today_load_cache: Option<(u64, logic::TodayLoad)>,
     /// 未过滤基线行（`Arc<str>` 标题/状态，克隆只做引用计数）。
-    base_refs: Vec<TaskRef>,
+    /// 基线行（按快照代际缓存；`Rc` 让无筛选路径零拷贝共享给 `task_refs`）。
+    base_refs: std::rc::Rc<Vec<TaskRef>>,
     base_gen: u64,
     /// 上次建基线行时的快照指纹：测试/外部直接替换 `snapshot` 时也能失效缓存。
     base_key: (usize, i64, i64, i64),
     /// 基线行的「今日」口径（跨日强制重建 due_text）。
     base_today: i64,
-    pub task_refs: Vec<TaskRef>,
+    pub task_refs: std::rc::Rc<Vec<TaskRef>>,
     /// 关联任务搜索索引：按 `snapshot_gen` 缓存（id、小写标题、原标题）；输入清空
     /// 或详情关闭即释放，不在常驻内存里留全表小写副本（2026-12-15 性能审计）。
     pub relation_index: std::cell::RefCell<Option<(u64, Vec<RelationEntry>)>>,
     pub rows: Vec<ListRow>,
     /// 行表代次：list/table 的 `virtual_rows_version` 用它跳过全行重键。
     pub rows_gen: u64,
+    /// 键盘导航缓存：任务行 id 与其在 `rows` 中的位置（随 rebuild_rows 一遍生成，
+    /// 避免每次 j/k 先 collect 全表再扫三趟）。
+    pub row_ids: Vec<i64>,
+    pub row_positions: Vec<usize>,
     /// 预过滤后的可见任务索引（rebuild_rows 一次算好，四视图共享）。
     pub visible_indices: Vec<usize>,
     /// 当前过滤后的可见任务数/完成数（头卡 O(1)，不逐帧扫 20k 行）。
@@ -1200,6 +1207,8 @@ pub struct State {
     pub event_pump_started: bool,
     /// 启动同步只投递一次。
     pub startup_sync_started: bool,
+    /// 启动空闲轻维护只投递一次（Ready 后 15s）。
+    pub idle_maintenance_started: bool,
     /// 窗口尺寸/布局落盘节流（3s，与 GPUI 同口径）。
     pub last_window_save: f64,
     pub saved_window_size: Option<(f32, f32)>,
@@ -1442,7 +1451,6 @@ impl Default for State {
             log_overview: None,
             sync_ledger: None,
             sync_ledger_error: None,
-            matrix_limits: [80; 4],
             backup_time_input: TextEdit::new(""),
             pending_restore: None,
             restore_confirming: false,
@@ -1458,8 +1466,10 @@ impl Default for State {
             images: None,
             brand_icon: None,
             attachment_thumbs: std::collections::HashMap::new(),
+            attachment_thumbs_order: std::collections::VecDeque::new(),
             attachment_preview: None,
             attachment_failed: std::collections::HashSet::new(),
+            attachment_failed_order: std::collections::VecDeque::new(),
             project_filter: None,
             hide_completed: false,
             calendar_cell_w: 96.0,
@@ -1523,14 +1533,16 @@ impl Default for State {
             snapshot: None,
             snapshot_gen: 0,
             today_load_cache: None,
-            base_refs: Vec::new(),
+            base_refs: std::rc::Rc::new(Vec::new()),
             base_gen: u64::MAX,
             base_key: (0, 0, 0, 0),
             base_today: 0,
-            task_refs: Vec::new(),
+            task_refs: std::rc::Rc::new(Vec::new()),
             relation_index: std::cell::RefCell::new(None),
             rows: Vec::new(),
             rows_gen: 0,
+            row_ids: Vec::new(),
+            row_positions: Vec::new(),
             visible_indices: Vec::new(),
             visible_tasks: 0,
             visible_done: 0,
@@ -1549,6 +1561,7 @@ impl Default for State {
             last_reload_started: None,
             event_pump_started: false,
             startup_sync_started: false,
+            idle_maintenance_started: false,
             last_window_save: 0.0,
             saved_window_size: None,
             saved_layout_fingerprint: None,
@@ -1727,7 +1740,7 @@ impl State {
 
     pub fn rebuild_rows(&mut self) {
         let Some(snapshot) = &self.snapshot else {
-            self.task_refs.clear();
+            self.task_refs = std::rc::Rc::new(Vec::new());
             self.rows.clear();
             self.visible_tasks = 0;
             self.visible_done = 0;
@@ -1753,72 +1766,84 @@ impl State {
         }
         if self.base_gen != self.snapshot_gen {
             let now = logic::now_ms();
-            self.base_refs = snapshot
-                .tasks
-                .iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    let mut task = TaskRef::from_item(i, t);
-                    task.due_text = logic::due_label(task.due, today, now).0.into();
-                    task.my_day_today = task.my_day == Some(today);
-                    task
-                })
-                .collect();
+            self.base_refs = std::rc::Rc::new(
+                snapshot
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let mut task = TaskRef::from_item(i, t);
+                        task.due_text = logic::due_label(task.due, today, now).0.into();
+                        task.my_day_today = task.my_day == Some(today);
+                        task
+                    })
+                    .collect::<Vec<_>>(),
+            );
             self.base_gen = self.snapshot_gen;
         }
-        let mut refs = self.base_refs.clone();
-        // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
-        // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
-        if let Some((_, _, conditions)) = &self.active_filter {
-            refs.retain(|task| {
-                logic::matches_saved_filter(
-                    task,
-                    conditions,
-                    today,
+        let narrowed = self.active_filter.is_some()
+            || self.project_scope.is_some()
+            || self.status_filter != 0
+            || self.priority_filter.is_some()
+            || self.label_filter.is_some();
+        if narrowed {
+            let mut refs = self.base_refs.as_ref().clone();
+            // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
+            // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
+            if let Some((_, _, conditions)) = &self.active_filter {
+                refs.retain(|task| {
+                    logic::matches_saved_filter(
+                        task,
+                        conditions,
+                        today,
+                        snapshot
+                            .task_label_index
+                            .get(&task.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]),
+                        snapshot.reminder_task_ids.contains(&task.id),
+                        snapshot.attachment_task_ids.contains(&task.id),
+                        snapshot.open_subtask_task_ids.contains(&task.id),
+                    )
+                });
+            }
+            // 项目作用域含全部后代；空集 = 未分组。
+            if let Some(scope) = &self.project_scope {
+                refs.retain(|task| match task.project {
+                    Some(id) => scope.contains(&id),
+                    None => scope.is_empty(),
+                });
+            }
+            // 工具栏快捷筛选（状态/优先级/标签），与排序同域、不写库。
+            if self.status_filter != 0 {
+                refs.retain(|task| self.status_filter & logic::status_bit(task) != 0);
+            }
+            if let Some(priority) = self.priority_filter {
+                refs.retain(|task| task.priority == priority);
+            }
+            if let Some(label) = self.label_filter {
+                refs.retain(|task| {
                     snapshot
                         .task_label_index
                         .get(&task.id)
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]),
-                    snapshot.reminder_task_ids.contains(&task.id),
-                    snapshot.attachment_task_ids.contains(&task.id),
-                    snapshot.open_subtask_task_ids.contains(&task.id),
-                )
-            });
+                        .is_some_and(|labels| labels.contains(&label))
+                });
+            }
+            // 预过滤后重建行索引域：`ListRow::Task` 指向 `task_refs` 位置，而 `TaskRef.idx`
+            // 仍保留快照下标（表格/看板取整行数据）。此前两者混用，保存筛选器/项目作用域
+            // 收窄任务集后行会指向错误任务。
+            for (position, task) in refs.iter_mut().enumerate() {
+                task.row_idx = position;
+            }
+            self.task_refs = std::rc::Rc::new(refs);
+        } else {
+            // 无收窄：直接共享基线行（50k 不再整表克隆；row_idx 已在 from_item 中就位）。
+            self.task_refs = self.base_refs.clone();
         }
-        // 项目作用域含全部后代；空集 = 未分组。
-        if let Some(scope) = &self.project_scope {
-            refs.retain(|task| match task.project {
-                Some(id) => scope.contains(&id),
-                None => scope.is_empty(),
-            });
-        }
-        // 工具栏快捷筛选（状态/优先级/标签），与排序同域、不写库。
-        if self.status_filter != 0 {
-            refs.retain(|task| self.status_filter & logic::status_bit(task) != 0);
-        }
-        if let Some(priority) = self.priority_filter {
-            refs.retain(|task| task.priority == priority);
-        }
-        if let Some(label) = self.label_filter {
-            refs.retain(|task| {
-                snapshot
-                    .task_label_index
-                    .get(&task.id)
-                    .is_some_and(|labels| labels.contains(&label))
-            });
-        }
-        // 预过滤后重建行索引域：`ListRow::Task` 指向 `task_refs` 位置，而 `TaskRef.idx`
-        // 仍保留快照下标（表格/看板取整行数据）。此前两者混用，保存筛选器/项目作用域
-        // 收窄任务集后行会指向错误任务。
-        for (position, task) in refs.iter_mut().enumerate() {
-            task.row_idx = position;
-        }
-        self.task_refs = refs;
         self.keyword_pending = None;
         let keyword = self.search.text.trim().to_lowercase();
         let rows = logic::build_rows(
-            &self.task_refs,
+            self.task_refs.as_slice(),
             ListQuery {
                 view: self.quick,
                 today,
@@ -1844,15 +1869,19 @@ impl State {
         }
         self.rows = logic::apply_collapsed(rows, &self.collapsed);
         self.rows_gen = self.rows_gen.wrapping_add(1);
-        // 矩阵「显示更多」按数据代次复位：避免多次追加后单象限上限无界增长。
-        self.matrix_limits = [80; 4];
         self.visible_tasks = 0;
         self.visible_done = 0;
-        for row in &self.rows {
+        self.row_ids.clear();
+        self.row_positions.clear();
+        for (pos, row) in self.rows.iter().enumerate() {
             if let ListRow::Task(index) = row {
                 self.visible_tasks += 1;
                 if self.task_refs.get(*index).is_some_and(|task| task.done) {
                     self.visible_done += 1;
+                }
+                if let Some(task) = self.task_refs.get(*index) {
+                    self.row_ids.push(task.id);
+                    self.row_positions.push(pos);
                 }
             }
         }
@@ -1863,6 +1892,18 @@ impl State {
             })
         {
             self.cursor = None;
+        }
+        // 今日条聚合随最终快照代际刷新：install_snapshot 先推进代次，随后本函数
+        // 还可能因基线指纹变化再推进一次——若在 install 时写缓存会永久差一代，
+        // 导致每次提交都全表扫 50k。
+        if self
+            .today_load_cache
+            .as_ref()
+            .is_none_or(|(generation, _)| *generation != self.snapshot_gen)
+            && let Some(snapshot) = &self.snapshot
+        {
+            let load = logic::today_load(&snapshot.tasks);
+            self.today_load_cache = Some((self.snapshot_gen, load));
         }
     }
 
@@ -1882,13 +1923,6 @@ impl State {
         let snapshot = self.snapshot.as_ref()?;
         let index = *snapshot.project_index.get(&id)?;
         snapshot.projects.get(index)
-    }
-
-    /// 四象限「显示更多」：该格上限 +80。
-    pub fn matrix_more(&mut self, slot: usize) {
-        if let Some(limit) = self.matrix_limits.get_mut(slot) {
-            *limit = limit.saturating_add(80);
-        }
     }
 
     /// 行内提醒徽标数据（未来最近/全过期最早；完成实例不警示）。
@@ -1993,41 +2027,28 @@ impl State {
 
     /// 列表键盘导航：j/k/↑↓/Home/End/PgUp/PgDn 移动光标并滚动到可视区。
     pub fn move_cursor(&mut self, delta: i32, tx: &mut rune::Tx) {
-        let ids: Vec<i64> = self
-            .rows
-            .iter()
-            .filter_map(|row| match row {
-                ListRow::Task(index) => self.task_refs.get(*index).map(|task| task.id),
-                ListRow::Header { .. } => None,
-            })
-            .collect();
-        if ids.is_empty() {
+        if self.row_ids.is_empty() {
             return;
         }
         let current = self
             .cursor
-            .and_then(|id| ids.iter().position(|candidate| *candidate == id))
+            .and_then(|id| self.row_ids.iter().position(|candidate| *candidate == id))
             .unwrap_or(0);
         // 首次按键：向下从第一行开始，向上从最后一行开始。
         let next = if self.cursor.is_none() {
-            if delta >= 0 { 0 } else { ids.len() - 1 }
+            if delta >= 0 {
+                0
+            } else {
+                self.row_ids.len() - 1
+            }
         } else {
-            (current as i32 + delta).clamp(0, ids.len() as i32 - 1) as usize
+            (current as i32 + delta).clamp(0, self.row_ids.len() as i32 - 1) as usize
         };
-        let id = ids[next];
+        let id = self.row_ids[next];
         self.cursor = Some(id);
         self.selected = Some(id);
-        // 行高固定 30：按行序累计偏移，居中到可视区。
-        let mut y = 0.0;
-        for (pos, row) in self.rows.iter().enumerate() {
-            if let ListRow::Task(index) = row
-                && self.task_refs.get(*index).is_some_and(|task| task.id == id)
-            {
-                break;
-            }
-            let _ = pos;
-            y += ROW_HEIGHT;
-        }
+        // 行高固定 30：位置表随 rebuild_rows 一次算好，O(1) 取行序。
+        let y = self.row_positions.get(next).copied().unwrap_or(next) as f32 * ROW_HEIGHT;
         tx.scroll_to_y_f64("list-scroll", (y - 120.0).max(0.0) as f64);
     }
 
@@ -2043,20 +2064,12 @@ impl State {
         let Some(anchor) = anchor else {
             return;
         };
-        let ids: Vec<i64> = self
-            .rows
-            .iter()
-            .filter_map(|row| match row {
-                ListRow::Task(index) => self.task_refs.get(*index).map(|task| task.id),
-                ListRow::Header { .. } => None,
-            })
-            .collect();
-        let Some(start) = ids.iter().position(|id| *id == anchor) else {
+        let Some(start) = self.row_ids.iter().position(|id| *id == anchor) else {
             return;
         };
         let Some(end) = self
             .cursor
-            .and_then(|id| ids.iter().position(|candidate| *candidate == id))
+            .and_then(|id| self.row_ids.iter().position(|candidate| *candidate == id))
         else {
             return;
         };
@@ -2067,7 +2080,7 @@ impl State {
         };
         self.multi_mode = true;
         self.multi.clear();
-        for id in &ids[low..=high] {
+        for id in &self.row_ids[low..=high] {
             self.multi.insert(*id);
         }
     }
@@ -2296,11 +2309,6 @@ impl State {
 
     /// 装入快照并推进代际（派生缓存由此失效）。
     fn install_snapshot(&mut self, snapshot: Snapshot) {
-        // 今日条聚合随快照代际缓存一次（50k 行下逐帧全扫会成为渲染热点）。
-        self.today_load_cache = Some((
-            self.snapshot_gen.wrapping_add(1),
-            logic::today_load(&snapshot.tasks),
-        ));
         self.snapshot = Some(snapshot);
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
     }
@@ -6855,6 +6863,44 @@ impl State {
         });
     }
 
+    /// 改后即同步（仅推送）：与 Tauri `sync_on_change` 同口径，不拉取、不弹成功提示，
+    /// 失败只留日志；密钥不匹配仍进恢复页。
+    pub fn run_push_only_now(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let Some(record) = self
+            .settings_data
+            .as_ref()
+            .and_then(|d| d.sync_config.clone())
+        else {
+            return;
+        };
+        if record.sync_on_change == 0 || record.is_auto_sync == 0 {
+            return;
+        }
+        let data_dir = self.data_dir.clone();
+        service::reset_sync_progress();
+        self.sync_running = true;
+        self.sync_stage = "推送变更…".to_string();
+        self.sync_percent = 0;
+        self.spawn(async move {
+            let result = async {
+                let engine = service::sync_engine(&pool, &data_dir)?;
+                service::run_push_only(&engine, &record, &data_dir).await
+            }
+            .await;
+            match result {
+                Ok(_) => Msg::PushOnlyDone(Ok(())),
+                Err(error) if error.contains("[key_mismatch]") => Msg::SyncOutcome {
+                    message: error,
+                    key_mismatch: true,
+                },
+                Err(error) => Msg::PushOnlyDone(Err(error)),
+            }
+        });
+    }
+
     /// 取消进行中的同步：置取消令牌，core 在下一个检查点收尾（已传部分保留）。
     pub fn cancel_sync(&mut self) {
         if service::request_sync_cancel() {
@@ -9566,6 +9612,12 @@ impl State {
                     self.startup_sync_started = true;
                     service::start_startup_sync(&rt, pool, self.data_dir.clone());
                 }
+                if !self.idle_maintenance_started
+                    && let (Some(rt), Some(pool)) = (self.rt.clone(), self.pool.clone())
+                {
+                    self.idle_maintenance_started = true;
+                    service::start_idle_maintenance(&rt, pool, self.data_dir.clone());
+                }
             }
             Msg::Snapshot(snapshot) => {
                 self.install_snapshot(*snapshot);
@@ -9748,6 +9800,13 @@ impl State {
             Msg::Toast(message, kind) => {
                 self.push_toast(message, None, kind);
             }
+            Msg::PushOnlyDone(result) => {
+                // 后台仅推送：成功不打扰；失败只留日志（密钥不匹配已在 spawn 里转 SyncOutcome）。
+                if let Err(error) = result {
+                    log::warn!("[sync-on-change] push 失败: {error}");
+                }
+                self.sync_running = false;
+            }
             Msg::UpdateChecked(result) => {
                 self.update_checking = false;
                 match *result {
@@ -9791,16 +9850,28 @@ impl State {
                 }
             }
             Msg::AttachmentImage { hash, image } => {
-                if self.attachment_thumbs.len() >= 48 {
-                    self.attachment_thumbs.clear();
+                if !self.attachment_thumbs.contains_key(&hash) {
+                    self.attachment_thumbs_order.push_back(hash.clone());
                 }
                 self.attachment_thumbs.insert(hash, image);
+                while self.attachment_thumbs.len() > 48 {
+                    let Some(oldest) = self.attachment_thumbs_order.pop_front() else {
+                        break;
+                    };
+                    self.attachment_thumbs.remove(&oldest);
+                }
             }
             Msg::AttachmentImageFailed(hash) => {
-                if self.attachment_failed.len() >= 128 {
-                    self.attachment_failed.clear();
+                if !self.attachment_failed.contains(&hash) {
+                    self.attachment_failed_order.push_back(hash.clone());
                 }
                 self.attachment_failed.insert(hash);
+                while self.attachment_failed.len() > 128 {
+                    let Some(oldest) = self.attachment_failed_order.pop_front() else {
+                        break;
+                    };
+                    self.attachment_failed.remove(&oldest);
+                }
             }
             Msg::CloudOrphans(result) => {
                 self.cloud_orphans_busy = false;
@@ -10909,8 +10980,8 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     }
     // 标题栏同步徽标：core 进度事件折叠到单槽，每帧对比（进行中续 poll）。
     if let Some(progress) = service::sync_progress() {
-        if s.sync_stage != progress.text {
-            s.sync_stage = progress.text;
+        if s.sync_stage.as_str() != &*progress.text {
+            s.sync_stage = progress.text.to_string();
             changed = true;
         }
         if s.sync_percent != progress.percent {
@@ -11066,7 +11137,12 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     {
         s.sync_change_at = None;
         if !s.sync_running {
-            s.run_sync_now();
+            // 与 Tauri `run_on_change_sync` 同口径：未设同步密码/未解锁时静默跳过，
+            // 不做一次注定失败的推送（避免错误日志与锁竞争）。
+            let (has, unlocked) = service::sync_crypto_status(&s.data_dir);
+            if has && unlocked {
+                s.run_push_only_now();
+            }
             changed = true;
         }
     }

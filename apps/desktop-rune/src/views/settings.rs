@@ -3113,17 +3113,47 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev 82bf855",
+        "dev ae4d6ab",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev 82bf855",
+        "dev ae4d6ab",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     ("tokio", "1.x", "MIT", "github.com/tokio-rs/tokio"),
+    (
+        "reqwest",
+        "0.12",
+        "MIT / Apache-2.0",
+        "github.com/seanmonstar/reqwest",
+    ),
+    (
+        "minisign-verify",
+        "0.2",
+        "MIT",
+        "github.com/jedisct1/rust-minisign-verify",
+    ),
+    (
+        "regex",
+        "1",
+        "MIT / Apache-2.0",
+        "github.com/rust-lang/regex",
+    ),
+    (
+        "semver",
+        "1",
+        "MIT / Apache-2.0",
+        "github.com/dtolnay/semver",
+    ),
+    (
+        "base64",
+        "0.22",
+        "MIT / Apache-2.0",
+        "github.com/marshallpierce/rust-base64",
+    ),
     (
         "sqlx",
         "0.8",
