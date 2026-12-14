@@ -101,8 +101,8 @@
 | 节假日管理 | ✅ | `b60d6f6`：每月自动更新开关、缓存年份列表、2013–明年按年补更、今年/次年一键更新 |
 | 回收站滑动手势 | ✅ | `8d48163`：行内右滑恢复/左滑彻底删除（二次确认+撤销），与待办列表同手势语言 |
 
-> 第十轮终验：`:composeApp:desktopTest` **194/194 ×2**；`:androidApp:assembleDebug` **17,825,157 B**；
-> `:androidApp:assembleRelease` **3,520,879 B**；`PARITY_OK` / `VERSION_SYNC_OK 0.1.4 (10)` / `style-check 通过`。
+> 第十轮终验：`:composeApp:desktopTest` **194/194 ×2**；`:androidApp:assembleDebug` **17,826,907 B**；
+> `:androidApp:assembleRelease` **3,504,495 B**；`PARITY_OK` / `VERSION_SYNC_OK 0.1.4 (10)` / `style-check 通过`。
 
 ## 二、仍存差距
 
@@ -156,8 +156,8 @@
 ```bash
 cd apps/mobile-cmp
 ./gradlew :composeApp:desktopTest        # 194/194（连跑两遍）
-./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,825,157 B，含小组件/磁贴）
-./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,520,879 B，未签名；签名走发版密钥）
+./gradlew :androidApp:assembleDebug      # Debug APK 17.8MB（17,826,907 B，含小组件/磁贴）
+./gradlew :androidApp:assembleRelease    # Release APK 3.52MB（3,504,495 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/parity-check.mjs            # PARITY_OK

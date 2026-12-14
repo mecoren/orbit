@@ -127,7 +127,7 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
-| Android | `assembleDebug` **17,825,157 B** / `assembleRelease` **3,520,879 B**（Kotlin 2.5.0 + AndroidX 最新稳定，R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
+| Android | `assembleDebug` **17,826,907 B** / `assembleRelease` **3,504,495 B**（Kotlin 2.5.0 + AndroidX 最新稳定，R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit-0.1.4.msi 62MB**（jpackage + WiX 3.11，`chcp 65001`） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |
