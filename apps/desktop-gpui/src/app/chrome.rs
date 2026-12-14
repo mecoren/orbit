@@ -409,7 +409,7 @@ impl OrbitApp {
                     }))
                     .into_any_element(),
             );
-            trailing.push(widgets::v_divider(&p).into_any_element());
+            trailing.push(widgets::v_divider(&p).mx(px(4.)).into_any_element());
             trailing.push(self.page_overflow_menu(&p, cx));
         }
 
@@ -432,7 +432,9 @@ impl OrbitApp {
                     .window_control_area(WindowControlArea::Drag),
             );
         if !trailing.is_empty() {
-            bar = bar.child(div().flex().items_center().gap(px(2.)).children(trailing));
+            // Argus `page_bar` 的 trailing：控件间距 8（`gap_2`），分隔线
+            // 左右各 4（`mx_1`）；此前 2/6 整排偏挤（A33-3）。
+            bar = bar.child(div().flex().items_center().gap(px(8.)).children(trailing));
         }
         bar
     }
