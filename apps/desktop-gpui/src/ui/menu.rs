@@ -431,7 +431,7 @@ pub fn submenu_placement(
     let left = menu_x + 1. + INSET;
     let right = menu_x + menu_width - (1. + INSET);
     let top = menu_y + owner_top;
-    let fits_right = right + open_width <= viewport_width - MARGIN;
+    let fits_right = submenu_fits_right(menu_x, menu_width, open_width, viewport_width);
     let x = if fits_right {
         right - 4.
     } else {
@@ -441,6 +441,38 @@ pub fn submenu_placement(
         .min(viewport_height - MARGIN - full_height)
         .max(MARGIN);
     (x.min(viewport_width - full_width - MARGIN).max(MARGIN), y)
+}
+
+/// 子菜单是否在父菜单右侧展开（打开比例宽度参与判定，与 `submenu_placement`
+/// 同一公式；落位与键盘镜像左右键共用）。
+fn submenu_fits_right(
+    menu_x: f32,
+    menu_width: f32,
+    open_width: f32,
+    viewport_width: f32,
+) -> bool {
+    let right = menu_x + menu_width - (1. + INSET);
+    right + open_width <= viewport_width - MARGIN
+}
+
+/// 子菜单是否改在父菜单左侧展开（右侧放不下时）。键盘 ←/→ 按此侧别镜像。
+pub fn submenu_on_left(
+    menu_x: f32,
+    menu_width: f32,
+    open_width: f32,
+    viewport_width: f32,
+) -> bool {
+    !submenu_fits_right(menu_x, menu_width, open_width, viewport_width)
+}
+
+/// 子菜单侧别下的方向键语义（Argus `menus.rs:420-427`）：子菜单在左侧时
+/// 把 ←/→ 换回「右 = 进入、左 = 返回」的阅读方向。
+pub fn submenu_key(key: &str, on_left: bool) -> &str {
+    match key {
+        "left" if on_left => "right",
+        "right" if on_left => "left",
+        other => other,
+    }
 }
 
 /// 视口钳制（Argus `constrain_menu_layout`）：超高时限高并加 10px 滚动条槽，
@@ -475,6 +507,8 @@ struct Submenu {
     scrollable: bool,
     /// 子菜单滚动句柄（键盘移动高亮时行内跟随）。
     scroll: ScrollHandle,
+    /// 是否改在父菜单左侧展开（右侧放不下时）：←/→ 键盘按侧别镜像。
+    on_left: bool,
 }
 
 struct MenuState {
@@ -835,12 +869,19 @@ impl MenuHost {
         }
         let mut layout = measure(&item.children, window, cx);
         let (size, scrollable) = constrain_menu(&mut layout, window.viewport_size());
+        let on_left = submenu_on_left(
+            f32::from(state.origin.x),
+            f32::from(state.size.width),
+            f32::from(size.width * state.enter_scale),
+            f32::from(window.viewport_size().width),
+        );
         state.sub = Some(Submenu {
             owner: index,
             layout,
             size,
             scrollable,
             scroll: ScrollHandle::new(),
+            on_left,
         });
         // Argus：悬停打开子菜单只负责展开，不预亮首项、也不移动键盘焦点；
         // 键盘（Enter/→）打开才把首项设为键盘焦点。
@@ -1030,19 +1071,31 @@ impl MenuHost {
             }
             "down" => self.move_active(1, cx),
             "up" => self.move_active(-1, cx),
-            "right" => {
-                if let Some(index) = self.state.as_ref().and_then(|state| state.active) {
-                    self.open_submenu(index, true, window, cx);
+            // 子菜单在左侧展开时，←/→ 按可见方向镜像（Argus `submenu_key`）：
+            // 左侧子菜单的「→」= 进入、「←」= 返回。
+            "right" | "left" => {
+                let on_left = self
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.sub.as_ref())
+                    .is_some_and(|sub| sub.on_left);
+                match submenu_key(event.keystroke.key.as_str(), on_left) {
+                    "right" => {
+                        if let Some(index) = self.state.as_ref().and_then(|state| state.active) {
+                            self.open_submenu(index, true, window, cx);
+                        }
+                    }
+                    "left" => {
+                        self.sub_token += 1;
+                        if let Some(state) = &mut self.state {
+                            state.sub = None;
+                            state.sub_pending = None;
+                            state.sub_token = self.sub_token;
+                        }
+                        cx.notify();
+                    }
+                    _ => {}
                 }
-            }
-            "left" => {
-                self.sub_token += 1;
-                if let Some(state) = &mut self.state {
-                    state.sub = None;
-                    state.sub_pending = None;
-                    state.sub_token = self.sub_token;
-                }
-                cx.notify();
             }
             "enter" | "space" => {
                 if let Some(state) = &self.state

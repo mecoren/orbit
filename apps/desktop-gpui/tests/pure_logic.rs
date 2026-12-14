@@ -2491,6 +2491,23 @@ fn submenu_placement_flips_and_clamps_to_the_viewport() {
     );
 }
 
+/// A34-4：子菜单落位侧判定与 ←/→ 镜像（Argus `submenu_key` 同口径）。
+#[test]
+fn submenu_keys_and_side_follow_the_placement() {
+    use orbit_gpui::ui::menu::{submenu_key, submenu_on_left};
+
+    // 贴右边缘（1550+220 右侧放不下 160）→ 左侧展开。
+    assert!(submenu_on_left(1100., 220., 160., 1280.));
+    // 常规左置菜单 → 右侧展开。
+    assert!(!submenu_on_left(100., 220., 160., 1280.));
+    // 左侧子菜单：可见「→」= 进入、「←」= 返回。
+    assert_eq!(submenu_key("left", true), "right");
+    assert_eq!(submenu_key("right", true), "left");
+    assert_eq!(submenu_key("left", false), "left");
+    assert_eq!(submenu_key("right", false), "right");
+    assert_eq!(submenu_key("down", true), "down");
+}
+
 /// Y32-1：行内提醒取「最近未来 / 全部过期取最早」，fired 叠加完成态。
 #[test]
 fn display_reminder_picks_nearest_future_then_earliest_past() {
