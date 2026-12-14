@@ -98,6 +98,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.shortcut_help_open {
         modal_layers.push(shortcut_help_modal(&p));
     }
+    // 右键弹层先压栈：其中的「选择提醒时间」再把日期弹层压到其上（否则被盖住）。
+    if s.quick_reminder.is_some() {
+        modal_layers.push(views::dialogs::quick_reminder_modal(s, &p, dark));
+    }
+    if s.quick_comment.is_some() {
+        modal_layers.push(views::dialogs::quick_comment_modal(s, &p, dark));
+    }
     if s.date_picker.open {
         modal_layers.push(views::date_picker::overlay(s, &p, dark));
     }
@@ -109,12 +116,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.create_discard {
         modal_layers.push(views::dialogs::discard_create_modal(s, &p));
-    }
-    if s.quick_reminder.is_some() {
-        modal_layers.push(views::dialogs::quick_reminder_modal(s, &p, dark));
-    }
-    if s.quick_comment.is_some() {
-        modal_layers.push(views::dialogs::quick_comment_modal(s, &p, dark));
     }
     if s.detail_delete_open {
         modal_layers.push(views::dialogs::detail_delete_modal(s, &p));
@@ -1857,7 +1858,11 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .fill(if active { p.hover_strong } else { NONE })
                 .hover(if active { p.hover_strong } else { p.hover })
                 .child(if active {
-                    el().absolute(0.0, 7.0).w(3.0).h(16.0).radius(1.5).fill(p.accent)
+                    el().absolute(0.0, 7.0)
+                        .w(3.0)
+                        .h(16.0)
+                        .radius(1.5)
+                        .fill(p.accent)
                 } else {
                     el()
                 })
@@ -2086,7 +2091,11 @@ fn project_row(
         .fill(if active { p.hover_strong } else { NONE })
         .hover(if active { p.hover_strong } else { p.hover })
         .child(if active {
-            el().absolute(0.0, 7.0).w(3.0).h(16.0).radius(1.5).fill(p.accent)
+            el().absolute(0.0, 7.0)
+                .w(3.0)
+                .h(16.0)
+                .radius(1.5)
+                .fill(p.accent)
         } else {
             el()
         })
@@ -2179,7 +2188,11 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .fill(if active { p.hover_strong } else { NONE })
         .hover(if active { p.hover_strong } else { p.hover })
         .child(if active {
-            el().absolute(0.0, 7.0).w(3.0).h(16.0).radius(1.5).fill(p.accent)
+            el().absolute(0.0, 7.0)
+                .w(3.0)
+                .h(16.0)
+                .radius(1.5)
+                .fill(p.accent)
         } else {
             el()
         })

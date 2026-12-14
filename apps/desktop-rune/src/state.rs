@@ -244,7 +244,8 @@ pub enum Boot {
 }
 
 /// 标签管理弹层（列表 / 新建 / 改名 / 改色 / 删除）。
-pub struct LabelEditor {    pub open: bool,
+pub struct LabelEditor {
+    pub open: bool,
     pub edit_id: Option<i64>,
     pub name: TextEdit,
     pub color: String,
@@ -2824,8 +2825,14 @@ impl State {
                 service::create_subtask(&pool, id, subtask).await?;
             }
             if let Some(at) = remind_at {
-                service::create_reminder_full(&pool, id, at, reminder_constant, reminder_interval_min)
-                    .await?;
+                service::create_reminder_full(
+                    &pool,
+                    id,
+                    at,
+                    reminder_constant,
+                    reminder_interval_min,
+                )
+                .await?;
             }
             if done {
                 service::complete(&pool, id).await?;

@@ -897,8 +897,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         } else {
                             String::new()
                         },
-                        row_
-                            .error_message
+                        row_.error_message
                             .as_deref()
                             .filter(|_| row_.status != "cancelled")
                             .map(|error| format!(" · {error}"))
@@ -1532,9 +1531,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         let first = buckets
                             .iter()
                             .next()
-                            .map(|(_, fingerprint)| {
-                                fingerprint.chars().take(8).collect::<String>()
-                            })
+                            .map(|(_, fingerprint)| fingerprint.chars().take(8).collect::<String>())
                             .unwrap_or_default();
                         rows.push(setting_row(
                             p,
@@ -2820,6 +2817,16 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         |s: &mut State| s.load_log_overview(),
     ));
     if let Some(logs) = &s.log_overview {
+        if !logs.readable {
+            rows.push(setting_row(
+                p,
+                "日志可读性",
+                Some(info_text(
+                    p,
+                    logs.reason.clone().unwrap_or_else(|| "不可读".to_string()),
+                )),
+            ));
+        }
         let dir_path = std::path::PathBuf::from(&logs.dir);
         rows.push(action_row(
             p,
@@ -3098,12 +3105,6 @@ const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
         "0.61",
         "MIT / Apache-2.0",
         "github.com/microsoft/windows-rs",
-    ),
-    (
-        "anyhow",
-        "1.x",
-        "MIT / Apache-2.0",
-        "github.com/dtolnay/anyhow",
     ),
     ("log", "0.4", "MIT / Apache-2.0", "github.com/rust-lang/log"),
     (

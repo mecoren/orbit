@@ -630,6 +630,31 @@ mod tests {
         assert_eq!(menu.check_placement, rune_kit::MenuCheckPlacement::Leading);
     }
 
+    /// Mica 半透明合成：透明底透出 top 的 alpha，不透明底退化为普通混合。
+    #[test]
+    fn composite_keeps_alpha_for_transparent_bases() {
+        let transparent = Color {
+            a: 0.0,
+            ..rgb(0x202020)
+        };
+        let top = rgba(0xffffff, 0.5);
+        let out = composite(transparent, top);
+        assert!((out.a - 0.5).abs() < 1e-4, "alpha: {out:?}");
+        assert!((out.r - 1.0).abs() < 1e-4, "rgb 应保持 top: {out:?}");
+        let opaque = rgb(0x202020);
+        let out = composite(opaque, top);
+        assert!((out.a - 1.0).abs() < 1e-4, "opaque: {out:?}");
+        // layer(0.035) 叠 accent(0.08)：alpha ≈ 0.112，色相靠近 accent。
+        let layer = rgba(0xffffff, 0.035);
+        let accent = Color {
+            a: 0.08,
+            ..rgb(0x3b82f6)
+        };
+        let out = composite(layer, accent);
+        assert!((out.a - 0.1122).abs() < 1e-3, "layer alpha: {out:?}");
+        assert!(out.b > out.r, "应偏 accent 蓝: {out:?}");
+    }
+
     /// 主色 hover 走 HSL 提亮：红通道保持 0（原来线性插值会洗到 80/255）。
     #[test]
     fn brighter_keeps_hue_and_lifts_lightness() {

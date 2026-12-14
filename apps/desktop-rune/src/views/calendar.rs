@@ -1102,6 +1102,8 @@ fn day_cell(
         } else {
             NONE
         })
+        // Argus hover 反馈（非选中格轻微加深；今天/选中保持自身底色）。
+        .hover(if is_today || selected { NONE } else { p.hover })
         .on_press(move |s: &mut State| s.select_calendar_day(day_ms))
         .on_layout_tx(|s: &mut State, rect: [f32; 4], _: &mut rune::Tx| {
             s.calendar_cell_w = rect[2];

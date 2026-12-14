@@ -148,9 +148,7 @@ pub enum Msg {
     /// 诊断分区：日志目录概览（进入分区时按需装载，不随首屏）。
     Logs(Box<LogOverview>),
     /// 同步分区：账本（`sync_state.json`）；读取失败保留错误文案。
-    SyncLedger(
-        Result<Box<orbit_core::cloud_sync::state::SyncState>, String>,
-    ),
+    SyncLedger(Result<Box<orbit_core::cloud_sync::state::SyncState>, String>),
     /// 写路径失败：页面顶部错误横幅显示。
     Error(String),
     /// 写路径成功、正在重载（仅用于状态栏/忙碌提示）。
@@ -275,6 +273,9 @@ pub struct LogFileView {
 #[derive(Default, Clone)]
 pub struct LogOverview {
     pub dir: String,
+    /// 目录可读；false 时 `reason` 给出原因（与 Tauri `LogOverview.readable` 同口径）。
+    pub readable: bool,
+    pub reason: Option<String>,
     pub files: Vec<LogFileView>,
 }
 
@@ -284,43 +285,51 @@ const LOG_FILE_LIMIT: usize = 20;
 /// 按修改时间倒序、截断 20 个；目录缺失/不可读返回空清单，不报错）。
 pub fn log_overview(data_dir: &Path) -> LogOverview {
     let dir = log_dir(data_dir);
-    let mut files: Vec<LogFileView> = std::fs::read_dir(&dir)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok())
-                .filter_map(|entry| {
-                    let meta = entry.metadata().ok()?;
-                    if !meta.is_file() {
-                        return None;
-                    }
-                    let modified_ms = meta
-                        .modified()
-                        .ok()
-                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|delta| delta.as_millis() as i64)
-                        .unwrap_or(0);
-                    Some(LogFileView {
-                        name: entry.file_name().to_string_lossy().to_string(),
-                        size_bytes: meta.len() as i64,
-                        modified_ms,
-                    })
-                })
-                .collect()
+    let dir_string = dir.to_string_lossy().to_string();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return LogOverview {
+                dir: dir_string,
+                readable: false,
+                reason: Some(format!("日志目录不可读：{error}")),
+                files: Vec::new(),
+            };
+        }
+    };
+    let mut files: Vec<LogFileView> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|delta| delta.as_millis() as i64)
+                .unwrap_or(0);
+            Some(LogFileView {
+                name: entry.file_name().to_string_lossy().to_string(),
+                size_bytes: meta.len() as i64,
+                modified_ms,
+            })
         })
-        .unwrap_or_default();
+        .collect();
     files.sort_by_key(|file| std::cmp::Reverse(file.modified_ms));
     files.truncate(LOG_FILE_LIMIT);
     LogOverview {
-        dir: dir.to_string_lossy().to_string(),
+        dir: dir_string,
+        readable: true,
+        reason: None,
         files,
     }
 }
 
 /// 同步账本（只读诊断）：`sync_state.json` 的水位线 / epoch / 设备 / 远端桶指纹。
 /// 与 Tauri `cloud_sync_get_state` 同源（core `SyncStateStore`），文件缺失返回默认账本。
-pub fn sync_ledger(
-    data_dir: &Path,
-) -> Result<orbit_core::cloud_sync::state::SyncState, String> {
+pub fn sync_ledger(data_dir: &Path) -> Result<orbit_core::cloud_sync::state::SyncState, String> {
     orbit_core::cloud_sync::state::SyncStateStore::new(data_dir)
         .load()
         .map_err(|error| error.to_string())

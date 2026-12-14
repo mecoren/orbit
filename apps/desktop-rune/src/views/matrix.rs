@@ -202,9 +202,7 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
             row()
                 .gap(2.0)
                 .center_y()
-                .child(
-                    icon(&icons::CLOCK, 10.0).color(if overdue { p.danger } else { p.muted }),
-                )
+                .child(icon(&icons::CLOCK, 10.0).color(if overdue { p.danger } else { p.muted }))
                 .child(
                     text(&*task.due_text)
                         .font(theme::style(theme::TEXT_MICRO))
@@ -257,19 +255,23 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
         .child(
             el().key(format!("matrix-fav-{id}"))
                 .role("button")
-                .label(if task.favorite { "取消收藏" } else { "收藏" })
-                .help(if task.favorite { "取消收藏" } else { "收藏" })
+                .label(if task.favorite {
+                    "取消收藏"
+                } else {
+                    "收藏"
+                })
+                .help(if task.favorite {
+                    "取消收藏"
+                } else {
+                    "收藏"
+                })
                 .size(24.0, 24.0)
                 .radius(RADIUS)
                 .center()
                 .hover(p.hover)
                 .press(p.press)
                 .on_press(move |s: &mut State| s.toggle_favorite(id))
-                .child(icon(&icons::STAR, 13.0).color(if task.favorite {
-                    p.fav
-                } else {
-                    p.faint
-                })),
+                .child(icon(&icons::STAR, 13.0).color(if task.favorite { p.fav } else { p.faint })),
         )
 }
 

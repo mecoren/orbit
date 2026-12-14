@@ -2040,11 +2040,7 @@ pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
                             .width(None)
                             .height(32.0)
                             .on_edit(|s: &mut State| {
-                                &mut s
-                                    .quick_reminder
-                                    .as_mut()
-                                    .expect("弹层已关闭不应编辑")
-                                    .input
+                                &mut s.quick_reminder.as_mut().expect("弹层已关闭不应编辑").input
                             })
                             .on_submit(|s: &mut State, _| s.save_quick_reminder())
                             .build(kit)
@@ -2087,12 +2083,20 @@ pub fn quick_reminder_modal(s: &State, p: &Palette, dark: bool) -> El {
                 .gap(SPACE_MD)
                 .center_y()
                 .child(el().grow(1.0))
-                .child(action_button(p, "quick-reminder-cancel", "取消", false, |s| {
-                    s.close_quick_reminder()
-                }))
-                .child(action_button(p, "quick-reminder-save", "保存", true, |s| {
-                    s.save_quick_reminder()
-                })),
+                .child(action_button(
+                    p,
+                    "quick-reminder-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_quick_reminder(),
+                ))
+                .child(action_button(
+                    p,
+                    "quick-reminder-save",
+                    "保存",
+                    true,
+                    |s| s.save_quick_reminder(),
+                )),
         );
     modal_root(p, "quick-reminder", State::close_quick_reminder, card)
 }
@@ -2134,11 +2138,7 @@ pub fn quick_comment_modal(s: &State, p: &Palette, dark: bool) -> El {
                 .rows(5)
                 .placeholder("输入评论…")
                 .on_edit(|s: &mut State| {
-                    &mut s
-                        .quick_comment
-                        .as_mut()
-                        .expect("弹层已关闭不应编辑")
-                        .input
+                    &mut s.quick_comment.as_mut().expect("弹层已关闭不应编辑").input
                 })
                 .build(kit),
         )
@@ -2153,12 +2153,20 @@ pub fn quick_comment_modal(s: &State, p: &Palette, dark: bool) -> El {
                         .color(p.faint)
                         .grow(1.0),
                 )
-                .child(action_button(p, "quick-comment-cancel", "取消", false, |s| {
-                    s.close_quick_comment()
-                }))
-                .child(action_button(p, "quick-comment-save", "保存", true, |s| {
-                    s.save_quick_comment()
-                })),
+                .child(action_button(
+                    p,
+                    "quick-comment-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_quick_comment(),
+                ))
+                .child(action_button(
+                    p,
+                    "quick-comment-save",
+                    "保存",
+                    true,
+                    |s| s.save_quick_comment(),
+                )),
         );
     modal_root(p, "quick-comment", State::close_quick_comment, card)
 }
@@ -2197,9 +2205,13 @@ pub fn detail_delete_modal(s: &State, p: &Palette) -> El {
                 .gap(SPACE_MD)
                 .center_y()
                 .child(el().grow(1.0))
-                .child(action_button(p, "detail-delete-cancel", "取消", false, |s| {
-                    s.close_detail_delete()
-                }))
+                .child(action_button(
+                    p,
+                    "detail-delete-cancel",
+                    "取消",
+                    false,
+                    |s| s.close_detail_delete(),
+                ))
                 .child(
                     el().key("detail-delete-confirm")
                         .role("button")
