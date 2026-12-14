@@ -35,7 +35,6 @@ pub fn render(s: &State, p: &Palette) -> El {
         )
         .virtual_rows_version(s.rows_gen)
         // 惰性填充：静止窗口不安排 overscan 填充帧（滚动/输入帧补齐）。
-        .virtual_fill(rune::VirtualFill::Lazy)
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
             if s.table_visible != next {
