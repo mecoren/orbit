@@ -96,8 +96,46 @@ artifact 复核——本机不可闭环，不宣称完成。
 
 ## 4. 落地记录
 
-（待回填）
+| 批次 | 提交 | 内容 | 验证 |
+| --- | --- | --- | --- |
+| S0 | `65c19139` | 基线 + 计划 | 见 §1 |
+| S1 | `c69c8256` | A34-1 确认弹层 Enter 焦点归属 | check 0 |
+| S2 | `73c2505b` | T34-1 过期清理走 core 守卫 | check 0 |
+| S3 | `b829e8bc` | T34-2 批量完成派生跟踪 + 逐条容错 | check 0 |
+| S4 | `364bd97d` | A34-2 页面入场首帧重锚 | check 0 |
+| S5 | `1dd04ef3` | T34-6 时间轴块文字与完成态 | check 0 |
+| S6 | `0f1f7ce4` | T34-3 批量移动重排 position | check 0 |
+| S7 | `f18f294d` | T34-4 批量改期保留原时刻 | check 0；pure_logic 127 |
+| S8 | `120fc2f4` | T34-5 批量写逐条容错 | check 0 |
+| S9 | `96540663` | A34-3 下拉卡高补边框 | check 0 |
+| S10 | `d0eef9c1` | A34-4 子菜单侧别镜像按键 | check 0；pure_logic 128 |
+| S11 | `8e95f5c2` | A34-5 弹层正文滚动条 | check 0 |
+| — | `420799ff` | rustfmt（仅格式化） | fmt 0 |
 
 ## 5. 终验证据
 
-（待回填）
+终验代码 HEAD 为 `420799ff`（12 个功能/样式提交；本文档与 CHANGELOG 提交另计）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check` | 退出码 0（5.17s） |
+| `clippy --lib -- -D warnings` | 退出码 0（6.73s） |
+| `cargo fmt --check` | 退出码 0 |
+| `pure_logic` ×2 | **128 passed / 0 failed**（两遍；较上轮 +2 金标用例） |
+| `ui_behavior --features ui-test` | **5 passed / 0 failed** |
+| `geometry` ×2（新 exe） | OK ×2：1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34 |
+| `gpui-parity` | `GPUI_PARITY_OK`（131 项） |
+| `ui-entry-parity` | `UI_ENTRY_PARITY_OK（13 / 5 / 20）` |
+| `parity-report` | `PARITY_REPORT_OK（9/9）` |
+| `gpui-gate --gate` | 退出码 0（`GPUI_GATE_OK` 12 项） |
+| `audit-unbounded --gate` | 命中 0 处 / 0 组 |
+| release | `build --release --locked` 退出码 0（**8m35s**）；`target/release/orbit-gpui.exe` **61,455,360 B**，sha256 前 16 `ed95b92e83d8ba27` |
+| 截图 | **7/7 ok**（2264×1468）：01 列表、08 时间轴、13 新建抽屉、34 页签菜单、48 确认弹层、61 时间轴滚到 13:00、14 详情；debug 预验另拍 08/13/34/48 |
+| 20k 性能（`gpui20k`，3 runs） | 首帧 **335 / 310 / 310ms**（上轮 339–816ms，同档或更好）；WS 120.5 / 120.4 / 120.5MB；private 115.7 / 115.6 / 115.8MB；空闲 CPU 0.016 / 0.047 / 0.047s per 5s；滚动 CPU 2.406 / 2.375 / 2.328s；render p95 **0.492 / 0.492 / 0.513ms** |
+
+视觉证据（本机 `docs/screenshots/` 为 gitignore，不提交）：
+- 时间轴块文字由项目色改为默认前景后，绿/橙/蓝/青块标题清晰可读（08/61 对照
+  S0 基线截图）。
+- 确认弹层正文右侧已让出 10px 滚动槽；短正文不绘制滚动条（48 无回归）。
+- 页签「⋯」菜单与含子项的分组正常出帧（34）；新建抽屉表单无重排（13）。
+
