@@ -126,8 +126,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .w_full()
             .h_full()
             .child_exit(rune::Transition::scale(0.96).combined(rune::Transition::opacity()))
-            // Argus 退场拆分：缩放 167ms settle、淡出 100ms 线性（两条 lane 独立）。
-            .child_exit_motion(rune::Curve::tween(0.167, rune::Easing::EASE_IN))
+            // Argus 退场拆分：缩放 167ms settle(0,0,0,1)、淡出 100ms 线性（两条 lane 独立）。
+            .child_exit_motion(rune::Curve::tween(
+                0.167,
+                rune::Easing::cubic(0.0, 0.0, 0.0, 1.0),
+            ))
             .child_exit_opacity_motion(rune::Curve::tween(0.10, rune::Easing::LINEAR))
             .children(modal_layers),
     );
@@ -150,6 +153,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .children(popup_menu_layers(s, &p, dark)),
     );
+    // 窗控组始终最上层（Argus deferred caption）：弹层/抽屉的 scrim 不吞关闭钮。
+    root = root.child(caption_group(s, cx, &p, insets, viewport_w));
     if s.exit_sync {
         root = root.child(exit_sync_overlay(s, &p));
     }
@@ -1289,6 +1294,16 @@ fn titlebar(
     search_width: f32,
 ) -> El {
     let (viewport_w, _) = cx.window_size();
+    // 搜索框按窗口居中（Argus layout.rs 同口径），再夹在 brand 与右侧动作区之间；
+    // 旧实现只在 brand/actions 的剩余空间里居中，1280 宽时左偏约 69px。
+    let actions_reserved = 4.0 * CONTROL_HEIGHT
+        + 3.0 * 2.0
+        + insets.trailing.max(SPACE_XS)
+        + 4.0 * CAPTION_BUTTON_WIDTH;
+    let center_avail =
+        (viewport_w - s.sidebar_width - actions_reserved).max(search_width + SPACE_LG);
+    let search_left = ((viewport_w - search_width) / 2.0 - s.sidebar_width)
+        .clamp(SPACE_LG, (center_avail - search_width).max(SPACE_LG));
     let sync_configured = s
         .settings_data
         .as_ref()
@@ -1310,8 +1325,9 @@ fn titlebar(
                 .key("titlebar-center")
                 .grow(1.0)
                 .min_w(0.0)
-                .justify_center()
-                .px(SPACE_LG)
+                .justify_start()
+                .pl(search_left)
+                .pr(SPACE_LG)
                 .child({
                     let focused = s.search.focused;
                     let filled = !s.search.text.trim().is_empty();
@@ -1346,7 +1362,17 @@ fn titlebar(
                         } else {
                             p.control
                         })
-                        .hover(p.control_hover)
+                        // Argus：聚焦/已填充时不挂 hover（旧实现会再叠 .55 层，把
+                        // 填充态的 9% accent 底洗白）。
+                        .hover_fill(if focused || filled {
+                            if focused {
+                                p.layer_strong
+                            } else {
+                                theme::mix(p.control, p.accent, 0.09)
+                            }
+                        } else {
+                            p.control_hover
+                        })
                         .child(icon(&icons::SEARCH, ICON_MD).color(if focused || filled {
                             p.accent
                         } else {
@@ -1381,7 +1407,7 @@ fn titlebar(
                         } else if focused {
                             el()
                         } else {
-                            widgets::kbd_single(p, "Ctrl K")
+                            widgets::kbd_hint(p, "Ctrl K")
                         })
                         // 底部 accent 底线（Argus accent_edge：聚焦 2px、填充未聚焦 1px，
                         // 左右内缩 3px）。
@@ -1476,79 +1502,93 @@ fn titlebar(
                     },
                 )),
         )
-        // 窗控组：贴右上角、顶对齐 32 高，下方 16px 保留拖拽带。
-        .child(
-            row()
-                .key("caption-group")
-                .no_window_drag()
-                .absolute(
-                    viewport_w - 4.0 * CAPTION_BUTTON_WIDTH - insets.trailing,
-                    0.0,
-                )
-                .h(CAPTION_BUTTON_HEIGHT)
-                .child(
-                    el().key("window-pin")
-                        .role("button")
-                        .label(if s.window_pinned {
-                            "取消置顶"
-                        } else {
-                            "置顶窗口"
-                        })
-                        .help(if s.window_pinned {
-                            "取消置顶"
-                        } else {
-                            "置顶窗口"
-                        })
-                        .focusable(false)
-                        .size(CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT)
-                        .center()
-                        .fill(NONE)
-                        .hover(p.control_hover)
-                        .press(p.press)
-                        .no_window_drag()
-                        .on_press(|s: &mut State, _: &mut rune::Tx| s.toggle_window_pinned())
-                        .child(icon(&icons::PIN, 14.0).color(if s.window_pinned {
-                            p.accent
-                        } else {
-                            p.ink
-                        })),
-                )
-                .child(caption_button(
-                    p,
-                    "caption-min",
-                    &icons::MINUS,
-                    "最小化",
-                    false,
-                    |_: &mut State, tx: &mut rune::Tx| tx.minimize(),
-                ))
-                .child(caption_button(
-                    p,
-                    "caption-max",
-                    if cx.is_maximized() {
-                        &icons::COPY
-                    } else {
-                        &icons::SQUARE
-                    },
-                    if cx.is_maximized() {
-                        "还原"
-                    } else {
-                        "最大化"
-                    },
-                    false,
-                    |_: &mut State, tx: &mut rune::Tx| tx.toggle_maximized(),
-                ))
-                .child(caption_button(
-                    p,
-                    "caption-close",
-                    &icons::X,
-                    "关闭",
-                    true,
-                    |_: &mut State, tx: &mut rune::Tx| tx.close_window(),
-                )),
-        )
 }
 
-/// 侧栏 5px 拖拽条：150–320 夹取，松手落盘。
+/// 窗控组：贴右上角、顶对齐 32 高（Argus caption 走 deferred，始终在遮罩之上）。
+///
+/// 从 titlebar 抽出为根级覆盖层：任一 modal/抽屉的全屏 scrim 都在它之下，
+/// 弹层打开时关闭/最小化/最大化/置顶仍可点（2026-12-15 原语审计 P0）。
+fn caption_group(
+    s: &State,
+    cx: &mut Cx<State>,
+    p: &Palette,
+    insets: rune::ChromeInsets,
+    viewport_w: f32,
+) -> El {
+    row()
+        .key("caption-group")
+        .no_window_drag()
+        .absolute(
+            viewport_w - 4.0 * CAPTION_BUTTON_WIDTH - insets.trailing,
+            0.0,
+        )
+        .h(CAPTION_BUTTON_HEIGHT)
+        .child(
+            el().key("window-pin")
+                .role("button")
+                .label(if s.window_pinned {
+                    "取消置顶"
+                } else {
+                    "置顶窗口"
+                })
+                .help(if s.window_pinned {
+                    "取消置顶"
+                } else {
+                    "置顶窗口"
+                })
+                .focusable(false)
+                .size(CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT)
+                .center()
+                .fill(NONE)
+                .hover_fill(p.control_hover)
+                .press_fill(p.press)
+                .no_window_drag()
+                .on_press(|s: &mut State, _: &mut rune::Tx| s.toggle_window_pinned())
+                .child({
+                    let glyph = icon(&icons::PIN, 14.0).color(if s.window_pinned {
+                        p.accent
+                    } else {
+                        p.ink
+                    });
+                    match s.icon_pose("window-pin") {
+                        Some(pose) => glyph.transform_matrix(pose.matrix()),
+                        None => glyph,
+                    }
+                }),
+        )
+        .child(caption_button(
+            p,
+            "caption-min",
+            &icons::MINUS,
+            "最小化",
+            false,
+            |_: &mut State, tx: &mut rune::Tx| tx.minimize(),
+        ))
+        .child(caption_button(
+            p,
+            "caption-max",
+            if cx.is_maximized() {
+                &icons::COPY
+            } else {
+                &icons::SQUARE
+            },
+            if cx.is_maximized() {
+                "还原"
+            } else {
+                "最大化"
+            },
+            false,
+            |_: &mut State, tx: &mut rune::Tx| tx.toggle_maximized(),
+        ))
+        .child(caption_button(
+            p,
+            "caption-close",
+            &icons::X,
+            "关闭",
+            true,
+            |_: &mut State, tx: &mut rune::Tx| tx.close_window(),
+        ))
+}
 fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
     el().key("sidebar-resize")
         .w(5.0)
@@ -1564,12 +1604,12 @@ fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
 }
 
 /// Windows 标准关闭钮红（Argus/GPUI caption 固定值，不随主题 danger 变）。
-const CAPTION_CLOSE_RED: Color = Color {
-    r: 196.0 / 255.0,
-    g: 43.0 / 255.0,
-    b: 28.0 / 255.0,
-    a: 1.0,
-};
+///
+/// 必须走 `theme::rgb` 做 sRGB→线性换算：直接把 196/43/28 写进线性通道会在
+/// 输出端显示成偏亮的 #E5725E（2026-12-15 Argus 原语审计）。
+fn caption_close_red() -> Color {
+    theme::rgb(0xc42b1c)
+}
 
 /// 自绘窗控按钮：46×32、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
 fn caption_button(
@@ -1592,20 +1632,18 @@ fn caption_button(
         .no_window_drag()
         .on_press(on_press);
     if close {
+        let red = caption_close_red();
         // 常驻 ink（暗色白/亮色黑）；悬停红底时组色转 on_danger（白/深棕）。
         button = button
             .hover_group()
-            .hover(CAPTION_CLOSE_RED)
-            .press(Color {
-                a: 0.90,
-                ..CAPTION_CLOSE_RED
-            })
-            .child(icon(ic, ICON_MD).color(p.ink).group_color(Color::WHITE));
+            .hover_fill(red)
+            .press_fill(theme::mix(red, p.background, 0.1))
+            .child(icon(ic, 14.0).color(p.ink).group_color(Color::WHITE));
     } else {
         button = button
-            .hover(p.control_hover)
-            .press(p.press)
-            .child(icon(ic, ICON_MD).color(p.ink));
+            .hover_fill(p.control_hover)
+            .press_fill(p.press)
+            .child(icon(ic, 14.0).color(p.ink));
     }
     button
 }
@@ -1620,7 +1658,7 @@ fn brand(s: &State, p: &Palette) -> El {
             s.sidebar_width
         })
         .h_full()
-        .pl(if collapsed { 0.0 } else { SPACE_LG })
+        .pl(if collapsed { 0.0 } else { SPACE_XL })
         .gap(SPACE_TEN)
         .center_y()
         .window_drag();
@@ -1643,11 +1681,7 @@ fn brand(s: &State, p: &Palette) -> El {
     };
     let mut brand = brand.child(mark);
     if !collapsed {
-        brand = brand.child(
-            text("循迹")
-                .font(theme::style(theme::TEXT_14_SEMIBOLD))
-                .color(p.ink),
-        );
+        brand = brand.child(text("循迹").font(theme::style(theme::TEXT_14)).color(p.ink));
     }
     brand
 }
@@ -1851,17 +1885,18 @@ fn sidebar(s: &State, p: &Palette) -> El {
                 .w_full()
                 .h(NAV_ROW_HEIGHT)
                 .mx(NAV_INSET)
-                .px(SPACE_MD)
-                .gap(SPACE_MD)
+                .px(SPACE_LG)
+                .gap(SPACE_LG)
                 .center_y()
                 .radius(RADIUS)
                 .fill(if active { p.hover_strong } else { NONE })
-                .hover(if active { p.hover_strong } else { p.hover })
+                .hover_fill(if active { p.hover_strong } else { p.hover })
+                .press_fill(p.press)
                 .child(if active {
-                    el().absolute(0.0, 7.0)
+                    el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
                         .w(3.0)
                         .h(16.0)
-                        .radius(1.5)
+                        .radius(2.0)
                         .fill(p.accent)
                 } else {
                     el()
@@ -1877,7 +1912,7 @@ fn sidebar(s: &State, p: &Palette) -> El {
                     } else {
                         title
                     })
-                    .font(theme::style(theme::TEXT_SMALL))
+                    .font(theme::style(theme::TEXT_UI))
                     .color(p.ink)
                     .grow(1.0)
                     .truncate(),
@@ -2083,18 +2118,19 @@ fn project_row(
         .w_full()
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .pl(SPACE_XS + project.depth as f32 * 16.0)
-        .pr(SPACE_MD)
-        .gap(SPACE_SM)
+        .pl(SPACE_LG + project.depth as f32 * 16.0)
+        .pr(SPACE_LG)
+        .gap(SPACE_LG)
         .center_y()
-        .radius(RADIUS_MENU)
+        .radius(RADIUS)
         .fill(if active { p.hover_strong } else { NONE })
-        .hover(if active { p.hover_strong } else { p.hover })
+        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .press_fill(p.press)
         .child(if active {
-            el().absolute(0.0, 7.0)
+            el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
                 .w(3.0)
                 .h(16.0)
-                .radius(1.5)
+                .radius(2.0)
                 .fill(p.accent)
         } else {
             el()
@@ -2128,7 +2164,7 @@ fn project_row(
         line = line.child(
             el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
                 .size(3.0, 16.0)
-                .radius(1.5)
+                .radius(2.0)
                 .fill(p.accent),
         );
     }
@@ -2155,7 +2191,7 @@ fn project_row(
             text(title)
                 .font(theme::style(theme::TEXT_UI))
                 .color(if active {
-                    p.accent
+                    p.ink
                 } else if project.archived {
                     p.faint
                 } else {
@@ -2180,18 +2216,19 @@ fn project_row_plain(p: &Palette, title: &str, color: Color, count: i64, active:
         .w_full()
         .h(PROJECT_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .pl(SPACE_SM + 16.0)
-        .pr(SPACE_MD)
-        .gap(SPACE_SM)
+        .pl(SPACE_LG + 16.0)
+        .pr(SPACE_LG)
+        .gap(SPACE_LG)
         .center_y()
-        .radius(RADIUS_MENU)
+        .radius(RADIUS)
         .fill(if active { p.hover_strong } else { NONE })
-        .hover(if active { p.hover_strong } else { p.hover })
+        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .press_fill(p.press)
         .child(if active {
-            el().absolute(0.0, 7.0)
+            el().absolute(0.0, (PROJECT_ROW_HEIGHT - 16.0) / 2.0)
                 .w(3.0)
                 .h(16.0)
-                .radius(1.5)
+                .radius(2.0)
                 .fill(p.accent)
         } else {
             el()

@@ -6,7 +6,11 @@
 //! - 点击正文 = 打开任务详情（请求经 `take_open_request` 交 UI 线程消费）；
 //! - 完成 / 推迟写回 core 并补 `notification_log` 留痕。
 //!
-//! `wait_for_response` 是阻塞 API：每条通知一个守护线程，动作完成后自然退出。
+//! `wait_for_response` 是阻塞 API，且 `Timeout::Never` 下要等用户动作才返回：
+//! 这里用**单 worker 串行 show + 按提醒 id 去重的等待线程**，避免持续提醒每
+//! N 分钟再到期时线程/WinRT 句柄无界累积（2026-12-15 性能审计：原实现约
+//! 288 线程/天/条）。队列有界（64，满则丢弃并记日志）；活动集合按提醒行 id
+//! 去重，直到用户动作/系统收起才释放——数据天然有界。
 //! 通知失败只记日志，不影响应用内 toast 与提醒轮询。
 
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -28,12 +32,62 @@ pub fn take_open_request() -> Option<i64> {
     }
 }
 
+/// 通知任务（UI 线程只投递；`show` 与等待都在后台线程）。
+struct NotifyJob {
+    handle: Handle,
+    pool: SqlitePool,
+    row: orbit_core::api::todo_api::DueReminderRow,
+}
+
+/// 有界通知队列（容量 64；持续提醒高峰时丢弃并记日志，不堆积内存）。
+static NOTIFY_TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<NotifyJob>> =
+    std::sync::OnceLock::new();
+/// 仍挂着等待用户动作的提醒行 id（每个 id 至多一条通知/一个等待线程）。
+// bounded-by-data: 条目数 ≤ 当前到期提醒行数；动作/收起后立即移除。
+static ACTIVE_NOTIFICATIONS: std::sync::Mutex<std::collections::BTreeSet<i64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn notify_channel() -> &'static std::sync::mpsc::SyncSender<NotifyJob> {
+    NOTIFY_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<NotifyJob>(64);
+        let _ = std::thread::Builder::new()
+            .name("orbit-notify".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    show_and_wait(job);
+                }
+            });
+        tx
+    })
+}
+
 /// 展示一条到期提醒系统通知（不阻塞调用线程）。
 pub fn notify_due(
     handle: Handle,
     pool: SqlitePool,
     row: orbit_core::api::todo_api::DueReminderRow,
 ) {
+    if notify_channel()
+        .try_send(NotifyJob { handle, pool, row })
+        .is_err()
+    {
+        log::debug!("notify: queue full, dropped one reminder");
+    }
+}
+
+/// worker 内串行执行业务：先按提醒 id 去重，再 show 并起等待线程。
+fn show_and_wait(job: NotifyJob) {
+    let NotifyJob { handle, pool, row } = job;
+    let reminder_id = row.id;
+    {
+        let Ok(mut active) = ACTIVE_NOTIFICATIONS.lock() else {
+            return;
+        };
+        if !active.insert(reminder_id) {
+            // 同一提醒仍挂着：持续提醒的下一档不再重复弹（也避免线程累积）。
+            return;
+        }
+    }
     let minutes = (row.constant_interval_ms.max(60_000) / 60_000).max(1);
     let body = if row.is_constant != 0 {
         format!(
@@ -70,92 +124,103 @@ pub fn notify_due(
 
     let Ok(notification_handle) = notification.show() else {
         log::debug!("notify: show failed");
+        if let Ok(mut active) = ACTIVE_NOTIFICATIONS.lock() {
+            active.remove(&reminder_id);
+        }
         return;
     };
 
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel::<notify_rust::NotificationResponse>();
-        if notification_handle
+        let responded = notification_handle
             .wait_for_response(move |response: &notify_rust::NotificationResponse| {
                 let _ = tx.send(response.clone());
             })
-            .is_err()
-        {
-            return;
+            .is_ok();
+        let response = if responded { rx.recv().ok() } else { None };
+        if let Some(response) = response {
+            handle_response(handle, pool, row, response);
         }
-        let Ok(response) = rx.recv() else {
-            return;
-        };
-        match response {
-            notify_rust::NotificationResponse::Default => {
-                // 先唤起主窗再看详情：通知点击时窗口可能已隐藏/最小化。
-                crate::focus_main_window();
-                OPEN_TASK_REQUEST.store(row.task_id, Ordering::SeqCst);
-            }
-            notify_rust::NotificationResponse::Action(action) => {
-                let action = action.as_str();
-                if action == COMPLETE_ACTION {
-                    let completed = handle.block_on(async {
-                        orbit_core::api::todo_api::complete_todo_task(&pool, row.task_id)
-                            .await
-                            .is_ok()
-                    });
-                    if completed {
-                        let _ = handle.block_on(
-                            orbit_core::api::notification_log_api::log_notification(
-                                &pool,
-                                "complete",
-                                Some(row.task_id),
-                                &row.title,
-                                Some(row.id),
-                                "{}",
-                            ),
-                        );
-                    }
-                    return;
-                }
-                let Some(minutes) = SNOOZE_ACTIONS
-                    .iter()
-                    .find(|(id, _)| *id == action)
-                    .map(|(_, minutes)| *minutes)
-                else {
-                    return;
-                };
-                let next_at = row.remind_at + minutes * 60_000;
-                let snoozed = handle.block_on(async {
-                    if orbit_core::api::business_api::delete_todo_reminder(&pool, row.id)
+        // 动作/收起后释放该提醒的占用（下一次到期可再弹）。
+        if let Ok(mut active) = ACTIVE_NOTIFICATIONS.lock() {
+            active.remove(&reminder_id);
+        }
+    });
+}
+
+fn handle_response(
+    handle: Handle,
+    pool: SqlitePool,
+    row: orbit_core::api::todo_api::DueReminderRow,
+    response: notify_rust::NotificationResponse,
+) {
+    match response {
+        notify_rust::NotificationResponse::Default => {
+            // 先唤起主窗再看详情：通知点击时窗口可能已隐藏/最小化。
+            crate::focus_main_window();
+            OPEN_TASK_REQUEST.store(row.task_id, Ordering::SeqCst);
+        }
+        notify_rust::NotificationResponse::Action(action) => {
+            let action = action.as_str();
+            if action == COMPLETE_ACTION {
+                let completed = handle.block_on(async {
+                    orbit_core::api::todo_api::complete_todo_task(&pool, row.task_id)
                         .await
-                        .is_err()
-                    {
-                        return false;
-                    }
-                    orbit_core::api::business_api::create_todo_reminder(
-                        &pool,
-                        &orbit_core::models::business::TodoReminderCreateInput {
-                            task_id: row.task_id,
-                            remind_at: next_at,
-                            is_constant: row.is_constant,
-                            constant_interval_ms: row.constant_interval_ms,
-                        },
-                    )
-                    .await
-                    .is_ok()
+                        .is_ok()
                 });
-                if snoozed {
+                if completed {
                     let _ =
                         handle.block_on(orbit_core::api::notification_log_api::log_notification(
                             &pool,
-                            "snooze",
+                            "complete",
                             Some(row.task_id),
                             &row.title,
                             Some(row.id),
-                            &format!(r#"{{"snooze_until":{next_at}}}"#),
+                            "{}",
                         ));
                 }
+                return;
             }
-            _ => {}
+            let Some(minutes) = SNOOZE_ACTIONS
+                .iter()
+                .find(|(id, _)| *id == action)
+                .map(|(_, minutes)| *minutes)
+            else {
+                return;
+            };
+            let next_at = row.remind_at + minutes * 60_000;
+            let snoozed = handle.block_on(async {
+                if orbit_core::api::business_api::delete_todo_reminder(&pool, row.id)
+                    .await
+                    .is_err()
+                {
+                    return false;
+                }
+                orbit_core::api::business_api::create_todo_reminder(
+                    &pool,
+                    &orbit_core::models::business::TodoReminderCreateInput {
+                        task_id: row.task_id,
+                        remind_at: next_at,
+                        is_constant: row.is_constant,
+                        constant_interval_ms: row.constant_interval_ms,
+                    },
+                )
+                .await
+                .is_ok()
+            });
+            if snoozed {
+                let _ = handle.block_on(orbit_core::api::notification_log_api::log_notification(
+                    &pool,
+                    "snooze",
+                    Some(row.task_id),
+                    &row.title,
+                    Some(row.id),
+                    &format!(r#"{{"snooze_until":{next_at}}}"#),
+                ));
+            }
         }
-    });
+        _ => {}
+    }
 }
 
 fn fmt_time(ms: i64) -> String {

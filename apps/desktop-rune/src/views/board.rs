@@ -94,6 +94,15 @@ pub fn render(s: &State, p: &Palette) -> El {
             .key(format!("board-col-body-{}", group.key))
             .w_full()
             .gap(SPACE_MD);
+        // 列内卡序（同列纵向拖拽排序用；每列一次、各卡共享 Rc）。
+        let column_ids: std::rc::Rc<Vec<i64>> = std::rc::Rc::new(
+            group
+                .items
+                .iter()
+                .take(MAX_CARDS)
+                .filter_map(|idx| s.task_refs.get(*idx).map(|task| task.id))
+                .collect(),
+        );
         for idx in group.items.iter().take(MAX_CARDS) {
             let task = &s.task_refs[*idx];
             cards = cards.child(board_card(
@@ -103,6 +112,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 now,
                 group_keys.clone(),
                 column_index,
+                column_ids.clone(),
             ));
         }
         if group.items.len() > MAX_CARDS {
@@ -401,6 +411,7 @@ fn board_card(
     now: i64,
     group_keys: std::rc::Rc<Vec<String>>,
     column_index: usize,
+    column_ids: std::rc::Rc<Vec<i64>>,
 ) -> El {
     let id = task.id;
     let due_text = &*task.due_text;
@@ -502,17 +513,35 @@ fn board_card(
                 }
                 let step = (COLUMN_WIDTH + SPACE_TEN).max(1.0);
                 let steps = (drag.dx / step).round() as i32;
-                if steps == 0 {
+                if steps != 0 {
+                    let target = (column_index as i32 + steps).clamp(0, group_keys.len() as i32 - 1)
+                        as usize;
+                    if target == column_index {
+                        return;
+                    }
+                    let key = group_keys[target].clone();
+                    let group = s.board_group;
+                    s.move_board_task(id, group, &key);
                     return;
                 }
-                let target =
-                    (column_index as i32 + steps).clamp(0, group_keys.len() as i32 - 1) as usize;
-                if target == column_index {
+                // 同列纵向排序：manual 档下按卡高（约 70px 含间距）换算插入位。
+                if s.table_sort != crate::state::TableSort::Manual {
                     return;
                 }
-                let key = group_keys[target].clone();
-                let group = s.board_group;
-                s.move_board_task(id, group, &key);
+                let row_step = 70.0;
+                let y_steps = (drag.dy / row_step).round() as i32;
+                if y_steps == 0 {
+                    return;
+                }
+                let Some(current) = column_ids.iter().position(|task| *task == id) else {
+                    return;
+                };
+                let target = (current as i32 + y_steps)
+                    .clamp(0, column_ids.len().saturating_sub(1) as i32)
+                    as usize;
+                if target != current {
+                    s.commit_board_reorder(id, &column_ids, target);
+                }
             },
         )
         .child(

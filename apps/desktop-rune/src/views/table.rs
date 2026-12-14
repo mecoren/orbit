@@ -37,8 +37,11 @@ pub fn render(s: &State, p: &Palette) -> El {
         // 惰性填充：静止窗口不安排 overscan 填充帧（滚动/输入帧补齐）。
         .on_visible_rows(|s: &mut State, range| {
             let next = (range.start, range.end);
-            if s.table_visible != next {
-                s.table_visible = next;
+            // 可见窗变化 ≤1 行不请求重跑（与列表同口径：分数像素抖动会形成
+            // render→request_poll 自旋；拇指最多滞后一行，视觉无感）。
+            let delta = next.0.abs_diff(s.table_visible.0) + next.1.abs_diff(s.table_visible.1);
+            s.table_visible = next;
+            if delta > 1 {
                 // 拇指拖拽期间不额外请求视图重跑（指针事件每帧自带一次）。
                 s.virtual_thumb_drag.is_none()
             } else {

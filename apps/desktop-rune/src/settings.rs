@@ -160,6 +160,60 @@ pub fn save_placement(data_dir: &Path, placement: Placement) {
     }
     *last = Some((std::time::Instant::now(), placement));
     drop(last);
+    write_placement(data_dir, placement);
+}
+
+/// 拖动/缩放期异步落盘：UI 线程只覆盖待写值，200ms 静默后由后台线程写盘
+/// （移动/缩放每帧几何都在变，同步 tmp+rename 会在慢盘上卡 UI；末次位置不丢）。
+static PLACEMENT_PENDING: std::sync::Mutex<Option<(std::path::PathBuf, Placement)>> =
+    std::sync::Mutex::new(None);
+static PLACEMENT_WAKE: std::sync::Condvar = std::sync::Condvar::new();
+static PLACEMENT_WORKER: std::sync::Once = std::sync::Once::new();
+
+pub fn queue_placement(data_dir: &Path, placement: Placement) {
+    PLACEMENT_WORKER.call_once(|| {
+        std::thread::Builder::new()
+            .name("orbit-placement".into())
+            .spawn(|| {
+                loop {
+                    let Ok(mut pending) = PLACEMENT_PENDING.lock() else {
+                        return;
+                    };
+                    while pending.is_none() {
+                        pending = match PLACEMENT_WAKE.wait(pending) {
+                            Ok(guard) => guard,
+                            Err(_) => return,
+                        };
+                    }
+                    // 200ms 合并窗：期间每来一个新事件就重置等待，安静后写最新值。
+                    loop {
+                        let (guard, timeout) = match PLACEMENT_WAKE
+                            .wait_timeout(pending, std::time::Duration::from_millis(200))
+                        {
+                            Ok(pair) => pair,
+                            Err(_) => return,
+                        };
+                        pending = guard;
+                        if timeout.timed_out() {
+                            break;
+                        }
+                    }
+                    let item = pending.take();
+                    drop(pending);
+                    if let Some((dir, placement)) = item {
+                        write_placement(&dir, placement);
+                    }
+                }
+            })
+            .ok();
+    });
+    if let Ok(mut pending) = PLACEMENT_PENDING.lock() {
+        *pending = Some((data_dir.to_path_buf(), placement));
+        PLACEMENT_WAKE.notify_one();
+    }
+}
+
+fn write_placement(data_dir: &Path, placement: Placement) {
     let raw = serde_json::to_vec_pretty(&placement).unwrap_or_default();
     let target = data_dir.join(PLACEMENT_FILE);
     let tmp = target.with_extension("json.tmp");

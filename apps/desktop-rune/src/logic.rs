@@ -1701,6 +1701,56 @@ pub struct QuickParse {
     pub repeat: Option<crate::quick_input::ParsedRepeat>,
 }
 
+/// 快捷视图内新增的默认标记（Tauri `view-create-defaults.ts` 同口径）。
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewCreateDefaults {
+    pub due: Option<i64>,
+    pub my_day: Option<i64>,
+    pub favorite: bool,
+}
+
+/// 视图新建默认：我的一天 → 当天零点；今天/计划内 → 当天 18:00；
+/// 近7天 → 本周五 18:00（周末 → 周日 18:00）；收藏 → favorite。
+/// 其它视图（全部/未完成/已完成）不注入。日期在提交/打开瞬间重算，跨零点不落昨天。
+pub fn view_create_defaults(view: crate::state::QuickView, today_zero: i64) -> ViewCreateDefaults {
+    const H18: i64 = 18 * 3_600_000;
+    match view {
+        crate::state::QuickView::MyDay => ViewCreateDefaults {
+            my_day: Some(today_zero),
+            ..Default::default()
+        },
+        crate::state::QuickView::Today | crate::state::QuickView::Planned => ViewCreateDefaults {
+            due: Some(today_zero + H18),
+            ..Default::default()
+        },
+        crate::state::QuickView::Week => ViewCreateDefaults {
+            due: Some(week_default_due(today_zero)),
+            ..Default::default()
+        },
+        crate::state::QuickView::Favorite => ViewCreateDefaults {
+            favorite: true,
+            ..Default::default()
+        },
+        _ => ViewCreateDefaults::default(),
+    }
+}
+
+/// 本周默认截止：周一~周五锚当周周五 18:00；周六/周日锚周日 18:00。
+pub fn week_default_due(today_zero: i64) -> i64 {
+    use chrono::{Datelike, Local, TimeZone};
+    const H18: i64 = 18 * 3_600_000;
+    let Some(dt) = Local.timestamp_millis_opt(today_zero).single() else {
+        return today_zero + H18;
+    };
+    let weekday = dt.weekday().num_days_from_monday() as i64; // 周一=0…周日=6
+    let days = if weekday <= 4 {
+        4 - weekday
+    } else {
+        6 - weekday
+    };
+    today_zero + days * 86_400_000 + H18
+}
+
 /// 解析快速添加（NLP v2，逐条移植 Tauri `parse-quick-input.ts`；共享向量见
 /// `crate::quick_input` 的测试）。无候选表版本保留内联创建语义：未命中的
 /// `#项目` / `@标签` 也剥离并回传名称。
@@ -1823,6 +1873,48 @@ mod quick_tests {
         assert_eq!(
             (repeat.mode, repeat.after, repeat.weekdays),
             (2, 1, 0b010000)
+        );
+    }
+
+    /// 视图新建默认（Tauri view-create-defaults 同口径）：今天/计划内 18:00、
+    /// 近7天 周五 18:00（周末→周日 18:00）、我的一天/收藏标记。
+    #[test]
+    fn view_create_defaults_match_tauri_semantics() {
+        use crate::state::QuickView;
+        use chrono::{Local, TimeZone};
+        let tuesday = Local
+            .with_ymd_and_hms(2026, 12, 15, 0, 0, 0)
+            .single()
+            .expect("local tz")
+            .timestamp_millis();
+        let h18 = 18 * 3_600_000;
+        assert_eq!(
+            view_create_defaults(QuickView::Today, tuesday).due,
+            Some(tuesday + h18)
+        );
+        assert_eq!(
+            view_create_defaults(QuickView::Planned, tuesday).due,
+            Some(tuesday + h18)
+        );
+        // 周二 → 本周五 12-18 18:00。
+        assert_eq!(
+            view_create_defaults(QuickView::Week, tuesday).due,
+            Some(tuesday + 3 * 86_400_000 + h18)
+        );
+        let saturday = tuesday + 4 * 86_400_000;
+        // 周六 → 周日 18:00。
+        assert_eq!(
+            view_create_defaults(QuickView::Week, saturday).due,
+            Some(saturday + 86_400_000 + h18)
+        );
+        assert_eq!(
+            view_create_defaults(QuickView::MyDay, tuesday).my_day,
+            Some(tuesday)
+        );
+        assert!(view_create_defaults(QuickView::Favorite, tuesday).favorite);
+        assert_eq!(
+            view_create_defaults(QuickView::All, tuesday),
+            ViewCreateDefaults::default()
         );
     }
 }

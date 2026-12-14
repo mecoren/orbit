@@ -73,20 +73,23 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             .label(name)
             .focusable(true)
             .w_full()
-            // Argus 设置分区轨：行 36、选中 layer_strong 中性底 + 左侧 3×18 主题条。
+            // Argus 设置分区轨：行 36、选中 layer_strong 中性底 + 1px 描边 +
+            // 左侧 3×18 主题条（top 8 / r2）；pl14/pr12/gap10、13px。
             .h(36.0)
-            .px(SPACE_MD)
-            .gap(SPACE_MD)
+            .pl(14.0)
+            .pr(SPACE_LG)
+            .gap(SPACE_TEN)
             .center_y()
             .radius(RADIUS_MENU)
             .fill(if on { p.layer_strong } else { NONE })
-            .hover(if on { p.layer_strong } else { p.hover })
+            .border(1.0, if on { p.stroke } else { NONE })
+            .hover_fill(if on { p.layer_strong } else { p.hover })
             .on_press(move |s: &mut State| s.open_settings(idx))
             .child(if on {
-                el().absolute(0.0, 9.0)
+                el().absolute(0.0, 8.0)
                     .w(3.0)
                     .h(18.0)
-                    .radius(1.5)
+                    .radius(2.0)
                     .fill(p.accent)
             } else {
                 el()
@@ -94,8 +97,8 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             .child(icon(ic, ICON_MD).color(if on { p.ink } else { p.muted }))
             .child(
                 text(name)
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.ink)
+                    .font(theme::style(theme::TEXT_UI))
+                    .color(if on { p.ink } else { p.muted })
                     .grow(1.0),
             )
     };
@@ -1002,6 +1005,15 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .secure()
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.sync_password)
+                .build(kit),
+        ),
+        text_field_row(
+            p,
+            "会话令牌 / Session Token",
+            TextInput::new(&s.sync_session_token)
+                .placeholder("S3 STS 临时凭据（可选，留空沿用）")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.sync_session_token)
                 .build(kit),
         ),
         text_field_row(

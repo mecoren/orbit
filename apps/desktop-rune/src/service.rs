@@ -245,9 +245,11 @@ pub enum Msg {
     PlanPrefs(Box<orbit_core::api::day_planner_api::DayPlanPrefs>),
     /// 统计聚合装载完成。
     Stats(Box<Result<orbit_core::api::stats_api::StatsAggregate, String>>),
-    /// 完成任务（重复任务带下一期截止时间）。
+    /// 完成任务（重复任务带下一期截止时间与实例 id，供 Ctrl+Z 回收）。
     CompletedNext {
+        task_id: i64,
         next_due: Option<i64>,
+        next_instance: Option<i64>,
     },
     /// 退出前同步完成（成功/失败/超时都继续退出，失败原因只进日志）。
     ExitSyncDone(Result<String, String>),
@@ -638,11 +640,23 @@ pub async fn complete(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// 完成任务并返回下一期（重复任务）的截止时间；普通任务为 None。
-pub async fn complete_with_next(pool: &SqlitePool, id: i64) -> Result<Option<i64>, String> {
+/// 完成并推进重复任务：返回 `(下一期截止, 下一期任务 id)`。
+///
+/// 下一期 id 供字段撤销（Ctrl+Z）回收推进生成的实例（Tauri `batch-actions`
+/// 跟踪克隆 id 同口径）。
+pub async fn complete_with_next(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<(Option<i64>, Option<i64>), String> {
     orbit_core::api::todo_api::complete_todo_task(pool, id)
         .await
-        .map(|result| result.next_instance.and_then(|task| task.due_date))
+        .map(|result| {
+            let next = result.next_instance;
+            (
+                next.as_ref().and_then(|task| task.due_date),
+                next.as_ref().map(|task| task.id),
+            )
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -2979,6 +2993,7 @@ pub async fn save_sync_form(
     path: String,
     username: String,
     password: String,
+    session_token: String,
     timeout_secs: i64,
     skip_tls_verify: bool,
     auto_sync: bool,
@@ -3022,7 +3037,7 @@ pub async fn save_sync_form(
             .unwrap_or(2),
         timeout: timeout_secs.max(5),
         skip_tls_verify: i64::from(skip_tls_verify),
-        session_token: String::new(),
+        session_token,
         targets: existing
             .as_ref()
             .map(|record| record.targets.clone())

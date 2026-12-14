@@ -34,7 +34,7 @@ pub fn toggle<S: 'static>(
         .child(
             row().w(26.0).justify_end().center_y().child(
                 text(if on { "开" } else { "关" })
-                    .font(crate::theme::style(crate::theme::TEXT_SMALL))
+                    .font(crate::theme::style(crate::theme::TEXT_UI))
                     .color(p.muted),
             ),
         )
@@ -60,7 +60,8 @@ pub fn toggle<S: 'static>(
                 .motion(rune::Spring::new(0.167, 0.0))
                 .on_press(on_press)
                 .child(
-                    el().absolute(if on { 26.0 } else { 2.0 }, 0.0)
+                    // Argus 行程 20：关 off 左缘 3 / 开 on 左缘 23（40−12−5）。
+                    el().absolute(if on { 23.0 } else { 3.0 }, 0.0)
                         .w(12.0)
                         .h_full()
                         .center()
@@ -76,7 +77,8 @@ pub fn toggle<S: 'static>(
         )
 }
 
-/// 工具栏图标钮：32×32、圆角 4、图标 16；hover/press 走 `control_hover`/`press`。
+/// 工具栏图标钮（侧栏折叠 rail）：40×36、圆角 4、图标 16；选中态与侧栏
+/// 同口径走中性 `hover_strong` + ink（docs/19 §28.3），hover/press 用替换语义。
 pub fn icon_button<S: 'static>(
     p: &Palette,
     key: impl Into<String>,
@@ -85,23 +87,19 @@ pub fn icon_button<S: 'static>(
     active: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let bg = if active { p.accent_soft() } else { NONE };
-    let fg = if active { p.accent } else { p.muted };
+    let bg = if active { p.hover_strong } else { NONE };
+    let fg = if active { p.ink } else { p.muted };
     el().key(key.into())
         .role("button")
         .label(name)
         .help(name)
         .focusable(true)
-        .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+        .size(40.0, NAV_ROW_HEIGHT)
         .radius(RADIUS)
         .center()
         .fill(bg)
-        .hover(if active {
-            p.accent_on_control()
-        } else {
-            p.control_hover
-        })
-        .press(p.press)
+        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .press_fill(p.press)
         // F18 图标 hover 动效：整钮作 hover group，图标在指针进入/焦点可见时
         // 鼓一下（Rune paint-only 弹簧，零视图提交；Argus `icon_motion` 的持久
         // 微缩放近似——逐图标一次性曲线需逐控件状态，此档不引入）。
@@ -163,8 +161,8 @@ pub fn toolbar_icon_button(
         .center()
         .border(1.0, p.stroke)
         .fill(if active { p.accent_soft() } else { p.control })
-        .hover(p.control_hover)
-        .press(p.press)
+        .hover_fill(p.control_hover)
+        .press_fill(p.press)
         .hover_group()
         .on_hover_change(
             move |s: &mut crate::state::State, hovered: bool, tx: &mut rune::Tx| {
@@ -185,9 +183,10 @@ pub fn toolbar_icon_button(
         )
 }
 
-/// 侧导航行：36 高、mx 4、px 8、gap 8、圆角 4；选中 `hover_strong` + ink。
+/// 侧导航行：36 高、mx 4、px 12、gap 12、圆角 4；选中 `hover_strong` + ink。
 ///
-/// `draw_indicator = false` 用于外部统一绘制跨行滑移的选中指示条（侧栏视图区）。
+/// 选中态 hover/press 用**替换**语义（Argus 选中项不再叠层加深）；`draw_indicator
+/// = false` 用于外部统一绘制跨行滑移的选中指示条（侧栏视图区）。
 #[allow(clippy::too_many_arguments)] // 原语：key/图标/文案/计数/选中/指示条/动作。
 pub fn nav_row_ex<S: 'static>(
     p: &Palette,
@@ -210,27 +209,27 @@ pub fn nav_row_ex<S: 'static>(
         .w_full()
         .h(NAV_ROW_HEIGHT)
         .mx(NAV_INSET)
-        .px(SPACE_MD)
-        .gap(SPACE_MD)
+        .px(SPACE_LG)
+        .gap(SPACE_LG)
         .center_y()
         .radius(RADIUS)
         .fill(bg)
-        .hover(if active { p.hover_strong } else { p.hover })
-        .press(p.press)
+        .hover_fill(if active { p.hover_strong } else { p.hover })
+        .press_fill(p.press)
         .hover_group()
         .on_press(on_press);
     if active && draw_indicator {
-        // Argus 选中指示条（3×16）；跨行滑移由 `sidebar_views_indicator` 统一绘制。
+        // Argus 选中指示条（3×16 r2）；跨行滑移由 `sidebar_views_indicator` 统一绘制。
         r = r.child(
             el().absolute(0.0, (NAV_ROW_HEIGHT - 16.0) / 2.0)
                 .size(3.0, 16.0)
-                .radius(1.5)
+                .radius(2.0)
                 .fill(p.accent),
         );
     }
     r = r.child(icon(ic, ICON_MD).color(fg).group_scale(1.1)).child(
         text(name)
-            .font(crate::theme::style(crate::theme::TEXT_UI_MEDIUM))
+            .font(crate::theme::style(crate::theme::TEXT_UI))
             .color(fg)
             .grow(1.0)
             .truncate(),
@@ -352,6 +351,21 @@ pub fn kbd(p: &Palette, keys: &'static str) -> El {
 /// 单枚键帽（标题栏搜索提示等不按 `+` 拆分，如 `Ctrl K`）。
 pub fn kbd_single(p: &Palette, label: &'static str) -> El {
     keycap(p, label)
+}
+
+/// 标题栏搜索快捷键提示（Argus hint 档）：11px faint、px5、1px `stroke_strong`、
+/// 圆角 3、无底色（旧实现用完整键帽，视觉过重）。
+pub fn kbd_hint(p: &Palette, label: &'static str) -> El {
+    el().px(5.0)
+        .py(1.0)
+        .center()
+        .radius(3.0)
+        .border(1.0, p.stroke_strong)
+        .child(
+            text(label)
+                .font(crate::theme::style(crate::theme::TEXT_TINY))
+                .color(p.faint),
+        )
 }
 
 fn keycap(p: &Palette, label: impl Into<String>) -> El {
@@ -492,12 +506,14 @@ pub fn action_button<S: 'static>(
     primary: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
+    // Argus active 态 = 强调色 90% 压在背景上（不叠同色 alpha）；主钮按下用
+    // `mix(accent, background, 0.1)` 等价表达，明暗两主题都有可见反馈。
     let (bg, fg, hover, press) = if primary {
         (
             p.accent,
             p.on_accent,
             crate::theme::brighter(p.accent, 1.08),
-            Color { a: 0.9, ..p.accent },
+            mix(p.accent, p.background, 0.1),
         )
     } else {
         (p.control, p.ink, p.control_hover, p.press)
@@ -515,11 +531,23 @@ pub fn action_button<S: 'static>(
         .fill(bg)
         // 次钮四边各 1px stroke（Argus `.btn`）。`border_sides` 会整体替换边框，
         // 曾把上/左/右三边清零只剩一条 control_edge（2026-12-14 审计定位）。
-        // 底缘 control_edge 需额外 1px 内嵌线，当前无相对定位原语，登记待补。
         .border(1.0, if primary { NONE } else { p.stroke })
-        .hover(hover)
-        .press(press)
+        .hover_fill(hover)
+        .press_fill(press)
         .on_press(on_press);
+    let button = if primary {
+        button
+    } else {
+        // Argus Plain 按钮底缘：left/right 3、bottom −1、h1 `control_edge`
+        // （toolbar_icon_button 同法；无相对定位原语，用绝对子件内嵌）。
+        button.child(
+            el().absolute(3.0, CONTROL_HEIGHT - 1.0)
+                .w_full()
+                .h(1.0)
+                .fill(p.control_edge)
+                .a11y_hidden(),
+        )
+    };
     button.child(
         text(label)
             .font(crate::theme::style(crate::theme::TEXT_UI))
@@ -568,14 +596,14 @@ pub fn segmented<S: 'static>(
         .h(SEGMENT_HEIGHT)
         .padding(SEGMENT_PAD)
         .gap(SEGMENT_GAP)
-        .radius(5.0)
+        .radius(6.0)
         .border(1.0, p.stroke)
         .fill(p.layer);
     let pill = el()
         .key(format!("{key}-pill"))
         .absolute(pill_x, 1.0)
         .size(pill_w, SEGMENT_HEIGHT - 2.0)
-        .radius(4.0)
+        .radius(5.0)
         .border(1.0, p.stroke)
         .fill(p.control_checked)
         .motion(rune::Spring::new(0.25, 0.0))
@@ -586,7 +614,7 @@ pub fn segmented<S: 'static>(
     } else {
         pill.shadow(
             0.0,
-            1.0,
+            2.0,
             Color {
                 a: 0.08,
                 ..crate::theme::rgb(0x000000)
@@ -657,12 +685,12 @@ pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
         let x = center + (angle.cos() as f32) * radius - 1.0;
         let y = center + (angle.sin() as f32) * radius - 1.0;
         ring = ring.child(el().absolute(x, y).size(2.0, 2.0).radius(1.0).fill(Color {
-            a: 0.12,
+            a: 0.22,
             ..p.accent
         }));
     }
-    // 90° 弧 = 圆周的 1/4：12 个更密的点，头亮尾淡。
-    let phase = (t * 1.2).rem_euclid(1.0);
+    // 90° 弧 = 圆周的 1/4：12 个更密的点，头亮尾淡；800ms/圈（Argus 0.8s）。
+    let phase = (t * 1.25).rem_euclid(1.0);
     let arc_dots = 12usize;
     for index in 0..arc_dots {
         let arc = index as f64 / (arc_dots as f64 * 4.0);

@@ -289,10 +289,10 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                 .items_center()
                 .justify_center()
                 .child(
-                    // Argus `presence`：卡面缩放 250ms `(0,0,0,1)`、淡入独立 83ms。
+                    // Argus `presence`：卡面缩放 250ms `(0,0,0,1)`、淡入独立 83ms（线性）。
                     el().transition(rune::Transition::opacity())
                         .transition_motion(
-                            rune::Curve::tween(0.083, rune::Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+                            rune::Curve::tween(0.083, rune::Easing::LINEAR),
                             rune::Anim::INSTANT,
                         )
                         .child(
@@ -300,7 +300,18 @@ pub(crate) fn modal_root(p: &Palette, key: &'static str, close: fn(&mut State), 
                                 .border(1.0, p.stroke_strong)
                                 .fill(p.flyout)
                                 .clip_rounded(RADIUS_CARD)
-                                .shadow(16.0, 32.0, p.scrim)
+                                // Argus 对话框双层投影：亮 8/28 .14 + 2/6 .06，
+                                // 暗 12/32 .42 + 2/8 .25（`shadow` 按调用累积）。
+                                .shadow(
+                                    if p.dark { 12.0 } else { 8.0 },
+                                    if p.dark { 32.0 } else { 28.0 },
+                                    crate::theme::rgba(0x000000, if p.dark { 0.42 } else { 0.14 }),
+                                )
+                                .shadow(
+                                    2.0,
+                                    if p.dark { 8.0 } else { 6.0 },
+                                    crate::theme::rgba(0x000000, if p.dark { 0.25 } else { 0.06 }),
+                                )
                                 .transition(rune::Transition::scale(0.96))
                                 .transition_motion(
                                     rune::Curve::tween(

@@ -440,6 +440,9 @@ pub enum FieldUndo {
         task_id: i64,
         previous_done: bool,
         previous_done_at: Option<i64>,
+        /// 重复任务完成时推进生成的下一期实例 id：撤销时一并软删
+        /// （完成消息返回后回填，Tauri `batch-actions` 同口径）。
+        next_instance: Option<i64>,
     },
     Favorite {
         task_id: i64,
@@ -448,6 +451,17 @@ pub enum FieldUndo {
     MyDay {
         task_id: i64,
         previous: Option<i64>,
+    },
+    /// 项目归属（详情/右键改项目，Tauri 撤销白名单含 project_id）。
+    Project {
+        task_id: i64,
+        previous: Option<i64>,
+    },
+    /// 标题/描述（详情保存；Tauri 撤销白名单含 title/description）。
+    Text {
+        task_id: i64,
+        previous_title: String,
+        previous_description: Option<String>,
     },
 }
 
@@ -561,6 +575,9 @@ struct QaEffective {
     reminder: Option<i64>,
     duration: Option<i64>,
     repeat: Option<crate::quick_input::ParsedRepeat>,
+    /// 视图默认标记（我的一天/收藏）：无字段可显示，提交时静默附加。
+    my_day: Option<i64>,
+    favorite: bool,
 }
 
 /// 日期选择弹层写回目标（详情截止/开始、新建截止、快速添加）。
@@ -685,6 +702,9 @@ type StatsHeatCache = (
 
 /// 统计项目分布兜底缓存：(行表代际, 项目 id → (总数, 已完成))。
 type StatsProjectCache = (u64, std::rc::Rc<std::collections::HashMap<i64, (i64, i64)>>);
+
+/// 关联搜索索引条目：(任务 id, 小写标题, 原标题)。
+type RelationEntry = (i64, std::sync::Arc<str>, std::sync::Arc<str>);
 
 pub struct State {
     pub theme_mode: ThemeMode,
@@ -819,6 +839,8 @@ pub struct State {
     pub create_duration: TextEdit,
     /// 我的一天标记（在「我的一天」视图新建时默认打上）。
     pub create_my_day: bool,
+    /// 收藏标记（在「收藏」视图新建时默认打上）。
+    pub create_favorite: bool,
     /// 单条提醒绝对时间（新建态一条足够；None = 不提醒）。
     pub create_reminder: Option<i64>,
     /// 提醒是否持续（未完成则按间隔重复）。
@@ -918,6 +940,8 @@ pub struct State {
     pub sync_region: TextEdit,
     pub sync_user: TextEdit,
     pub sync_password: TextEdit,
+    /// S3 STS 会话令牌（留空沿用已存值；WebDAV 忽略）。
+    pub sync_session_token: TextEdit,
     pub sync_crypto_password: TextEdit,
     pub sync_path: TextEdit,
     pub sync_timeout: i64,
@@ -936,6 +960,10 @@ pub struct State {
     pub sync_upload_cloud: bool,
     /// 标题栏同步徽标（core 进度事件折叠）：进行中 / 阶段文案 / 百分比。
     pub sync_running: bool,
+    /// 同步运行期 `DbChanged` 全量重载节流：3s 内只刷一次（远端拉取会持续写库），
+    /// 同步结束再补一次最终重载（2026-12-15 性能审计）。
+    pub sync_reload_at: Option<std::time::Instant>,
+    pub sync_reload_pending: bool,
     pub sync_stage: String,
     pub sync_percent: u32,
     /// 同步密钥换密 / 恢复面板（密钥包导入、rekey、v1→v2 升级）。
@@ -1098,6 +1126,9 @@ pub struct State {
     /// 基线行的「今日」口径（跨日强制重建 due_text）。
     base_today: i64,
     pub task_refs: Vec<TaskRef>,
+    /// 关联任务搜索索引：按 `snapshot_gen` 缓存（id、小写标题、原标题）；输入清空
+    /// 或详情关闭即释放，不在常驻内存里留全表小写副本（2026-12-15 性能审计）。
+    pub relation_index: std::cell::RefCell<Option<(u64, Vec<RelationEntry>)>>,
     pub rows: Vec<ListRow>,
     /// 行表代次：list/table 的 `virtual_rows_version` 用它跳过全行重键。
     pub rows_gen: u64,
@@ -1243,6 +1274,7 @@ impl Default for State {
             create_start: TextEdit::new(""),
             create_duration: TextEdit::new(""),
             create_my_day: false,
+            create_favorite: false,
             create_reminder: None,
             create_reminder_constant: false,
             create_reminder_interval_min: 5,
@@ -1312,6 +1344,7 @@ impl Default for State {
             sync_region: TextEdit::new(""),
             sync_user: TextEdit::new(""),
             sync_password: TextEdit::new(""),
+            sync_session_token: TextEdit::new(""),
             sync_crypto_password: TextEdit::new(""),
             sync_path: TextEdit::new(""),
             sync_timeout: 30,
@@ -1324,6 +1357,8 @@ impl Default for State {
             sync_timeout_input: TextEdit::new("30"),
             sync_upload_cloud: false,
             sync_running: false,
+            sync_reload_at: None,
+            sync_reload_pending: false,
             sync_stage: String::new(),
             sync_percent: 0,
             sync_old_password: TextEdit::new(""),
@@ -1441,6 +1476,7 @@ impl Default for State {
             base_key: (0, 0, 0, 0),
             base_today: 0,
             task_refs: Vec::new(),
+            relation_index: std::cell::RefCell::new(None),
             rows: Vec::new(),
             rows_gen: 0,
             visible_indices: Vec::new(),
@@ -2240,6 +2276,7 @@ impl State {
             task_id: id,
             previous_done: done,
             previous_done_at,
+            next_instance: None,
         });
         if let Some(task) = self.task_mut(id) {
             task.done = if done { 0 } else { 1 };
@@ -2255,7 +2292,11 @@ impl State {
         } else {
             self.spawn(async move {
                 match service::complete_with_next(&pool, id).await {
-                    Ok(next_due) => Msg::CompletedNext { next_due },
+                    Ok((next_due, next_instance)) => Msg::CompletedNext {
+                        task_id: id,
+                        next_due,
+                        next_instance,
+                    },
                     Err(error) => Msg::Error(error),
                 }
             });
@@ -2673,6 +2714,7 @@ impl State {
         self.create_start = TextEdit::new("");
         self.create_duration = TextEdit::new("");
         self.create_my_day = false;
+        self.create_favorite = false;
         self.create_reminder = None;
         self.create_reminder_constant = false;
         self.create_reminder_interval_min = self.constant_interval_default_min;
@@ -2681,18 +2723,14 @@ impl State {
                 self.create_start = TextEdit::new(logic::format_local_date(day));
             }
         } else {
-            match self.quick {
-                QuickView::Today => {
-                    self.create_due =
-                        TextEdit::new(logic::format_local_datetime(logic::due_at_local(0, 18)));
-                }
-                QuickView::Week => {
-                    self.create_due =
-                        TextEdit::new(logic::format_local_datetime(logic::next_monday_due()));
-                }
-                QuickView::MyDay => self.create_my_day = true,
-                _ => {}
+            // 与 Tauri view-create-defaults 同口径：今天/计划内 18:00、近7天
+            // 周五 18:00（周末→周日）、我的一天/收藏静默标记。
+            let defaults = logic::view_create_defaults(self.quick, logic::local_today_zero());
+            if let Some(due) = defaults.due {
+                self.create_due = TextEdit::new(logic::format_local_datetime(due));
             }
+            self.create_my_day = defaults.my_day.is_some();
+            self.create_favorite = defaults.favorite;
         }
         self.create_initial_due = self.create_due.text.clone();
         self.create_initial_start = self.create_start.text.clone();
@@ -2811,6 +2849,7 @@ impl State {
             repeat_nth_week: Some(repeat.nth_week),
             duration_minutes: duration,
             my_day_date: my_day,
+            is_favorite: Some(i32::from(self.create_favorite)),
             ..Default::default()
         };
         self.create_open = false;
@@ -4096,9 +4135,12 @@ impl State {
     /// 快速添加：解析日期/优先级/项目，回车创建。
     /// 快速添加的合并结果：NLP 显式 token 优先于工具条选择；已取消的 chip 不参与提交。
     fn qa_effective(&self, parsed: &logic::QuickParse) -> QaEffective {
+        // 视图默认（NLP 显式 > 工具条手选 > 本视图默认；提交瞬间重算不落昨天）。
+        let view_defaults = logic::view_create_defaults(self.quick, logic::local_today_zero());
         let due = parsed
             .due
             .or(self.qa_due)
+            .or(view_defaults.due)
             .filter(|due| !self.qa_dismissed.contains(&format!("due:{due}")));
         let mut priority = if parsed.priority > 0 {
             parsed.priority
@@ -4163,6 +4205,8 @@ impl State {
             reminder,
             duration,
             repeat,
+            my_day: view_defaults.my_day,
+            favorite: view_defaults.favorite,
         }
     }
 
@@ -4509,6 +4553,9 @@ impl State {
                 priority: Some(effective.priority.clamp(0, 5)),
                 project_id,
                 duration_minutes: effective.duration,
+                // 视图默认标记（我的一天/收藏）静默附加，创建后不离开当前视图。
+                my_day_date: effective.my_day,
+                is_favorite: effective.favorite.then_some(1),
                 ..Default::default()
             };
             if let Some(rule) = effective.repeat {
@@ -4591,6 +4638,7 @@ impl State {
                 task_id,
                 previous_done,
                 previous_done_at,
+                next_instance,
             } => {
                 if let Some(task) = self.task_mut(task_id) {
                     task.done = i32::from(previous_done);
@@ -4598,7 +4646,15 @@ impl State {
                 }
                 self.spawn_write(async move {
                     service::restore_completion(&pool, task_id, previous_done, previous_done_at)
-                        .await
+                        .await?;
+                    // 撤销「完成重复任务」时把推进生成的下一期一并软删，
+                    // 否则撤销后列表里会多出一条本不该存在的实例。
+                    if let Some(next_id) = next_instance {
+                        orbit_core::api::business_api::delete_todo_task(&pool, next_id)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
                 });
             }
             FieldUndo::Favorite { task_id, previous } => {
@@ -4615,6 +4671,42 @@ impl State {
                 }
                 let include = previous.is_some();
                 self.spawn_write(async move { service::set_my_day(&pool, task_id, include).await });
+            }
+            FieldUndo::Project { task_id, previous } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.project_id = previous;
+                }
+                if let Some(data) = &mut self.detail_data
+                    && let Some(detail) = &mut data.detail
+                {
+                    detail.task.project_id = previous;
+                }
+                self.spawn_write(
+                    async move { service::set_project(&pool, task_id, previous).await },
+                );
+            }
+            FieldUndo::Text {
+                task_id,
+                previous_title,
+                previous_description,
+            } => {
+                if let Some(task) = self.task_mut(task_id) {
+                    task.title = previous_title.clone();
+                    task.description = previous_description.clone();
+                }
+                if let Some(data) = &mut self.detail_data
+                    && let Some(detail) = &mut data.detail
+                {
+                    detail.task.title = previous_title.clone();
+                    detail.task.description = previous_description.clone();
+                }
+                self.detail_title.replace_text(previous_title.clone());
+                self.detail_desc
+                    .replace_text(previous_description.clone().unwrap_or_default());
+                self.spawn_write(async move {
+                    service::update_task_text(&pool, task_id, previous_title, previous_description)
+                        .await
+                });
             }
         }
         self.rebuild_rows();
@@ -4919,6 +5011,8 @@ impl State {
         self.detail_project_open = false;
         self.detail_labels_open = false;
         self.detail_repeat_open = false;
+        // 释放关联搜索的全表小写索引（料想只在详情打开时存在）。
+        *self.relation_index.borrow_mut() = None;
     }
 
     // ── 详情关联写路径 ──────────────────────────────────────────────────────
@@ -4939,6 +5033,9 @@ impl State {
             return;
         };
         self.busy = true;
+        // 覆盖标记与 spawn_write 同口径：成功后立即 load_snapshot，随后的 db-change
+        // 事件在 1s 内视为已覆盖，避免详情写一次触发两份全量 reload（2026-12-15 审计）。
+        self.last_reload_started = Some(std::time::Instant::now());
         service::kick(&rt, &tx, &w, async move {
             match fut.await {
                 Ok(()) => {
@@ -5495,22 +5592,46 @@ impl State {
     // ── 详情关联任务 ────────────────────────────────────────────────────────
 
     /// 关联候选：标题包含输入的未删除任务（排除本任务，取前 8 条）。
+    ///
+    /// 走按 `snapshot_gen` 缓存的小写索引：首次搜索建一次（20k/50k 单遍），
+    /// 之后逐键只做 `contains`，不再全表 `to_lowercase` 分配；输入清空即释放。
     pub fn relation_candidates(&self) -> Vec<(i64, String)> {
         let keyword = self.relation_input.text.trim().to_lowercase();
         if keyword.is_empty() {
+            *self.relation_index.borrow_mut() = None;
             return Vec::new();
         }
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
+        let mut cache = self.relation_index.borrow_mut();
+        let stale = cache
+            .as_ref()
+            .is_none_or(|(generation, _)| *generation != self.snapshot_gen);
+        if stale {
+            let list = snapshot
+                .tasks
+                .iter()
+                .filter(|task| task.is_deleted == 0)
+                .map(|task| {
+                    (
+                        task.id,
+                        std::sync::Arc::from(task.title.to_lowercase().as_str()),
+                        std::sync::Arc::from(task.title.as_str()),
+                    )
+                })
+                .collect();
+            *cache = Some((self.snapshot_gen, list));
+        }
         let current = self.selected;
-        snapshot
-            .tasks
-            .iter()
-            .filter(|task| Some(task.id) != current && task.is_deleted == 0)
-            .filter(|task| task.title.to_lowercase().contains(&keyword))
+        let Some((_, list)) = cache.as_ref() else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter(|(id, _, _)| Some(*id) != current)
+            .filter(|(_, lower, _)| lower.contains(&keyword))
             .take(8)
-            .map(|task| (task.id, task.title.clone()))
+            .map(|(id, _, title)| (*id, title.to_string()))
             .collect()
     }
 
@@ -5720,6 +5841,15 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        let Some(previous) = self.task(id).map(|task| task.project_id) else {
+            return;
+        };
+        if previous != project_id {
+            self.push_field_undo(FieldUndo::Project {
+                task_id: id,
+                previous,
+            });
+        }
         if let Some(task) = self.task_mut(id) {
             task.project_id = project_id;
         }
@@ -5753,6 +5883,12 @@ impl State {
         if title == original.title && desc == original.description.clone().unwrap_or_default() {
             return;
         }
+        // 文本字段进撤销白名单（Tauri task-detail-drawer 同口径）：先记旧值再写。
+        self.push_field_undo(FieldUndo::Text {
+            task_id: id,
+            previous_title: original.title.clone(),
+            previous_description: original.description.clone(),
+        });
         if let Some(task) = self.task_mut(id) {
             task.title = title.clone();
             task.description = if desc.is_empty() {
@@ -6387,6 +6523,8 @@ impl State {
         let path = self.sync_path.text.trim().to_string();
         let username = self.sync_user.text.trim().to_string();
         let password = self.sync_password.text.clone();
+        // S3 STS 会话令牌：留空沿用已存值（service 负责空值回填）。
+        let session_token = self.sync_session_token.text.trim().to_string();
         // 超时输入非法时回落 30s；间隔取档位值（分钟，0 关）。
         let timeout = self
             .sync_timeout_input
@@ -6409,8 +6547,20 @@ impl State {
         };
         self.spawn_settings_write(async move {
             service::save_sync_form(
-                &pool, protocol, endpoint, bucket, region, path, username, password, timeout,
-                skip_tls, auto, interval, on_change,
+                &pool,
+                protocol,
+                endpoint,
+                bucket,
+                region,
+                path,
+                username,
+                password,
+                session_token,
+                timeout,
+                skip_tls,
+                auto,
+                interval,
+                on_change,
             )
             .await?;
             Ok(if plain_http {
@@ -7177,6 +7327,8 @@ impl State {
             return;
         };
         self.busy = true;
+        // 同 spawn_write：本次写自带快照重拉，1s 内的 db-change 视为已覆盖。
+        self.last_reload_started = Some(std::time::Instant::now());
         service::kick(&rt, &tx, &w, async move {
             match fut.await {
                 Ok(()) => match service::load_snapshot(&pool).await {
@@ -8532,6 +8684,46 @@ impl State {
         );
     }
 
+    /// 看板同列拖拽排序（manual 档）：`ids` 为落点时列内卡序（含被拖卡），
+    /// `target` 为移除被拖卡后的插入位；位置取邻卡中值（与列表拖拽同口径）。
+    pub fn commit_board_reorder(&mut self, id: i64, ids: &[i64], target: usize) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let position_of = |task_id: i64| {
+            self.task_refs
+                .iter()
+                .find(|task| task.id == task_id)
+                .map(|task| task.position)
+                .unwrap_or(0.0)
+        };
+        let mut rest: Vec<i64> = ids.iter().copied().filter(|task| *task != id).collect();
+        if rest.is_empty() {
+            return;
+        }
+        let target = target.min(rest.len());
+        let new_position = if target == 0 {
+            position_of(rest[0]) - 0.5
+        } else if target >= rest.len() {
+            position_of(*rest.last().unwrap()) + 0.5
+        } else {
+            (position_of(rest[target - 1]) + position_of(rest[target])) / 2.0
+        };
+        // 只在 manual 排序下改变可见顺序（其它排序由派生规则决定）。
+        rest.clear();
+        if let Some(task) = self
+            .snapshot
+            .as_mut()
+            .and_then(|snap| snap.tasks.iter_mut().find(|task| task.id == id))
+        {
+            task.position = new_position;
+        }
+        self.rebuild_rows();
+        self.spawn_write(
+            async move { service::update_task_position(&pool, id, new_position).await },
+        );
+    }
+
     /// 侧栏项目拖拽：记录被拖 id 与纵向行数（行高 30 + gap 2）。
     pub fn drag_project_by(&mut self, id: i64, dy: f32) {
         self.drag_project = Some(id);
@@ -9043,7 +9235,19 @@ impl State {
                         .is_some_and(|window| window >= at)
                 });
                 if relevant && !covered {
-                    self.reload();
+                    if self.sync_running {
+                        // 同步拉取期间远端持续写库：3s 窗口合并，结束补一次
+                        // （否则 50k 库在数分钟同步里每秒一次全量装载 + 双份快照）。
+                        let now = std::time::Instant::now();
+                        let throttled = self.sync_reload_at.is_some_and(|at| now < at);
+                        self.sync_reload_pending = true;
+                        if !throttled {
+                            self.sync_reload_at = Some(now + std::time::Duration::from_secs(3));
+                            self.reload();
+                        }
+                    } else {
+                        self.reload();
+                    }
                 }
             }
             Msg::Failed(error) => {
@@ -9061,8 +9265,28 @@ impl State {
                 // 静止窗口退化成 60fps 整树重建（2026-12-14 审计定位）。
                 self.detail_loading = false;
             }
-            Msg::CompletedNext { next_due } => {
+            Msg::CompletedNext {
+                task_id,
+                next_due,
+                next_instance,
+            } => {
                 self.busy = false;
+                // 回填最近一条同任务 Done 撤销项的下一期 id（完成是异步的，
+                // push 撤销时还不知道 id）。
+                if let Some(next_id) = next_instance {
+                    for entry in self.field_undo.iter_mut().rev() {
+                        if let FieldUndo::Done {
+                            task_id: undo_task,
+                            next_instance: slot,
+                            ..
+                        } = entry
+                            && *undo_task == task_id
+                        {
+                            *slot = Some(next_id);
+                            break;
+                        }
+                    }
+                }
                 // 与其它写路径共用单飞重载：一次完成只落一次全量快照。
                 self.reload();
                 if let Some(due) = next_due {
@@ -9492,6 +9716,8 @@ impl State {
             self.sync_bucket = TextEdit::new(config.bucket.clone());
             self.sync_region = TextEdit::new(config.region.clone());
             self.sync_user = TextEdit::new(config.device_id.clone());
+            // 已存会话令牌回填（仅内存展示；留空保存时 service 沿用旧值）。
+            self.sync_session_token = TextEdit::new(config.session_token.clone());
             self.sync_path = TextEdit::new(config.path.clone());
             self.sync_protocol = if config.protocol.eq_ignore_ascii_case("s3") {
                 1
@@ -10220,6 +10446,14 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
         }
         if s.sync_running != progress.running {
             s.sync_running = progress.running;
+            // 同步收口：补一次最终重载（运行期的事件被 3s 节流合并过）。
+            if !progress.running {
+                s.sync_reload_at = None;
+                if s.sync_reload_pending {
+                    s.sync_reload_pending = false;
+                    s.reload();
+                }
+            }
             changed = true;
         }
         if progress.running {
