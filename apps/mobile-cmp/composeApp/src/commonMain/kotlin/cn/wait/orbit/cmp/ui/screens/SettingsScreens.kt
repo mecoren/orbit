@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -442,7 +443,7 @@ fun AppearanceScreen(state: OrbitAppState) {
                     Text("强调色", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("只影响主按钮与选中态，不影响待办模块蓝", color = colors.secondaryText, fontSize = 11.sp)
                     Spacer(Modifier.padding(top = 10.dp))
-                    ColorSwatchRow(settings.accentHex) { hex ->
+                    ColorSwatchRow(settings.accentHex, allowCustom = true) { hex ->
                         state.repo.updateSettings { it.copy(accentHex = hex) }
                     }
                 }
@@ -469,28 +470,58 @@ val AccentPalette = listOf(
 )
 
 @Composable
-fun ColorSwatchRow(selected: String, onSelect: (String) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        AccentPalette.forEach { hex ->
-            val color = hexColor(hex)
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(color)
-                    .then(if (selected == hex) Modifier.border(2.dp, OrbitTheme.colors.titleText, CircleShape) else Modifier)
-                    .clickable { onSelect(hex) },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected == hex) {
-                    OrbitIcon(OrbitIconName.check, Color.White, size = 14.dp, strokeWidth = 3f)
+fun ColorSwatchRow(selected: String, allowCustom: Boolean = false, onSelect: (String) -> Unit) {
+    var customOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AccentPalette.forEach { hex ->
+                val color = hexColor(hex)
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .then(if (selected == hex) Modifier.border(2.dp, OrbitTheme.colors.titleText, CircleShape) else Modifier)
+                        .clickable { onSelect(hex) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected == hex) {
+                        OrbitIcon(OrbitIconName.check, Color.White, size = 14.dp, strokeWidth = 3f)
+                    }
+                }
+            }
+            if (allowCustom) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(OrbitTheme.colors.surfaceSecondary)
+                        .border(1.dp, OrbitTheme.colors.divider, CircleShape)
+                        .clickable { customOpen = !customOpen },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OrbitIcon(OrbitIconName.plus, OrbitTheme.colors.secondaryText, size = 16.dp, strokeWidth = 2.4f)
                 }
             }
         }
+        if (allowCustom && customOpen) {
+            Spacer(Modifier.height(10.dp))
+            top.yukonga.miuix.kmp.basic.ColorPicker(
+                color = hexColor(selected),
+                onColorChanged = { onSelect(it.toHexString()) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
+}
+
+private fun Color.toHexString(): String {
+    val rgb = toArgb() and 0xFFFFFF
+    return "#" + rgb.toString(16).padStart(6, '0').uppercase()
 }
 
 /** 标签管理：新建/编辑（名称+色板）/删除。 */

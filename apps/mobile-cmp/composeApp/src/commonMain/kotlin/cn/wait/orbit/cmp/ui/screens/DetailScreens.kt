@@ -732,7 +732,7 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?) {
                 OrbitCardBox {
                     Text("清单颜色", color = colors.secondaryText, fontSize = 12.sp)
                     Spacer(Modifier.padding(top = 8.dp))
-                    ColorSwatchRow(colorHex) { colorHex = it }
+                    ColorSwatchRow(colorHex, allowCustom = true) { colorHex = it }
                 }
             }
             item(key = "parent") {
