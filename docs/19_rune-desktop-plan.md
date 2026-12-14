@@ -1954,7 +1954,7 @@ P1 对话框入场拆分（scale 250ms + fade 83ms）、分段控件 32/30/r5/r4
 | 20k 探针（Mica 口径 ×2） | 窗口可见 **104/114ms**；WS 185.3MB；private 158.5/160.3MB；30s 空闲 **0.0s/5s ×2** |
 | 50k 探针（Mica 口径 ×2） | 窗口可见 **99/130ms**；WS 227.3MB；private 204.2/205.5MB |
 | 20k 首帧（`--snap --settle`，安静窗口） | **133.92ms**（1159 instances / 1614 layout nodes / 909 glyphs） |
-| 50k 首帧 | 现存探针库 **594.77 / 844.05ms**（WARN）：同一库在 19:25 记录快照 SQL 2.19s（I/O 争用），R15 新 seed 为 347–352ms；本轮全新 seed 在 release 下超 10 分钟未完成，登记为下一轮首项复采 |
+| 50k 首帧 | 现存探针库 **R16 539/605ms vs pre-R16 源码（a9c33b99）216/575ms**，两组重叠、库内快照 SQL 1–2.2s（I/O 争用）为主因，无代码回归证据；R15 新 seed 为 347–352ms。全新 seed 在 release 下超 13 分钟未完成（seed 示例逐任务写入为 O(n) 但常数大），登记为下一轮首项复采 |
 | 脚本帧（`--script`） | 表格 181 帧：动画 p50 7.12/p95 17.85、at-rest forced p95 0.24ms；回收站 181 帧 at-rest p95 0.43ms；设置 181 帧 at-rest p95 **0.098ms** |
 | 视觉证据 | 本机 `docs/screenshots/rune/`（gitignore）：`r16-list.png`（17px 勾选框/列表）、`r16-table.png`（表头与行内距共线）、`r16-trash.png`（保留档文案 + 清理过期）、`r16-settings.png`（同步分区）、`r16-50k.png` |
 
