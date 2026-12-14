@@ -447,6 +447,52 @@ fn attachment_mime_and_size_formatting() {
 }
 
 #[test]
+fn select_collapse_starts_from_current_entrance_height() {
+    use orbit_gpui::ui::select::collapse_progress;
+    assert!((collapse_progress(1., 0., true) - 1.).abs() < 1e-6);
+    assert!((collapse_progress(1., 41.5, true) - 0.5).abs() < 1e-6);
+    assert!((collapse_progress(1., 83., true) - 0.).abs() < 1e-6);
+    assert!((collapse_progress(0.5, 0., true) - 0.5).abs() < 1e-6);
+    assert!((collapse_progress(0.5, 41.5, true) - 0.25).abs() < 1e-6);
+    assert_eq!(collapse_progress(1., 200., true), 0.);
+    assert_eq!(collapse_progress(0.7, 10., false), 0.);
+}
+
+#[test]
+fn cloud_unused_selection_helpers_match_tauri() {
+    use orbit_gpui::logic::{
+        cloud_attachment_label, cloud_item_bytes, cloud_kind_label, cloud_last_modified_label,
+        cloud_selection_summary, cloud_toggle_all,
+    };
+    assert_eq!(cloud_item_bytes(2048, 4096), 2048);
+    assert_eq!(cloud_item_bytes(0, 4096), 4096);
+    assert_eq!(cloud_item_bytes(0, -5), 0);
+    assert_eq!(cloud_attachment_label(" 报告.pdf ", "abcdef"), "报告.pdf");
+    assert_eq!(
+        cloud_attachment_label("  ", "0123456789abcdef"),
+        "0123456789ab…"
+    );
+    assert_eq!(cloud_kind_label("chunked"), "分片");
+    assert_eq!(cloud_kind_label("both"), "整包+分片");
+    assert_eq!(cloud_kind_label("whole"), "整包");
+    assert_eq!(cloud_last_modified_label(0), "时间未知");
+    let stamp = cloud_last_modified_label(1_767_225_600);
+    assert_eq!(stamp.len(), 10);
+    assert!(stamp.contains('-'));
+    let items = vec![("a".to_string(), 100u64), ("b".to_string(), 200u64)];
+    assert_eq!(
+        cloud_selection_summary(&items, &HashSet::new()),
+        (0, 0, false)
+    );
+    let mut selected = HashSet::from(["a".to_string()]);
+    assert_eq!(cloud_selection_summary(&items, &selected), (1, 100, false));
+    selected.extend(items.iter().map(|(hash, _)| hash.clone()));
+    assert_eq!(cloud_selection_summary(&items, &selected), (2, 300, true));
+    assert!(cloud_toggle_all(&items, &selected).is_empty());
+    assert_eq!(cloud_toggle_all(&items, &HashSet::new()).len(), 2);
+}
+
+#[test]
 fn template_payload_parsing() {
     use orbit_gpui::logic::{parse_template_payload, template_due_date};
     let payload = r#"{"title":"周报","notes":"本周进展","priority":3,"due_offset_days":2,"subtasks":["收集数据","写总结"],"unknown":1}"#;

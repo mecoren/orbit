@@ -6,6 +6,7 @@
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use orbit_core::api::holiday_api::HolidayProgress;
 use orbit_core::models::business::{TodoTaskListItem, TodoTaskUpdateInput};
+use std::collections::HashSet;
 
 use crate::service::local_today_zero;
 use crate::state::{Prefs, QuickView, Selection, SortDir, SortKey};
@@ -1067,6 +1068,75 @@ pub fn format_size(bytes: i64) -> String {
     } else {
         format!("{:.1} MB", bytes as f64 / 1024. / 1024.)
     }
+}
+
+/// 云端孤儿附件单行体积：密文长度优先，本地账本明文长度兜底，都缺记 0。
+///
+/// 与 Tauri `cloudItemBytes` 同口径：WebDAV 分片目录拿不到密文长度时不能
+/// 把「未知」显示成 0 B，UI 侧用 `format_size(0)` 文本兜底为「0 B」并不理想，
+/// 但汇总/勾选不应因此丢行（扫描结果本身已按哈希列出）。
+pub fn cloud_item_bytes(cipher_bytes: u64, size_bytes: i64) -> u64 {
+    if cipher_bytes > 0 {
+        cipher_bytes
+    } else {
+        size_bytes.max(0) as u64
+    }
+}
+
+/// 云端孤儿附件显示名：账本无原始文件名时用 hash 前 12 位兜底。
+pub fn cloud_attachment_label(original_name: &str, hash: &str) -> String {
+    let name = original_name.trim();
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    let prefix: String = hash.chars().take(12).collect();
+    format!("{prefix}…")
+}
+
+/// 云端对象形态文案（删除覆盖整包与分片两种布局）。
+pub fn cloud_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "chunked" => "分片",
+        "both" => "整包+分片",
+        _ => "整包",
+    }
+}
+
+/// 云端对象最后写入日期（本地时区 `YYYY-MM-DD`；服务端未提供 mtime 时不编造）。
+pub fn cloud_last_modified_label(secs: i64) -> String {
+    if secs <= 0 {
+        return "时间未知".to_string();
+    }
+    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
+        .map(|stamp| stamp.with_timezone(&Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "时间未知".to_string())
+}
+
+/// 云端孤儿附件全选/取消全选：全选态返回空集，否则返回全部 hash。
+pub fn cloud_toggle_all(items: &[(String, u64)], selected: &HashSet<String>) -> HashSet<String> {
+    let all = !items.is_empty() && items.iter().all(|(hash, _)| selected.contains(hash));
+    if all {
+        HashSet::new()
+    } else {
+        items.iter().map(|(hash, _)| hash.clone()).collect()
+    }
+}
+
+/// 云端孤儿附件汇总：(已选条数, 已选字节, 是否全选)。
+pub fn cloud_selection_summary(
+    items: &[(String, u64)],
+    selected: &HashSet<String>,
+) -> (usize, u64, bool) {
+    let mut count = 0;
+    let mut bytes = 0;
+    for (hash, size) in items {
+        if selected.contains(hash) {
+            count += 1;
+            bytes += size;
+        }
+    }
+    let all = !items.is_empty() && count == items.len();
+    (count, bytes, all)
 }
 
 /// 任务模板 payload（与 core `ALLOWED_PAYLOAD_KEYS` 同口径）。

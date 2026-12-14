@@ -358,6 +358,9 @@ pub struct SettingsPage {
     dev_seed_busy: bool,
     #[cfg(debug_assertions)]
     dev_seed_tasks: i64,
+    /// 测试数据播种/清除的行内二次确认载荷（Some(clear)）。
+    #[cfg(debug_assertions)]
+    dev_seed_confirm: Option<bool>,
     /// 明文导出是否排除软删墓碑行（默认排除）。
     export_exclude_deleted: bool,
     /// 同步冲突记录（仅本地留档，不随同步）。
@@ -426,7 +429,12 @@ pub struct SettingsPage {
     /// 云端孤儿附件扫描结果（None = 未扫描）。
     cloud_unused: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
     cloud_unused_busy: bool,
-    confirm_clean_cloud: bool,
+    /// 云端孤儿附件已勾选的 hash（重扫后按现存对象收敛）。
+    cloud_unused_selected: HashSet<String>,
+    /// 待确认删除的云端附件 hash（行内二次确认载荷；None = 无确认）。
+    pending_clean_cloud: Option<Vec<String>>,
+    /// 删除成功后自动重扫的提示（避免被扫描结果条数覆盖）。
+    cloud_scan_note: Option<String>,
     /// 自动备份偏好（core `full_sync_backup_prefs.json`）。
     backup_prefs: Option<orbit_core::full_sync_backup::backup_prefs::BackupPrefs>,
     backup_time: Entity<InputState>,
@@ -783,6 +791,8 @@ impl SettingsPage {
             dev_seed_busy: false,
             #[cfg(debug_assertions)]
             dev_seed_tasks: 1_200,
+            #[cfg(debug_assertions)]
+            dev_seed_confirm: None,
             export_exclude_deleted: true,
             confirm_clean_unused: false,
             pending_unused: None,
@@ -822,7 +832,9 @@ impl SettingsPage {
             confirm_clear_notifications: false,
             cloud_unused: None,
             cloud_unused_busy: false,
-            confirm_clean_cloud: false,
+            cloud_unused_selected: HashSet::new(),
+            pending_clean_cloud: None,
+            cloud_scan_note: None,
             backup_prefs: None,
             backup_time,
             backup_time_prefill: None,
@@ -1921,6 +1933,8 @@ impl SettingsPage {
             return;
         };
         let handle = self.service.clone();
+        // 删除成功后自动重扫：把删除摘要留到本次扫描返回，避免被「N 个」覆盖。
+        let note = self.cloud_scan_note.take();
         self.cloud_unused_busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -1932,10 +1946,19 @@ impl SettingsPage {
                 match result {
                     Ok(result) => {
                         this.section_message =
-                            Some(format!("云端孤儿附件：{} 个", result.items.len()));
+                            Some(note.unwrap_or_else(|| {
+                                format!("云端孤儿附件：{} 个", result.items.len())
+                            }));
                         this.cloud_unused = Some(result);
+                        this.cloud_unused_selected.clear();
+                        this.pending_clean_cloud = None;
                     }
-                    Err(error) => this.section_message = Some(error),
+                    Err(error) => {
+                        this.section_message = Some(match note {
+                            Some(note) => format!("{note}；重新扫描失败：{error}"),
+                            None => error,
+                        });
+                    }
                 }
                 cx.notify();
             })
@@ -1944,7 +1967,59 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 删除扫描到的云端孤儿附件（带 epoch CAS）。
+    /// 勾选/取消一个云端孤儿附件。
+    fn toggle_cloud_unused_selection(&mut self, hash: &str, cx: &mut Context<Self>) {
+        if self.cloud_unused_selected.contains(hash) {
+            self.cloud_unused_selected.remove(hash);
+        } else {
+            self.cloud_unused_selected.insert(hash.to_string());
+        }
+        cx.notify();
+    }
+
+    /// 全选/取消全选云端孤儿附件。
+    fn select_all_cloud_unused(&mut self, cx: &mut Context<Self>) {
+        let items: Vec<(String, u64)> = self
+            .cloud_unused
+            .as_ref()
+            .map(|scan| {
+                scan.items
+                    .iter()
+                    .map(|item| {
+                        (
+                            item.hash.clone(),
+                            crate::logic::cloud_item_bytes(item.cipher_bytes, item.size_bytes),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.cloud_unused_selected =
+            crate::logic::cloud_toggle_all(&items, &self.cloud_unused_selected);
+        cx.notify();
+    }
+
+    /// 是否已全选云端孤儿附件（空清单视为未全选）。
+    fn cloud_unused_all_selected(&self) -> bool {
+        self.cloud_unused.as_ref().is_some_and(|scan| {
+            !scan.items.is_empty()
+                && scan
+                    .items
+                    .iter()
+                    .all(|item| self.cloud_unused_selected.contains(&item.hash))
+        })
+    }
+
+    /// 发起删除：先记下待删 hash 并展开行内二次确认。
+    fn request_clean_cloud_unused(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
+        if hashes.is_empty() {
+            return;
+        }
+        self.pending_clean_cloud = Some(hashes);
+        cx.notify();
+    }
+
+    /// 删除勾选的云端孤儿附件（带 epoch CAS；完成后自动重扫收敛清单）。
     fn clean_cloud_unused(&mut self, cx: &mut Context<Self>) {
         let (Some(engine), Some(record), Some(scan)) = (
             self.engine.clone(),
@@ -1953,11 +2028,17 @@ impl SettingsPage {
         ) else {
             return;
         };
+        let Some(hashes) = self.pending_clean_cloud.take() else {
+            return;
+        };
+        if hashes.is_empty() {
+            cx.notify();
+            return;
+        }
         let data_dir = self.data_dir.clone();
         let handle = self.service.clone();
-        let hashes: Vec<String> = scan.items.iter().map(|item| item.hash.clone()).collect();
         let epoch = scan.epoch;
-        self.confirm_clean_cloud = false;
+        let deleting: HashSet<String> = hashes.iter().cloned().collect();
         self.cloud_unused_busy = true;
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -1970,13 +2051,39 @@ impl SettingsPage {
                 this.cloud_unused_busy = false;
                 match result {
                     Ok(result) => {
+                        for hash in &deleting {
+                            this.cloud_unused_selected.remove(hash);
+                        }
                         this.cloud_unused = None;
-                        this.section_message = Some(format!(
-                            "已删除云端对象 {} 个（资产 {} 个）；跳过仍被引用 {} 个",
-                            result.deleted_objects,
-                            result.deleted_assets,
-                            result.skipped_referenced
-                        ));
+                        let detail = if result.stale_manifest {
+                            "云端刚有新的同步活动，清单可能已变化；已重新扫描，请确认后再清理"
+                                .to_string()
+                        } else if result.deleted_assets == 0 {
+                            "没有可清理的云端附件（清单可能已过期）；已重新扫描".to_string()
+                        } else {
+                            let skipped = if result.skipped_referenced > 0 {
+                                format!(
+                                    "；{} 个仍被其他设备引用，已跳过",
+                                    result.skipped_referenced
+                                )
+                            } else {
+                                String::new()
+                            };
+                            let errors = if result.errors.is_empty() {
+                                String::new()
+                            } else {
+                                format!("；部分失败：{}", result.errors[0])
+                            };
+                            format!(
+                                "已清理云端附件 {} 个（对象 {} 个，本地账本 {} 行{skipped}）{errors}",
+                                result.deleted_assets,
+                                result.deleted_objects,
+                                result.local_rows_cleaned
+                            )
+                        };
+                        this.section_message = Some(detail.clone());
+                        this.cloud_scan_note = Some(detail);
+                        this.scan_cloud_unused(cx);
                     }
                     Err(error) => this.section_message = Some(error),
                 }
@@ -5648,29 +5755,83 @@ impl SettingsPage {
             .items_center()
             .gap(px(SPACE_SM))
             .px(px(SPACE_LG));
-        let mut seed = widgets::button(
-            p,
-            "dev-seed-run",
-            if self.dev_seed_busy {
-                "生成中…"
-            } else {
-                "生成示例数据"
-            },
-            ButtonKind::Primary,
-        );
-        let mut clear = widgets::button(p, "dev-seed-clear", "清除示例数据", ButtonKind::Secondary);
         if self.dev_seed_busy {
-            seed = seed.opacity(0.55);
-            clear = clear.opacity(0.55);
-        } else {
-            seed = seed.on_click(
-                cx.listener(|this, _: &ClickEvent, _window, cx| this.run_dev_seed(false, cx)),
-            );
-            clear = clear.on_click(
-                cx.listener(|this, _: &ClickEvent, _window, cx| this.run_dev_seed(true, cx)),
+            return block.child(
+                actions
+                    .child(
+                        widgets::button(p, "dev-seed-run", "生成中…", ButtonKind::Primary)
+                            .opacity(0.55),
+                    )
+                    .child(
+                        widgets::button(p, "dev-seed-clear", "清除示例数据", ButtonKind::Secondary)
+                            .opacity(0.55),
+                    ),
             );
         }
-        block.child(actions.child(seed).child(clear))
+        if let Some(confirm_clear) = self.dev_seed_confirm {
+            let label = if confirm_clear {
+                "确认清除 uuid 以 dev-seed- 开头的全部示例行？".to_string()
+            } else {
+                format!(
+                    "确认生成 {} 条示例任务（子任务/提醒/评论/关联按比例派生）？",
+                    self.dev_seed_tasks
+                )
+            };
+            return block.child(
+                actions
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.danger)
+                            .child(SharedString::from(label)),
+                    )
+                    .child(
+                        widgets::button(p, "dev-seed-cancel", "取消", ButtonKind::Ghost).on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.dev_seed_confirm = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            "dev-seed-confirm",
+                            if confirm_clear {
+                                "确认清除"
+                            } else {
+                                "确认生成"
+                            },
+                            ButtonKind::DangerGhost,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.dev_seed_confirm = None;
+                                this.run_dev_seed(confirm_clear, cx);
+                            },
+                        )),
+                    ),
+            );
+        }
+        block.child(
+            actions
+                .child(
+                    widgets::button(p, "dev-seed-run", "生成示例数据", ButtonKind::Primary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.dev_seed_confirm = Some(false);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    widgets::button(p, "dev-seed-clear", "清除示例数据", ButtonKind::Secondary)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.dev_seed_confirm = Some(true);
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 
     /// DEV-only 播种/清除（`clear = true` 只清）。大档位在后台事务里跑，
@@ -5680,6 +5841,7 @@ impl SettingsPage {
         if self.dev_seed_busy {
             return;
         }
+        self.dev_seed_confirm = None;
         let Some(pool) = self.pool.clone() else {
             self.section_message = Some("数据库尚未就绪".into());
             cx.notify();
@@ -6470,6 +6632,134 @@ impl SettingsPage {
         list.into_any_element()
     }
 
+    /// 云端孤儿附件清单：全选行 + 逐项（名称/形态/体积/时间/本地缓存徽标）。
+    fn cloud_unused_block(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(scan) = self.cloud_unused.as_ref() else {
+            return div().into_any_element();
+        };
+        if scan.items.is_empty() {
+            return div().into_any_element();
+        }
+        let items: Vec<(String, u64)> = scan
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.hash.clone(),
+                    crate::logic::cloud_item_bytes(item.cipher_bytes, item.size_bytes),
+                )
+            })
+            .collect();
+        let (count, bytes, all_selected) =
+            crate::logic::cloud_selection_summary(&items, &self.cloud_unused_selected);
+        let age_days = (scan.min_age_secs.max(0) + 86_399) / 86_400;
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .id("settings-cloud-unused-list")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(6.))
+                    .child(
+                        widgets::checkbox_sized(p, all_selected, p.accent, 18.)
+                            .id("settings-cloud-unused-check-all")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.select_all_cloud_unused(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(SharedString::from(format!(
+                                "全选 {} 项 · 已选 {count} 项 · 共 {} · 仅含 {} 天前的对象",
+                                items.len(),
+                                format_bytes(bytes.min(i64::MAX as u64) as i64),
+                                age_days.max(1)
+                            ))),
+                    ),
+            );
+        for item in &scan.items {
+            let hash_for_toggle = item.hash.clone();
+            let hash_for_remove = item.hash.clone();
+            let selected = self.cloud_unused_selected.contains(&item.hash);
+            let label = crate::logic::cloud_attachment_label(&item.original_name, &item.hash);
+            let kind = crate::logic::cloud_kind_label(&item.kind);
+            let bytes = crate::logic::cloud_item_bytes(item.cipher_bytes, item.size_bytes);
+            let modified = crate::logic::cloud_last_modified_label(item.last_modified);
+            let cached = item.is_local_cached != 0;
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_LG))
+                    .py(px(6.))
+                    .child(
+                        widgets::checkbox_sized(p, selected, p.accent, 18.)
+                            .id(format!("settings-cloud-unused-check-{}", item.hash))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.toggle_cloud_unused_selection(&hash_for_toggle, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.ink)
+                            .child(SharedString::from(label)),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.muted)
+                            .child(SharedString::from(kind)),
+                    )
+                    .when(cached, |line| {
+                        line.child(
+                            div()
+                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_color(p.muted)
+                                .child("本地缓存"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(SharedString::from(format!(
+                                "{} · {modified}",
+                                format_bytes(bytes.min(i64::MAX as u64) as i64)
+                            ))),
+                    )
+                    .child(
+                        widgets::button(
+                            p,
+                            format!("settings-cloud-unused-remove-{}", item.hash),
+                            "移除",
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
+                                this.request_clean_cloud_unused(vec![hash_for_remove.clone()], cx);
+                            },
+                        )),
+                    ),
+            );
+        }
+        list.into_any_element()
+    }
+
     fn data_card(
         &mut self,
         p: &Palette,
@@ -6489,6 +6779,12 @@ impl SettingsPage {
         let unused_selected = self.unused_selected.len();
         let unused_pending = self
             .pending_unused
+            .as_ref()
+            .map_or(0, |hashes| hashes.len());
+        let cloud_count = self.cloud_unused.as_ref().map(|scan| scan.items.len());
+        let cloud_selected = self.cloud_unused_selected.len();
+        let cloud_pending = self
+            .pending_clean_cloud
             .as_ref()
             .map_or(0, |hashes| hashes.len());
 
@@ -6975,16 +7271,24 @@ impl SettingsPage {
                                 div()
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
-                                    .child(match &self.cloud_unused {
-                                        Some(scan) => {
-                                            format!("发现 {} 个未引用对象", scan.items.len())
-                                        }
+                                    .child(match cloud_count {
+                                        Some(count) => format!(
+                                            "发现 {count} 个未引用对象（已选 {cloud_selected}）"
+                                        ),
                                         None if self.cloud_unused_busy => "扫描中…".to_string(),
                                         None => "尚未扫描".to_string(),
                                     }),
                             )
-                            .when(self.confirm_clean_cloud, |row| {
+                            .when(cloud_pending > 0, |row| {
                                 row.child(
+                                    div()
+                                        .text_size(crate::theme::font(FONT_XS))
+                                        .text_color(p.danger)
+                                        .child(SharedString::from(format!(
+                                            "确认删除 {cloud_pending} 项？"
+                                        ))),
+                                )
+                                .child(
                                     widgets::button(
                                         p,
                                         "cloud-unused-cancel",
@@ -6993,7 +7297,7 @@ impl SettingsPage {
                                     )
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
-                                            this.confirm_clean_cloud = false;
+                                            this.pending_clean_cloud = None;
                                             cx.notify();
                                         },
                                     )),
@@ -7003,7 +7307,7 @@ impl SettingsPage {
                                         p,
                                         "cloud-unused-confirm",
                                         "确认删除",
-                                        ButtonKind::Danger,
+                                        ButtonKind::DangerGhost,
                                     )
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
@@ -7012,7 +7316,7 @@ impl SettingsPage {
                                     )),
                                 )
                             })
-                            .when(!self.confirm_clean_cloud, |row| {
+                            .when(cloud_pending == 0, |row| {
                                 row.child(
                                     widgets::button(
                                         p,
@@ -7026,30 +7330,60 @@ impl SettingsPage {
                                         },
                                     )),
                                 )
+                                .when(cloud_selected > 0, |row| {
+                                    row.child(
+                                        widgets::button(
+                                            p,
+                                            "cloud-unused-clean-selected",
+                                            format!("删除选中（{cloud_selected}）"),
+                                            ButtonKind::DangerGhost,
+                                        )
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, _window, cx| {
+                                                let hashes: Vec<String> =
+                                                    this.cloud_unused_selected
+                                                        .iter()
+                                                        .cloned()
+                                                        .collect();
+                                                this.request_clean_cloud_unused(hashes, cx)
+                                            },
+                                        )),
+                                    )
+                                })
                                 .when(
-                                    self.cloud_unused
-                                        .as_ref()
-                                        .is_some_and(|scan| !scan.items.is_empty()),
+                                    cloud_count.is_some_and(|count| count > 0),
                                     |row| {
                                         row.child(
                                             widgets::button(
                                                 p,
                                                 "cloud-unused-clean",
-                                                "删除",
+                                                "全部删除",
                                                 ButtonKind::DangerGhost,
                                             )
-                                            .on_click(
-                                                cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                                    this.confirm_clean_cloud = true;
-                                                    cx.notify();
-                                                }),
-                                            ),
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _window, cx| {
+                                                    let hashes: Vec<String> = this
+                                                        .cloud_unused
+                                                        .as_ref()
+                                                        .map(|scan| {
+                                                            scan.items
+                                                                .iter()
+                                                                .map(|item| item.hash.clone())
+                                                                .collect()
+                                                        })
+                                                        .unwrap_or_default();
+                                                    this.request_clean_cloud_unused(hashes, cx)
+                                                },
+                                            )),
                                         )
                                     },
                                 )
                             }),
                     ),
             )
+            .when(cloud_count.is_some_and(|count| count > 0), |card| {
+                card.child(self.cloud_unused_block(p, cx))
+            })
             .child(info_row(
                 p,
                 "设置文件",

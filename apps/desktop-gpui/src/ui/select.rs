@@ -36,6 +36,20 @@ const ENTER_MS: u64 = 167;
 /// 关闭收回动画 83ms（Argus leaving 档；减少动效时立即摘层）。
 const LEAVE_MS: u64 = 83;
 
+/// listbox 收起进度：从当前展开高度线性收场。
+///
+/// `entered` 是关闭瞬间的入场进度（0..=1）；Argus `widgets.rs` 的离场从
+/// 当前高度继续收，而不是把卡面跳回满格再收（入场 167ms 内点外部/选中的
+/// 场景尤其明显）。减少动效时由 `begin_leave` 直接摘层，本函数返回 0。
+pub fn collapse_progress(entered: f32, leave_elapsed_ms: f32, animate: bool) -> f32 {
+    if !animate {
+        return 0.;
+    }
+    let entered = entered.clamp(0., 1.);
+    let left = (leave_elapsed_ms / LEAVE_MS as f32).clamp(0., 1.);
+    entered * (1. - left)
+}
+
 /// 选择回调：被点选项下标（浮层宿主与视图解耦）。
 pub type SelectPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -441,16 +455,23 @@ impl Render for SelectHost {
         let p = Palette::current(cx);
         let now = Instant::now();
         let motion = !theme::reduced_motion();
-        let progress = if let Some(started) = state.leaving_at {
-            let elapsed = now.saturating_duration_since(started).as_secs_f32();
-            if elapsed * 1000. < LEAVE_MS as f32 {
-                window.request_animation_frame();
-            }
-            // Argus widgets.rs 1657-1664：收起为线性 83ms（不是 ease_in）。
-            (1. - elapsed * 1000. / LEAVE_MS as f32).max(0.)
-        } else if motion {
+        // 入场进度（展开高度 0→100%；减少动效时直接落定）。
+        let entered = if motion {
             let elapsed = now.saturating_duration_since(state.opened).as_secs_f32();
             super::motion::ease_out()((elapsed * 1000. / ENTER_MS as f32).min(1.))
+        } else {
+            1.
+        };
+        let progress = if let Some(started) = state.leaving_at {
+            let elapsed_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.;
+            if elapsed_ms < LEAVE_MS as f32 {
+                window.request_animation_frame();
+            }
+            // Argus widgets.rs 1657-1664：收起为线性 83ms（不是 ease_in）；
+            // 入场未播完就关闭时从当前高度收场，不跳回满格。
+            collapse_progress(entered, elapsed_ms, motion)
+        } else if motion {
+            entered
         } else {
             1.
         };
