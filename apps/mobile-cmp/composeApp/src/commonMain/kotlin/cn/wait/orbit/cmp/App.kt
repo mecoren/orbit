@@ -287,6 +287,40 @@ private fun OrbitRoot(repo: OrbitRepository) {
                 .onSuccess { message -> if (message != null) state.showToast(message) }
         }
     }
+
+    // 云同步调度：5s tick。定时同步按配置间隔；「修改后立即同步」只看本地写序号
+    // （同步合并/历史记账不触发，避免 pull→push 回环）。未配置/未解锁一律跳过。
+    LaunchedEffect(state) {
+        val service = cn.wait.orbit.cmp.data.CloudSyncService(repo)
+        var lastWrite = repo.localWriteSeq
+        while (true) {
+            delay(5_000)
+            val config = repo.settings.syncConfig
+            val ready = config.serverUrl.isNotBlank() &&
+                repo.syncCryptoConfigured && repo.syncCryptoUnlocked
+            if (!ready) {
+                lastWrite = repo.localWriteSeq
+                continue
+            }
+            val wrote = repo.localWriteSeq != lastWrite
+            val now = Clock.System.now().toEpochMilliseconds()
+            val intervalDue = config.autoSyncEnabled && config.intervalMinutes > 0 &&
+                (config.lastSyncAt <= 0L || now - config.lastSyncAt >= config.intervalMinutes * 60_000L)
+            val pushOnChange = config.autoSyncEnabled && config.syncOnChange && wrote
+            if (!pushOnChange && !intervalDue) continue
+            try {
+                val message = withContext(Dispatchers.Default) {
+                    if (pushOnChange) service.pushOnly(config) else service.sync(config)
+                }
+                state.showToast(message)
+            } catch (e: Throwable) {
+                state.showToast(e.message ?: "自动同步失败")
+            } finally {
+                // 同步自身的设置/历史写入不算业务变更，重置基线避免连续推送。
+                lastWrite = repo.localWriteSeq
+            }
+        }
+    }
 }
 
 @Composable

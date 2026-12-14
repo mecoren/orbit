@@ -249,10 +249,21 @@ data class SyncConfig(
      */
     val syncPassword: String = "",
     val remotePath: String = "orbit/orbit-sync.enc",
+    /** 定时同步总开关与间隔（分钟；0 = 不按间隔调度）。 */
+    val autoSyncEnabled: Boolean = true,
+    val intervalMinutes: Int = 60,
+    /** 修改后立即同步（5s 防抖；需定时同步总开关同时开启）。 */
+    val syncOnChange: Boolean = false,
+    /** 单请求超时（秒，5–600）。 */
+    val timeoutSeconds: Int = 30,
+    /** 跳过 TLS 证书校验（自签名场景；有中间人风险）。 */
+    val skipTlsVerify: Boolean = false,
     val lastSyncAt: Long = 0L,
     val lastError: String? = null,
 ) {
     val isS3: Boolean get() = protocol.equals("s3", ignoreCase = true)
+
+    val timeoutMillis: Long get() = timeoutSeconds.coerceIn(5, 600) * 1000L
 }
 
 /**

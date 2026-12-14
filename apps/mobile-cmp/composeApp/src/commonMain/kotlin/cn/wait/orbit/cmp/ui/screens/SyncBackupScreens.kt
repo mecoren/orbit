@@ -126,6 +126,94 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                     OrbitTextField(config.remotePath, { save(config.copy(remotePath = it)) }, "远端路径 / 对象键")
                 }
             }
+            item(key = "options") {
+                OrbitCardBox {
+                    Text("同步调度", color = colors.titleText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("定时同步", color = colors.bodyText, fontSize = 13.sp)
+                            Text("应用在前台时按间隔自动同步", color = colors.secondaryText, fontSize = 10.sp)
+                        }
+                        Switch(checked = config.autoSyncEnabled, onCheckedChange = { value ->
+                            save(config.copy(autoSyncEnabled = value))
+                        })
+                    }
+                    if (config.autoSyncEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(10 to "10 分钟", 30 to "30 分钟", 60 to "1 小时", 120 to "2 小时", 360 to "6 小时")
+                                .forEach { (minutes, label) ->
+                                    OrbitChip(label, config.intervalMinutes == minutes, onClick = {
+                                        save(config.copy(intervalMinutes = minutes))
+                                    })
+                                }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("修改后立即同步", color = colors.bodyText, fontSize = 13.sp)
+                            Text(
+                                if (!config.autoSyncEnabled) "需开启上方「定时同步」总开关" else "编辑后约 5 秒自动推送（需已解锁同步密码）",
+                                color = colors.secondaryText,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        Switch(checked = config.syncOnChange, onCheckedChange = { value ->
+                            save(config.copy(syncOnChange = value))
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("跳过 TLS 验证", color = colors.bodyText, fontSize = 13.sp)
+                            Text(
+                                if (config.skipTlsVerify) "自签名证书场景专用，存在中间人风险" else "校验服务器证书（推荐）",
+                                color = if (config.skipTlsVerify) colors.destructive else colors.secondaryText,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        Switch(checked = config.skipTlsVerify, onCheckedChange = { value ->
+                            save(config.copy(skipTlsVerify = value))
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OrbitTextField(
+                        config.timeoutSeconds.toString(),
+                        { draft ->
+                            draft.toIntOrNull()?.let { seconds ->
+                                save(config.copy(timeoutSeconds = seconds.coerceIn(5, 600)))
+                            }
+                        },
+                        "请求超时（秒，5–600）",
+                    )
+                    if (config.serverUrl.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        OrbitTonalButton(
+                            "断开云同步",
+                            onClick = {
+                                showConfirm(
+                                    overlay,
+                                    "断开云同步？",
+                                    "将清除本机保存的连接配置与凭据；本地数据与云端文件均不会删除，之后可随时重新配置。",
+                                    "断开",
+                                    true,
+                                ) {
+                                    state.repo.updateSettings { it.copy(syncConfig = SyncConfig()) }
+                                    config = SyncConfig()
+                                    result = null
+                                    state.showToast("已断开云同步（本地数据与云端文件均未删除）")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             item(key = "crypto") {
                 OrbitCardBox {
                     val configured = state.repo.syncCryptoConfigured

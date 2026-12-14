@@ -104,6 +104,13 @@ class OrbitRepository(
     var data: OrbitData by mutableStateOf(load())
         private set
 
+    /**
+     * 本地业务写序号：只在 [mutate] 自增（同步合并/撤销恢复/导入不动它）。
+     * 「修改后立即同步」调度只看它，避免 pull 后的合并把本机再次推成回环。
+     */
+    var localWriteSeq: Long by mutableStateOf(0L)
+        private set
+
     /** 同步口令的进程内会话（lock 即清；永不落明文）。 */
     private var syncPasswordCache: String? = null
 
@@ -333,6 +340,7 @@ class OrbitRepository(
 
     private fun mutate(block: (OrbitData) -> OrbitData) {
         data = block(data)
+        localWriteSeq += 1
         schedulePersist()
     }
 
