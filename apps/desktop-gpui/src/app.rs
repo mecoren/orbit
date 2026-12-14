@@ -4511,9 +4511,7 @@ impl Render for OrbitApp {
                 let text = match &undo.kind {
                     UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
                     UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
-                    UndoKind::BatchRestoreFields {
-                        patches, label, ..
-                    } => {
+                    UndoKind::BatchRestoreFields { patches, label, .. } => {
                         format!("已{label} {} 条", patches.len())
                     }
                     UndoKind::BatchRestoreDeleted { ids } => {

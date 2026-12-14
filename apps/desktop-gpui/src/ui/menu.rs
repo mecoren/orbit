@@ -445,23 +445,13 @@ pub fn submenu_placement(
 
 /// 子菜单是否在父菜单右侧展开（打开比例宽度参与判定，与 `submenu_placement`
 /// 同一公式；落位与键盘镜像左右键共用）。
-fn submenu_fits_right(
-    menu_x: f32,
-    menu_width: f32,
-    open_width: f32,
-    viewport_width: f32,
-) -> bool {
+fn submenu_fits_right(menu_x: f32, menu_width: f32, open_width: f32, viewport_width: f32) -> bool {
     let right = menu_x + menu_width - (1. + INSET);
     right + open_width <= viewport_width - MARGIN
 }
 
 /// 子菜单是否改在父菜单左侧展开（右侧放不下时）。键盘 ←/→ 按此侧别镜像。
-pub fn submenu_on_left(
-    menu_x: f32,
-    menu_width: f32,
-    open_width: f32,
-    viewport_width: f32,
-) -> bool {
+pub fn submenu_on_left(menu_x: f32, menu_width: f32, open_width: f32, viewport_width: f32) -> bool {
     !submenu_fits_right(menu_x, menu_width, open_width, viewport_width)
 }
 

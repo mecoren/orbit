@@ -334,57 +334,55 @@ impl OrbitApp {
                     (done_ids, failed)
                 })
                 .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((done_ids, failed)) => {
-                        this.selected_ids.clear();
-                        let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
-                            .into_iter()
-                            .filter(|(id, _)| done_ids.contains(id))
-                            .collect();
-                        if !patches.is_empty() {
-                            this.arm_undo_entry(
-                                UndoKind::BatchRestoreFields {
-                                    patches,
-                                    label: if day_zero.is_some() {
-                                        "批量改期".into()
-                                    } else {
-                                        "清除截止".into()
-                                    },
-                                    next_instances: Vec::new(),
+            this.update(cx, |this, cx| match result {
+                Ok((done_ids, failed)) => {
+                    this.selected_ids.clear();
+                    let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
+                        .into_iter()
+                        .filter(|(id, _)| done_ids.contains(id))
+                        .collect();
+                    if !patches.is_empty() {
+                        this.arm_undo_entry(
+                            UndoKind::BatchRestoreFields {
+                                patches,
+                                label: if day_zero.is_some() {
+                                    "批量改期".into()
+                                } else {
+                                    "清除截止".into()
                                 },
-                                cx,
-                            );
-                        }
-                        let label = if day_zero.is_some() {
-                            "批量改期"
-                        } else {
-                            "清除截止"
-                        };
-                        if failed > 0 {
-                            this.push_toast(
-                                format!("{label}：{total} 条中 {failed} 条失败"),
-                                crate::ui::toast::ToastKind::Error,
-                                cx,
-                            );
-                        } else {
-                            this.push_toast(
-                                format!("已{label} {changed} 条"),
-                                crate::ui::toast::ToastKind::Success,
-                                cx,
-                            );
-                        }
-                        this.reload(cx);
-                        cx.notify();
+                                next_instances: Vec::new(),
+                            },
+                            cx,
+                        );
                     }
-                    Err(error) => {
+                    let label = if day_zero.is_some() {
+                        "批量改期"
+                    } else {
+                        "清除截止"
+                    };
+                    if failed > 0 {
                         this.push_toast(
-                            format!("批量改期失败：{error}"),
+                            format!("{label}：{total} 条中 {failed} 条失败"),
                             crate::ui::toast::ToastKind::Error,
                             cx,
                         );
-                        cx.notify();
+                    } else {
+                        this.push_toast(
+                            format!("已{label} {changed} 条"),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
                     }
+                    this.reload(cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.push_toast(
+                        format!("批量改期失败：{error}"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    );
+                    cx.notify();
                 }
             })
             .ok();
@@ -449,48 +447,46 @@ impl OrbitApp {
                     (moved, failed)
                 })
                 .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((moved, failed)) => {
-                        this.selected_ids.clear();
-                        let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
-                            .into_iter()
-                            .filter(|(id, _)| moved.contains(id))
-                            .collect();
-                        if !patches.is_empty() {
-                            this.arm_undo_entry(
-                                UndoKind::BatchRestoreFields {
-                                    patches,
-                                    label: "移动到项目".into(),
-                                    next_instances: Vec::new(),
-                                },
-                                cx,
-                            );
-                        }
-                        if failed > 0 {
-                            this.push_toast(
-                                format!("批量移动项目：{total} 条中 {failed} 条失败"),
-                                crate::ui::toast::ToastKind::Error,
-                                cx,
-                            );
-                        } else {
-                            this.push_toast(
-                                format!("已移动到项目 {total} 条"),
-                                crate::ui::toast::ToastKind::Success,
-                                cx,
-                            );
-                        }
-                        this.reload(cx);
-                        cx.notify();
+            this.update(cx, |this, cx| match result {
+                Ok((moved, failed)) => {
+                    this.selected_ids.clear();
+                    let patches: Vec<(i64, TodoTaskUpdateInput)> = previous
+                        .into_iter()
+                        .filter(|(id, _)| moved.contains(id))
+                        .collect();
+                    if !patches.is_empty() {
+                        this.arm_undo_entry(
+                            UndoKind::BatchRestoreFields {
+                                patches,
+                                label: "移动到项目".into(),
+                                next_instances: Vec::new(),
+                            },
+                            cx,
+                        );
                     }
-                    Err(error) => {
+                    if failed > 0 {
                         this.push_toast(
-                            format!("移动到项目失败：{error}"),
+                            format!("批量移动项目：{total} 条中 {failed} 条失败"),
                             crate::ui::toast::ToastKind::Error,
                             cx,
                         );
-                        cx.notify();
+                    } else {
+                        this.push_toast(
+                            format!("已移动到项目 {total} 条"),
+                            crate::ui::toast::ToastKind::Success,
+                            cx,
+                        );
                     }
+                    this.reload(cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    this.push_toast(
+                        format!("移动到项目失败：{error}"),
+                        crate::ui::toast::ToastKind::Error,
+                        cx,
+                    );
+                    cx.notify();
                 }
             })
             .ok();
@@ -637,16 +633,15 @@ impl OrbitApp {
         let due_items = vec![
             OrbitMenuItem::new("今天").on_click(move |_window, cx| {
                 due_today
-                    .update(cx, |this, cx| this.batch_reschedule_due(Some(today_zero), cx))
+                    .update(cx, |this, cx| {
+                        this.batch_reschedule_due(Some(today_zero), cx)
+                    })
                     .ok();
             }),
             OrbitMenuItem::new("明天").on_click(move |_window, cx| {
                 due_tomorrow
                     .update(cx, |this, cx| {
-                        this.batch_reschedule_due(
-                            Some(date_utils::add_days(today_zero, 1)),
-                            cx,
-                        )
+                        this.batch_reschedule_due(Some(date_utils::add_days(today_zero, 1)), cx)
                     })
                     .ok();
             }),
