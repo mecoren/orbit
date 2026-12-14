@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +47,9 @@ import top.yukonga.miuix.kmp.basic.Text
  *
  * 几何与 Flutter OrbitMonthCalendar 对齐：7 列等宽、日格 40dp、
  * 数字 14sp、圆点 3dp；上下月补齐格留空不可点。
+ *
+ * 圆点最多 4 个，超出显示「+N」；[onDotClick] 供点圆点改期，
+ * [onLongPressDay] 供长按新建（与 Flutter 月历手势同口径）。
  */
 @Composable
 fun OrbitMonthGrid(
@@ -53,8 +58,11 @@ fun OrbitMonthGrid(
     selectedDay: Int?,
     modifier: Modifier = Modifier,
     taskDotDays: Set<Int> = emptySet(),
+    dayDotTasks: Map<Int, List<Long>> = emptyMap(),
     holidayMarkers: Map<Int, HolidayEntry> = emptyMap(),
     onSelectDay: (Int) -> Unit,
+    onDotClick: ((Int, Long) -> Unit)? = null,
+    onLongPressDay: ((Int) -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
     val today = todayLocal()
@@ -87,7 +95,15 @@ fun OrbitMonthGrid(
                         if (day in 1..days) {
                             val isToday = today.year == year && today.month.number == month && today.day == day
                             val isSelected = selectedDay == day
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.pointerInput(day) {
+                                    detectTapGestures(
+                                        onTap = { onSelectDay(day) },
+                                        onLongPress = { onLongPressDay?.invoke(day) },
+                                    )
+                                },
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
@@ -98,8 +114,7 @@ fun OrbitMonthGrid(
                                                 isSelected -> Modifier.border(1.5.dp, colors.accent, CircleShape)
                                                 else -> Modifier
                                             },
-                                        )
-                                        .clickable { onSelectDay(day) },
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -138,15 +153,44 @@ fun OrbitMonthGrid(
                                     fontSize = 8.sp,
                                     maxLines = 1,
                                 )
-                                if (day in taskDotDays) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(3.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent),
-                                    )
-                                } else {
-                                    Spacer(Modifier.size(3.dp))
+                                val dotIds = dayDotTasks[day].orEmpty().take(4)
+                                val dotTotal = dayDotTasks[day]?.size ?: 0
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                    modifier = Modifier.height(8.dp),
+                                ) {
+                                    if (dotIds.isNotEmpty()) {
+                                        dotIds.forEach { taskId ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(3.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.accent)
+                                                    .then(
+                                                        if (onDotClick != null) {
+                                                            Modifier.pointerInput(day, taskId) {
+                                                                detectTapGestures {
+                                                                    onDotClick(day, taskId)
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
+                                            )
+                                        }
+                                        if (dotTotal > 4) {
+                                            Text("+${dotTotal - 4}", color = colors.accent, fontSize = 7.sp)
+                                        }
+                                    } else if (day in taskDotDays) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(3.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accent),
+                                        )
+                                    }
                                 }
                             }
                         }

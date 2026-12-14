@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +67,8 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.sheets.showDatePicker
+import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showSelectSheet
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import kotlinx.datetime.LocalDate
@@ -135,6 +138,16 @@ fun CalendarScreen(state: OrbitAppState) {
             }
             .toSet()
     }
+    // 每日圆点挂的任务 id（最多显示 4 个 +「+N」；点圆点改期）
+    val dotTasksByDay = remember(tasks, year, month) {
+        tasks.filter { !it.done && it.dueDate != null && !it.inTrash }
+            .groupBy { task ->
+                val d = dateFromEpochDay(task.dueDate!!)
+                if (d.year == year && d.month.number == month) d.day else -1
+            }
+            .filterKeys { it > 0 }
+            .mapValues { (_, list) -> list.sortedBy { it.id }.map { it.id } }
+    }
     val weekDotDays = remember(tasks, weekStart) {
         tasks.filter { !it.done && it.dueDate != null && it.dueDate in weekStart..weekEnd }
             .map { it.dueDate!! }
@@ -193,6 +206,32 @@ fun CalendarScreen(state: OrbitAppState) {
         val date = dateFromEpochDay(day)
         state.calendarYear = date.year
         state.calendarMonth = date.month.number
+    }
+
+    /**
+     * 点圆点改期（对齐 Flutter `_rescheduleFromDot`）：原截止带时刻保留时分，
+     * 无时刻按目标日 18:00 收口；同日不写库。
+     */
+    fun applyReschedule(task: Task, targetDay: Int) {
+        if (targetDay == task.dueDate) return
+        state.undoable("已改期") {
+            state.repo.setDue(task.id, targetDay, task.dueTime ?: (18 * 60))
+        }
+    }
+
+    fun rescheduleTask(taskId: Long) {
+        val task = state.repo.task(taskId) ?: return
+        val today = todayLocal().epochDay()
+        showSelectSheet(overlay, "改期到", listOf("今天", "明天", "下周", "选择日期…"), 0) { index ->
+            when (index) {
+                0 -> applyReschedule(task, today)
+                1 -> applyReschedule(task, today + 1)
+                2 -> applyReschedule(task, today + 7)
+                else -> showDatePicker(overlay, task.dueDate, task.dueTime) { day, _ ->
+                    if (day != null) applyReschedule(task, day)
+                }
+            }
+        }
     }
 
     /**
@@ -318,7 +357,27 @@ fun CalendarScreen(state: OrbitAppState) {
             when (viewMode) {
                 CalendarViewMode.MONTH -> {
                     item(key = "grid") {
-                        OrbitCardBox(padding = PaddingValues(12.dp)) {
+                        val swipeThreshold = with(LocalDensity.current) { 60.dp.toPx() }
+                        OrbitCardBox(
+                            padding = PaddingValues(12.dp),
+                            modifier = Modifier.pointerInput(year, month) {
+                                var dx = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dx = 0f },
+                                    onHorizontalDrag = { change, amount ->
+                                        change.consume()
+                                        dx += amount
+                                    },
+                                    onDragEnd = {
+                                        if (kotlin.math.abs(dx) >= swipeThreshold) {
+                                            shiftMonth(if (dx < 0) 1 else -1)
+                                        }
+                                        dx = 0f
+                                    },
+                                    onDragCancel = { dx = 0f },
+                                )
+                            },
+                        ) {
                             OrbitMonthGrid(
                                 year = year,
                                 month = month,
@@ -326,8 +385,14 @@ fun CalendarScreen(state: OrbitAppState) {
                                     if (it.year == year && it.month.number == month) it.day else null
                                 },
                                 taskDotDays = dotDays,
+                                dayDotTasks = dotTasksByDay,
                                 holidayMarkers = holidayMarkers,
                                 onSelectDay = { day -> selectDay(LocalDate(year, month, day).epochDay()) },
+                                onDotClick = { _, taskId -> rescheduleTask(taskId) },
+                                onLongPressDay = { day ->
+                                    selectDay(LocalDate(year, month, day).epochDay())
+                                    showQuickAdd(state, overlay)
+                                },
                             )
                         }
                     }
