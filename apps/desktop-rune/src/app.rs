@@ -2058,17 +2058,28 @@ struct SidebarProject {
 }
 
 struct ProjectTreeEntry {
-    snapshot_gen: u64,
-    collapsed_hash: u64,
+    fingerprint: u64,
     rows: std::rc::Rc<Vec<SidebarProject>>,
     drag_ids: std::rc::Rc<Vec<i64>>,
 }
 
 thread_local! {
-    /// 侧栏项目树缓存：`[活动, 已归档]` 两个槽，按快照代次 + 折叠集指纹失效。
+    /// 侧栏项目树缓存：`[活动, 已归档]` 两个槽，按项目树输入指纹失效
+    /// （跨快照复用：仅任务字段变化、项目结构与计数不变的快照不再重建树）。
     // bounded-by-lifecycle: 固定两槽，键变化即整体替换。
     static PROJECT_TREE_CACHE: std::cell::RefCell<[Option<ProjectTreeEntry>; 2]> =
         const { std::cell::RefCell::new([None, None]) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 测试用重建计数（仅本线程；配合 headless Runtime 观察缓存是否复用）。
+    static PROJECT_TREE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn project_tree_builds() -> usize {
+    PROJECT_TREE_BUILDS.with(|count| count.get())
 }
 
 /// 折叠集指纹（集合很小；排序后混入，避免依赖 HashSet 迭代顺序）。
@@ -2081,28 +2092,61 @@ fn collapsed_hash(collapsed: &std::collections::HashSet<i64>) -> u64 {
     hasher.finish()
 }
 
-/// 带缓存的 `project_tree`：同一（快照代次, 折叠集）内复用树与拖拽 id 表，
-/// 侧栏逐帧重绘不再重建两级 HashMap、也不再复制项目标题/颜色。
+/// 项目树输入指纹：项目集（顺序/id/标题/颜色/父级）+ 每项目未完成计数 + 折叠集 +
+/// 归档槽。任务字段变化导致的新快照（`snapshot_gen` 变）若指纹一致直接复用旧树；
+/// 项目增删改、改名/换色/挪父级、计数变化或折叠变化才重建。
+fn project_tree_fingerprint(
+    snap: &crate::service::Snapshot,
+    archived: bool,
+    collapsed: u64,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    archived.hash(&mut hasher);
+    collapsed.hash(&mut hasher);
+    let source = if archived {
+        &snap.archived_projects
+    } else {
+        &snap.projects
+    };
+    source.len().hash(&mut hasher);
+    for project in source {
+        project.id.hash(&mut hasher);
+        project.title.hash(&mut hasher);
+        project.hex_color.hash(&mut hasher);
+        project.parent_uuid.hash(&mut hasher);
+        snap.project_undone
+            .get(&project.id)
+            .copied()
+            .unwrap_or(0)
+            .hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// 带缓存的 `project_tree`：按输入指纹复用树与拖拽 id 表，侧栏逐帧重绘不再重建
+/// 两级 HashMap、也不再复制项目标题/颜色；仅任务字段变化的快照直接命中旧树。
 fn project_tree_cached(
     s: &State,
     snap: &crate::service::Snapshot,
     archived: bool,
 ) -> (std::rc::Rc<Vec<SidebarProject>>, std::rc::Rc<Vec<i64>>) {
     let slot = archived as usize;
-    let key = collapsed_hash(&s.collapsed_projects);
+    let fingerprint =
+        project_tree_fingerprint(snap, archived, collapsed_hash(&s.collapsed_projects));
     PROJECT_TREE_CACHE.with(|cache| {
         if let Some(entry) = &cache.borrow()[slot]
-            && entry.snapshot_gen == s.snapshot_gen
-            && entry.collapsed_hash == key
+            && entry.fingerprint == fingerprint
         {
             return (entry.rows.clone(), entry.drag_ids.clone());
         }
+        #[cfg(test)]
+        PROJECT_TREE_BUILDS.with(|count| count.set(count.get() + 1));
         let rows = std::rc::Rc::new(project_tree(snap, &s.collapsed_projects, archived));
         let drag_ids: std::rc::Rc<Vec<i64>> =
             std::rc::Rc::new(rows.iter().map(|row| row.id).collect());
         cache.borrow_mut()[slot] = Some(ProjectTreeEntry {
-            snapshot_gen: s.snapshot_gen,
-            collapsed_hash: key,
+            fingerprint,
             rows: rows.clone(),
             drag_ids: drag_ids.clone(),
         });

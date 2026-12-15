@@ -47,6 +47,8 @@ pub struct TaskRef {
     pub repeat_mode: i32,
     /// 是否有描述（避免为行内图标克隆整段文本）。
     pub has_description: bool,
+    /// 小写描述（仅关键词过滤使用；快照装载时一次折叠，空/纯空白描述为 None）。
+    pub description_lower: Option<std::sync::Arc<str>>,
 }
 
 impl TaskRef {
@@ -78,6 +80,11 @@ impl TaskRef {
                 .description
                 .as_deref()
                 .is_some_and(|text| !text.trim().is_empty()),
+            description_lower: task
+                .description
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| std::sync::Arc::from(text.to_lowercase().as_str())),
         }
     }
 }
@@ -933,7 +940,13 @@ pub fn build_rows(tasks: &[TaskRef], q: ListQuery<'_>) -> Vec<ListRow> {
             QuickView::Week => !t.done && t.due.is_some_and(|d| d < week_end),
             QuickView::Favorite => !t.done && t.favorite,
         })
-        .filter(|t| keyword.is_empty() || t.title_lower.contains(&keyword))
+        .filter(|t| {
+            keyword.is_empty()
+                || t.title_lower.contains(&keyword)
+                || t.description_lower
+                    .as_deref()
+                    .is_some_and(|description| description.contains(&keyword))
+        })
         .filter(|t| match q.project {
             None => true,
             Some(None) => t.project.is_none(),
@@ -1496,11 +1509,70 @@ mod tests {
             percent_done: 0.0,
             repeat_mode: 0,
             has_description: false,
+            description_lower: None,
         }
     }
 
     fn today() -> i64 {
         day_start(Local::now().timestamp_millis())
+    }
+
+    /// 列表关键词过滤：标题或描述任一命中（大小写不敏感），与 GPUI 同口径。
+    #[test]
+    fn keyword_matches_title_or_description_case_insensitively() {
+        use orbit_core::models::business::TodoTaskListItem;
+        let item = |id: i64, title: &str, description: Option<&str>| TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: description.map(str::to_string),
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let tasks = vec![
+            TaskRef::from_item(0, &item(1, "写周报", Some("From the corner SHOP"))),
+            TaskRef::from_item(1, &item(2, "Kotlin 学习", None)),
+            TaskRef::from_item(2, &item(3, "空白描述", Some("   "))),
+        ];
+        assert!(tasks[0].has_description);
+        assert!(!tasks[1].has_description);
+        assert!(!tasks[2].has_description, "纯空白描述不算有描述");
+        let query = |keyword: &'static str| ListQuery {
+            view: QuickView::All,
+            today: today(),
+            now: now_ms(),
+            hide_completed: false,
+            keyword,
+            project: None,
+            sort: SortKey::Manual,
+            sort_desc: false,
+        };
+        let ids = |keyword: &'static str| -> Vec<i64> {
+            build_rows(&tasks, query(keyword))
+                .iter()
+                .filter_map(|row| match row {
+                    ListRow::Task(index) => Some(tasks[*index].id),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(ids("shop"), vec![1], "描述命中（大小写不敏感）");
+        assert_eq!(ids("周报"), vec![1], "标题命中");
+        assert_eq!(ids("kotlin"), vec![2]);
+        assert!(ids("不存在的关键词").is_empty());
     }
 
     #[test]
@@ -2989,6 +3061,7 @@ mod r9_logic_tests {
             percent_done: 0.0,
             repeat_mode: 0,
             has_description: false,
+            description_lower: None,
         };
         assert_eq!(status_bit(&task(false, "pending")), 1);
         assert_eq!(status_bit(&task(false, "doing")), 2);

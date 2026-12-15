@@ -543,7 +543,9 @@ async fn load_snapshot_with_limit(pool: &SqlitePool, limit: usize) -> Result<Sna
     let page_size = u32::try_from(limit)
         .unwrap_or(u32::MAX - 1)
         .saturating_add(1);
-    let mut tasks = business_api::list_todo_tasks(
+    // 与 GPUI 同口径：首屏快照带 description 真值——行内「有描述」图标、
+    // 列表关键词命中描述、详情打开时的描述初值都依赖它（list_todo_tasks 会裁剪该列）。
+    let mut tasks = business_api::list_todo_tasks_with_description(
         pool,
         &ListFilter {
             page: 1,
@@ -3436,6 +3438,67 @@ mod tests {
         assert_eq!(capped.tasks.len(), 1);
         assert!(capped.tasks_truncated);
 
+        rt.block_on(pool.close());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 首屏快照带描述真值（与 GPUI 同口径）：行内描述图标、描述关键词搜索与详情
+    /// 初值都依赖它；此前改用裁剪 description 的列表通道导致有描述位恒为 false。
+    #[test]
+    fn snapshot_keeps_task_descriptions() {
+        let dir = unique_dir("descriptions");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("init plaintext pool");
+        rt.block_on(business_api::create_todo_task(
+            &pool,
+            &TodoTaskCreateInput {
+                title: "带描述任务".to_string(),
+                description: Some("描述里的关键词".to_string()),
+                ..Default::default()
+            },
+        ))
+        .expect("seed described task");
+        rt.block_on(business_api::create_todo_task(
+            &pool,
+            &TodoTaskCreateInput {
+                title: "无描述任务".to_string(),
+                ..Default::default()
+            },
+        ))
+        .expect("seed bare task");
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        let described = snapshot
+            .tasks
+            .iter()
+            .find(|task| task.title == "带描述任务")
+            .expect("described task");
+        assert_eq!(described.description.as_deref(), Some("描述里的关键词"));
+        let bare = snapshot
+            .tasks
+            .iter()
+            .find(|task| task.title == "无描述任务")
+            .expect("bare task");
+        assert_eq!(bare.description, None);
+        // 走 TaskRef 投影后：有描述位与描述小写缓存都就绪（列表搜索/行内图标）。
+        let tasks: Vec<crate::logic::TaskRef> = snapshot
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| crate::logic::TaskRef::from_item(index, task))
+            .collect();
+        let described = tasks
+            .iter()
+            .find(|task| &*task.title == "带描述任务")
+            .expect("described ref");
+        assert!(described.has_description);
+        assert!(
+            described
+                .description_lower
+                .as_deref()
+                .is_some_and(|description| description.contains("描述里的关键词"))
+        );
         rt.block_on(pool.close());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -740,6 +740,64 @@ mod tests {
         assert!(rt.find("comments-more").is_none(), "不再有「显示更多」封顶");
     }
 
+    /// 侧栏项目树跨快照复用：仅任务字段变化时不重建；计数或项目字段变化才重建。
+    #[test]
+    fn sidebar_project_tree_reuses_across_task_only_snapshots() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = crate::state::Page::Todo;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-sidebar-tree-{}", std::process::id()));
+        state.snapshot = Some(crate::service::Snapshot {
+            projects: vec![project(7, "u7", "工作", None)],
+            project_undone: std::collections::HashMap::from([(7i64, 1i64)]),
+            ..Default::default()
+        });
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let built = crate::app::project_tree_builds();
+        assert!(rt.find("project-7").is_some(), "侧栏项目行渲染");
+
+        // 仅任务字段变化的新快照（snapshot_gen 变，项目/计数未变）：复用旧树。
+        rt.update(|s, _| {
+            s.snapshot_gen = s.snapshot_gen.wrapping_add(1);
+            if let Some(snap) = s.snapshot.as_mut() {
+                snap.tasks.push(task_item(1, "新任务", 0));
+                snap.all = 1;
+            }
+        });
+        rt.frame(0.0);
+        assert_eq!(
+            crate::app::project_tree_builds(),
+            built,
+            "仅任务字段变化的快照不应重建项目树"
+        );
+
+        // 项目未完成计数变化 → 重建活动槽。
+        rt.update(|s, _| {
+            s.snapshot_gen = s.snapshot_gen.wrapping_add(1);
+            if let Some(snap) = s.snapshot.as_mut() {
+                snap.project_undone.insert(7, 2);
+            }
+        });
+        rt.frame(0.0);
+        let after_count = crate::app::project_tree_builds();
+        assert!(after_count > built, "计数变化应重建项目树");
+
+        // 项目改名 → 重建。
+        rt.update(|s, _| {
+            s.snapshot_gen = s.snapshot_gen.wrapping_add(1);
+            if let Some(snap) = s.snapshot.as_mut() {
+                snap.projects[0].title = "工作（改）".to_string();
+            }
+        });
+        rt.frame(0.0);
+        assert!(
+            crate::app::project_tree_builds() > after_count,
+            "项目改名应重建项目树"
+        );
+    }
+
     /// 保存筛选器应用 + 标签/筛选器弹层渲染（R3-1/R3-2）。
     #[test]
     fn saved_filter_applies_and_editor_dialogs_render() {

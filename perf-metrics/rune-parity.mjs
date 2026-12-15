@@ -92,6 +92,10 @@ const TAURI_ONLY = new Map([
   ["business_api::business_count", "Rune 侧栏计数由快照聚合（project_undone + 计数缓存）"],
   ["business_api::list_todo_tasks_page", "Rune 全量快照 + 本地投影/虚拟窗（20k/50k 门槛）"],
   ["business_api::list_todo_tasks_board", "Rune 看板由快照 + 本地分组"],
+  [
+    "business_api::list_todo_tasks",
+    "Tauri 列表通道按页裁剪 description；Rune 首屏快照改走 list_todo_tasks_with_description（描述图标/描述关键词/详情初值）",
+  ],
   ["business_api::get_todo_task", "Rune 快照已含任务全字段"],
   ["business_api::get_todo_project", "Rune 快照已含项目全字段"],
   ["business_api::get_todo_task_by_uuid", "Rune 快照已含 uuid，冲突/导入路径直接查快照"],
@@ -158,6 +162,10 @@ const RUNE_ONLY = new Map([
   [
     "todo_api::list_task_relations",
     "Rune 详情双向关联谓词下推（关系表超一页不漏行）；Tauri 详情走命令内联查询",
+  ],
+  [
+    "business_api::list_todo_tasks_with_description",
+    "Rune 首屏快照带 description 原文（行内描述图标、标题或描述关键词过滤、详情描述初值）；Tauri 列表按页裁剪 description 由详情命令按需取",
   ],
 ]);
 
