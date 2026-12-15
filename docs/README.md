@@ -106,6 +106,7 @@ wait-home 现状是 Flutter（移动）+ Tauri/React（桌面）双前端共享 
 | [19_Rune桌面壳计划.md](19_rune-desktop-plan.md) | 2026-12-11：`apps/desktop-rune` 用 Rune + Rune Kit 复刻桌面端——完成判据 R-O1–R-O8、架构决策 R1–R11、P0–P8 阶段计划、R2 全量端口与 R3 收口批（保存筛选器/标签/模板/数据/冲突/热键/通知/看板拖拽/表格列显隐）、R4 四路审计增量批（事件泵/调度器/keyring/应用内菜单/滚动条/新建抽屉/项目树/键盘/回顾中心/轻提示栈）、功能面/几何/色板基线、依赖源兜底与差异登记 |
 | [20_GPUI上游维护与升级策略.md](20_gpui上游维护与升级策略.md) | 2026-12-12：GPUI 三件（gpui-kit / gpui-pre / gpui-pre-windows）锁版、vendor 补丁账本、升级十步、安全响应与回滚取证 |
 | [21_NSH桌面壳计划.md](21_nsh-desktop-plan.md) | 2026-12-12：`apps/desktop-nsh` 用 Native Shell 0.9 + nsh-miuix 0.1.5 复刻桌面端——完成判据 N-O1–N-O8、数据桥 JSON 路由、布局映射、功能对照与差异登记 |
+| [22_三壳对比评估-GPUI-Rune-Tauri-2026-12-15.md](22_三壳对比评估-GPUI-Rune-Tauri-2026-12-15.md) | 2026-12-15：GPUI / Rune / Tauri 三维量化对比（UI 表现力 / 功能覆盖 / 运行时性能），19 个细分项、1–10 分锚点、逐项实测/文档依据、分维度对齐判定与 P0–P2 计划——只读评估，不改代码 |
 
 历史专题报告（同步功能第五/六轮、性能与 UX、桌面自启动等）平铺在 `docs/` 根目录，按文件名日期归档，不再逐份进本表。
 
