@@ -22,18 +22,18 @@ pub struct ComponentRow {
 }
 
 /// 关于页渲染引擎版本标签：与 `Cargo.toml` 的锁版同步（升级 gpui-kit /
-/// gpui-pre 时一并改，pure_logic `engine_label_matches_manifest` 守护）。
-pub const ENGINE_LABEL: &str = "GPUI 0.12 · gpui-pre 0.3.15 · GPUI Kit 0.12.0";
+/// gpui 时一并改，pure_logic `engine_label_matches_manifest` 守护）。
+pub const ENGINE_LABEL: &str = "GPUI 0.3.0 · GPUI Kit 1.0.0";
 
 /// 关于页「技术栈」一行。
-pub const TECH_STACK_LABEL: &str = "Rust · GPUI 0.12 · GPUI Kit 0.12.0";
+pub const TECH_STACK_LABEL: &str = "Rust · GPUI 0.3.0 · GPUI Kit 1.0.0";
 
 /// 产品整体依赖的开源许可（关于 → 开源许可）。
 pub const LICENSES: &[LicenseRow] = &[
     LicenseRow {
         name: "GPUI",
         license: "Apache-2.0",
-        homepage: "https://github.com/zed-industries/zed",
+        homepage: "https://github.com/zed-industries/gpui",
     },
     LicenseRow {
         name: "GPUI Kit",
@@ -91,15 +91,15 @@ pub const LICENSES: &[LicenseRow] = &[
 pub const COMPONENTS: &[ComponentRow] = &[
     ComponentRow {
         name: "gpui-kit",
-        version: "0.11.0",
+        version: "1.0.0",
         license: "Apache-2.0",
         description: "HyperOS 风格组件库：窗口根、输入、菜单、虚拟列表。",
     },
     ComponentRow {
-        name: "gpui-pre",
-        version: "0.3.14",
+        name: "gpui",
+        version: "0.3.0",
         license: "Apache-2.0",
-        description: "GPUI 原生渲染与窗口（Zed 上游的预发布通道）。",
+        description: "GPUI 原生渲染与窗口（Zed 官方独立发布）。",
     },
     ComponentRow {
         name: "orbit-core",
@@ -230,7 +230,7 @@ mod tests {
 pub fn component_homepage(name: &str) -> Option<&'static str> {
     Some(match name {
         "gpui-kit" => "https://github.com/longbridge/gpui-kit",
-        "gpui-pre" => "https://github.com/zed-industries/zed",
+        "gpui" => "https://github.com/zed-industries/gpui",
         "orbit-core" => "https://github.com/mecoren/orbit",
         "sqlx" => "https://github.com/launchbadge/sqlx",
         "tokio" => "https://tokio.rs",

@@ -95,7 +95,9 @@ fn main() {
                 ..Default::default()
             };
 
-            cx.open_window(options, |window, cx| {
+            // gpui 0.3 起 `open_window` 异步返回 Task；短命 Task 会被取消，
+            // 必须持有并等待完成后再装托盘/热键（窗口句柄这时才存在）。
+            let open = cx.open_window(options, |window, cx| {
                 window.set_window_title(i18n::window_title());
                 // 关闭按钮默认收进托盘（最小化）；托盘「退出」才会真正退出。
                 // 退出前同步（R10）：X / 托盘退出都只置请求，由 OrbitApp 决定
@@ -123,39 +125,47 @@ fn main() {
                 // 窗口建好后再启动门控：解锁页需要已挂载的输入框实体。
                 view.update(cx, |this, cx| this.start_boot(cx));
                 cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
-            })
-            .expect("create orbit window");
+            });
 
-            let mut tray_ok = false;
-            if let Some(handle) = cx.windows().first().copied() {
-                // 托盘装不上（权限受限会话实测 os error 5）时，X 语义改为退出：
-                // 走 OrbitApp 的「退出前同步」，而不是永远收不进托盘。
-                tray_ok = tray::install(cx, handle);
+            cx.spawn(async move |cx| {
+                if let Err(err) = open.await {
+                    log::error!("create orbit window failed: {err:#}");
+                    return;
+                }
+                let tray_ok = cx.update(|cx| {
+                    cx.windows()
+                        .first()
+                        .copied()
+                        .is_some_and(|handle| tray::install(cx, handle))
+                });
                 if !tray_ok {
+                    // 托盘装不上（权限受限会话实测 os error 5）时，X 语义改为退出：
+                    // 走 OrbitApp 的「退出前同步」，而不是永远收不进托盘。
                     log::warn!("tray unavailable; close button will quit the app");
                     tray::mark_no_tray();
                 }
-            } else {
-                // 没有窗口句柄就装不了托盘，同样把 X 当退出。
-                tray::mark_no_tray();
-            }
 
-            // 全局热键 Alt+Shift+O：唤起主窗并聚焦快速添加（07 #16 快速捕捉）。
-            if !hotkey::register() {
-                log::warn!("global hotkey Alt+Shift+O unavailable (conflict or unsupported)");
-            }
-
-            // 隐藏启动 + 托盘不可用 = 没有任何唤起入口（幽灵进程）：
-            // 直接显示主窗，宁可破坏一次静默驻留也不要用户找不到应用。
-            if launched_hidden && !tray_ok {
-                log::warn!("hidden start without tray; showing main window");
-                if let Some(handle) = cx.windows().first().copied() {
-                    let _ = handle.update(cx, |_view, window, _app| window.activate_window());
+                // 全局热键 Alt+Shift+O：唤起主窗并聚焦快速添加（07 #16 快速捕捉）。
+                if !hotkey::register() {
+                    log::warn!("global hotkey Alt+Shift+O unavailable (conflict or unsupported)");
                 }
-            }
 
-            // 通知身份（AUMID 显示名/图标）：失败只影响横幅身份，不阻断启动。
-            aumid::register_identity();
+                // 隐藏启动 + 托盘不可用 = 没有任何唤起入口（幽灵进程）：
+                // 直接显示主窗，宁可破坏一次静默驻留也不要用户找不到应用。
+                if launched_hidden && !tray_ok {
+                    log::warn!("hidden start without tray; showing main window");
+                    cx.update(|cx| {
+                        if let Some(handle) = cx.windows().first().copied() {
+                            let _ =
+                                handle.update(cx, |_view, window, _app| window.activate_window());
+                        }
+                    });
+                }
+
+                // 通知身份（AUMID 显示名/图标）：失败只影响横幅身份，不阻断启动。
+                aumid::register_identity();
+            })
+            .detach();
 
             // 每 3 秒把窗口位置/尺寸落盘（关闭前最后一次也可能丢，属可接受近似；
             // 崩溃时也能保留最近一次）。Tauri 壳的 window-state 文件不共用。

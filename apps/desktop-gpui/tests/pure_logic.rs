@@ -1896,10 +1896,10 @@ fn engine_label_matches_manifest() {
             .find(|line| line.starts_with("gpui-kit"))
             .unwrap_or_default(),
     );
-    let pre = version(
+    let gpui = version(
         &manifest
             .lines()
-            .find(|line| line.trim_start().starts_with("gpui-pre") && line.contains("version"))
+            .find(|line| line.trim_start().starts_with("gpui =") && line.contains("version"))
             .unwrap_or_default(),
     );
     let label = orbit_gpui::about_data::ENGINE_LABEL;
@@ -1908,8 +1908,8 @@ fn engine_label_matches_manifest() {
         "gpui-kit {kit} 未进 {label}"
     );
     assert!(
-        !pre.is_empty() && label.contains(&pre),
-        "gpui-pre {pre} 未进 {label}"
+        !gpui.is_empty() && label.contains(&gpui),
+        "gpui {gpui} 未进 {label}"
     );
 }
 

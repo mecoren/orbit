@@ -266,19 +266,6 @@ impl Element for Scrollbar {
             let state = state.unwrap_or_default();
             (state.clone(), state)
         });
-        // A bar drawn by another view than its scroller's follows a glide on
-        // its own: an isolated glide (`ScrollHandle::isolate_glides`) draws
-        // only the cached view around the scroller, and the view drawing the
-        // bar would replay. While the glide runs, the bar asks for that view's
-        // next frame. The glide steps in the scroller's prepaint, before this
-        // one (the bar comes after the list), so each frame shows its step.
-        if self
-            .view
-            .is_some_and(|scroller| scroller != window.current_view())
-            && self.handle.gliding()
-        {
-            window.request_isolated_animation_frame();
-        }
         let Some(geometry) = self.geometry() else {
             // Nothing to scroll: a held thumb or track lets go.
             *state.borrow_mut() = BarState::default();
@@ -503,10 +490,13 @@ impl Element for Scrollbar {
     }
 }
 
-/// Pages toward `pointer` from where the offset is heading, unless the thumb
-/// will already be under it. Returns whether it moved.
+/// Pages toward `pointer` from the current offset, unless the thumb will
+/// already be under it. Returns whether it moved.
+///
+/// 官方 GPUI 没有 vendor 的滚轮滑行：这里直接落到目标偏移（`set_offset`），
+/// 页步进失去缓动但按下/长按的语义不变。
 fn page_toward(handle: &ScrollHandle, geometry: Geometry, pointer: Point<Pixels>) -> bool {
-    let target = handle.wheel_target();
+    let target = handle.offset();
     let target_along = match geometry.axis {
         Axis::Vertical => -target.y,
         Axis::Horizontal => -target.x,
@@ -533,7 +523,16 @@ fn page_toward(handle: &ScrollHandle, geometry: Geometry, pointer: Point<Pixels>
         Axis::Vertical => point(target.x, -next),
         Axis::Horizontal => point(-next, target.y),
     };
-    handle.glide_to(to)
+    let before = handle.offset();
+    let to = point(
+        to.x.clamp(-handle.max_offset().x, px(0.)),
+        to.y.clamp(-handle.max_offset().y, px(0.)),
+    );
+    if to == before {
+        return false;
+    }
+    handle.set_offset(to);
+    true
 }
 
 fn thumb_color(dark: bool, active: bool) -> Hsla {
@@ -547,8 +546,11 @@ fn thumb_color(dark: bool, active: bool) -> Hsla {
 }
 
 /// Wheel notches over a scroller whose own wheel handling jumps (the tables'
-/// virtual lists) glide instead, as everywhere else. Paint it before the
+/// virtual lists) step it manually, as everywhere else. Paint it before the
 /// scroller: it takes the notch in the capture phase. `view` paints the scroller.
+///
+/// 官方 GPUI 没有 vendor 的 `ScrollDelta::Pages` 与 `scroll_by_lines`：
+/// 行增量按 Argus 行距换算后直接落到偏移（无滑行缓动）。
 pub(crate) fn wheel_glide(
     vertical: &ScrollHandle,
     horizontal: &ScrollHandle,
@@ -566,10 +568,11 @@ pub(crate) fn wheel_glide(
                 {
                     return;
                 }
-                // A wheel set to scroll one screen at a time sends pages.
-                let (amount, pages) = match event.delta {
-                    ScrollDelta::Lines(lines) => (lines, false),
-                    ScrollDelta::Pages(pages) => (pages, true),
+                // A wheel set to scroll one screen at a time is delivered as
+                // lines by the platform; precise pixel deltas stay with the
+                // scroller's own handling.
+                let amount = match event.delta {
+                    ScrollDelta::Lines(lines) => lines,
                     ScrollDelta::Pixels(_) => return,
                 };
                 let (axis, amount) = wheel_axis(amount, event.modifiers.shift);
@@ -593,19 +596,8 @@ pub(crate) fn wheel_glide(
                 if amount.x == 0. && amount.y == 0. {
                     return;
                 }
-                let moved = if pages {
-                    handle.scroll_by_pages(amount, window.scale_factor())
-                } else {
-                    handle.scroll_by_lines(amount)
-                };
-                if moved {
+                if scroll_by_lines(handle, amount) {
                     cx.notify(view);
-                    cx.stop_propagation();
-                } else if handle.wheel_target() != handle.offset() {
-                    // A notch past the edge while the glide is still on its way
-                    // there belongs to the glide. Left to the table, its own
-                    // wheel handling would jump by its line step and end the
-                    // glide, short of the edge when that was farther away.
                     cx.stop_propagation();
                 }
             });
@@ -615,7 +607,26 @@ pub(crate) fn wheel_glide(
     .size_full()
 }
 
-/// The axis a notch of `amount` (lines or pages) scrolls along, and the amount on it.
+/// Argus 行距口径（vendor `smooth_scroll::PIXELS_PER_LINE`）：100/3 逻辑像素一行。
+const PIXELS_PER_LINE: f32 = 100. / 3.;
+
+/// 按行增量推进偏移并夹到可滚动范围；返回是否移动。
+fn scroll_by_lines(handle: &ScrollHandle, lines: Point<f32>) -> bool {
+    let delta = point(px(lines.x * PIXELS_PER_LINE), px(lines.y * PIXELS_PER_LINE));
+    let max = handle.max_offset();
+    let before = handle.offset();
+    let offset = point(
+        (before.x + delta.x).clamp(-max.x, px(0.)),
+        (before.y + delta.y).clamp(-max.y, px(0.)),
+    );
+    if offset == before {
+        return false;
+    }
+    handle.set_offset(offset);
+    true
+}
+
+/// The axis a notch of `amount` (lines) scrolls along, and the amount on it.
 fn wheel_axis(amount: Point<f32>, shift: bool) -> (Axis, Point<f32>) {
     // Windows already maps Shift+wheel to x. Synthetic and other platform events
     // can retain y, so only map it when x is empty.

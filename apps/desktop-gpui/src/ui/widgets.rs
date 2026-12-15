@@ -50,9 +50,9 @@ pub enum ButtonKind {
 /// 分段项/导航行只做整体降透明，不再画 3px 外扩光晕（A29-20）。
 ///
 /// `focus_visible` 只在键盘导航后显示，鼠标点击不画（GPUI 按输入模态判定）。
-/// Enter/Space 激活不需要另挂键位：vendor `gpui-pre` 已对聚焦元素把两键
-/// 转成 `ClickEvent::Keyboard` 再派发同一批 click 监听（div.rs 3266-3305），
-/// 与 Argus 用 `base::Button` 的键盘语义等价；`tab_index(0)` 即进入焦点链。
+/// Enter/Space 激活不需要另挂键位：官方 GPUI 已对聚焦元素把两键转成
+/// `ClickEvent::Keyboard` 再派发同一批 click 监听，与 Argus 用
+/// `base::Button` 的键盘语义等价；`tab_index(0)` 即进入焦点链。
 pub fn keyboard_focus(mut element: Stateful<Div>, _accent: Hsla) -> Stateful<Div> {
     element = element
         .tab_index(0)

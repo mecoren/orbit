@@ -906,7 +906,8 @@ where
     };
     card.with_animation(anim_id, Animation::new(length), move |card, _delta| {
         let pose = presence.pose();
-        card.paint_transform(gpui_kit::LiveTransformValue::zoom(pose.scale, pose.opacity))
+        // 官方 GPUI 无绘制期缩放：保留透明度，缩放档位不再参与（Argus 补丁退出构建链）。
+        card.opacity(pose.opacity)
     })
     .into_any_element()
 }

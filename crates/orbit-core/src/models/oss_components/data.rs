@@ -935,7 +935,7 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
         // ================= GPUI 壳（crates.io / vendor） =================
         c(
             "gpui-kit",
-            "0.12.0",
+            "1.0.0",
             S::Rust,
             "GPUI 桌面应用组件库（标题栏/菜单/输入/虚拟列表）",
             "Apache-2.0",
@@ -943,12 +943,12 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://gpui-kit.com",
         ),
         c(
-            "gpui-pre",
-            "0.3.15",
+            "gpui",
+            "0.3.0",
             S::Rust,
-            "GPUI 预置补丁运行时（vendor，Argus 同版）",
+            "GPUI 原生渲染与窗口（Zed 官方独立发布）",
             "Apache-2.0",
-            "https://github.com/zed-industries/zed",
+            "https://github.com/zed-industries/gpui",
             "",
         ),
         c(

@@ -21,9 +21,9 @@ impl OrbitApp {
             ScrollDelta::Pixels(point) => {
                 (DeltaUnit::Pixels, f32::from(point.x), f32::from(point.y))
             }
+            // 官方 gpui 无 `ScrollDelta::Pages`（vendor 补丁新增）；整屏滚轮由平台
+            // 侧折算成行增量后到达。
             ScrollDelta::Lines(point) => (DeltaUnit::Lines, point.x, point.y),
-            // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
-            ScrollDelta::Pages(point) => (DeltaUnit::Pages, point.x, point.y),
         };
         let delta = crate::ui::wheel::delta_px(unit, x, y);
         if delta.abs() < 0.5 {
@@ -1045,9 +1045,8 @@ impl OrbitApp {
                 }
                 let (dx, dy) = match event.delta {
                     ScrollDelta::Pixels(point) => (f32::from(point.x), f32::from(point.y)),
+                    // 官方 gpui 无 `ScrollDelta::Pages`（vendor 补丁新增）。
                     ScrollDelta::Lines(point) => (0., point.y),
-                    // vendor 补丁新增：滚动一整屏的滚轮（WHEEL_PAGESCROLL）。
-                    ScrollDelta::Pages(point) => (point.x, point.y),
                 };
                 if dx.abs() < 0.5 || dx.abs() <= dy.abs() {
                     return;

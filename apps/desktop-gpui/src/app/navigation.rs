@@ -376,7 +376,7 @@ impl OrbitApp {
             .unwrap_or(0) as f32;
         self.page_dir = if new >= old { 1. } else { -1. };
         self.page_seq += 1;
-        // 入场时钟从切页瞬间起算；首帧若只测量不呈现，render 侧按 page_unseen 重锚。
+        // 入场时钟从切页瞬间起算。
         self.page_switched = std::time::Instant::now();
         let previous = self.page;
         self.page = page;

@@ -1,7 +1,7 @@
 //! 无头交互行为：用 gpui 的 TestAppContext 真派发键盘事件，校验原语行为。
 //!
 //! B4 的结论不能再只靠源码假设：聚焦的按钮按 Enter/Space 必须走同一 `on_click`
-//! （vendor gpui-pre 的 KeyboardClickEvent 路径），其它键不得触发。
+//! （gpui 的 KeyboardClickEvent 路径），其它键不得触发。
 
 use std::cell::Cell;
 use std::rc::Rc;

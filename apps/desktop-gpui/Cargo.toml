@@ -9,16 +9,12 @@ description = "Orbit desktop shell built with GPUI and GPUI Kit"
 # 保证根 `cargo test --workspace` / CI 依赖图与构建时长不变。
 [workspace]
 
-# Argus 同版运行时：vendor 的 gpui-pre 0.3.15 补丁集（视觉变换 / 文本测量缓存 /
-# 滚轮滑行等，见 vendor/gpui-pre/ARGUS-PATCHES.md，Apache-2.0 许可证保留）。
-# gpui-pre-windows 是同一补丁集的 Windows 平台兼容层（匹配新增的 atlas 变体），
-# 两个 crate 必须同源；与 Argus 根 Cargo.toml 的 [patch.crates-io] 同口径。
-[patch.crates-io]
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
-
 [dependencies]
-gpui-kit = "=0.12.0"
+# 1.0.0 起默认后端切到官方 GPUI 0.3.0（gpui / gpui_platform），不再走 gpui-pre
+# 快照；vendor/ 下的 Argus 补丁集因此退出构建链（仅留作参考与回溯）。
+gpui-kit = "=1.0.0"
+# 引擎本体：显式版本供「关于 → 开源组件」归属（gpui-kit 已传递引入）。
+gpui = "=0.3.0"
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
@@ -41,7 +37,6 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui-pre = { version = "=0.3.15", default-features = false, features = ["windows-manifest"] }
 # 同步密码持久会话（Tauri sync_runtime 同口径：Windows Credential Manager）。
 keyring = { version = "3", features = ["windows-native"] }
 # 主窗口收进托盘（SW_HIDE / SW_SHOW）：从 gpui Window 取 HWND（已在依赖图内）。
@@ -55,12 +50,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 winresource = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui-pre = { version = "=0.3.15", default-features = false, features = ["font-kit"] }
 # 同步密码持久会话：macOS Keychain。
 keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui-pre = { version = "=0.3.15", default-features = false, features = ["wayland", "x11"] }
 # 同步密码持久会话：Secret Service（GNOME Keyring/KWallet 经 DBus 实现）。
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
@@ -79,8 +72,8 @@ required-features = ["ui-test"]
 
 [dev-dependencies]
 # 无头 widget 测试：TestAppContext / VisualTestContext（gpui 的 lib target 名为 gpui）。
-# 与 target 依赖同源（都走 [patch.crates-io] 的 vendor 路径），只加 test-support。
-gpui-pre = { version = "=0.3.15", default-features = false, features = ["test-support"] }
+# 与 gpui-kit 1.0 的后端同源（官方 gpui 0.3.0），只加 test-support。
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
 
 [profile.dev.package."*"]
 opt-level = 3

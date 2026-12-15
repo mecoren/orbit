@@ -489,10 +489,8 @@ impl OrbitApp {
                         Animation::new(motion::duration(std::time::Duration::from_millis(220)))
                             .with_easing(motion::ease_out()),
                         move |row, progress| {
-                            row.paint_transform(gpui_kit::LiveTransformValue {
-                                offset: point(px(0.), px(offset * (1.0 - progress))),
-                                ..Default::default()
-                            })
+                            // 官方 GPUI 无绘制期变换：相对定位偏移做翻转落位。
+                            row.top(px(offset * (1.0 - progress)))
                         },
                     )
                     .into_any_element();

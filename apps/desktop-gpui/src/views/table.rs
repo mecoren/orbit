@@ -588,11 +588,8 @@ impl TableView {
             cell.into_any_element()
         } else {
             // 直接按当前偏移绘制：拖动期是实时的，释放后由 Flips 按时间衰减。
-            cell.paint_transform(gpui_kit::LiveTransformValue {
-                offset: point(px(offset), px(0.)),
-                ..Default::default()
-            })
-            .into_any_element()
+            // 官方 GPUI 无绘制期变换：相对定位的 left 偏移不参与布局。
+            cell.left(px(offset)).into_any_element()
         };
         if self.column_is_lifted(column) {
             deferred(element).with_priority(20).into_any_element()
@@ -1867,11 +1864,8 @@ impl TableView {
 
         let offset = self.column_shift(column, std::time::Instant::now());
         let element = if offset.abs() > 0.01 {
-            cell.paint_transform(gpui_kit::LiveTransformValue {
-                offset: point(px(offset), px(0.)),
-                ..Default::default()
-            })
-            .into_any_element()
+            // 官方 GPUI 无绘制期变换：相对定位的 left 偏移不参与布局。
+            cell.left(px(offset)).into_any_element()
         } else {
             cell.into_any_element()
         };
