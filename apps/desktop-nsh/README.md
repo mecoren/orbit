@@ -1,8 +1,8 @@
 # Orbit · NSH 桌面壳（apps/desktop-nsh）
 
-用 **Native Shell（nsh 0.9）** + **nsh-miuix 0.1.5** 复刻 Orbit 桌面端的独立壳。
+用 **Native Shell（nsh 0.9）+ nsh/base 原语** 复刻 Orbit 桌面端的独立壳。
 信息架构与功能面以本仓 Tauri 桌面版为准；布局几何对齐 GPUI 壳（Argus 基线）；
-视觉表面（材质/控件/圆角/动效）按 nsh-miuix（HyperOS 4）设计语言。
+视觉表面与几何按 GPUI 壳（Argus 基线）1:1；组件层只用 nsh 原生原语与 `nsh/base`。
 
 ## 功能面（2026-12-13 本批）
 
@@ -21,13 +21,17 @@
 ```text
 App.tsx                 入口：ThemeScope + 标题栏 + 侧栏 + 列表/详情
 app/                    壳层与页面（store / ui / detail / dialogs / views / more_views）
+app/kit.tsx             组件层：nsh 原生 View/Text/Scroll/Canvas + nsh/base 行为原语
+app/icons.ts            线性图标路径表（Canvas Path2D 绘制）
+app/theme.ts            由 themes/orbit.json 生成的主题对象（ThemeScope 覆盖强调色用）
 app/settings.tsx        设置页（外观/通知/同步/备份/数据/模板/筛选器/标签/项目/关于）
 app/stats.tsx           统计聚合页（stats.aggregate）
 ext/orbit-native/       Rust nshm：OrbitCore.request(route, body) 转发 orbit-core
-themes/miuix.json       nsh-miuix 设计令牌（从 nsh-miuix 0.1.5 复制）
+themes/orbit.json       Argus 设计令牌（亮/暗两套）
 nsh.json                应用清单（id/version/窗口/依赖）
 nsh.lock                nshm 锁定版本（提交）
 scripts/test.mjs        无头用例（每次全新临时数据库）
+scripts/gen-theme.mjs   从 themes/orbit.json 生成 app/theme.ts
 scripts/sync-version.mjs 版本单一真源同步
 ```
 
@@ -37,7 +41,7 @@ scripts/sync-version.mjs 版本单一真源同步
   TSX 不写 SQL、不碰数据库。
 - 数据目录与 GPUI/Rune 壳同口径：`cn.wait.orbit`（debug `cn.wait.orbit.dev`，
   `ORBIT_DATA_DIR` 可覆盖），共用同一 SQLCipher 库、主密码元数据与设备标识。
-- UI 只用 `nsh` 宿主元素 + `nsh-miuix` 组件；不引入其它 UI 框架。
+- UI 只用 `nsh` 原生元素 + `nsh/base` 组件（`app/kit.tsx` 统一二次封装）；不引入其它 UI 框架。
 
 ## 常用命令
 

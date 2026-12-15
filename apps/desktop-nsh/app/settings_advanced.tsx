@@ -5,11 +5,11 @@ import {
   Button,
   Card,
   Dialog,
-  MiuixText,
+  UiText,
   SmallTitle,
-  SwitchPreference,
+  PreferenceSwitch,
   TextField,
-} from "nsh-miuix";
+} from "./kit";
 import {
   changelog,
   changeMasterPassword,
@@ -267,9 +267,9 @@ export function SyncRecoverySection() {
             </Button>
           </View>
           <If when={bundleText() !== ""}>
-            <MiuixText textType="footnote2" tone="muted">
+            <UiText textType="footnote2" tone="muted">
               密钥包已导出到下方文本框，可复制到另一设备导入：
-            </MiuixText>
+            </UiText>
             <TextField
               label="密钥包 JSON"
               size="sm"
@@ -290,7 +290,7 @@ export function SyncRecoverySection() {
             value={bundlePassword()}
             onChange={(e) => bundlePassword.set(e.value)}
           />
-          <SwitchPreference
+          <PreferenceSwitch
             title="强制覆盖本地密钥"
             summary="本地已有不同密钥时需开启"
             checked={bundleForce()}
@@ -345,9 +345,9 @@ export function ConflictSection() {
         </Row>
         <If when={conflicts().length === 0}>
           <View class="px-[16px] pb-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               没有未处理的冲突
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={conflicts()} key={(row) => row.id}>
@@ -395,9 +395,9 @@ export function CloudBackupSection() {
         </Row>
         <If when={cloudBackups().length === 0}>
           <View class="px-[16px] pb-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               暂无云端备份（需先配置并解锁同步）
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={cloudBackups()} key={(entry) => entry.cloud_path}>
@@ -459,7 +459,7 @@ export function CalendarSection() {
             立即更新
           </Button>
         </Row>
-        <SwitchPreference
+        <PreferenceSwitch
           title="自动更新节假日"
           summary="启动后按需从数据源刷新"
           checked={holidayMeta()?.auto_enabled ?? true}
@@ -487,7 +487,7 @@ export function DigestSection() {
     <View class="flex-col gap-[6px]">
       <SmallTitle text="每日摘要" />
       <Card>
-        <SwitchPreference
+        <PreferenceSwitch
           title="启用每日摘要"
           summary="到点弹系统通知：今日待办 / 逾期 / 已完成"
           checked={digestPrefs()?.enabled ?? false}
@@ -539,9 +539,9 @@ export function ReviewSection() {
         </Row>
         <If when={reviewDue().length === 0}>
           <View class="px-[16px] pb-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               暂无到期项目
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={reviewDue()} key={(row) => row.project.id}>

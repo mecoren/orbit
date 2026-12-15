@@ -6,12 +6,11 @@
   "dependencies": {
     "orbit-native": {
       "path": "ext/orbit-native"
-    },
-    "nsh-miuix": "^0.1.5"
+    }
   },
   "entry": "App.tsx",
   "icon": "assets/icon.png",
-  "theme": "./themes/miuix.json",
+  "theme": "./themes/orbit.json",
   "nsh": ">=0.9",
   "appearance": "system",
   "updater": {

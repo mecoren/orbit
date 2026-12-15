@@ -3,9 +3,9 @@ import { effect, signal, Text, View } from "nsh";
 import {
   Checkbox,
   IconButton,
-  MiuixText,
+  UiText,
   ScrollArea,
-} from "nsh-miuix";
+} from "./kit";
 import {
   holidayOn,
   loadHolidays,
@@ -283,9 +283,9 @@ export function CalendarView() {
           }
         />
         <View class="flex-1" />
-        <MiuixText textType="footnote2" tone="muted">
+        <UiText textType="footnote2" tone="muted">
           按截止日期排布
-        </MiuixText>
+        </UiText>
       </View>
       <View class="flex-row px-[12px] py-[4px]">
         <Each of={WEEKDAYS} key={(name) => name}>

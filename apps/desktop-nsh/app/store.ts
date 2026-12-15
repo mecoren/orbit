@@ -1349,14 +1349,14 @@ export const uiScale = signal(100);
 
 /** 字号五档（Argus/GPUI 0.923 / 1 / 1.077 / 1.154 / 1.231）。 */
 export const FONT_SIZE_SCALES = [0.923, 1, 1.077, 1.154, 1.231];
-export const FONT_SIZE_LABELS = ["很小", "小", "标准", "大", "很大"];
+export const FONT_SIZE_LABELS = ["很小", "标准", "大", "很大", "超大"];
 export const fontSizeLevel = signal(1);
 
 /** 字重五档（300 / 400 / 500 / 600 / 700，默认常规）。 */
 export const FONT_WEIGHTS = [300, 400, 500, 600, 700];
 export const FONT_WEIGHT_LABELS = ["细", "常规", "中粗", "半粗", "粗"];
 export const fontWeightLevel = signal(1);
-/** 强调色（CSS hex，null = 跟随 miuix 主题默认 primary）。 */
+/** 强调色（CSS hex，null = 跟随 Argus 主题默认 primary）。 */
 export const accentColor = signal<string | null>(null);
 
 export async function setNotifyEnabled(enabled: boolean) {
@@ -1421,7 +1421,8 @@ export async function loadPreferences() {
     if (appearance === "light" || appearance === "dark" || appearance === "system") {
       setAppearance(appearance);
     }
-    const level = Number(await Storage.getItem("orbit_font_size_level"));
+    const levelRaw = await Storage.getItem("orbit_font_size_level");
+    const level = levelRaw == null || levelRaw === "" ? Number.NaN : Number(levelRaw);
     if (Number.isFinite(level) && level >= 0 && level <= 4) {
       setFontSizeLevel(level);
     } else {
@@ -1441,7 +1442,8 @@ export async function loadPreferences() {
         fontSizeLevel.set(nearest);
       }
     }
-    const weight = Number(await Storage.getItem("orbit_font_weight_level"));
+    const weightRaw = await Storage.getItem("orbit_font_weight_level");
+    const weight = weightRaw == null || weightRaw === "" ? Number.NaN : Number(weightRaw);
     if (Number.isFinite(weight) && weight >= 0 && weight <= 4) {
       fontWeightLevel.set(weight);
     }

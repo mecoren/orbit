@@ -10,11 +10,11 @@ import {
   HorizontalDivider,
   Icon,
   IconButton,
-  MiuixText,
+  UiText,
   ScrollArea,
   SmallTitle,
   TextField,
-} from "nsh-miuix";
+} from "./kit";
 import {
   ACTIVITY_LABELS,
   activities,
@@ -194,9 +194,9 @@ export function DetailPanel() {
       <If when={detail() == null}>
         <View class="flex-1 items-center justify-center gap-[6px]">
           <Icon name="Tasks" size="lg" />
-          <MiuixText textType="body2" tone="muted">
+          <UiText textType="body2" tone="muted">
             选择任务查看详情
-          </MiuixText>
+          </UiText>
         </View>
       </If>
 
@@ -622,9 +622,9 @@ export function DetailPanel() {
                 <Button size="sm" onPress={() => void addAttachment(current().id)}>
                   添加附件
                 </Button>
-                <MiuixText textType="footnote2" tone="muted">
+                <UiText textType="footnote2" tone="muted">
                   内容寻址 · 单文件 ≤ 20MB
-                </MiuixText>
+                </UiText>
               </View>
 
               <HorizontalDivider inset={0} />
@@ -664,9 +664,9 @@ export function DetailPanel() {
 
               <SmallTitle text="活动" />
               <If when={activities().length === 0}>
-                <MiuixText textType="footnote2" tone="muted">
+                <UiText textType="footnote2" tone="muted">
                   暂无操作记录
-                </MiuixText>
+                </UiText>
               </If>
               <Each of={activities()} key={(row) => row.id}>
                 {(row) => (
@@ -703,9 +703,9 @@ export function DetailPanel() {
       >
         <View class="flex-col gap-[2px]">
           <If when={labels().length === 0}>
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有标签，可在设置中新建
-            </MiuixText>
+            </UiText>
           </If>
           <Each of={labels()} key={(label) => label.id}>
             {(label) => (
@@ -758,14 +758,14 @@ export function DetailPanel() {
             />
           </If>
           <If when={previewError()}>
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               图片加载失败
-            </MiuixText>
+            </UiText>
           </If>
           <If when={preview()?.url == null}>
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               该附件类型不支持预览（仅图片可预览）
-            </MiuixText>
+            </UiText>
           </If>
         </View>
       </Dialog>

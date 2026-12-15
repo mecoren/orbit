@@ -2,14 +2,6 @@
   "version": 2,
   "packages": [
     {
-      "name": "nsh-miuix",
-      "version": "0.1.5",
-      "source": "crates.io",
-      "checksum": "sha256-53e12437a85cee649e2a2f56ff1ac43ca843a68cf6fa2a4dda5e2ab4a3283f69",
-      "dir": "nsh-miuix/0.1.5",
-      "module": "nsh-miuix"
-    },
-    {
       "name": "orbit-native",
       "version": "0.1.0",
       "path": "ext/orbit-native",

@@ -17,9 +17,8 @@ import {
   NavigationBarItem,
   ScrollArea,
   SearchBar,
-  Snackbar,
   TextField,
-} from "nsh-miuix";
+} from "./kit";
 import {
   activeFilterId,
   activeLabelId,
@@ -148,7 +147,7 @@ function DataRow(props: {
 
 function SidebarSection(props: { title: string; action?: () => void; actionLabel?: string }) {
   return (
-    <View class="h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]">
+    <View class="h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]" testID={`sidebar-section-${props.title}`}>
       <Text class="text-[10px] font-semibold text-muted-foreground">{props.title}</Text>
       <If when={props.action != null}>
         <IconButton
@@ -163,7 +162,7 @@ function SidebarSection(props: { title: string; action?: () => void; actionLabel
 }
 
 /**
- * 官方三档响应式断点（`AdaptiveUtils.kt`，nsh-miuix `responsive.rs` 同源）：
+ * 官方三档响应式断点（`AdaptiveUtils.kt`，与 GPUI 三档同源）：
  * ≥840 显示侧栏（≥1200 展开 184，840–1199 折叠 48），<840 隐藏侧栏改底部 `NavigationBar`。
  */
 export function railVisible(): boolean {
@@ -222,7 +221,7 @@ function NavRow(props: {
 }
 
 /**
- * Argus 侧导航：展开 184 / 折叠 48（自绘，nsh-miuix NavigationRail 的 240/64 与 42 行
+ * Argus 侧导航：展开 184 / 折叠 48（自绘，完全对齐 GPUI 几何）
  * 无法覆写）；智能视图 + 项目/标签树 + 底部统计·回收站·设置。
  */
 export function Sidebar() {
@@ -643,7 +642,7 @@ function TaskRow(props: { task: Task }) {
   );
 }
 
-/** 任务行勾选框：miuix Checkbox（主题 token 18 方）+ core 完成引擎。 */
+/** 任务行勾选框：nsh/base Checkbox（18 方）+ core 完成引擎。 */
 function CheckboxHost(props: { task: Task }) {
   return (
     <Checkbox
@@ -764,20 +763,3 @@ export function StatusBar() {
 }
 
 /** 轻提示宿主：删除撤销等动作走 action。 */
-export function ToastHost() {
-  return (
-    <Snackbar
-      open={toast() != null}
-      message={toast()?.message ?? ""}
-      actionLabel={toast()?.actionLabel}
-      dismissible
-      durationMs={4500}
-      onAction={() => {
-        const current = toast();
-        dismissToast();
-        current?.onAction?.();
-      }}
-      onDismiss={dismissToast}
-    />
-  );
-}

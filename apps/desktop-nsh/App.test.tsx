@@ -171,7 +171,8 @@ test("adapts the shell across the three official width tiers", async () => {
   // 960：840–1199 强制折叠为官方图标栏，项目/标签树收起，导航目标仍可按。
   const medium = await open("./App.tsx", { width: 960, height: 832 });
   await medium.waitFor("label:更多操作");
-  expect(medium.texts()).not.toContain("项目");
+  // 列表列头也有「项目」；这里断言的是侧栏项目树本身不存在。
+  expect(medium.shows("id:sidebar-section-项目")).toBe(false);
   expect(medium.accessibility("label:折叠侧栏")).toBeNull();
   await medium.press("label:统计");
   await medium.waitFor("text:完成热力图", { timeout: 15000 });
@@ -315,7 +316,8 @@ test("creates and applies a task template", async () => {
   const taskTitle = `模板任务 ${Date.now()}`;
   await app.type("label:模板名称", name);
   await app.type("label:任务标题", taskTitle);
-  await app.press("text:保存");
+  // 设置页「每日摘要」也有「保存」；对话框是最后挂载的那一个。
+  await app.press("id:template-dialog >> text:保存");
   await app.waitFor(`text:${name}`, { timeout: 15000 });
 
   await pressInSettings(app, "text:套用");
@@ -398,7 +400,8 @@ test("links tasks and records activity", async () => {
   await app.waitFor("id:detail-title", { timeout: 15000 });
   await app.press("text:添加关联任务");
   await app.waitFor(`text:${second}`, { timeout: 15000 });
-  await app.press(`text:${second}`);
+  // 非模态菜单下层仍可读：同名任务在列表与菜单各一处，取菜单项（第 2 个）。
+  await app.press(`text:${second} >> nth=1`);
   await app.waitFor("text:添加关联", { timeout: 15000 });
   expect(app.texts()).toContain("添加关联");
 

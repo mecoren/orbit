@@ -1,5 +1,10 @@
 # 21 NSH 桌面壳全量复刻计划（apps/desktop-nsh）
 
+> **2026-12-15（第 13 轮）起：`nsh-miuix` 已全量移除**，组件层改为 nsh 原生
+> `View/Text/Scroll/Canvas` + `nsh/base` 无样式行为原语（`app/kit.tsx`）。
+> 本文 §0–§12 中出现的 miuix 组件名/主题路径仅作**历史沿革**记录，不是现行实现；
+> 现行口径、组件映射与验证见 §13。
+
 > 状态：**本批交付**（2026-12-12 立项）。
 > 目标一句话：在 `apps/desktop-nsh/` 用 **Native Shell（nsh 0.9.0）+ nsh-miuix 0.1.5**
 > 复刻 Orbit 桌面端；信息架构与功能面以本仓 **Tauri 桌面版**为准，共享组件几何/布局/
@@ -436,3 +441,98 @@ profile 在独立 target 下重新编译 vendored OpenSSL（本轮实测单次�
 
 
 
+
+---
+
+## 13. 第 13 轮：去 nsh-miuix，纯 nsh / nsh-base 全量重建（2026-12-15）
+
+触发：用户要求「全程 nsh + nsh Kit，彻底移除 nsh-miuix，组件参考 GPUI/Argus 1:1」。
+本轮把组件层从 `nsh-miuix` 换成 **nsh 自带 `nsh/base`**（无样式行为原语：Button /
+Checkbox / Switch / Input / Menu / Dialog / Progress / Tabs…）加 `nsh` 原生
+`View / Text / Scroll / Canvas`，几何与视觉令牌继续取 GPUI（Argus 基线）的
+`theme.rs` 与 `themes/orbit.json`。**不引入任何第三方 UI 库**。
+
+### 13.1 完成判据（Oracle）
+
+| # | 判据 | 验证 |
+| --- | --- | --- |
+| N13-O1 | 零 miuix 依赖 | `grep -rn "nsh-miuix\|Miuix" apps/desktop-nsh --exclude-dir=.nsh --exclude-dir=node_modules` 0 命中 |
+| N13-O2 | 类型/构建全绿 | `cd apps/desktop-nsh && nsh check .` 退出码 0 |
+| N13-O3 | 无头用例不降级 | `node apps/desktop-nsh/scripts/test.mjs` ≥21 全绿，连跑两遍 |
+| N13-O4 | 可打包可启动 | `node apps/desktop-nsh/scripts/package-windows.mjs` + `smoke-packaged.mjs` |
+| N13-O5 | 对标门禁不降 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK` |
+| N13-O6 | 文档/日志同源 | 本节、CHANGELOG、README 组件口径同步 |
+
+### 13.2 原子节点（每节点独立可验证，完成即提交 main）
+
+| 节点 | 交付 | 验收 | 预估 |
+| --- | --- | --- | --- |
+| N13-1 | `app/kit.tsx` 纯 nsh 组件层：UiText / Icon(Canvas 图标) / Button / IconButton / TextField / SearchBar / Checkbox / PreferenceSwitch / Badge / Card / SmallTitle / Divider / ScrollArea / ProgressIndicator / Dialog / DropdownMenu 族 / NavigationBar / Snackbar / TabRow / ColorPalette / ThemeScope / Scaffold；`app/icons.ts` 图标路径表；`app/theme.ts` 类型化主题 | 文件入库；`nsh check` 0（先以 `app/kit.tsx` 单独引用验证） | 2.5h |
+| N13-2 | 壳层迁移：App.tsx（去 miuix ProgressIndicator/Scaffold/ThemeScope）、ui.tsx（去 Badge/Button/Checkbox/Dropdown/Dialog/Icon/IconButton/Nav/Scroll/Search/Snackbar/TextField） | `nsh check` 0；首屏/新建/快速添加/布局/项目 5 用例绿 | 1.5h |
+| N13-3 | 视图迁移：views.tsx / dialogs.tsx / detail.tsx | check 0；回收站、提醒、附件、模板、关联用例绿 | 2h |
+| N13-4 | 设置/统计/更多视图迁移：settings.tsx / settings_advanced.tsx / stats.tsx / more_views.tsx | check 0；外观/同步/备份/冲突/节假日/规划/统计用例绿 | 2h |
+| N13-5 | 依赖与命名清除：nsh.json 去 `nsh-miuix`、主题改 `themes/orbit.json`、README/docs/CHANGELOG 口径 | N13-O1；`sync-version --check` 仍绿 | 0.5h |
+| N13-6 | 终验：check + test ×2 + parity + package + smoke + 截图 | 全部退出码 0；截图目检标题栏/侧栏/动作行/状态栏/菜单/对话框 | 2h |
+
+### 13.3 组件映射（miuix → nsh 原语）
+
+| 旧 | 新承载（全部 nsh 原生） |
+| --- | --- |
+| `MiuixText` | `Text` + 字阶类（main14/body13/body2 12/footnote 11/10） |
+| `Icon`（Material Symbol 字体） | `Canvas` + `Path2D` 描边路径表（Lucide 语义，16/14/12px） |
+| `Button` / `IconButton` | `nsh/base` `Button`（行为）+ Argus 类（32 高 r4 / 28 方形 r4） |
+| `Checkbox` | `nsh/base` `Checkbox` + 18 方 r4 描画（选中主题色 + 白勾） |
+| `TextField` / `SearchBar` | `nsh/base` `Input`（原生输入/IME/密码）+ Argus 字段壳 |
+| `SwitchPreference` | `nsh/base` `Switch` + 68 高偏好行 |
+| `DropdownMenu*` | `nsh/base` `Menu` / `MenuItem` / `MenuSeparator` / `Submenu`（定位/键盘/点外关闭原生） |
+| `Dialog` | `nsh/base` `Dialog` 模态层 + 自绘 8 圆角卡 |
+| `TabRow` / `Tab` | `nsh/base` `Tabs` / `Tab`（单选语义 + 键盘） |
+| `ScrollArea` | `nsh` `Scroll` |
+| `ProgressIndicator` | `nsh/base` `Progress`（determinate/indeterminate） |
+| `Snackbar` | 绝对定位卡片 + 计时器（无第三方） |
+| `NavigationBar` | 自绘 56 底栏 + `role="tab"`（无头断言 `role:tab[...]` 保持） |
+| `ColorPalette` | 自绘色板 + HEX 输入（保留 `HEX: #` 语义） |
+| `ThemeScope` | `effect` + `setColorScheme` + `setTheme(ORBIT_THEME + accent)`（整份主题，避免丢 token） |
+| `Scaffold` | `View` 组合（rail + content + bottom bar） |
+
+### 13.4 验证记录
+
+| 项 | 证据 |
+| --- | --- |
+| 零 miuix 依赖 | `rg -n "nsh-miuix\|Miuix" apps/desktop-nsh --glob '!node_modules/**' --glob '!.nsh/**'` → 0 命中（nsh.lock 条目与主题文件已删除） |
+| TypeScript | `node apps/desktop/node_modules/typescript/bin/tsc -p apps/desktop-nsh/tsconfig.json` → 退出码 0（两轮） |
+| 组件层 | `app/kit.tsx` 全部由 nsh 原生 View/Text/Scroll/Canvas + nsh/base 组成；`app/icons.ts` 29 个描边图标；`app/theme.ts` 由 `scripts/gen-theme.mjs` 生成 |
+| 类型/构建 | `nsh check .` → `✓ checked orbit-native (13.0s)`、`✓ built the Rust crate orbit-native (42.5s)`，退出码 0（终验热缓存；冷原生依赖首编 32m，CI 有缓存） |
+| TypeScript | `tsc -p apps/desktop-nsh` 多轮退出码 0（含官方 TS7 口径） |
+| 对标门禁 | `node perf-metrics/nsh-parity.mjs` → `NSH_PARITY_OK`（功能/流程项全绿） |
+| 版本门禁 | `node apps/desktop-nsh/scripts/sync-version.mjs --check` → `NSH_VERSION_OK 0.1.4` |
+| 无头用例 | `node apps/desktop-nsh/scripts/test.mjs` → **21/21 两遍全绿**（31.0s / 31.8s），`TEST_EXIT=0` |
+| 打包冒烟 | 见 §13.5；本批先提交代码，产物冒烟单独补（不阻塞组件层验收） |
+
+### 13.4.1 nsh 框架坑（本轮修复，供后续复用）
+
+- `nsh/base` 的 `Dialog` 必须**常驻挂载**、用 `open` 切换；首次 `return null` 后再挂载不会显示。
+  `Dialog` 卡面挂 `testID` 后，测试用 `id:<dialog> >> text:<按钮>` 收口同屏重名按钮。
+- 轻提示不要做成独立的子组件：子组件 props 更新在无头引擎不可靠；在父组件（StatusBar/Content）
+  的渲染域内联读 `toast()`，用 `display` 控制显隐。轻提示改为常驻到用户关闭/下一条替换
+  （`durationMs={0}`），避免测试虚拟时钟提前触发 4.5s 定时器。
+- 装饰性 `Canvas` 图标必须 `pointerEvents: none`，否则按压会落在图标上、按钮 `onPress` 不触发。
+- 无锚点 `Overlay` 在无头引擎不进文本树；菜单（有锚点）正常。浮层优先用有锚点的 `Menu` 或
+  根级普通 `View` 绝对定位。
+
+### 13.5 本机环境注记（非代码问题）
+
+- 本机 VS 18 默认 MSVC 14.51 在 cargo 子进程下编译 C 依赖（ring / zstd / openssl）
+  会以 `D8050` / exit 2 失败；把 `TEMP`/`TMP` 指到仓库内 `.tmp/` 并用
+  `vcvars64 -vcvars_ver=14.44` 后 OpenSSL / SQLCipher 正常编译（与 §12.1 同口径）。
+  CI 干净 runner 无此问题，workaround 不写进代码/构建脚本。
+- nsh CLI 本机位于 `D:/DevTools/tools/nsh-0.9.0/bin/nsh/bin/nsh.exe`（不在 PATH 时
+  测试脚本需临时前置 PATH）。
+
+### 13.6 诚实边界
+
+- `globalScale` 以顶层 `scale + 1/s 尺寸补偿` 近似（nsh 无原生产全局缩放 API）；
+  80–110% 五档下几何按比例一致，但字体渲染由平台缩放，不做亚像素承诺。
+- 图标改为描边路径（Canvas），与 GPUI 的 SVG 图标同语义；不引图标字体/第三方包。
+- nsh/base 为无样式原语，所有视觉仍取 `themes/orbit.json` 与 Argus 几何常量；
+  Mica/系统强调色读取等平台能力边界维持 §6/§9.1 登记。

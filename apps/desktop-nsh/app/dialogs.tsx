@@ -1,4 +1,4 @@
-// 新建任务 / 新建项目：miuix Dialog + 字段原语，不手搓弹层。
+// 新建任务 / 新建项目：app/kit 的 Dialog + 字段原语，不手搓弹层。
 import { effect, signal, Text, View } from "nsh";
 import {
   Button,
@@ -9,9 +9,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   Icon,
-  MiuixText,
+  UiText,
   TextField,
-} from "nsh-miuix";
+} from "./kit";
 import {
   activeProjectId,
   addReminder,
@@ -308,17 +308,17 @@ export function PlanDayDialog() {
       }}
     >
       <View class="flex-col gap-[8px]">
-        <MiuixText textType="body2" tone="secondary">
+        <UiText textType="body2" tone="secondary">
           {dayPlan()
             ? `可用 ${dayPlan()!.capacity_minutes} 分钟 · 负载 ${dayPlan()!.load_minutes} 分钟${
                 dayPlan()!.overloaded ? " · 已超载" : ""
               }`
             : "正在计算…"}
-        </MiuixText>
+        </UiText>
         <If when={dayPlan()?.slots.length === 0}>
-          <MiuixText textType="body2" tone="muted">
+          <UiText textType="body2" tone="muted">
             今天没有可排的任务
-          </MiuixText>
+          </UiText>
         </If>
         <View class="flex-col gap-[2px] max-h-[340px] overflow-auto">
           <Each of={dayPlan()?.slots ?? []} key={(slot) => slot.task_id}>
@@ -344,9 +344,9 @@ export function PlanDayDialog() {
           </Each>
         </View>
         <If when={(dayPlan()?.unscheduled.length ?? 0) > 0}>
-          <MiuixText textType="footnote2" tone="muted">
+          <UiText textType="footnote2" tone="muted">
             {dayPlan()!.unscheduled.length} 项未排入（容量不足或无可排时段）
-          </MiuixText>
+          </UiText>
         </If>
       </View>
     </Dialog>
@@ -385,9 +385,9 @@ export function NewProjectDialog() {
           onChange={(e) => title.set(e.value)}
         />
         <View class="flex-col gap-[6px]">
-          <MiuixText textType="body2" tone="secondary">
+          <UiText textType="body2" tone="secondary">
             颜色
-          </MiuixText>
+          </UiText>
           <ColorPalette
             value={color()}
             rows={4}

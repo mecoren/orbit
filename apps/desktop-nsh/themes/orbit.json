@@ -1,5 +1,5 @@
 {
-  "name": "nsh-miuix default",
+  "name": "Orbit Argus",
   "cssVars": {
     "theme": {
       "radius": "8px",
@@ -158,7 +158,7 @@
       "on-surface-container-high": "#8e92a0",
       "surface-container-highest": "#e8e8e8",
       "on-surface-container-highest": "#1b1c22",
-      "miuix-background": "#ffffff",
+      "window-background": "#ffffff",
       "on-background": "#1b1c22",
       "on-background-variant": "#8e92a0",
       "outline": "rgba(0, 0, 0, 0.09)",
@@ -270,7 +270,7 @@
       "preference-title": "var(--on-surface-container)",
       "preference-summary": "var(--on-surface-variant-summary)",
       "preference-action": "var(--on-surface-variant-actions)",
-      "dialog-background": "var(--miuix-background)",
+      "dialog-background": "var(--window-background)",
       "dialog-foreground": "var(--on-surface-container)",
       "dialog-summary-foreground": "var(--on-surface-secondary)",
       "dialog-overlay": "var(--window-dimming)",
@@ -340,7 +340,7 @@
       "on-surface-container-high": "#a9adbb",
       "surface-container-highest": "#333333",
       "on-surface-container-highest": "#f1f2f6",
-      "miuix-background": "#262626",
+      "window-background": "#262626",
       "on-background": "#f1f2f6",
       "on-background-variant": "#6f7384",
       "outline": "rgba(255, 255, 255, 0.10)",
@@ -452,7 +452,7 @@
       "preference-title": "var(--on-surface-container)",
       "preference-summary": "var(--on-surface-variant-summary)",
       "preference-action": "var(--on-surface-variant-actions)",
-      "dialog-background": "var(--miuix-background)",
+      "dialog-background": "var(--window-background)",
       "dialog-foreground": "var(--on-surface-container)",
       "dialog-summary-foreground": "var(--on-surface-secondary)",
       "dialog-overlay": "var(--window-dimming)",

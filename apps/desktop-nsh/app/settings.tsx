@@ -1,5 +1,5 @@
 // 设置页：外观 / 通知 / 云同步 / 全量备份 / 数据导入导出 / 模板 / 筛选器 / 标签 / 归档项目 / 关于。
-// 全部走 nsh-miuix 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
+// 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
 import { appInfo, effect, signal, Text, View } from "nsh";
 import {
   Button,
@@ -11,14 +11,14 @@ import {
   DropdownMenuItem,
   Icon,
   IconButton,
-  MiuixText,
+  UiText,
   ScrollArea,
   SmallTitle,
-  SwitchPreference,
+  PreferenceSwitch,
   Tab,
   TabRow,
   TextField,
-} from "nsh-miuix";
+} from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import {
   accentColor,
@@ -149,13 +149,13 @@ function AppearanceSection() {
             <Tab value="dark">深色</Tab>
           </TabRow>
         </View>
-        <SwitchPreference
+        <PreferenceSwitch
           title="折叠侧栏"
           summary="只保留 48 宽的图标栏"
           checked={sidebarCollapsed()}
           onChange={(e) => sidebarCollapsed.set(e.checked)}
         />
-        <SwitchPreference
+        <PreferenceSwitch
           title="显示已完成任务"
           summary="列表底部显示已完成行"
           checked={showDone()}
@@ -205,15 +205,15 @@ function AppearanceSection() {
         </DropdownMenu>
         <View class="p-[12px] flex-col gap-[10px]">
           <View class="flex-row items-center justify-between gap-[8px]">
-            <MiuixText textType="body2">强调色</MiuixText>
+            <UiText textType="body2">强调色</UiText>
             <View class="flex-row items-center gap-[8px]">
               <View
                 class="w-[18px] h-[18px] rounded-full border border-border"
                 style={{ backgroundColor: accentColor() ?? "transparent" }}
               />
-              <MiuixText textType="footnote1" tone="muted">
+              <UiText textType="footnote1" tone="muted">
                 {accentColor() ?? "跟随主题"}
-              </MiuixText>
+              </UiText>
               <Button
                 size="sm"
                 disabled={accentColor() == null}
@@ -243,7 +243,7 @@ function NotificationSection() {
     <View class="flex-col gap-[6px]">
       <SmallTitle text="通知" />
       <Card>
-        <SwitchPreference
+        <PreferenceSwitch
           title="系统通知"
           summary="任务提醒到期时弹系统通知（需系统授权）"
           checked={notifyEnabled()}
@@ -264,9 +264,9 @@ function NotificationSection() {
         </View>
         <If when={notifications().length === 0}>
           <View class="px-[12px] pb-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有通知记录
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={notifications()} key={(row) => row.id}>
@@ -350,16 +350,16 @@ function SyncSection() {
       <Card>
         <View class="p-[12px] flex-col gap-[8px]">
           <View class="flex-row items-center gap-[8px]">
-            <MiuixText textType="body2" class="flex-1">
+            <UiText textType="body2" class="flex-1">
               同步加密
-            </MiuixText>
-            <MiuixText textType="body2" tone={syncCrypto().unlocked ? "primary" : "muted"}>
+            </UiText>
+            <UiText textType="body2" tone={syncCrypto().unlocked ? "primary" : "muted"}>
               {syncCrypto().hasPassword
                 ? syncCrypto().unlocked
                   ? "已解锁"
                   : "已设置，未解锁"
                 : "未设置"}
-            </MiuixText>
+            </UiText>
           </View>
           <If when={!syncCrypto().hasPassword}>
             <View class="flex-row items-center gap-[8px]">
@@ -480,19 +480,19 @@ function SyncSection() {
               )}
             </Each>
           </DropdownMenu>
-          <SwitchPreference
+          <PreferenceSwitch
             title="修改后自动同步"
             summary="本地编辑后 5 秒防抖同步"
             checked={syncOnChange()}
             onChange={(e) => syncOnChange.set(e.checked)}
           />
-          <SwitchPreference
+          <PreferenceSwitch
             title="跳过 TLS 校验"
             summary="仅自签名证书时开启"
             checked={skipTls()}
             onChange={(e) => skipTls.set(e.checked)}
           />
-          <SwitchPreference
+          <PreferenceSwitch
             title="启用自动同步"
             checked={autoSync()}
             onChange={(e) => autoSync.set(e.checked)}
@@ -523,7 +523,7 @@ function SyncSection() {
       <If when={syncHistory().length > 0}>
         <Card>
           <View class="p-[12px] flex-col gap-[4px]">
-            <MiuixText textType="body2">最近同步</MiuixText>
+            <UiText textType="body2">最近同步</UiText>
             <Each of={syncHistory()} key={(row) => row.id}>
               {(row) => (
                 <View class="flex-row items-center gap-[8px]">
@@ -567,7 +567,7 @@ function BackupSection() {
       <SmallTitle text="备份与恢复" />
       <Card>
         <If when={prefs != null}>
-          <SwitchPreference
+          <PreferenceSwitch
             title="本地备份"
             summary="同步前自动写一份 .orfullsync 安全副本"
             checked={prefs?.local_backup_enabled ?? true}
@@ -576,7 +576,7 @@ function BackupSection() {
               if (current) void saveBackupPrefs({ ...current, local_backup_enabled: e.checked });
             }}
           />
-          <SwitchPreference
+          <PreferenceSwitch
             title="云端副本"
             summary="备份时同时上传到已配置的云同步"
             checked={prefs?.cloud_backup_enabled ?? true}
@@ -585,7 +585,7 @@ function BackupSection() {
               if (current) void saveBackupPrefs({ ...current, cloud_backup_enabled: e.checked });
             }}
           />
-          <SwitchPreference
+          <PreferenceSwitch
             title="仅保留最新备份"
             summary="新备份成功后删除旧备份"
             checked={prefs?.keep_latest ?? false}
@@ -597,9 +597,9 @@ function BackupSection() {
         </If>
         <If when={!syncCrypto().unlocked}>
           <View class="px-[12px] pb-[6px]">
-            <MiuixText textType="footnote2" tone="muted">
+            <UiText textType="footnote2" tone="muted">
               备份使用同步密码加密：请先在「云同步」区设置并解锁同步密码。
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <View class="h-[48px] flex-row items-center gap-[8px] px-[12px]">
@@ -618,9 +618,9 @@ function BackupSection() {
         </View>
         <If when={backups().length === 0}>
           <View class="px-[12px] pb-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有本地备份
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={backups()} key={(entry) => entry.file_path}>
@@ -664,13 +664,13 @@ function BackupSection() {
       >
         <View class="flex-col gap-[6px]">
           <If when={preview() != null}>
-            <MiuixText textType="body2">
+            <UiText textType="body2">
               创建于 {formatDateTime((preview()?.manifest?.created_at_ts ?? 0) * 1000)} · schema{" "}
               {preview()?.manifest?.schema_version}（当前 {preview()?.current_schema_version}）
-            </MiuixText>
-            <MiuixText textType="body2" tone="muted">
+            </UiText>
+            <UiText textType="body2" tone="muted">
               任务：{preview()?.task_stats?.alive ?? 0} 个（已完成 {preview()?.task_stats?.done ?? 0}）
-            </MiuixText>
+            </UiText>
             <If when={preview()?.schema_mismatch}>
               <Checkbox checked={restoreIgnore()} onChange={(e) => restoreIgnore.set(e.checked)}>
                 忽略 schema 差异并继续恢复
@@ -742,11 +742,11 @@ function DataSection() {
       <SmallTitle text="数据" />
       <Card>
         <View class="p-[12px] flex-col gap-[4px]">
-          <MiuixText textType="body2">数据目录</MiuixText>
+          <UiText textType="body2">数据目录</UiText>
           <Text class="text-[11px] text-muted-foreground">{dataDir()}</Text>
-          <MiuixText textType="footnote2" tone="muted">
+          <UiText textType="footnote2" tone="muted">
             与 Tauri / GPUI / Rune 壳共用同一 SQLCipher 数据库与备份目录。
-          </MiuixText>
+          </UiText>
         </View>
         <View class="h-[48px] flex-row flex-wrap items-center gap-[8px] px-[12px] border-t border-border">
           <Button size="sm" onPress={() => void exportIcs()}>
@@ -781,10 +781,10 @@ function DataSection() {
         }}
       >
         <View class="flex-col gap-[6px]">
-          <MiuixText textType="body2">
+          <UiText textType="body2">
             {importFileName()} · 将导入 {importPreview()?.success ?? 0} 行（跳过{" "}
             {importPreview()?.skipped ?? 0}）
-          </MiuixText>
+          </UiText>
           <View class="flex-row flex-wrap gap-[6px]">
             <Each of={CSV_PRESETS} key={(preset) => preset.key}>
               {(preset) => (
@@ -884,9 +884,9 @@ function TemplateSection() {
       <Card>
         <If when={templates().length === 0}>
           <View class="p-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有模板；把常用任务（标题/优先级/截止偏移/子任务）存成模板。
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={templates()} key={(template) => template.id}>
@@ -917,6 +917,7 @@ function TemplateSection() {
       </Card>
 
       <Dialog
+        testID="template-dialog"
         open={editorOpen()}
         title={editId() == null ? "新建模板" : "编辑模板"}
         cancelText="取消"
@@ -1042,9 +1043,9 @@ function FilterSection() {
       <Card>
         <If when={savedFilters().length === 0}>
           <View class="p-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有筛选器；保存一组条件后可在页头「筛选」里一键套用。
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={savedFilters()} key={(filter) => filter.id}>
@@ -1156,18 +1157,18 @@ function FilterSection() {
               )}
             </Each>
           </DropdownMenu>
-          <SwitchPreference
+          <PreferenceSwitch
             title="仅逾期"
             checked={overdue()}
             onChange={(e) => overdue.set(e.checked)}
           />
-          <SwitchPreference
+          <PreferenceSwitch
             title="仅收藏"
             checked={favoriteOnly()}
             onChange={(e) => favoriteOnly.set(e.checked)}
           />
           <View class="flex-col gap-[4px]">
-            <MiuixText textType="body2">标签（可多选）</MiuixText>
+            <UiText textType="body2">标签（可多选）</UiText>
             <Each of={labels()} key={(label) => label.id}>
               {(label) => (
                 <Checkbox
@@ -1226,9 +1227,9 @@ function LabelSection() {
       <Card>
         <If when={labels().length === 0}>
           <View class="p-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有标签，可在侧栏「标签」旁点 + 新建。
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={labels()} key={(label) => label.id}>
@@ -1339,9 +1340,9 @@ function ProjectSection() {
       <Card>
         <If when={projects().length === 0}>
           <View class="p-[12px]">
-            <MiuixText textType="body2" tone="muted">
+            <UiText textType="body2" tone="muted">
               还没有项目。
-            </MiuixText>
+            </UiText>
           </View>
         </If>
         <Each of={projects()} key={(project) => project.id}>
@@ -1366,7 +1367,7 @@ function ProjectSection() {
       <If when={archivedProjects().length > 0}>
         <Card>
           <View class="p-[12px]">
-            <MiuixText textType="body2">已归档项目</MiuixText>
+            <UiText textType="body2">已归档项目</UiText>
           </View>
           <Each of={archivedProjects()} key={(project) => project.id}>
             {(project) => (
@@ -1439,11 +1440,11 @@ function AboutSection() {
       <SmallTitle text="关于" />
       <Card>
         <View class="p-[12px] flex-col gap-[4px]">
-          <MiuixText textType="body2">
+          <UiText textType="body2">
             {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
-          </MiuixText>
+          </UiText>
           <Text class="text-[11px] text-muted-foreground">
-            Native Shell 0.9 · nsh-miuix 0.1.5 · 本地优先 · 无账号 · 无遥测
+            Native Shell 0.9 · 本地优先 · 无账号 · 无遥测
           </Text>
           <Text class="text-[11px] text-muted-foreground">
             {info.development ? "开发构建" : "发布构建"}

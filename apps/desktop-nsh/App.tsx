@@ -1,7 +1,7 @@
-// Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全量走 nsh-miuix。
+// Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全部由 nsh 原生原语 + nsh/base 组件承载。
 import { mount, Text, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
-import { ProgressIndicator, Scaffold, ThemeScope } from "nsh-miuix";
+import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
 import { NewLabelDialog, NewProjectDialog, NewTaskDialog, PlanDayDialog } from "./app/dialogs";
 import { DetailPanel } from "./app/detail";
 import {
@@ -11,8 +11,10 @@ import {
   fontWeightLevel,
   layout,
   phase,
+  dismissToast,
   selectedTaskId,
   startBackgroundServices,
+  toast,
   uiScale,
   view,
 } from "./app/store";
@@ -24,7 +26,6 @@ import {
   StatusBar,
   TaskList,
   Titlebar,
-  ToastHost,
   ViewHeader,
 } from "./app/ui";
 import {
@@ -75,11 +76,44 @@ function Content() {
       <If when={selectedTaskId() != null}>
         <DetailPanel />
       </If>
+      <View
+        class="max-w-[440px] flex-row items-center gap-[12px] rounded-[6px] bg-[#1b1c22] px-[12px] py-[10px] shadow-[0_10px_28px_rgba(0,0,0,0.3)]"
+        style={{
+          position: "absolute",
+          left: 16,
+          bottom: 16,
+          zIndex: 60,
+          display: toast() != null ? "flex" : "none",
+        }}
+      >
+        <Text class="flex-1 min-w-0 text-[12px] text-white">{toast()?.message ?? ""}</Text>
+        <View
+          class="h-[24px] shrink-0 flex-row items-center rounded-[4px] px-[8px] hover:bg-white/10"
+          role="button"
+          accessibilityLabel={toast()?.actionLabel}
+          onPress={() => {
+            const current = toast();
+            dismissToast();
+            current?.onAction?.();
+          }}
+          style={{ display: toast()?.actionLabel != null ? "flex" : "none" }}
+        >
+          <Text class="text-[12px] font-medium text-[#4cc2ff]">{toast()?.actionLabel ?? ""}</Text>
+        </View>
+        <View
+          class="h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[4px] hover:bg-white/10"
+          role="button"
+          accessibilityLabel="关闭提示"
+          onPress={dismissToast}
+        >
+          <Text class="text-[14px] text-white">×</Text>
+        </View>
+      </View>
     </View>
   );
 }
 
-/** 强调色 token：只在用户显式选色时覆盖，跟随主题时交回 miuix 默认（暗色档不同）。 */
+/** 强调色 token：只在用户显式选色时覆盖，跟随主题时交回 Argus 默认（暗色档不同）。 */
 function accentTokens() {
   const accent = accentColor();
   if (accent == null) return undefined;
@@ -139,7 +173,6 @@ function App() {
               navigationRail={<Sidebar />}
               bottomBar={<BottomNav />}
               showBottomBar={!railVisible()}
-              snackbar={<ToastHost />}
             >
               <Content />
             </Scaffold>
@@ -147,6 +180,7 @@ function App() {
           <StatusBar />
         </View>
       </If>
+
 
       <NewTaskDialog />
       <NewProjectDialog />

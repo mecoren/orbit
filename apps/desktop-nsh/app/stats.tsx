@@ -1,6 +1,6 @@
 // 统计页：总览卡 / 连续完成 / 年度热力图 / 项目·优先级·星期分布（stats.aggregate 单次往返）。
 import { Text, View } from "nsh";
-import { Button, Card, MiuixText, ProgressIndicator, ScrollArea, SmallTitle } from "nsh-miuix";
+import { Button, Card, UiText, ProgressIndicator, ScrollArea, SmallTitle } from "./kit";
 import { loadStats, stats, statsLoading, statsYear } from "./store";
 import type { StatsAggregate } from "./types";
 import { PRIORITY_LABEL } from "./format";
@@ -83,9 +83,9 @@ export function StatsView() {
     <ScrollArea class="flex-1 min-h-0">
       <View class="p-[16px] flex-col gap-[12px] max-w-[960px]">
         <If when={statsLoading() && data() == null}>
-          <MiuixText textType="body2" tone="muted">
+          <UiText textType="body2" tone="muted">
             正在聚合统计…
-          </MiuixText>
+          </UiText>
         </If>
 
         <If when={data() != null}>
@@ -114,9 +114,9 @@ export function StatsView() {
                 <Text class="text-[11px] text-muted-foreground">历史最长</Text>
               </View>
               <View class="flex-1" />
-              <MiuixText textType="body2" tone="muted">
+              <UiText textType="body2" tone="muted">
                 {data()?.streak.done_today ? "今天已完成任务" : "今天还没有完成记录"}
-              </MiuixText>
+              </UiText>
             </View>
           </Card>
 
@@ -141,9 +141,9 @@ export function StatsView() {
           </View>
           <Card>
             <View class="p-[12px] flex-col gap-[6px]">
-              <MiuixText textType="body2" tone="muted">
+              <UiText textType="body2" tone="muted">
                 {data()?.heatmap.start_date} → {data()?.heatmap.end_date}
-              </MiuixText>
+              </UiText>
               <View class="flex-row gap-[3px]">
                 <View class="w-[18px] flex-col gap-[3px] pt-[0px]">
                   <Each of={WEEKDAY_LABELS} key={(label) => label}>
@@ -179,9 +179,9 @@ export function StatsView() {
           <Card>
             <View class="p-[12px] flex-col gap-[2px]">
               <If when={(data()?.by_project.length ?? 0) === 0}>
-                <MiuixText textType="body2" tone="muted">
+                <UiText textType="body2" tone="muted">
                   还没有已完成任务
-                </MiuixText>
+                </UiText>
               </If>
               <Each of={data()?.by_project ?? []} key={(row) => row.project_uuid ?? "none"}>
                 {(row) => (

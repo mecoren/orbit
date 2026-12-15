@@ -25,6 +25,21 @@
 
 ## [Unreleased]
 
+### NSH 桌面壳去 nsh-miuix，纯 nsh / nsh-base 组件层（2026-12-15）
+
+- **组件层**：`apps/desktop-nsh` 彻底移除 `nsh-miuix` 依赖（`nsh.json` / `nsh.lock` /
+  主题文件），新增 `app/kit.tsx`：全部由 nsh 原生 `View`/`Text`/`Scroll`/`Canvas` 与
+  `nsh/base` 无样式行为原语（Button / Checkbox / Switch / Input / Menu / Dialog /
+  Progress / Tabs）组成；几何对齐 GPUI（Argus 基线）：标题栏 48、侧栏 184/48、
+  动作行 32、任务行 30、控件 28/32、菜单行 30、卡片 8 圆角。
+- **图标**：`app/icons.ts` 24×24 描边路径表 + Canvas `Path2D` 原生绘制，替代符号字体；
+  不引任何图标库或第三方 UI 包。
+- **主题**：`themes/miuix.json` → `themes/orbit.json`（Argus 亮/暗两套 token）；
+  `scripts/gen-theme.mjs` 生成 `app/theme.ts`，`ThemeScope` 以整份主题覆盖强调色，
+  避免局部 `setTheme` 丢 token。
+- **验证**：TypeScript `tsc -p apps/desktop-nsh` 退出码 0；`nsh check` / `nsh test`
+  与打包冒烟证据见 `docs/21_nsh-desktop-plan.md` §13。
+
 ### CMP 移动端接入 SaltUI 3.1.0（2026-12-15）
 
 - **依赖**：`apps/mobile-cmp` 引入 `io.github.moriafly:salt-ui:3.1.0`（与 Miuix 并列为

@@ -8,10 +8,10 @@ import {
   DropdownMenuItem,
   Icon,
   IconButton,
-  MiuixText,
+  UiText,
   ScrollArea,
   TextField,
-} from "nsh-miuix";
+} from "./kit";
 import {
   boot,
   bootError,
@@ -36,11 +36,11 @@ export function UnlockScreen() {
             <View class="w-[24px] h-[24px] rounded-[8px] bg-primary items-center justify-center">
               <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
             </View>
-            <MiuixText textType="title3">Orbit 已加密</MiuixText>
+            <UiText textType="title3">Orbit 已加密</UiText>
           </View>
-          <MiuixText textType="body2" tone="secondary">
+          <UiText textType="body2" tone="secondary">
             输入主密码解锁本地数据库。
-          </MiuixText>
+          </UiText>
           <TextField
             label="主密码"
             accessibilityLabel="主密码"
@@ -66,7 +66,7 @@ export function BootErrorScreen() {
   return (
     <View class="flex-1 items-center justify-center bg-background gap-[10px]">
       <Icon name="Info" size="lg" />
-      <MiuixText textType="title3">启动失败</MiuixText>
+      <UiText textType="title3">启动失败</UiText>
       <Text class="text-[12px] text-muted-foreground max-w-[560px]">{bootError()}</Text>
       <Button variant="primary" onPress={() => void boot()}>
         重试
@@ -116,10 +116,10 @@ export function TrashView() {
           <If when={trash().length === 0}>
             <View class="items-center justify-center gap-[6px] py-[72px]">
               <Icon name="Delete" size="lg" />
-              <MiuixText textType="title4">回收站是空的</MiuixText>
-              <MiuixText textType="body2" tone="muted">
+              <UiText textType="title4">回收站是空的</UiText>
+              <UiText textType="body2" tone="muted">
                 删除的任务会先到这里
-              </MiuixText>
+              </UiText>
             </View>
           </If>
 
