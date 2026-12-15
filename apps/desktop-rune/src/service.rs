@@ -269,6 +269,10 @@ pub enum Msg {
     ExitSyncDone(Result<String, String>),
     /// 云端孤儿附件扫描结果（诊断分区展示「删除 N 个」）。
     CloudOrphans(Box<Result<orbit_core::api::cloud_sync_api::CloudUnusedScanResult, String>>),
+    /// 本地未使用附件扫描结果。
+    UnusedAttachments(Box<Result<Vec<orbit_core::api::asset_api::UnusedAttachmentView>, String>>),
+    /// 本地未使用附件删除结果（删除条数）。
+    UnusedAttachmentsDeleted(Result<usize, String>),
 }
 
 /// 解析生效数据目录（与 Tauri `data_dir.rs` / GPUI `resolve_data_dir` 同口径）。
@@ -2858,6 +2862,27 @@ pub async fn db_maintenance(
     orbit_core::api::db_maintenance_api::db_maintenance(pool, &attachments)
         .await
         .map_err(|error| format!("[maintenance] {error}"))
+}
+
+/// 本地未使用附件清单（附件账本无任务引用的行；Tauri `attachments_unused_list` 同口径）。
+pub async fn list_unused_attachments(
+    pool: &SqlitePool,
+) -> Result<Vec<orbit_core::api::asset_api::UnusedAttachmentView>, String> {
+    orbit_core::api::asset_api::list_unused_attachments(pool)
+        .await
+        .map_err(|error| format!("[asset] {error}"))
+}
+
+/// 删除本地未使用附件（逐个 hash 复验任务引用后删文件与账本行）。
+pub async fn delete_unused_attachments(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    hashes: &[String],
+) -> Result<usize, String> {
+    let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
+    orbit_core::api::asset_api::delete_unused_attachments(pool, &attachments, hashes)
+        .await
+        .map_err(|error| format!("[asset] {error}"))
 }
 
 /// 启动空闲轻维护（与 Tauri `spawn_idle_maintenance` / GPUI 同口径）：

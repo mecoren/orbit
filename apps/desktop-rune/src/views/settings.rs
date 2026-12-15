@@ -2945,6 +2945,50 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "立即维护",
         |s: &mut State| s.run_maintenance(),
     ));
+    // 本地未使用附件（Tauri `attachments_unused_list/delete` 同口径）：扫描 → 二次确认删除。
+    let (unused_count, unused_bytes) = s
+        .unused_attachments
+        .as_ref()
+        .map(|items| {
+            (
+                items.len(),
+                items.iter().map(|item| item.size_bytes).sum::<i64>(),
+            )
+        })
+        .unwrap_or((0, 0));
+    let unused_hint = if s.unused_attachments_busy {
+        "处理中…".to_string()
+    } else if s.unused_attachments.is_some() {
+        if unused_count == 0 {
+            "没有未使用的本地附件".to_string()
+        } else {
+            format!(
+                "{} 个，共 {}（再次点击删除）",
+                unused_count,
+                format_size(unused_bytes)
+            )
+        }
+    } else {
+        "扫描附件账本中无任务引用的本地文件（回收站未彻底删除的仍算使用中）".to_string()
+    };
+    rows.push(action_row(
+        p,
+        "本地未使用附件",
+        unused_hint,
+        if unused_count > 0 { "确认删除" } else { "扫描" },
+        if unused_count > 0 {
+            |s: &mut State| {
+                s.ask_danger(
+                    "unused-attachments",
+                    "删除本地未使用附件",
+                    "将删除附件账本中无任务引用、且已无云端副本的本地文件；不可恢复。",
+                    "删除附件",
+                )
+            }
+        } else {
+            |s: &mut State| s.scan_unused_attachments()
+        },
+    ));
     // 云端孤儿清理（docs/15）：扫描 → 确认删除（epoch CAS）；分桶回收只动 tables/。
     let orphan_count = s
         .cloud_orphans
@@ -3666,7 +3710,7 @@ fn toggle(
     widgets::toggle(p, key, on, label, on_press)
 }
 
-fn format_size(bytes: i64) -> String {
+pub(crate) fn format_size(bytes: i64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     } else if bytes >= 1024 {

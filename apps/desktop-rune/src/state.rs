@@ -967,6 +967,9 @@ pub struct State {
     /// 云端孤儿附件扫描结果（诊断分区；点「删除」带 epoch CAS）。
     pub cloud_orphans: Option<orbit_core::api::cloud_sync_api::CloudUnusedScanResult>,
     pub cloud_orphans_busy: bool,
+    /// 本地未使用附件（附件账本无任务引用；诊断分区扫描/确认删除）。
+    pub unused_attachments: Option<Vec<orbit_core::api::asset_api::UnusedAttachmentView>>,
+    pub unused_attachments_busy: bool,
     pub settings_message: Option<(bool, String)>,
     /// 关于页更新日志：选中的版本（None = 版本列表；Some = 原地详情）。
     pub about_version: Option<String>,
@@ -1394,6 +1397,8 @@ impl Default for State {
             holiday_range_progress: None,
             cloud_orphans: None,
             cloud_orphans_busy: false,
+            unused_attachments: None,
+            unused_attachments_busy: false,
             settings_message: None,
             about_version: None,
             export_exclude_deleted: true,
@@ -6536,6 +6541,7 @@ impl State {
                 self.upgrade_sync_v2();
             }
             "orphans" => self.delete_cloud_orphans(),
+            "unused-attachments" => self.delete_unused_attachments_now(),
             _ => {}
         }
     }
@@ -6959,6 +6965,44 @@ impl State {
                     Err(error) => error,
                 },
             }
+        });
+    }
+
+    /// 本地未使用附件：只读扫描（诊断卡片，删除需二次确认）。
+    pub fn scan_unused_attachments(&mut self) {
+        if self.unused_attachments_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.unused_attachments_busy = true;
+        self.spawn(async move {
+            Msg::UnusedAttachments(Box::new(service::list_unused_attachments(&pool).await))
+        });
+    }
+
+    /// 删除扫描出的本地未使用附件（core 逐 hash 复验任务引用后删文件与账本行）。
+    pub fn delete_unused_attachments_now(&mut self) {
+        let Some(items) = self.unused_attachments.take() else {
+            return;
+        };
+        if items.is_empty() || self.unused_attachments_busy {
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let data_dir = self.data_dir.clone();
+        let hashes: Vec<String> = items.iter().map(|item| item.hash.clone()).collect();
+        let count = hashes.len();
+        self.unused_attachments_busy = true;
+        self.spawn(async move {
+            Msg::UnusedAttachmentsDeleted(
+                service::delete_unused_attachments(&pool, &data_dir, &hashes)
+                    .await
+                    .map(|_| count),
+            )
         });
     }
 
@@ -9891,6 +9935,39 @@ impl State {
                         self.cloud_orphans = None;
                         self.settings_message = Some((false, error));
                     }
+                }
+            }
+            Msg::UnusedAttachments(result) => {
+                self.unused_attachments_busy = false;
+                match *result {
+                    Ok(items) => {
+                        let bytes: i64 = items.iter().map(|item| item.size_bytes).sum();
+                        self.settings_message = Some((
+                            true,
+                            format!(
+                                "扫描完成：{} 个本地未使用附件（{}）",
+                                items.len(),
+                                crate::views::settings::format_size(bytes)
+                            ),
+                        ));
+                        self.unused_attachments = Some(items);
+                    }
+                    Err(error) => {
+                        self.unused_attachments = None;
+                        self.settings_message = Some((false, error));
+                    }
+                }
+            }
+            Msg::UnusedAttachmentsDeleted(result) => {
+                self.unused_attachments_busy = false;
+                self.unused_attachments = None;
+                match result {
+                    Ok(count) => {
+                        self.settings_message =
+                            Some((true, format!("已删除 {count} 个本地未使用附件")));
+                        self.reload();
+                    }
+                    Err(error) => self.settings_message = Some((false, error)),
                 }
             }
             Msg::EditorDone {
