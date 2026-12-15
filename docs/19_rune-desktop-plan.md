@@ -2281,5 +2281,5 @@ rune-gate / bump:check 全 0；正式（无 tooling）release 可出帧 + NSIS �
 | 安装包 | NSIS `Orbit-Rune_0.1.4_x64-setup.exe` 20,159,086 B（19.2 MiB ≤20MiB） |
 | 20k / 50k 探针（正式包，25s 稳态窗） | 20k 暖启 90/220/172ms、WS 124.8/125.2MB、private 92.9/94.7MB、idle 0.0×2；50k 暖启 109/112/182ms、WS 155.9/156.6/163.7MB、private 125.4/125.5/135.2MB、idle 0.188/0.0（R19：20k 135.7MB、50k 175MB） |
 | 截图 | `r20-list-20k.png`（20k 首屏 20000 任务）、`r20-matrix.png`（四象限格内虚拟化，单格 5555 条只渲染可见行）、`r20-settings.png`（外观）、`r20-settings-diagnostics.png`（诊断分区；树中 `本地未使用附件` 行 11 处命中）、`r20-about.png`（关于页 OSS 清单） |
-| 提交 | `92f0bdc`（功能 P1）→ `9262c24`（性能/UI）→ `8f625e9`（本地未使用附件）→ `1078f05`（交互门禁）→ 终验 docs |
+| 提交 | `d4e938d`（功能 P1）→ `b0fdab2`（性能/UI）→ `204254e`（本地未使用附件）→ `6fd3eb7`（交互门禁）→ `1880bd0`（探针口径）→ `18cfdb3`（终验 docs） |
 
