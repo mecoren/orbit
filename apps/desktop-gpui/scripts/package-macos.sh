@@ -53,9 +53,27 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc signature: enough for local install/update; a Developer ID identity can
-# replace "-" without changing the updater contract.
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+# Optional Developer ID signing + notarization. Without APPLE_SIGNING_IDENTITY
+# fall back to ad-hoc (enough for local install/update; the updater contract is
+# minisign, independent of the code signature).
+if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+  codesign --force --deep --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$APP"
+  echo "codesign: Developer ID ($APPLE_SIGNING_IDENTITY)"
+  if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ]; then
+    ZIP="$OUT/Orbit-GPUI-notarize.zip"
+    rm -f "$ZIP"
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    xcrun notarytool submit "$ZIP" \
+      --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" --wait
+    xcrun stapler staple "$APP"
+    rm -f "$ZIP"
+  else
+    echo "codesign: notarization skipped (APPLE_ID / APPLE_TEAM_ID / APPLE_PASSWORD incomplete)"
+  fi
+else
+  codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+  echo "codesign: ad-hoc (APPLE_SIGNING_IDENTITY not set)"
+fi
 ARCHIVE="$OUT/Orbit-GPUI_${VERSION}_${ARCH}.app.tar.gz"
 tar -czf "$ARCHIVE" -C "$OUT" "Orbit GPUI.app"
 echo "PACKAGE_OK: $ARCHIVE ($(wc -c < "$ARCHIVE") bytes)"

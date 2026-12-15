@@ -15,7 +15,7 @@
  * 用法：node apps/desktop-gpui/scripts/parity-report.mjs
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -87,12 +87,21 @@ check("release", "发布链：三平台 GPUI 资产 + latest-gpui.json + 安装�
     "build-installer.ps1",
     "package-macos.sh",
     "package-linux.sh",
+    "build_gpui.bat build --release --locked",
+    "needs: [audit, ci, desktop]",
+    "startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true",
     "orbit-gpui.exe missing after update",
     "orbit-gpui.exe not removed",
   ]) {
     assert(has(release, anchor), `release.yml 缺少锚点：${anchor}`);
   }
-  return "windows/macos/linux + manifest + install/update/uninstall smoke";
+  assert(
+    /gpui-windows:[\s\S]*?needs: \[audit, ci, desktop\]/.test(release) &&
+      /gpui-macos:[\s\S]*?needs: \[audit, ci, desktop\]/.test(release) &&
+      /gpui-linux:[\s\S]*?needs: \[audit, ci, desktop\]/.test(release),
+    "GPUI 三平台作业必须都等 audit/ci/desktop（避免在 Release 未创建时上传 404）",
+  );
+  return "windows/macos/linux(--locked, needs audit/ci/desktop) + manifest + install/update/uninstall smoke";
 });
 
 check("installer", "安装器：NSIS 语义与卸载保留数据", () => {
@@ -131,10 +140,12 @@ check("docs", "文档链：状态源可索引、上游策略在位", () => {
   const index = read("docs/README.md");
   assert(has(index, "18ac-gpui-parity-cycle-report.md"), "docs/README 未索引 18ac");
   assert(has(index, "18ad-gpui-parity-round29.md"), "docs/README 未索引 18ad");
+  assert(has(index, "18aj-gpui-round35.md"), "docs/README 未索引 18aj");
   assert(existsSync(path.join(ROOT, "docs/20_gpui上游维护与升级策略.md")), "缺少 docs/20");
   const agents = read("AGENTS.md");
   assert(has(agents, "gpui-parity.mjs"), "AGENTS 未登记跨壳一致性门禁");
-  return "18ac/18ad 已索引；docs/20 与 AGENTS 门禁登记在位";
+  assert(has(agents, "18aj-gpui-round35.md"), "AGENTS 当前状态源未登记 18aj");
+  return "18ac/18ad/18aj 已索引；docs/20 与 AGENTS 门禁登记在位";
 });
 
 check("updater-keys", "更新清单平台键与 updater.rs 的查找键一致", () => {
@@ -144,18 +155,30 @@ check("updater-keys", "更新清单平台键与 updater.rs 的查找键一致", 
   const release = read(".github/workflows/release.yml");
   const known = new Set(
     [...updater.matchAll(/&\[([^\]]+)\]/g)].flatMap((match) =>
-      [...match[1].matchAll(/"([a-z0-9-]+)"/g)].map((key) => key[1]),
+      [...match[1].matchAll(/"([a-z0-9_-]+)"/g)].map((key) => key[1]),
     ),
   );
   const shipped = new Set(
-    [...release.matchAll(/^\s+"([a-z0-9-]+)": \{ signature: \$/gm)].map((match) => match[1]),
+    [...release.matchAll(/^\s+"([a-z0-9_-]+)": \{ signature: \$/gm)].map((match) => match[1]),
   );
   assert(known.size > 0, "无法解析 updater.rs platform_keys");
   assert(shipped.size > 0, "无法解析 release.yml latest-gpui.json 平台键");
+  const expected = [
+    "windows-x86_64",
+    "windows-x86_64-nsis",
+    "darwin-aarch64",
+    "darwin-aarch64-app",
+    "linux-x86_64",
+    "linux-x86_64-appimage",
+  ];
+  for (const key of expected) {
+    assert(shipped.has(key), `latest-gpui.json 缺少平台键 ${key}`);
+    assert(known.has(key), `updater.rs platform_keys 缺少 ${key}`);
+  }
   for (const key of shipped) {
     assert(known.has(key), `清单键 ${key} 不在 updater.rs platform_keys 中`);
   }
-  return `清单 ${[...shipped].join(" / ")} 全部可被 updater.rs 命中`;
+  return `清单六键（${expected.join(" / ")}）全部可被 updater.rs 命中`;
 });
 
 check("cross-shell", "跨壳能力一致性（复用 gpui-parity.mjs）", () => {
@@ -174,6 +197,118 @@ check("ui-entry", "跨壳 UI 入口（设置分类 + 顶层路由）", () => {
   });
   assert(has(out, "UI_ENTRY_PARITY_OK"), `ui-entry-parity 未通过：${out.trim()}`);
   return out.trim();
+});
+
+check("engine", "引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致、无 vendor patch", () => {
+  const manifest = read("apps/desktop-gpui/Cargo.toml");
+  assert(has(manifest, 'gpui-kit = "=1.0.0"'), "Cargo.toml 未精确锁 gpui-kit =1.0.0");
+  assert(has(manifest, 'gpui = "=0.3.0"'), "Cargo.toml 未精确锁 gpui =0.3.0");
+  assert(!has(manifest, "[patch.crates-io]"), "Cargo.toml 不应再含 [patch.crates-io]");
+  assert(
+    !/^\s*gpui-pre\s*=/m.test(manifest),
+    "Cargo.toml 不应直接依赖 vendor gpui-pre",
+  );
+  const lock = read("apps/desktop-gpui/Cargo.lock");
+  for (const [name, version] of [
+    ["gpui", "0.3.0"],
+    ["gpui_platform", "0.3.0"],
+    ["gpui-kit", "1.0.0"],
+  ]) {
+    assert(
+      lock.includes(`name = "${name}"\nversion = "${version}"`),
+      `Cargo.lock 缺 ${name} ${version}`,
+    );
+  }
+  for (const name of ["gpui-pre", "gpui-pre-windows"]) {
+    assert(
+      !lock.includes(`name = "${name}"\nversion =`),
+      `Cargo.lock 仍含已退出构建链的 ${name}`,
+    );
+  }
+  const about = read("apps/desktop-gpui/src/about_data.rs");
+  assert(
+    has(about, "GPUI 0.3.0 · GPUI Kit 1.0.0"),
+    "about_data ENGINE_LABEL 与锁版不一致",
+  );
+  assert(has(about, 'name: "gpui-kit"') && has(about, 'version: "1.0.0"'), "about_data 缺 gpui-kit 1.0.0");
+  assert(has(about, 'name: "gpui"') && has(about, 'version: "0.3.0"'), "about_data 缺 gpui 0.3.0");
+  const oss = read("crates/orbit-core/src/models/oss_components/data.rs");
+  assert(/"gpui-kit",\s*"1\.0\.0"/.test(oss), "core oss_components 未登记 gpui-kit 1.0.0");
+  assert(/"gpui",\s*"0\.3\.0"/.test(oss), "core oss_components 未登记 gpui 0.3.0");
+  const docs20 = read("docs/20_gpui上游维护与升级策略.md");
+  assert(
+    has(docs20, "`gpui-kit` | `=1.0.0`") && has(docs20, "`gpui` / `gpui_platform` | `=0.3.0`"),
+    "docs/20 锁版表与 Cargo.toml 不一致",
+  );
+  // 已退出 vendor 后端 API 的代码调用残留（剥掉行注释后扫描）。
+  const forbidden = [
+    "paint_transform(",
+    "LiveTransformValue",
+    "OverlayFade",
+    "ScrollDelta::Pages",
+    "paint_fading_overlay",
+    "supports_composition_overlay",
+  ];
+  const hits = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(path.join(ROOT, dir))) {
+      const rel = `${dir}/${entry}`;
+      const st = statSync(path.join(ROOT, rel));
+      if (st.isDirectory()) walk(rel);
+      else if (entry.endsWith(".rs")) {
+        readFileSync(path.join(ROOT, rel), "utf8")
+          .split("\n")
+          .forEach((line, index) => {
+            const code = line.replace(/\/\/.*/, "");
+            for (const token of forbidden) {
+              if (code.includes(token)) hits.push(`${rel}:${index + 1} ${token}`);
+            }
+          });
+      }
+    }
+  };
+  walk("apps/desktop-gpui/src");
+  assert(hits.length === 0, `源码仍调用已退出 vendor API：${hits.slice(0, 3).join("; ")}`);
+  // 关于页本地开源组件清单须覆盖 Cargo.toml 的全部直接依赖（含平台条件依赖）。
+  const deps = new Set();
+  let section = "";
+  for (const raw of manifest.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const sec = /^\[(.+)\]$/.exec(line);
+    if (sec) {
+      section = sec[1];
+      continue;
+    }
+    if (
+      section === "dependencies" ||
+      section === "build-dependencies" ||
+      /\.dependencies$/.test(section) ||
+      /\.build-dependencies$/.test(section)
+    ) {
+      const m = /^([A-Za-z0-9_-]+)\s*=/.exec(line);
+      if (m) deps.add(m[1]);
+    }
+  }
+  const aboutNames = new Set(
+    [...about.matchAll(/ComponentRow\s*\{\s*name:\s*"([^"]+)"/g)].flatMap((m) =>
+      m[1].split(" / ").map((name) => name.trim()),
+    ),
+  );
+  const missingAbout = [...deps].filter((name) => !aboutNames.has(name)).sort();
+  assert(
+    missingAbout.length === 0,
+    `about_data COMPONENTS 缺直接依赖：${missingAbout.join(", ")}`,
+  );
+  const coreNotify = /"notify-rust",\s*"([^"]+)"/.exec(oss);
+  const aboutNotify = /ComponentRow\s*\{\s*name:\s*"notify-rust",\s*version:\s*"([^"]+)"/.exec(
+    about,
+  );
+  assert(
+    coreNotify && aboutNotify && coreNotify[1] === aboutNotify[1],
+    `notify-rust 版本不一致：core=${coreNotify?.[1]} about=${aboutNotify?.[1]}`,
+  );
+  return "gpui-kit 1.0.0 + gpui/gpui_platform 0.3.0；about/oss/docs20/lock 一致；无 vendor patch/API 残留";
 });
 
 const failed = results.filter((r) => !r.ok);

@@ -465,6 +465,12 @@ jobs:
         working-directory: apps/desktop-gpui
         run: cargo build --release --locked
       - name: 打包 .app / .app.tar.gz
+        env:
+          # 可选：配置后走 Developer ID 签名 + 公证；未配置回退 ad-hoc。
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         working-directory: apps/desktop-gpui
         run: |
           set -euo pipefail

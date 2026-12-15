@@ -22,8 +22,8 @@ dirs = "6"
 env_logger = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 tray-icon = "0.19"
-# 系统通知：与 Tauri 壳同源（notify-rust 4.18，buttons/wait_for_response 跨平台）。
-notify-rust = "4.18"
+# 系统通知：与 Tauri 壳同源（notify-rust 4.19，buttons/wait_for_response 跨平台）。
+notify-rust = "4.19"
 log = "0.4"
 minisign-verify = "0.2"
 orbit-core = { path = "../../crates/orbit-core" }
@@ -90,9 +90,9 @@ strip = true
 
 # 单测独立成 integration test：`cargo test --test pure_logic` 只编纯函数模块
 # 与测试文件，不参与 `app.rs` 的渲染树代码生成。
-# 背景：整份 bin/lib 的 `--test` 代码生成在 Rust 1.96 + gpui-kit 0.11 下
-# 会进入无限展开（rustc 长时间满载 CPU 无产物），与 18e 记录的栈溢出同源；
-# 本目录工具链已按 Argus 基准切到 1.100 + gpui-kit 0.12，仍保留独立测试目标。
+# 背景：整份 bin/lib 的 `--test` 代码生成在历史上 gpui 宏展开下会病态变慢或
+# 栈溢出（与 18e 记录同源）；本目录工具链为 Rust 1.100 + gpui-kit 1.0.0 /
+# 官方 gpui 0.3.0，仍保留独立测试目标以隔离 `app.rs` 渲染树代码生成。
 [[test]]
 name = "pure_logic"
 path = "tests/pure_logic.rs"

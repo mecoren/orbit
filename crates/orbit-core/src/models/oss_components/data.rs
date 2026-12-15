@@ -853,7 +853,7 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
         ),
         c(
             "notify-rust",
-            "4.18",
+            "4.19",
             S::Rust,
             "桌面系统通知",
             "MIT OR Apache-2.0",
