@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 use chrono::{Datelike, Local, Weekday};
 use gpui_kit::base::FocusTrapElement as _;
+use gpui_kit::base::VirtualListScrollHandle;
 use gpui_kit::base::v_virtual_list;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -159,6 +160,8 @@ pub struct WeeklyReviewDialog {
     message: Option<SharedString>,
     /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
     focus: FocusHandle,
+    /// 列表滚动句柄（虚拟列表自绘滚动条 + 滑行）。
+    scroll: VirtualListScrollHandle,
 }
 
 impl WeeklyReviewDialog {
@@ -177,6 +180,7 @@ impl WeeklyReviewDialog {
             busy: false,
             message: None,
             focus: cx.focus_handle(),
+            scroll: VirtualListScrollHandle::new(),
         }
     }
 
@@ -620,6 +624,8 @@ impl Render for WeeklyReviewDialog {
                     .collect::<Vec<_>>(),
             );
             let list_for_rows = list.clone();
+            let content_height = list.len() as f32 * ROW_PITCH;
+            let review_key = crate::ui::smooth_scroll::glide_key("weekly-review");
             let rows = v_virtual_list(
                 cx.entity(),
                 "weekly-review-list",
@@ -629,8 +635,29 @@ impl Render for WeeklyReviewDialog {
                         .map(|index| this.row(&p, &list_for_rows[index], cx))
                         .collect::<Vec<_>>()
                 },
-            );
-            div().h(px(height)).w_full().child(rows).into_any_element()
+            )
+            .track_scroll(&self.scroll);
+            div()
+                .h(px(height))
+                .w_full()
+                .relative()
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.scroll,
+                    &self.scroll,
+                    cx.entity().entity_id(),
+                    review_key,
+                ))
+                .child(rows)
+                .child(
+                    crate::ui::scrollbar::scrollbar(
+                        "weekly-review-scrollbar",
+                        &self.scroll,
+                        p.dark,
+                    )
+                    .content(px(content_height))
+                    .glide_key(review_key),
+                )
+                .into_any_element()
         };
         card = card.child(body);
 

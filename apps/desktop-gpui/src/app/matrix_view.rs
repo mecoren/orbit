@@ -87,9 +87,15 @@ impl OrbitApp {
                         .collect::<Vec<_>>()
                 },
             )
+            .track_scroll(&self.matrix_scrolls[index])
             .flex_1()
             .min_h_0()
             .w_full();
+            let matrix_key = crate::ui::smooth_scroll::glide_key("matrix");
+            let content_height: f32 = matrix_cache.sizes[index]
+                .iter()
+                .map(|row| f32::from(row.height))
+                .sum();
             let body: AnyElement = if quadrant_counts[index] == 0 {
                 div()
                     .flex_1()
@@ -102,7 +108,29 @@ impl OrbitApp {
                     .child("暂无任务")
                     .into_any_element()
             } else {
-                list.into_any_element()
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(crate::ui::scrollbar::wheel_glide(
+                        &self.matrix_scrolls[index],
+                        &self.matrix_scrolls[index],
+                        cx.entity().entity_id(),
+                        matrix_key,
+                    ))
+                    .child(list)
+                    .child(
+                        crate::ui::scrollbar::scrollbar(
+                            ("matrix-scrollbar", index),
+                            &self.matrix_scrolls[index],
+                            p.dark,
+                        )
+                        .content(px(content_height))
+                        .glide_key(matrix_key),
+                    )
+                    .into_any_element()
             };
             grid.push(
                 div()

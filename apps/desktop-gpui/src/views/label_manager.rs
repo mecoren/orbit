@@ -7,6 +7,7 @@
 //!    （自由取色只在「外观 → 自定义主题」出现）。
 //! 3. **不做批量操作**：标签量级小，逐行编辑即可。
 
+use gpui_kit::ScrollHandle;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -72,6 +73,8 @@ pub struct LabelManager {
     confirm_delete: Option<i64>,
     /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
     focus: FocusHandle,
+    /// 标签列表滚动句柄（自绘滚动条 + 滑行）。
+    scroll: ScrollHandle,
 }
 
 impl LabelManager {
@@ -89,6 +92,7 @@ impl LabelManager {
             editing: None,
             confirm_delete: None,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -263,6 +267,7 @@ impl Render for LabelManager {
             .flex()
             .flex_col()
             .max_h(px(260.))
+            .track_scroll(&self.scroll)
             .overflow_y_scroll();
         if self.labels.is_empty() {
             list = list.child(
@@ -306,7 +311,14 @@ impl Render for LabelManager {
         }
 
         let mut body = div().flex().flex_col().gap(px(SPACE_LG)).w_full();
-        body = body.child(list);
+        body = body.child(crate::ui::scrollbar::scrolled(
+            &self.scroll,
+            crate::ui::smooth_scroll::glide_key("label-manager"),
+            p.dark,
+            cx.entity().entity_id(),
+            "label-manager-scrollbar",
+            list,
+        ));
         body = body.child(
             div()
                 .flex()

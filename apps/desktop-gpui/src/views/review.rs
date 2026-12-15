@@ -8,6 +8,7 @@
 //!    （改周期 / 关闭）。
 //! 3. **不做批量**：回顾是逐个项目的决定，批量「全部标记已回顾」会让周期失去意义。
 
+use gpui_kit::ScrollHandle;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, EventEmitter, FontWeight, SharedString, Window, div, px,
@@ -56,6 +57,8 @@ pub struct ReviewCenter {
     message: Option<SharedString>,
     /// 正在展开周期选择的项目 id。
     editing_interval: Option<i64>,
+    /// 列表滚动句柄（自绘滚动条 + 滑行）。
+    scroll: ScrollHandle,
 }
 
 impl ReviewCenter {
@@ -69,6 +72,7 @@ impl ReviewCenter {
             rows: Vec::new(),
             message: None,
             editing_interval: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -240,6 +244,7 @@ impl Render for ReviewCenter {
             .flex()
             .flex_col()
             .max_h(px(360.))
+            .track_scroll(&self.scroll)
             .overflow_y_scroll();
         if self.rows.is_empty() {
             list = list.child(
@@ -304,7 +309,14 @@ impl Render for ReviewCenter {
                                     ),
                             ),
                     )
-                    .child(list)
+                    .child(crate::ui::scrollbar::scrolled(
+                        &self.scroll,
+                        crate::ui::smooth_scroll::glide_key("review-list"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "review-scrollbar",
+                        list,
+                    ))
                     .child({
                         let mut footer = div().flex().items_center();
                         footer = footer.child(div().flex_1());

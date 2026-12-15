@@ -346,6 +346,16 @@ pub struct SettingsPage {
     section: SettingsSection,
     /// 分区搜索框（只过滤左侧导航，不改变当前内容）。
     section_search: Entity<InputState>,
+    /// 主内容区滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
+    scroll: ScrollHandle,
+    /// 云端孤儿附件清单滚动句柄。
+    cloud_unused_scroll: ScrollHandle,
+    /// 备份恢复预览样本清单滚动句柄。
+    backup_samples_scroll: ScrollHandle,
+    /// CSV 导入预览卡滚动句柄。
+    csv_import_scroll: ScrollHandle,
+    /// 同步恢复浮层滚动句柄。
+    recovery_scroll: ScrollHandle,
     /// 未引用附件清单（None = 尚未扫描）。
     unused_attachments: Option<Vec<orbit_core::api::asset_api::UnusedAttachmentView>>,
     /// 已勾选的未引用附件 hash。
@@ -786,6 +796,11 @@ impl SettingsPage {
             changelog_open: None,
             section_message: None,
             section_search,
+            scroll: ScrollHandle::new(),
+            cloud_unused_scroll: ScrollHandle::new(),
+            backup_samples_scroll: ScrollHandle::new(),
+            csv_import_scroll: ScrollHandle::new(),
+            recovery_scroll: ScrollHandle::new(),
             unused_attachments: None,
             unused_selected: HashSet::new(),
             log_dir,
@@ -6667,6 +6682,7 @@ impl SettingsPage {
             .flex_col()
             .id("settings-cloud-unused-list")
             .max_h(px(320.))
+            .track_scroll(&self.cloud_unused_scroll)
             .overflow_y_scroll()
             .border_t_1()
             .border_color(p.stroke)
@@ -6766,7 +6782,15 @@ impl SettingsPage {
                     ),
             );
         }
-        list.into_any_element()
+        crate::ui::scrollbar::scrolled(
+            &self.cloud_unused_scroll,
+            crate::ui::smooth_scroll::glide_key("settings-cloud-unused"),
+            p.dark,
+            cx.entity().entity_id(),
+            "settings-cloud-unused-scrollbar",
+            list,
+        )
+        .into_any_element()
     }
 
     fn data_card(
@@ -9370,6 +9394,7 @@ impl SettingsPage {
                     .flex()
                     .flex_col()
                     .max_h(px(192.))
+                    .track_scroll(&self.backup_samples_scroll)
                     .overflow_y_scroll()
                     .rounded(px(RADIUS))
                     .border_1()
@@ -9458,7 +9483,14 @@ impl SettingsPage {
                                 .text_color(p.muted)
                                 .child(format!("前 {shown} 条任务预览")),
                         )
-                        .child(list),
+                        .child(crate::ui::scrollbar::scrolled(
+                            &self.backup_samples_scroll,
+                            crate::ui::smooth_scroll::glide_key("settings-backup-samples"),
+                            p.dark,
+                            cx.entity().entity_id(),
+                            "backup-preview-scrollbar",
+                            list,
+                        )),
                 );
             }
             if !schema_note.is_empty() {
@@ -9968,6 +10000,7 @@ impl SettingsPage {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
+            .track_scroll(&self.csv_import_scroll)
             .overflow_y_scroll()
             .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
             .child(
@@ -10158,7 +10191,14 @@ impl SettingsPage {
                         this.cancel_csv_import(cx)
                     }
                 }))
-                .child(card)
+                .child(crate::ui::scrollbar::scrolled(
+                    &self.csv_import_scroll,
+                    crate::ui::smooth_scroll::glide_key("settings-csv-import"),
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "csv-import-scrollbar",
+                    card,
+                ))
                 .into_any_element(),
         )
     }
@@ -10183,6 +10223,7 @@ impl SettingsPage {
             .border_1()
             .border_color(p.stroke_strong)
             .bg(p.flyout)
+            .track_scroll(&self.recovery_scroll)
             .overflow_y_scroll()
             .on_click(cx.listener(|_, _: &ClickEvent, _window, _cx| {}))
             .child(
@@ -10472,7 +10513,14 @@ impl SettingsPage {
                 .justify_center()
                 .bg(p.scrim)
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_recovery(cx)))
-                .child(card)
+                .child(crate::ui::scrollbar::scrolled(
+                    &self.recovery_scroll,
+                    crate::ui::smooth_scroll::glide_key("settings-sync-recovery"),
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "sync-recovery-scrollbar",
+                    card,
+                ))
                 .into_any_element(),
         )
     }
@@ -10588,31 +10636,45 @@ impl Render for SettingsPage {
                     .child("改动自动保存 · 本地优先"),
             );
 
-        let content = div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .id("settings-scroll")
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .w_full()
-                    .py(px(SPACE_XXL))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .max_w(px(CONTENT_MAX_WIDTH))
-                            .px(px(SPACE_XXL))
-                            .gap(px(SPACE_XL))
-                            .children(error_banner)
-                            .child(section_content),
-                    ),
-            );
+        let content = crate::ui::scrollbar::scrolled(
+            &self.scroll,
+            crate::ui::smooth_scroll::glide_key("settings"),
+            palette.dark,
+            cx.entity().entity_id(),
+            "settings-scrollbar",
+            div()
+                .id("settings-scroll")
+                .flex()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .track_scroll(&self.scroll)
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .w_full()
+                        .py(px(SPACE_XXL))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .max_w(px(CONTENT_MAX_WIDTH))
+                                .px(px(SPACE_XXL))
+                                .gap(px(SPACE_XL))
+                                .children(error_banner)
+                                .child(section_content),
+                        ),
+                ),
+        )
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0();
 
         let recovery = self.recovery_overlay(&palette, cx);
         let csv_import = self.csv_import_overlay(&palette, window, cx);

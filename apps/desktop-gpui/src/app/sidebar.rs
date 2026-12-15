@@ -1150,15 +1150,40 @@ impl OrbitApp {
             )
             .child(
                 div()
-                    .id("rail-scroll")
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap(px(2.))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .children(children),
+                    .w_full()
+                    .relative()
+                    .child(crate::ui::scrollbar::wheel_glide(
+                        &self.rail_scroll,
+                        &self.rail_scroll,
+                        cx.entity().entity_id(),
+                        crate::ui::smooth_scroll::glide_key("rail"),
+                    ))
+                    .child(
+                        div()
+                            .id("rail-scroll")
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(2.))
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .track_scroll(&self.rail_scroll)
+                            .overflow_y_scroll()
+                            .children(children),
+                    )
+                    .child(
+                        crate::ui::scrollbar::scrollbar(
+                            "rail-scrollbar",
+                            &self.rail_scroll,
+                            p.dark,
+                        )
+                        .glide_key(crate::ui::smooth_scroll::glide_key("rail")),
+                    ),
             )
             .into_any_element()
     }

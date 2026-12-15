@@ -71,16 +71,29 @@ impl OrbitApp {
             .min_h_0()
             .child(nav)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .id("about-scroll")
-                    .overflow_y_scroll()
-                    .px(px(24.))
-                    .py(px(24.))
-                    .child(content),
+                crate::ui::scrollbar::scrolled(
+                    &self.about_scroll,
+                    crate::ui::smooth_scroll::glide_key("about"),
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "about-scrollbar",
+                    div()
+                        .id("about-scroll")
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .h_full()
+                        .track_scroll(&self.about_scroll)
+                        .overflow_y_scroll()
+                        .px(px(24.))
+                        .py(px(24.))
+                        .child(content),
+                )
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0(),
             )
             .into_any_element()
     }

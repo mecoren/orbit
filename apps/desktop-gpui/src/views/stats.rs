@@ -85,6 +85,8 @@ pub struct StatsPage {
     year_counts: std::cell::RefCell<Option<std::rc::Rc<YearCounts>>>,
     /// 聚合请求代次：旧响应（切年/重试/刷新交叉）不得覆盖新数据。
     fetch_seq: u64,
+    /// 主内容区滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
+    scroll: ScrollHandle,
 }
 
 impl StatsPage {
@@ -102,6 +104,7 @@ impl StatsPage {
             heatmap_layout: std::cell::RefCell::new(None),
             year_counts: std::cell::RefCell::new(None),
             fetch_seq: 0,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -453,17 +456,29 @@ impl Render for StatsPage {
             .bg(p.background)
             .child(header)
             .child(
-                div()
-                    .id("stats-scroll")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .px(px(SPACE_XXXL))
-                    .py(px(SPACE_XL))
-                    .child(content),
+                crate::ui::scrollbar::scrolled(
+                    &self.scroll,
+                    crate::ui::smooth_scroll::glide_key("stats"),
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "stats-scrollbar",
+                    div()
+                        .id("stats-scroll")
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .h_full()
+                        .track_scroll(&self.scroll)
+                        .overflow_y_scroll()
+                        .px(px(SPACE_XXXL))
+                        .py(px(SPACE_XL))
+                        .child(content),
+                )
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full(),
             )
     }
 }

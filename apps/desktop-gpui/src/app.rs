@@ -853,6 +853,18 @@ pub struct OrbitApp {
     agenda_scroll: VirtualListScrollHandle,
     /// 回收站虚拟滚动句柄。
     trash_scroll: VirtualListScrollHandle,
+    /// 看板板面横向滚动句柄（Argus 自绘横向滚动条 + 横向滚轮滑行）。
+    kanban_scroll: ScrollHandle,
+    /// 「关于」页滚动句柄（自绘滚动条 + 滑行）。
+    about_scroll: ScrollHandle,
+    /// 日历月视图滚动句柄。
+    calendar_month_scroll: ScrollHandle,
+    /// 日历年视图滚动句柄。
+    calendar_year_scroll: ScrollHandle,
+    /// 收起态侧栏图标轨道滚动句柄。
+    rail_scroll: ScrollHandle,
+    /// 四象限各格虚拟列表滚动句柄。
+    matrix_scrolls: [VirtualListScrollHandle; 4],
     /// 多选行 id（x / Ctrl+点击 / Shift+点击区间）；批量工具条据此显隐。
     selected_ids: HashSet<i64>,
     /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
@@ -933,6 +945,9 @@ pub struct OrbitApp {
     agenda_cache: std::cell::RefCell<Option<AgendaCache>>,
     /// 看板分桶缓存（P7：按视图任务 Rc + 分组档命中，不逐帧 O(N) 分桶）。
     kanban_cache: std::cell::RefCell<Option<KanbanCache>>,
+    /// 看板列纵向滚动句柄（键 = 列 key；每帧按当前列定义剪枝）。
+    // bounded: 上界 = 当前看板列定义数（每帧按 defs 剪枝淘汰）
+    kanban_column_scrolls: std::cell::RefCell<HashMap<String, ScrollHandle>>,
     /// 矩阵四象限缓存（P7：按视图任务 Rc + 日界命中）。
     matrix_cache: std::cell::RefCell<Option<MatrixCache>>,
     /// 日历按日索引缓存（P2：月/周/年/议程共用，按 Rc + 日期口径失效）。
@@ -1451,6 +1466,12 @@ impl OrbitApp {
             sidebar_scroll: ScrollHandle::new(),
             agenda_scroll: VirtualListScrollHandle::new(),
             trash_scroll: VirtualListScrollHandle::new(),
+            kanban_scroll: ScrollHandle::new(),
+            about_scroll: ScrollHandle::new(),
+            calendar_month_scroll: ScrollHandle::new(),
+            calendar_year_scroll: ScrollHandle::new(),
+            rail_scroll: ScrollHandle::new(),
+            matrix_scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             selected_ids: HashSet::new(),
             undo_delete: None,
             undo_stack: logic::UndoStack::new(30),
@@ -1495,6 +1516,7 @@ impl OrbitApp {
             calendar_panel_cache: std::cell::RefCell::new(None),
             agenda_cache: std::cell::RefCell::new(None),
             kanban_cache: std::cell::RefCell::new(None),
+            kanban_column_scrolls: std::cell::RefCell::new(HashMap::new()),
             matrix_cache: std::cell::RefCell::new(None),
             calendar_index: std::cell::RefCell::new(None),
             year_lunar_cache: std::cell::RefCell::new(None),

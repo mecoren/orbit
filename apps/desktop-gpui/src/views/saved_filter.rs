@@ -11,6 +11,7 @@
 
 use serde_json::json;
 
+use gpui_kit::ScrollHandle;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
@@ -258,6 +259,10 @@ pub struct SavedFilterDialog {
     confirm_delete: Option<i64>,
     /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
     focus: FocusHandle,
+    /// 筛选器列表滚动句柄。
+    list_scroll: ScrollHandle,
+    /// 条件编辑区滚动句柄。
+    form_scroll: ScrollHandle,
 }
 
 impl SavedFilterDialog {
@@ -289,6 +294,8 @@ impl SavedFilterDialog {
             conditions_broken: false,
             confirm_delete: None,
             focus: cx.focus_handle(),
+            list_scroll: ScrollHandle::new(),
+            form_scroll: ScrollHandle::new(),
         }
     }
 
@@ -677,6 +684,7 @@ impl SavedFilterDialog {
             .gap(px(SPACE_XS))
             .id("saved-filter-form")
             .max_h(px(360.))
+            .track_scroll(&self.form_scroll)
             .overflow_y_scroll();
         form = form.child(
             self.condition_menu_row(
@@ -959,7 +967,15 @@ impl SavedFilterDialog {
                 }),
             ));
         }
-        form.into_any_element()
+        crate::ui::scrollbar::scrolled(
+            &self.form_scroll,
+            crate::ui::smooth_scroll::glide_key("saved-filter-form"),
+            p.dark,
+            cx.entity().entity_id(),
+            "saved-filter-form-scrollbar",
+            form,
+        )
+        .into_any_element()
     }
 }
 
@@ -989,6 +1005,7 @@ impl Render for SavedFilterDialog {
             .flex()
             .flex_col()
             .max_h(px(200.))
+            .track_scroll(&self.list_scroll)
             .overflow_y_scroll();
         if self.filters.is_empty() {
             list = list.child(
@@ -1147,7 +1164,14 @@ impl Render for SavedFilterDialog {
         // 条件摘要
         let summary = condition_summary(&self.conditions);
         let mut body = div().flex().flex_col().gap(px(SPACE_LG)).w_full();
-        body = body.child(list);
+        body = body.child(crate::ui::scrollbar::scrolled(
+            &self.list_scroll,
+            crate::ui::smooth_scroll::glide_key("saved-filter-list"),
+            p.dark,
+            cx.entity().entity_id(),
+            "saved-filter-list-scrollbar",
+            list,
+        ));
         body = body.child(
             div()
                 .text_size(crate::theme::font(FONT_XS))

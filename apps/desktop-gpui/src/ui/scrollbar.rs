@@ -95,6 +95,59 @@ pub(crate) struct Scrollbar {
     dark: bool,
 }
 
+/// 给普通滚动容器叠加 Argus 自绘滚动条与滚轮滑行。
+///
+/// `scroller` 需自行设置尺寸 / `overflow` 并调用 `.track_scroll(handle)`；
+/// 返回的容器已 `relative`，调用方可继续追加 `flex_1` / `min_h_0` 等布局样式。
+pub(crate) fn scrolled(
+    handle: &ScrollHandle,
+    key: u64,
+    dark: bool,
+    view: EntityId,
+    bar_id: impl Into<ElementId>,
+    scroller: impl IntoElement,
+) -> Div {
+    div()
+        .relative()
+        .child(wheel_glide(handle, handle, view, key))
+        .child(scroller)
+        .child(scrollbar(bar_id, handle, dark).glide_key(key))
+}
+
+/// 横向普通滚动容器（看板板面等）的自绘滚动条外壳，其余同 [`scrolled`]。
+pub(crate) fn scrolled_horizontal(
+    handle: &ScrollHandle,
+    key: u64,
+    dark: bool,
+    view: EntityId,
+    bar_id: impl Into<ElementId>,
+    scroller: impl IntoElement,
+) -> Div {
+    div()
+        .relative()
+        .child(wheel_glide(handle, handle, view, key))
+        .child(scroller)
+        .child(scrollbar(bar_id, handle, dark).horizontal().glide_key(key))
+}
+
+/// 只推进已有滑行目标、不接管滚轮事件的动画驱动。
+///
+/// 给自带 `on_scroll` 逻辑（日历月/年/时间轴）的容器使用：滚轮行为保持不变，
+/// 滚动条轨道翻页与连翻仍走 `glide_to` 曲线。
+pub(crate) fn glide_driver(handle: &ScrollHandle, key: u64) -> impl IntoElement {
+    let handle = handle.clone();
+    canvas(
+        move |_, window, _| {
+            if smooth_scroll::advance(&handle, key, window) {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 /// A vertical scrollbar for the scroller tracked by `handle`.
 pub(crate) fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, dark: bool) -> Scrollbar {
     Scrollbar {
@@ -112,6 +165,12 @@ pub(crate) fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, dark: b
 }
 
 impl Scrollbar {
+    /// 横向滚动条（Argus `scrollbar.horizontal()`；轨道贴滚动器底边）。
+    pub fn horizontal(mut self) -> Self {
+        self.axis = Axis::Horizontal;
+        self
+    }
+
     /// 内容总长（虚拟列表可滚动高度的来源；不设则读 `ScrollHandle::max_offset`）。
     pub fn content(mut self, length: Pixels) -> Self {
         self.content = Some(length);

@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 
+use gpui_kit::ScrollHandle;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -76,6 +77,10 @@ pub struct PlanDayDialog {
     day_start_ms: i64,
     /// 卡面焦点陷阱（Tab 循环不逃出弹层）。
     focus: FocusHandle,
+    /// 已排槽位列表滚动句柄。
+    slots_scroll: ScrollHandle,
+    /// 未排入任务列表滚动句柄。
+    unscheduled_scroll: ScrollHandle,
 }
 
 /// 排程粒度可选档（与 Tauri 同组）。
@@ -108,6 +113,8 @@ impl PlanDayDialog {
             prefs_loaded: false,
             day_start_ms: 0,
             focus: cx.focus_handle(),
+            slots_scroll: ScrollHandle::new(),
+            unscheduled_scroll: ScrollHandle::new(),
         }
     }
 
@@ -615,11 +622,19 @@ impl Render for PlanDayDialog {
                     .flex()
                     .flex_col()
                     .max_h(px(280.))
+                    .track_scroll(&self.slots_scroll)
                     .overflow_y_scroll();
                 for slot in &plan.slots {
                     rows = rows.child(self.render_slot(&p, slot, cx));
                 }
-                column = column.child(rows);
+                column = column.child(crate::ui::scrollbar::scrolled(
+                    &self.slots_scroll,
+                    crate::ui::smooth_scroll::glide_key("plan-day-slots"),
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "plan-day-slots-scrollbar",
+                    rows,
+                ));
             }
             if !plan.unscheduled.is_empty() {
                 column = column.child(
@@ -634,11 +649,19 @@ impl Render for PlanDayDialog {
                     .flex()
                     .flex_col()
                     .max_h(px(120.))
+                    .track_scroll(&self.unscheduled_scroll)
                     .overflow_y_scroll();
                 for task in &plan.unscheduled {
                     rows = rows.child(render_unscheduled(&p, task));
                 }
-                column = column.child(rows);
+                column = column.child(crate::ui::scrollbar::scrolled(
+                    &self.unscheduled_scroll,
+                    crate::ui::smooth_scroll::glide_key("plan-day-unscheduled"),
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "plan-day-unscheduled-scrollbar",
+                    rows,
+                ));
             }
             column.into_any_element()
         } else {

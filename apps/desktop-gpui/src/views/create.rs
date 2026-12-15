@@ -212,6 +212,8 @@ pub struct CreateDrawer {
     confirm_discard: bool,
     /// 抽屉卡面焦点陷阱（Tab 循环不逃出抽屉）。
     focus: FocusHandle,
+    /// 抽屉正文滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
+    scroll: ScrollHandle,
     subscriptions: Vec<Subscription>,
 }
 
@@ -272,6 +274,7 @@ impl CreateDrawer {
             error: None,
             confirm_discard: false,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -1766,6 +1769,7 @@ impl Render for CreateDrawer {
             .id("create-scroll")
             .flex_1()
             .min_h_0()
+            .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1777,6 +1781,18 @@ impl Render for CreateDrawer {
         body = body.child(self.render_labels(&p, cx));
         body = body.child(self.render_subtasks(&p, cx));
         body = body.child(self.render_reminder(&p, cx));
+        let body = crate::ui::scrollbar::scrolled(
+            &self.scroll,
+            crate::ui::smooth_scroll::glide_key("create"),
+            p.dark,
+            cx.entity().entity_id(),
+            "create-scrollbar",
+            body,
+        )
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0();
         let footer = self.render_footer(&p, cx);
 
         let panel = div()

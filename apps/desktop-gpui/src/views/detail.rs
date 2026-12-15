@@ -544,6 +544,8 @@ pub struct DetailDrawer {
     relation_input: Entity<InputState>,
     /// 关联搜索弹层是否展开。
     relation_open: bool,
+    /// 关联候选列表滚动句柄（自绘滚动条 + 滑行）。
+    relation_scroll: ScrollHandle,
     /// 关联搜索代际号：防抖回调只在代际仍是最新时才回填。
     relation_generation: u64,
     /// 关联搜索防抖任务；重新输入或关闭弹层即 drop（取消）。
@@ -569,6 +571,8 @@ pub struct DetailDrawer {
     /// 日期时间选择器（截止/开始共用；`picker_due` 标记应用目标）。
     date_picker: Entity<DatePicker>,
     picker_due: bool,
+    /// 详情主内容滚动句柄（Argus 自绘滚动条 + 滚轮滑行）。
+    scroll: ScrollHandle,
     subscriptions: Vec<Subscription>,
 }
 
@@ -631,6 +635,7 @@ impl DetailDrawer {
             relation_titles: Vec::new(),
             relation_input,
             relation_open: false,
+            relation_scroll: ScrollHandle::new(),
             relation_generation: 0,
             relation_debounce: None,
             relation_loading: false,
@@ -644,6 +649,7 @@ impl DetailDrawer {
             repeat_open: false,
             date_picker: date_picker.clone(),
             picker_due: true,
+            scroll: ScrollHandle::new(),
             subscriptions: Vec::new(),
         };
         let subscription = cx.subscribe_in(
@@ -737,6 +743,9 @@ impl DetailDrawer {
 
     fn load_task(&mut self, pool: SqlitePool, task_id: i64, cx: &mut Context<Self>) {
         self.pool = Some(pool.clone());
+        if self.task_id != task_id {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
         self.task_id = task_id;
         self.load_seq = self.load_seq.wrapping_add(1);
         let load_seq = self.load_seq;
@@ -4175,6 +4184,8 @@ impl DetailDrawer {
             let picker_palette = *p;
             let relation_input = self.relation_input.clone();
             let picker_entity = cx.entity();
+            let relation_scroll = self.relation_scroll.clone();
+            let picker_entity_id = picker_entity.entity_id();
             Popover::new("relation-picker")
                 .open(self.relation_open)
                 .on_open_change(cx.listener(|this, open: &bool, window, cx| {
@@ -4215,6 +4226,7 @@ impl DetailDrawer {
                         .flex_col()
                         .gap(px(2.))
                         .id("relation-picker-list")
+                        .track_scroll(&relation_scroll)
                         .overflow_y_scroll();
                     if picker_empty {
                         list = list.child(Self::muted_hint(&picker_palette, "输入关键词搜索任务"));
@@ -4261,7 +4273,14 @@ impl DetailDrawer {
                                 }),
                         );
                     }
-                    body.child(list)
+                    body.child(crate::ui::scrollbar::scrolled(
+                        &relation_scroll,
+                        crate::ui::smooth_scroll::glide_key("detail-relation-picker"),
+                        picker_palette.dark,
+                        picker_entity_id,
+                        "relation-picker-scrollbar",
+                        list,
+                    ))
                 })
                 .into_any_element()
         };
@@ -4568,6 +4587,7 @@ impl DetailDrawer {
             .id("detail-scroll")
             .flex_1()
             .min_h_0()
+            .track_scroll(&self.scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -4595,7 +4615,20 @@ impl DetailDrawer {
         body = body.child(self.render_labels(p, cx));
         body = body.child(self.render_attachments(p, cx));
         body = body.child(self.render_meta_sections(p, window, cx));
-        body.into_any_element()
+        crate::ui::scrollbar::scrolled(
+            &self.scroll,
+            crate::ui::smooth_scroll::glide_key("detail"),
+            p.dark,
+            cx.entity().entity_id(),
+            "detail-scrollbar",
+            body,
+        )
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
     }
 
     /// 只渲染面板本体（标题行 + 内容），不铺遮罩。

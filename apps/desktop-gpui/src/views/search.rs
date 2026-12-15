@@ -458,7 +458,15 @@ impl SearchOverlay {
             }
             list = list.child(self.render_hit(index, hit, palette, cx));
         }
-        list.into_any_element()
+        crate::ui::scrollbar::scrolled(
+            &self.scroll,
+            crate::ui::smooth_scroll::glide_key("search-overlay"),
+            palette.dark,
+            cx.entity().entity_id(),
+            "search-overlay-scrollbar",
+            list,
+        )
+        .into_any_element()
     }
 
     /// 分组头（30px，小号弱化字）。

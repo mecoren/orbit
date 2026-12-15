@@ -382,6 +382,10 @@ impl OrbitApp {
         let kanban_cache = self.kanban_cache.borrow();
         let kanban_cache = kanban_cache.as_ref().expect("看板分桶缓存已建立");
         let defs = kanban_cache.columns.clone();
+        {
+            let mut scrolls = self.kanban_column_scrolls.borrow_mut();
+            scrolls.retain(|key, _| defs.iter().any(|def| &def.key == key));
+        }
 
         let now = self.now_ms();
         let mut columns: Vec<AnyElement> = Vec::new();
@@ -745,9 +749,17 @@ impl OrbitApp {
                 );
             }
 
+            let column_scroll = self
+                .kanban_column_scrolls
+                .borrow_mut()
+                .entry(def.key.clone())
+                .or_default()
+                .clone();
             columns.push(
                 div()
                     .w(px(248.))
+                    .h_full()
+                    .min_h_0()
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
@@ -755,11 +767,14 @@ impl OrbitApp {
                     .child(header)
                     .child({
                         let column_key = def.key.clone();
+                        let column_glide =
+                            crate::ui::smooth_scroll::glide_key(&format!("kanban-column:{}", def.key));
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
-                            .min_h(px(80.))
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
                             .rounded(px(RADIUS_CARD))
                             .drag_over::<KanbanDrag>(move |style, _, _, _| {
                                 style.bg(p.accent_soft())
@@ -775,56 +790,90 @@ impl OrbitApp {
                                     );
                                 }
                             }))
-                            .children(cards)
-                            // 列满 60 条：给出与 Tauri 看板一致的出口（剩余条目在列表视图全量可见）。
-                            // A7：能映射到工具栏筛选的分组档带上条件。
-                            .when(shown < items.len(), |column| {
-                                let hidden = items.len() - shown;
-                                let more_priority = if group_by == kanban_group::GroupBy::Priority {
-                                    def.key
-                                        .strip_prefix("priority:")
-                                        .and_then(|suffix| suffix.parse::<i32>().ok())
-                                        .map(|value| value.clamp(0, 5))
-                                } else {
-                                    None
-                                };
-                                let more_status = if group_by == kanban_group::GroupBy::Status {
-                                    match def.key.as_str() {
-                                        "status:pending" => 1u8,
-                                        "status:doing" => 2,
-                                        "status:done" => 4,
-                                        _ => 0,
-                                    }
-                                } else {
-                                    0
-                                };
-                                column.child(
-                                    div()
-                                        .id(("kanban-more", column_index))
-                                        .px(px(8.))
-                                        .py(px(6.))
-                                        .rounded(px(RADIUS))
-                                        .text_size(crate::theme::font(FONT_CAPTION))
-                                        .text_color(p.accent)
-                                        .cursor_pointer()
-                                        .hover(move |style| style.bg(p.hover))
-                                        .child(format!("还有 {hidden} 条 · 在列表查看"))
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _window, cx| {
-                                                if let Some(priority) = more_priority {
-                                                    this.priority_filter = Some(priority);
-                                                }
-                                                if more_status != 0 {
-                                                    this.status_filter = more_status;
-                                                }
-                                                this.prefs.view_mode = ViewMode::List;
-                                                this.prefs.save();
-                                                this.sync_views(cx);
-                                                cx.notify();
-                                            },
-                                        )),
+                            .child(crate::ui::scrollbar::wheel_glide(
+                                &column_scroll,
+                                &column_scroll,
+                                cx.entity().entity_id(),
+                                column_glide,
+                            ))
+                            .child(
+                                div()
+                                    .id(("kanban-column", column_index))
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .gap(px(8.))
+                                    .track_scroll(&column_scroll)
+                                    .overflow_y_scroll()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(8.))
+                                            .min_h(px(80.))
+                                            .children(cards)
+                                            // 列满 60 条：给出与 Tauri 看板一致的出口（剩余条目在列表视图全量可见）。
+                                            // A7：能映射到工具栏筛选的分组档带上条件。
+                                            .when(shown < items.len(), |column| {
+                                                let hidden = items.len() - shown;
+                                                let more_priority =
+                                                    if group_by == kanban_group::GroupBy::Priority {
+                                                        def.key
+                                                            .strip_prefix("priority:")
+                                                            .and_then(|suffix| suffix.parse::<i32>().ok())
+                                                            .map(|value| value.clamp(0, 5))
+                                                    } else {
+                                                        None
+                                                    };
+                                                let more_status =
+                                                    if group_by == kanban_group::GroupBy::Status {
+                                                        match def.key.as_str() {
+                                                            "status:pending" => 1u8,
+                                                            "status:doing" => 2,
+                                                            "status:done" => 4,
+                                                            _ => 0,
+                                                        }
+                                                    } else {
+                                                        0
+                                                    };
+                                                column.child(
+                                                    div()
+                                                        .id(("kanban-more", column_index))
+                                                        .px(px(8.))
+                                                        .py(px(6.))
+                                                        .rounded(px(RADIUS))
+                                                        .text_size(crate::theme::font(FONT_CAPTION))
+                                                        .text_color(p.accent)
+                                                        .cursor_pointer()
+                                                        .hover(move |style| style.bg(p.hover))
+                                                        .child(format!("还有 {hidden} 条 · 在列表查看"))
+                                                        .on_click(cx.listener(
+                                                            move |this, _: &ClickEvent, _window, cx| {
+                                                                if let Some(priority) = more_priority {
+                                                                    this.priority_filter = Some(priority);
+                                                                }
+                                                                if more_status != 0 {
+                                                                    this.status_filter = more_status;
+                                                                }
+                                                                this.prefs.view_mode = ViewMode::List;
+                                                                this.prefs.save();
+                                                                this.sync_views(cx);
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                crate::ui::scrollbar::scrollbar(
+                                    ("kanban-column-scrollbar", column_index),
+                                    &column_scroll,
+                                    p.dark,
                                 )
-                            })
+                                .glide_key(column_glide),
+                            )
                     })
                     .into_any_element(),
             );
@@ -865,6 +914,7 @@ impl OrbitApp {
             .into_any_element(),
         ];
 
+        let board_key = crate::ui::smooth_scroll::glide_key("kanban");
         div()
             .flex()
             .flex_col()
@@ -872,15 +922,27 @@ impl OrbitApp {
             .min_w_0()
             .child(self.card_header(&p, cx, extra))
             .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .p(px(12.))
-                    .flex_1()
-                    .min_h_0()
-                    .id("kanban-scroll")
-                    .overflow_x_scroll()
-                    .children(columns),
+                crate::ui::scrollbar::scrolled_horizontal(
+                    &self.kanban_scroll,
+                    board_key,
+                    p.dark,
+                    cx.entity().entity_id(),
+                    "kanban-scrollbar",
+                    div()
+                        .id("kanban-scroll")
+                        .flex()
+                        .gap(px(10.))
+                        .p(px(12.))
+                        .flex_1()
+                        .min_h_0()
+                        .track_scroll(&self.kanban_scroll)
+                        .overflow_x_scroll()
+                        .children(columns),
+                )
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0(),
             )
             .into_any_element()
     }

@@ -9,6 +9,7 @@
 //! 3. **写路径走 core**：指派项目走 `update_todo_task` 的 project_id，
 //!    排期走 due_date = 当日 18:00（与视图创建默认同口径）。
 
+use gpui_kit::ScrollHandle;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -96,6 +97,8 @@ pub struct TriageDialog {
     /// 可撤销动作历史（Backspace 弹栈）。
     history: Vec<TriageUndo>,
     focus: FocusHandle,
+    /// 项目选择列表滚动句柄（自绘滚动条 + 滑行）。
+    scroll: ScrollHandle,
 }
 
 impl TriageDialog {
@@ -115,6 +118,7 @@ impl TriageDialog {
             deleted: 0,
             history: Vec::new(),
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -640,6 +644,7 @@ impl Render for TriageDialog {
                         .flex()
                         .flex_col()
                         .max_h(px(240.))
+                        .track_scroll(&self.scroll)
                         .overflow_y_scroll();
                     // 指派目标与数字键 1-9 同集合：活跃项目（Tauri `projectKeyMap`
                     // 过滤 is_archived 后取前 9 个）。
@@ -690,7 +695,14 @@ impl Render for TriageDialog {
                             );
                         }
                     }
-                    card = card.child(list);
+                    card = card.child(crate::ui::scrollbar::scrolled(
+                        &self.scroll,
+                        crate::ui::smooth_scroll::glide_key("triage-projects"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "triage-projects-scrollbar",
+                        list,
+                    ));
                     card = card.child(
                         widgets::button(&p, "triage-back", "返回", ButtonKind::Ghost).on_click(
                             cx.listener(|this, _: &ClickEvent, _window, cx| {

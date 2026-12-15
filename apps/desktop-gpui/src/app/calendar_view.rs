@@ -514,15 +514,36 @@ impl OrbitApp {
             .child(weekdays)
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .id("calendar-scroll")
-                    .overflow_y_scroll()
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        this.calendar_wheel_input(event, CalendarWheelTarget::Month, cx);
-                    }))
-                    .p(px(12.))
-                    .child(grid),
+                    .relative()
+                    .child(crate::ui::scrollbar::glide_driver(
+                        &self.calendar_month_scroll,
+                        crate::ui::smooth_scroll::glide_key("calendar-month"),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .id("calendar-scroll")
+                            .track_scroll(&self.calendar_month_scroll)
+                            .overflow_y_scroll()
+                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                                this.calendar_wheel_input(event, CalendarWheelTarget::Month, cx);
+                            }))
+                            .p(px(12.))
+                            .child(grid),
+                    )
+                    .child(
+                        crate::ui::scrollbar::scrollbar(
+                            "calendar-month-scrollbar",
+                            &self.calendar_month_scroll,
+                            p.dark,
+                        )
+                        .glide_key(crate::ui::smooth_scroll::glide_key("calendar-month")),
+                    ),
             );
 
         div()
@@ -1104,6 +1125,25 @@ impl OrbitApp {
                     .child(scale)
                     .child(columns),
             );
+        let scroll = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(crate::ui::scrollbar::glide_driver(
+                &self.timeline_scroll,
+                crate::ui::smooth_scroll::glide_key("timeline"),
+            ))
+            .child(scroll)
+            .child(
+                crate::ui::scrollbar::scrollbar(
+                    "timeline-scrollbar",
+                    &self.timeline_scroll,
+                    p.dark,
+                )
+                .glide_key(crate::ui::smooth_scroll::glide_key("timeline")),
+            );
 
         let card = widgets::card(&p)
             .flex()
@@ -1651,15 +1691,36 @@ impl OrbitApp {
             .child(self.today_strip(&p))
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .id("calendar-year-scroll")
-                    .overflow_y_scroll()
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        this.calendar_wheel_input(event, CalendarWheelTarget::Year, cx);
-                    }))
-                    .p(px(12.))
-                    .child(rows),
+                    .relative()
+                    .child(crate::ui::scrollbar::glide_driver(
+                        &self.calendar_year_scroll,
+                        crate::ui::smooth_scroll::glide_key("calendar-year"),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .id("calendar-year-scroll")
+                            .track_scroll(&self.calendar_year_scroll)
+                            .overflow_y_scroll()
+                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                                this.calendar_wheel_input(event, CalendarWheelTarget::Year, cx);
+                            }))
+                            .p(px(12.))
+                            .child(rows),
+                    )
+                    .child(
+                        crate::ui::scrollbar::scrollbar(
+                            "calendar-year-scrollbar",
+                            &self.calendar_year_scroll,
+                            p.dark,
+                        )
+                        .glide_key(crate::ui::smooth_scroll::glide_key("calendar-year")),
+                    ),
             );
         div()
             .flex()
@@ -2289,6 +2350,8 @@ impl OrbitApp {
         let tasks_for_render = tasks.clone();
         let rows_for_render = rows.clone();
         let palette = *p;
+        let content_height: f32 = sizes.iter().map(|row| f32::from(row.height)).sum();
+        let panel_key = crate::ui::smooth_scroll::glide_key("calendar-panel");
         let list = v_virtual_list(
             cx.entity(),
             "calendar-range-rows",
@@ -2314,7 +2377,32 @@ impl OrbitApp {
         .flex_1()
         .min_h_0()
         .w_full();
-        card.child(list).into_any_element()
+        card.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .relative()
+                .child(crate::ui::scrollbar::wheel_glide(
+                    &self.calendar_panel_scroll,
+                    &self.calendar_panel_scroll,
+                    cx.entity().entity_id(),
+                    panel_key,
+                ))
+                .child(list)
+                .child(
+                    crate::ui::scrollbar::scrollbar(
+                        "calendar-panel-scrollbar",
+                        &self.calendar_panel_scroll,
+                        p.dark,
+                    )
+                    .content(px(content_height))
+                    .glide_key(panel_key),
+                ),
+        )
+        .into_any_element()
     }
     /// 日历右栏单行：月份小节 / 日分组头 / 任务行。
     #[allow(clippy::too_many_arguments)]

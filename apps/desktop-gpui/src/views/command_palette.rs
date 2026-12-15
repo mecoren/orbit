@@ -580,7 +580,14 @@ impl Render for CommandPalette {
                             )
                             .child(widgets::kbd(&p, "Esc")),
                     )
-                    .child(list)
+                    .child(crate::ui::scrollbar::scrolled(
+                        &self.scroll,
+                        crate::ui::smooth_scroll::glide_key("command-palette"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "command-palette-scrollbar",
+                        list,
+                    ))
                     .child(
                         div()
                             .flex()
