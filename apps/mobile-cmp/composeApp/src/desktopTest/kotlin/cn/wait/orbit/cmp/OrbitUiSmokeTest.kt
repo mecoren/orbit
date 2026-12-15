@@ -57,7 +57,8 @@ class OrbitUiSmokeTest {
         onNodeWithContentDescription("视图").assertExists()
         onNodeWithContentDescription("清单").performClick()
         waitForIdle()
-        onNodeWithContentDescription("搜索").assertExists()
+        // OS4 清单页头：左云同步、右设置（搜索入口在列表功能行里）。
+        onNodeWithContentDescription("设置").assertExists()
         capture("18-wide-rail")
     }
 
@@ -137,6 +138,9 @@ class OrbitUiSmokeTest {
         // 备份 / 云同步新页（设置组内直接可见）
         onNode(hasScrollAction()).performScrollToNode(hasText("备份与恢复"))
         waitForIdle()
+        // 悬浮玻璃底栏覆盖屏幕底部：继续把下一行滚入视口，目标行才不被底栏挡住点击。
+        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据"))
+        waitForIdle()
         onNodeWithText("备份与恢复").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("加密全量备份（.orfullsync）"))
@@ -149,6 +153,9 @@ class OrbitUiSmokeTest {
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("云同步"))
+        waitForIdle()
+        onNode(hasScrollAction()).performScrollToNode(hasText("节假日数据"))
+        waitForIdle()
         onNodeWithText("云同步").performClick()
         waitForIdle()
         onNodeWithText("S3 / OSS").assertExists()
@@ -189,6 +196,10 @@ class OrbitUiSmokeTest {
         onNodeWithContentDescription("清单").performClick()
         waitForIdle()
         onNode(hasScrollAction()).performScrollToNode(hasText("工作"))
+        waitForIdle()
+        // 悬浮底栏覆盖底部：把下一行滚入视口后，「工作」行才在底栏之上可点。
+        onNode(hasScrollAction()).performScrollToNode(hasText("个人"))
+        waitForIdle()
         onNodeWithText("工作").performClick()
         waitForIdle()
         onNodeWithContentDescription("列表选项").performClick()

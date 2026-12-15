@@ -38,6 +38,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import top.yukonga.miuix.kmp.basic.Text
@@ -72,7 +73,12 @@ fun MatrixScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val quadrants = EisenhowerQuadrant.entries

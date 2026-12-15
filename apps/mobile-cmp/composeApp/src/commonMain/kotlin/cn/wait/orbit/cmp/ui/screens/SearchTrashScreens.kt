@@ -52,6 +52,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.TaskRow
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import kotlinx.coroutines.delay
@@ -85,7 +86,12 @@ fun SearchScreen(state: OrbitAppState) {
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (query.isBlank()) {
@@ -259,7 +265,12 @@ fun TrashScreen(state: OrbitAppState) {
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 16.dp,
+                    bottom = orbitBottomNavClearance(extra = 16.dp),
+                ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(tasks, key = { it.id }) { task ->

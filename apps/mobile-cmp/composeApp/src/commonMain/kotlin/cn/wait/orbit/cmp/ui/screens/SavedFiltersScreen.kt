@@ -40,6 +40,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
@@ -82,7 +83,12 @@ fun SavedFiltersScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (filters.isEmpty()) {

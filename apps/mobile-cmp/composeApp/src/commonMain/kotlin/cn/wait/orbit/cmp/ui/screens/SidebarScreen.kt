@@ -56,6 +56,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -105,25 +106,33 @@ fun SidebarScreen(state: OrbitAppState) {
         OrbitPageHeader(
             title = "循迹",
             subtitle = "${today.month.number}月${today.day}日 ${today.weekdayText()}",
-            actions = {
+            // 对齐 Flutter 清单根页：OS4 居中折叠栏（标题+日期居中、两侧 44dp
+            // 裸图标槽）——左端云同步状态，右端仅设置入口（搜索在列表功能行里）。
+            os4 = true,
+            leading = {
                 val syncConfig = state.repo.settings.syncConfig
                 OrbitIconButton(
                     OrbitIconName.repeat,
                     if (syncConfig.lastError != null) "云同步（最近同步失败）" else "云同步",
-                    tint = if (syncConfig.lastError != null) OrbitTheme.colors.destructive else OrbitTheme.colors.iconText,
+                    tint = if (syncConfig.lastError != null) OrbitTheme.colors.destructive else OrbitTheme.colors.secondaryText,
+                    compact = true,
                     onClick = { state.navigate(Screen.SyncSettings) },
                 )
-                OrbitIconButton(OrbitIconName.search, "搜索", onClick = {
-                    state.selectModule(NavModule.SEARCH)
-                })
+            },
+            actions = {
                 OrbitIconButton(OrbitIconName.settings, "设置", onClick = {
                     state.selectModule(NavModule.SETTINGS)
-                })
+                }, compact = true)
             },
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "quick-views") {

@@ -43,6 +43,7 @@ import cn.wait.orbit.cmp.data.model.TaskStatus
 import cn.wait.orbit.cmp.data.model.statusLabel
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.hexColor
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -137,7 +138,9 @@ fun TaskBoardView(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 32.dp),
+                    contentPadding = PaddingValues(
+                        bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
+                    ),
                 ) {
                     items(column.tasks, key = { it.id }) { task ->
                         OrbitBoardCard(
@@ -238,7 +241,9 @@ fun TaskTableView(
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 32.dp),
+            contentPadding = PaddingValues(
+                bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
+            ),
         ) {
             items(tasks, key = { it.id }) { task ->
                 Row(

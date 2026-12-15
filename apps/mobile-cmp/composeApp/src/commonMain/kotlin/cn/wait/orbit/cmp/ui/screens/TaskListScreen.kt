@@ -68,6 +68,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
@@ -235,7 +236,12 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
             ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectionMode) 24.dp else 32.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = orbitBottomNavClearance(extra = if (selectionMode) 80.dp else 16.dp),
+                ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 groups.forEach { group ->
@@ -371,7 +377,11 @@ fun TaskListScreen(state: OrbitAppState, spec: TaskListSpec) {
             }
             if (selectionMode) {
                 SelectionActionBar(
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    // 内容铺到屏底后多选操作条需自己让开悬浮底栏（与 Flutter 多选操作
+                    // 位于底栏之上同口径），否则会被玻璃底栏盖住。
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = orbitBottomNavClearance(extra = 8.dp)),
                     onComplete = {
                         state.undoable("已完成 ${selectedIds.size} 项") {
                             selectedIds.forEach { id -> state.repo.setStatus(id, TaskStatus.DONE) }

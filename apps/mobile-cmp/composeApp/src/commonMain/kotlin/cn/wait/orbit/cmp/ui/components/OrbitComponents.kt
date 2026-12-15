@@ -89,55 +89,109 @@ fun OrbitPageHeader(
     onBack: (() -> Unit)? = null,
     progress: Float? = null,
     titleWidget: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    os4: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = OrbitTheme.colors
     Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack)
-            }
-            if (titleWidget != null) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = if (onBack == null) 12.dp else 0.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    titleWidget()
+        if (os4) {
+            // OS4 折叠栏形态（对齐 Flutter `OrbitPageHeader(os4: true)`）：
+            // 标题 20sp 与 12sp 副标居中；左右裸图标各占 44dp 槽、不垫承载面。
+            // 目前仅清单根页（循迹）使用，其余页面保持左对齐单行标题。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    if (leading != null) {
+                        leading()
+                    } else if (onBack != null) {
+                        OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack, compact = true)
+                    }
                 }
-            } else {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = if (onBack == null) 12.dp else 0.dp),
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = title,
                         color = colors.titleText,
-                        fontSize = 18.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                     if (subtitle != null) {
                         Text(
                             text = subtitle,
                             color = colors.secondaryText,
                             fontSize = 12.sp,
+                            lineHeight = 14.4.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.height(44.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    content = actions,
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    OrbitIconButton(OrbitIconName.chevronLeft, "返回", onClick = onBack)
+                }
+                if (titleWidget != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = if (onBack == null) 12.dp else 0.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        titleWidget()
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = if (onBack == null) 12.dp else 0.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            color = colors.titleText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subtitle != null) {
+                            Text(
+                                text = subtitle,
+                                color = colors.secondaryText,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+            }
         }
         if (progress != null) {
             LinearProgressIndicator(
@@ -161,12 +215,14 @@ fun OrbitIconButton(
     modifier: Modifier = Modifier,
     tint: Color = OrbitTheme.colors.iconText,
     size: Dp = OrbitDimens.iconSizeLg,
+    compact: Boolean = false,
 ) {
+    val minTarget = if (compact) 44.dp else 48.dp
     IconButton(
         onClick = onClick,
         modifier = modifier,
-        minWidth = 48.dp,
-        minHeight = 48.dp,
+        minWidth = minTarget,
+        minHeight = minTarget,
     ) {
         OrbitIcon(icon, tint, size = size, contentDescription = contentDescription)
     }

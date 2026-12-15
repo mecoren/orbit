@@ -214,6 +214,13 @@ object OrbitDimens {
     val listItemHeight = 56.dp
     val titleBarHeight = 56.dp
     val fabSize = 56.dp
+    // 悬浮底栏几何（与 Flutter OrbitBottomNav 常量逐值对齐）：54 高、左右 12、
+    // 上 8、下 12 + 系统手势区、宽屏 520 封顶居中。
+    val bottomNavHeight = 54.dp
+    val bottomNavSideGap = 12.dp
+    val bottomNavTopGap = 8.dp
+    val bottomNavBottomGap = 12.dp
+    val bottomNavMaxWidth = 520.dp
     val taskCheckboxSize = 22.dp
     val colorDotSize = 12.dp
     val iconSizeSm = 18.dp
@@ -235,6 +242,7 @@ object OrbitShapes {
     val medium = RoundedCornerShape(radiusMedium.dp)
     val large = RoundedCornerShape(radiusLarge.dp)
     val xl = RoundedCornerShape(radiusXl.dp)
+    val bottomNav = RoundedCornerShape(27.dp)
     val full = RoundedCornerShape(9999.dp)
 }
 

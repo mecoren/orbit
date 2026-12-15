@@ -163,6 +163,23 @@ for (const token of ['VIBRATE', 'MY_PACKAGE_REPLACED', 'QUICKBOOT_POWERON', 'and
 }
 check('第九轮实施计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-14-round9.md')));
 
+// 第十四轮：SaltUI 原生玻璃 + 壳层 1:1 几何 + OS4 清单页头
+const glassSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitGlass.kt');
+check('SaltUI 原生玻璃底座', glassSource.includes('Modifier.glass') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
+const homeShellSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
+check('主壳接线玻璃采样源', homeShellSource.includes('rememberGlassSource') && homeShellSource.includes('glassSource(glassSource)') && homeShellSource.includes('OrbitGlassPanel'));
+check('底栏改用自绘玻璃（移除实色 FloatingNavigationBar）', !homeShellSource.includes('FloatingNavigationBar'));
+const orbitDimensSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
+for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 12.dp', 'bottomNavTopGap = 8.dp', 'bottomNavBottomGap = 12.dp', 'bottomNavMaxWidth = 520.dp']) {
+  check(`底栏几何：${token}`, orbitDimensSource.includes(token));
+}
+check('玻璃 FAB', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt').includes('OrbitGlassPanel('));
+check('带壳页面滚动尾部净空', todayScreen.includes('orbitBottomNavClearance') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('orbitBottomNavClearance'));
+check('OS4 居中页头', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt').includes('os4: Boolean') && read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt').includes('os4 = true'));
+check('今天页头视图菜单标题', todayScreen.includes('openViewOptions') && todayScreen.includes('OrbitIconName.chevronDown'));
+check('玻璃回归用例', existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt')) && read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitGlassTest.kt').includes('saltGlassSamplesContentBehindBar'));
+check('第十四轮计划', existsSync(join(appRoot, 'docs/PLAN-2026-12-15-round14.md')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

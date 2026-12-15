@@ -1,26 +1,50 @@
 package cn.wait.orbit.cmp.ui.shell
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
+import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.core.ui.orbitIconVector
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.OrbitGlassPanel
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitFab
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
@@ -60,9 +84,11 @@ import cn.wait.orbit.cmp.ui.screens.TrashScreen
 import cn.wait.orbit.cmp.ui.screens.YearOverviewScreen
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import cn.wait.orbit.cmp.ui.sheets.showTemplatesForQuickAdd
+import com.moriafly.salt.ui.UnstableSaltUiApi
+import com.moriafly.salt.ui.material.GlassSource
+import com.moriafly.salt.ui.material.glassSource
+import com.moriafly.salt.ui.material.rememberGlassSource
 import top.yukonga.miuix.kmp.basic.Badge
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -83,43 +109,45 @@ fun HomeShell(state: OrbitAppState) {
     }
 }
 
+@OptIn(UnstableSaltUiApi::class)
 @Composable
 private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
     val overlay = LocalOverlay.current
     val current = state.currentScreen
     // 底栏/FAB 只留模块根页与页签栈内页面；设置子页与详情全屏（对齐 Flutter 根级推入）。
     val showChrome = current.showsModuleChrome()
+    val colors = OrbitTheme.colors
+    // SaltUI 原生玻璃采样源：页面内容在底层，底栏/FAB 作为兄弟节点采样并模糊。
+    val glassSource = rememberGlassSource()
+    val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    // 手机端带壳页面：底部系统手势区交给悬浮底栏自己让位，页面内容铺到屏底，
+    // 这样列表行才能滑到玻璃栏背后被采样（对齐 Flutter extendBody）。
+    // 无壳页面（设置子页/详情）与宽屏导航轨仍在内容层避让系统底栏。
+    val contentInsets = if (showChrome && !wideLayout) {
+        baseInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    } else {
+        baseInsets
+    }
 
     Scaffold(
-        containerColor = OrbitTheme.colors.background,
-        bottomBar = {
-            if (showChrome && !wideLayout) {
-                OrbitBottomNav(
-                    state = state,
-                    onMore = { showMoreSheet(state, overlay) },
-                )
-            }
-        },
-        floatingActionButton = {
-            if (showChrome) {
-                Box(modifier = Modifier.padding(end = 8.dp, bottom = 8.dp)) {
-                    OrbitFab(
-                        onClick = { showQuickAdd(state, overlay) },
-                        onLongClick = { showTemplatesForQuickAdd(state, overlay) },
+        containerColor = colors.background,
+        contentWindowInsets = contentInsets,
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (showChrome && wideLayout) {
+                    OrbitNavigationRail(
+                        state = state,
+                        onMore = { showMoreSheet(state, overlay) },
                     )
                 }
-            }
-        },
-    ) { padding ->
-        Row(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (showChrome && wideLayout) {
-                OrbitNavigationRail(
-                    state = state,
-                    onMore = { showMoreSheet(state, overlay) },
-                )
-            }
-            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                when (val screen = current) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .then(if (showChrome) Modifier.glassSource(glassSource) else Modifier),
+                ) {
+                    when (val screen = current) {
                     Screen.Today -> TodayScreen(state)
                     Screen.Sidebar -> SidebarScreen(state)
                     Screen.Calendar -> CalendarScreen(state)
@@ -153,7 +181,32 @@ private fun HomeShellScaffold(state: OrbitAppState, wideLayout: Boolean) {
                     is Screen.ProjectEdit -> ProjectEditScreen(state, screen.projectId, screen.parentId)
                     is Screen.YearOverview -> YearOverviewScreen(state, screen.year)
                     is Screen.ReviewCenter -> ReviewCenterScreen(state, screen.projectId)
+                    }
                 }
+            }
+            if (showChrome && !wideLayout) {
+                OrbitBottomNav(
+                    state = state,
+                    onMore = { showMoreSheet(state, overlay) },
+                    glassSource = glassSource,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+            if (showChrome) {
+                val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val fabBottom = if (!wideLayout) {
+                    orbitBottomNavClearance(extra = 8.dp)
+                } else {
+                    16.dp
+                }
+                OrbitFab(
+                    onClick = { showQuickAdd(state, overlay) },
+                    onLongClick = { showTemplatesForQuickAdd(state, overlay) },
+                    glassSource = glassSource,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = fabBottom + if (wideLayout) navInset else 0.dp),
+                )
             }
         }
     }
@@ -170,59 +223,128 @@ private fun Screen.showsModuleChrome(): Boolean = when (this) {
     else -> false
 }
 
+/**
+ * 悬浮玻璃底栏（1:1 对齐 Flutter `OrbitBottomNav` 几何）。
+ *
+ * 高度 54、左右 12、上 8、下 12 + 系统手势区、宽屏 520 封顶居中；纯图标
+ * （24dp，选中主题色），角标 9sp 99+；卡面走 SaltUI 原生玻璃。内容铺到屏底
+ * 且被本栏覆盖，因此列表滚到栏后时能看到实时模糊（与 Flutter OS4 同观感）。
+ */
+@OptIn(UnstableSaltUiApi::class)
 @Composable
-private fun OrbitBottomNav(state: OrbitAppState, onMore: () -> Unit) {
+private fun OrbitBottomNav(
+    state: OrbitAppState,
+    onMore: () -> Unit,
+    glassSource: GlassSource,
+    modifier: Modifier = Modifier,
+) {
     val colors = OrbitTheme.colors
     val today = cn.wait.orbit.cmp.core.time.todayLocal().epochDay()
-    val todayCount = androidx.compose.runtime.remember(state.repo.tasksRevision) {
+    val todayCount = remember(state.repo.tasksRevision) {
         androidx.compose.runtime.derivedStateOf {
             state.repo.activeTasks.count { task ->
                 !task.done && task.dueDate != null && task.dueDate <= today
             }
         }
     }.value
-    // Miuix 悬浮导航栏（纯图标、窄屏左右 12 留白、520 封顶）：对齐 Flutter
-    // OrbitBottomNav 的浮动胶囊几何；玻璃材质按 ADR 0015 仍用实色面。
-    FloatingNavigationBar(
-        color = colors.surface,
-        cornerRadius = 27.dp,
-        horizontalOutSidePadding = 12.dp,
-        shadowElevation = 6.dp,
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val shape = OrbitShapes.bottomNav
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = OrbitDimens.bottomNavSideGap,
+                end = OrbitDimens.bottomNavSideGap,
+                top = OrbitDimens.bottomNavTopGap,
+                bottom = OrbitDimens.bottomNavBottomGap + navInset,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        state.bottomModules.forEach { module ->
-            FloatingNavigationBarItem(
-                selected = state.activeModule == module,
-                onClick = { state.selectModule(module) },
-                icon = orbitIconVector(module.icon),
-                label = "",
-                // 纯图标档：用无障碍描述承载模块名（读屏/Tests 可定位）。
-                modifier = Modifier.semantics { contentDescription = module.label },
-                badge = if (module == NavModule.TODAY && todayCount > 0) {
-                    {
-                        Badge(
-                            containerColor = colors.destructive,
-                            contentColor = colors.onAccent,
-                        ) {
-                            Text(
-                                text = if (todayCount > 99) "99+" else todayCount.toString(),
-                                color = colors.onAccent,
-                                fontSize = 9.sp,
-                                modifier = Modifier.padding(horizontal = 3.dp),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
+        OrbitGlassPanel(
+            source = glassSource,
+            shape = shape,
+            modifier = Modifier
+                .widthIn(max = OrbitDimens.bottomNavMaxWidth)
+                .fillMaxWidth()
+                .height(OrbitDimens.bottomNavHeight)
+                .shadow(6.dp, shape, clip = false),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(1.dp, colors.outline.copy(alpha = 0.85f), shape)
+                    .selectableGroup()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                state.bottomModules.forEach { module ->
+                    OrbitBottomNavItem(
+                        selected = state.activeModule == module,
+                        onClick = { state.selectModule(module) },
+                        icon = module.icon,
+                        label = module.label,
+                        badgeCount = if (module == NavModule.TODAY) todayCount else 0,
+                    )
+                }
+                OrbitBottomNavItem(
+                    selected = state.activeModule in state.moreModules,
+                    onClick = onMore,
+                    icon = OrbitIconName.ellipsis,
+                    label = "更多",
+                    badgeCount = 0,
+                )
+            }
         }
-        FloatingNavigationBarItem(
-            selected = state.activeModule in state.moreModules,
-            onClick = onMore,
-            icon = orbitIconVector(cn.wait.orbit.cmp.core.ui.OrbitIconName.ellipsis),
-            label = "",
-            modifier = Modifier.semantics { contentDescription = "更多" },
-        )
+    }
+}
+
+@Composable
+private fun RowScope.OrbitBottomNavItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: OrbitIconName,
+    label: String,
+    badgeCount: Int,
+) {
+    val colors = OrbitTheme.colors
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                role = Role.Tab,
+                interactionSource = null,
+                indication = null,
+            )
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            OrbitIcon(
+                name = icon,
+                tint = if (selected) colors.accent else colors.secondaryText,
+                size = 24.dp,
+                contentDescription = null,
+            )
+            if (badgeCount > 0) {
+                Badge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 8.dp, y = (-6).dp),
+                    containerColor = colors.destructive,
+                    contentColor = colors.onAccent,
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        color = colors.onAccent,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 3.dp),
+                    )
+                }
+            }
+        }
     }
 }
 

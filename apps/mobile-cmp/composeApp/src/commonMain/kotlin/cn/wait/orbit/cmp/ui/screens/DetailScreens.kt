@@ -71,6 +71,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitInfoRow
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitMarkdown
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
@@ -848,7 +849,12 @@ fun ProjectEditScreen(state: OrbitAppState, projectId: Long?, initialParentId: L
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "name") {
@@ -975,7 +981,12 @@ fun ReviewCenterScreen(state: OrbitAppState, projectId: Long?) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (due.isEmpty()) {

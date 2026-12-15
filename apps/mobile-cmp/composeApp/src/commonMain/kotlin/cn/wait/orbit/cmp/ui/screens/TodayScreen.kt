@@ -31,6 +31,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.weekdayText
+import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.SortDirection
@@ -45,6 +46,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.SwipeableTaskRow
 import cn.wait.orbit.cmp.ui.components.TodayStrip
+import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
@@ -67,44 +69,80 @@ fun TodayScreen(state: OrbitAppState) {
     val doneToday = remember(tasks, todayDay) { tasks.filter { it.done && it.doneAt == todayDay } }
     val total = overdue.size + todayTasks.size + doneToday.size
     val progress = if (total == 0) 0f else (doneToday.size.toFloat() / total)
+    // 页头视图菜单（Flutter 今天页标题本身是可点的视图菜单触发器，⋮ 同源）：
+    // 标题 + 下箭头、未完成计数、日期副标三段信息都对齐 Flutter 今天页头。
+    val openViewOptions: () -> Unit = {
+        overlay.show {
+            OrbitSheet(title = "今天", onDismiss = overlay::dismiss) {
+                OrbitActionRow(OrbitIconName.calendarCheck, "规划今天", onClick = {
+                    overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
+                }, trailing = null)
+                OrbitActionRow(OrbitIconName.sun, "我的一天", onClick = {
+                    overlay.dismiss()
+                    state.selectModule(cn.wait.orbit.cmp.data.model.NavModule.TODAY)
+                    state.openTaskList(
+                        cn.wait.orbit.cmp.data.model.TaskListSpec(
+                            title = "我的一天",
+                            quickView = QuickView.MY_DAY,
+                        ),
+                    )
+                }, trailing = null)
+                OrbitActionRow(OrbitIconName.calendar, "计划内", onClick = {
+                    overlay.dismiss()
+                    state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "计划内", quickView = QuickView.UPCOMING))
+                }, trailing = null)
+                OrbitActionRow(OrbitIconName.checkCircle2, "已完成", onClick = {
+                    overlay.dismiss()
+                    state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "已完成", quickView = QuickView.DONE))
+                }, trailing = null)
+                OrbitActionRow(OrbitIconName.layers2, "全部任务", onClick = {
+                    overlay.dismiss()
+                    state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "全部任务", quickView = QuickView.ALL))
+                }, trailing = null)
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         OrbitPageHeader(
             title = "今天",
-            subtitle = "${today.month.number}月${today.day}日 ${today.weekdayText()} · ${overdue.size + todayTasks.size} 项待办",
+            titleWidget = {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = openViewOptions),
+                ) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(
+                            "今天",
+                            color = OrbitTheme.colors.titleText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        OrbitIcon(
+                            OrbitIconName.chevronDown,
+                            OrbitTheme.colors.secondaryText,
+                            size = 16.dp,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "${overdue.size + todayTasks.size}",
+                            color = OrbitTheme.colors.secondaryText,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    Text(
+                        "${today.month.number}月${today.day}日 ${today.weekdayText()}",
+                        color = OrbitTheme.colors.secondaryText,
+                        fontSize = 11.sp,
+                        lineHeight = 13.2.sp,
+                    )
+                }
+            },
             progress = progress,
             actions = {
-                OrbitIconButton(OrbitIconName.ellipsis, "视图选项", onClick = {
-                    overlay.show {
-                        OrbitSheet(title = "今天", onDismiss = overlay::dismiss) {
-                            OrbitActionRow(OrbitIconName.calendarCheck, "规划今天", onClick = {
-                                overlay.show { cn.wait.orbit.cmp.ui.sheets.PlanDaySheet(state, overlay) }
-                            }, trailing = null)
-                            OrbitActionRow(OrbitIconName.sun, "我的一天", onClick = {
-                                overlay.dismiss()
-                                state.selectModule(cn.wait.orbit.cmp.data.model.NavModule.TODAY)
-                                state.openTaskList(
-                                    cn.wait.orbit.cmp.data.model.TaskListSpec(
-                                        title = "我的一天",
-                                        quickView = QuickView.MY_DAY,
-                                    ),
-                                )
-                            }, trailing = null)
-                            OrbitActionRow(OrbitIconName.calendar, "计划内", onClick = {
-                                overlay.dismiss()
-                                state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "计划内", quickView = QuickView.UPCOMING))
-                            }, trailing = null)
-                            OrbitActionRow(OrbitIconName.checkCircle2, "已完成", onClick = {
-                                overlay.dismiss()
-                                state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "已完成", quickView = QuickView.DONE))
-                            }, trailing = null)
-                            OrbitActionRow(OrbitIconName.layers2, "全部任务", onClick = {
-                                overlay.dismiss()
-                                state.openTaskList(cn.wait.orbit.cmp.data.model.TaskListSpec(title = "全部任务", quickView = QuickView.ALL))
-                            }, trailing = null)
-                        }
-                    }
-                })
+                OrbitIconButton(OrbitIconName.ellipsis, "视图选项", onClick = openViewOptions)
             },
         )
         TodayStrip(
@@ -121,7 +159,12 @@ fun TodayScreen(state: OrbitAppState) {
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = orbitBottomNavClearance(extra = 16.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (overdue.isNotEmpty()) {

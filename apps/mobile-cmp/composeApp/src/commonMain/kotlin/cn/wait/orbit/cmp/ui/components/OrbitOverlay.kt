@@ -8,8 +8,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +43,8 @@ import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.navigation.ToastState
+import com.moriafly.salt.ui.UnstableSaltUiApi
+import com.moriafly.salt.ui.material.GlassSource
 import top.yukonga.miuix.kmp.anim.folmeSpring
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
@@ -140,15 +144,44 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
     }
 }
 
-/** 悬浮主钮（56dp 强调色圆钮；长按套用模板）。 */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * 悬浮主钮（56dp 圆钮；长按套用模板）。
+ *
+ * 传入 [glassSource] 时走 SaltUI 原生玻璃（Flutter 端 OS4 玻璃 FAB 的对位），
+ * 图标转主题强调色并加一圈描边保证白底可辨识；无采样源时回落实心强调色，
+ * 测试壳与独立页面不依赖壳层接线。
+ */
+@OptIn(ExperimentalFoundationApi::class, UnstableSaltUiApi::class)
 @Composable
 fun OrbitFab(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    glassSource: GlassSource? = null,
 ) {
     val colors = OrbitTheme.colors
+    if (glassSource != null) {
+        OrbitGlassPanel(
+            source = glassSource,
+            shape = CircleShape,
+            modifier = modifier
+                .size(56.dp)
+                .shadow(6.dp, CircleShape),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .border(1.dp, colors.outline.copy(alpha = 0.85f), CircleShape)
+                    .semantics { contentDescription = "新建任务" }
+                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                OrbitIcon(OrbitIconName.plus, colors.accent, size = 26.dp, strokeWidth = 2.2f)
+            }
+        }
+        return
+    }
     Box(
         modifier = modifier
             .size(56.dp)
