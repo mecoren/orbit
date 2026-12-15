@@ -646,7 +646,8 @@ async fn empty_prefix_listing_issues_exactly_one_propfind() {
         .filter(|r| r.starts_with("PROPFIND"))
         .count();
     assert_eq!(
-        propfinds, 1,
+        propfinds,
+        1,
         "空 prefix 只应发一次 PROPFIND，实发 {propfinds} 次: {:?}",
         cloud.requests()
     );

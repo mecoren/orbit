@@ -99,10 +99,7 @@ pub async fn pull_all(
         Some((bytes, _)) => {
             let plain = match decrypt_payload(&bytes, &data_key) {
                 Ok(p) => p,
-                Err(e)
-                    if e.is_key_mismatch_error()
-                        && crate::cloud_sync::never_synced(&state) =>
-                {
+                Err(e) if e.is_key_mismatch_error() && crate::cloud_sync::never_synced(&state) => {
                     // 本机**从未成功同步过**就解不开云端清单：这不是「密码对但 Key
                     // 轮换」的 KeyMismatch，而是「新设备第一次填错了同步密码」。
                     // 继续按 key_mismatch 引导会让用户去走「以本机为准覆盖云端」的

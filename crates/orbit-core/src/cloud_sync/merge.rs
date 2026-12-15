@@ -809,15 +809,14 @@ async fn apply_tombstones_in_tx(
         }
 
         // ── 2) 行仍在（已删除 / 本地编辑胜出）→ 无需动作 ──
-        let exists: Option<i64> = sqlx::query_scalar(&format!(
-            "SELECT 1 FROM \"{table}\" WHERE uuid = ? LIMIT 1"
-        ))
-        .bind(uuid)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|e| CloudSyncError::Database {
-            message: format!("查询表 {table} 墓碑行失败: {e}"),
-        })?;
+        let exists: Option<i64> =
+            sqlx::query_scalar(&format!("SELECT 1 FROM \"{table}\" WHERE uuid = ? LIMIT 1"))
+                .bind(uuid)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|e| CloudSyncError::Database {
+                    message: format!("查询表 {table} 墓碑行失败: {e}"),
+                })?;
         if exists.is_some() {
             continue;
         }
@@ -911,7 +910,10 @@ async fn materialize_tombstone_row(
     row.insert("uuid".to_string(), serde_json::Value::from(uuid));
     row.insert("is_deleted".to_string(), serde_json::Value::from(1));
     row.insert("deleted_at".to_string(), serde_json::Value::from(ts));
-    row.insert("updated_at".to_string(), serde_json::Value::from(updated_at));
+    row.insert(
+        "updated_at".to_string(),
+        serde_json::Value::from(updated_at),
+    );
     row.remove("id");
     if row.get("created_at").and_then(|v| v.as_i64()).is_none() {
         row.insert("created_at".to_string(), serde_json::Value::from(ts));
@@ -922,8 +924,9 @@ async fn materialize_tombstone_row(
 
     // 外键解析：载荷里的整数外键是源端 id，必须换成父行 uuid 对应的本端 id
     let resolved_row = if row.contains_key(FK_MARK) {
-        let mut resolved = resolve_foreign_keys(table, &[serde_json::Value::Object(row)], parent_ids)
-            .map_err(|e| e.to_string())?;
+        let mut resolved =
+            resolve_foreign_keys(table, &[serde_json::Value::Object(row)], parent_ids)
+                .map_err(|e| e.to_string())?;
         match resolved.pop() {
             Some(serde_json::Value::Object(o)) => o,
             _ => return Ok(false),
@@ -938,8 +941,6 @@ async fn materialize_tombstone_row(
         .map_err(|e| e.to_string())?;
     Ok(inserted > 0)
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -1580,13 +1581,9 @@ mod tests {
         async fn legacy_tombstone_on_child_table_reports_failure() {
             let pool = setup_pool().await;
             let tombstones = vec![TombstoneEntry::new("legacy-comment".to_string(), 90)];
-            let (deleted, errors) = apply_tombstones_with_errors(
-                &pool,
-                "todo_comments",
-                &tombstones,
-                &HashMap::new(),
-            )
-            .await;
+            let (deleted, errors) =
+                apply_tombstones_with_errors(&pool, "todo_comments", &tombstones, &HashMap::new())
+                    .await;
             assert_eq!(deleted, 0, "缺少父级信息时不得凭空造子行");
             assert_eq!(
                 errors.len(),
@@ -1622,7 +1619,10 @@ mod tests {
                 .unwrap();
 
             let row = get_row(&pool, "race-1").await.unwrap();
-            assert_eq!(row.is_deleted, 1, "删除时间 60 > 数据更新时间 50，墓碑必须胜出");
+            assert_eq!(
+                row.is_deleted, 1,
+                "删除时间 60 > 数据更新时间 50，墓碑必须胜出"
+            );
             assert_eq!(row.deleted_at, 60);
         }
 

@@ -2642,7 +2642,9 @@ mod keyset_paging_tests {
         let first_null_start_desc = start_desc.items.iter().position(|t| t.start_date.is_none());
         if let Some(idx) = first_null_start_desc {
             assert!(
-                start_desc.items[idx..].iter().all(|t| t.start_date.is_none()),
+                start_desc.items[idx..]
+                    .iter()
+                    .all(|t| t.start_date.is_none()),
                 "start desc 时无开始仍在最后"
             );
         }
@@ -2875,10 +2877,9 @@ mod column_prune_tests {
         assert_eq!(plain[0].description, None);
 
         // 首屏快照通道无 keyword 也回真值（GPUI/Rune 内存搜索）。
-        let full: Vec<TodoTaskListItem> =
-            list_with_description(&pool, "todo_tasks", &f, true)
-                .await
-                .unwrap();
+        let full: Vec<TodoTaskListItem> = list_with_description(&pool, "todo_tasks", &f, true)
+            .await
+            .unwrap();
         assert_eq!(full[0].description.as_deref(), Some("快照要搜的描述"));
     }
 

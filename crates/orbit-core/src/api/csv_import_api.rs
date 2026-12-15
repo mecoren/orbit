@@ -426,7 +426,7 @@ impl Iterator for CsvImportRows<'_> {
             CsvImportPreset::Ics => {
                 return Some(Err(crate::error::CoreError::Other(
                     "ICS 预设不支持 CSV 行映射，请走 VTODO 解析入口".into(),
-                )))
+                )));
             }
         };
         Some(Ok(mapped))

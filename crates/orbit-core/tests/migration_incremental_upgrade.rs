@@ -24,8 +24,7 @@ use sqlx::SqlitePool;
 /// Linux CI 必红（2026-11-12 CI 即此形态）。故比较前先归一 `\r\n` → `\n`，两端同一值。
 #[test]
 fn baseline_migration_checksum_is_frozen() {
-    const FROZEN_SHA256: &str =
-        "0b548297308b1727329f20077667d3764bb44e81f3caa5230401d8694c6c1e0c";
+    const FROZEN_SHA256: &str = "0b548297308b1727329f20077667d3764bb44e81f3caa5230401d8694c6c1e0c";
     let sql = include_str!("../src/db/migrations/0001_init.sql");
     let normalized = sql.replace("\r\n", "\n");
     assert_eq!(
@@ -120,10 +119,7 @@ async fn reminder_constant_column_backfills_zero() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(
-        interval, 300_000,
-        "存量提醒行的持续间隔应回填默认 5 分钟"
-    );
+    assert_eq!(interval, 300_000, "存量提醒行的持续间隔应回填默认 5 分钟");
 }
 
 /// 基线 schema：todo_projects.parent_uuid 带 DEFAULT NULL，未写该列的项目行回落顶层

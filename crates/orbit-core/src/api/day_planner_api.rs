@@ -987,12 +987,11 @@ mod api_tests {
         // 损坏值 → 回落默认，但原始串必须先备份（否则 UI 回显后保存会覆盖它）
         let p = get_day_plan_prefs(&pool).await.unwrap();
         assert_eq!(p.work_start_minute, 9 * 60);
-        let backup: Option<(String,)> =
-            sqlx::query_as("SELECT value FROM cfg_kv WHERE key = ?1")
-                .bind(KV_PREFS_CORRUPT)
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
+        let backup: Option<(String,)> = sqlx::query_as("SELECT value FROM cfg_kv WHERE key = ?1")
+            .bind(KV_PREFS_CORRUPT)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
         assert_eq!(
             backup.map(|(v,)| v).as_deref(),
             Some("{\"work_start_minute\": ")

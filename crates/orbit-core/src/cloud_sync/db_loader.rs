@@ -223,10 +223,7 @@ impl FkResolver {
                 if let Some(id) = obj.get(*col).and_then(|v| v.as_i64())
                     && let Some(uuid) = self.parents.get(parent).and_then(|m| m.get(&id))
                 {
-                    mark.insert(
-                        (*col).to_string(),
-                        serde_json::Value::String(uuid.clone()),
-                    );
+                    mark.insert((*col).to_string(), serde_json::Value::String(uuid.clone()));
                 }
             }
             obj.insert(FK_MARK.to_string(), serde_json::Value::Object(mark));
@@ -304,8 +301,7 @@ pub async fn load_table_items_of_cached(
         let holders = std::iter::repeat_n("?", batch.len())
             .collect::<Vec<_>>()
             .join(",");
-        let sql =
-            format!("SELECT * FROM \"{table}\" WHERE is_deleted = 0 AND uuid IN ({holders})");
+        let sql = format!("SELECT * FROM \"{table}\" WHERE is_deleted = 0 AND uuid IN ({holders})");
         let mut q = sqlx::query(&sql);
         for uuid in batch {
             q = q.bind(uuid);
@@ -1113,7 +1109,9 @@ mod tests {
     async fn uuid_index_rejects_non_syncable_table() {
         let pool = setup_m4_db().await;
         assert!(
-            load_table_uuids_by_bucket(&pool, "cfg_options").await.is_err(),
+            load_table_uuids_by_bucket(&pool, "cfg_options")
+                .await
+                .is_err(),
             "非同步白名单表不得建立装载索引"
         );
     }

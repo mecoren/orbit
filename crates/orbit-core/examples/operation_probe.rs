@@ -887,13 +887,17 @@ async fn scenario_global_search(args: &Args) -> Result<serde_json::Value, String
     for (name, kw) in &queries {
         // 预热一次（含拼音通道的首次 reconcile 全量回填——单独计时报出）
         let t0 = Instant::now();
-        let _ = search_all(&pool, kw, limit).await.map_err(|e| e.to_string())?;
+        let _ = search_all(&pool, kw, limit)
+            .await
+            .map_err(|e| e.to_string())?;
         let first_ms = t0.elapsed().as_millis();
 
         let mut lat: Vec<u128> = Vec::new();
         for _ in 0..samples_per_query {
             let t = Instant::now();
-            let _ = search_all(&pool, kw, limit).await.map_err(|e| e.to_string())?;
+            let _ = search_all(&pool, kw, limit)
+                .await
+                .map_err(|e| e.to_string())?;
             lat.push(t.elapsed().as_millis());
         }
         lat.sort();

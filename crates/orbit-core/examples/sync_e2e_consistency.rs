@@ -30,7 +30,7 @@ use orbit_core::cloud_sync::progress::SyncOrigin;
 use orbit_core::sync::engine::SyncConfig;
 use orbit_core::sync_crypto::SyncCryptoService;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 const YEARS: [i64; 4] = [1999, 2005, 2018, 2026];

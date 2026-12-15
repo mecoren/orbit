@@ -265,7 +265,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-alert-dialog",
             "^1.1.19",
@@ -275,7 +274,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-checkbox",
             "^1.4.1",
@@ -285,7 +283,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-label",
             "^2.1.11",
@@ -295,7 +292,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-popover",
             "^1.1.19",
@@ -305,7 +301,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-scroll-area",
             "^1.2.14",
@@ -315,7 +310,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-separator",
             "1.1.11",
@@ -325,7 +319,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-slot",
             "^1.3.0",
@@ -335,7 +328,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-switch",
             "^1.3.3",
@@ -345,7 +337,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@radix-ui/react-tooltip",
             "^1.2.12",
@@ -355,7 +346,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/radix-ui/primitives",
             "https://radix-ui.com/primitives",
         ),
-
         c(
             "@tanstack/react-virtual",
             "^3.14.10",
@@ -365,7 +355,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/TanStack/virtual",
             "https://tanstack.com/virtual",
         ),
-
         c(
             "@tauri-apps/plugin-fs",
             "^2.5.1",
@@ -375,7 +364,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "@tauri-apps/plugin-global-shortcut",
             "^2.3.2",
@@ -385,7 +373,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "@tauri-apps/plugin-process",
             "^2.3.1",
@@ -395,7 +382,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "@tauri-apps/plugin-shell",
             "^2.0.0",
@@ -405,7 +391,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "@tauri-apps/plugin-updater",
             "^2.11.0",
@@ -415,7 +400,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "@tauri-apps/plugin-window-state",
             "^2.0.0",
@@ -425,7 +409,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tailwindcss-animate",
             "1.0.7",
@@ -435,7 +418,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "",
             "",
         ),
-
         // ================= Rust（crates.io） =================
         c(
             "tauri",
@@ -680,7 +662,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/dtolnay/async-trait",
             "",
         ),
-
         c(
             "futures",
             "0.3",
@@ -690,7 +671,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/rust-lang/futures-rs",
             "",
         ),
-
         c(
             "zeroize",
             "1",
@@ -700,7 +680,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/RustCrypto/utils",
             "",
         ),
-
         c(
             "bytes",
             "1",
@@ -710,7 +689,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tokio-rs/bytes",
             "",
         ),
-
         c(
             "tempfile",
             "3",
@@ -720,7 +698,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/Stebalien/tempfile",
             "",
         ),
-
         c(
             "tokio-util",
             "0.7",
@@ -730,7 +707,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tokio-rs/tokio",
             "",
         ),
-
         c(
             "url",
             "2",
@@ -740,7 +716,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/servo/rust-url",
             "",
         ),
-
         c(
             "urlencoding",
             "2",
@@ -750,7 +725,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/kornelski/rust_urlencoding",
             "",
         ),
-
         c(
             "log",
             "0.4",
@@ -760,7 +734,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/rust-lang/log",
             "",
         ),
-
         c(
             "pinyin",
             "0.11",
@@ -770,8 +743,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/mozillazg/rust-pinyin",
             "",
         ),
-
-
         c(
             "parking_lot",
             "0.12",
@@ -781,7 +752,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/Amanieu/parking_lot",
             "",
         ),
-
         c(
             "android_logger",
             "0.15",
@@ -791,7 +761,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/rust-mobile/android_logger-rs",
             "",
         ),
-
         c(
             "zstd-sys",
             "2.0",
@@ -801,7 +770,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/gyscos/zstd-rs",
             "",
         ),
-
         c(
             "tauri-build",
             "2",
@@ -811,7 +779,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/tauri",
             "",
         ),
-
         c(
             "tauri-plugin-shell",
             "2",
@@ -821,7 +788,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-dialog",
             "2",
@@ -831,7 +797,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-fs",
             "2",
@@ -841,7 +806,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-notification",
             "2",
@@ -851,7 +815,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-global-shortcut",
             "2",
@@ -861,7 +824,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-log",
             "2",
@@ -871,7 +833,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-updater",
             "2",
@@ -881,7 +842,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "tauri-plugin-process",
             "2",
@@ -891,7 +851,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "notify-rust",
             "4.18",
@@ -901,7 +860,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/hoodie/notify-rust",
             "",
         ),
-
         c(
             "tauri-plugin-window-state",
             "2",
@@ -911,7 +869,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "keyring",
             "3",
@@ -921,7 +878,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/hwchen/keyring-rs.git",
             "",
         ),
-
         c(
             "global-hotkey",
             "0.8",
@@ -931,7 +887,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/global-hotkey",
             "",
         ),
-
         c(
             "tauri-plugin-single-instance",
             "2",
@@ -941,7 +896,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/tauri-apps/plugins-workspace",
             "",
         ),
-
         c(
             "windows-registry",
             "0.6",
@@ -951,7 +905,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/microsoft/windows-rs",
             "",
         ),
-
         c(
             "image",
             "0.25",
@@ -961,7 +914,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/image-rs/image",
             "",
         ),
-
         c(
             "webview2-com-sys",
             "0.38",
@@ -971,7 +923,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/wravery/webview2-rs",
             "",
         ),
-
         c(
             "windows-core",
             "0.61",
@@ -981,7 +932,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/microsoft/windows-rs",
             "",
         ),
-
         // ================= GPUI 壳（crates.io / vendor） =================
         c(
             "gpui-kit",
@@ -1064,7 +1014,6 @@ pub static ALL_COMPONENTS: LazyLock<Vec<OssComponent>> = LazyLock::new(|| {
             "https://github.com/dtolnay/semver",
             "",
         ),
-
         // ================= 移动端 Flutter / Dart =================
         c(
             "flutter",

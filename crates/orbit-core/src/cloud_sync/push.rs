@@ -548,7 +548,9 @@ pub enum RoundLoad {
         expected: HashMap<u32, u64>,
     },
     /// 全量：给出整表桶索引（M4 前这里是整表 `Vec<Value>`）
-    Full { by_bucket: BTreeMap<u32, Vec<String>> },
+    Full {
+        by_bucket: BTreeMap<u32, Vec<String>>,
+    },
 }
 
 impl RoundLoad {
@@ -613,7 +615,10 @@ async fn load_items_for_round(
         }
     }
 
-    Ok(RoundLoad::Incremental { by_bucket, expected })
+    Ok(RoundLoad::Incremental {
+        by_bucket,
+        expected,
+    })
 }
 
 /// N52/M4 自检判据：某桶装载出的行数必须等于扫描时的存活行数
@@ -694,12 +699,10 @@ async fn build_table_outcome(
 
     // 父表 id→uuid 映射：跨桶复用（每桶各读一次父表会把 64 桶变成 64 次全表扫）
     let mut fk = crate::cloud_sync::db_loader::FkResolver::new();
-    fk.ensure(db_pool, table)
-        .await
-        .map_err(|e| TableError {
-            table: table.to_string(),
-            message: e.to_string(),
-        })?;
+    fk.ensure(db_pool, table).await.map_err(|e| TableError {
+        table: table.to_string(),
+        message: e.to_string(),
+    })?;
 
     // 增量路径的自检期望（全量路径无需自检：桶就是从索引直接建的）
     let expected: Option<HashMap<u32, u64>> = match &round {
@@ -711,23 +714,18 @@ async fn build_table_outcome(
     for bucket in round.buckets() {
         // 逐桶装载：取行 → 建块 → 上传 → 释放（`chunk` 在循环末尾 drop）
         let uuids = match &round {
-            RoundLoad::Incremental { by_bucket, .. } => by_bucket
-                .get(&bucket)
-                .cloned()
-                .unwrap_or_default(),
-            RoundLoad::Full { by_bucket } => by_bucket
-                .get(&bucket)
-                .cloned()
-                .unwrap_or_default(),
+            RoundLoad::Incremental { by_bucket, .. } => {
+                by_bucket.get(&bucket).cloned().unwrap_or_default()
+            }
+            RoundLoad::Full { by_bucket } => by_bucket.get(&bucket).cloned().unwrap_or_default(),
         };
-        let items = crate::cloud_sync::db_loader::load_table_items_of_cached(
-            db_pool, table, &uuids, &fk,
-        )
-        .await
-        .map_err(|e| TableError {
-            table: table.to_string(),
-            message: e.to_string(),
-        })?;
+        let items =
+            crate::cloud_sync::db_loader::load_table_items_of_cached(db_pool, table, &uuids, &fk)
+                .await
+                .map_err(|e| TableError {
+                    table: table.to_string(),
+                    message: e.to_string(),
+                })?;
 
         // 自检：增量装载的行数必须与扫描时的存活行数逐桶相符。分桶载荷是
         // **桶级快照**，少一行就等于把云端该桶覆盖成子集（他端行丢失）。
@@ -1648,11 +1646,7 @@ mod tests {
             } => (by_bucket, Some(expected)),
             RoundLoad::Full { .. } => panic!("水位线可用时不应退回全量装载"),
         };
-        let mut loaded: Vec<&str> = by_bucket
-            .values()
-            .flatten()
-            .map(|s| s.as_str())
-            .collect();
+        let mut loaded: Vec<&str> = by_bucket.values().flatten().map(|s| s.as_str()).collect();
         loaded.sort();
         let mut want = [a.as_str(), b.as_str()];
         want.sort();
@@ -1872,12 +1866,10 @@ mod tests {
         );
 
         // 期望载荷：走与生产同一条「逐桶装载」路径取该桶，再序列化比对
-        let by_bucket = crate::cloud_sync::db_loader::load_table_uuids_by_bucket(
-            &pool,
-            "todo_projects",
-        )
-        .await
-        .unwrap();
+        let by_bucket =
+            crate::cloud_sync::db_loader::load_table_uuids_by_bucket(&pool, "todo_projects")
+                .await
+                .unwrap();
         let uuids = by_bucket
             .get(&dirty_bucket)
             .cloned()
