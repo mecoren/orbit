@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十二轮）。
+> 状态源：本文件。对照对象：`apps/mobile`（Flutter）。最近更新：2026-12-15（第十四轮）。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
 ## 一、上一轮遗留项（本轮清零情况）
@@ -140,14 +140,27 @@
 | 发版硬化 | ✅ | `androidApp` 关闭 `dependenciesInfo` 上报（SaltUI 使用 ART 内部 API，Google Play 上架要求）；parity-check 新增 SaltUI 依赖/主题桥/上报开关三条门禁 |
 | 验证 | ✅ | `desktopTest 210/210`（JDK 25）；`assembleDebug` 成功；`05a-backup-auto`/`05b-sync-s3` 截图复核开关形态 |
 
-## 二、差距与平台边界（第十三轮复核 2026-12-15）
+## 一之五、第十四轮：SaltUI 原生玻璃与壳层 1:1 几何（2026-12-15）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 底栏玻璃 + 几何 | ✅ | 自绘 `OrbitBottomNav`：高度 54 / 左右 12 / 上 8 / 下 12+手势区 / 宽屏 520 居中的 Flutter 同值几何；卡面走 SaltUI 原生玻璃（`Modifier.glass` + Haze 采样），纯图标 24dp、选中主题色、角标 9sp 99+ |
+| 玻璃 FAB | ✅ | `OrbitFab` 接 `glassSource`：圆形玻璃 + 描边 + 投影 + 主题色加号；无采样源时回落实心强调色；点击/长按/语义保留 |
+| 内容铺底 + 净空 | ✅ | 手机端带壳页内容铺到屏底（对齐 Flutter `extendBody`）；14 个页面滚动尾部与多选操作条补 `orbitBottomNavClearance`，末行不再被底栏遮挡；无壳页仍避让系统底栏 |
+| 清单根页 OS4 页头 | ✅ | `OrbitPageHeader` 新增 `os4`/`leading`：标题 20sp + 日期副标 12sp 居中；清单页头左云同步、右设置（搜索回到列表功能行），两侧 44dp 裸图标槽（对齐 Flutter `sidebar_screen.dart`） |
+| 今天页头 | ✅ | 标题「今天」+ 下箭头 + 未完成计数 + 日期副标，标题与 ⋮ 同开视图菜单（对齐 Flutter 今天页） |
+| 采样/几何回归 | ✅ | `OrbitGlassTest`（3 例）：玻璃栏区域像素标准差 > 8（采样退化实色必红）、底栏/FAB 几何、OS4 页头居中；`OrbitUiSmokeTest` 仍全绿 |
+| 模拟器实测 | ✅ | Pixel_9_Pro_XL（Android 15/API 35）：今天页、统计滚动页截图；底栏 54+12+手势区、FAB 位于栏上方，统计卡片滚入栏后被模糊采样 |
+| 构建与门禁 | ✅ | `desktopTest **213/213 ×2**`；Debug **26,398,644 B** / Release **3,946,498 B**；`:desktopApp:createDistributable` 成功（app 目录 139MB）；parity（新增 14 条 Glass/OS4 断言）/ style（0 裸 hex / 7 白 / 1 黑）/ version / release-log / version-monotonic 全 0 |
+
+## 二、差距与平台边界（第十四轮复核 2026-12-15）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | iOS 端本地验证 | 🟡 | Kotlin/Swift 入口、NSUserDefaults、Darwin/Apple provider 已写；Windows 无法编译，CI 增加 macOS framework job |
 | iOS 文件选择 / 提醒调度 / 自动备份 / 生物识别 | ⛔ | 仍为空实现：无 macOS 运行时，Kotlin/Native 代码无法在本机编译验证；宁可保留显式边界也不提交未编译代码。备份目录可用 Foundation 直译，提醒/Keychain/UIDocumentPicker 需 macOS CI 验证后落地 |
 | 桌面/iOS 生物识别 | ⛔ | 无系统闸门（iOS Face ID 未接；桌面无等价能力） |
-| 弹层容器 | ✅ | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`：原生遮罩/folme 弹簧/拖拽下滑/返回键/IME 避让；根 `Miuix Scaffold` 提供弹层宿主（ADR 0016）。实时玻璃仍按 ADR 0015 暂不接 |
+| 弹层容器 / 实时玻璃 | 🟡 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（ADR 0016）；底栏与 FAB 已按 ADR 0015 第十四轮更新接入 SaltUI 原生玻璃并通过模拟器验证；**页头实时玻璃采样尚未接入**（页头仍实色面、内容在其下方裁切滚动），留待下一专项 |
 | 云端备份历史列表 | ✅ | WebDAV 按文件名倒序；S3 `ListObjectsV2` 按 key 倒序并排除 `latest` 槽，恢复可选具体副本 |
 | iOS 小组件 / 磁贴 | ⛔ | WidgetKit 需 SwiftUI 扩展工程，本机无 macOS；`WidgetPlatform.ios` 为空实现（显式边界） |
 | ktlint / detekt 静态分析 | 🟡 | 以 `style-check.mjs`（全源集 token/println/TODO/Material）+ `OrbitA11yTest` 替代；ktlint/detekt 仍因离线无插件缓存未接 |
@@ -170,7 +183,7 @@
 | 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
 | Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
-| SaltUI 融合面 | ✅ | 开关 + 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四） |
+| SaltUI 融合面 | ✅ | 开关 + 原生玻璃（底栏/FAB）+ 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四、§一之五） |
 | ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
@@ -205,7 +218,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
-./gradlew :composeApp:desktopTest        # 210/210（连跑两遍）
+./gradlew :composeApp:desktopTest        # 213/213（连跑两遍）
 ./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
 ./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
 ./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
@@ -225,14 +238,17 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 210/210，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 213/213，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十三轮接入 SaltUI 3.1.0（主题桥 + 开关融合 + JDK 25 发版口径），
-> 并把 Miuix 自绘 Card/SmallTitle/Toast 从「未完成」改判为「Flutter 硬规格差异」；
-> 余下为平台边界与商店账号动作。
+> 结论：第十四轮用 SaltUI 3.1.0 原生玻璃落地底栏/FAB 实时采样（底栏几何按 Flutter
+> 逐值对齐、内容铺底 + 全页净空），并补齐清单根页 OS4 居中页头与今天页头视图菜单；
+> 页头实时玻璃采样与 iOS/平台边界仍显式登记，余下为平台边界与商店账号动作。
+>
+> 第十三轮接入 SaltUI 3.1.0（主题桥 + 开关融合 + JDK 25 发版口径），
+> 并把 Miuix 自绘 Card/SmallTitle/Toast 从「未完成」改判为「Flutter 硬规格差异」。
 >
 > 第十二轮按 Flutter/core 参照**清零第十一轮登记的残余 P2**——删除墓碑（四表软删
 > + LWW + 90 天回收）、每日摘要任意时分与计数正文、进度只读派生语义、开始时间排序与

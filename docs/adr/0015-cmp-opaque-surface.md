@@ -1,6 +1,6 @@
-# ADR 0015：CMP 壳暂不接 OS4 实时玻璃
+# ADR 0015：CMP 壳暂不接 OS4 实时玻璃（壳层部分已于 2026-12-15 被 SaltUI 玻璃取代）
 
-- 状态：Accepted（2026-12-14）
+- 状态：**壳层部分 Superseded（2026-12-15，见文末「第十四轮更新」）**；背景与页头部分仍有效
 - 相关：`apps/mobile-cmp`、`apps/mobile`、`docs/16`、`docs/05`
 - 触发：CMP vs Flutter 对比评估 P1-1「玻璃/弹层决策」
 
@@ -47,3 +47,27 @@ CMP 若接同等玻璃，需要：
 - CMP 与 Flutter 的视觉观感仍有可感知差距（尤其页头/底栏的液态玻璃）；
 - 换来更简单的渲染路径与更低的性能风险；
 - 若产品要求 1:1 复刻 Flutter 玻璃，需按上述验收单独立项，而不是在本批夹带。
+
+## 第十四轮更新（2026-12-15）：底栏与 FAB 接入 SaltUI 原生玻璃
+
+SaltUI 3.1.0 自带 `rememberGlassSource` / `Modifier.glassSource` / `Modifier.glass`
+（底层 Haze 采样 + 模糊/折射），且本身就是项目允许的两套 UI 库之一，不需要再引入
+第三套依赖或自建捕获树。因此本 ADR 中「页头/底栏/FAB 保持实色面」的结论被**部分取代**：
+
+- **已接**：主壳悬浮底栏与 FAB 改为 SaltUI 玻璃面。页面内容标为 `glassSource`，
+  底栏/FAB 作为兄弟节点消费同一 source；手机端内容铺到屏幕底边（对齐 Flutter
+  `extendBody`），14 个带壳页面的滚动尾部补 `orbitBottomNavClearance(extra)`，
+  多选操作条同样抬到底栏之上。
+- **几何 1:1**：底栏高度 54、左右 12、上 8、下 12 + 系统手势区、宽屏 520 封顶居中，
+  纯图标 24dp、选中主题色、角标 9sp 99+；FAB 56dp 玻璃圆钮 + 描边 + 投影 + 主题色加号
+  （无采样源时回落实心强调色，不黑屏不灰白板）。
+- **页头**：本轮只把清单根页的 OS4 居中形态与今天页头（标题+下箭头+计数+日期副标）
+  对齐 Flutter；**页头实时玻璃采样尚未接入**，仍是实色面 + 内容在其下方裁切滚动，
+  这一部分继续按本 ADR 的谨慎原则保留，后续单独立项。
+- **弹层**：仍按 ADR 0016 走 Miuix `OverlayBottomSheet`，不受本轮影响。
+- **回退**：玻璃消费集中在 `OrbitGlassPanel`；若某平台 Haze 不可用，去掉消费方的
+  `OrbitGlassPanel`/`glassSource` 即回到实色面，`OrbitFab` 的 `glassSource == null`
+  分支就是实心回退。
+- **验证**：`:composeApp:desktopTest` **213/213 ×2**；`OrbitGlassTest` 断言底栏区域
+  像素标准差 > 8（采样失效退化为实色时必红）与底栏/FAB 几何；Pixel_9_Pro_XL
+  Android 模拟器截图确认底栏/FAB 玻璃与滚动内容模糊（`docs/screenshots/` 本机留存）。

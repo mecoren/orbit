@@ -94,6 +94,10 @@ JDK 25 启动 Gradle（Android 单编可用 21，但 CI 统一 25）。
   可筛选/分页/清空，不进云同步）。
 - **设置**：外观、标签、模板、功能模块排序、编辑操作、诊断、存储清理、安全、云同步、备份、节假日、
   回收站、通知历史、每日摘要、关于（更新日志/开源组件/许可）。
+- **壳层玻璃与页头（第十四轮）**：SaltUI 原生玻璃（`Modifier.glass` + Haze 实时采样）承载
+  悬浮底栏与 FAB；底栏几何 1:1 Flutter（54 高 / 左右 12 / 上 8 / 下 12+手势区 / 520 封顶、
+  纯图标 24、角标 99+），页面内容铺底并补全滚动净空；清单根页 OS4 居中页头（左云同步、
+  右设置），今天页头「今天 ▾ + 未完成计数 + 日期副标」。
 
 ## 性能设计
 
@@ -120,7 +124,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | --- | --- |
 | 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3；JDK 25） |
 | SaltUI 融合 | `io.github.moriafly:salt-ui:3.1.0`：`OrbitSaltTheme` 把色板/间距/圆角/字阶映射进 `SaltTheme`（仅包 SaltUI 子树）；9 处布尔开关改 SaltUI `Switcher`（圆环形变）；截图 `05a/05b` 复核 |
-| 单测 | `:composeApp:desktopTest` **210/210 通过 ×2**（第十二轮新增：删除墓碑 4 / 摘要正文 3 / 搜索·排序 3；前序覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
+| 第十四轮玻璃壳层 | `OrbitGlass.kt` 接 SaltUI `GlassSource`/`Modifier.glass`（Haze）；底栏/FAB 玻璃实时采样，内容铺底；`OrbitGlassTest` 3 例（栏区像素标准差 > 8、底栏/FAB 几何、OS4 页头居中）；模拟器截图 `android-round14-today-final.png`/`android-round14-sidebar.png`/`android-round14-stats.png` 复核 |
+| 单测 | `:composeApp:desktopTest` **213/213 通过 ×2**（第十四轮新增 `OrbitGlassTest` 3 例；前序覆盖删除墓碑/摘要正文/搜索排序/日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 第十轮功能 | 项目树折叠/横滑改层级（`ProjectTreeTest`）、年视图横向翻年/干支生肖、时间轴车道/项目色、模板编辑/备注/子任务、日历横滑翻月/长按新建/圆点改期、图片拍照与待挂图管理、同步调度/超时/TLS/断开、自动备份云镜像、节假日按年补更、回收站滑动恢复/彻底删除 |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
 | 导入预设 | Orbit/Todoist/TickTick/ICS 四档；CSV 引号/BOM、ICS 续行/转义、预览统计与跳过原因；`CsvImportTest` 8 例 + `CsvImportSheetTest` 1 例；ICS 导出优先级/DTSTART/CATEGORIES 修正后可往返 |
@@ -128,11 +133,11 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | S3 备份历史 | `ListObjectsV2`（SigV4 query 签名 + XML 解析 + 分页游标）；假服务用例验证历史倒序与指定 key 恢复 |
 | 应用内更新 | 关于页「检查更新」：模拟器实测 `latest.json` 拉取 + 版本比较 + 「已是最新版本（0.1.4）」轻提示；下载/FileProvider 安装链路已编码，待发布更高版本后真机复验 |
 | 性能门禁 | `perf-metrics/cmp-mobile.mjs --gate` 通过：Release 冷启动 p50 **5.5s** / P95 **6.8s** / PSS **37.3MB**（无头 swiftshader，绝对值不外推）；jank 在 software-gpu 环境自动 SKIP |
-| UI token/a11y | `scripts/style-check.mjs`：0 裸 hex / 10 白 / 2 黑 / 0 裸 Duration；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
+| UI token/a11y | `scripts/style-check.mjs`：0 裸 hex / 7 白 / 1 黑 / 0 裸 Duration；`OrbitA11yTest` 48dp；快速添加弹层关闭后输入焦点回归 |
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
-| Android | `assembleDebug` **25,626,008 B** / `assembleRelease` **3,775,101 B**（SaltUI 加入后 release 仅 +221,410 B；R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
+| Android | `assembleDebug` **26,398,644 B** / `assembleRelease` **3,946,498 B**（第十四轮含 SaltUI 玻璃壳层；R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器实测底栏 54dp 高、FAB 56dp、玻璃采样与 OS4 页头（`android-round14-*.png`）；历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
 | 桌面 | `:desktopApp:createDistributable` 成功（app 目录 **139MB**，runtime JDK 25）；`:desktopApp:packageMsi` 产出 **Orbit CMP-0.1.4.msi 79,987,874 B**（jpackage + WiX 3.11，WiX 需解压到 `$GRADLE_USER_HOME/compose-jb/wix311` 或设 `WIX_PATH`；与 Tauri 桌面壳同名会互相覆盖，故独立命名） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |

@@ -25,6 +25,28 @@
 
 ## [Unreleased]
 
+### CMP 第十四轮：SaltUI 原生玻璃壳层、底栏/FAB 几何与页头对齐（2026-12-15）
+
+- **原生玻璃壳层**：新增 `OrbitGlass.kt`，以 SaltUI 3.1.0 的 `rememberGlassSource` /
+  `Modifier.glassSource` / `Modifier.glass` 建主壳采样源（Haze 实时采样 + 模糊/折射）；
+  手机端页面内容铺到屏底（对齐 Flutter `extendBody`），悬浮底栏与 FAB 作为兄弟节点
+  消费同一 source。ADR 0015 的「底栏/FAB 实色面」结论由本轮部分取代（页头实时玻璃
+  采样仍未接，继续登记）。
+- **底栏几何 1:1 Flutter**：自绘 `OrbitBottomNav` 替换 Miuix `FloatingNavigationBar`：
+  高 54、左右 12、上 8、下 12 + 系统手势区、宽屏 520 封顶居中；纯图标 24dp、选中
+  主题色、角标 9sp 99+；14 个带壳页面滚动尾部与多选操作条补 `orbitBottomNavClearance`，
+  末行不再被玻璃栏遮挡；无壳页（设置子页/详情）仍避让系统底栏。
+- **玻璃 FAB**：`OrbitFab` 圆形玻璃 + 描边 + 投影 + 主题色加号，保留点击/长按/语义；
+  无 `glassSource` 时回落实心强调色（测试壳/独立页不依赖壳层接线）。
+- **页头对齐**：`OrbitPageHeader` 新增 OS4 居中形态（20sp 标题 + 12sp 副标 + 两侧
+  44dp 裸图标槽），清单根页改左云同步/右设置（搜索回列表功能行）；今天页头改
+  「今天 ▾ 未完成计数 + 日期副标」，标题与 ⋮ 共开视图菜单。
+- **验证**：`:composeApp:desktopTest` **213/213 通过 ×2**（新增 `OrbitGlassTest` 3 例：
+  玻璃栏区域像素标准差 > 8、底栏/FAB 几何、OS4 页头居中）；`assembleDebug` /
+  `assembleRelease` / `desktopApp:createDistributable` 成功；五门禁 0（parity-check
+  新增玻璃底座/采样接线/底栏几何/OS4/今天页头/回归用例断言）；Pixel_9_Pro_XL
+  模拟器截图核对底栏/FAB 玻璃与统计页滚动模糊。
+
 ### NSH 桌面壳去 nsh-miuix，纯 nsh / nsh-base 组件层（2026-12-15）
 
 - **组件层**：`apps/desktop-nsh` 彻底移除 `nsh-miuix` 依赖（`nsh.json` / `nsh.lock` /
