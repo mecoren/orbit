@@ -344,7 +344,7 @@
 | 优先级 | 对象 | 现状（证据） | 要改成什么 | 验收指标 | 量级 |
 |---|---|---|---|---|---|
 | P0-1 | GPUI | 签名 Release / vN-1→vN 应用内升级未实跑（18ab §8 R5） | 用真实私钥发布 `latest-gpui.json`，跑一次跨版本升级 | 验签成功、数据保留、失败可回滚 | M |
-| P0-2 | GPUI | `gpui-shell-unix` CI 仍红；mac/Linux 安装/IME/读屏/托盘未验（18ab §0/§8） | 修 unix CI 依赖，补三平台安装/升级/卸载与 IME/读屏/托盘真机 | 双平台 CI 绿 + 三平台 smoke 全过 | L |
+| P0-2 | GPUI | `gpui-shell-unix` CI 仍红；mac/Linux 安装/IME/读屏/托盘未验（18ab §0/§8） | 修 unix CI 依赖，补三平台安装/升级/卸载与 IME/读屏/托盘真机 | 双平台 CI 绿 + 三平台 smoke 全过 | L → 2026-12-15 复核：最新 `ci#256` 的 `gpui-shell-unix` **ubuntu-22.04 与 macos-latest 均 success**（原红已不复现）；Windows `gpui-shell` 纯逻辑本地 128/128 通过但远端仍红（无日志权限），web 单测已修；三平台真机 smoke 仍属宿主边界 |
 | P0-3 | Rune | `keyring` 仅 `windows-native`，mac/Linux 明文降级（19 §31.4） | 接 macOS Keychain / Linux Secret Service，禁止明文回退 | 双平台 CEK 写入/读取/删除通过 | M |
 | P0-4 | Rune | >50k 拉 50001 后截 50000（19 §31.4） | keyset 分页/窗口化，取消硬截断 | 100k 可开、搜索/排序/统计正确、无静默截断 | L |
 | P0-5 | GPUI | 20k WS 18ai 实测 120.4MB，门禁仍读 92.8MB；超 110MB 目标未拦（§3.3） | 复采归因（数据集/功能增长/泄漏），修复或更新基线并收紧 gate | 20k WS ≤110MB 或书面修订阈值；gate 能拦回归 | M → ✅ 2026-12-15：同二进制 A/B 证明 92.8 是采样偏差（18ac 构建今日复采 104.2/119.1MB），非代码回归；基线改 12s 稳态 120MB、阈值 128MB（100k 180/190），gate 已能拦停 |
