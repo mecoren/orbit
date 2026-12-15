@@ -413,7 +413,7 @@
 | --- | --- | --- |
 | P0-5 | ✅ 关闭 | 18ac 同二进制复采 20k 104.2/119.1MB、100k 181.6MB，确认旧基线偏低；`baselines.json#gpui` 20k/100k 改 120/180MB、阈值 128/190MB，`gpui-gate --gate` 通过 |
 | P0-3 | ✅ 代码 | keyring 按平台启用 Windows / macOS / Linux 凭据库；keystore 去 windows-only；Linux 发版补 `libdbus-1-dev`；`cargo check --lib` 通过 |
-| P0-4 | ✅ 关闭 | 快照上限 50k→100k + 超限提示；截断边界/主路径单测 passed；`verify_snapshot` 对 100k 库实测 `tasks=98001 truncated=false` → `VERIFY_SNAPSHOT_OK` |
+| P0-4 | ✅ 关闭 | 快照上限 50k→100k + 超限提示；截断边界/主路径单测 passed（Rune 全量 **132 passed**）；`verify_snapshot` 对 100k 库实测 `tasks=98001 truncated=false` → `VERIFY_SNAPSHOT_OK` |
 | P0-2 | 🟡 复核 | `gpui-shell-unix` ubuntu/macos 已在 `ci#256` 转绿；Windows pure_logic 本地 128/128，CI 改 `--test-threads=1` 待推送复核；三平台安装/IME/读屏/托盘仍属宿主 |
 | P0-1 | ⛔ 宿主边界 | 无私钥、GitHub Release 无 GPUI 资产；无法伪造真实签名升级 |
 | P2-3 | ✅ 关闭 | core 文档 + 单测明确键级 LWW；20 键同集由 `ui-entry-parity` 守 |
