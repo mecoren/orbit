@@ -28,8 +28,6 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 env_logger = "0.11"
-# 同步密码会话缓存：与 Tauri/GPUI 共用 Windows Credential Manager 同一条目。
-keyring = { version = "3", features = ["windows-native"] }
 log = "0.4"
 # 应用内更新：清单下载 + minisign 验签（与 Tauri/GPUI 同一把公钥）。
 minisign-verify = "0.2"
@@ -44,9 +42,20 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# 同步密码持久会话：Windows Credential Manager（与 Tauri/GPUI 共用同一条目）。
+keyring = { version = "3", features = ["windows-native"] }
 # 通知身份（AUMID 注册表）与 Windows 计划通知（WinRT ScheduledToastNotification）。
 windows = { version = "0.61", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 同步密码持久会话：macOS Keychain（与 GPUI/Tauri 同服务名与账号）。
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# 同步密码持久会话：Secret Service（GNOME Keyring/KWallet 经 DBus 实现）。
+# crypto-rust 避免为钥匙串额外引入 OpenSSL 依赖。
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 # Rune 官方要求：所有 patch 与本仓 rune 依赖同源同 rev。开发期用本地 checkout
 # 的 path 形态（docs/19 §5）；提交前切回 git rev（R3）。
