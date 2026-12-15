@@ -44,7 +44,9 @@ function lockVersion(text: string, pkg: string): string | null {
 
 /** 取 Rust 更新日志数据文件的首条 `vec![v("x.y.z","YYYY-MM-DD", …)` */
 function rustChangelogHead(text: string): { version: string; date: string } | null {
-  const m = /vec!\[v\(\s*"([^"]+)",\s*"([^"]+)"/.exec(text);
+  // rustfmt 会把单行 `vec![v(...)]` 展开成多行（2026-12-15 全量格式化后触发），
+  // 解析必须容忍 `vec![` 与 `v(` 之间的换行/缩进，否则护栏会误报「日志缺失」。
+  const m = /vec!\[\s*v\(\s*"([^"]+)",\s*"([^"]+)"/.exec(text);
   return m ? { version: m[1], date: m[2] } : null;
 }
 
