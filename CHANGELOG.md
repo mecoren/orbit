@@ -25,6 +25,29 @@
 
 ## [Unreleased]
 
+### 三壳对比计划执行：Rune 100k/钥匙串与 GPUI 内存基线（2026-12-15）
+
+- **Rune 跨平台钥匙串**：`keyring` 从仅 `windows-native` 改为按平台启用
+  Windows Credential Manager / macOS Keychain / Linux Secret Service（`crypto-rust`），
+  keystore 去掉 windows-only 门控；Linux 发版补 `libdbus-1-dev`，mac/Linux 不再明文降级。
+- **Rune 大库**：首屏快照上限 50k→`SNAPSHOT_TASK_LIMIT=100000`（与 GPUI 同口径，超限才提示）；
+  100k 明文库实测 `tasks=98001 truncated=false done=28001 undone=70000`，新增截断边界与
+  新建/完成/删除/恢复/彻底删除主路径单测、`examples/verify_snapshot.rs`。
+- **GPUI 内存基线纠偏**：用 18ac 同提交回建二进制同数据集复采（20k 104.2/119.1MB、
+  100k 181.6MB），确认旧 92.8/155 是采样偏差而非回归；基线改 12s 稳态 120/180MB、
+  阈值 128/190MB，`gpui-gate --gate` 恢复通过并能拦回归。
+- **CI 修复**：发版护栏兼容 rustfmt 展开后的更新日志首条（web 单测）；GPUI `pure_logic`
+  改串行执行收敛 runner 环境竞争；GPUI/Rune Linux 打包补 dbus 依赖。
+- **文档**：新增 22 号三壳对比评估（19 项评分 + P0–P2 计划）与 23 号统一性能基准表；
+  P2-3 偏好镜像明确键级 LWW 冲突策略并补单测。
+- **Tauri 大库补测**：本机新建 release exe（16.3MB），用 `ab-probe.ps1 -UseDataDirOverride`
+  采 20k/50k/100k：WS 稳定在 359–369 / 366–367 / 363–380MB（前端分页只驻留当前页）；
+  启动 9.9–16.6s 与 18ab 的 1.3–2.5s 差异过大（冷启动/常驻隐藏实例/并发构建），
+  启动读数暂不用于评分，待干净宿主复采。
+- **未闭环（不宣称完成）**：GPUI 真实签名跨版本升级（无私钥/无 GPUI Release）、
+  macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
+  19.2MB→≤18MB 的进一步压缩。
+
 ### Rune R20：跨壳偏好、启动维护与交互门禁（2026-12-15）
 
 - **跨壳加密偏好（P1）**：Rune 启动/解锁最早期注册 `EncryptedConfigStorage`

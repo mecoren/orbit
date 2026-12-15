@@ -247,13 +247,13 @@
 
 | 指标 | Tauri | GPUI | Rune | 口径/来源 |
 |---|---:|---:|---:|---|
-| 20k 启动/首帧 | 1309–2464ms | 310–335ms | 首帧 135–158ms；窗口可见 90–220ms | Tauri/GPUI 见 18ab §7；GPUI 18ai §5；Rune 19 §31.5 + §26.2 |
-| 20k 稳态内存 | 465.5–472.5MB WS；337.8–346.6MB private；7 进程 | 120.4–120.5MB WS；115.6–115.8MB private；1 进程 | 124.8–125.2MB WS；92.9–94.7MB private；1 进程 | 同 20k 数据集；Tauri A/B 18ab §7；GPUI 18ai §5；Rune perf_probe 20k |
-| 50k 稳态内存 | N/A（未做同口径 A/B） | 119.2MB WS（18ac gate）；100k 155MB | 155.9–163.7MB WS；125.4–135.2MB private | GPUI 18ac；Rune 19 §31.5 |
+| 20k 启动/首帧 | 1309–2464ms（18ab）；**9.9–10.4s（2026-12-15 补测）** | 310–335ms | 首帧 135–158ms；窗口可见 90–220ms | Tauri/GPUI 见 18ab §7；GPUI 18ai §5；Rune 19 §31.5 + §26.2 |
+| 20k 稳态内存 | 465.5–472.5MB WS（18ab）；**359.4–369.0MB WS / 194.0–200.1MB private（2026-12-15）**；7 进程 | 120.4–120.5MB WS；115.6–115.8MB private；1 进程 | 124.8–125.2MB WS；92.9–94.7MB private；1 进程 | 同 20k 数据集；Tauri A/B 18ab §7 + 2026-12-15 补测；GPUI 18ai §5；Rune perf_probe 20k |
+| 50k 稳态内存 | **366.0–367.2MB WS / 197.6–197.9MB private（2026-12-15）** | 119.2MB WS（18ac gate）；本轮阈值 128MB | 155.9–163.7MB WS；125.4–135.2MB private | Tauri 2026-12-15；GPUI 18ac；Rune 19 §31.5 |
 | 渲染/滚动 p95 | 无同口径 p95（WebView 60fps 预算） | render p95 0.49–0.51ms | 滚动 at-rest p95 0.126–0.357ms；交互 update p95：tapBoard 8.4 / tapList 9.6 / scroll 4.9 / openTask 5.2ms | GPUI 18ai；Rune 19 §31.5 + baselines.rune.interaction |
-| 空闲 CPU | 0.18–0.26s/5s | 0.016–0.047s/5s | 0–0.188s/5s（离群 0.781/1.938） | 18ab §7；18ai §5；baselines.rune.$knownIssues |
-| 安装包/ exe | 本机未留安装包读数；系统 WebView2 架构 | installer 13.6–14.3MB；exe 61.4MB（当前） | installer 19.2MB；exe 77.4MB | GPUI 18ai；Rune 19 §31.5；Tauri 为 C 级 |
-| 大数据 | 20k A/B；无 100k 同口径 | 100k 验证：155MB / 242–372ms；50k 312.5ms/119.2MB | 50k：347–352ms 首帧、155.9–163.7MB；>50k 拉 50001 后截 50000 | GPUI 18ab §3/18ac；Rune 19 §31.4/§31.5 |
+| 空闲 CPU | 0.18–0.26s/5s（18ab）；**0.27–0.43s/5s（2026-12-15）** | 0.016–0.047s/5s | 0–0.188s/5s（离群 0.781/1.938） | 18ab §7；18ai §5；baselines.rune.$knownIssues |
+| 安装包/ exe | **exe 16.3MB；安装包本机无签名读数** | installer 13.6–14.3MB；exe 61.4MB（当前） | installer 19.2MB；exe 77.4MB | Tauri 2026-12-15；GPUI 18ai；Rune 19 §31.5 |
+| 大数据 | **50k 9030–9603ms/366–367MB；100k 16557ms/363.3–379.6MB** | 100k 验证：155MB / 242–372ms；50k 312.5ms/119.2MB | 50k：347–352ms 首帧、155.9–163.7MB；**100k 快照 98,001 条不截断** | Tauri 2026-12-15（启动读数见下条口径警告）；GPUI 18ab §3/18ac；Rune 19 §31.4/§31.5 |
 
 关键口径说明（必须与数字一起读）：
 
@@ -272,6 +272,11 @@
    在跨平台/生态/更新链，不在资源占用。
 5. **Rune 50k 空闲 CPU**：`baselines.rune.$knownIssues` 记录过 0.781/1.938 的离群，R20 已把
    探针窗口改为 25s 并预置 AUMID，稳态 0.188/0；不要把离群样本当稳态。
+6. **Tauri 2026-12-15 补测（新增，不改评分）**：本机用新构建 release exe（16.3MB）+
+   `ab-probe.ps1 -UseDataDirOverride` 采集 20k/50k/100k。内存稳定（20k 359–369、50k 366–367、
+   100k 363–380MB WS），且不随数据量显著增长——前端分页只驻留当前页，与 GPUI/Rune 全量快照口径不同。
+   但启动 9.9–16.6s 与 18ab 的 1.3–2.5s 差异过大，疑与 WebView2 冷启动、常驻隐藏实例的单实例握手
+   及并发构建有关；**启动读数暂不用于评分**，需干净宿主复采后再决定是否调整 P1/P6 分数。
 
 ## 4. 分维度结论
 
@@ -352,7 +357,7 @@
 | P1-2 | Rune | 看板列 60 上限、评论半虚拟化、侧栏项目树跨快照增量、详情写后全量快照（19 §31.4） | 虚拟化/增量投影/局部 patch | 20k/50k 滚动 p95 ≤2ms；详情写后查询数下降 | L → ⏸ 2026-12-15：看板卡高可变，`virtual_rows` 只支持固定行高；评论/项目树/详情需 core 投影接口与分域缓存，单独批次 |
 | P1-3 | GPUI + Rune | 读屏只到 UIA 探针；NVDA/VoiceOver/Orca 未实机；175% DPI 未矩阵 | 装 NVDA/VoiceOver/Orca，补 175% 亮暗 × 关键页截图/几何断言 | 读屏能读勾选态/按钮名；175% 无溢出/错位 | M → 2026-12-15：GPUI 已有 175% 窗口夹取单测（1186×1243 → 1254×705）与 UIA 探针；读屏软件与 175% 截图矩阵需交互宿主（本机无 NVDA/显示缩放切换） |
 | P1-4 | GPUI + Rune | 无 Playwright 等价 e2e；Rune 交互门禁不含 GPU present | GPUI 用 `ui_behavior` + 脚本化 snap 补关键流程；Rune 补 `RUNE_PERF=1` 到屏幕延迟 | 新建/勾选/删除/同步/备份五条主路径可回归 | M → 2026-12-15：新增 Rune `workflow_create_complete_trash_restore_purge`（新建/完成/删除/恢复/彻底删除 + 快照计数，**1 passed**）；同步/备份仍由 core 集成测试覆盖；GPUI 无 WebDriver/Snap 等价链路，到屏延迟需 GPU present 探针 |
-| P1-5 | Tauri | 20k/50k/100k、175%、暗色、a11y 缺少与两壳同口径的基线 | 用同一数据集/脚本补 Tauri 50k/100k 与 175% 读数 | 三壳同表可比的 50k/100k 数据 | M → ⏸ 2026-12-15：本机无 `apps/desktop/src-tauri/target/release/orbit.exe`（target 已清），Tauri release 全量构建 + 100k 播种在共享构建机上不可控；`ab-probe.ps1 -UseDataDirOverride` 已备好，产物就绪即可补测 |
+| P1-5 | Tauri | 20k/50k/100k、175%、暗色、a11y 缺少与两壳同口径的基线 | 用同一数据集/脚本补 Tauri 50k/100k 与 175% 读数 | 三壳同表可比的 50k/100k 数据 | M → 🟡 2026-12-15：release exe 16.3MB 已建，20k/50k/100k 已采（WS 359–369/366–367/363–380MB）；startup 9.9–16.6s 与 18ab 1.3–2.5s 差异大（冷启动/环境），暂不评分，待干净宿主复采；175%/暗色/a11y 仍未做 |
 | P2-1 | GPUI + Rune | exe 61.4MB/77.4MB；installer 13.6/19.2MB | GPUI 保持 thin LTO；Rune 已 strip，继续评估体积/帧时间取舍 | installer ≤15MB（GPUI）/≤18MB（Rune），性能不劣化 >10% | M → 2026-12-15 评估：GPUI 14.3MB 达标；Rune 已是 `strip=true` + NSIS `SOLID lzma`，19.2MB 距 18MB 差 1.2MB。`opt-level="s"`/`panic=abort` 会牵动帧时间或 unwind 语义，需单独 release A/B，本轮不静默改 |
 | P2-2 | GPUI + Rune | 上游锁版：gpui-kit 0.12/vendor 0.3.15；Rune pin `ae4d6ab` | 按 docs/20 / R14 流程单独批次升级，补 API 适配与回归 | check/clippy/fmt/test/几何/性能全绿 | L → ⏸ 2026-12-15：本机无 Argus checkout，无法核对新补丁集；按 docs/20「Argus 先行」规则不单独升级，避免破坏 1:1 基准 |
 | P2-3 | 双壳 | 偏好镜像边界：GPUI 删光主题不回传、清空可空字段不同步（18ac §7.5） | 补冲突策略与文档；共享键新增走 `UI_PREFERENCE_KEYS`/`SHARED_KEYS` 同集 | `ui-entry-parity` 20 键同集 + 往返用例 | S → ✅ 2026-12-15：core 模块文档明确键级 LWW（后写覆盖、删除同权、不做三方合并），新增同键冲突单测；20 键同集由 `ui-entry-parity` 守 |
@@ -416,7 +421,7 @@
 | P1-1/P1-2 | ⏸ 登记 | 需 rune-kit vendor patch（输入框/开关/菜单）与可变高卡片虚拟化，单独批次，不盲改 |
 | P1-3 | 🟡 部分 | GPUI 175% 窗口夹取单测与 UIA 探针已有；NVDA/VoiceOver/Orca 与 175% 截图矩阵需交互宿主 |
 | P1-4 | 🟡 部分 | 新增 Rune 新建/完成/删除/恢复/彻底删除主路径测试；GPUI 无 WebDriver，到屏延迟需 GPU present |
-| P1-5 | ⏸ 阻塞 | 本机无 Tauri release 产物，无法补 50k/100k 同口径 |
+| P1-5 | 🟡 部分 | Tauri release exe 16.3MB 已建；20k/50k/100k WS 已采；启动 9.9–16.6s 待干净宿主复采，175%/暗色/a11y 未做 |
 | P2-1/P2-2 | 🟡 评估 | GPUI 14.3MB 达标；Rune 19.2MB 已 strip + solid lzma，进一步压缩需 release A/B；上游锁版按 `docs/20` 等 Argus 先行 |
 | CI 健康 | ✅ 部分修复 | web `release-consistency` 兼容 rustfmt 展开；GPUI pure_logic 串行；Rune/GPUI Linux 打包补 dbus 依赖 |
 
