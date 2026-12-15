@@ -206,7 +206,12 @@ mod tests {
         );
         // 后写删除同样生效；未涉及的第三个键仍保留旧值。
         merge(dir.path(), &updates(&[("theme_mode", None)]), 3_000).unwrap();
-        merge(dir.path(), &updates(&[("font_size_level", Some("2"))]), 4_000).unwrap();
+        merge(
+            dir.path(),
+            &updates(&[("font_size_level", Some("2"))]),
+            4_000,
+        )
+        .unwrap();
         let read_back = read(dir.path()).unwrap().unwrap();
         assert!(!read_back.values.contains_key("theme_mode"));
         assert_eq!(
