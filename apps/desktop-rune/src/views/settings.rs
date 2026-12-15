@@ -2975,7 +2975,11 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         p,
         "本地未使用附件",
         unused_hint,
-        if unused_count > 0 { "确认删除" } else { "扫描" },
+        if unused_count > 0 {
+            "确认删除"
+        } else {
+            "扫描"
+        },
         if unused_count > 0 {
             |s: &mut State| {
                 s.ask_danger(
