@@ -12,16 +12,18 @@ use crate::logic;
 use crate::state::{self, State, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
+use crate::ui::settings::{card_header, label_cell_ex, row_frame};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     let section = s.settings_section.min(12);
+    let searching = !s.settings_query.text.trim().is_empty();
     row()
         .key("settings-page")
         .w_full()
         .h_full()
-        .child(nav(s, p, section))
+        .child(nav(s, p, section, dark))
         .child(
             col()
                 .key("settings-scroll")
@@ -44,27 +46,31 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                         } else {
                             el()
                         })
-                        .child(match section {
-                            1 => data_card(s, p, dark),
-                            2 => todo_card(s, p),
-                            3 => calendar_card(s, p),
-                            4 => security_card(s, p, dark),
-                            5 => sync_card(s, p, dark),
-                            6 => backup_card(s, p, dark),
-                            7 => shortcut_card(p),
-                            8 => template_card(s, p, dark),
-                            9 => conflicts_card(s, p),
-                            10 => notification_card(s, p, dark),
-                            11 => diagnostics_card(s, p),
-                            12 => about_card(s, p),
-                            _ => appearance_card(s, p),
+                        .child(if searching {
+                            search_results(s, p)
+                        } else {
+                            match section {
+                                1 => data_card(s, p, dark),
+                                2 => todo_card(s, p),
+                                3 => calendar_card(s, p),
+                                4 => security_card(s, p, dark),
+                                5 => sync_card(s, p, dark),
+                                6 => backup_card(s, p, dark),
+                                7 => shortcut_card(s, p),
+                                8 => template_card(s, p, dark),
+                                9 => conflicts_card(s, p),
+                                10 => notification_card(s, p, dark),
+                                11 => diagnostics_card(s, p),
+                                12 => about_card(s, p),
+                                _ => appearance_card(s, p),
+                            }
                         }),
                 )
                 .scroll_with_bar(p),
         )
 }
 
-fn nav(s: &State, p: &Palette, active: u8) -> El {
+fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
     let item = |key: &'static str, name: &'static str, ic: &'static rune::Icon, idx: u8| {
         let on = active == idx;
         row()
@@ -103,6 +109,19 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
             )
     };
     let _ = s;
+    // 搜索框：有内容才挂清空钮（空态不显示 ×，与 Argus 搜索框一致）。
+    let mut search_input = TextInput::new(&s.settings_query)
+        .placeholder("搜索设置")
+        .leading_icon(&icons::SEARCH)
+        .width(None)
+        .height(32.0);
+    if !s.settings_query.text.trim().is_empty() {
+        search_input = search_input.clear_button();
+    }
+    let search_input = search_input
+        .on_edit(|s: &mut State| &mut s.settings_query)
+        .build(s.kit(dark))
+        .key("settings-search-input");
     col()
         .key("settings-nav")
         .w(NAV_WIDTH)
@@ -118,6 +137,15 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
                 .px(SPACE_LG)
                 .pt(SPACE_MD)
                 .pb(SPACE_LG),
+        )
+        // 设置搜索（Argus `section_search_box`）：输入即跨分区过滤，结果页点开即定位。
+        .child(
+            row()
+                .key("settings-search-row")
+                .w_full()
+                .px(SPACE_SM)
+                .pb(SPACE_MD)
+                .child(el().grow(1.0).min_w(0.0).child(search_input)),
         )
         .child(item("set-appearance", "外观", &icons::SUN, 0))
         .child(item("set-data", "数据", &icons::DATABASE, 1))
@@ -157,6 +185,142 @@ fn nav(s: &State, p: &Palette, active: u8) -> El {
                 .px(SPACE_LG)
                 .py(SPACE_MD),
         )
+}
+
+/// 搜索设置结果页（Argus `section_search` 同口径）：按分区分组列出命中项，
+/// 点一行切到该分区并定位高亮目标行；空结果给清空入口。
+fn search_results(s: &State, p: &Palette) -> El {
+    use crate::ui::settings::{SETTINGS_SECTIONS, search_settings, setting_meta};
+    let query = s.settings_query.text.trim().to_string();
+    let hits = search_settings(&query);
+    let mut out = col().key("settings-search").w_full().gap(SPACE_XL).child(
+        row()
+            .key("settings-search-head")
+            .w_full()
+            .gap(SPACE_MD)
+            .center_y()
+            .child(icon(&icons::SEARCH, ICON_LG).color(p.accent))
+            .child(
+                text(format!("搜索设置「{query}」"))
+                    .font(theme::style(theme::TEXT_18_SEMIBOLD))
+                    .color(p.ink)
+                    .grow(1.0),
+            )
+            .child(
+                text(format!("{} 项匹配", hits.len()))
+                    .font(theme::style(theme::TEXT_SMALL))
+                    .color(p.muted),
+            )
+            .child(action_button(
+                p,
+                "settings-search-clear",
+                "清空",
+                false,
+                |s: &mut State| s.clear_settings_search(),
+            )),
+    );
+    if hits.is_empty() {
+        return out.child(
+            widgets::card(p).w_full().child(
+                col()
+                    .key("settings-search-empty")
+                    .w_full()
+                    .items_center()
+                    .py(SPACE_XXXL)
+                    .gap(SPACE_MD)
+                    .child(icon(&icons::SEARCH, 24.0).color(p.faint))
+                    .child(
+                        text(format!("没有找到与「{query}」匹配的设置"))
+                            .font(theme::style(theme::TEXT_UI))
+                            .color(p.ink),
+                    )
+                    .child(
+                        text("换个关键词，或清空搜索回到当前分区")
+                            .font(theme::style(theme::TEXT_SMALL))
+                            .color(p.muted),
+                    )
+                    .child(action_button(
+                        p,
+                        "settings-search-empty-clear",
+                        "清空搜索",
+                        false,
+                        |s: &mut State| s.clear_settings_search(),
+                    )),
+            ),
+        );
+    }
+    for section_index in 0..SETTINGS_SECTIONS.len() as u8 {
+        let section_hits: Vec<&'static str> = hits
+            .iter()
+            .filter(|(sec, _)| *sec == section_index)
+            .map(|(_, title)| *title)
+            .collect();
+        if section_hits.is_empty() {
+            continue;
+        }
+        let count = section_hits.len();
+        let mut body = col().w_full();
+        for (index, title) in section_hits.into_iter().enumerate() {
+            let (ic, description) = setting_meta(title);
+            let mut hit = row()
+                .key(format!("settings-hit-{section_index}-{title}"))
+                .role("button")
+                .label(title)
+                .focusable(true)
+                .w_full()
+                .h(SETTINGS_ROW_HEIGHT)
+                .px(SPACE_XL)
+                .gap(SPACE_XL)
+                .center_y()
+                .hover(p.hover)
+                .on_press(move |s: &mut State| s.locate_setting(section_index, title))
+                .child(
+                    el().w(ICON_XL)
+                        .center()
+                        .child(icon(ic, ICON_XL).color(p.ink)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text(title.to_string())
+                                .font(theme::style(theme::TEXT_UI))
+                                .color(p.ink)
+                                .truncate(),
+                        )
+                        .child(
+                            text(description.unwrap_or("").to_string())
+                                .font(theme::style(theme::TEXT_SMALL))
+                                .color(p.muted)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    text(SETTINGS_SECTIONS[section_index as usize].to_string())
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                );
+            if index + 1 < count {
+                hit = hit.border_sides([0.0, 0.0, 1.0, 0.0], p.stroke);
+            }
+            body = body.child(hit);
+        }
+        out = out.child(
+            col()
+                .key(format!("settings-search-section-{section_index}"))
+                .w_full()
+                .gap(SPACE_XS)
+                .child(
+                    text(SETTINGS_SECTIONS[section_index as usize].to_string())
+                        .font(theme::style(theme::TEXT_UI_MEDIUM))
+                        .color(p.muted)
+                        .px(SPACE_XS),
+                )
+                .child(widgets::card(p).w_full().child(body)),
+        );
+    }
+    out
 }
 
 fn message_banner(p: &Palette, ok: bool, message: &str) -> El {
@@ -220,8 +384,9 @@ fn appearance_card(s: &State, p: &Palette) -> El {
         "外观",
         "主题与界面密度",
         vec![
-            setting_row(p, "主题", Some(segment)),
+            setting_row(s, p, "主题", Some(segment)),
             setting_row(
+                s,
                 p,
                 "字号",
                 Some(widgets::segmented(
@@ -233,6 +398,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "字重",
                 Some(widgets::segmented(
@@ -244,6 +410,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "侧栏折叠",
                 Some(toggle(
@@ -258,6 +425,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             action_row(
+                s,
                 p,
                 "数据目录",
                 s.data_dir.display().to_string(),
@@ -265,6 +433,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 |s: &mut State| s.open_data_dir(),
             ),
             setting_row(
+                s,
                 p,
                 "开机自启",
                 Some(toggle(
@@ -276,6 +445,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "本地优先",
                 Some(
@@ -427,6 +597,7 @@ fn todo_card(s: &State, p: &Palette) -> El {
         "列表与删除行为",
         vec![
             setting_row(
+                s,
                 p,
                 "隐藏已完成",
                 Some(toggle(
@@ -441,8 +612,9 @@ fn todo_card(s: &State, p: &Palette) -> El {
                     },
                 )),
             ),
-            setting_row(p, "回收站保留", Some(segment)),
+            setting_row(s, p, "回收站保留", Some(segment)),
             setting_row(
+                s,
                 p,
                 "持续提醒间隔",
                 Some(widgets::segmented(
@@ -456,6 +628,7 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "描述预览",
                 Some(toggle(
@@ -471,6 +644,7 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "预览延迟",
                 Some(widgets::segmented(
@@ -486,6 +660,7 @@ fn todo_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "完成规则",
                 Some(
@@ -526,8 +701,9 @@ fn calendar_card(s: &State, p: &Palette) -> El {
         "日历",
         "周起始、周数与节假日",
         vec![
-            setting_row(p, "每周起始", Some(week)),
+            setting_row(s, p, "每周起始", Some(week)),
             setting_row(
+                s,
                 p,
                 "显示周数",
                 Some(toggle(
@@ -542,6 +718,7 @@ fn calendar_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "农历与节假日",
                 Some(toggle(
@@ -556,6 +733,7 @@ fn calendar_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "节假日自动更新",
                 Some(toggle(
@@ -569,6 +747,7 @@ fn calendar_card(s: &State, p: &Palette) -> El {
                 )),
             ),
             action_row(
+                s,
                 p,
                 "上次更新",
                 last_update,
@@ -576,6 +755,7 @@ fn calendar_card(s: &State, p: &Palette) -> El {
                 |s: &mut State| s.refresh_holidays(),
             ),
             action_row(
+                s,
                 p,
                 "预取节假日",
                 "按范围补写（支持进度与取消；2013 至今年+1）",
@@ -747,6 +927,7 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
             "每日摘要与提醒",
             vec![
                 setting_row(
+                    s,
                     p,
                     "每日摘要",
                     Some(toggle(
@@ -761,8 +942,9 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
                         },
                     )),
                 ),
-                setting_row(p, "摘要时间", Some(digest_time)),
+                setting_row(s, p, "摘要时间", Some(digest_time)),
                 setting_row(
+                    s,
                     p,
                     "今日摘要预览",
                     Some(
@@ -779,6 +961,7 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
                     ),
                 ),
                 setting_row(
+                    s,
                     p,
                     "提醒",
                     Some(
@@ -937,8 +1120,9 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         _ => "未设置同步密钥",
     };
     let mut fields = vec![
-        setting_row(p, "同步方式", Some(proto)),
+        setting_row(s, p, "同步方式", Some(proto)),
         setting_row(
+            s,
             p,
             "同步密钥",
             Some(info_text(
@@ -952,8 +1136,14 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 },
             )),
         ),
-        setting_row(p, "密钥方案", Some(info_text(p, version_text.to_string()))),
+        setting_row(
+            s,
+            p,
+            "密钥方案",
+            Some(info_text(p, version_text.to_string())),
+        ),
         text_field_row(
+            s,
             p,
             "同步密码",
             TextInput::new(&s.sync_crypto_password)
@@ -969,6 +1159,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         action_row(
+            s,
             p,
             "同步密钥操作",
             if has_sync {
@@ -980,6 +1171,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.submit_sync_crypto_password(),
         ),
         text_field_row(
+            s,
             p,
             "服务器地址",
             TextInput::new(&s.sync_endpoint)
@@ -989,6 +1181,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "用户名 / Access Key",
             TextInput::new(&s.sync_user)
@@ -998,6 +1191,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "密码 / Secret",
             TextInput::new(&s.sync_password)
@@ -1008,6 +1202,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "会话令牌 / Session Token",
             TextInput::new(&s.sync_session_token)
@@ -1017,6 +1212,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "Bucket",
             TextInput::new(&s.sync_bucket)
@@ -1026,6 +1222,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "Region / 路径",
             TextInput::new(&s.sync_region)
@@ -1035,6 +1232,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "远端目录",
             TextInput::new(&s.sync_path)
@@ -1044,6 +1242,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         setting_row(
+            s,
             p,
             "跳过 TLS 校验",
             Some(toggle(
@@ -1057,6 +1256,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             )),
         ),
         setting_row(
+            s,
             p,
             "定时同步",
             Some(toggle(
@@ -1070,6 +1270,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             )),
         ),
         setting_row(
+            s,
             p,
             "同步间隔",
             Some(widgets::segmented(
@@ -1083,6 +1284,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             )),
         ),
         setting_row(
+            s,
             p,
             "修改后立即同步",
             Some(
@@ -1110,6 +1312,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             ),
         ),
         text_field_row(
+            s,
             p,
             "请求超时（秒）",
             TextInput::new(&s.sync_timeout_input)
@@ -1121,6 +1324,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .key("sync-timeout"),
         ),
         text_field_row(
+            s,
             p,
             "当前同步密码",
             TextInput::new(&s.sync_old_password)
@@ -1131,6 +1335,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         text_field_row(
+            s,
             p,
             "新同步密码",
             TextInput::new(&s.sync_new_password)
@@ -1142,6 +1347,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ),
         action_row(
+            s,
             p,
             "修改同步密码",
             if crypto_version.as_deref() == Some("v2") {
@@ -1153,6 +1359,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.change_sync_password(),
         ),
         action_row_tx(
+            s,
             p,
             "导出同步密钥包",
             "换机 / 忘记云端密码时导出（不含明文密码）",
@@ -1160,6 +1367,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State, tx| s.export_sync_bundle(tx),
         ),
         action_row_tx(
+            s,
             p,
             "导入同步密钥包",
             "从 JSON 密钥包恢复 Data Key",
@@ -1169,6 +1377,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     ];
     if crypto_version.as_deref() == Some("v1") {
         fields.push(action_row(
+            s,
             p,
             "升级到 v2",
             "改用密码确定性派生并全量重加密云端",
@@ -1178,6 +1387,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     }
     if has_sync {
         fields.push(action_row(
+            s,
             p,
             "以本机为准重加密",
             "丢弃云端独有数据，用本机密钥全量覆盖",
@@ -1186,6 +1396,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
         ));
         // 锁定/忘记缓存：Tauri 同步分区同款两动作（锁定保留钥匙串，忘记需重输）。
         fields.push(action_row(
+            s,
             p,
             "锁定同步加密",
             "清除内存 Data Key，保留本机钥匙串缓存",
@@ -1193,6 +1404,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.lock_sync_crypto(),
         ));
         fields.push(action_row(
+            s,
             p,
             "忘记本机同步密码",
             "删除钥匙串缓存，下次同步需重新输入",
@@ -1492,6 +1704,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             match (&s.sync_ledger, &s.sync_ledger_error) {
                 (Some(state), _) => {
                     rows.push(setting_row(
+                        s,
                         p,
                         "上次同步",
                         Some(info_text(
@@ -1500,6 +1713,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         )),
                     ));
                     rows.push(setting_row(
+                        s,
                         p,
                         "推送水位线",
                         Some(info_text(
@@ -1508,6 +1722,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         )),
                     ));
                     rows.push(setting_row(
+                        s,
                         p,
                         "拉取水位线",
                         Some(info_text(
@@ -1516,6 +1731,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         )),
                     ));
                     rows.push(setting_row(
+                        s,
                         p,
                         "远端清单",
                         Some(info_text(
@@ -1528,6 +1744,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                         )),
                     ));
                     rows.push(setting_row(
+                        s,
                         p,
                         "本机设备",
                         Some(info_text(
@@ -1546,6 +1763,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                             .map(|(_, fingerprint)| fingerprint.chars().take(8).collect::<String>())
                             .unwrap_or_default();
                         rows.push(setting_row(
+                            s,
                             p,
                             &format!("桶·{table}"),
                             Some(
@@ -1559,6 +1777,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                     }
                     for (table, buckets) in state.remote_tombstones.iter().take(4) {
                         rows.push(setting_row(
+                            s,
                             p,
                             &format!("墓碑·{table}"),
                             Some(
@@ -1570,17 +1789,20 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
                     }
                 }
                 (None, Some(error)) => rows.push(setting_row(
+                    s,
                     p,
                     "读取失败",
                     Some(info_text(p, error.clone())),
                 )),
                 _ => rows.push(setting_row(
+                    s,
                     p,
                     "读取中",
                     Some(info_text(p, "…".to_string())),
                 )),
             }
             rows.push(action_row(
+                s,
                 p,
                 "刷新账本",
                 "读取 sync_state.json（同步完成后自动刷新）",
@@ -1654,6 +1876,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
         "全量备份、明文导出与恢复",
         vec![
             setting_row(
+                s,
                 p,
                 "同步前自动备份",
                 Some(toggle(
@@ -1665,6 +1888,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "仅保留最新",
                 Some(toggle(
@@ -1676,6 +1900,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "导出不含已删除行",
                 Some(toggle(
@@ -1687,6 +1912,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 )),
             ),
             action_row(
+                s,
                 p,
                 "导出本地备份",
                 "生成 .orfullsync 到数据目录 backups/",
@@ -1694,6 +1920,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State| s.export_backup(false),
             ),
             action_row_tx(
+                s,
                 p,
                 "明文导出 JSON",
                 "原生保存对话框；全部可同步表（墓碑按上方开关）",
@@ -1701,6 +1928,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State, tx| s.export_plaintext(tx, false),
             ),
             action_row_tx(
+                s,
                 p,
                 "明文导出 CSV",
                 "原生保存对话框；导出任务表 CSV",
@@ -1708,6 +1936,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State, tx| s.export_plaintext(tx, true),
             ),
             action_row_tx(
+                s,
                 p,
                 "导出 ICS",
                 "RFC 5545 VTODO，可导入系统日历",
@@ -1715,6 +1944,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State, tx| s.export_ics(tx),
             ),
             action_row_tx(
+                s,
                 p,
                 "导入 CSV / ICS",
                 "预览前 50 行，确认后写入本机库",
@@ -1722,6 +1952,7 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State, tx| s.pick_csv_file(tx),
             ),
             text_field_row(
+                s,
                 p,
                 "恢复备份",
                 TextInput::new(&s.backup_path)
@@ -1910,8 +2141,9 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
         "数据",
         "全量备份包含业务数据与附件清单；自动备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
         vec![
-            setting_row(p, "自动备份", Some(row().gap(SPACE_XS).child(schedule))),
+            setting_row(s, p, "自动备份", Some(row().gap(SPACE_XS).child(schedule))),
             text_field_row(
+                s,
                 p,
                 "备份时刻",
                 TextInput::new(&s.backup_time_input)
@@ -1922,6 +2154,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                     .build(kit),
             ),
             action_row(
+                s,
                 p,
                 "保存时刻",
                 "仅每天/每周/每月/每年档位生效",
@@ -1929,6 +2162,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State| s.save_backup_time(),
             ),
             setting_row(
+                s,
                 p,
                 "仅保留最新一份",
                 Some(toggle(
@@ -1940,6 +2174,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "本地副本",
                 Some(toggle(
@@ -1951,6 +2186,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 )),
             ),
             setting_row(
+                s,
                 p,
                 "云端副本",
                 Some(toggle(
@@ -1961,9 +2197,10 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                     move |s| s.set_backup_pref(2, !prefs.cloud_backup_enabled),
                 )),
             ),
-            setting_row(p, "下次备份", Some(info_text(p, next_text))),
-            setting_row(p, "上次备份", Some(info_text(p, last_text))),
+            setting_row(s, p, "下次备份", Some(info_text(p, next_text))),
+            setting_row(s, p, "上次备份", Some(info_text(p, last_text))),
             action_row(
+                s,
                 p,
                 "立即导出本地备份",
                 "生成 .orfullsync 到数据目录 backups/",
@@ -1971,6 +2208,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State| s.export_backup(false),
             ),
             action_row(
+                s,
                 p,
                 "导出并上传云端",
                 "需要先在同步分区解锁同步密码",
@@ -1978,6 +2216,7 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State| s.export_backup(true),
             ),
             text_field_row(
+                s,
                 p,
                 "从路径恢复",
                 TextInput::new(&s.backup_path)
@@ -2396,6 +2635,7 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
         "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
         vec![
             setting_row(
+                s,
                 p,
                 "筛选",
                 Some(
@@ -2719,6 +2959,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
     }
     column = column
         .child(text_field_row(
+            s,
             p,
             "名称",
             TextInput::new(&editor.name)
@@ -2728,6 +2969,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                 .build(kit),
         ))
         .child(text_field_row(
+            s,
             p,
             "标题",
             TextInput::new(&editor.title)
@@ -2737,6 +2979,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                 .build(kit),
         ))
         .child(text_field_row(
+            s,
             p,
             "备注",
             TextArea::new(&editor.notes)
@@ -2759,6 +3002,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                 .child(priorities),
         )
         .child(text_field_row(
+            s,
             p,
             "截止偏移",
             TextInput::new(&editor.due_offset)
@@ -2768,6 +3012,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
                 .build(kit),
         ))
         .child(text_field_row(
+            s,
             p,
             "子任务",
             TextArea::new(&editor.subtasks)
@@ -2793,7 +3038,7 @@ fn template_editor(p: &Palette, s: &State, kit: &rune_kit::Kit) -> El {
 
 // ── 快捷键 ──────────────────────────────────────────────────────────────────
 
-fn shortcut_card(p: &Palette) -> El {
+fn shortcut_card(s: &State, p: &Palette) -> El {
     let rows = [
         ("命令面板", "Ctrl+P"),
         ("新建任务", "Ctrl+N"),
@@ -2809,7 +3054,7 @@ fn shortcut_card(p: &Palette) -> El {
     ];
     let children: Vec<El> = rows
         .iter()
-        .map(|(name, keys)| setting_row(p, name, Some(widgets::kbd(p, keys))))
+        .map(|(name, keys)| setting_row(s, p, name, Some(widgets::kbd(p, keys))))
         .collect();
     settings_card(p, "快捷键", "键盘操作一览", children)
 }
@@ -2823,6 +3068,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         .and_then(|d| d.diagnostics.as_ref());
     let mut rows = vec![
         setting_row(
+            s,
             p,
             "数据库体积",
             Some(info_text(
@@ -2833,6 +3079,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             )),
         ),
         setting_row(
+            s,
             p,
             "附件缓存",
             Some(info_text(
@@ -2849,6 +3096,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             )),
         ),
         setting_row(
+            s,
             p,
             "墓碑行",
             Some(info_text(
@@ -2864,6 +3112,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         tables.sort_by_key(|row| std::cmp::Reverse(row.rows));
         for table in tables.into_iter().take(8) {
             rows.push(setting_row(
+                s,
                 p,
                 &table.table,
                 Some(info_text(p, table.rows.to_string())),
@@ -2872,6 +3121,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
     }
     // 日志清单（Tauri 诊断同口径）：目录可打开，文件按修改时间倒序、截断 20。
     rows.push(action_row(
+        s,
         p,
         "日志清单",
         if s.log_overview.is_some() {
@@ -2885,6 +3135,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
     if let Some(logs) = &s.log_overview {
         if !logs.readable {
             rows.push(setting_row(
+                s,
                 p,
                 "日志可读性",
                 Some(info_text(
@@ -2895,6 +3146,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         }
         let dir_path = std::path::PathBuf::from(&logs.dir);
         rows.push(action_row(
+            s,
             p,
             "日志目录",
             if logs.dir.is_empty() {
@@ -2911,6 +3163,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         if let Some(latest) = logs.files.first() {
             let path = std::path::Path::new(&logs.dir).join(&latest.name);
             rows.push(action_row(
+                s,
                 p,
                 "最新日志",
                 latest.name.clone(),
@@ -2928,6 +3181,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
                 logic::format_local_datetime(file.modified_ms)
             );
             rows.push(action_row(
+                s,
                 p,
                 &file.name,
                 desc,
@@ -2939,6 +3193,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         }
     }
     rows.push(action_row(
+        s,
         p,
         "数据库维护",
         "附件 GC / 日志 TTL / ANALYZE / VACUUM",
@@ -2972,6 +3227,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "扫描附件账本中无任务引用的本地文件（回收站未彻底删除的仍算使用中）".to_string()
     };
     rows.push(action_row(
+        s,
         p,
         "本地未使用附件",
         unused_hint,
@@ -3015,6 +3271,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "扫描云端清单未引用的附件对象".to_string()
     };
     rows.push(action_row(
+        s,
         p,
         "云端孤儿附件",
         orphan_hint,
@@ -3037,6 +3294,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         },
     ));
     rows.push(action_row(
+        s,
         p,
         "云端孤儿分桶",
         "回收 tables/ 下清单未引用且早于 24h 的数据桶",
@@ -3044,6 +3302,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         |s: &mut State| s.gc_cloud_orphan_chunks(),
     ));
     rows.push(action_row(
+        s,
         p,
         "数据目录",
         s.data_dir.display().to_string(),
@@ -3051,6 +3310,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         |s: &mut State| s.open_data_dir(),
     ));
     rows.push(action_row(
+        s,
         p,
         "诊断日志",
         "logs/orbit.log（env_logger 文件目标）",
@@ -3066,6 +3326,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
     let kit = s.kit(dark);
     let encrypted = s.encrypted;
     let mut rows = vec![setting_row(
+        s,
         p,
         "数据库加密",
         Some(info_text(
@@ -3079,6 +3340,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
     )];
     if encrypted {
         rows.push(text_field_row(
+            s,
             p,
             "当前密码",
             TextInput::new(&s.master_old)
@@ -3089,6 +3351,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ));
         rows.push(text_field_row(
+            s,
             p,
             "新密码",
             TextInput::new(&s.master_new)
@@ -3099,6 +3362,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ));
         rows.push(text_field_row(
+            s,
             p,
             "确认新密码",
             TextInput::new(&s.master_confirm)
@@ -3109,6 +3373,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ));
         rows.push(action_row(
+            s,
             p,
             "修改主密码",
             "数据库密钥不变，仅重新包装",
@@ -3116,6 +3381,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.change_master_password(),
         ));
         rows.push(action_row(
+            s,
             p,
             "清除主密码",
             "数据库迁移为明文，需重启应用",
@@ -3124,6 +3390,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
         ));
     } else {
         rows.push(text_field_row(
+            s,
             p,
             "主密码",
             TextInput::new(&s.master_new)
@@ -3134,6 +3401,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ));
         rows.push(text_field_row(
+            s,
             p,
             "确认主密码",
             TextInput::new(&s.master_confirm)
@@ -3144,6 +3412,7 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
                 .build(kit),
         ));
         rows.push(action_row(
+            s,
             p,
             "启用加密",
             "迁移为 SQLCipher 加密库，完成后需重启",
@@ -3295,6 +3564,7 @@ fn about_card(s: &State, p: &Palette) -> El {
     const TABS: [&str; 4] = ["应用信息", "更新日志", "开源许可", "开源组件"];
     let tab = s.about_tab.min(3);
     let mut rows = vec![setting_row(
+        s,
         p,
         "分区",
         Some(widgets::segmented(
@@ -3309,16 +3579,19 @@ fn about_card(s: &State, p: &Palette) -> El {
     match tab {
         0 => {
             rows.push(setting_row(
+                s,
                 p,
                 "版本",
                 Some(info_text(p, env!("CARGO_PKG_VERSION").to_string())),
             ));
             rows.push(setting_row(
+                s,
                 p,
                 "本地优先",
                 Some(info_text(p, "无账号 · 无遥测 · 端到端加密".to_string())),
             ));
             rows.push(setting_row(
+                s,
                 p,
                 "技术栈",
                 Some(info_text(
@@ -3327,6 +3600,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                 )),
             ));
             rows.push(setting_row(
+                s,
                 p,
                 "数据目录",
                 Some(info_text(p, "与 Tauri / GPUI 壳共用".to_string())),
@@ -3340,6 +3614,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                     _ => format!("v{} · 下载后自动校验签名并安装", update.version),
                 };
                 rows.push(action_row(
+                    s,
                     p,
                     "发现新版本",
                     desc,
@@ -3352,6 +3627,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                 ));
             } else {
                 rows.push(action_row(
+                    s,
                     p,
                     "检查更新",
                     if s.update_checking {
@@ -3364,6 +3640,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                 ));
             }
             rows.push(action_row_tx(
+                s,
                 p,
                 "发布页",
                 "GitHub Releases（手动下载 / 查看全部版本）",
@@ -3385,6 +3662,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                     let back = version.version.clone();
                     let _ = back;
                     rows.push(action_row(
+                        s,
                         p,
                         "版本详情",
                         format!(
@@ -3397,6 +3675,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                         |s: &mut State| s.close_about_version(),
                     ));
                     rows.push(setting_row(
+                        s,
                         p,
                         "摘要",
                         Some(
@@ -3413,6 +3692,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                     ));
                     if version.changes.is_empty() {
                         rows.push(setting_row(
+                            s,
                             p,
                             "变更",
                             Some(info_text(p, "本版本未逐条记录变更。".to_string())),
@@ -3469,6 +3749,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                             format!("{} · {} 项变更", version.summary, version.changes.len());
                         let selected = version.version.clone();
                         rows.push(action_row(
+                            s,
                             p,
                             &format!("{} · {}", version.version, version.date),
                             summary,
@@ -3482,6 +3763,7 @@ fn about_card(s: &State, p: &Palette) -> El {
         2 => {
             for (name, _, license, homepage) in OSS_COMPONENTS {
                 rows.push(setting_row(
+                    s,
                     p,
                     name,
                     Some(
@@ -3496,12 +3778,14 @@ fn about_card(s: &State, p: &Palette) -> El {
         }
         _ => {
             rows.push(setting_row(
+                s,
                 p,
                 "来源",
                 Some(info_text(p, "Rust 直接依赖（桌面壳）".to_string())),
             ));
             for (name, version, license, _) in OSS_COMPONENTS {
                 rows.push(setting_row(
+                    s,
                     p,
                     name,
                     Some(
@@ -3532,95 +3816,65 @@ fn settings_card(p: &Palette, title: &'static str, desc: &'static str, rows: Vec
         col()
             .key("settings-card")
             .w_full()
-            .child(
-                col()
-                    .key("settings-card-head")
-                    .w_full()
-                    .px(SPACE_XL)
-                    .pt(SPACE_XL)
-                    .pb(SPACE_LG)
-                    .gap(SPACE_XS)
-                    .child(
-                        text(title)
-                            .font(theme::style(theme::TEXT_20_SEMIBOLD))
-                            .color(p.ink),
-                    )
-                    .child(
-                        text(desc)
-                            .font(theme::style(theme::TEXT_SMALL))
-                            .color(p.muted),
-                    ),
-            )
+            .child(card_header(p, title, desc))
             .child(body),
     )
 }
 
-fn setting_row(p: &Palette, label: &str, control: Option<El>) -> El {
-    let mut r = row()
+/// 深链定位高亮（Argus `located_colors` 同口径）：1.8 秒内从 12% 强调色
+/// 缓出回卡片色，并给左缘一条 3px 强调色条（行内不叠加描边，避免覆盖分隔线）。
+fn located_row(s: &State, p: &Palette, label: &str, body: El) -> El {
+    let tint = s.settings_located_tint(label);
+    if tint <= 0.0 {
+        return body;
+    }
+    let base = p.card();
+    let fill = theme::mix(base, theme::mix(base, p.accent, 0.12), tint);
+    body.fill(fill)
+        .child(el().absolute(0.0, 0.0).w(3.0).h_full().fill(Color {
+            a: tint,
+            ..p.accent
+        }))
+}
+
+fn setting_row(s: &State, p: &Palette, label: &str, control: Option<El>) -> El {
+    let mut r = row_frame(p, true)
         .key(format!("setting-{label}"))
-        .w_full()
-        .h(44.0)
-        .px(SPACE_XL)
-        .gap(SPACE_XL)
-        .center_y()
-        .child(
-            text(label.to_string())
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.ink)
-                .w(132.0),
-        )
-        .child(el().grow(1.0));
+        .child(label_cell_ex(p, label, s.settings_error_for(label)));
     if let Some(control) = control {
         r = r.child(control);
     }
-    r
+    located_row(s, p, label, r)
 }
 
-fn text_field_row(p: &Palette, label: &str, input: El) -> El {
-    row()
+fn text_field_row(s: &State, p: &Palette, label: &str, input: El) -> El {
+    let body = row_frame(p, true)
         .key(format!("field-{label}"))
-        .w_full()
-        .h(52.0)
-        .px(SPACE_XL)
-        .gap(SPACE_XL)
-        .center_y()
-        .child(
-            text(label.to_string())
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.ink)
-                .w(132.0),
-        )
-        .child(el().grow(1.0).min_w(0.0).center_y().child(input))
+        .child(label_cell_ex(p, label, s.settings_error_for(label)))
+        .child(el().grow(1.0).min_w(0.0).center_y().child(input));
+    located_row(s, p, label, body)
 }
 
 fn action_row(
+    s: &State,
     p: &Palette,
     label: &str,
     desc: impl Into<String>,
     action: &'static str,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    row()
+    let body = row_frame(p, true)
         .key(format!("action-{label}"))
-        .w_full()
-        .min_h(44.0)
-        .px(SPACE_XL)
-        .gap(SPACE_LG)
-        .center_y()
-        .child(
-            text(label.to_string())
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.ink)
-                .w(132.0),
-        )
+        .child(label_cell_ex(p, label, s.settings_error_for(label)))
         .child(
             text(desc.into())
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint)
-                .grow(1.0)
+                .max_w(360.0)
                 .truncate(),
         )
-        .child(action_button(p, "row-action", action, false, on_press))
+        .child(action_button(p, "row-action", action, false, on_press));
+    located_row(s, p, label, body)
 }
 
 fn action_button(
@@ -3634,33 +3888,25 @@ fn action_button(
 }
 
 fn action_row_tx(
+    s: &State,
     p: &Palette,
     label: &str,
     desc: impl Into<String>,
     action: &'static str,
     on_press: impl Fn(&mut State, &mut rune::Tx) + 'static,
 ) -> El {
-    row()
+    let body = row_frame(p, true)
         .key(format!("action-{label}"))
-        .w_full()
-        .min_h(44.0)
-        .px(SPACE_XL)
-        .gap(SPACE_LG)
-        .center_y()
-        .child(
-            text(label.to_string())
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.ink)
-                .w(132.0),
-        )
+        .child(label_cell_ex(p, label, s.settings_error_for(label)))
         .child(
             text(desc.into())
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint)
-                .grow(1.0)
+                .max_w(360.0)
                 .truncate(),
         )
-        .child(action_button_tx(p, "row-action", action, false, on_press))
+        .child(action_button_tx(p, "row-action", action, false, on_press));
+    located_row(s, p, label, body)
 }
 
 fn action_button_tx(

@@ -971,6 +971,12 @@ pub struct State {
     pub unused_attachments: Option<Vec<orbit_core::api::asset_api::UnusedAttachmentView>>,
     pub unused_attachments_busy: bool,
     pub settings_message: Option<(bool, String)>,
+    /// 设置页搜索框（非空时内容列展示跨分区匹配结果；Argus `section_search` 同口径）。
+    pub settings_query: TextEdit,
+    /// 深链定位高亮：`(设置项标题, anim_t 起始秒)`，1.8 秒内从强调色缓出回卡片色。
+    pub settings_located: Option<(String, f64)>,
+    /// 字段级校验错误：`(设置项标题, 错误文案)`。仅当顶部提示仍是同一错误时展示在行内。
+    pub settings_error: Option<(String, String)>,
     /// 关于页更新日志：选中的版本（None = 版本列表；Some = 原地详情）。
     pub about_version: Option<String>,
     /// 明文导出是否排除软删墓碑行（默认 true；设置页开关）。
@@ -1400,6 +1406,9 @@ impl Default for State {
             unused_attachments: None,
             unused_attachments_busy: false,
             settings_message: None,
+            settings_query: TextEdit::new(""),
+            settings_located: None,
+            settings_error: None,
             about_version: None,
             export_exclude_deleted: true,
             digest_time_input: TextEdit::new("09:00"),
@@ -6234,6 +6243,9 @@ impl State {
         self.page = Page::Settings;
         self.settings_section = section.min(12);
         self.settings_message = None;
+        self.settings_query = TextEdit::new("");
+        self.settings_located = None;
+        self.settings_error = None;
         self.load_settings();
         if self.settings_section == 1 {
             self.refresh_cloud_backups();
@@ -6247,6 +6259,70 @@ impl State {
         if self.settings_section == 5 {
             self.load_sync_ledger();
         }
+    }
+
+    /// 深链定位设置项（Argus `locate_setting` 同口径）：切到分区、清空搜索，
+    /// 并让目标行在 1.8 秒内从强调色缓出回卡片色。
+    pub fn locate_setting(&mut self, section: u8, title: &str) {
+        self.open_settings(section);
+        self.settings_located = Some((title.to_string(), self.anim_t));
+    }
+
+    /// 目标行的高亮强度（1 → 0 缓出）；未定位/已过期返回 0。
+    pub fn settings_located_tint(&self, title: &str) -> f32 {
+        let Some((located, at)) = &self.settings_located else {
+            return 0.0;
+        };
+        if located != title {
+            return 0.0;
+        }
+        let elapsed = (self.anim_t - *at) as f32;
+        if elapsed < 0.0 || elapsed >= 1.8 {
+            return 0.0;
+        }
+        let t = (elapsed / 1.8).clamp(0.0, 1.0);
+        // Argus `located_tint`：1 − ease_out(t)，起点满强度、终点归零。
+        (1.0 - t).powi(3)
+    }
+
+    /// 定位高亮播放中续帧；走完 1.8 秒后清空条目。
+    pub fn tick_settings_located(&mut self) -> bool {
+        let Some((_, at)) = &self.settings_located else {
+            return false;
+        };
+        if (self.anim_t - *at) as f32 >= 1.8 {
+            self.settings_located = None;
+            return false;
+        }
+        true
+    }
+
+    /// 行内字段级错误：仅当顶部提示仍是同一错误时返回（提示被成功消息替换即消失）。
+    pub fn settings_error_for(&self, title: &str) -> Option<&str> {
+        let (field, message) = self.settings_error.as_ref()?;
+        if field != title {
+            return None;
+        }
+        match &self.settings_message {
+            Some((false, banner)) if banner == message => Some(message.as_str()),
+            _ => None,
+        }
+    }
+
+    /// 校验失败：同时写顶部提示与字段级错误（Argus `card_error` 同语义）。
+    pub fn set_settings_error(&mut self, field: Option<&str>, message: impl Into<String>) {
+        let message = message.into();
+        if let Some(field) = field {
+            self.settings_error = Some((field.to_string(), message.clone()));
+        } else {
+            self.settings_error = None;
+        }
+        self.settings_message = Some((false, message));
+    }
+
+    /// 清空设置搜索框（结果页「清空搜索」与 Esc 共用）。
+    pub fn clear_settings_search(&mut self) {
+        self.settings_query = TextEdit::new("");
     }
 
     /// 同步账本（`sync_state.json`）：进入同步分区与每次同步结束后重采。
@@ -6404,7 +6480,7 @@ impl State {
         let Some((hour, minute)) =
             orbit_core::full_sync_backup::backup_prefs::BackupPrefs::parse_schedule_time(&raw)
         else {
-            self.settings_message = Some((false, "自动备份时刻格式应为 HH:mm".to_string()));
+            self.set_settings_error(Some("备份时刻"), "自动备份时刻格式应为 HH:mm");
             return;
         };
         let Some(data) = self.settings_data.clone() else {
@@ -6706,7 +6782,7 @@ impl State {
         };
         let endpoint = self.sync_endpoint.text.trim().to_string();
         if endpoint.is_empty() {
-            self.settings_message = Some((false, "请填写服务器地址".to_string()));
+            self.set_settings_error(Some("服务器地址"), "请填写服务器地址");
             return;
         }
         let bucket = self.sync_bucket.text.trim().to_string();
@@ -6767,7 +6843,7 @@ impl State {
     pub fn submit_sync_crypto_password(&mut self) {
         let password = self.sync_crypto_password.text.clone();
         if password.is_empty() {
-            self.settings_message = Some((false, "请填写同步密码".to_string()));
+            self.set_settings_error(Some("同步密码"), "请填写同步密码");
             return;
         }
         let dir = self.data_dir.clone();
@@ -7161,7 +7237,7 @@ impl State {
     pub fn upgrade_sync_v2(&mut self) {
         let password = self.sync_crypto_password.text.clone();
         if password.is_empty() {
-            self.settings_message = Some((false, "请先填写同步密码".to_string()));
+            self.set_settings_error(Some("同步密码"), "请先填写同步密码");
             return;
         }
         let Some(pool) = self.pool.clone() else {
@@ -7190,7 +7266,12 @@ impl State {
         let old = self.sync_old_password.text.clone();
         let new = self.sync_new_password.text.clone();
         if old.is_empty() || new.len() < 6 {
-            self.settings_message = Some((false, "请填写当前密码与至少 6 位的新密码".to_string()));
+            let field = if old.is_empty() {
+                "当前同步密码"
+            } else {
+                "新同步密码"
+            };
+            self.set_settings_error(Some(field), "请填写当前密码与至少 6 位的新密码");
             return;
         }
         let Some(pool) = self.pool.clone() else {
@@ -7256,7 +7337,12 @@ impl State {
     pub fn import_backup(&mut self) {
         let path = self.backup_path.text.trim().to_string();
         if path.is_empty() {
-            self.settings_message = Some((false, "请填写备份文件路径".to_string()));
+            let field = if self.settings_section == 6 {
+                "恢复备份"
+            } else {
+                "从路径恢复"
+            };
+            self.set_settings_error(Some(field), "请填写备份文件路径");
             return;
         }
         let label = std::path::Path::new(&path)
@@ -7345,7 +7431,7 @@ impl State {
     pub fn apply_digest_time_input(&mut self) {
         let raw = self.digest_time_input.text.trim().to_string();
         let Some((hour, minute)) = orbit_core::api::digest_api::parse_hhmm(&raw) else {
-            self.settings_message = Some((false, "时间格式应为 HH:mm".to_string()));
+            self.set_settings_error(Some("摘要时间"), "时间格式应为 HH:mm");
             return;
         };
         let enabled = self
@@ -8114,11 +8200,11 @@ impl State {
         let password = self.master_new.text.clone();
         let confirm = self.master_confirm.text.clone();
         if password.len() < 8 {
-            self.settings_message = Some((false, "主密码至少 8 位".to_string()));
+            self.set_settings_error(Some("主密码"), "主密码至少 8 位");
             return;
         }
         if password != confirm {
-            self.settings_message = Some((false, "两次输入的主密码不一致".to_string()));
+            self.set_settings_error(Some("确认主密码"), "两次输入的主密码不一致");
             return;
         }
         let Some(pool) = self.pool.clone() else {
@@ -8141,7 +8227,7 @@ impl State {
         let new = self.master_new.text.clone();
         let confirm = self.master_confirm.text.clone();
         if new.len() < 8 || new != confirm {
-            self.settings_message = Some((false, "新密码至少 8 位且两次输入一致".to_string()));
+            self.set_settings_error(Some("新密码"), "新密码至少 8 位且两次输入一致");
             return;
         }
         let dir = self.data_dir.clone();
@@ -9372,7 +9458,7 @@ impl State {
             }
             Err(error) => {
                 self.autostart = false;
-                self.settings_message = Some((false, format!("开机自启设置失败：{error}")));
+                self.set_settings_error(Some("开机自启"), format!("开机自启设置失败：{error}"));
             }
         }
     }
@@ -10836,6 +10922,10 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             s.close_attachment_preview();
             true
         }
+        Key::Escape if s.page == Page::Settings && !s.settings_query.text.is_empty() => {
+            s.clear_settings_search();
+            true
+        }
         Key::Escape if s.detail_open => {
             s.close_detail();
             true
@@ -11030,6 +11120,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     s.anim_t = t;
     // 图标 hover 动效：播放在跑时续帧，播完自动停（静止后零开销）。
     if s.tick_icon_motions() {
+        tx.request_poll();
+        changed = true;
+    }
+    // 设置定位高亮：1.8 秒缓出期间续帧，走完自动停。
+    if s.tick_settings_located() {
         tx.request_poll();
         changed = true;
     }

@@ -4,5 +4,6 @@
 //! `widgets`（按钮/行/胶囊/卡片）、`shell`（标题栏/侧栏/状态栏）。
 
 pub mod icons;
+pub mod settings;
 pub mod tokens;
 pub mod widgets;

@@ -275,6 +275,9 @@ pub const TEXT_TINY: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(15.
 pub const TEXT_MICRO: TextStyle = TextStyle::new(FONT_CAPTION, WEIGHT_NORMAL).lh(14.0);
 pub const TEXT_TITLE: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
 pub const TEXT_20_SEMIBOLD: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(28.0);
+
+/// 设置分区卡标题（Argus/GPUI `SECTION_TITLE_SIZE` = 18；tokens 无 18 档）。
+pub const TEXT_18_SEMIBOLD: TextStyle = TextStyle::new(18.0, WEIGHT_SEMIBOLD).lh(25.2);
 /// 对话框标题（Argus `.dialog-title`：20px / 500 / 行高 1.4）。
 pub const TEXT_20_MEDIUM: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_MEDIUM).lh(28.0);
 pub const TEXT_MD_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(19.6);

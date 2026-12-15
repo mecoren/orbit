@@ -5,7 +5,7 @@
  * 口径：
  * - 几何真值 = Tauri/Argus 基线（docs/04 + `apps/desktop-gpui/scripts/check-geometry.mjs`
  *   的 expected）；GPUI 与 Rune 必须逐项相等。
- * - 只锁壳层稳定常量（标题栏/页签/状态栏/侧栏/详情/行高/分组头/表头），
+ * - 只锁壳层稳定常量（标题栏/页签/状态栏/侧栏/详情/行高/分组头/表头/设置行/设置标题），
  *   不锁页面内部像素；按钮级差异由截图目检负责。
  * - `ui-entry-parity.mjs` 负责“入口存在”，本脚本负责“入口尺寸”，两者互补。
  *
@@ -28,13 +28,15 @@ const EXPECTED = {
   row: 30,
   group_header: 30,
   table_header: 34,
+  settings_row: 68,
+  settings_title: 18,
 };
 
 /** 从 Rust 源码提取 `pub const NAME: f32 = <number|别名>;` 并解析别名。 */
 function rustConsts(source) {
   const raw = new Map();
   for (const match of source.matchAll(
-    /pub const (\w+): f32 = ([\d.]+|\w+);/g,
+    /pub(?:\(crate\))? const (\w+): f32 = ([\d.]+|\w+);/g,
   )) {
     raw.set(match[1], match[2]);
   }
@@ -63,6 +65,8 @@ function geometryScriptExpected(source) {
 const gpuiTheme = rustConsts(read("apps/desktop-gpui/src/theme.rs"));
 const gpuiTokens = rustConsts(read("apps/desktop-gpui/src/ui/tokens.rs"));
 const runeTokens = rustConsts(read("apps/desktop-rune/src/ui/tokens.rs"));
+const gpuiSettings = rustConsts(read("apps/desktop-gpui/src/ui/settings.rs"));
+const runeSettings = rustConsts(read("apps/desktop-rune/src/ui/settings.rs"));
 const scriptExpected = geometryScriptExpected(
   read("apps/desktop-gpui/scripts/check-geometry.mjs"),
 );
@@ -76,6 +80,8 @@ const gpui = {
   row: gpuiTokens.get("ROW_HEIGHT"),
   group_header: gpuiTokens.get("GROUP_HEADER_HEIGHT"),
   table_header: gpuiTokens.get("TABLE_HEADER_HEIGHT"),
+  settings_row: gpuiSettings.get("ROW_HEIGHT"),
+  settings_title: gpuiSettings.get("SECTION_TITLE_SIZE"),
 };
 
 const rune = {
@@ -87,15 +93,28 @@ const rune = {
   row: runeTokens.get("ROW_HEIGHT"),
   group_header: runeTokens.get("GROUP_HEADER_HEIGHT"),
   table_header: runeTokens.get("TABLE_HEADER_HEIGHT"),
+  settings_row: runeSettings.get("ROW_HEIGHT"),
+  settings_title: runeSettings.get("SECTION_TITLE_SIZE"),
 };
 
 const problems = [];
 const names = Object.keys(EXPECTED);
+// GPUI 壳层几何脚本只覆盖壳层 8 项；设置行/标题两项由本脚本直接对 GPUI/Rune 源码常量。
+const SHELL_BASELINE = [
+  "titlebar",
+  "tabs",
+  "status",
+  "nav",
+  "details",
+  "row",
+  "group_header",
+  "table_header",
+];
 
 if (!scriptExpected) {
   problems.push("check-geometry.mjs 未解析到 expected 基线");
 } else {
-  for (const name of names) {
+  for (const name of SHELL_BASELINE) {
     if (scriptExpected[name] !== EXPECTED[name]) {
       problems.push(
         `基线漂移：${name} 脚本=${scriptExpected[name]} 本表=${EXPECTED[name]}`,

@@ -1498,8 +1498,8 @@ fn titlebar(
                             {
                                 s.run_sync_now();
                             } else {
-                                s.page = Page::Settings;
-                                s.settings_section = 5;
+                                // 深链进同步分区并定位「服务器地址」设置行。
+                                s.locate_setting(5, "服务器地址");
                             }
                         },
                     )

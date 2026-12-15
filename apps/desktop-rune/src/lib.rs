@@ -498,6 +498,123 @@ mod tests {
         }
     }
 
+    /// 设置搜索（Argus `section_search` 口径）：跨分区命中 → 点开定位分区并高亮行。
+    #[test]
+    fn settings_search_locates_and_highlights_row() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Settings;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-settings-search-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("settings-search-input").is_some(), "导航搜索框常驻");
+        assert!(rt.find("setting-主题").is_some(), "默认分区设置行");
+
+        rt.update(|s, _| s.settings_query = rune::TextEdit::new("同步密码"));
+        rt.frame(0.0);
+        assert!(rt.find("settings-page").is_some());
+        assert!(rt.find("settings-search").is_some(), "搜索框有词时出结果页");
+        assert!(rt.find("settings-hit-5-同步密码").is_some(), "同步分区命中");
+        assert!(
+            rt.find("field-同步密码").is_none(),
+            "结果页不应同时渲染分区表单"
+        );
+
+        // 空结果页：给清空入口。
+        rt.update(|s, _| s.settings_query = rune::TextEdit::new("绝对不存在的关键词"));
+        rt.frame(0.0);
+        assert!(rt.find("settings-search-empty").is_some());
+        rt.update(|s, _| s.clear_settings_search());
+        rt.frame(0.0);
+        assert!(rt.find("settings-search").is_none());
+
+        // 点搜索结果：切分区、清搜索、开始 1.8 秒定位高亮。
+        rt.update(|s, _| {
+            s.anim_t = 10.0;
+            s.locate_setting(5, "同步密码");
+        });
+        rt.frame(10.0);
+        assert_eq!(rt.state.page, crate::state::Page::Settings);
+        assert_eq!(rt.state.settings_section, 5);
+        assert!(rt.state.settings_query.text.is_empty());
+        assert!(rt.find("field-同步密码").is_some());
+        assert!(rt.find("settings-search").is_none());
+        // 以帧后的实际 anim_t 重新起一次定位，验证 1.8 秒缓出曲线。
+        rt.update(|s, _| s.locate_setting(5, "同步密码"));
+        assert!(
+            (rt.state.settings_located_tint("同步密码") - 1.0).abs() < 0.001,
+            "定位起始满强度"
+        );
+        assert_eq!(rt.state.settings_located_tint("服务器地址"), 0.0);
+        assert!(rt.state.tick_settings_located(), "1.8 秒内续帧");
+        let start = rt.state.anim_t;
+        rt.state.anim_t = start + 0.9;
+        let mid = rt.state.settings_located_tint("同步密码");
+        assert!(mid > 0.0 && mid < 1.0, "缓出中段：{mid}");
+        rt.state.anim_t = start + 2.0;
+        assert_eq!(rt.state.settings_located_tint("同步密码"), 0.0);
+        assert!(!rt.state.tick_settings_located());
+        assert!(rt.state.settings_located.is_none(), "走完自动清空");
+    }
+
+    /// 字段级错误：顶部提示与错误同源，落在对应设置行；被成功消息替换即隐藏。
+    #[test]
+    fn settings_validation_error_renders_on_field_row() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.settings_data = Some(crate::service::SettingsData::default());
+        state.page = crate::state::Page::Settings;
+        state.settings_section = 5;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-settings-error-{}", std::process::id()));
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.update(|s, _| s.set_settings_error(Some("服务器地址"), "请填写服务器地址"));
+        rt.frame(0.0);
+        assert!(rt.find("settings-message").is_some());
+        assert!(rt.find("field-服务器地址").is_some());
+        assert_eq!(
+            rt.state.settings_error_for("服务器地址"),
+            Some("请填写服务器地址")
+        );
+        assert_eq!(rt.state.settings_error_for("同步密码"), None);
+
+        // 成功消息替换顶部提示后字段错误自动隐藏（不需要逐处清状态）。
+        rt.update(|s, _| s.settings_message = Some((true, "同步配置已保存".to_string())));
+        assert_eq!(rt.state.settings_error_for("服务器地址"), None);
+        // 重新进入分区清空错误与搜索。
+        rt.update(|s, _| {
+            s.settings_query = rune::TextEdit::new("密码");
+            s.open_settings(5);
+        });
+        assert!(rt.state.settings_error.is_none());
+        assert!(rt.state.settings_query.text.is_empty());
+        assert!(rt.state.settings_message.is_none());
+
+        // 备份路径错误按分区落到对应行（数据分区「从路径恢复」/ 备份分区「恢复备份」）。
+        rt.update(|s, _| {
+            s.settings_section = 1;
+            s.import_backup();
+        });
+        assert_eq!(
+            rt.state.settings_error_for("从路径恢复"),
+            Some("请填写备份文件路径")
+        );
+        assert_eq!(rt.state.settings_error_for("恢复备份"), None);
+        rt.update(|s, _| {
+            s.settings_section = 6;
+            s.import_backup();
+        });
+        assert_eq!(
+            rt.state.settings_error_for("恢复备份"),
+            Some("请填写备份文件路径")
+        );
+        assert_eq!(rt.state.settings_error_for("从路径恢复"), None);
+    }
+
     /// 保存筛选器应用 + 标签/筛选器弹层渲染（R3-1/R3-2）。
     #[test]
     fn saved_filter_applies_and_editor_dialogs_render() {
