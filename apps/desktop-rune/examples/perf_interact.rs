@@ -40,6 +40,19 @@ fn main() {
     }
 
     let mut report = Vec::<Scenario>::new();
+    // 首屏自检：boot 未就绪时后面的按 key 注入会 panic，把状态打出来定位数据目录问题。
+    let keys: Vec<String> = st
+        .runtime()
+        .elements()
+        .iter()
+        .filter_map(|element| element.key.clone())
+        .filter(|key| key.contains("view-") || key.contains("boot") || key.contains("unlock"))
+        .collect();
+    eprintln!(
+        "perf_interact: boot={:?} rows={} keys={keys:?}",
+        std::mem::discriminant(&st.state().boot),
+        st.state().rows.len(),
+    );
     measure(&mut st, "idle", 30, None, &mut report);
     measure(
         &mut st,
@@ -55,6 +68,20 @@ fn main() {
         Some(Input::Tap("view-list".into())),
         &mut report,
     );
+    // 打开详情放在滚动之前：滚动后首行会移出可见区，click 会因 clipped 拒绝。
+    let task = st.state().rows.iter().find_map(|row| match row {
+        orbit_rune::logic::ListRow::Task(index) => Some(st.state().task_refs[*index].id),
+        _ => None,
+    });
+    if let Some(id) = task {
+        let key = format!("task-{id}");
+        measure(&mut st, "open-task", 40, Some(Input::Tap(key)), &mut report);
+        // 关闭详情再滚动：否则滚轮会落到详情面板的滚动区。
+        st.runtime_mut().click("detail-close");
+        for _ in 0..20 {
+            st.step_frame().expect("close detail frame");
+        }
+    }
     measure(
         &mut st,
         "scroll-list",
@@ -67,14 +94,6 @@ fn main() {
         }),
         &mut report,
     );
-    let task = st.state().rows.iter().find_map(|row| match row {
-        orbit_rune::logic::ListRow::Task(index) => Some(st.state().task_refs[*index].id),
-        _ => None,
-    });
-    if let Some(id) = task {
-        let key = format!("task-{id}");
-        measure(&mut st, "open-task", 40, Some(Input::Tap(key)), &mut report);
-    }
 
     let json = serde_json::json!({
         "schema": 1,

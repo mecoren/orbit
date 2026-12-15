@@ -62,8 +62,93 @@ const measured = rune.measured ?? {};
 const thresholds = rune.thresholds ?? {};
 const errors = [];
 
+// 交互场景门禁（`apps/desktop-rune/examples/perf_interact.rs` 产出）：
+// HeadlessStepper 虚拟时钟下的 tap/scroll 帧 update p95，防「点击卡顿」被首屏
+// 读数掩盖。真机探针不是 CI 步骤，这里与启动/内存同口径只校验落盘读数。
+const INTERACTION_REQUIRED = [
+  "idleUpdateP95Ms",
+  "tapBoardUpdateP95Ms",
+  "tapListUpdateP95Ms",
+  "scrollUpdateP95Ms",
+  "openTaskUpdateP95Ms",
+];
+const INTERACTION_HARD_LIMITS = {
+  idleUpdateP95Ms: 16.7,
+  tapBoardUpdateP95Ms: 50,
+  tapListUpdateP95Ms: 50,
+  scrollUpdateP95Ms: 50,
+  openTaskUpdateP95Ms: 50,
+};
+const INTERACTION_KEYS = {
+  idle: "idleUpdateP95Ms",
+  "tap-board": "tapBoardUpdateP95Ms",
+  "tap-list": "tapListUpdateP95Ms",
+  "scroll-list": "scrollUpdateP95Ms",
+  "open-task": "openTaskUpdateP95Ms",
+};
+
+const recordIndex = process.argv.indexOf("--record-interaction");
+if (recordIndex >= 0) {
+  const file = process.argv[recordIndex + 1];
+  if (!file) {
+    console.error("::error::--record-interaction 需要 perf_interact JSON 路径");
+    process.exit(1);
+  }
+  const payload = JSON.parse(fs.readFileSync(path.resolve(ROOT, file), "utf8"));
+  const interactionMeasured = {};
+  for (const scenario of payload.scenarios ?? []) {
+    const key = INTERACTION_KEYS[scenario.name];
+    if (key && Number.isFinite(scenario.update_p95)) {
+      interactionMeasured[key] = Math.round(scenario.update_p95 * 1000) / 1000;
+    }
+  }
+  rune.interaction = {
+    measuredAt: new Date().toISOString().slice(0, 10),
+    measured: interactionMeasured,
+    thresholds: rune.interaction?.thresholds ?? {
+      idleUpdateP95Ms: 8,
+      tapBoardUpdateP95Ms: 33,
+      tapListUpdateP95Ms: 33,
+      scrollUpdateP95Ms: 33,
+      openTaskUpdateP95Ms: 33,
+    },
+    $measuredSource: `apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 ${payload.size?.join("x") ?? "?"} @ ${payload.fps ?? "?"}fps；update_ms p95，不含 GPU present）`,
+  };
+  fs.writeFileSync(BASELINES, JSON.stringify(baseline, null, 2) + "\n");
+  console.log(`RUNE_INTERACTION_RECORDED ${JSON.stringify(interactionMeasured)}`);
+  process.exit(0);
+}
+
 if (!rune.measuredAt) errors.push("rune.measuredAt 为空：无法判断基线采样日期");
 if (!rune.$measuredSource) errors.push("rune.$measuredSource 为空：必须写明数据来源");
+
+const interaction = rune.interaction;
+if (!interaction || typeof interaction !== "object") {
+  errors.push("rune.interaction 段缺失：交互场景门禁没有基线");
+} else {
+  if (!interaction.measuredAt) errors.push("rune.interaction.measuredAt 为空");
+  if (!interaction.$measuredSource) errors.push("rune.interaction.$measuredSource 为空");
+  const interactionMeasured = interaction.measured ?? {};
+  const interactionThresholds = interaction.thresholds ?? {};
+  for (const key of INTERACTION_REQUIRED) {
+    if (typeof interactionMeasured[key] !== "number" || !Number.isFinite(interactionMeasured[key])) {
+      errors.push(`interaction.measured.${key} 缺失或非数值`);
+    }
+  }
+  for (const [key, limit] of Object.entries(interactionThresholds)) {
+    if (typeof limit !== "number" || !Number.isFinite(limit)) continue;
+    const cap = INTERACTION_HARD_LIMITS[key];
+    if (typeof cap === "number" && limit > cap) {
+      errors.push(`interaction.thresholds.${key}=${limit} 超过硬上界 ${cap}`);
+    }
+    const value = interactionMeasured[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      errors.push(`interaction.thresholds.${key} 有阈值但 measured 缺读数`);
+    } else if (value > limit) {
+      errors.push(`interaction.measured.${key}=${value} 超过阈值 ${limit}`);
+    }
+  }
+}
 
 for (const key of REQUIRED) {
   if (typeof measured[key] !== "number" || !Number.isFinite(measured[key])) {
@@ -96,11 +181,16 @@ for (const [label, keys] of [
 
 const fmt = (key, unit = "") =>
   typeof measured[key] === "number" ? `${measured[key]}${unit}` : "—";
+const interactionMeasured = rune.interaction?.measured ?? {};
+const interactionSummary = INTERACTION_REQUIRED.map((key) => {
+  const short = key.replace("UpdateP95Ms", "");
+  return `${short} ${typeof interactionMeasured[key] === "number" ? Math.round(interactionMeasured[key] * 10) / 10 : "—"}ms`;
+}).join(" · ");
 const summary =
   `20k ${fmt("startupMs_20k", "ms")}/${fmt("wsMB_20k", "MB")} · ` +
   `50k ${fmt("startupMs_50k", "ms")}/${fmt("wsMB_50k", "MB")} · ` +
   `idle ${fmt("idleCpuS5s", "s/5s")} · idle50k ${fmt("idleCpuS5s_50k", "s/5s")} · ` +
-  `exe ${fmt("exeMB", "MB")}/installer ${fmt("installerMB", "MB")}`;
+  `exe ${fmt("exeMB", "MB")}/installer ${fmt("installerMB", "MB")} · 交互 ${interactionSummary}`;
 
 if (errors.length > 0) {
   for (const error of errors) console.error(`::error::${error}`);
@@ -108,4 +198,4 @@ if (errors.length > 0) {
   process.exit(GATE ? 1 : 0);
 }
 
-console.log(`RUNE_GATE_OK（${REQUIRED.length} 项）${summary}`);
+console.log(`RUNE_GATE_OK（${REQUIRED.length + INTERACTION_REQUIRED.length} 项）${summary}`);
