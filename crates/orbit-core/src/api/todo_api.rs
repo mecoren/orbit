@@ -115,6 +115,7 @@ pub async fn list_task_relations(
     )
     .bind(task_id)
     .bind(task_id)
+    // bounded-by-data: 单任务双向关联（个位数；与详情内联查询同域）
     .fetch_all(pool)
     .await?;
     Ok(rows)

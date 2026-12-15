@@ -14,6 +14,12 @@ default = []
 # release 下启用 Rune 的 --snap/--tree/--script 无头工具（性能/截图用）。
 tooling = ["rune/tooling"]
 
+# 交互帧探针依赖 HeadlessStepper（rune/tooling）：普通 check/clippy 不编译它，
+# 探针用 `--features tooling --example perf_interact` 构建。
+[[example]]
+name = "perf_interact"
+required-features = ["tooling"]
+
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ae4d6ab25fc0e73576005435a2f52af0942fe314" }

@@ -4,7 +4,8 @@
 口径与 GPUI `scripts/ab-probe.ps1` 对齐：
 - 启动 → 主窗可见：外部 perf_counter + EnumWindows 按 PID 轮询（20ms）；
 - 窗口出现后 6s 采 WorkingSet / PrivateUsage；
-- 首帧后 12s 起测 5s 空闲 CPU（稳态口径）；
+- 首帧后 25s 起测 5s 空闲 CPU（稳态口径；15s 启动轻维护已结束，
+  避免 WAL/附件 GC 落进采样窗——R20 起校准，旧基线 12s 已作废）；
 - 单进程（Rune 无 WebView 子进程树）。
 
 为什么用 Python 而不是 PowerShell：本机 PowerShell `Start-Process` 在
@@ -199,7 +200,7 @@ def main() -> int:
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--settle-ms", type=int, default=6000)
-    parser.add_argument("--idle-settle-ms", type=int, default=12000)
+    parser.add_argument("--idle-settle-ms", type=int, default=25000)
     parser.add_argument("--timeout-ms", type=int, default=20000)
     parser.add_argument("--opaque", action="store_true", help="用不透明窗口（截屏/自动化；可见桌面空闲读数不作为门禁口径）")
     parser.add_argument("--out", default="target/tmp/perf-rune.json")
