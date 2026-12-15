@@ -86,7 +86,13 @@ APK/AAB/MSI + `SHA256SUMS`；任一环节失败不会产出 Release。
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.4 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+**CMP 1.13.0 + Miuix 0.9.4 + SaltUI 3.1.0 + Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.8.1 + compileSdk 37.1**。
+
+> **JDK 25**：SaltUI 3.1.0 的桌面产物编译为 Java 25 字节码（class 69），
+> `desktopTest`、`desktopApp:*` 与 CI 必须用 JDK 25；Android 单编仍可运行在 21。
+> SaltUI 使用 ART 内部 API（AndroidHiddenApiBypass），`androidApp` 已关闭
+> `dependenciesInfo` 上报以满足 Google Play 上架要求。
+
 AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 
 | 模块 | 插件 | 职责 |

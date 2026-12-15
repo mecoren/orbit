@@ -1,6 +1,6 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
-用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.4** 复刻 Orbit Flutter 移动端的原生多平台实现。
+用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.4 + SaltUI 3.1.0** 复刻 Orbit Flutter 移动端的原生多平台实现。
 业务口径、版式、色彩 token 与 `apps/mobile`（Flutter）逐值对齐；数据层暂时为 Kotlin 本地仓库
 （JSON 持久化），FRB/Rust 核心桥接见 `docs/PARITY.md` 的差距表。
 
@@ -10,8 +10,10 @@
 | --- | --- | --- |
 | Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
-| Miuix UI | **0.9.4** | 最新稳定版（0.9.5 仅 RC），唯一 UI 组件来源 |
+| Miuix UI | **0.9.4** | 最新稳定版（0.9.5 仅 RC），HyperOS 组件主体 |
+| SaltUI | **3.1.0** | 最新稳定版，择优融合（开关形变/主题桥；`OrbitSaltTheme`） |
 | Gradle / AGP | 9.8.1 / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
+| JDK | **25** | SaltUI 桌面产物为 class 69（Java 25），单测/打包/CI 统一 25 |
 | Ktor | 3.6.2 | WebDAV 同步 / 节假日更新 |
 | cryptography-kotlin | 0.6.0 | AES-256-GCM + PBKDF2（JDK/Apple provider） |
 | kotlinx-datetime | 0.8.0 | 本地日界日期运算 |
@@ -65,6 +67,8 @@ apps/mobile-cmp/
 ```
 
 本机若 `%TEMP%` 对 Gradle 子进程不可写，把 `TEMP/TMP` 指向仓库内目录后重跑。
+**JDK 25**：SaltUI 3.1.0 桌面产物为 Java 25 字节码，`desktopTest` / `desktopApp:*` 必须用
+JDK 25 启动 Gradle（Android 单编可用 21，但 CI 统一 25）。
 
 ## 已实现功能
 
@@ -114,7 +118,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 
 | 项 | 证据 |
 | --- | --- |
-| 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3） |
+| 桌面编译 | `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（CMP 1.13 / Kotlin 2.5.0 / AGP 9.5.3；JDK 25） |
+| SaltUI 融合 | `io.github.moriafly:salt-ui:3.1.0`：`OrbitSaltTheme` 把色板/间距/圆角/字阶映射进 `SaltTheme`（仅包 SaltUI 子树）；9 处布尔开关改 SaltUI `Switcher`（圆环形变）；截图 `05a/05b` 复核 |
 | 单测 | `:composeApp:desktopTest` **210/210 通过 ×2**（第十二轮新增：删除墓碑 4 / 摘要正文 3 / 搜索·排序 3；前序覆盖日期/NLP/筛选/统计/仓库/加密/导入导出/合并/冲突/S3/自动备份/日历/农历/节假日/WebDAV/通知历史/附件/容量/周回顾/排程/解锁门） |
 | 第十轮功能 | 项目树折叠/横滑改层级（`ProjectTreeTest`）、年视图横向翻年/干支生肖、时间轴车道/项目色、模板编辑/备注/子任务、日历横滑翻月/长按新建/圆点改期、图片拍照与待挂图管理、同步调度/超时/TLS/断开、自动备份云镜像、节假日按年补更、回收站滑动恢复/彻底删除 |
 | 规划今天 | 时间轴建议 + 未排入原因 + 超载警示；勾选应用写 `startDate + startTime + myDayDate`（不改 `dueDate`），撤销回写 prev 快照；作息钳制与持久化有仓库用例，弹层选档/应用链路有 `PlanDaySheetTest` |
@@ -127,8 +132,8 @@ node scripts/parity-check.mjs          # 功能面静态对标
 | 弹层 | `OrbitSheet` 承载 Miuix `OverlayBottomSheet`（根 `Miuix Scaffold` 提供宿主）：原生遮罩/folme 弹簧/拖拽下滑/返回键；离屏截图 `01a-quick-add-sheet` 验证拖拽柄与 16dp 横向留白（ADR 0016） |
 | 跨端契约 | `fixtures/cross-shell/` + `TaskBridgeMapperTest`；ADR 0014 明确 Kotlin 仓库与 Rust 核心边界 |
 | 桌面真实会话 | Windows 真实会话启动并截图（今天页，`docs/screenshots/cmp/desktop-session-2026-12-14.png`，本机 gitignore），不再只依赖离屏渲染 |
-| Android | `assembleDebug` **17,826,907 B** / `assembleRelease` **3,504,495 B**（Kotlin 2.5.0 + AndroidX 最新稳定，R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
-| 桌面 | `:desktopApp:createDistributable` 成功（app 目录 120MB）；`:desktopApp:packageMsi` 产出 **Orbit CMP-0.1.4.msi**（jpackage + WiX 3.11，`chcp 65001`；与 Tauri 桌面壳同名会互相覆盖，故独立命名） |
+| Android | `assembleDebug` **25,626,008 B** / `assembleRelease` **3,775,101 B**（SaltUI 加入后 release 仅 +221,410 B；R8/lintVital 通过）；Pixel_9_Pro_XL 模拟器历史 Release **PSS 38.5MB**、冷启动 2.1–3.9s（软件 GPU） |
+| 桌面 | `:desktopApp:createDistributable` 成功（app 目录 **139MB**，runtime JDK 25）；`:desktopApp:packageMsi` 产出 **Orbit CMP-0.1.4.msi 79,987,874 B**（jpackage + WiX 3.11，WiX 需解压到 `$GRADLE_USER_HOME/compose-jb/wix311` 或设 `WIX_PATH`；与 Tauri 桌面壳同名会互相覆盖，故独立命名） |
 | UI 验收 | 离屏 **21 张**（今天/清单/日历四档/统计/设置/外观/备份/云同步 S3/详情/看板/表格/分诊/快速添加 + 编辑操作/诊断/存储清理/更新日志/版本明细）+ Android 模拟器：今天/更多/快速添加面板截图 |
 | 交互链路 | 右滑完成、快速添加 NLP、看板/表格切换、日历四档切换、分诊空态、附件预览开关、重复编辑器、分诊撤销均自动化/模拟器断言 |
 | 同步 | WebDAV + S3 假服务双向合并（远端密文断言、SigV4 scope 断言）；AWS 官方向量签名校验；同步口令只存校验器（`SyncCryptoTest`） |

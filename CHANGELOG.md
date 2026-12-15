@@ -25,6 +25,20 @@
 
 ## [Unreleased]
 
+### CMP 移动端接入 SaltUI 3.1.0（2026-12-15）
+
+- **依赖**：`apps/mobile-cmp` 引入 `io.github.moriafly:salt-ui:3.1.0`（与 Miuix 并列为
+  仅有的两套 UI 库，版本目录单点）；SaltUI 桌面产物为 Java 25 字节码，桌面单测/打包与
+  CI（mobile-cmp 两条流水线）统一升 JDK 25。
+- **主题桥**：新增 `OrbitSaltTheme`，把 Orbit 色板/间距/圆角/字阶映射进 `SaltTheme`
+  （`SaltColors`/`SaltDimens`/`SaltShapes`/`SaltTextStyles`）；只包 SaltUI 组件子树，
+  不覆盖 Miuix 全局字色字号。
+- **组件融合**：新增 `OrbitSwitch` 走 SaltUI `Switcher`（未选中圆环 → 选中竖条形变 +
+  folme 回弹），设置/同步/备份 9 处布尔开关零业务改动替换；弹层/卡片/Toast 经逐项评估
+  保留 Miuix 或自绘（Flutter 版式与既有交互验收优先），取舍登记 `docs/PARITY.md`。
+- **发版硬化**：`androidApp` 关闭 `dependenciesInfo` 上报（SaltUI 使用 ART 内部 API，
+  Google Play 上架要求）；`parity-check.mjs` 新增 SaltUI 依赖/主题桥/上报开关三条门禁。
+
 ### 三壳对比计划执行：Rune 100k/钥匙串与 GPUI 内存基线（2026-12-15）
 
 - **Rune 跨平台钥匙串**：`keyring` 从仅 `windows-native` 改为按平台启用

@@ -71,16 +71,20 @@ if (existsSync(flutterNav)) {
   }
 }
 
-// 4. UI 依赖唯一性：只允许 Compose + Miuix（禁止 Material3/shadcn/其他组件库）
+// 4. UI 依赖唯一性：只允许 Compose + Miuix + SaltUI（禁止 Material3/shadcn/其他组件库）
 const gradle = read('composeApp/build.gradle.kts');
 const androidGradle = read('androidApp/build.gradle.kts');
 const desktopGradle = read('desktopApp/build.gradle.kts');
 const catalog = read('gradle/libs.versions.toml');
 const forbidden = ['compose.material3', 'org.jetbrains.compose.material3', 'shadcn', 'flutter'];
 for (const f of forbidden) {
-  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix');
+  check(`无禁用 UI 依赖：${f}`, !gradle.includes(f) && !catalog.includes(f), '只允许 Compose + Miuix + SaltUI');
 }
 check('Miuix 依赖存在', catalog.includes('top.yukonga.miuix.kmp'));
+check('SaltUI 依赖存在', catalog.includes('io.github.moriafly:salt-ui') && gradle.includes('libs.salt.ui'));
+check('SaltUI 主题桥存在', read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt').includes('SaltTheme'));
+// SaltUI 使用 ART 内部 API：Google Play 要求关闭依赖元数据上报。
+check('Google Play 依赖上报关闭', androidGradle.includes('includeInApk = false') && androidGradle.includes('includeInBundle = false'));
 check('KMP 库使用 AGP 9 android DSL', gradle.includes('    android {') && !gradle.includes('com.android.application'));
 check('Android 应用壳独立', existsSync(join(appRoot, 'androidApp/build.gradle.kts')));
 check('桌面壳独立', existsSync(join(appRoot, 'desktopApp/build.gradle.kts')));

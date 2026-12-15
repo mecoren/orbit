@@ -129,7 +129,18 @@
 | 模板套用（P2） | ✅ | 改为预填快速添加表单（标题/备注/项目/优先级/标签/子任务/截止偏移），不再直接落库 |
 | 逾期顺延（P2） | ✅ | 落 18:00；18 点后顺延到明天 18:00（原只改日期会原地留在逾期桶） |
 
-## 二、差距与平台边界（第十二轮复核 2026-12-15）
+## 一之四、第十三轮：SaltUI 融合（2026-12-15）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖与版本 | ✅ | `io.github.moriafly:salt-ui:3.1.0`（最新稳定，仅 Miuix/SaltUI 两套 UI 库）；桌面产物为 Java 25 字节码，桌面单测/打包与 CI 统一 JDK 25 |
+| 主题桥 | ✅ | `OrbitSaltTheme`：Orbit 色板/间距/圆角/字阶 → `SaltColors`/`SaltDimens`/`SaltShapes`/`SaltTextStyles`；只包 SaltUI 子树，不覆盖 Miuix 全局字色字号 |
+| 组件融合 | ✅ | `OrbitSwitch` 走 SaltUI `Switcher`（未选中圆环 → 选中竖条形变，folme 回弹）；设置/同步/备份 9 处布尔开关零业务改动替换 |
+| 组件取舍 | ✅ | 弹层保留 Miuix `OverlayBottomSheet`（Flutter 版式 + 已验收的遮罩/拖拽/返回键；SaltUI Sheet 需重做单槽 Overlay 退场，收益不足）；卡片/Toast 保留自绘（Flutter 1px 描边与顶部轻提示位置是硬规格，库内组件无等价物）；后续新增组件按「撑得起 SaltUI 外观才引入」逐件评估 |
+| 发版硬化 | ✅ | `androidApp` 关闭 `dependenciesInfo` 上报（SaltUI 使用 ART 内部 API，Google Play 上架要求）；parity-check 新增 SaltUI 依赖/主题桥/上报开关三条门禁 |
+| 验证 | ✅ | `desktopTest 210/210`（JDK 25）；`assembleDebug` 成功；`05a-backup-auto`/`05b-sync-s3` 截图复核开关形态 |
+
+## 二、差距与平台边界（第十三轮复核 2026-12-15）
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
@@ -158,7 +169,8 @@
 | 诊断细节（关闭） | ✅ | 进程 PSS/JVM 堆峰值（进入页与刷新采样）+ 七档场景标签 + 软删墓碑计数；JSON 体积口径显式标注 |
 | 启动器图标角标（关闭） | ✅ Android | `BadgePlatform` 广播原生/MIUI/EMUI；口径=今日截止含逾期的未完成数（排除归档项目）；桌面/iOS 无等价能力（空实现） |
 | 同步/下载进度（关闭） | ✅ | 同步阶段回调（连接/下载/合并/上传）+ 进度条 + 取消（协程取消 Ktor 请求）；APK 下载进度条 + 取消（分块边界检查 + 关连接删半成品） |
-| Miuix 原语 | 🟡 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / SnackbarHost 仍为自绘同风格件（视觉与 Flutter 规格一致；迁移需逐张截图回归，登记后续） |
+| Miuix 原语 | ✅ 口径收口 | `PullToRefresh` 已接列表/统计；Card / SmallTitle / Toast 保留自绘属**有意口径**而非缺件：1px 描边卡、12sp 分组标题、顶部轻提示均为 Flutter 硬规格，库内组件无等价物（Miuix Card 无描边、Snackbar 贴底） |
+| SaltUI 融合面 | ✅ | 开关 + 主题桥已落地；Sheet/Menu/Item 逐项评估后保留 Miuix（Flutter 版式与既有交互验收优先），新增组件按需再引入（详见 §一之四） |
 | ktlint / detekt | 🟡 | 仍以 `style-check.mjs` + `OrbitA11yTest` 替代（离线无插件缓存） |
 
 ## 三、交互与数据
@@ -192,10 +204,11 @@
 
 ```bash
 cd apps/mobile-cmp
+# 桌面任务需 JDK 25（SaltUI 3.1.0 桌面产物为 class 69）
 ./gradlew :composeApp:desktopTest        # 210/210（连跑两遍）
-./gradlew :androidApp:assembleDebug      # Debug APK 17.3MB（17,309,761 B，含小组件/磁贴）
-./gradlew :androidApp:assembleRelease    # Release APK 3.55MB（3,553,691 B，未签名；签名走发版密钥）
-./gradlew :desktopApp:packageMsi         # MSI 65.4MB（chcp 65001 + WiX 3.11；本机用 .tools/wix）
+./gradlew :androidApp:assembleDebug      # Debug APK 25.6MB（25,626,008 B，含 SaltUI/Haze）
+./gradlew :androidApp:assembleRelease    # Release APK 3.78MB（3,775,101 B，未签名；签名走发版密钥）
+./gradlew :desktopApp:packageMsi         # MSI 79,987,874 B（chcp 65001 + WiX 3.11；插件认 $GRADLE_USER_HOME/compose-jb/wix311）
 node scripts/sync-version.mjs --check    # VERSION_SYNC_OK 0.1.4 (10)
 node scripts/version-monotonic.mjs      # VERSION_MONOTONIC_OK（对照上一 tag 严格递增）
 node scripts/parity-check.mjs            # PARITY_OK
@@ -207,17 +220,21 @@ node scripts/release-log-check.mjs        # RELEASE_LOG_OK（CHANGELOG + core �
 
 | 门禁 | 命令 / 位置 | 触发时机 | 判据 |
 | --- | --- | --- | --- |
-| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性/版本/新功能（规划今天·作息）逐项 `PASS` |
+| 功能面对标 | `node scripts/parity-check.mjs`（CI `mobile-cmp.yml`） | 每次改动 + CI | 页面/入口/模型/UI 依赖唯一性（Miuix+SaltUI）/SaltUI 主题桥/Google Play 上报关闭/版本/新功能逐项 `PASS` |
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`；白/黑为允许清单 |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest` | 每次改动 + CI | 全绿（本轮 210/210，连跑两遍） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest`（JDK 25） | 每次改动 + CI | 全绿（本轮 210/210，连跑两遍） |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` | 每次发版 | 构建成功且体积不异常 |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate` | 发布前（有设备时） | 首帧/PSS/jank 不劣于基线 |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
-> 结论：第十二轮按 Flutter/core 参照**清零第十一轮登记的残余 P2**——删除墓碑（四表软删
+> 结论：第十三轮接入 SaltUI 3.1.0（主题桥 + 开关融合 + JDK 25 发版口径），
+> 并把 Miuix 自绘 Card/SmallTitle/Toast 从「未完成」改判为「Flutter 硬规格差异」；
+> 余下为平台边界与商店账号动作。
+>
+> 第十二轮按 Flutter/core 参照**清零第十一轮登记的残余 P2**——删除墓碑（四表软删
 > + LWW + 90 天回收）、每日摘要任意时分与计数正文、进度只读派生语义、开始时间排序与
 > 截止含时刻、搜索每类 20 条（对齐 core 默认 limit）、热力图滚动年窗口/月份标签/点选信息、
 > 诊断峰值与场景标签、启动器角标（Android）、同步与 APK 下载进度/取消；列表/统计接入
