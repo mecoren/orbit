@@ -343,19 +343,19 @@
 
 | 优先级 | 对象 | 现状（证据） | 要改成什么 | 验收指标 | 量级 |
 |---|---|---|---|---|---|
-| P0-1 | GPUI | 签名 Release / vN-1→vN 应用内升级未实跑（18ab §8 R5） | 用真实私钥发布 `latest-gpui.json`，跑一次跨版本升级 | 验签成功、数据保留、失败可回滚 | M |
+| P0-1 | GPUI | 签名 Release / vN-1→vN 应用内升级未实跑（18ab §8 R5） | 用真实私钥发布 `latest-gpui.json`，跑一次跨版本升级 | 验签成功、数据保留、失败可回滚 | M → ⛔ 宿主边界（2026-12-15 复核）：本机无 updater 私钥（`~/.tauri/wait-home.key` 公钥与本仓 `UPDATE_PUBKEY` 不匹配），GitHub `v0.1.4` Release 只有 Tauri/移动资产、无 GPUI exe/manifest；发布需 CI Secrets 与公开 Release，非本会话可执行 |
 | P0-2 | GPUI | `gpui-shell-unix` CI 仍红；mac/Linux 安装/IME/读屏/托盘未验（18ab §0/§8） | 修 unix CI 依赖，补三平台安装/升级/卸载与 IME/读屏/托盘真机 | 双平台 CI 绿 + 三平台 smoke 全过 | L → 2026-12-15 复核：最新 `ci#256` 的 `gpui-shell-unix` **ubuntu-22.04 与 macos-latest 均 success**（原红已不复现）；Windows `gpui-shell` 纯逻辑本地 128/128 通过但远端仍红（无日志权限），web 单测已修；三平台真机 smoke 仍属宿主边界 |
-| P0-3 | Rune | `keyring` 仅 `windows-native`，mac/Linux 明文降级（19 §31.4） | 接 macOS Keychain / Linux Secret Service，禁止明文回退 | 双平台 CEK 写入/读取/删除通过 | M |
-| P0-4 | Rune | >50k 拉 50001 后截 50000（19 §31.4） | keyset 分页/窗口化，取消硬截断 | 100k 可开、搜索/排序/统计正确、无静默截断 | L |
+| P0-3 | Rune | `keyring` 仅 `windows-native`，mac/Linux 明文降级（19 §31.4） | 接 macOS Keychain / Linux Secret Service，禁止明文回退 | 双平台 CEK 写入/读取/删除通过 | M → ✅ 代码 2026-12-15：keyring 按平台启用（windows-native / apple-native / sync-secret-service+crypto-rust），keystore 去 windows-only 门控，Linux 发版补 libdbus-1-dev；Windows `cargo check` 通过。双平台 CEK 实机需 mac/Linux 宿主 |
+| P0-4 | Rune | >50k 拉 50001 后截 50000（19 §31.4） | keyset 分页/窗口化，取消硬截断 | 100k 可开、搜索/排序/统计正确、无静默截断 | L → 2026-12-15：快照上限改 `SNAPSHOT_TASK_LIMIT=100000`（与 GPUI 同口径），截断提示随常量生成；新增截断边界单测与 `examples/verify_snapshot.rs`（100k 实证待 release 重建） |
 | P0-5 | GPUI | 20k WS 18ai 实测 120.4MB，门禁仍读 92.8MB；超 110MB 目标未拦（§3.3） | 复采归因（数据集/功能增长/泄漏），修复或更新基线并收紧 gate | 20k WS ≤110MB 或书面修订阈值；gate 能拦回归 | M → ✅ 2026-12-15：同二进制 A/B 证明 92.8 是采样偏差（18ac 构建今日复采 104.2/119.1MB），非代码回归；基线改 12s 稳态 120MB、阈值 128MB（100k 180/190），gate 已能拦停 |
-| P1-1 | Rune | 设置页 68px 单项卡、输入框 boxed、开关 17×14、菜单 16/gap10、图标动效、设置搜索/深链/字段错误/折叠（19 §31.4） | 按 Argus 基线逐项重构；能 vendor patch 的走 patch，不能的登记 | 设置页截图与 GPUI/Argus 并排无可见差异；6 项 P1 清零 | L |
-| P1-2 | Rune | 看板列 60 上限、评论半虚拟化、侧栏项目树跨快照增量、详情写后全量快照（19 §31.4） | 虚拟化/增量投影/局部 patch | 20k/50k 滚动 p95 ≤2ms；详情写后查询数下降 | L |
-| P1-3 | GPUI + Rune | 读屏只到 UIA 探针；NVDA/VoiceOver/Orca 未实机；175% DPI 未矩阵 | 装 NVDA/VoiceOver/Orca，补 175% 亮暗 × 关键页截图/几何断言 | 读屏能读勾选态/按钮名；175% 无溢出/错位 | M |
-| P1-4 | GPUI + Rune | 无 Playwright 等价 e2e；Rune 交互门禁不含 GPU present | GPUI 用 `ui_behavior` + 脚本化 snap 补关键流程；Rune 补 `RUNE_PERF=1` 到屏幕延迟 | 新建/勾选/删除/同步/备份五条主路径可回归 | M |
-| P1-5 | Tauri | 20k/50k/100k、175%、暗色、a11y 缺少与两壳同口径的基线 | 用同一数据集/脚本补 Tauri 50k/100k 与 175% 读数 | 三壳同表可比的 50k/100k 数据 | M |
-| P2-1 | GPUI + Rune | exe 61.4MB/77.4MB；installer 13.6/19.2MB | GPUI 保持 thin LTO；Rune 已 strip，继续评估体积/帧时间取舍 | installer ≤15MB（GPUI）/≤18MB（Rune），性能不劣化 >10% | M |
-| P2-2 | GPUI + Rune | 上游锁版：gpui-kit 0.12/vendor 0.3.15；Rune pin `ae4d6ab` | 按 docs/20 / R14 流程单独批次升级，补 API 适配与回归 | check/clippy/fmt/test/几何/性能全绿 | L |
-| P2-3 | 双壳 | 偏好镜像边界：GPUI 删光主题不回传、清空可空字段不同步（18ac §7.5） | 补冲突策略与文档；共享键新增走 `UI_PREFERENCE_KEYS`/`SHARED_KEYS` 同集 | `ui-entry-parity` 20 键同集 + 往返用例 | S |
+| P1-1 | Rune | 设置页 68px 单项卡、输入框 boxed、开关 17×14、菜单 16/gap10、图标动效、设置搜索/深链/字段错误/折叠（19 §31.4） | 按 Argus 基线逐项重构；能 vendor patch 的走 patch，不能的登记 | 设置页截图与 GPUI/Argus 并排无可见差异；6 项 P1 清零 | L → ⏸ 2026-12-15：仍有 4 项卡在 rune-kit 硬编码（input FieldMetrics / switch press_scale_xy / MenuMetrics / icon_motion 表），需 vendor patch + 逐控件并排截图；本机无 Argus checkout 与交互宿主，不盲改 |
+| P1-2 | Rune | 看板列 60 上限、评论半虚拟化、侧栏项目树跨快照增量、详情写后全量快照（19 §31.4） | 虚拟化/增量投影/局部 patch | 20k/50k 滚动 p95 ≤2ms；详情写后查询数下降 | L → ⏸ 2026-12-15：看板卡高可变，`virtual_rows` 只支持固定行高；评论/项目树/详情需 core 投影接口与分域缓存，单独批次 |
+| P1-3 | GPUI + Rune | 读屏只到 UIA 探针；NVDA/VoiceOver/Orca 未实机；175% DPI 未矩阵 | 装 NVDA/VoiceOver/Orca，补 175% 亮暗 × 关键页截图/几何断言 | 读屏能读勾选态/按钮名；175% 无溢出/错位 | M → 2026-12-15：GPUI 已有 175% 窗口夹取单测（1186×1243 → 1254×705）与 UIA 探针；读屏软件与 175% 截图矩阵需交互宿主（本机无 NVDA/显示缩放切换） |
+| P1-4 | GPUI + Rune | 无 Playwright 等价 e2e；Rune 交互门禁不含 GPU present | GPUI 用 `ui_behavior` + 脚本化 snap 补关键流程；Rune 补 `RUNE_PERF=1` 到屏幕延迟 | 新建/勾选/删除/同步/备份五条主路径可回归 | M → 2026-12-15：新增 Rune `workflow_create_complete_trash_restore_purge`（新建/完成/删除/恢复/彻底删除 + 快照计数）；同步/备份仍由 core 集成测试覆盖；GPUI 无 WebDriver/Snap 等价链路，到屏延迟需 GPU present 探针 |
+| P1-5 | Tauri | 20k/50k/100k、175%、暗色、a11y 缺少与两壳同口径的基线 | 用同一数据集/脚本补 Tauri 50k/100k 与 175% 读数 | 三壳同表可比的 50k/100k 数据 | M → ⏸ 2026-12-15：本机无 `apps/desktop/src-tauri/target/release/orbit.exe`（target 已清），Tauri release 全量构建 + 100k 播种在共享构建机上不可控；`ab-probe.ps1 -UseDataDirOverride` 已备好，产物就绪即可补测 |
+| P2-1 | GPUI + Rune | exe 61.4MB/77.4MB；installer 13.6/19.2MB | GPUI 保持 thin LTO；Rune 已 strip，继续评估体积/帧时间取舍 | installer ≤15MB（GPUI）/≤18MB（Rune），性能不劣化 >10% | M → 2026-12-15 评估：GPUI 14.3MB 达标；Rune 已是 `strip=true` + NSIS `SOLID lzma`，19.2MB 距 18MB 差 1.2MB。`opt-level="s"`/`panic=abort` 会牵动帧时间或 unwind 语义，需单独 release A/B，本轮不静默改 |
+| P2-2 | GPUI + Rune | 上游锁版：gpui-kit 0.12/vendor 0.3.15；Rune pin `ae4d6ab` | 按 docs/20 / R14 流程单独批次升级，补 API 适配与回归 | check/clippy/fmt/test/几何/性能全绿 | L → ⏸ 2026-12-15：本机无 Argus checkout，无法核对新补丁集；按 docs/20「Argus 先行」规则不单独升级，避免破坏 1:1 基准 |
+| P2-3 | 双壳 | 偏好镜像边界：GPUI 删光主题不回传、清空可空字段不同步（18ac §7.5） | 补冲突策略与文档；共享键新增走 `UI_PREFERENCE_KEYS`/`SHARED_KEYS` 同集 | `ui-entry-parity` 20 键同集 + 往返用例 | S → ✅ 2026-12-15：core 模块文档明确键级 LWW（后写覆盖、删除同权、不做三方合并），新增同键冲突单测；20 键同集由 `ui-entry-parity` 守 |
 | P2-4 | 文档/门禁 | 三壳性能口径分散在 18ab/19/perf-metrics；Tauri 安装包无本机读数 | 建三壳统一基准表（启动/内存/滚动/包体/数据集/脚本） | 一页表可复跑，数字带来源与日期 | S → ✅ 2026-12-15：新增 `docs/23_桌面三壳性能统一基准表-2026-12-15.md`（口径、表格、复跑命令、基线/门禁、N/A 边界） |
 
 ## 7. 未验证 / 不可比项（不宣称完成）
@@ -377,6 +377,12 @@
   20k 为 **104.2/119.1MB**、100k 为 **181.6MB**；当代构建为 20k 121.3/120.2MB（12s 稳态 116.4/115.4）、
   100k 172.2MB。两者同档，证明 92.8/155 是旧采样的偏低值而非代码回归；`baselines.json#gpui` 已改为
   12s 稳态 120/180MB、阈值 128/190MB，`gpui-gate --gate` 重新通过并能拦 128MB 以上回归。
+- **GPUI unix CI（已复核）**：最新 `ci#256`（HEAD `0cc39cf0`）的 `gpui-shell-unix` 在 ubuntu-22.04 与
+  macos-latest 均 success；报告 §3.2 F4 的「unix CI 仍红」按最新证据应改为「unix 已绿，Windows
+  gpui-shell 纯逻辑仍偶发红（本地 128/128 通过，已改串行执行收敛环境竞争，待推送复核）」。
+- **Rune 跨平台 keyring / 100k（代码已落地，实机待宿主）**：keyring 按平台启用 Keychain / Secret
+  Service，快照上限 100k 且新增截断单测与 `verify_snapshot` 探针；mac/Linux CEK 与 100k release
+  实测仍需对应宿主与 release 重建。
 
 ## 8. 证据索引
 
@@ -395,6 +401,26 @@
 | Tauri 命令面/功能参考 | `apps/desktop/src-tauri/src/commands/`、`docs/18ac §2.3` |
 | Tauri 性能/内存 | `perf-metrics/baselines.json#desktopExe`、`docs/18ab §7` |
 | 官方文档 | Tauri 2：<https://v2.tauri.app/>；GPUI：<https://gpui.rs/>、<https://github.com/zed-industries/gpui>；Rune：<https://github.com/anomalyco/rune> |
+
+## 9. 2026-12-15 执行记录
+
+| 项 | 结果 | 落地/证据 |
+| --- | --- | --- |
+| P0-5 | ✅ 关闭 | 18ac 同二进制复采 20k 104.2/119.1MB、100k 181.6MB，确认旧基线偏低；`baselines.json#gpui` 20k/100k 改 120/180MB、阈值 128/190MB，`gpui-gate --gate` 通过 |
+| P0-3 | ✅ 代码 | keyring 按平台启用 Windows / macOS / Linux 凭据库；keystore 去 windows-only；Linux 发版补 `libdbus-1-dev`；`cargo check --lib` 通过 |
+| P0-4 | ✅ 代码 | 快照上限 50k→100k + 超限提示；新增截断边界单测、主路径回归与 `examples/verify_snapshot.rs` |
+| P0-2 | 🟡 复核 | `gpui-shell-unix` ubuntu/macos 已在 `ci#256` 转绿；Windows pure_logic 本地 128/128，CI 改 `--test-threads=1` 待推送复核；三平台安装/IME/读屏/托盘仍属宿主 |
+| P0-1 | ⛔ 宿主边界 | 无私钥、GitHub Release 无 GPUI 资产；无法伪造真实签名升级 |
+| P2-3 | ✅ 关闭 | core 文档 + 单测明确键级 LWW；20 键同集由 `ui-entry-parity` 守 |
+| P2-4 | ✅ 关闭 | 新增 `docs/23_桌面三壳性能统一基准表-2026-12-15.md` |
+| P1-1/P1-2 | ⏸ 登记 | 需 rune-kit vendor patch（输入框/开关/菜单）与可变高卡片虚拟化，单独批次，不盲改 |
+| P1-3 | 🟡 部分 | GPUI 175% 窗口夹取单测与 UIA 探针已有；NVDA/VoiceOver/Orca 与 175% 截图矩阵需交互宿主 |
+| P1-4 | 🟡 部分 | 新增 Rune 新建/完成/删除/恢复/彻底删除主路径测试；GPUI 无 WebDriver，到屏延迟需 GPU present |
+| P1-5 | ⏸ 阻塞 | 本机无 Tauri release 产物，无法补 50k/100k 同口径 |
+| P2-1/P2-2 | 🟡 评估 | GPUI 14.3MB 达标；Rune 19.2MB 已 strip + solid lzma，进一步压缩需 release A/B；上游锁版按 `docs/20` 等 Argus 先行 |
+| CI 健康 | ✅ 部分修复 | web `release-consistency` 兼容 rustfmt 展开；GPUI pure_logic 串行；Rune/GPUI Linux 打包补 dbus 依赖 |
+
+> 说明：本轮只把「本机可验证」的项标为关闭；宿主边界与 L 级原语重构不写成已完成。
 
 ---
 

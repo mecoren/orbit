@@ -2240,6 +2240,11 @@ rune-gate / bump:check 全 0；正式（无 tooling）release 可出帧 + NSIS �
 
 ### 31.4 R20 登记未做（不静默）
 
+> 2026-12-15 更新：**>50k 静默截断**与**非 Windows CEK 明文降级**已关闭——快照上限提升到
+> `SNAPSHOT_TASK_LIMIT=100000`（超限才提示），keyring 按平台启用 Keychain / Secret Service
+> （Linux 发版补 `libdbus-1-dev`）。以下 P1-1/P1-2 长尾（设置页重构、vendor patch、
+> 看板/评论虚拟化、详情局部 patch）仍按原登记保留。
+
 - **设置页 68 单项卡 + 图标/描述/右置控件**（Argus `cards.rs:169-262`）：需 16 张分区卡
   与 120 处行调用补图标/描述、复杂面板保留卡内 body，属信息密度重构（L），本轮不静默改布局。
 - **输入框 boxed 面**（Argus `widgets.rs:833-884`：control_face 底 + control_edge +
@@ -2258,12 +2263,15 @@ rune-gate / bump:check 全 0；正式（无 tooling）release 可出帧 + NSIS �
 - **看板列虚拟化（60 上限仍在）/ 评论完整虚拟化（先做正文借用）/ 侧栏项目树跨快照增量 /
   详情写局部 patch（当前写后仍全量快照约 16 查询）**：M/L，需分域缓存与 core 投影接口，
   登记下一批。
-- **>50k keyset 分页**：L（当前 50001 拉取后截 50000 并提示），需分页/窗口化架构单独立项。
+- **>50k keyset 分页**：~~L（当前 50001 拉取后截 50000 并提示）~~ ✅ 2026-12-15：快照上限提升到
+  `SNAPSHOT_TASK_LIMIT=100000`（与 GPUI 同口径，超限才提示），新增截断边界单测与
+  `examples/verify_snapshot.rs`；>100k 仍走提示，真正的 keyset 分页留待下一批。
 - **本地未使用附件勾选删除 UI**：core API 已有，桌面缺清单/勾选（M）。
 - **交互「到屏幕」延迟**：本门禁量 HeadlessStepper 的 update/layout/paint（无 GPU present）；
   真 input→present 需 `RUNE_PERF=1` + OTLP 收集器（L）。
-- **非 Windows CEK**：Rune 的 keyring 依赖仅 `windows-native`，macOS/Linux 暂明文降级
-  （Tauri 走各平台凭据库）；随跨平台发版批次再补。
+- **非 Windows CEK**：~~Rune 的 keyring 依赖仅 `windows-native`，macOS/Linux 暂明文降级~~ ✅
+  2026-12-15：keyring 按平台启用 `apple-native` / `sync-secret-service`（crypto-rust），
+  keystore 去掉 windows-only 门控，Linux 发版补 `libdbus-1-dev`。
 
 
 ### 31.5 R20 终验证据
