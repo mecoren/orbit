@@ -4,6 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -133,41 +134,57 @@ object OrbitTheme {
 @Composable
 fun OrbitSaltTheme(content: @Composable () -> Unit) {
     val colors = LocalOrbitColors.current
-    val saltColors = SaltColors(
-        highlight = colors.accent,
-        text = colors.titleText,
-        subText = colors.secondaryText,
-        background = colors.background,
-        subBackground = colors.surface,
-        popup = colors.surfaceElevated,
-        stroke = colors.divider,
-        onHighlight = colors.onAccent,
-        success = colors.success,
-        warning = colors.warning,
-        error = colors.destructive,
-    )
-    SaltTheme(
-        configs = SaltConfigs.default(isDarkTheme = LocalOrbitDark.current),
-        dynamicColors = SaltDynamicColors(light = saltColors, dark = saltColors),
-        textStyles = SaltTextStyles(
+    val dark = LocalOrbitDark.current
+    // SaltTheme 的入参全部按引用比较：缓存实例，避免每次重组重建色板/字阶
+    // 触发 SaltUI 子树全量重组（开关在设置页可同时出现多个）。
+    val saltColors = remember(colors) {
+        SaltColors(
+            highlight = colors.accent,
+            text = colors.titleText,
+            subText = colors.secondaryText,
+            background = colors.background,
+            subBackground = colors.surface,
+            popup = colors.surfaceElevated,
+            stroke = colors.divider,
+            onHighlight = colors.onAccent,
+            success = colors.success,
+            warning = colors.warning,
+            error = colors.destructive,
+        )
+    }
+    val configs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
+    val dynamicColors = remember(saltColors) { SaltDynamicColors(light = saltColors, dark = saltColors) }
+    val textStyles = remember {
+        SaltTextStyles(
             main = TextStyle(fontSize = 14.sp),
             sub = TextStyle(fontSize = 12.sp),
             paragraph = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
             largeTitle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-        ),
-        dimens = SaltDimens(
+        )
+    }
+    val dimens = remember {
+        SaltDimens(
             item = OrbitDimens.listItemHeight,
             itemIcon = OrbitDimens.iconSizeMd,
             corner = OrbitShapes.radiusMedium.dp,
             dialogCorner = OrbitShapes.radiusXl.dp,
             padding = OrbitDimens.space16,
             subPadding = OrbitDimens.space8,
-        ),
-        shapes = SaltShapes(
+        )
+    }
+    val shapes = remember {
+        SaltShapes(
             small = OrbitShapes.small,
             medium = OrbitShapes.medium,
             large = OrbitShapes.xl,
-        ),
+        )
+    }
+    SaltTheme(
+        configs = configs,
+        dynamicColors = dynamicColors,
+        textStyles = textStyles,
+        dimens = dimens,
+        shapes = shapes,
         content = content,
     )
 }
