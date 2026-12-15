@@ -48,6 +48,19 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
+## 功能面（R23，2026-12-16）
+
+- **首屏快照描述对齐**：`load_snapshot_with_limit` 改走
+  `list_todo_tasks_with_description`（与 GPUI 同口径）——列表行内「有描述」图标、标题
+  或描述关键词过滤（大小写不敏感）、详情描述初值重新成立；`TaskRef` 增
+  `description_lower`（装载时一次折叠小写）。`rune-parity.mjs` 白名单补
+  `list_todo_tasks` / `list_todo_tasks_with_description` 两条覆盖口径。
+- **侧栏项目树跨快照复用**：缓存键从 `snapshot_gen` 换成输入指纹（项目集顺序/id/标题/
+  颜色/父级 + 每项目未完成计数 + 折叠集 + 归档槽）；仅任务字段变化的快照直接复用旧树，
+  计数/改名/折叠变化才重建（`#[cfg(test)] project_tree_builds()` 观察点）。
+- **验证**：`cargo test --lib` **149 passed ×2**；clippy 0、fmt 0、五门禁 0；
+  截图 `r23-list-descriptions.png`（每 4 条一个的描述图标 ≡ 出现在标题右侧元信息位）。
+
 ## 功能面（R22，2026-12-16）
 
 - **看板列虚拟化**：取消每列 60 张硬上限（`MAX_CARDS` 与「还有 N 条」出口），列内改

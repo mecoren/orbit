@@ -99,6 +99,25 @@
   macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
   19.2MB→≤18MB 的进一步压缩。
 
+### Rune R23：首屏快照描述对齐与侧栏项目树跨快照复用（2026-12-16）
+
+- **快照描述对齐（功能修复）**：`load_snapshot_with_limit` 从 `list_todo_tasks` 改为
+  `list_todo_tasks_with_description`（与 GPUI `service.rs:363` 同口径）——此前列表通道
+  按 Tauri IPC 体积裁剪 `description`，Rune 首屏快照恒为 None，导致 `has_description`
+  恒 false（行内描述图标不显示）、列表关键词只匹配标题、`open_detail`/`save_detail`
+  描述初值为空。
+- **描述关键词**：`TaskRef` 增 `description_lower: Option<Arc<str>>`（装载时一次折叠
+  小写，空/纯空白为 None）；`build_rows` 关键词过滤改为标题或描述命中（大小写不敏感）。
+- **侧栏项目树跨快照复用**：`project_tree_cached` 去掉 `snapshot_gen` 键，改按输入指纹
+  （归档槽 + 折叠集 + 项目顺序/id/标题/颜色/父级 + 每项目未完成计数）命中复用旧树与
+  拖拽 id 表；仅任务字段变化的快照不再重建两级 HashMap 或克隆标题/颜色。
+- **门禁**：`rune-parity.mjs` 白名单补 `business_api::list_todo_tasks`（Tauri 分页
+  裁剪描述）与 `business_api::list_todo_tasks_with_description`（Rune 快照带描述）；
+  `cargo test --lib` **149 passed ×2**（+3：描述关键词、快照描述、项目树复用）；
+  clippy 0、fmt 0、五门禁 0；`r23-list-descriptions.png` 目检描述图标出现。
+- **登记未做**：详情写局部 patch、>100k keyset 分页、条件块折叠动效与 rune-kit
+  vendor patch 四项（docs/19 §34.3）；快照描述常驻内存需下轮正式包复采核对 20k/50k 基线。
+
 ### Rune R22：看板列与详情评论可变高虚拟化（2026-12-16）
 
 - **看板列虚拟化**：移除每列 60 张硬上限（`MAX_CARDS`）与「还有 N 条 · 在列表查看」

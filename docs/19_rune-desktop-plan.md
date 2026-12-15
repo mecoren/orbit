@@ -2410,3 +2410,61 @@ Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo tes
 | 门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4` |
 | 截图目检 | `r22-board.png`（300 任务、项目分组：工作 33 / 学习 50 / 未分组 0；列内虚拟窗口约 8 张卡 + 右侧 4px 滚动拇指；无「还有 N 条」截断出口） |
 | 工具链 | `cargo build --features tooling --bin orbit-rune --example seed_demo` 增量 1m11s；`seed_demo --count 300 --reset` → `SEED_OK tasks=300`；截图脚本 exit 0 |
+
+
+## 三十四、R23 快照描述对齐与侧栏项目树跨快照复用（2026-12-16，R22 之后）
+
+触发：R22 后对照 GPUI `service.rs` 做读通道复核时发现两处真实差距：
+
+1. **首屏快照缺任务描述**：GPUI 用 `list_todo_tasks_with_description`，Rune 用
+   `list_todo_tasks`（核心为 Tauri IPC 体积裁剪了 `description` 列）——导致
+   `TaskRef::has_description` 恒为 false（列表行内描述图标不显示）、列表关键词只匹配
+   标题（GPUI 同口径是标题或描述）、`open_detail`/`save_detail` 读取的
+   `snapshot.tasks[].description` 恒为 None。
+2. **侧栏项目树跨快照整树重建**：`project_tree_cached` 以 `snapshot_gen` 为键，任意
+   写后的首屏快照刷新（即使任务字段变化、项目与计数完全不变）都重建两级 HashMap 并
+   重新克隆项目标题/颜色（§33.3 / §31.4 登记项「侧栏项目树跨快照增量」）。
+
+Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo test --lib`
+≥149 ×2；五门禁 0；列表截图目检（描述图标出现）；每批独立 commit 进 main。
+
+### 34.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R23-1 描述快照 | `service::load_snapshot_with_limit` 改用 `business_api::list_todo_tasks_with_description`（与 GPUI `service.rs:363` 同口径）；`logic::TaskRef` 增 `description_lower: Option<Arc<str>>`（装载时一次折叠小写），`has_description` 继续由非空白描述派生；`build_rows` 关键词过滤 = 标题或描述命中（大小写不敏感） | service 用例：快照任务带回描述原文、无描述任务为 None、TaskRef 有描述位与 description_lower；logic 用例：`shop` 命中描述（大小写不敏感）、`周报` 命中标题、纯空白描述不算有描述 | 1.5h |
+| R23-2 项目树复用 | `ProjectTreeEntry` 改存输入指纹；新增 `project_tree_fingerprint`（归档槽 + 折叠集 + 项目集顺序/id/标题/颜色/父级 + 每项目未完成计数）；仅任务字段变化、项目与计数不变的新快照直接复用旧 `Rc<Vec<SidebarProject>>` 与拖拽 id 表 | 无头用例：仅加任务（`snapshot_gen` 变）重建计数不变；计数变化与项目改名分别触发重建；`project-7` 行正常渲染 | 1h |
+| R23-3 终验 | fmt/clippy、test ×2、五门禁、列表截图、docs/CHANGELOG/README/台账、提交推送 | 全绿 | 1h |
+
+### 34.2 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 快照描述通道 | `src/service.rs::load_snapshot_with_limit` | `list_todo_tasks` → `list_todo_tasks_with_description`（核心只读通道，不改 SQL/同步白名单）；100k 截断上限与计数逻辑不变 |
+| 描述检索投影 | `src/logic.rs::TaskRef` | 新增 `description_lower: Option<Arc<str>>`（非空白描述预折叠小写，空/纯空白为 None）；`TaskRef::from_item` 同步派生 `has_description` |
+| 列表关键词 | `src/logic.rs::build_rows` | 过滤条件扩为 `title_lower.contains || description_lower.contains`（与 GPUI `is_visible_prepared` 同语义，`Shop` 命中 `SHOP`） |
+| 项目树指纹缓存 | `src/app.rs::{ProjectTreeEntry, project_tree_fingerprint, project_tree_cached}` | 去掉 `snapshot_gen` 键，改为输入指纹命中复用；每槽缓存 `Rc` 行表与拖拽 id 表；新增 `#[cfg(test)] project_tree_builds()` 计数观察点 |
+| 对齐门禁白名单 | `perf-metrics/rune-parity.mjs` | `TAURI_ONLY` 增 `business_api::list_todo_tasks`（Tauri 分页裁剪 description）；`RUNE_ONLY` 增 `business_api::list_todo_tasks_with_description`（Rune 快照带描述），两端各写覆盖口径 |
+| 测试 | `src/logic.rs`（关键词描述命中）、`src/service.rs::snapshot_keeps_task_descriptions`、`src/lib.rs::sidebar_project_tree_reuses_across_task_only_snapshots` | 144 → 149 passed |
+
+### 34.3 登记未做（不静默）
+
+- **详情写局部 patch**：写路径仍整量 `load_snapshot`；本轮把快照描述补全后，局部 patch
+  需覆盖任务行/标签/提醒/附件/子任务/关系旗标与完成引擎派生下一期等副作用，单独批次。
+- **>100k keyset 分页**（核心已有 `list_todo_tasks_page` 读通道，壳层窗口化未接）、
+  **交互到屏延迟（GPU present）**、**条件块折叠动效**、**rune-kit vendor patch 四项**
+  （输入框 boxed 面/开关 17×14/菜单 16+gap10/图标动效通用化）仍按 §31.4/§32.3/§33.3 登记。
+- 快照描述会随 `TodoTaskListItem.description` 常驻内存（与 GPUI 同口径）；20k/50k
+  内存基线需在下一轮正式 release 复采时按 `rune-gate` 阈值复核（阈值 220/260MB，
+  R20 实测 125.2/163.7MB，余量充足）。
+
+### 34.4 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（32.49s 增量；仅 vendored `wgpu-hal` 既有提示） |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **149 passed / 0 failed ×2**（146 → +3：`logic::keyword_matches_title_or_description_case_insensitively`、`service::snapshot_keeps_task_descriptions`、`sidebar_project_tree_reuses_across_task_only_snapshots`；0.92s / 0.78s）。注：一次并行跑出现既有 `settings_backup_attachment_and_reminder_poll`（同步加密进程内单例按目录单槽，测试间竞态）失败，隔离复跑与随后两次全量均通过，非本轮回归 |
+| 门禁 | `RUNE_PARITY_OK`（白名单补 `list_todo_tasks` / `list_todo_tasks_with_description` 两条后通过）/ `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4` |
+| 截图目检 | `r23-list-descriptions.png`（300 任务「今天」清单：每 4 条一个的描述图标 ≡ 出现在标题右侧元信息位；侧栏项目树与未分组计数正常） |
+| 工具链 | `cargo build --features tooling --bin orbit-rune` 增量 1m31s；截图脚本 exit 0 |
