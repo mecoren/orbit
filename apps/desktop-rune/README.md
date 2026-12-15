@@ -48,6 +48,19 @@ wgpu-hal = { path = "<rune>/vendor/wgpu-hal" }
 naga = { path = "<rune>/vendor/naga" }
 ```
 
+## 功能面（R22，2026-12-16）
+
+- **看板列虚拟化**：取消每列 60 张硬上限（`MAX_CARDS` 与「还有 N 条」出口），列内改
+  `virtual_rows` 可变高窗口化（实测高度按 key 记忆，首帧估算 68px）；同列拖拽排序用
+  全量 id 表，列头保留全量计数，kit 垂直滚动条与虚拟窗口并存。
+- **评论全量虚拟化**：详情评论不再 30 条分页 / 600 条封顶（删除 `detail_comment_limit`），
+  `detail-comments` 走 `virtual_rows`（估算 46px、按评论 id 记忆高度），只构建详情
+  视口 ± 两屏内的评论行；`comment_row` 单行构造。
+- **无头回归**：`board_virtualizes_large_columns_without_cap`（300 卡：首屏挂载、
+  第 300 张不构建、列头计数全量、无上限出口）与
+  `detail_comments_virtualize_large_lists`（300 条：近端挂载、远端不构建、无
+  `comments-more`）；`cargo test --lib` **146 passed ×2**；截图 `r22-board.png`。
+
 ## 功能面（R21，2026-12-15）
 
 - **设置原语行（GPUI/Argus 1:1）**：13 分区全部设置行改为 68px——20px 图标列 + 13px

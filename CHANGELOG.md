@@ -99,6 +99,23 @@
   macOS/Linux 真机 smoke、Rune 设置页 vendor patch 与可变高虚拟化、Rune 安装包
   19.2MB→≤18MB 的进一步压缩。
 
+### Rune R22：看板列与详情评论可变高虚拟化（2026-12-16）
+
+- **看板列虚拟化**：移除每列 60 张硬上限（`MAX_CARDS`）与「还有 N 条 · 在列表查看」
+  出口；每列卡片改 `col().growth(GrowthSpec).virtual_rows(count, 68.0, key, build)`，
+  只挂载视口 ± 两屏内的卡并按 key 记忆实测高度；同列 manual 排序改用全量 id 表；
+  列头计数保留全量（300 卡单列计数 300）；kit 滚动条保留且虚拟窗口/拇指正常。
+- **评论全量虚拟化**：详情评论移除 30 条起渲染、+30「显示更多」与 600 条封顶
+  （删除 `detail_comment_limit` 状态）；`detail-comments` 改 growth 栈 +
+  `virtual_rows`（估算 46px、按评论 id 记忆高度），`comment_row` 单独成行构造；
+  version 由评论数/首尾 id/`snapshot_gen` 组成。
+- **测试**：`cargo test --lib` **146 passed ×2**（+2：`board_virtualizes_large_columns_without_cap`
+  验证首屏挂载/远端不构建/全量计数/无上限出口；`detail_comments_virtualize_large_lists`
+  验证 300 条评论只挂载窗口且无 `comments-more`）；clippy 0、fmt 0、五门禁 0；
+  `r22-board.png` 目检（300 任务按项目分组，列内约 8 张卡 + 滚动拇指）。
+- **登记未做**：侧栏项目树跨快照增量、详情写局部 patch、>100k keyset 分页、条件块
+  折叠动效与 rune-kit vendor patch 四项（docs/19 §33.3）。
+
 ### Rune R21：设置页 1:1 对齐——68px 原语行、搜索定位与字段级错误（2026-12-15）
 
 - **68px 设置行**：新增 `ui/settings.rs`（GPUI `ui/settings.rs` / Argus

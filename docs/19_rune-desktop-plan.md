@@ -2355,3 +2355,58 @@ Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo tes
 | 其余门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `bump:check VERSION_SYNC_OK: 0.1.4` |
 | 截图目检（`--snap 1280×832 --settle`，空库 demo 数据目录） | `r21-settings-appearance.png`（68px 行/图标/说明/控件右置、空态不显示清空钮）、`r21-settings-sync.png`（字段行左右各半/动作行右侧说明+按钮）、`r21-settings-search.png`（「同步密码」5 项命中按分区分组）、`r21-settings-locate.png`（点命中后切同步分区、搜索清空、服务器地址行强调色高亮 + 左缘条）、`r21-settings-diagnostics.png`（表格行回落齿轮图标）、`r21-settings-error.png`（清空同步密码后行内红字「请填写同步密码」+ 顶部提示） |
 | 工具链 | `cargo build --features tooling`（dev，36m22s 首次含 OpenSSL；增量 54s）产出 `orbit-rune.exe`，截图脚本 `appearance/sync/search/locate/diagnostics/error` 全部 exit 0 |
+
+
+## 三十三、R22 可变高虚拟化：看板列与详情评论（2026-12-16，R21 之后）
+
+触发：§31.4 / docs/22 P1-2 登记的两项——「看板列虚拟化（60 上限仍在）」与「评论完整
+虚拟化」。看板此前每列硬截 60 张（`MAX_CARDS`）并出「还有 N 条 · 在列表查看」出口；
+详情评论此前 `detail_comment_limit` 30 条起、按 +30「显示更多」、600 封顶。两项都是
+可变高内容，改用 Rune 的 `El::virtual_rows`（按 key 记忆实测行高、只构建视口 ± 两屏
+的行），与清单/表格/议程同源。
+
+Oracle：`cargo check/clippy --all-targets`、`cargo fmt --check` 0；`cargo test --lib`
+≥146 ×2；六门禁全 0；看板/评论虚拟化无头用例与截图目检；每批独立 commit 进 main。
+
+### 33.1 阶段计划（交付物 / 验收 / 预算）
+
+| 节点 | 交付物 | 验收 | 预算 |
+| --- | --- | --- | --- |
+| R22-1 看板列虚拟化 | 移除 `MAX_CARDS=60` 与列满出口；每列入 `col().growth(GrowthSpec).virtual_rows(count, 68.0, key, build)`；`column_ids` 用全量 id 表（同列纵向拖拽排序仍按全表位置）；列头计数加 key 供无头断言 | 300 卡单列：`board-card-1` 挂载、`board-card-300` 不构建、`board-count-project:none` 存在、`board-more-*` 不存在；截图 `r22-board.png` 列内出现虚拟滚动拇指 | 1.5h |
+| R22-2 评论虚拟化 | 移除 `detail_comment_limit`（30 条/600 封顶）与「comments-more」；`detail-comments` 改 `growth + virtual_rows`（估算 46px，按评论 id 记忆实测高）；抽出 `comment_row`；version 由评论数/首尾 id/snapshot_gen 组成 | 300 条评论：`detail-comment-1` 挂载、`detail-comment-300` 不构建、无 `comments-more`；原详情 11 项分区键仍全在 | 1.5h |
+| R22-3 终验 | check/clippy/fmt、test ×2、五门禁、看板截图目检、docs/CHANGELOG/README/台账、提交推送 | 全绿 | 1h |
+
+### 33.2 实现落点
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 看板列虚拟化 | `src/views/board.rs` | 删 `MAX_CARDS` 与 `board-more-*`；`board-col-list-{key}` = growth 栈 + `virtual_rows(count, 68.0, …)` + `virtual_rows_version(rows_gen)`；卡 key 为 `board-card-{task_id}`；首帧估算 68px，实测高度按 key 记忆 |
+| 看板拖拽/滚动 | `src/views/board.rs` | `column_ids` 覆盖整列（同列 manual 排序目标位不再受 60 截断）；列滚动容器 key 改为 `board-cards-scroll-{key}`，仍保留 kit `scroll_with_bar`（无头用例与截图证明虚拟窗口与滚动拇指正常） |
+| 列头计数 | `src/views/board.rs` | 计数文本加 key `board-count-{key}`（无头断言保留全量计数，如 300） |
+| 评论虚拟化 | `src/views/detail.rs` | `comments_section` 改 `detail-comments` growth 栈 + `virtual_rows(total, 46.0, …)`；`comment_row` 单独成行构造；空评论仍走原「暂无评论」；`virtual_rows_version` = 评论数 ^ 首尾 id ^ snapshot_gen |
+| 状态清理 | `src/state.rs` | 删除 `detail_comment_limit` 字段、默认值与 `open_detail` 重置 |
+| 无头用例 | `src/lib.rs` | `board_virtualizes_large_columns_without_cap`、`detail_comments_virtualize_large_lists` |
+
+### 33.3 登记未做（不静默）
+
+- **侧栏项目树跨快照增量**：`project_tree_cached` 仍按 `snapshot_gen` 整树重建
+  （P 个项目规模下开销小；增量缓存需指纹/分域缓存，排下一批）。
+- **详情写局部 patch**：写路径仍整量 `load_snapshot`（100k 下为重查询）；需按
+  `DetailData` 局部 patch 任务行/标签/提醒/附件/子任务/关系旗标并处理完成引擎生成
+  下一期等副作用，单独批次。
+- **>100k keyset 分页**、**交互到屏延迟（GPU present）**、**条件块折叠动效**、
+  **rune-kit vendor patch 四项**（输入框 boxed 面/开关 17×14/菜单 16+gap10/图标动效
+  通用化）仍按 §31.4/§32.3 登记。
+- 看板 `on_drag` 同列排序仍按 70px 卡高估算落点；窗口化后拖拽到未挂载区域时由
+  Rune 滚动容器负责滚动，精确落点可后续接 `on_visible_rows` 位置映射（本轮未改）。
+
+### 33.4 验证证据（2026-12-16 本机）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo clippy --all-targets --offline --config .cargo/local.toml -- -D warnings` | 0（16.57s 增量；仅 vendored `wgpu-hal` 既有提示） |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --lib --offline --config .cargo/local.toml` | **146 passed / 0 failed ×2**（144 → +2：`board_virtualizes_large_columns_without_cap`、`detail_comments_virtualize_large_lists`；0.73s / 0.80s） |
+| 门禁 | `RUNE_PARITY_OK` / `audit-unbounded` 0 / `UI_ENTRY_PARITY_OK` / `CROSS_SHELL_GEOMETRY_OK（10 项）` / `VERSION_SYNC_OK: 0.1.4` |
+| 截图目检 | `r22-board.png`（300 任务、项目分组：工作 33 / 学习 50 / 未分组 0；列内虚拟窗口约 8 张卡 + 右侧 4px 滚动拇指；无「还有 N 条」截断出口） |
+| 工具链 | `cargo build --features tooling --bin orbit-rune --example seed_demo` 增量 1m11s；`seed_demo --count 300 --reset` → `SEED_OK tasks=300`；截图脚本 exit 0 |
