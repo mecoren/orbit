@@ -48,6 +48,14 @@ $Candidates = @(
     "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
     "$env:ProgramFiles\NSIS\makensis.exe"
 )
+if (Test-Path "$env:LOCALAPPDATA\electron-builder\Cache") {
+    $Candidates += Get-ChildItem "$env:LOCALAPPDATA\electron-builder\Cache" -Directory -Filter "nsis-*" -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            Get-ChildItem $_.FullName -Recurse -Filter "makensis.exe" -ErrorAction SilentlyContinue |
+                Select-Object -First 1 -ExpandProperty FullName
+        } |
+        Where-Object { $_ }
+}
 $Makensis = $Candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Makensis) {
     $Cmd = Get-Command makensis -ErrorAction SilentlyContinue
