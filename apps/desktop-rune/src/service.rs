@@ -31,6 +31,9 @@ use crate::settings;
 pub const APP_IDENTIFIER: &str = "cn.wait.orbit";
 pub const DEV_IDENTIFIER: &str = "cn.wait.orbit.dev";
 pub const OVERRIDE_FILE_NAME: &str = "data_dir_override.json";
+/// 首屏快照单次装载上限（与 GPUI `SNAPSHOT_TASK_LIMIT` 同口径）。
+/// 超过上限才截断并出提示条；100k 是已验收的大库档，不再以 50k 静默截断。
+pub const SNAPSHOT_TASK_LIMIT: usize = 100_000;
 
 /// 首屏快照：侧栏角标 + 全部任务 + 详情/看板/日历所需的只读投影。
 #[derive(Default, Clone)]
@@ -536,15 +539,15 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         pool,
         &ListFilter {
             page: 1,
-            page_size: 50_001,
+            page_size: SNAPSHOT_TASK_LIMIT as u32 + 1,
             ..Default::default()
         },
     )
     .await
     .map_err(|e| e.to_string())?;
-    let tasks_truncated = tasks.len() > 50_000;
+    let tasks_truncated = tasks.len() > SNAPSHOT_TASK_LIMIT;
     if tasks_truncated {
-        tasks.truncate(50_000);
+        tasks.truncate(SNAPSHOT_TASK_LIMIT);
     }
 
     let mut undone = 0i64;
