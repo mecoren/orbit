@@ -53,7 +53,7 @@ A33/T33 已修项与 18ab §8 宿主边界避开。
 | A34-1 | P1 | 确认弹层卡片级 `on_key_down` 无条件处理 Enter（`overlays.rs:462-476`）；Tab 焦点落在「取消」时按 Enter，key-down 先于按钮 key-up 激活，危险操作仍执行。Argus `dialogs.rs:630-651` 在焦点为按钮时 `propagate`，让按钮自己处理。 | S1：Enter 仅在焦点为弹层自身（或无人聚焦）时确认；焦点在按钮时 `propagate`。 |
 | T34-1 | P2 | 回收站「清理已过期」把本地 `expired_trash_ids()` 交 `purge_task` 逐条物理删（`trash_view.rs:44-66` → `writes.rs:1157`），绕过 core 的 24h 节流与「未上云墓碑保留」守卫，也不记账。Tauri 走 `trash_api::maybe_purge_expired` 并回传 guarded 条数（`trash-page.tsx:140-156`、`trash_cmd.rs:57-60`）。 | S2：改为调用 core `maybe_purge_expired`，按 purged/guarded 出提示并刷新回收站；删除本地 id 预筛执行路径。 |
 | T34-2 | P2 | 批量完成把 `complete_task` 的 `next_instance` 丢弃、撤销只写回 done 三字段（`writes.rs:173-221`）；重复任务派生的下一期在撤销后残留且无提示；任一条失败即中止后续。Tauri 收集 clones、撤销软删、toast「已为 N 条重复任务生成下一期」、逐条容错（`batch-actions.ts:98-141`）。 | S3：跳过已完成项；收集 `next_instance` 与失败数；撤销增 `next_instances` 一并软删；补派生提示与部分失败提示。 |
-| A34-2 | P2 | 页面入场直接用 `with_animation` 的 delta（`app.rs:4357-4376`），vendor 在 `request_layout` 起算；切页首帧 layout-only 时快速段被吞，页面从中途出现。Argus `widgets.rs:1801-1863` 用 `page_unseen` + `hold_entrance` 在首个「真正呈现」帧重锚。 | S4：新增 `page_switched` 时钟 + 零尺寸 canvas 读 `window.is_layout_only()`；上一帧未呈现则本帧重锚，按 elapsed 计算位移。 |
+| A34-2 | P2 | 页面入场直接用 `with_animation` 的 delta（`app.rs:4357-4376`），vendor 在 `request_layout` 起算；切页首帧 layout-only 时快速段被吞，页面从中途出现。Argus `widgets.rs:1801-1863` 用 `page_unseen` + `hold_entrance` 在首个「真正呈现」帧重锚。 | S4：新增 `page_switched` 时钟 + 零尺寸 canvas 读 `window.is_layout_only()`；上一帧未呈现则本帧重锚，按 elapsed 计算位移。**2026-12-15 注**：`965e3311` 升级官方 gpui 0.3.0 时因无 `is_layout_only` 回退，18aj 第 35 轮改用零尺寸 canvas 的 **paint** 回调确认首个呈现帧并重锚时钟，等价恢复。 |
 | T34-6 | P2 | 时间轴块文字取项目色（`calendar_view.rs:1219-1220`），16% 淡底上绿/橙/青块文字几乎不可读；完成态用半透明底 + faint 字。Tauri 块文字为默认前景、完成态整块 `opacity-50 + line-through`（`timeline-panel.tsx:361-378`）。 | S5：块与拖拽预览文字改默认 `ink`；完成态改整块 0.5 透明 + 删除线（底色仍 16%）。 |
 | T34-3 | P3 | 批量「移动到项目」只写 `project_id`（`cards.rs:268-272`），不按目标项目尾位重排 position；撤销也只回 project_id。Tauri 逐条 `midpoint(maxPos)` 写 position，撤销恢复双字段（`batch-actions.ts:196-238`）。 | S6：批量移动按目标项目 maxPos 递推 midpoint，写 `project_id + position`；撤销快照含 position。 |
 | T34-4 | P3 | 批量改期三档统一写 18:00（`cards.rs:402-439`），丢失各任务原截止时刻；同日档也写库。Tauri 用 `rescheduleDue` 保留时分秒、同日跳过（`batch-actions.ts:276-281`）。 | S7：新增纯函数批量改期计划（复用 `logic::reschedule_due`），逐条保留原时刻/同日跳过；撤销仍恢复原 due。 |
@@ -138,4 +138,3 @@ artifact 复核——本机不可闭环，不宣称完成。
   S0 基线截图）。
 - 确认弹层正文右侧已让出 10px 滚动槽；短正文不绘制滚动条（48 无回归）。
 - 页签「⋯」菜单与含子项的分组正常出帧（34）；新建抽屉表单无重排（13）。
-

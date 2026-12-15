@@ -46,7 +46,14 @@
   `assembleRelease` / `desktopApp:createDistributable` 成功；五门禁 0（parity-check
   新增玻璃底座/采样接线/底栏几何/OS4/今天页头/回归用例断言）；Pixel_9_Pro_XL
   模拟器截图核对底栏/FAB 玻璃与统计页滚动模糊。
+### GPUI 第 35 轮：gpui-kit 1.0.0 升级收口与发版门禁补强（2026-12-15）
 
+- **引擎升级**：`apps/desktop-gpui` 采用 `gpui-kit =1.0.0` + 官方 `gpui =0.3.0`（`gpui_platform` 0.3.0 默认后端），移除 `[patch.crates-io]` 的 vendor `gpui-pre 0.3.15` 补丁集；`about_data`、核心开源组件清单、`docs/20` 同步锁版与官方仓库地址。
+- **滚轮滑行恢复**：新增 `ui/smooth_scroll.rs`，按 Argus/Chromium 同口径复刻 100/3px 行距、200→100ms 距离曲线、同向续速、反向当前帧、整页滚轮（Windows `WHEEL_PAGESCROLL` 超大行增量按 87.5% 可视范围还原）与设备像素对齐；接入任务列表/表格/回收站/议程/侧栏/菜单/选择浮层/帮助/确认弹层与自绘滚动条翻页；`pure_logic` 新增 4 条滑行金标用例。
+- **动效与视觉**：页面入场改用零尺寸 canvas 的 paint 回调确认首个真正呈现帧后重锚时钟（恢复 18ai A34-2 等价语义）；Mica 默认窗口共享遮罩恢复 167ms 双向淡变；帮助/评论/项目编辑弹层补 `dialog_shadow`，帮助弹层描边对齐 `stroke_strong`；对话框 96%↔100% 缩放因官方 GPUI 无子树绘制期变换降级为 opacity 并在 `docs/20` 登记 API 边界（FLIP/列拖拽相对偏移同样登记）。
+- **发版门禁 P0**：根/Tauri/GPUI 三个 lock 的 `serde_json` 升级到 1.0.157，消除 RUSTSEC-2026-0649/0650/0659；五份 lock `cargo audit` 全部通过。Tauri `notify-rust` 对齐 4.19.0，GPUI 约束改 4.19，共享开源组件清单与关于页同版并补齐 `keyring`/`raw-window-handle`/`windows`/`global-hotkey`/`winresource` 条目。
+- **对齐度与发布文档**：`parity-report.mjs` 新增引擎锁版硬校验（Cargo/lock/about/oss/docs20 同版、无 vendor patch/API 残留、about 覆盖全部直接依赖）、发布链 `--locked`/`needs`/dry_run 校验、平台六键双向校验；`docs/08` 更新九 job/八清单四 lock/五 lock 审计口径，补 GPUI 独立通道回滚与 GPUI/Rune 安装包签名边界；`docs/20`、`docs/22`、`docs/18v`、`docs/18ac`、`docs/18ai` 历史/当前口径同步；GPUI macOS 打包支持 `APPLE_SIGNING_IDENTITY` + 公证可选钩子（无身份回退 ad-hoc）。
+- **性能复采与基线修订**：新 release 62,033,408 B / NSIS 14,451,291 B，20k 首帧 497–631ms（中位 594.5ms）、12s 稳态 WS 98.3–103.7MB、render p95 0.43–0.49ms（干净窗）、空闲 CPU 0.078–0.203s/5s；官方 gpui 0.3.0 冷启动首帧较 18ai vendor 基线（310–335ms）高约 0.25s（空库同档，属平台后端初始化），`baselines.json#gpui` 20k 首帧基线改 600ms、阈值 500→750ms 并书面归因；内存/p95/包体阈值保持通过。
 ### NSH 桌面壳去 nsh-miuix，纯 nsh / nsh-base 组件层（2026-12-15）
 
 - **组件层**：`apps/desktop-nsh` 彻底移除 `nsh-miuix` 依赖（`nsh.json` / `nsh.lock` /

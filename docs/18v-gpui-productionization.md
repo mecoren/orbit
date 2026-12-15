@@ -30,7 +30,7 @@
 
 - 18t 已推 main：P0/P1 清零，`pure_logic` 81、62/62 截图、release 59,281,408 B。
 - 18t §2.2 剩余 P2 由并行 18u 会话处理；本文件不重复。
-- 工具链：gpui-kit `0.12.0` / vendor `gpui-pre 0.3.15` / Rust 1.100。
+- 工具链：gpui-kit `0.12.0` / vendor `gpui-pre 0.3.15` / Rust 1.100（2026-12-10 历史基线；2026-12-15 已升级 gpui-kit `1.0.0` + 官方 `gpui 0.3.0`，见 `docs/20` 与 `docs/18aj`）。
 - NSIS：本机使用 Tauri 工具链自带 `%LOCALAPPDATA%\tauri\NSIS\makensis.exe`。
 
 ## 2. 差距与处置

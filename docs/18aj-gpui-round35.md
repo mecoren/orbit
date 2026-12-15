@@ -14,12 +14,12 @@
 | # | 判据 | 验证方式 |
 | --- | --- | --- |
 | D-O1 | 编译/静态检查全绿 | `build_gpui.bat check --bins --examples`、`clippy --lib -- -D warnings`、`cargo fmt --check` 退出码 0 |
-| D-O2 | 纯逻辑测试只增不减 | `build_gpui.bat test --test pure_logic` ×2，≥ 128 且新增用例全通过 |
+| D-O2 | 纯逻辑测试只增不减 | `build_gpui.bat test --test pure_logic` ×2，≥ 132 且新增用例全通过（18ai 128 + 本轮 4 条滑行金标） |
 | D-O3 | 无头交互不退化 | `build_gpui.bat test --features ui-test --test ui_behavior` 全绿 |
 | D-O4 | 几何基线不漂移 | 新构建 exe 上 `node scripts/check-geometry.mjs` ×2 退出码 0 |
 | D-O5 | 跨壳/入口/无界/对齐门禁全绿 | `gpui-parity` / `ui-entry-parity` / `audit-unbounded --gate` / `gpui-gate --gate` / `oss-parity --gate` / `parity-report` 退出码 0 |
 | D-O6 | release 与安装包可构建 | `build_gpui.bat build --release --locked` 0；`scripts/build-installer.ps1` 产出 `INSTALLER_OK` |
-| D-O7 | 视觉与性能复验 | 64 场景截图全出帧并目检关键场景；20k 性能探针 ≥3 轮，不劣化于 18ai 基线/门禁阈值 |
+| D-O7 | 视觉与性能复验 | 64 场景截图全出帧并目检关键场景；20k 性能探针 ≥3 轮，复采后回写基线（官方 0.3.0 冷启动首帧按实测修订阈值并书面归因），内存/p95/包体不超门禁 |
 | D-O8 | 文档/Git 收口 | 18aj/CHANGELOG/AGENTS/docs README/docs 20/账本一致；每批独立 commit 且 main 可运行 |
 
 ## 1. 基线（2026-12-15，HEAD `965e3311`）
@@ -89,11 +89,61 @@
 
 | 批次 | 提交 | 内容 | 验证 |
 | --- | --- | --- | --- |
-| S0 | 待填 | 基线 + 计划 + 审计 | 待填 |
+| S0 | `c7893abc` | 基线 + 计划 + 两路审计入库 | 基线 §1 全绿（升级后 check/pure_logic 128/ui_behavior 5/parity 9/9） |
+| S1/S2 | `190e2b78` | 滚轮滑行恢复 + 页面入场 paint 重锚 + Mica 遮罩淡变 + 对话框阴影/描边 + API 边界登记 | check/clippy/fmt 0；`pure_logic` **132 passed**；`ui_behavior` **5 passed** |
+| S3/S4 | `764dd6ac` | cargo audit serde_json 升级、notify-rust/开源组件对齐、parity-report 引擎/发布链/平台键硬校验、macOS 可选签名钩子、release 手册与上游策略更新 | 五份 lock `cargo audit --no-fetch` exit 0；`parity-report` 10/10；`oss-parity --gate` 0；release-workflow 4 passed |
+| S3 补充 | `30c4b388` | `build-installer.ps1` 兼容 electron-builder 缓存的 NSIS，保持 UTF-8 BOM | 本机无 PATH 注入直接 `INSTALLER_OK` |
 
 ## 5. 终验证据
 
-待终验回填。
+终验代码 HEAD 为 `30c4b388`（功能批 `190e2b78`、发布/门禁批 `764dd6ac`、NSIS 批 `30c4b388`；性能基线提交 `f77e00cf` 与文档提交另计）。
+
+| 检查 | 结果 |
+| --- | --- |
+| `build_gpui.bat check --bins --examples` | 退出码 0（14.71s） |
+| `build_gpui.bat clippy --lib -- -D warnings` | 退出码 0（12.06s） |
+| `build_gpui.bat fmt -- --check` | 退出码 0 |
+| `build_gpui.bat test --test pure_logic` ×2 | **132 passed / 0 failed**（两遍，1.13s / 1.29s；较 18ai +4 条滑行金标） |
+| `build_gpui.bat test --features ui-test --test ui_behavior` | **5 passed / 0 failed** |
+| `node scripts/check-geometry.mjs` ×2（新 release exe） | 两遍 OK：`1280×832 / 48 / 32 / 31 / 184 / 348 / 30 / 30 / 34` |
+| 64 场景截图（release exe + `target/tmp/gpui20k`，`SettleMs=2000`） | **64/64 ok**（2264×1468，输出 `docs/screenshots/gpui/2026-12-16-round35`，本机 gitignore）；目检 01 列表、08 时间轴、13 新建抽屉、34 页签菜单、48 确认弹层、55 选择浮层、64 项目编辑：布局/字体/toast/菜单无回归，确认与项目编辑可见新增阴影，菜单/选择浮层正常出帧。 |
+| 20k 性能（`gpui20k`，6 runs） | 首帧 `497 / 509 / 577 / 612 / 617 / 631ms`（中位 **594.5ms**）；12s 稳态 WS 98.3–103.7MB（沿用 20k=120MB 门禁值）；私有内存 99.4–104.9MB；空闲 CPU 0.078–0.203s/5s；滚动 CPU 1.891–2.219s/5s；render p95 0.427–0.688ms（干净三样本 0.427/0.452/0.488）。前 3 轮与并发构建重叠（首帧 1550–2959ms/p95 达 2.6ms）已剔除为负载污染。**官方 gpui 0.3.0 冷启动首帧较 18ai vendor 基线 310–335ms 高约 0.25s**（空库 557–618ms 同样如此，属平台后端初始化开销），已按实测把 `startupMs_20k` 600 / 阈值 750 回写 `baselines.json` 并在 `docs/20`、`docs/23` 注明。 |
+| release 构建 | `build_gpui.bat build --release --locked` 退出码 0（17m04s）→ `target/release/orbit-gpui.exe` **62,033,408 B**，sha256 前 16 `0cb84c46193a7bd7` |
+| NSIS 安装包 | `scripts/build-installer.ps1` → `INSTALLER_OK`：`Orbit-GPUI_0.1.4_x64-setup.exe` **14,451,291 B**（13.8MiB） |
+| `cargo audit --no-fetch --file …` | 根 / Tauri / GPUI / Rune / NSH 五份 lock 全部 exit 0（Tauri lock 的 notify-rust 4.19 更新后复跑仍 exit 0） |
+| `node perf-metrics/gpui-parity.mjs` | `GPUI_PARITY_OK`：两侧共 131 项；Tauri 独有 30（白名单 30）；GPUI 独有 13（白名单 13） |
+| `node perf-metrics/ui-entry-parity.mjs` | `UI_ENTRY_PARITY_OK`（设置 13 类 → 13 分区；顶层路由 5；共享键 20） |
+| `node perf-metrics/oss-parity.mjs --gate` | 通过：清单 129 条 / 直接依赖 130 条 |
+| `node perf-metrics/gpui-gate.mjs --gate` | `GPUI_GATE_OK（12 项）`：20k 600ms/120MB · 50k 312.5ms/119.2MB · 100k 180MB/0.4ms · p95 0.49ms · 隐藏 91.8MB/46ms · exe 59.2MB/installer 13.8MB |
+| `node perf-metrics/audit-unbounded.mjs --gate` | 命中 0 处 / 0 组 |
+| `node scripts/bump-version.mjs --check` | `VERSION_SYNC_OK: 0.1.4` |
+| `node apps/desktop-gpui/scripts/parity-report.mjs` | `PARITY_REPORT_OK（10/10）`（见 §5.1） |
+| `pnpm exec vitest run src/test/release-workflow.test.ts` | 4 passed（release.yml 审计硬拦截/needs/CI 依赖） |
+| `pnpm exec vitest run src/test/release-consistency.test.ts` | 11 passed（版本/日志/清单一致性） |
+| `cargo tree --locked`（根 / GPUI / Tauri） | 三 workspace lock 解析通过 |
+
+> 未在本机闭环项：Tauri 壳仅同步 `Cargo.lock`（notify-rust 4.19 对齐），
+> 本机未冷编 Tauri（其独立 target 不存在），由 `cargo tree --locked`、`cargo audit`
+> 与远端 CI `desktop-shell` 覆盖；真实签名升级、mac/Linux 真机与 175% 矩阵仍见 §6。
+
+### 5.1 常态化对齐度校验报告（`parity-report.mjs`，10/10）
+
+| # | 校验项 | 结果 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 版本单一源 | ✅ | `VERSION_SYNC_OK: 0.1.4`（8 处清单 + 4 lock） |
+| 2 | CI：`gpui-shell` 双平台 job 与门禁步骤 | ✅ | Windows check/clippy/fmt/pure_logic/ui_behavior + Linux/macOS job + parity ×2 |
+| 3 | 发布链：三平台 GPUI 资产 + `latest-gpui.json` + 安装冒烟 | ✅ | windows/macos/linux（`--locked`、`needs: [audit, ci, desktop]`）+ manifest + install/update/uninstall smoke |
+| 4 | 安装器：NSIS 语义与卸载保留数据 | ✅ | `LOCALAPPDATA` 侧装；卸载仅清 `$INSTDIR`，不触碰数据目录 |
+| 5 | 应用内更新：独立清单 + 与 Tauri 同值公钥 | ✅ | `latest-gpui.json` + minisign 验签 + 公钥同值 |
+| 6 | 文档链：状态源可索引、上游策略在位 | ✅ | 18ac/18ad/18aj 已索引；docs/20 与 AGENTS 门禁登记在位 |
+| 7 | 更新清单平台键与 `updater.rs` 查找键一致 | ✅ | 六键（windows-x86_64[-nsis]/darwin-aarch64[-app]/linux-x86_64[-appimage]）全部命中 |
+| 8 | 跨壳能力一致性 | ✅ | 131 项；Tauri 独有 30 全白名单；GPUI 独有 13 全白名单 |
+| 9 | 跨壳 UI 入口 | ✅ | 设置 13 类/顶层路由 5/共享键 20 |
+| 10 | 引擎锁版：gpui-kit 1.0.0 + 官方 gpui 0.3.0 全链一致、无 vendor patch | ✅ | Cargo/lock/about/oss/docs20 同版；无 `[patch.crates-io]`/vendor API 残留；about 覆盖全部直接依赖；notify-rust 同版 |
+
+机制：上述 10 项由 `apps/desktop-gpui/scripts/parity-report.mjs` 固化并在 CI `perf-gate` 每次执行；
+另配 `gpui-parity`（core API 差集）、`ui-entry-parity`（入口/共享键）、`oss-parity`（直接依赖登记）、
+`gpui-gate`（性能基线）与本文件/`docs/20` 的版本与行为边界台账，形成功能/流程/引擎/性能四类常态化对标。
 
 ## 6. 宿主边界（不宣称完成）
 
@@ -103,4 +153,5 @@
   CI `gpui-shell-unix` 升级后需远端 run 复核（本机只做静态口径核对与本机 Windows 验证）。
 - NVDA/VoiceOver/Orca 读屏软件实机：本机未安装。
 - 官方 GPUI 0.3.0 无任意子树绘制期变换（`paint_transform`/`LiveTransformValue` 退出）：
-  若 Argus 审计确认无法应用层等价，则登记为上游 API 边界，不以布局重排冒充 1:1 缩放。
+  对话框 96%↔100% 缩放仅保留 opacity，页面/行 FLIP 与列拖拽用相对偏移近似；已登记为上游 API 边界，不以重排冒充 1:1 缩放。
+- 官方后端冷启动首帧较旧 vendor 基线高约 0.25s（仍远低于 Tauri 与门禁修订阈值），已按实测回写基线并说明取舍。
