@@ -16,6 +16,10 @@
 //! - **last-writer-wins**：`updated_at` 由调用方给当前毫秒时间戳，写入时取
 //!   `max(now, old)`，时钟回拨不会让镜像倒流；两壳各自用本地文件 mtime /
 //!   `synced_at` 与它比较决定导入还是导出。
+//! - **冲突策略（键级 LWW）**：不做三方合并；同一键以最后一次 `merge` 的值为准，
+//!   删除（`None`）与覆盖同权。两壳同时在各自本地改同一键时，后导出的一方覆盖
+//!   先导出的一方；不同键互不影响。若未来要逐键时间戳，需升 schema 版本，而不是
+//!   在壳层猜「谁更新」。
 //! - **损坏不阻断**：JSON 解析失败时隔离为 `.corrupt-<ms>` 并返回 `None`，
 //!   两壳按「无镜像」继续本地启动，不拿坏档覆盖设置。
 //! - 原子写：`fs_util::write_atomic`（同目录临时文件 + rename）。
@@ -175,6 +179,40 @@ mod tests {
         )
         .unwrap();
         assert_eq!(merged.updated_at, 5_000);
+    }
+
+    /// 冲突策略：同一键后写覆盖先写（键级 LWW），不同键互不影响，删除同权。
+    #[test]
+    fn same_key_last_writer_wins_across_shells() {
+        let dir = tempfile::tempdir().unwrap();
+        // 壳 A 导出 dark，壳 B 稍后导出 light：后写者生效。
+        merge(dir.path(), &updates(&[("theme_mode", Some("dark"))]), 1_000).unwrap();
+        let merged = merge(
+            dir.path(),
+            &updates(&[
+                ("theme_mode", Some("light")),
+                ("font_size_level", Some("3")),
+            ]),
+            2_000,
+        )
+        .unwrap();
+        assert_eq!(
+            merged.values.get("theme_mode").map(String::as_str),
+            Some("light")
+        );
+        assert_eq!(
+            merged.values.get("font_size_level").map(String::as_str),
+            Some("3")
+        );
+        // 后写删除同样生效；未涉及的第三个键仍保留旧值。
+        merge(dir.path(), &updates(&[("theme_mode", None)]), 3_000).unwrap();
+        merge(dir.path(), &updates(&[("font_size_level", Some("2"))]), 4_000).unwrap();
+        let read_back = read(dir.path()).unwrap().unwrap();
+        assert!(!read_back.values.contains_key("theme_mode"));
+        assert_eq!(
+            read_back.values.get("font_size_level").map(String::as_str),
+            Some("2")
+        );
     }
 
     #[test]
