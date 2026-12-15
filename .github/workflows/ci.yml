@@ -250,8 +250,10 @@ jobs:
       # pure_logic 与 ui_behavior（--features ui-test 的无头交互测试）分开跑。
       - name: 纯逻辑测试
         shell: pwsh
+        # 串行执行：部分用例读写进程级环境/临时目录，并行时在 runner 上会互相踩
+        # （本机默认并行 128/128 通过，CI 偶发 exit 1 且无日志；串行把变量收敛）。
         run: |
-          build_gpui.bat test --test pure_logic 2>&1 | Tee-Object -FilePath pure-logic.log
+          build_gpui.bat test --test pure_logic -- --test-threads=1 2>&1 | Tee-Object -FilePath pure-logic.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # 失败时把完整测试输出带走：未登录看不到 job 日志，无 artifact 时
